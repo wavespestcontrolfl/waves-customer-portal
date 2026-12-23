@@ -252,14 +252,11 @@ describe('Lawn AI reliability & customer report leak guards', () => {
 
       const out = await visitRuns.confirmRun({
         assessmentId: 'la-1',
-        adjustedScores: { turf_density: 81, weed_suppression: 85, color_health: 85, stress_damage: 83 },
         technicianId: 'tech-1',
         propertyHistoryEnabled: false,
-        scoreValue: (v) => Number(v),
-        calculateOverallScore: () => 84,
       }, trx);
 
-      expect(out.confirmed).toBe(true);
+      expect(out.assessment.confirmed_by_tech).toBe(true);
       expect(out.assessment.best_photo_id).toBe('p-front');
       expect(state.photos.every((p) => p.customer_visible === true && p.quality_gate_passed === true)).toBe(true);
       expect(state.photos.find((p) => p.id === 'p-front').is_best_photo).toBe(true);
@@ -279,14 +276,11 @@ describe('Lawn AI reliability & customer report leak guards', () => {
 
       const out = await visitRuns.confirmRun({
         assessmentId: 'la-1',
-        adjustedScores: { turf_density: 81, weed_suppression: 85, color_health: 85, stress_damage: 83 },
         technicianId: 'tech-1',
         propertyHistoryEnabled: false,
-        scoreValue: (v) => Number(v),
-        calculateOverallScore: () => 84,
       }, trx);
 
-      expect(out.confirmed).toBe(true);
+      expect(out.assessment.confirmed_by_tech).toBe(true);
       expect(state.photos.find((p) => p.id === 'p-poor').customer_visible).toBe(false);
       expect(state.photos.find((p) => p.id === 'p-poor').quality_gate_passed).toBe(false);
     });

@@ -3,6 +3,8 @@ const { isLikelyE164, isValidNanpNumber, phoneIdentityKey, toE164 } = require('.
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { sharedLineNumbers } = require('../config/shared-phone-lines');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { CALLER_TYPE_BY_KEY, addCallerTypeJoins, callerTypeCaseSql } = require('./call-caller-type');
+const { DIALED_PHONE_SQL, isPhoneOriginLead, joinFirstContactLine, sourceEvidenceForLead } = require('./lead-source-evidence');
 
 const TIME_ZONE = 'America/New_York';
 
@@ -63,13 +65,21 @@ function confirmedGoogleCallEvidence(row) {
   const resourceName = String(row?.google_ads_call_resource_name || '').trim();
   const aggregateConfirmed = row?._google_ads_call_confirmed === true
     || row?._google_ads_call_confirmed === 'true';
-  if (!resourceName && !aggregateConfirmed) return null;
-  return {
+  if (resourceName || aggregateConfirmed) return {
     kind: 'google_ads',
     label: 'Google Ads',
     detail: 'Matched call report',
     basis: 'Google Ads call reporting matched this call to an ad interaction.',
   };
+  // Local Services calls ring the shared Bradenton line; Google's own lead
+  // list, matched to this call by phone and time, is the proof.
+  if (row?._lsa_matched === true) return {
+    kind: 'google_ads',
+    label: 'Google LSA',
+    detail: 'Matched Local Services lead',
+    basis: 'Google’s Local Services lead list has this call.',
+  };
+  return null;
 }
 
 function secondaryDetail(kind, name, row) {
@@ -208,6 +218,23 @@ function sourceEvidence(row) {
   return unknownEvidence('Unmapped line', 'The dialed number has no registered source assignment.');
 }
 
+/**
+ * What the Calls list shows. A proven source stands as it is. An unproven call
+ * says who called; why its source is unproven stays in the basis.
+ */
+function displayEvidence(row) {
+  const evidence = sourceEvidence(row);
+  const caller = evidence.kind === 'unknown' ? CALLER_TYPE_BY_KEY.get(row?._caller_type) : null;
+  if (!caller) return evidence;
+  return {
+    ...evidence,
+    caller_type: caller.key,
+    label: caller.label,
+    detail: null,
+    basis: `${caller.basis} ${evidence.basis}`,
+  };
+}
+
 // One deterministic source row per phone. Historical seed reruns did not put a
 // UNIQUE constraint on lead_sources.twilio_phone_number, so joining the table
 // directly could duplicate calls and inflate both the list and monthly totals.
@@ -220,8 +247,13 @@ function sourceRegistryQuery(conn) {
     .orderByRaw('is_active DESC NULLS LAST, updated_at DESC NULLS LAST, id ASC');
 }
 
-function addSourceRegistryJoin(query, conn, callAlias = 'cl') {
-  return query.leftJoin(sourceRegistryQuery(conn).as('call_source'), `${callAlias}.to_phone`, 'call_source.twilio_phone_number');
+// Everything the source columns and the source sort read. Each join adds at
+// most one row per call (lsa_leads.call_log_id is unique).
+function addSourceRegistryJoin(query, conn) {
+  const joined = query
+    .leftJoin(sourceRegistryQuery(conn).as('call_source'), 'cl.to_phone', 'call_source.twilio_phone_number')
+    .leftJoin('lsa_leads as lsa_call', 'lsa_call.call_log_id', 'cl.id');
+  return addCallerTypeJoins(joined, conn);
 }
 
 function sourceSelectColumns(conn) {
@@ -231,6 +263,8 @@ function sourceSelectColumns(conn) {
     'call_source.domain as _source_domain',
     'call_source.landing_page_url as _source_landing_page_url',
     conn.raw('call_source.is_active as _source_is_active'),
+    conn.raw('(lsa_call.call_log_id IS NOT NULL) as _lsa_matched'),
+    conn.raw(`${callerTypeCaseSql('key')} as _caller_type`),
   ];
 }
 
@@ -242,10 +276,12 @@ function stripPrivateSourceColumns(row) {
   delete clean._source_landing_page_url;
   delete clean._source_is_active;
   delete clean._google_ads_call_confirmed;
+  delete clean._lsa_matched;
+  delete clean._caller_type;
   return clean;
 }
 
-function sourceSortExpression(conn, callAlias = 'cl') {
+function sourceSortExpression(conn) {
   const shared = sharedLineNumbers(TWILIO_NUMBERS);
   const google = Object.values(TWILIO_NUMBERS.paidTracking).filter((line) => line.source === 'google_ads').map((line) => line.number);
   const meta = Object.values(TWILIO_NUMBERS.paidTracking).filter((line) => line.source === 'facebook').map((line) => line.number);
@@ -256,28 +292,30 @@ function sourceSortExpression(conn, callAlias = 'cl') {
   ].map((line) => line.number).filter((number) => !shared.includes(number));
   const offline = [TWILIO_NUMBERS.tracking.vanWrap.number];
   const marks = (values) => values.map(() => '?').join(', ');
+  const callerLabel = callerTypeCaseSql('label');
   return conn.raw(`CASE
-    WHEN ${callAlias}.direction = 'outbound' THEN 'Outbound call'
-    WHEN NULLIF(BTRIM(${callAlias}.google_ads_call_resource_name), '') IS NOT NULL THEN 'Google Ads'
-    WHEN ${callAlias}.metadata->>'numberType' = 'google_ads' THEN 'Google Ads'
-    WHEN ${callAlias}.metadata->>'numberType' = 'google_lsa' THEN 'Google LSA'
-    WHEN ${callAlias}.metadata->>'numberType' = 'facebook' THEN 'Meta Ads'
-    WHEN ${callAlias}.metadata->>'numberType' = 'gbp_tracking' THEN 'Google Business Profile'
-    WHEN ${callAlias}.metadata->>'numberType' = 'van_tracking' THEN 'Offline'
-    WHEN ${callAlias}.metadata->>'numberType' IN ('location', 'tech_line', 'unassigned', 'internal_alert', 'customer_chat') THEN 'Source unknown'
-    WHEN ${callAlias}.metadata->>'numberType' IN ('domain_tracking', 'pest_domain', 'lawn_domain')
-      AND ${callAlias}.to_phone NOT IN (${marks(shared)}) THEN 'Website'
-    WHEN ${callAlias}.to_phone IN (${marks(google)}) OR call_source.source_type = 'google_ads' THEN 'Google Ads'
+    WHEN cl.direction = 'outbound' THEN 'Outbound call'
+    WHEN NULLIF(BTRIM(cl.google_ads_call_resource_name), '') IS NOT NULL THEN 'Google Ads'
+    WHEN lsa_call.call_log_id IS NOT NULL THEN 'Google LSA'
+    WHEN cl.metadata->>'numberType' = 'google_ads' THEN 'Google Ads'
+    WHEN cl.metadata->>'numberType' = 'google_lsa' THEN 'Google LSA'
+    WHEN cl.metadata->>'numberType' = 'facebook' THEN 'Meta Ads'
+    WHEN cl.metadata->>'numberType' = 'gbp_tracking' THEN 'Google Business Profile'
+    WHEN cl.metadata->>'numberType' = 'van_tracking' THEN 'Offline'
+    WHEN cl.metadata->>'numberType' IN ('location', 'tech_line', 'unassigned', 'internal_alert', 'customer_chat') THEN ${callerLabel}
+    WHEN cl.metadata->>'numberType' IN ('domain_tracking', 'pest_domain', 'lawn_domain')
+      AND cl.to_phone NOT IN (${marks(shared)}) THEN 'Website'
+    WHEN cl.to_phone IN (${marks(google)}) OR call_source.source_type = 'google_ads' THEN 'Google Ads'
     WHEN call_source.source_type = 'google_lsa' AND call_source.is_active IS TRUE THEN 'Google LSA'
-    WHEN ${callAlias}.to_phone IN (${marks(meta)}) OR call_source.source_type = 'facebook' THEN 'Meta Ads'
-    WHEN ${callAlias}.to_phone IN (${marks(gbp)}) OR call_source.source_type = 'gbp' THEN 'Google Business Profile'
-    WHEN ${callAlias}.to_phone IN (${marks(offline)}) OR call_source.source_type = 'vehicle' THEN 'Offline'
-    WHEN ${callAlias}.to_phone IN (${marks(shared)}) THEN 'Source unknown'
-    WHEN ${callAlias}.to_phone IN (${marks(websites)})
+    WHEN cl.to_phone IN (${marks(meta)}) OR call_source.source_type = 'facebook' THEN 'Meta Ads'
+    WHEN cl.to_phone IN (${marks(gbp)}) OR call_source.source_type = 'gbp' THEN 'Google Business Profile'
+    WHEN cl.to_phone IN (${marks(offline)}) OR call_source.source_type = 'vehicle' THEN 'Offline'
+    WHEN cl.to_phone IN (${marks(shared)}) THEN ${callerLabel}
+    WHEN cl.to_phone IN (${marks(websites)})
       OR call_source.source_type IN ('spoke_site', 'website_organic')
       OR (call_source.source_type = 'main_site' AND call_source.domain IS NOT NULL)
       THEN 'Website'
-    ELSE 'Source unknown'
+    ELSE ${callerLabel}
   END`, [...shared, ...google, ...meta, ...gbp, ...offline, ...shared, ...websites]);
 }
 
@@ -355,13 +393,27 @@ function leadMatchesOwner(lead, linkage) {
   return !!lead && !(linkage.ownerId && lead.customer_id && String(linkage.ownerId) !== String(lead.customer_id));
 }
 
+// The linked lead with what sourceEvidenceForLead reads, joined as on the
+// Leads screen.
+function relatedLeadQuery(conn) {
+  return joinFirstContactLine(conn('leads').leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id'))
+    .whereNull('leads.deleted_at')
+    .select(
+      'leads.*',
+      'lead_sources.name as source_name',
+      'lead_sources.source_type',
+      'lead_sources.channel as source_channel',
+      conn.raw(`${DIALED_PHONE_SQL} as dialed_phone`),
+    );
+}
+
 async function loadRelatedLeads(conn, calls) {
   const linkageByCall = new Map(calls.map((call) => [call.id, leadLinkage(call)]));
   const stampedIds = [...new Set([...linkageByCall.values()]
     .filter((linkage) => linkage.kind === 'stamped')
     .map((linkage) => linkage.leadId))];
   const stampedRows = stampedIds.length
-    ? await conn('leads').whereIn('id', stampedIds).whereNull('deleted_at').select('id', 'status', 'customer_id')
+    ? await relatedLeadQuery(conn).whereIn('leads.id', stampedIds)
     : [];
   const stampedById = new Map(stampedRows.map((row) => [String(row.id), row]));
 
@@ -369,7 +421,7 @@ async function loadRelatedLeads(conn, calls) {
     .filter((linkage) => linkage.kind === 'sid')
     .map((linkage) => linkage.sid))];
   const sidRows = unstampedSids.length
-    ? await conn('leads').whereIn('twilio_call_sid', unstampedSids).whereNull('deleted_at').select('id', 'status', 'customer_id', 'twilio_call_sid')
+    ? await relatedLeadQuery(conn).whereIn('leads.twilio_call_sid', unstampedSids)
     : [];
   const bySid = new Map();
   for (const lead of sidRows) {
@@ -388,9 +440,61 @@ async function loadRelatedLeads(conn, calls) {
       if (candidates.length === 1) [lead] = candidates;
     }
     if (!leadMatchesOwner(lead, linkage)) lead = null;
-    result.set(call.id, lead ? { id: lead.id, status: lead.status || null } : null);
+    result.set(call.id, lead || null);
   }
   return result;
+}
+
+const isUnproven = (row) => row.direction === 'inbound' && sourceEvidence(row).kind === 'unknown';
+
+function firstCallId(call, firstCallByKey) {
+  const callerKey = call.direction === 'inbound' ? callableCallerKey(call.from_phone) : null;
+  return callerKey ? firstCallByKey.get(callerKey) || null : null;
+}
+
+// The caller's first call on file, when it is an earlier one.
+async function loadEarlierFirstCalls(conn, calls, firstCallByKey) {
+  const ids = [...new Set(calls
+    .map((call) => [String(call.id), firstCallId(call, firstCallByKey)])
+    .filter(([id, firstId]) => firstId && firstId !== id)
+    .map(([, firstId]) => firstId))];
+  if (!ids.length) return new Map();
+  const rows = await addSourceRegistryJoin(conn('call_log as cl'), conn)
+    .whereIn('cl.id', ids)
+    .select('cl.id', 'cl.to_phone', 'cl.metadata', 'cl.google_ads_call_resource_name', 'cl.created_at', ...sourceSelectColumns(conn));
+  return new Map(rows.map((row) => [String(row.id), row]));
+}
+
+// A linked lead's own proof. A lead that began with a call or text can carry the
+// evidence of a later website visit, which says nothing about how the caller
+// first came; a lead that began online counts only if it began before the call.
+function leadOrigin(lead, call) {
+  if (!lead) return null;
+  const at = new Date(lead.first_contact_at || lead.created_at);
+  const phoneOrigin = isPhoneOriginLead(lead);
+  if (!phoneOrigin && !(at < new Date(call.created_at))) return null;
+  return { at, evidence: sourceEvidenceForLead(phoneOrigin ? { ...lead, extracted_data: null } : lead) };
+}
+
+/**
+ * How the caller first came to Waves, for calls that prove no source
+ * themselves: the earlier of their first call to a dedicated line and the
+ * linked lead's verified evidence. It is shown beside the call and never as
+ * proof for it.
+ */
+async function loadOriginalSources(conn, calls, firstCallByKey, leadByCall) {
+  const unproven = calls.filter(isUnproven);
+  const firstCalls = await loadEarlierFirstCalls(conn, unproven, firstCallByKey);
+  return new Map(unproven.map((call) => {
+    const firstId = firstCallId(call, firstCallByKey);
+    const firstCall = firstId === String(call.id) ? null : firstCalls.get(firstId);
+    const [origin] = [
+      firstCall && { at: new Date(firstCall.created_at), evidence: sourceEvidence(firstCall) },
+      leadOrigin(leadByCall.get(call.id), call),
+    ].filter((entry) => entry && entry.evidence.kind !== 'unknown')
+      .sort((a, b) => a.at - b.at);
+    return [call.id, origin ? origin.evidence : null];
+  }));
 }
 
 async function decorateCalls(conn, calls) {
@@ -398,67 +502,80 @@ async function decorateCalls(conn, calls) {
     loadCallerHistory(conn, calls),
     loadRelatedLeads(conn, calls),
   ]);
+  const originByCall = await loadOriginalSources(conn, calls, firstCallByKey, leadByCall);
   return calls.map((raw) => {
-    const callerKey = raw.direction === 'inbound' ? callableCallerKey(raw.from_phone) : null;
-    const firstId = callerKey ? firstCallByKey.get(callerKey) : null;
+    const firstId = firstCallId(raw, firstCallByKey);
+    const lead = leadByCall.get(raw.id);
     return {
       ...stripPrivateSourceColumns(raw),
       caller_history: firstId ? (String(raw.id) === firstId ? 'first' : 'returning') : null,
-      source_evidence: sourceEvidence(raw),
-      related_lead: leadByCall.get(raw.id) || null,
+      source_evidence: displayEvidence(raw),
+      original_source: originByCall.get(raw.id) || null,
+      related_lead: lead ? { id: lead.id, status: lead.status || null } : null,
     };
   });
 }
 
-function shapeCurrentMonthRows(rows, window) {
+// One line of the month summary. New leads are counted by source, using the
+// source they first came from when this call proves none; every other unproven
+// call is counted by who called.
+function monthGroup(row, originByCall) {
+  const evidence = displayEvidence(row);
+  const segment = row._caller_type === 'new_lead' ? 'new_lead' : 'other';
+  if (!evidence.caller_type) return { segment, kind: evidence.kind, label: evidence.label, detail: evidence.detail };
+  if (segment === 'other') return { segment, kind: 'unknown', caller_type: evidence.caller_type, label: evidence.label, detail: '' };
+  const origin = originByCall.get(row.id);
+  if (origin) return { segment, kind: origin.kind, label: origin.label, detail: ['Originally', origin.detail].filter(Boolean).join(' · ') };
+  const { kind, label, detail } = sourceEvidence(row);
+  return { segment, kind, label, detail: `Dialed line · ${detail}` };
+}
+
+function shapeCurrentMonthRows(rows, window, originByCall = new Map()) {
   const groups = new Map();
-  let total = 0;
   for (const row of rows) {
-    const count = Number(row.count) || 0;
-    const evidence = sourceEvidence(row);
-    const key = [evidence.kind, evidence.label, evidence.detail].join('\u0000');
+    const group = monthGroup(row, originByCall);
+    const key = [group.segment, group.kind, group.label, group.detail].join('\u0000');
     const existing = groups.get(key);
-    if (existing) existing.count += count;
-    else groups.set(key, { kind: evidence.kind, label: evidence.label, detail: evidence.detail, count });
-    total += count;
+    if (existing) existing.count += 1;
+    else groups.set(key, { ...group, count: 1 });
   }
   return {
     timezone: window.timezone,
     start: window.start,
     end_exclusive: window.end_exclusive,
-    total,
+    total: rows.length,
     sources: [...groups.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label) || a.detail.localeCompare(b.detail)),
   };
 }
 
+async function loadMonthOrigins(conn, rows) {
+  const ids = rows.filter((row) => row._caller_type === 'new_lead' && sourceEvidence(row).kind === 'unknown').map((row) => row.id);
+  if (!ids.length) return new Map();
+  const calls = await conn('call_log as cl').whereIn('cl.id', ids).select(
+    'cl.id', 'cl.direction', 'cl.from_phone', 'cl.to_phone', 'cl.created_at', 'cl.metadata',
+    'cl.customer_id', 'cl.twilio_call_sid', 'cl.processing_status', 'cl.processing_token',
+  );
+  const [firstCallByKey, leadByCall] = await Promise.all([loadCallerHistory(conn, calls), loadRelatedLeads(conn, calls)]);
+  return loadOriginalSources(conn, calls, firstCallByKey, leadByCall);
+}
+
 async function loadCurrentMonth(conn, now = new Date()) {
   const window = currentETMonthWindow(now);
-  let query = conn('call_log as cl')
+  const query = conn('call_log as cl')
     .where('cl.direction', 'inbound')
     .where('cl.created_at', '>=', window.startInstant)
     .where('cl.created_at', '<', window.endInstant)
     .modify((qb) => whereNotSandboxCall(qb, 'cl.source'));
-  query = addSourceRegistryJoin(query, conn, 'cl');
-  const rows = await query
-    .select(
-      'cl.to_phone',
-      ...sourceSelectColumns(conn),
-      conn.raw("(NULLIF(BTRIM(cl.google_ads_call_resource_name), '') IS NOT NULL) as _google_ads_call_confirmed"),
-      conn.raw("cl.metadata->>'numberType' as _recorded_number_type"),
-      conn.raw("cl.metadata->>'location' as _recorded_location"),
-      conn.raw("cl.metadata->>'domain' as _recorded_domain"),
-    )
-    .count({ count: '*' })
-    .groupBy(
-      'cl.to_phone',
-      'call_source.name',
-      'call_source.source_type',
-      'call_source.domain',
-      'call_source.landing_page_url',
-      'call_source.is_active',
-    )
-    .groupByRaw("(NULLIF(BTRIM(cl.google_ads_call_resource_name), '') IS NOT NULL), cl.metadata->>'numberType', cl.metadata->>'location', cl.metadata->>'domain'");
-  return shapeCurrentMonthRows(rows, window);
+  const rows = await addSourceRegistryJoin(query, conn).select(
+    'cl.id',
+    'cl.to_phone',
+    ...sourceSelectColumns(conn),
+    conn.raw("(NULLIF(BTRIM(cl.google_ads_call_resource_name), '') IS NOT NULL) as _google_ads_call_confirmed"),
+    conn.raw("cl.metadata->>'numberType' as _recorded_number_type"),
+    conn.raw("cl.metadata->>'location' as _recorded_location"),
+    conn.raw("cl.metadata->>'domain' as _recorded_domain"),
+  );
+  return shapeCurrentMonthRows(rows, window, await loadMonthOrigins(conn, rows));
 }
 
 module.exports = {
@@ -471,6 +588,7 @@ module.exports = {
     CALLER_KEY_SQL,
     callableCallerKey,
     currentETMonthWindow,
+    displayEvidence,
     leadLinkage,
     leadMatchesOwner,
     relatedLeadId,

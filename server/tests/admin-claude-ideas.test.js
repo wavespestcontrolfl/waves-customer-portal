@@ -172,8 +172,8 @@ describe('routes', () => {
     expect(filtered.metadata.sentToClaude.records).toEqual({ propertyId: CUSTOMER });
     expect(filtered.metadata.sentToClaude).not.toHaveProperty('viewedDate');
     expect(filtered.metadata.sentToClaude.pasted).toBe(false);
-    const all = await sendWith({ ids: { customer_id: CUSTOMER, property_id: CUSTOMER, estimate_id: CUSTOMER, appointment_id: CUSTOMER, product_id: CUSTOMER } });
-    expect(Object.keys(all.metadata.sentToClaude.records)).toEqual(['customerId', 'propertyId', 'estimateId', 'appointmentId', 'productId']);
+    const all = await sendWith({ ids: { customer_id: CUSTOMER, property_id: CUSTOMER, estimate_id: CUSTOMER, appointment_id: CUSTOMER, product_id: CUSTOMER, invoice_id: CUSTOMER, lead_id: CUSTOMER } });
+    expect(Object.keys(all.metadata.sentToClaude.records)).toEqual(['customerId', 'propertyId', 'estimateId', 'appointmentId', 'productId', 'invoiceId', 'leadId']);
   });
 
   test('a bad idea is refused with its reason and writes nothing', async () => {

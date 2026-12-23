@@ -40,9 +40,11 @@ brand-new row and returns 409 once the placeholder owns the email, and
    field eligibility are separate on purpose: an office admin stays active
    without ever becoming dispatchable, and a trainee can sign in before they
    take work.
-5. Team tab → **Capabilities**: every hire starts with all five dispatch
-   categories (general pest, mosquito, lawn/tree & shrub, rodent,
-   termite/WDO) at *Needs review* — auto-dispatch may still place them there
+5. Team tab → **Capabilities**: a hire starts with all six dispatch
+   categories (general pest, mosquito, lawn/tree & shrub, rodent trapping and
+   bait, rodent exclusion, termite/WDO) at *Needs review*, except that a job
+   title with "Pest" and no lawn or tree word starts lawn and exclusion at
+   *Off*. At *Needs review* auto-dispatch may still place them there
    but scores those stops lower. Mark a category *Qualified* once you have
    seen them do it; *Off* stops auto-dispatch from offering them that work
    (visits already assigned are listed for manual reassignment, never
@@ -195,8 +197,10 @@ to it is lost.
 3. **What then happens** (gate on): a text to the line rings the office bell
    and sits in `/admin/communications` as today AND shows on the tech's home
    screen as a kept card ("Text on your line") with a push; a call rings the
-   tech's cell for 20 s with the press-1 screen, then the office forward list,
-   then voicemail. The customer card / Save-contact vCard carries the line.
+   tech's cell for 15 s with the press-1 screen, then the office forward list,
+   then voicemail. On a day the tech does not work (Work days below, or marked
+   out) the cell and the push stay quiet and the office list rings straight
+   away; the text card waits. The customer card / Save-contact vCard carries the line.
 4. **Who-answered attribution**: add the tech's cell to
    `WAVES_CSR_NUMBER_MAP` (`+1…:Name`) so a call they accept is scored under
    their name instead of *Unknown*.
@@ -230,7 +234,11 @@ the schedule save, board drag and assign go through and show a warning line
 ("<Name> does not work on Fridays."). The open-visit nudge still reaches a
 tech who really holds a visit on an off day. Gate off: the setting is ignored.
 
-## Service lines (`GATE_SERVICE_LINE_MAP=shadow`)
+## Service lines (`GATE_SERVICE_LINE_MAP`, off until Jan 18)
+
+Removed from production on 2026-12-14. For Tech #2 the plan is Home = Tech #2 and Gap = Adam on every line (owner
+2026-12-22: he takes all visits, Adam takes the overflow); the steps are in `docs/tech2-jan1-switchboard.md`. Do not
+set it to `live` while the card names only one technician: new bookings would then be offered only that technician.
 
 With the gate on `shadow`, the Team tab shows a "Service lines" card (admin only): a
 Home tech and a Gap tech for each of General pest, Mosquito, Lawn / tree & shrub, Rodent
@@ -248,8 +256,19 @@ is retired and redirects there. What the role may reach is an allow-list in
 `server/middleware/technician-scope.js`: their own schedule and visits,
 timesheet and mileage, texts with customers on their own visits, promises,
 protocols, the knowledge base, equipment and inventory stock reads, and the
-job-card restock request. Vendor prices, job costs, invoices (beyond the
-pay-at-the-visit calls), pricing, revenue, marketing, settings and the
+job-card restock request. With **Can handle billing** ticked on the Team tab
+(and `GATE_TECH_BILLING` on) they may also switch a customer on their route to
+annual prepay, record a cash or check payment, void an invoice and refund a payment
+(customer profile, Billing tab); the admins
+get a Billing bell each time. With **Can use office messages** ticked (no gate;
+off for everyone until an admin ticks it) they work Messages like the office:
+texts with every customer and unknown number, calls, recordings and calling back
+from the Waves line, voicemail, the Portal tab, the Queue and every promise.
+Texts and portal items about bills or payments, job applicants, company email,
+templates, call routing, scheduled sends, blocking a number and exports stay
+admin-only. Such a technician hears whole recordings, and a call can include
+billing talk. Calling back rings their own cell, so the **Phone** on their Team
+row must be filled in. Vendor prices, job costs, other invoice work, pricing, revenue, marketing, settings and the
 estimates pipeline are admin-only. The allow-list is enforced when
 `GATE_STAFF_DEFAULT_DENY` is on (a technician gets a 403 off the list); with
 it off the same list only drives a "would-deny" log. The full rendered list

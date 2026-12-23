@@ -1,16 +1,10 @@
 // admin-ui-standard: v1
 import { useState } from 'react';
 import { X } from 'lucide-react';
+import AdminLink from './AdminLink';
 import '../../styles/admin-bell.css';
+import { titleWithoutArea } from '../../lib/adminAlertRow';
 import AdminBellActions, { AdminVoicemailListen, MoreToggleButton } from './AdminBellActions';
-
-// The area shows once, on the meta line: a title written as "<Area> — <rest>" drops that prefix.
-function titleWithoutArea(title, area) {
-  const prefix = area ? `${area} \u2014 ` : '';
-  if (!prefix || !title.startsWith(prefix)) return title;
-  const rest = title.slice(prefix.length);
-  return rest.charAt(0).toUpperCase() + rest.slice(1);
-}
 
 function AdminPushStrip({ enabling, error, onClick }) {
   return (
@@ -28,9 +22,9 @@ function AdminPushStrip({ enabling, error, onClick }) {
 function AdminBellMetaRow({ n, area, customerName, timeAgo }) {
   const stop = (e) => e.stopPropagation();
   const customer = n.customer?.id ? (
-    <a href={`/admin/customers?customerId=${encodeURIComponent(n.customer.id)}`} onClick={stop} onKeyDown={stop}>
+    <AdminLink href={`/admin/customers?customerId=${encodeURIComponent(n.customer.id)}`} onClick={stop} onKeyDown={stop}>
       {customerName}
-    </a>
+    </AdminLink>
   ) : customerName;
   const parts = [
     area && <span key="area" data-testid="area-chip" className="admin-bell-area">{area}</span>,
@@ -146,7 +140,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
   );
 }
 
-function RecentlyDoneSection({
+export function RecentlyDoneSection({
   isAdminRole, doneOpen, toggleDone, doneLoading, doneError, doneNote, doneRows, doneNext,
   loadDone, reopenDone, displayTitle, timeAgo,
 }) {
@@ -184,7 +178,7 @@ function RecentlyDoneSection({
           ))}
           {!doneLoading && (doneNext || retry) && (
             <button type="button" className="admin-bell-btn admin-bell-btn--primary waves-focus-ring" onClick={() => loadDone({ more: Boolean(doneNext) })}>
-              {retry ? 'Try again' : 'Load more done'}
+              {retry ? 'Retry' : 'Load more done'}
             </button>
           )}
         </div>
@@ -203,7 +197,7 @@ function AdminBellBody({
       <div className="admin-bell-empty">
         <div style={{ marginBottom: 12 }}>Notifications couldn&apos;t be loaded.</div>
         <button type="button" className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring" onClick={loadNotifications}>
-          Try again
+          Retry
         </button>
       </div>
     );
@@ -226,7 +220,7 @@ function AdminBellBody({
         <div className="admin-bell-footer-block">
           {moreFailed && <div role="alert" className="admin-bell-error" style={{ marginBottom: 8 }}>Older notifications couldn&apos;t be loaded.</div>}
           <button type="button" className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring" onClick={loadMore} disabled={loadingMore}>
-            {loadingMore ? 'Loading\u2026' : moreFailed ? 'Try again' : 'Load more'}
+            {loadingMore ? 'Loading\u2026' : moreFailed ? 'Retry' : 'Load'}
           </button>
         </div>
       )}
@@ -237,14 +231,14 @@ function AdminBellBody({
             onClick={() => handlers.openLink('/admin/dispatch?tab=schedule&view=follow-ups')}>
             Schedule follow-ups
           </button>
-          <a href="/admin/alerts" className="admin-bell-settings-link waves-focus-ring" onClick={onClose}>
+          <AdminLink href="/admin/alerts" className="admin-bell-settings-link waves-focus-ring" onClick={onClose}>
             See all alerts {'\u2192'}
-          </a>
+          </AdminLink>
         </div>
       )}
       {settingsHref && (
         <div className="admin-bell-footer-block">
-          <a href={settingsHref} className="admin-bell-settings-link waves-focus-ring">Notification settings {'\u2192'}</a>
+          <AdminLink href={settingsHref} className="admin-bell-settings-link waves-focus-ring">Notification settings {'\u2192'}</AdminLink>
         </div>
       )}
     </>

@@ -11,6 +11,7 @@ const { isEnabled } = require('../config/feature-gates');
 const inbound = require('../services/referral-inbound');
 const thankYouNotes = require('../services/referral-thank-you-notes');
 const { form1099ThresholdCents } = require('../services/form-1099-threshold');
+const { applyListSearch } = require('../services/list-search-sql');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -64,6 +65,17 @@ router.get('/stats', async (req, res, next) => {
 // =========================================================================
 const PROMOTERS_DEFAULT_LIMIT = 50;
 const PROMOTERS_MAX_LIMIT = 200;
+const PROMOTER_SEARCH = {
+  nameExprs: ['referral_promoters.first_name', 'referral_promoters.last_name'],
+  textExprs: [
+    'referral_promoters.first_name',
+    'referral_promoters.last_name',
+    "CONCAT_WS(' ', referral_promoters.first_name, referral_promoters.last_name)",
+    'referral_promoters.customer_phone',
+    'referral_promoters.referral_code',
+  ],
+  phoneExprs: ['referral_promoters.customer_phone'],
+};
 
 // Positive whole number from a query value. Undefined -> fallback. Anything
 // else that is not a plain positive integer -> null (the caller answers 400),
@@ -98,18 +110,7 @@ router.get('/promoters', async (req, res, next) => {
 
     if (status !== 'all') query = query.where('referral_promoters.status', status);
 
-    if (search) {
-      const s = `%${search}%`;
-      query = query.where(function () {
-        this.whereILike('referral_promoters.first_name', s)
-          .orWhereILike('referral_promoters.last_name', s)
-          // A full name ("Jane Smith") spans both columns, as the old
-          // client-side filter matched it.
-          .orWhereRaw("concat_ws(' ', referral_promoters.first_name, referral_promoters.last_name) ILIKE ?", [s])
-          .orWhereILike('referral_promoters.customer_phone', s)
-          .orWhereILike('referral_promoters.referral_code', s);
-      });
-    }
+    if (search) query = applyListSearch(query, search, PROMOTER_SEARCH);
 
     // Fetch one extra row to learn whether a next page exists without a
     // second count query that could disagree with the page.

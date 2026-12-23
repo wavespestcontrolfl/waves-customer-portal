@@ -14,20 +14,23 @@ import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-t
 import { UNIT_CHOICES, isOutOfStock } from '../../lib/fast-complete-products';
 import { elapsedSince } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
-import { normalizeApplicationMethod } from '../../lib/product-rate-prefill';
+import { methodsForProduct, normalizeApplicationMethod } from '@application-method';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { getAdminUser } from '../../lib/adminAuth';
+import { onStopPhotosChanged } from '../../lib/glasses-stop-photos';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import DictationButton from './DictationButton';
 import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
-import { Search } from 'lucide-react';
-import { HeaderMetaLines, resolveHeaderContact } from './FastCompleteHeaderParts';
+import { WavesFace } from '../WavesIcons';
+import { HeaderMetaLines, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
+import VisitReviewCode from './VisitReviewCode';
+import { usePaidByTap } from '../../lib/tap-paid-visits';
 
 // Tips shown before the tech searches or opens the whole list.
 // Mirrors MAX_CUSTOM_TIP_CHARS (server tip-library.js): the server rejects a
@@ -72,10 +75,13 @@ export function withFreshStock(product, fresh) {
 // The photo manager opens over the sheet. While it is up the sheet is inert
 // and hidden from assistive tech, the way the photo manager treats its own
 // marks dialog; `version` moves on each close so the count is read again.
-export function usePhotoManager() {
+export function usePhotoManager(service) {
+  const serviceId = service?.id;
   const [state, setState] = useState({ isOpen: false, version: 0 });
   const open = useCallback(() => setState((prev) => ({ ...prev, isOpen: true })), []);
   const close = useCallback(() => setState((prev) => ({ isOpen: false, version: prev.version + 1 })), []);
+  // A glasses photo that joins the visit while the sheet is open is read again too.
+  useEffect(() => onStopPhotosChanged(serviceId, () => setState((prev) => ({ ...prev, version: prev.version + 1 }))), [serviceId]);
   return { ...state, open, close, hiddenProps: state.isOpen ? { 'aria-hidden': true, inert: '' } : {} };
 }
 
@@ -139,6 +145,7 @@ export function customerNameOf(visit, service) {
 // `suspended` (owner 2026-10-09): the appointment details sheet is open over
 // this visit. The sheet stays mounted, so everything entered is kept, but it is
 // hidden and inert until Details closes.
+// `details`: { open, disabled } for the contact row's Details button.
 export function FastCompleteFrame({
   isMobile,
   dialogRef,
@@ -149,6 +156,7 @@ export function FastCompleteFrame({
   dialogClassName,
   darkSurface = false,
   suspended = false,
+  details = null,
   onInputCapture,
   onChangeCapture,
   onClickCapture,
@@ -193,7 +201,7 @@ export function FastCompleteFrame({
           </div>
         )}
         <div style={{ display: 'contents' }} {...(confirmingDiscard ? { 'aria-hidden': true, inert: '' } : {})}>
-          {children}
+          <VisitDetailsContext.Provider value={details}>{children}</VisitDetailsContext.Provider>
         </div>
       </section>
     </UiSurface>
@@ -278,17 +286,15 @@ export function useFastCompleteCloseGuard({ blocked = false, skipConfirm = false
 // unverified, and when the visit drifted (customer, date, property, service or
 // status: the sheet's blockedReason) it is stale. A cancel or move there would
 // act on the current visit by id while showing the old one, so Details is
-// withheld in all three cases.
-export function detailsHandler(ctx, onViewDetails) {
-  return ctx?.loading || ctx?.loadError || ctx?.blockedReason ? undefined : onViewDetails;
+// withheld in all three cases, and once the visit is saved (`done`).
+export function detailsHandler(ctx, onViewDetails, done) {
+  return done || ctx?.loading || ctx?.loadError || ctx?.blockedReason ? undefined : onViewDetails;
 }
 
 // `fullFormOffered` (the pest sheet, owner 2026-10-08): false hides the Full
 // form button until the sheet itself says the visit needs the full form.
-// `onViewDetails` (owner 2026-10-09): a Details pill, shown while the visit is
-// open, that opens the appointment details sheet (quick move, cancel,
-// reschedule, price edit) — the same one the full form's Details pill and the
-// lawn sheet open. Absent (the tech portal mounts no such sheet) = no pill.
+// The title is centred between Close and Full form; Details sits in the contact
+// row (VisitDetailsContext, owner 2026-12-22).
 // The customer's phone as (941) 555-0100; any other shape shows as stored.
 function phoneLabel(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
@@ -347,40 +353,30 @@ export function VisitBody({ service, ctx, children, contact, showFieldContact = 
   );
 }
 
-export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onViewDetails, onClose, fullFormOffered = true, bodyContact = false }) {
+export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onClose, fullFormOffered = true, bodyContact = false }) {
   const compact = useAdminPortalShellClass() && bodyContact;
-  const detailsDisabled = locked || dictationPending;
   const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
   const contactLinks = contactLinksOf(resolveHeaderContact(contact, service), keepsClassicCompleteSheet(service));
   return (
-    <header className={cn('tech-visit-header', compact && 'tech-visit-header--compact')}>
-      <div className="tech-visit-header-text">
-        <h2 id={titleId} className="tech-visit-title">{title}</h2>
-        {compact ? (
-          done && <CompleteServiceContactBlock service={service} visit={visit} contact={contact} />
-        ) : (
-          <>
-            <HeaderMetaLines
-              service={service} visit={visit} contact={contact} customerName={customerNameOf(visit, service)}
-              address={address} contactLinks={contactLinks} done={done} onViewDetails={onViewDetails} detailsDisabled={detailsDisabled}
-            />
-            {!done && <SheetAccessCodes service={service} />}
-          </>
+    <header className={cn('tech-visit-header tech-visit-header--centered', compact && 'tech-visit-header--compact')}>
+      <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} aria-label="Close">×</Button>
+      <h2 id={titleId} className="tech-visit-title">{title}</h2>
+      <div className="tech-visit-header-actions">
+        {!done && fullFormOffered && (
+          <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={locked || dictationPending}>Full form</Button>
         )}
       </div>
-      {/* Details and Full form share one group that wraps (stacks) on a narrow
-          phone, so neither is clipped beside the title and the close button. */}
-      {!done && (
-        <div className="tech-visit-header-actions">
-          {onViewDetails && (
-            <Button variant="ghost" className="tech-visit-action" onClick={() => onViewDetails()} disabled={detailsDisabled}>Details</Button>
-          )}
-          {fullFormOffered && (
-            <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={detailsDisabled}>Full form</Button>
-          )}
+      {compact ? (
+        done && <div className="tech-visit-header-text"><CompleteServiceContactBlock service={service} visit={visit} contact={contact} /></div>
+      ) : (
+        <div className="tech-visit-header-text">
+          <HeaderMetaLines
+            service={service} visit={visit} customerName={customerNameOf(visit, service)}
+            address={address} contactLinks={contactLinks} done={done}
+          />
+          {!done && <SheetAccessCodes service={service} />}
         </div>
       )}
-      <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} aria-label="Close">×</Button>
     </header>
   );
 }
@@ -402,22 +398,25 @@ function SpotFlagReviewLink({ response }) {
   if (!href) return null;
   return (
     <a className="ui-btn ui-btn-secondary tech-visit-action tech-visit-wide" href={href}>
-      {flag.estimateId ? 'Review estimate' : 'Review yard lead'}
+      {flag.estimateId ? 'Estimate' : 'Lead'}
     </a>
   );
 }
 
-export function SavedView({ service, summary, notice, response, onCompleted, children }) {
+// Only what still needs someone (owner 2026-12-23): the header already names the visit, so with nothing left there is no card.
+export function SavedView({ service, notice, response, onCompleted, reviewCode = true, children }) {
   const advisories = completionAdvisoriesOf(response);
+  const paidByTap = usePaidByTap(service?.id);
+  const [texting, setTexting] = useState(false);
+  const nextStop = texting ? { variant: 'secondary' } : { className: 'tech-visit-complete' }; // Send is the solid button then
   return (
-    <div className="tech-visit-body">
-      <div className="tech-visit-card">
-        <p className="tech-visit-muted">{[service?.address, service?.timeLabel].filter(Boolean).join(' · ') || 'This visit'}</p>
-        <p>{summary}</p>
+    <div className="tech-visit-body" data-testid="fast-complete-sent">
+      <div className="tech-visit-card empty:hidden [&>p:last-child]:!mb-0">
         {notice && <p className="tech-visit-muted tech-visit-status--warn" role="status">{notice}</p>}
         {advisories.map((text) => <p key={text} className="tech-visit-muted tech-visit-status--warn" role="status">{text}</p>)}
         {children}
       </div>
+      {reviewCode && paidByTap && <div className="tech-visit-card empty:hidden"><VisitReviewCode visitId={service?.id} texting={texting} setTexting={setTexting} /></div>}
       <div className="tech-visit-actions">
         <SpotFlagReviewLink response={response} />
         {service?.driveway?.nextLabel && service?.driveway?.onOpenNextAfterSave && (
@@ -425,7 +424,7 @@ export function SavedView({ service, summary, notice, response, onCompleted, chi
             {`Next: ${service.driveway.nextLabel} →`}
           </Button>
         )}
-        <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={() => onCompleted?.()}>Next stop</Button>
+        <Button {...nextStop} className={cn('tech-visit-action tech-visit-wide', nextStop.className)} onClick={() => onCompleted?.()}>Next stop</Button>
       </div>
     </div>
   );
@@ -664,7 +663,25 @@ const SPRAY_METHODS = new Set(['broadcast_spray', 'foliar_spray', 'perimeter_spr
  * picks another method is changing it, not taking a default.
  */
 export function startMethodFor(product, method) {
+  if (!method) {
+    // One way to go down (a granule, a liquid feed): it starts there, with nothing to pick.
+    const ways = methodsForProduct(product, 'lawn');
+    return ways?.length === 1 ? ways[0] : method;
+  }
   return isGranularProduct(product) && SPRAY_METHODS.has(normalizeApplicationMethod(method)) ? 'granular_broadcast' : method;
+}
+
+/**
+ * The screen's ways that fit this product (shared/application-method.cjs), or all of them when the
+ * catalog does not say what it is. `keep` are the row's own ways (the plan's, the one recorded or
+ * picked), which always show.
+ */
+export function fittingChoices(choices, product, line, keep = [], unknown = choices) {
+  const fit = methodsForProduct(product, line);
+  const fitting = fit ? choices.filter((choice) => fit.includes(choice.value)) : [];
+  const shown = fitting.length ? fitting : unknown;
+  const extra = [...new Set(keep.filter(Boolean))].filter((value) => !shown.some((choice) => choice.value === value));
+  return [...shown, ...extra.map((value) => choices.find((choice) => choice.value === value) || { value, label: methodLabel(value) })];
 }
 
 /** The context's method list, or the common three when it has none. */
@@ -850,6 +867,9 @@ export function useProductPicker({ products, waiting = null, waitingNote = null,
 // a phone or beside an extra action (`children`, e.g. "Check stock").
 // `reasonInButton` (the lawn sheet): a short reason is the disabled button's
 // own label instead of a line above it. `warnings`: lines that do not hold the button.
+// The one button that finishes a visit, on every complete sheet (owner 2026-12-23).
+export const SEND_LABEL = 'Send and finish';
+
 export function CompleteFooter({ submission, missingReason, warn, warnings = [], statusStrip, label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
   return (
     <footer className="tech-visit-footer tech-visit-footer--stacked" {...coverProps}>
@@ -945,7 +965,7 @@ export function RecoveredCompletion({ submission }) {
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback">{submission.error}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Try again</Button>
+          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Retry</Button>
         </div>
       </div>
     );
@@ -1189,7 +1209,7 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
 function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, onPick }) {
   const input = (
     <Input
-      className={quiet ? 'tech-visit-control !pl-10' : 'tech-visit-control'}
+      className={quiet ? 'tech-visit-control !pl-10 !pr-10' : 'tech-visit-control !pr-10'}
       type="search"
       aria-label={quiet ? 'Search tips' : undefined}
       value={query}
@@ -1199,7 +1219,7 @@ function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, on
   );
   return (
     <>
-      {quiet ? <div className="ui-field tech-visit-field relative"><Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
+      {quiet ? <div className="ui-field tech-visit-field relative"><WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
       <div className="tech-visit-tip-list">
         {results.map((tip) => (
           <TipOption key={tip.id} tip={tip} library={library} pressed={false} locked={locked} onPick={onPick} />

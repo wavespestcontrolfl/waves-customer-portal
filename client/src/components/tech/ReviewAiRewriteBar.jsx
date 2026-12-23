@@ -12,7 +12,7 @@ function AiOptionsRow({ options, activeIndex, onPick, onCycle, disabled }) {
   return (
     <div className="tech-followup-chips" role="group" aria-label="AI review options" style={{ alignItems: 'center' }}>
       <Button type="button" variant="secondary" className="tech-visit-action" disabled={disabled} onClick={onCycle}>
-        {`Try another (${activeIndex + 1}/${options.length})`}
+        {`Another (${activeIndex + 1}/${options.length})`}
       </Button>
       {options.map((opt, idx) => (
         <button
@@ -136,7 +136,7 @@ export default function ReviewAiRewriteBar({ meta, state, parsedDays, disabled, 
 
   const handleGenerate = async () => {
     const cue = String(state.reviewCustomNote || '').trim();
-    if (cue.length < 2) return setError('Type a 2-word note first (e.g. "mud daubers") or tap a Quick mention chip.');
+    if (cue.length < 2) return setError('Type a 2-word note first (e.g. "mud daubers").');
     if (typeof request !== 'function') return setError('AI rewrite is unavailable on this screen.');
     const myReq = reqIdRef.current + 1;
     reqIdRef.current = myReq;

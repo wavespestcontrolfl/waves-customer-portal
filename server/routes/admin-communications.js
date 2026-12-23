@@ -8,7 +8,12 @@ const { websiteLineRefusal } = require('../services/website-line-contact');
 const { findKnownCallerCustomer } = require('../utils/known-caller-phone');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
-const { isTechnicianRequest, technicianServicesCustomer, technicianCustomerIdsSubquery } = require('../services/technician-visit-scope');
+const { isTechnicianRequest, technicianCustomerIdsSubquery } = require('../services/technician-visit-scope');
+const {
+  ownRouteOnly, readsAllMessages, officeMessagesAccess, mayMessageCustomer, closedProfiles, anyStillWaiting,
+} = require('../services/tech-messages');
+const { technicianLinkStep, technicianTextLinkRefusal, ownRouteCustomerIds, productLabelLinks } = require('../services/tech-quick-links');
+const { TECH_HIDDEN_BILLING_TYPE_RE, isTechnicianHiddenBillingMessage, isBillingDraft } = require('../services/tech-visit-texts');
 const { hideRecruitingThreadsFromNonAdmin, isRecruitingPhone, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
 const { resolveLocation } = require('../config/locations');
 const { applyListSearch } = require('../services/list-search-sql');
@@ -31,7 +36,7 @@ const {
 } = require('../services/sms-pending-conversations');
 const { loadComposerThreadSupplement } = require('../services/communications-thread-context');
 const { logPage } = require('../services/inbox-preview');
-const { resolveVerifiedOutboundAttachments } = require('../services/sms-media');
+const { resolveStaffTextMedia } = require('../services/sms-media');
 const { alertTwilioFailure } = require('../services/twilio-failure-alerts');
 const { placeBridgeCall } = require('../services/call-bridge');
 const { etDateString, etParts } = require('../utils/datetime-et');
@@ -66,18 +71,29 @@ const {
 // Technician texting scope (owner 2026-10-02, codex #5568 r2 P1): a technician
 // reads and sends texts only with customers on their own current/recent
 // route. 404 (not 403) when a named customer is out of scope — existence must
-// not leak. Admins are unscoped.
+// not leak. Admins are unscoped. A technician who may use office messages
+// (owner 2026-12-22, services/tech-messages.js) texts every customer and a
+// number with no customer behind it.
 async function technicianCustomerGuard(req, res, customerId) {
   if (!isTechnicianRequest(req)) return true;
   if (!customerId) {
+    if (readsAllMessages(req)) return true;
     res.status(403).json({ error: 'Pick the customer first — technicians text customers on their own route', code: 'TECHNICIAN_SCOPE' });
     return false;
   }
-  if (!(await technicianServicesCustomer(req, customerId))) {
+  if (!(await mayMessageCustomer(req, customerId))) {
     res.status(404).json({ error: 'Customer not found' });
     return false;
   }
   return true;
+}
+
+// The same for a text, which may carry a customer's personal link only while technicians may text those.
+async function technicianTextGuard(req, res, customerId, text) {
+  if (!(await technicianCustomerGuard(req, res, customerId))) return false;
+  const error = await technicianTextLinkRefusal(req, text);
+  if (error) res.status(403).json({ error, code: 'TECHNICIAN_SCOPE' });
+  return !error;
 }
 
 // Technician billing-SMS privacy filter (owner 2026-11-29): technicians never
@@ -85,11 +101,7 @@ async function technicianCustomerGuard(req, res, customerId) {
 // Communications -> Log. SQL filters before pagination/search; JS provides
 // defense-in-depth for PANs/card credentials, financial checks, and billing phrasing
 // without hiding operational requests ("check the bait station", "sent a photo").
-const TECH_HIDDEN_BILLING_TYPE_RE = '(invoice|payment|billing|autopay|dunning|collection|receipt|balance|card_on_file|card_request|card_expir|card_declin|card_fail|card_enroll|prepay|setup_fee|refund|charge|statement|payer|bank_verif|ach_|late_payment)';
 const TECH_HIDDEN_BILLING_BODY_RE = '(\\y(bills?|billed|billing|invoices?|invoiced|charges?|charged|charging|cards?|payments?|pay|pays|paying|paid|payable|refunds?|refunded|prices?|priced|pricing|costs?|balance|balances|owe|owes|owed|owing|autopay|auto-pay|receipts?|deposits?|cash|venmo|zelle|fees?|dues|ach|e-?check|overdue|delinquent|collections?|stripe)\\y|past\\s+due|\\$\\s?[0-9]|\\y[0-9][0-9,]*(\\.[0-9]{1,2})?\\s*(dollars?|bucks)\\y)';
-const TECH_HIDDEN_BILLING_TYPE_JS_RE = new RegExp(TECH_HIDDEN_BILLING_TYPE_RE, 'i');
-const TECH_HIDDEN_BILLING_EXTRA_JS_RE = /\b(?:auto[- ]?pay|past\s+due|overdue|delinquent|collections?|ach|e-?check|bank\s+transfer|wire\s+transfer|direct\s+debit|credit\s+memo|stripe|quickbooks|dues|(?:paper|personal|business|cashier'?s?)\s+check|check\s+(?:payment|number|#|in\s+the\s+mail|is\s+in\s+the\s+mail|mailed|cleared|bounced|returned|payable|for\s+\$)|(?:mail(?:ed|ing)?|send(?:ing)?|sent|wrote|write|writing|left|leave|drop(?:ped|ping)?|deposit(?:ed|ing)?|cash(?:ed|ing)?)\s+(?:a\s+|the\s+|my\s+|our\s+|your\s+)?checks?)\b/i;
-const TECH_HIDDEN_FOREIGN_BILLING_RE = /(?<![\p{L}])(?:pag(?:o|os|ar|ue|u[eé]|ó|amos|aron|ado|ada|amento|amentos|ou|uei)|paiements?|pay[ée]e?s?|factura|facturas|fatura|faturas|facture|factures|saldo|saldos|solde|dinero|dinheiro|argent|cobr(?:o|os|ar|amos|aron|ado|ada|anza|é|ó)|tarjeta|cart[aã]o|deuda|d[ií]vida|dette|reembols\p{L}*|rembours\p{L}*)(?![\p{L}])/iu;
 
 function applyTechnicianBillingSmsFilter(query, req) {
   if (!isTechnicianRequest(req)) return query;
@@ -99,22 +111,6 @@ function applyTechnicianBillingSmsFilter(query, req) {
     .whereRaw("COALESCE(messages.metadata->>'original_message_type', '') !~* ?", [TECH_HIDDEN_BILLING_TYPE_RE])
     .whereRaw("COALESCE(messages.metadata->>'billingDeliveryCategory', '') = ''")
     .whereRaw("COALESCE(messages.body, '') !~* ?", [TECH_HIDDEN_BILLING_BODY_RE]);
-}
-
-function isTechnicianHiddenBillingMessage(row) {
-  const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
-  if (TECH_HIDDEN_BILLING_TYPE_JS_RE.test(String(row?.message_type || ''))
-    || TECH_HIDDEN_BILLING_TYPE_JS_RE.test(String(meta.original_message_type || ''))) {
-    return true;
-  }
-  if (meta.billingDeliveryCategory) return true;
-  const body = String(row?.body || '');
-  if (!body) return false;
-  const { hasMoneyWords, hasCardCredentials } = require('../services/tech-visit-texts');
-  return hasMoneyWords(body)
-    || hasCardCredentials(body)
-    || TECH_HIDDEN_BILLING_EXTRA_JS_RE.test(body)
-    || TECH_HIDDEN_FOREIGN_BILLING_RE.test(body);
 }
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -655,35 +651,14 @@ async function sendSmsHandler(req, res, next) {
     // email_leg_owed_at is never stamped.
     reviewRequestEmail = false;
     const cleanBody = typeof body === 'string' ? body.trim() : '';
-    const hasRawMediaUrls = Array.isArray(mediaUrls) && mediaUrls.some((u) => typeof u === 'string' && u.trim());
-    const rawAttachments = Array.isArray(mediaAttachments) ? mediaAttachments : [];
-    if (hasRawMediaUrls && rawAttachments.length === 0) {
-      return res.status(400).json({ error: 'Raw mediaUrls are not supported; upload attachments via /attach' });
-    }
-    const resolvedMedia = await resolveVerifiedOutboundAttachments(rawAttachments);
-    if (resolvedMedia.error) {
-      return res.status(resolvedMedia.status || 400).json({ error: resolvedMedia.error });
-    }
-    const { media, mediaUrls: verifiedMediaUrls } = resolvedMedia;
+    const resolvedMedia = await resolveStaffTextMedia({ mediaUrls, mediaAttachments });
+    if (resolvedMedia.error) return res.status(resolvedMedia.status).json({ error: resolvedMedia.error });
+    const { media, metadata: mediaMetadata } = resolvedMedia;
     if (!to || (!cleanBody && media.length === 0)) {
       return res.status(400).json({ error: 'to and body or media required' });
     }
-    // Twilio caps a single MMS at 5MB total across all media (not per file), so
-    // a batch of otherwise-valid sub-5MB images can still be rejected at send.
-    // Reject here with a clear message instead of bubbling up a Twilio error.
-    const MAX_TOTAL_MEDIA_BYTES = 5 * 1024 * 1024;
-    const totalMediaBytes = media.reduce((sum, m) => sum + (Number(m.size) || 0), 0);
-    if (media.length > 0 && totalMediaBytes > MAX_TOTAL_MEDIA_BYTES) {
-      return res.status(413).json({
-        error: `Attachments total ${(totalMediaBytes / 1024 / 1024).toFixed(1)}MB, over Twilio's 5MB per-message limit`,
-      });
-    }
-    if (requestedFromNumber && !TWILIO_NUMBERS.findByNumber(requestedFromNumber)) {
-      return res.status(400).json({ error: 'fromNumber must be a Waves Twilio number' });
-    }
-    // A technician texts from an office line or its own tech line only; any
-    // other line is ignored and the default office line is used.
-    const fromNumber = technicianAllowedFromNumber(req, requestedFromNumber);
+    const { fromNumber, refusal } = await pickedSender(req, requestedFromNumber);
+    if (refusal) return res.status(400).json(refusal);
     // A website-only line texts only someone who already called or texted it.
     const websiteLineBlock = await websiteLineRefusal(fromNumber, to);
     if (websiteLineBlock) return res.status(400).json({ error: websiteLineBlock, code: 'WEBSITE_LINE_FIRST_CONTACT' });
@@ -698,7 +673,7 @@ async function sendSmsHandler(req, res, next) {
       }
       trustedCustomerId = customer.id;
     }
-    if (!(await technicianCustomerGuard(req, res, trustedCustomerId))) return undefined;
+    if (!(await technicianTextGuard(req, res, trustedCustomerId, { body: cleanBody, reviewRequestId, agentDecisionId, agentDraft }))) return undefined;
     // Texting an applicant from the composer stays on the recruiting rail
     // (Codex r7 P0): owner-only, typed job_owner_reply, handoff evidence on
     // the application — never a 'manual' customer text that would hand the
@@ -783,7 +758,7 @@ async function sendSmsHandler(req, res, next) {
     // texted us on within 30 days, else their home line, else main
     // (services/home-line.js staffTextSender). Off: the old derivation.
     const resolveStaffSender = async (customerId) => (homeLineLive()
-      ? (await require('../services/home-line').staffTextSender({ phone: to, customerId, ...(isTechnicianRequest(req) ? { includeHubTracking: false } : {}) })).fromNumber
+      ? (await require('../services/home-line').staffTextSender({ phone: to, customerId, ...(await technicianSenderOptions(req)) })).fromNumber
       : TwilioService.deriveOutboundNumber({ customerId }));
     let providerCoordinationFromNumber = null;
     let providerCoordinationCustomerId = trustedCustomerId || null;
@@ -1074,7 +1049,7 @@ async function sendSmsHandler(req, res, next) {
         // consultation links to that exact lead.
         // Bound to the composer's lead whenever one rides along — with or
         // without customer context (Codex #4709 r9 P1).
-        expectedLeadId: trustedLeadId,
+        expectedLeadId: trustedLeadId, skipAutoSecure: isTechnicianRequest(req),
       });
       if (!bearerCheck.ok) return abortUnsent(409, bearerCheck.error);
       // The validated consultation lead (pasted link or composer insert)
@@ -1473,9 +1448,7 @@ async function sendSmsHandler(req, res, next) {
         agentDraft: verifiedAgentDraft || undefined,
         suggestedReply: verifiedAgentDraft || undefined,
         fromNumber: providerCoordinationFromNumber || fromNumber || homeLineSender || undefined,
-        mediaUrls: verifiedMediaUrls.length ? verifiedMediaUrls : undefined,
-        allowMediaUrls: verifiedMediaUrls.length > 0,
-        media,
+        ...mediaMetadata,
         // Operator hand-typed (or edited) this body in the Comms composer —
         // exempt it from the stale-month guard so an intentional reference to
         // a past visit ("Adam visited back in April") isn't rejected as a
@@ -1956,7 +1929,7 @@ router.post('/name-check', async (req, res, next) => {
       return res.status(400).json({ error: `text must be a string of at most ${NAME_CHECK_MAX_TEXT} characters` });
     }
     // A technician sees only customers on their own route; out of scope reads as unknown.
-    if (isTechnicianRequest(req) && !(await technicianServicesCustomer(req, customerId))) {
+    if (isTechnicianRequest(req) && !(await mayMessageCustomer(req, customerId))) {
       return res.json({ fixes: [], text });
     }
     const customer = await db('customers').where({ id: customerId }).first('first_name', 'last_name');
@@ -2175,22 +2148,32 @@ router.get('/sender', async (req, res, next) => {
     // only for that customer's own number: the answer reveals whether a number
     // texted Waves recently and which office line it uses (codex #5683 r1 P1).
     // Anything else answers "no line" and the composer keeps its default.
-    if (isTechnicianRequest(req)) {
-      if (!customerId || !(await technicianServicesCustomer(req, customerId))) return res.json({ fromNumber: null });
+    if (ownRouteOnly(req)) {
+      if (!customerId || !(await mayMessageCustomer(req, customerId))) return res.json({ fromNumber: null });
       const owner = await db('customers').where({ id: customerId }).first('phone');
       // phoneIdentityKey, not a last-10 compare: an international customer
       // number keeps its full-number identity (codex #5733 r1).
       const ownKey = phoneIdentityKey(owner?.phone);
       if (!ownKey || ownKey !== phoneIdentityKey(phone)) return res.json({ fromNumber: null });
     }
-    const { fromNumber, reason } = await require('../services/home-line').staffTextSender({ phone, customerId, ...(isTechnicianRequest(req) ? { includeHubTracking: false } : {}) });
+    const senderOptions = await technicianSenderOptions(req);
+    const { fromNumber, reason } = await require('../services/home-line').staffTextSender({ phone, customerId, ...senderOptions });
     const line = TWILIO_NUMBERS.findByNumber(fromNumber);
     // replaceableLines: the composer applies fromNumber only while its own
     // line is empty or one of these, so a recruiting / tech / tracking line
     // set after the request (or without currentLine) is never replaced.
-    res.json({ fromNumber, label: line?.label || fromNumber, reason, replaceableLines: customerLines });
+    res.json({ fromNumber, label: senderOptions.ownLine === fromNumber ? 'Your Waves number' : line?.label || fromNumber, reason, replaceableLines: customerLines });
   } catch (err) { next(err); }
 });
+
+// A technician's new texts leave from their own line while it is theirs to answer
+// (gate on, active, assignable); otherwise the office rules stand, so a reply
+// never lands on a line that does not reach them yet.
+async function technicianSenderOptions(req) {
+  if (!isTechnicianRequest(req)) return {};
+  const line = await require('../services/tech-line').lineForTechnician(req.technicianId);
+  return { includeHubTracking: false, ownLine: line?.number || null };
+}
 
 // The lines a technician may text from: the main line, the office location
 // lines and its own tech line (technicians.twilio_number). Another
@@ -2206,6 +2189,19 @@ function technicianAllowedFromNumber(req, fromNumber) {
   return allowed.includes(normalizePhone(fromNumber)) ? fromNumber : undefined;
 }
 
+// The number the composer picked. A technician texts from an office line or its own tech line only;
+// any other pick is refused: the screen named that number, so another must not be used in silence.
+// Its own line is read again here: the gate, the assignment or the technician's status may have changed since the screen opened.
+async function pickedSender(req, requested) {
+  if (!requested) return { fromNumber: requested };
+  if (!TWILIO_NUMBERS.findByNumber(requested)) return { refusal: { error: 'fromNumber must be a Waves Twilio number' } };
+  const fromNumber = technicianAllowedFromNumber(req, requested);
+  const techLine = isTechnicianRequest(req) && TWILIO_NUMBERS.fieldTech.some((t) => t.number === normalizePhone(requested));
+  const stillOwn = !techLine || (await technicianSenderOptions(req)).ownLine === normalizePhone(requested);
+  if (fromNumber && stillOwn) return { fromNumber };
+  return { refusal: { error: 'You cannot text from that number. Pick your Waves number or an office number.', code: 'SENDER_NOT_ALLOWED' } };
+}
+
 async function matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relatedCommitmentId) {
   const contactColumns = relatedCommitmentId ? require('../utils/known-caller-phone').KNOWN_CALLER_PHONE_COLS : ['phone'];
   if (contactColumns.some((column) => normalizedTo === normalizePhone(customer[column]))) return true;
@@ -2218,8 +2214,9 @@ async function matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relat
 
 // POST /api/admin/communications/call — initiate an outbound call via Twilio.
 // Named so the bell's Call button runs this same handler (placeCallFromAlert below).
-async function resolveCallBridgePhone({ relatedCommitmentId, technicianId, adminPhone }) {
-  if (relatedCommitmentId) {
+// A technician's call rings their own cell or no phone at all, never the office's.
+async function resolveCallBridgePhone({ relatedCommitmentId, technicianId, adminPhone, ownCellOnly = false }) {
+  if (relatedCommitmentId || ownCellOnly) {
     const staff = await db('technicians').where({ id: technicianId, employment_status: 'active' }).first('id', 'phone');
     const cell = require('../services/tech-line').usableCell(staff);
     if (!cell) return { errorStatus: 409, error: 'Your staff profile needs a cell number before calls can bridge to you' };
@@ -2290,7 +2287,7 @@ async function callHandler(req, res, next) {
     if (toLast10 && adminPhoneKeys.has(toLast10)) {
       return res.status(400).json({ error: 'to must be a customer phone, not the admin bridge phone' });
     }
-    const bridgeResolved = await resolveCallBridgePhone({ relatedCommitmentId, technicianId: req.technicianId, adminPhone });
+    const bridgeResolved = await resolveCallBridgePhone({ relatedCommitmentId, technicianId: req.technicianId, adminPhone, ownCellOnly: isTechnicianRequest(req) });
     if (bridgeResolved.errorStatus) return res.status(bridgeResolved.errorStatus).json({ error: bridgeResolved.error });
     const bridgePhone = bridgeResolved.bridgePhone;
     if (normalizePhone(to) === normalizePhone(bridgePhone)) {
@@ -2401,7 +2398,7 @@ async function callHandler(req, res, next) {
       // /outbound-connect <Dial callerId>). The lead auto-bridge splits the
       // two legs the same way (routes/lead-webhook.js).
       bridged = await placeBridgeCall({
-        to: dialTo, bridgePhone, from, bridgeFrom: TWILIO_NUMBERS.mainLine.number, customer, source, adminUserId: req.technicianId, metadata, leadName,
+        to: dialTo, bridgePhone, from, bridgeFrom: TWILIO_NUMBERS.mainLine.number, customer, source, adminUserId: req.technicianId, metadata: await require('../services/call-second-phone').callbackMetadata(db, metadata, customer), leadName,
       });
     } catch (err) {
       // An ambiguous create can already be ringing. Its claim and initiated
@@ -2430,11 +2427,21 @@ async function callHandler(req, res, next) {
     next(err);
   }
 }
-router.post('/call', requireAdmin, onSiteCallMiddleware, callHandler);
+// An applicant's number is the owner's to call, as it is to text (sendSmsHandler). A customer's own number is not:
+// callHandler checks that a named customer owns it.
+async function applicantCallGuard(req, res, next) {
+  try {
+    const { to, customerId } = req.body || {};
+    if (!isTechnicianRequest(req) || customerId || !(await isRecruitingPhone(to, undefined, { activeOnly: true }))) return next();
+    if (await findSingleCustomerForPhone(to)) return next();
+    return res.status(403).json({ error: 'The office calls this number.', code: 'TECHNICIAN_SCOPE' });
+  } catch (err) { return next(err); }
+}
+router.post('/call', officeMessagesAccess, applicantCallGuard, onSiteCallMiddleware, callHandler);
 
 // The phone Needs reply list must drop Done peers and read threads older than 14 days before search or paging.
 async function inboxPendingRows(req, customerId) {
-  const excludeHandled = req.techRole === 'admin' && !customerId && req.query.excludeHandled === 'true';
+  const excludeHandled = !ownRouteOnly(req) && !customerId && req.query.excludeHandled === 'true';
   const rows = await loadPendingSmsConversations({
     excludePhones: ADMIN_PHONES, customerId, since: NEEDS_REPLY_SINCE, includeInboxState: excludeHandled,
   });
@@ -2456,7 +2463,7 @@ function replyPaging(enabled, pendingIds, next) {
 router.get('/log', async (req, res, next) => {
   try {
     const { customerId, direction, messageType, page, limit, search, needsResponse } = req.query;
-    if (customerId && isTechnicianRequest(req) && !(await technicianServicesCustomer(req, customerId))) {
+    if (customerId && isTechnicianRequest(req) && !(await mayMessageCustomer(req, customerId))) {
       return res.status(404).json({ error: 'Customer not found' });
     }
     if (![undefined, 'true', 'false'].includes(needsResponse)) {
@@ -2522,12 +2529,10 @@ router.get('/log', async (req, res, next) => {
     // Recruiting threads (applicant texts carry a bearer interview link) are
     // owner-only — see utils/recruiting-thread-scope.js.
     query = hideRecruitingThreadsFromNonAdmin(query, req);
-    // A technician's inbox is their own customers' threads only; unknown-sender
-    // threads (no customer behind them) and billing/money SMS are office work.
-    if (isTechnicianRequest(req)) {
-      query = query.whereIn('conversations.customer_id', technicianCustomerIdsSubquery(req, db));
-      query = applyTechnicianBillingSmsFilter(query, req);
-    }
+    // A technician's inbox is their own customers' threads only, unless they may
+    // use office messages; billing/money SMS are office work either way.
+    if (ownRouteOnly(req)) query = query.whereIn('conversations.customer_id', technicianCustomerIdsSubquery(req, db));
+    query = applyTechnicianBillingSmsFilter(query, req);
 
     // Exclude internal admin phone messages from either side of the conversation,
     // including resolved addresses from sms_log / message metadata when
@@ -2635,7 +2640,7 @@ router.get('/log', async (req, res, next) => {
     const anchorRow = anchorSid && requestedPage === 1 && !pageRows.some((r) => r.twilio_sid === anchorSid)
       ? await filtered.clone().where('messages.twilio_sid', anchorSid).first()
       : null;
-    const rawRows = await require('../services/sms-inbox-triage').appendPage1NeedsReplyRows({ filtered, pageRows, anchorRow, requestedPage, filters: { searchTerm, needsResponse, contactFilter, direction, messageType, customerId }, isTechnician: isTechnicianRequest(req), excludePhones: ADMIN_PHONES, logger });
+    const rawRows = await require('../services/sms-inbox-triage').appendPage1NeedsReplyRows({ filtered, pageRows, anchorRow, requestedPage, filters: { searchTerm, needsResponse, contactFilter, direction, messageType, customerId }, isTechnician: ownRouteOnly(req), excludePhones: ADMIN_PHONES, logger });
     const rows = isTechnicianRequest(req) ? rawRows.filter((r) => !isTechnicianHiddenBillingMessage(r)) : rawRows;
     const priorOutboundBodies = await loadPriorOutboundBodies(db, rows, { customerScoped: !!customerId });
     for (const row of rows) {
@@ -2652,6 +2657,7 @@ router.get('/log', async (req, res, next) => {
     const spamTag = require('../services/sms-spam-tag');
     const taggedKeys = await spamTag.taggedSenderKeys();
 
+    const profilesClosed = await closedProfiles(req, [...rows.map((m) => m.customer_id), ...[...fallbackCustomers.values()].flatMap((c) => [c?.id, c?.customerId, c?.householdContact?.customerId])]);
     const messages = rows.map((m) => {
       const {
         fallbackCustomer, contact, contactKey, customerName, recipientCustomerId, householdContact,
@@ -2682,6 +2688,7 @@ router.get('/log', async (req, res, next) => {
         responseReplyToMessageId: m.response_reply_to_message_id || null,
         responseCreatedAt: m.response_created_at || m.created_at,
         customerId: recipientCustomerId, customerName,
+        profileClosed: [m.customer_id, recipientCustomerId, householdContact?.customerId].some((id) => profilesClosed.has(String(id))),
         ...require('../services/sms-inbox-triage').triageFieldsForMessage(m, contactKey),
         // The row's linked customer even when the contact is one of their
         // service-contact numbers (customerId above is the REPLY recipient and
@@ -2710,6 +2717,16 @@ router.get('/log', async (req, res, next) => {
     ));
   } catch (err) { next(err); }
 });
+
+// The composer's suggestions without a reply about money, or the translation of a text about it.
+function suggestionsForLogin(req, answer) {
+  if (!isTechnicianRequest(req)) return answer;
+  return {
+    ...answer,
+    draft: isBillingDraft(answer.draft, answer.draft?.detectedIntent) ? null : answer.draft,
+    translation: isBillingDraft(answer.translation) ? null : answer.translation,
+  };
+}
 
 // GET /api/admin/communications/agent-draft — latest pending Agent Review draft for composer
 router.get('/agent-draft', async (req, res, next) => {
@@ -2783,19 +2800,65 @@ router.get('/agent-draft', async (req, res, next) => {
       logger,
     });
     const resolved = await richLead.resolveVisibleAgentDraft({ row, phone: req.query.phone, customerId, pendingDrafts, parseJson });
-    res.json({ translation, threadContext, ...resolved });
+    res.json(suggestionsForLogin(req, { translation, threadContext, ...resolved }));
   } catch (err) { next(err); }
 });
 
+// The sms_log rows a reply draft may read.
+function draftHistory(req, rows) {
+  if (!isTechnicianRequest(req)) return rows;
+  return rows.filter((s) => !isTechnicianHiddenBillingMessage({ message_type: s.message_type, body: s.message_body, metadata: s.metadata }));
+}
+
+// A technician who may use office messages reads the texts their inbox shows. A text about a bill or an applicant in the
+// same thread stays unread, so the office still sees it waiting.
+async function readShownTexts(req, { ids, conversationIds, readBefore }) {
+  const rows = await applyTechnicianBillingSmsFilter(hideRecruitingThreadsFromNonAdmin(db('messages'), req), req)
+    .where({ 'messages.channel': 'sms', 'messages.direction': 'inbound' })
+    .where((named) => {
+      named.whereIn('messages.id', ids);
+      if (conversationIds.length) named.orWhere((thread) => thread.whereIn('messages.conversation_id', conversationIds).where('messages.created_at', '<=', readBefore));
+    })
+    .select('messages.id', 'messages.body', 'messages.message_type', 'messages.metadata');
+  return require('../services/inbound-sms-read').markInboundSmsRead({
+    messageIds: rows.filter((row) => !isTechnicianHiddenBillingMessage(row)).map((row) => row.id),
+    adminUserId: req.technicianId || null, role: 'admin',
+  });
+}
+
+// Done and Keep on top act on the whole thread, including texts a technician is not shown. While one of those waits on
+// the office, the thread stays where the office can see it.
+async function officeTextWaiting(req, res, next) {
+  if (!isTechnicianRequest(req)) return next();
+  try {
+    const threads = (Array.isArray(req.body?.conversationIds) ? req.body.conversationIds : []).filter((id) => UUID_RE.test(String(id)));
+    // Done follows the person across every thread they texted in, so ask the same reader Done itself uses.
+    // With a phone that is only this person's texts: another contact's bill in a shared thread does not block them.
+    const { conversationIds: reached, peerMessageIds } = await require('../services/sms-inbox-triage').resolvePeerInboundTargets(db, {
+      conversationIds: threads, phone: typeof req.body?.contactPhone === 'string' ? req.body.contactPhone : null, readBefore: new Date(),
+    });
+    // Done also marks the texts the caller names, so those count whoever sent them.
+    const named = idList(req.body?.messageIds).filter((id) => UUID_RE.test(id));
+    const rows = threads.length ? await db('messages')
+      .where((touched) => touched.whereIn('messages.id', [...named, ...(peerMessageIds || [])])
+        .orWhereIn('messages.conversation_id', peerMessageIds ? [] : reached))
+      .where({ 'messages.channel': 'sms', 'messages.direction': 'inbound' })
+      .select('messages.id', 'messages.is_read', 'messages.created_at', 'messages.body', 'messages.message_type', 'messages.metadata') : [];
+    const hidden = rows.filter((row) => isRecruitingMessageType(row.message_type) || isTechnicianHiddenBillingMessage(row));
+    if (await anyStillWaiting(hidden)) {
+      return res.status(409).json({ error: 'The office has a text to answer in this thread, so it stays open.' });
+    }
+    return next();
+  } catch (err) { return next(err); }
+}
+
 // POST /api/admin/communications/messages/read — mark inbound SMS as read
+const idList = (value) => (Array.isArray(value) ? value.filter((id) => typeof id === 'string' && id.trim()) : []);
+
 router.post('/messages/read', async (req, res, next) => {
   try {
-    const ids = Array.isArray(req.body?.messageIds)
-      ? req.body.messageIds.filter((id) => typeof id === 'string' && id.trim())
-      : [];
-    const conversationIds = Array.isArray(req.body?.conversationIds)
-      ? req.body.conversationIds.filter((id) => typeof id === 'string' && id.trim())
-      : [];
+    const ids = idList(req.body?.messageIds);
+    const conversationIds = idList(req.body?.conversationIds);
     const readBefore = req.body?.readBefore ? new Date(req.body.readBefore) : null;
     if (!ids.length && !conversationIds.length) {
       return res.status(400).json({ error: 'messageIds or conversationIds required' });
@@ -2804,6 +2867,7 @@ router.post('/messages/read', async (req, res, next) => {
       return res.status(400).json({ error: 'readBefore required when marking a conversation read' });
     }
 
+    if (readsAllMessages(req)) return res.json({ success: true, ...await readShownTexts(req, { ids, conversationIds, readBefore }) });
     if (isTechnicianRequest(req)) {
       // Every named message and conversation must belong to one of the
       // technician's own customers; a thread with no customer is office work.
@@ -2827,8 +2891,8 @@ router.post('/messages/read', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /api/admin/communications/conversations/triage — office-only 1-tap Done, Keep on top (pin), or unpin
-router.post('/conversations/triage', requireAdmin, require('../services/sms-inbox-triage').handleConversationTriagePost);
+// POST /api/admin/communications/conversations/triage — 1-tap Done, Keep on top (pin), or unpin
+router.post('/conversations/triage', officeMessagesAccess, officeTextWaiting, require('../services/sms-inbox-triage').handleConversationTriagePost);
 
 const READ_BEFORE_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/;
 
@@ -2863,6 +2927,15 @@ router.post('/messages/read-all', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// The unread texts among these that a technician who may use office messages is shown.
+async function shownUnreadIds(req, ids) {
+  const rows = await applyTechnicianBillingSmsFilter(hideRecruitingThreadsFromNonAdmin(db('messages'), req), req)
+    .whereIn('messages.id', ids)
+    .where((unread) => unread.where('messages.is_read', false).orWhereNull('messages.is_read'))
+    .select('messages.id', 'messages.body', 'messages.message_type', 'messages.metadata');
+  return rows.filter((row) => !isTechnicianHiddenBillingMessage(row)).map((row) => row.id);
+}
+
 // A technician's Messages badge: the same unread needs-a-reply count, over the texts its inbox shows: threads whose
 // conversation belongs to a customer on its own route (as /log scopes it), so Mark all read can clear every one. A
 // text in a thread with no customer is office work and never counts.
@@ -2870,12 +2943,12 @@ async function technicianUnreadCount(req, customerId) {
   const { loadPendingSmsConversations } = require('../services/sms-pending-conversations');
   const pending = await loadPendingSmsConversations({ excludePhones: ADMIN_PHONES, customerId, since: NEEDS_REPLY_SINCE });
   const ids = pending.map((row) => row.id).filter(Boolean);
-  const visible = new Set(ids.length ? await db('messages as m')
+  const visible = new Set(ids.length ? await (readsAllMessages(req) ? shownUnreadIds(req, ids) : db('messages as m')
     .join('conversations as c', 'c.id', 'm.conversation_id')
     .whereIn('m.id', ids)
     .whereIn('c.customer_id', technicianCustomerIdsSubquery(req, db))
     .andWhere(function unread() { this.where({ 'm.is_read': false }).orWhereNull('m.is_read'); })
-    .pluck('m.id') : []);
+    .pluck('m.id')) : []);
   const rows = pending.filter((row) => visible.has(row.id));
   return { conversations: new Set(rows.map((row) => row.peer)).size, messages: rows.length };
 }
@@ -2982,7 +3055,7 @@ router.post('/ai-draft', async (req, res, next) => {
 
     // Look up customer context
     const customer = await db('customers').where('phone', 'like', `%${cleanPhone}`).first();
-    if (isTechnicianRequest(req)) {
+    if (ownRouteOnly(req)) {
       // The history below is keyed by phone, not by customer: when records
       // share the number, a technician drafts only if EVERY one is on their
       // route — otherwise another customer's texts would reach the prompt
@@ -3000,7 +3073,7 @@ router.post('/ai-draft', async (req, res, next) => {
         .select('id');
       if (!sharing.length) return res.status(404).json({ error: 'Customer not found' });
       for (const row of sharing) {
-        if (!(await technicianServicesCustomer(req, row.id))) return res.status(404).json({ error: 'Customer not found' });
+        if (!(await mayMessageCustomer(req, row.id))) return res.status(404).json({ error: 'Customer not found' });
       }
     }
 
@@ -3018,12 +3091,13 @@ router.post('/ai-draft', async (req, res, next) => {
       .whereRaw(notStandaloneSmsSql('sms_log'));
     // A technician's draft reads texts of its own customers only, even when the
     // number is shared with another record.
-    if (isTechnicianRequest(req)) historyQuery = historyQuery.whereIn('sms_log.customer_id', technicianCustomerIdsSubquery(req, db));
+    if (ownRouteOnly(req)) historyQuery = historyQuery.whereIn('sms_log.customer_id', technicianCustomerIdsSubquery(req, db));
     const recentSms = await historyQuery
       .orderBy('created_at', 'desc')
       .limit(5);
 
-    const conversationContext = recentSms.reverse().map(s =>
+    // A technician's draft never repeats a text about a bill.
+    const conversationContext = draftHistory(req, recentSms).reverse().map(s =>
       `${s.direction === 'inbound' ? 'Customer' : 'Waves'}: ${s.message_body}`
     ).join('\n');
 
@@ -3262,8 +3336,8 @@ async function officeRescheduleLink(svc) {
 // mints and, inside the move notice window, the office move approval
 // (approveOfficeMove). The reschedule token is a BEARER credential (AGENTS.md public-token
 // section), so this fails closed on every axis:
-//   - admin-only (requireAdmin): the comms composer is an admin surface, and
-//     the tech portal must not be able to mint arbitrary customers' links;
+//   - a technician only for a customer on their own route, and never with the
+//     office move approval (services/tech-quick-links.js);
 //   - POST body, not query string — the request logger's :redacted-url does
 //     not classify `phone` as sensitive, so a GET would write customer
 //     phone numbers to the request logs;
@@ -3304,10 +3378,13 @@ async function rescheduleLinkHandler(req, res) {
     // goes to the phone's owner.
     const recipientFirstName = await firstNameForPhone(last10, customerIds);
 
-    const svc = await soonestUpcomingVisit(customerIds);
+    const svc = await soonestUpcomingVisit(await ownRouteCustomerIds(req, customerIds));
     if (!svc) return res.status(404).json({ error: 'No upcoming appointment for this customer' });
 
-    const { url, line, tooSoonToMove } = await officeRescheduleLink(svc);
+    // A technician gets the plain link: approving a move inside the notice window is the office's.
+    const { url, line, tooSoonToMove } = isTechnicianRequest(req)
+      ? await buildRescheduleLink(svc.id, { customerId: svc.customer_id })
+      : await officeRescheduleLink(svc);
     // Still refused: the row moved between the read and the approval.
     // Distinct 409 so the composer doesn't say the visit has no reschedule
     // link at all (independent-reviewer finding on PR #5308).
@@ -3338,7 +3415,7 @@ async function rescheduleLinkHandler(req, res) {
     res.status(500).json({ error: err.message });
   }
 }
-router.post('/reschedule-link', requireAdmin, (req, res) => rescheduleLinkHandler(req, res));
+router.post('/reschedule-link', technicianLinkStep(() => 'reschedule'), (req, res) => rescheduleLinkHandler(req, res));
 
 // POST /api/admin/communications/reservice-link  { phone, customerId? }
 // Composer helper: resolve the recipient's self-serve /reservice/:token short
@@ -3435,6 +3512,7 @@ async function reserviceLinkHandler(req, res) {
       }
       customerIds = await customerIdsForAccount(accountKeys[0]);
     }
+    customerIds = await ownRouteCustomerIds(req, customerIds);
     if (!customerIds.length) {
       return res.status(404).json({ error: 'No customer found for that number' });
     }
@@ -3483,7 +3561,7 @@ async function reserviceLinkHandler(req, res) {
     res.status(500).json({ error: err.message });
   }
 }
-router.post('/reservice-link', requireAdmin, (req, res) => reserviceLinkHandler(req, res));
+router.post('/reservice-link', technicianLinkStep(() => 'reservice'), (req, res) => reserviceLinkHandler(req, res));
 
 // POST /api/admin/communications/moving-link  { customerId?, phone }
 // Composer helper (owner 2026-11-02): the
@@ -3537,7 +3615,7 @@ async function movingLinkHandler(req, res) {
     return res.status(500).json({ error: 'Could not make the moving link' });
   }
 }
-router.post('/moving-link', requireAdmin, (req, res) => movingLinkHandler(req, res));
+router.post('/moving-link', technicianLinkStep(() => 'moving'), (req, res) => movingLinkHandler(req, res));
 
 // Quick Links review channel 'email' (owner ruling 2026-09-03): a SEND, not
 // a link build — the gate-wrapped engine path emails the ask now and nothing
@@ -3707,7 +3785,7 @@ const EMAIL_SEND_CHANNELS = ['email', 'both'];
 // card_request | prep_guide | service_report | contract | statement |
 // receipt | project_report. Same
 // fail-closed recipient contract as
-// /reschedule-link (requireAdmin, POST body, full last-10 phone, customerId
+// /reschedule-link (technicianLinkStep, POST body, full last-10 phone, customerId
 // cross-checked then expanded to the account, cross-account 409). Builders
 // live in services/composer-customer-links.js; a kind with nothing to insert
 // answers 404 with the builder's plain reason.
@@ -3796,7 +3874,7 @@ async function resolveComposerRecipient(customerId, last10, serviceId = null) {
 // elapsed placeholders); the builder takes the picked row so the pick stays
 // route-owned. Statement is handled by statementLinkInsert before any
 // customer resolution (the key here only admits the kind).
-function composerLinkBuilders(body = {}) {
+function composerLinkBuilders(body = {}, { linkOnly = false } = {}) {
   const builders = require('../services/composer-customer-links');
   return {
     review_request: (ids, primaryId) => builders.buildReviewRequestLink(primaryId),
@@ -3811,7 +3889,10 @@ function composerLinkBuilders(body = {}) {
     // The builder delegates to autopay-setup-link's single entry point —
     // gate, payer exemption, dedup and the saved-card auto-secure all
     // live there; a link_created outcome is the ONLY thing inserted.
-    autopay_setup: (ids, primaryId) => builders.buildAutopaySetupLink(primaryId),
+    // linkOnly (a technician, or a code to show): the tap never turns Auto Pay on, or secures a visit, from a saved card.
+    autopay_setup: (ids, primaryId) => (linkOnly
+      ? builders.buildAutopaySetupLink(primaryId, { allowAutoSecure: false })
+      : builders.buildAutopaySetupLink(primaryId)),
     // Visit-anchored kinds share the reschedule-link pick (one set of
     // exclusions — dispatch-owned pendings, elapsed placeholders); the
     // builder takes the picked row so the pick stays route-owned.
@@ -3842,6 +3923,7 @@ function composerLinkBuilders(body = {}) {
     // (GH Codex #3851 r5 P2) — the funnel would mint for the missed visit.
     card_request: async (ids, primaryId) => builders.buildCardRequestLink(
       await soonestUpcomingVisit([primaryId], { statuses: require('../services/appointment-card-request').LIVE_VISIT_STATUSES, skip: isElapsedSameDayVisit }),
+      ...(linkOnly ? [{ skipAutoSecure: true }] : []),
     ),
     contract: (ids, primaryId) => builders.buildContractSigningLink([primaryId]),
     // Handled by statementLinkInsert before any customer resolution (the
@@ -4082,7 +4164,7 @@ async function resolveRecipientOrLeadResponse(kind, body, request) {
 async function customerLinkHandler(req, res) {
   try {
     const body = req.body || {};
-    const builderByKind = composerLinkBuilders(body);
+    const builderByKind = composerLinkBuilders(body, { linkOnly: isTechnicianRequest(req) || body.use === 'code' });
     const request = customerLinkRequest(body, builderByKind);
     if (request.error) return res.status(request.status).json({ error: request.error });
     const { kind, last10, channel } = request;
@@ -4107,7 +4189,10 @@ async function customerLinkHandler(req, res) {
       return res.status(answer.status).json(answer.body);
     }
 
-    const result = (await builderByKind[kind](customerIds, primaryId)) || {};
+    // The owner is judged on the whole account; the link is built from the technician's own customers only.
+    const linkCustomerIds = await ownRouteCustomerIds(req, customerIds);
+    if (!linkCustomerIds.includes(primaryId)) return res.status(404).json({ error: 'Customer not found' });
+    const result = (await builderByKind[kind](linkCustomerIds, primaryId)) || {};
     // Auto Pay auto-secure: a consented saved card was enrolled instead of a
     // link being minted — a successful outcome with nothing to insert.
     if (result.autoSecured) {
@@ -4126,7 +4211,7 @@ async function customerLinkHandler(req, res) {
     res.status(500).json({ error: err.message });
   }
 }
-router.post('/customer-link', requireAdmin, (req, res) => customerLinkHandler(req, res));
+router.post('/customer-link', technicianLinkStep((body) => String(body.kind || '')), (req, res) => customerLinkHandler(req, res));
 
 // GET /api/admin/communications/link-library
 // The Insert Link sheet's full searchable list (office review links computed
@@ -4138,11 +4223,15 @@ router.get('/link-library', async (req, res) => {
     const linkLibrary = require('../services/link-library');
     const referralPartnersService = require('../services/referral-partners');
     const isAdmin = req.techRole === 'admin';
-    const [links, lastSyncedAt, partners] = await Promise.all([
+    const [links, lastSyncedAt, partners, labels] = await Promise.all([
       linkLibrary.listLinks(),
       linkLibrary.sitemapLastSyncedAt(),
       referralPartnersService.listPartners({ activeOnly: !isAdmin }).catch((err) => {
         logger.warn(`referral-partners list skipped in link-library: ${err.message}`);
+        return [];
+      }),
+      productLabelLinks().catch((err) => {
+        logger.warn(`product labels skipped in link-library: ${err.message}`);
         return [];
       }),
     ]);
@@ -4150,7 +4239,10 @@ router.get('/link-library', async (req, res) => {
     const featureGates = require('../config/feature-gates');
     res.json({
       links,
+      labels,
       lastSyncedAt,
+      // Technicians text customer links only while this is on; codes always work.
+      techLinkTextsEnabled: featureGates.techQuickLinkTextsLive(),
       receiptLinksEnabled: featureGates.isEnabled('composerReceiptLinks'),
       // Codex #4709 r3 P1: the composer omits "Free consultation" while
       // GATE_LEAD_INSPECTION_LINK is dark.
@@ -4370,6 +4462,13 @@ Draft:
 ${body}`;
 }
 
+// With no customer to go by, a technician may rewrite only for the on-site contact of a visit in their scope.
+async function technicianMayNotRewrite(req) {
+  if (!ownRouteOnly(req)) return false;
+  const contact = await require('../services/tech-line-texts').visitTarget(req, req.body?.onSiteVisitId, 'onsite');
+  return Boolean(contact.error);
+}
+
 // POST /api/admin/communications/rewrite-sms — polish an operator-written SMS
 // into Waves' customer-facing tone without changing facts or commitments.
 router.post('/rewrite-sms', async (req, res) => {
@@ -4428,8 +4527,9 @@ router.post('/rewrite-sms', async (req, res) => {
     // A technician rewrites only for a customer resolved and authorized
     // above (one of their route's): no customer, an unmatched or ambiguous
     // phone means no paid model call. Admins keep the context-free path
-    // (codex #5568 r13 P1).
-    if (isTechnicianRequest(req) && !customer) {
+    // (codex #5568 r13 P1). The on-site contact of a visit in their scope
+    // counts too: no customer goes into the prompt.
+    if (!customer && await technicianMayNotRewrite(req)) {
       return res.status(404).json({ error: 'Customer not found' });
     }
 
@@ -4594,7 +4694,7 @@ router.delete('/scheduled/:id', requireAdmin, async (req, res, next) => {
 router.get('/blocked-numbers', async (req, res, next) => {
   try {
     let query = db('blocked_numbers');
-    if (isTechnicianRequest(req)) {
+    if (ownRouteOnly(req)) {
       const scopedCustomers = technicianCustomerIdsSubquery(req, db);
       query = query
         .whereRaw("length(regexp_replace(COALESCE(blocked_numbers.number, ''), '[^0-9]', '', 'g')) >= 10")
@@ -5204,6 +5304,7 @@ function sendOfficeLikeText(req, target) {
 // Test seam for the technician texting scope.
 router._technicianCustomerGuard = technicianCustomerGuard;
 router._technicianAllowedFromNumber = technicianAllowedFromNumber;
+router._pickedSender = pickedSender;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
 router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage };

@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openEstimateMessages } from "../../components/admin/customer360/CustomerSmsPanel";
 import CallLogTabV2, { SUMMARY_POLL_MS } from "./CallLogTabV2";
-import NotificationEventsTabV2 from "./NotificationEventsTabV2";
+import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
 import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 import CallRoutingSettingsV2 from "../../components/admin/CallRoutingSettingsV2";
 
@@ -24,14 +24,12 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("keeps a template until deletion is explicitly approved", async () => {
-  fetch.mockResolvedValue(reply({ events: [{
-    event_key: "__sms_only__", name: "Other texts", sms_templates: [
-      { id: "fixture", body: "Sample", name: "Fixture", can_delete: true },
-    ],
-  }] }));
-  render(<NotificationEventsTabV2 isAdminRole />);
-  fireEvent.click(await screen.findByText(/Other texts/));
-  const remove = screen.getByRole("button", { name: "Delete" });
+  fetch.mockResolvedValue(reply({ issues: [], variants: [], templates: [
+    { id: "fixture", template_key: "fixture", category: "custom", body: "Sample", name: "Fixture", can_delete: true, is_active: true },
+  ] }));
+  render(<SmsTemplatesTabV2 />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Fixture" }));
+  const remove = screen.getByRole("button", { name: "Delete Fixture" });
   fireEvent.click(remove);
   await cancel();
   fireEvent.click(remove);
@@ -47,8 +45,9 @@ it("cancels a callback and distinguishes canceled routing feedback from an empty
   };
   fetch.mockImplementation(async (url) => reply(String(url).includes("/ai/admin/calls") ? { calls: [call] } : {}));
   render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
-  fireEvent.click((await screen.findAllByRole("button", { name: "Call back" }))[0]);
+  fireEvent.click((await screen.findAllByRole("button", { name: "Call", description: /rings your phone first/ }))[0]);
   await cancel();
+  fireEvent.click(screen.getByRole("button", { name: "Call intelligence" }));
   const wrong = screen.getByRole("button", { name: "Wrong" });
   fireEvent.click(wrong);
   expect(question().getByRole("textbox")).toHaveValue("routing");
@@ -80,15 +79,15 @@ it.each([["voicemail", "voicemail"], ["history", "calls"], ["re-sorted voicemail
     let rerender;
     await act(async () => { ({ rerender } = render(<MemoryRouter><CallLogTabV2 active view="calls" /></MemoryRouter>)); });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText("Sort call history"), { target: { value: "source_asc" } });
+      fireEvent.click(screen.getByRole("button", { name: "Sort by source, ascending" }));
     });
     // The Voicemail tab reads its own list (?voicemail=1) once it opens.
     if (view === "voicemail") await act(async () => { rerender(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>); });
     const filtered = source === "re-sorted voicemail";
-    const buttons = screen.getAllByRole("button", { name: "Call back" });
+    const buttons = screen.getAllByRole("button", { name: "Call", description: /rings your phone first/ });
     expect(buttons).toHaveLength(1);
     fireEvent.click(buttons[0]);
-    expect(screen.getByRole("dialog")).toHaveTextContent("5555550101");
+    expect(screen.getByRole("dialog")).toHaveTextContent("(555) 555-0101");
     const changed = source === "reassigned secondary number" ? { ...call, customer_id: "different" } : { ...call, from_phone: "+15555550102" };
     if (filtered) history = changed;
     else recent = changed;
@@ -108,7 +107,7 @@ it("warns that a callback may already be ringing after a server timeout", async 
     return reply(String(url).includes("/ai/admin/calls?") ? { calls: [call] } : {});
   });
   render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole("button", { name: "Call back" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Call", description: /rings your phone first/ }));
   await act(async () => fireEvent.click(question().getByRole("button", { name: "Call" })));
   expect(writes()).toHaveLength(1);
   expect(screen.getByText(/Check your phone before trying again/)).toBeVisible();
@@ -165,22 +164,4 @@ it("shows a missing account phone without opening a conversation on the estimate
   });
   expect(open).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog", { name: "Confirmation" })).toBeNull();
-});
-
-it("keeps the deletion question actionable when a different notification finishes saving", async () => {
-  let finish;
-  fetch.mockResolvedValueOnce(reply({ events: [{
-    event_key: "__sms_only__", name: "Other texts", sms_templates: [
-      { id: "first", body: "Original", name: "First", can_delete: true },
-      { id: "second", body: "Other", name: "Second", can_delete: false },
-    ],
-  }] })).mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(reply({})); }))
-    .mockResolvedValue(reply({}));
-  render(<NotificationEventsTabV2 isAdminRole />);
-  fireEvent.click(await screen.findByText(/Other texts/));
-  fireEvent.click(screen.getAllByRole("button", { name: "Save" })[1]);
-  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-  await act(async () => finish());
-  fireEvent.click(question().getByRole("button", { name: "Delete template" }));
-  await waitFor(() => expect(writes().map(([url]) => url.split("/").pop())).toEqual(["second", "first"]));
 });

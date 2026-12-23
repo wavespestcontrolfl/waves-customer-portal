@@ -119,7 +119,7 @@ async function main() {
           (node) => node.value === "Synthetic Facebook draft",
         ),
       );
-      await page.getByRole("button", { name: "Save Draft" }).click();
+      await page.getByRole("button", { name: "Save", exact: true }).click();
       const previewWrite = report.requests.filter((item) => item.width === width && item.path.endsWith("/campaign-builder/preview")).at(-1);
       assert.equal(previewWrite.method, "POST");
       assert.equal(previewWrite.body.topic, "rodent pressure");

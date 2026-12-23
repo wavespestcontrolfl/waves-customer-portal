@@ -334,13 +334,13 @@ export default function CustomerPropertiesPanelV2({
   return (
     <Card className="mb-4" data-testid="customer-properties-panel">
       <CardBody className="p-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-2">
+        <div className="flex items-center justify-between gap-3 mb-2">
           <div className="text-16 font-semibold">
             Service addresses{properties.length > 0 ? ` (${properties.length})` : ""}
           </div>
           {canEdit && !adding && (
-            <Button variant="primary" className="w-full sm:w-auto" onClick={() => { selectedAddressRef.current = null; setAdding(true); }}>
-              Add service address
+            <Button variant="primary" aria-label="Add service address" onClick={() => { selectedAddressRef.current = null; setAdding(true); }}>
+              Add
             </Button>
           )}
         </div>
@@ -497,7 +497,7 @@ export default function CustomerPropertiesPanelV2({
                 Cancel
               </Button>
               <Button type="submit" variant="primary" className="w-full" disabled={writeBusy}>
-                {saving ? "Saving…" : "Save address"}
+                {saving ? "Saving…" : "Save"}
               </Button>
             </div>
           </form>
@@ -585,8 +585,8 @@ export default function CustomerPropertiesPanelV2({
                   endpoint={`/admin/customers/${customerId}/properties/${p.id}/areas/fertilizer-map`} />}
               </div>
             ))}
-            {properties.length === 0 && (
-              <div className="text-14 text-ink-secondary py-2">{primaryAddress?.line1 ? `Primary address: ${[primaryAddress.line1, primaryAddress.line2, primaryAddress.city, primaryAddress.state, primaryAddress.zip].filter(Boolean).join(", ")}. No additional service addresses recorded.` : "No service address on file."}</div>
+            {properties.length === 0 && !primaryAddress?.line1 && (
+              <div className="text-14 text-ink-secondary py-2">No service address on file.</div>
             )}
           </div>
         )}

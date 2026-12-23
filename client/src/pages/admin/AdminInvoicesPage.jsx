@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import {
   ActionFeedback,
   Badge,
@@ -15,13 +16,11 @@ import {
   Select,
   Textarea,
   UiSurface,
-  buttonStyles,
   cn,
   useConfirmDialog,
 } from "../../components/ui";
 import ChemicalReviewHoldBanner, {
   chemicalReviewTimelineEvent,
-  isBatchSendSelectableInvoice,
   isInvoiceChemicalReviewHold,
 } from "../../components/admin/ChemicalReviewHoldBanner";
 // client/src/pages/admin/AdminInvoicesPage.jsx
@@ -33,7 +32,6 @@ import ChemicalReviewHoldBanner, {
 //
 // Endpoints:
 //   GET   /admin/invoices?search=&status=&customerId=&from=&to=
-//   GET   /admin/invoices/stats
 //   POST  /admin/invoices/create
 //   GET   /admin/invoices/:id
 //   PUT   /admin/invoices/:id           (edit unpaid invoices — draft/
@@ -72,10 +70,6 @@ import ChemicalReviewHoldBanner, {
 // - Send pay link single-flight: POST /:id/send fires SMS + email.
 //   Double-click must not double-send (= duplicate SMS to customer
 //   = TCPA risk + irritation).
-// - Stats race: /stats counts and /list rows must agree at a moment
-//   in time. If a paid status change happens between the two
-//   requests, the stats bar can lie. Cache /stats with a short TTL
-//   or compute client-side from /list.
 // - Status filter composability: search + status + customerId +
 //   date-range all hit the same endpoint. Pagination must reset on
 //   filter change.
@@ -88,13 +82,15 @@ import ChemicalReviewHoldBanner, {
 //   refund-error. Watch for decorative misuse.
 import { useState, useEffect, useCallback, useRef } from "react";
 import { cleanSearchInput } from "@search-query";
+import { splitInvoiceStatusWords } from "../../lib/invoiceSearchStatus";
 import {
   ServicePickerSubtitle,
   TermiteInspectionHint,
 } from "../../components/schedule/ServiceSearchResults";
+import InvoiceRowActions from "../../components/admin/InvoiceRowActions";
 import InvoiceAddressDialog from "../../components/admin/InvoiceAddressDialog";
 import CheckDepositsSection from "../../components/admin/CheckDepositsSection";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import {
   Banknote,
@@ -137,6 +133,7 @@ import {
 } from "../../lib/discountStack";
 import { sendWithNoticedAmountConfirm } from "../../lib/noticedRenewalAmount";
 import useDictationPending from "../../hooks/dictationPending";
+import BoxWithTools from "../../components/admin/BoxWithTools";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const INVOICE_PAGE_SIZE = 100;
 const INVOICE_SECTIONS = [
@@ -144,7 +141,7 @@ const INVOICE_SECTIONS = [
   { key: "overdue", label: "Overdue" },
   { key: "unpaid", label: "Unpaid" },
   { key: "draft", label: "Drafts" },
-  { key: "needs_receipt", label: "Needs receipt" },
+  { key: "needs_receipt", label: "Receipts" },
   { key: "paid", label: "Paid" },
   { key: "prepaid", label: "Prepaid" },
   { key: "archived", label: "Archived" },
@@ -284,14 +281,15 @@ function NoteField({ label = "Note (optional)", value, onChange, max, rows = 2, 
 }
 function AiWriteButton({ loading, disabled, onClick, title }) {
   return (
-    <TapButton
+    <button
       type="button"
       onClick={onClick}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       title={title}
       aria-label={title}
-      className="ui-icon-action"
+      className="ui-mic u-focus-ring"
+      style={{ "--mic-size": "38px" }}
     >
       {loading ? (
         <Loader2
@@ -303,7 +301,7 @@ function AiWriteButton({ loading, disabled, onClick, title }) {
       ) : (
         <Sparkles size={20} strokeWidth={2.2} aria-hidden />
       )}
-    </TapButton>
+    </button>
   );
 }
 
@@ -929,36 +927,6 @@ export function repriceAllFreshDiscounts({
 // caller reading only those flags would wrongly report "send failed" on a
 // pay link the customer is already getting or about to get. Same shape as
 // the existing covered-by-credit success. Exported for tests.
-// Batch /batch/send toast copy. sent_count + failed_count alone reads as
-// an unexplained shortfall when a row was held for review or settled
-// zero-due instead of sent (fourth audit gap #4131, round-3 P2) — those
-// two counts only exist on /batch/send. Exported for tests.
-export function batchSendToast(result, noun) {
-  const voided = (result.settled || []).filter(
-    (row) => row.code === "INVOICE_VISIT_TERMINAL",
-  ).length;
-  const unsure = (rows) =>
-    (rows || []).filter((row) => row.reason === "receipt_may_have_arrived").length;
-  const [unsureSkipped, unsureFailed] = [unsure(result.skipped), unsure(result.failed)];
-  const rest = [
-    [(result.settled_count || 0) - voided, "settled — nothing due"],
-    [voided, "voided — the visit never happened"],
-    [result.held_count, "held for review"],
-    [
-      (result.skipped_count || 0) - unsureSkipped,
-      noun === "receipt"
-        ? "skipped — already sent, sending now or not paid"
-        : "skipped — already sent or on its way",
-    ],
-    [(result.failed_count || 0) - unsureFailed, "failed"],
-    [unsureSkipped + unsureFailed, "may have arrived — check before you send again"],
-  ].filter(([count]) => count > 0);
-  return (
-    `Sent ${result.sent_count} of ${result.total} ${noun}${result.total === 1 ? "" : "s"}` +
-    rest.map(([count, what]) => ` (${count} ${what})`).join("")
-  );
-}
-
 export function sendOutcomeMessage(res) {
   if (res?.covered_by_credit) return "fully covered by account credit, nothing to send";
   // Nothing was due (a credit or prepaid coverage zeroed the balance) — the
@@ -1089,10 +1057,13 @@ export function buildInvoiceListParams({
     limit: String(INVOICE_PAGE_SIZE),
     page: String(pageNo),
   });
-  if (section === "archived") params.set("archived", "only");
-  else if (section !== "all") params.set("status", section);
-  const term = query.trim();
-  if (term) params.set("search", term);
+  // A typed "overdue" or "paid" is a status, and it outranks the open section's.
+  const typed = splitInvoiceStatusWords(query);
+  if (typed.archived || section === "archived") params.set("archived", "only");
+  const sectionStatus = typed.archived || ["all", "archived"].includes(section) ? "" : section;
+  const status = typed.status || sectionStatus;
+  if (status) params.set("status", status);
+  if (typed.text) params.set("search", typed.text);
   if (customerFilterId) params.set("customerId", customerFilterId);
   return params;
 }
@@ -1124,13 +1095,10 @@ const invoiceFormTitle = (editInvoice) =>
 export default function AdminInvoicesPage() {
   const [tab, setTab] = useState("list");
   const [section, setSection] = useState("all");
-  const [stats, setStats] = useState(null);
-  const [statsError, setStatsError] = useState(false);
   const [builderPending, setBuilderPending] = useState(false);
   const [confirm, confirmDialog] = useConfirmDialog();
   // True while the open create/edit form holds work that is not saved yet.
   const [builderDirty, setBuilderDirty] = useState(false);
-  const statsRequestRef = useRef(0);
   const [toast, setToast] = useState("");
   const [toastTone, setToastTone] = useState("ok");
   const [editInvoice, setEditInvoice] = useState(null);
@@ -1150,21 +1118,9 @@ export default function AdminInvoicesPage() {
   const [listRefreshKey, setListRefreshKey] = useState(0);
   const [noticesRefreshKey, setNoticesRefreshKey] = useState(0);
   const [checkModalOpen, setCheckModalOpen] = useState(false);
-  const loadStats = useCallback(async () => {
-    const request = ++statsRequestRef.current;
-    setStatsError(false);
-    setStats(null);
-    const s = await adminFetch("/admin/invoices/stats").catch(() => null);
-    if (request !== statsRequestRef.current) return;
-    setStats(s);
-    setStatsError(!s);
-  }, []);
-  const handleInvoiceRefresh = useCallback(() => { loadStats(); setNoticesRefreshKey((k) => k + 1); }, [loadStats]);
-  const handleZelleRefresh = useCallback(() => { loadStats(); setListRefreshKey((k) => k + 1); }, [loadStats]);
-  const handleDepositRefresh = useCallback(() => { loadStats(); setListRefreshKey((k) => k + 1); setNoticesRefreshKey((k) => k + 1); }, [loadStats]);
-  useEffect(() => {
-    loadStats();
-  }, [loadStats]);
+  const handleInvoiceRefresh = useCallback(() => setNoticesRefreshKey((k) => k + 1), []);
+  const handleZelleRefresh = useCallback(() => setListRefreshKey((k) => k + 1), []);
+  const handleDepositRefresh = useCallback(() => { setListRefreshKey((k) => k + 1); setNoticesRefreshKey((k) => k + 1); }, []);
   // tone "ok" | "error": a failure is announced as one (prefix, colour, a
   // longer dwell) instead of behind a green "OK".
   const toastTimerRef = useRef(null);
@@ -1193,11 +1149,6 @@ export default function AdminInvoicesPage() {
         onSectionChange={setSection}
         ariaLabel="Invoice sections"
       />
-      {tab === "list" && statsError && !isMobile && (
-        <ActionFeedback error onRetry={loadStats} className="mb-5 min-h-11">
-          Invoice totals could not be loaded.
-        </ActionFeedback>
-      )}
       {tab === "list" && (
         <ZelleNoticesCard showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} />
       )}
@@ -1224,7 +1175,6 @@ export default function AdminInvoicesPage() {
             setTab("create");
           }}
           isMobile={isMobile}
-          stats={stats}
           promptResendId={promptResendId}
           onPromptResendHandled={() => setPromptResendId(null)}
         />
@@ -1236,7 +1186,6 @@ export default function AdminInvoicesPage() {
           onPendingChange={setBuilderPending}
           onDirtyChange={setBuilderDirty}
           onCreated={(opts) => {
-            loadStats();
             setEditInvoice(null);
             setTab("list");
             setPromptResendId(opts?.promptResendId || null);
@@ -1548,7 +1497,7 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
       // The server may have re-parked the notice as apply_failed, another
       // operator may have resolved it, or the settlement may have committed
       // before the response was lost — show the authoritative state of the
-      // queue AND the invoice list/stats (harmless on an ordinary refusal).
+      // queue AND the invoice list (harmless on an ordinary refusal).
       await load();
       onRefresh?.();
     } finally {
@@ -1703,18 +1652,48 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
   );
 }
 
-// The server refuses a bigger batch, of invoices or of receipts.
-const BATCH_SEND_MAX = 25;
-
-function InvoiceSummaryStats({ stats, isMobile }) {
-  if (!stats || isMobile) return null;
-  const { onHand, onHandCount } = stats.deposits || {};
+// What an open invoice is for, and what already sits on it.
+function InvoiceRowFacts({ inv, lineItems, cardOnFile }) {
+  const depositApplied = invoiceDepositCreditTotal(lineItems);
   return (
-    <span className="self-center whitespace-nowrap text-ui-body text-ink-secondary">
-      {stats.paid} paid · {stats.outstanding} outstanding · {stats.overdue} overdue
-      {Number(onHand) > 0 &&
-        ` · ${fmtMoney(onHand)} deposits on hand${onHandCount > 1 ? ` (${onHandCount})` : ""}`}
-    </span>
+    <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-ui-body text-ink-secondary">
+      <span>
+        {inv.title ||
+          lineItems[0]?.description ||
+          "Service"}
+      </span>
+      {inv.waveguard_tier && (
+        <Badge className="max-w-full whitespace-normal">
+          {inv.waveguard_tier}
+        </Badge>
+      )}
+      {annualPrepayInvoiceLabel(inv) && (
+        <Badge className="max-w-full whitespace-normal">
+          {annualPrepayInvoiceLabel(inv)}
+          {inv.annual_prepay_term_end
+            ? ` · through ${formatInvoiceDate(inv.annual_prepay_term_end)}`
+            : ""}
+        </Badge>
+      )}
+      {depositApplied > 0 && (
+        <Badge className="max-w-full whitespace-normal">
+          {fmtMoney(depositApplied)} deposit applied
+        </Badge>
+      )}
+      {cardOnFile && (
+        <span>
+          Card {cardOnFile.brand || "Card"} •
+          {cardOnFile.last_four} on file
+        </span>
+      )}
+      {inv.active_payment_plan && (
+        <Badge className="max-w-full whitespace-normal">
+          Plan{" "}
+          {fmtMoney(inv.active_payment_plan.payment_amount || 0)}{" "}
+          {inv.active_payment_plan.payment_frequency}
+        </Badge>
+      )}
+    </div>
   );
 }
 
@@ -1725,17 +1704,14 @@ function InvoiceList({
   refreshKey = 0,
   onEdit,
   isMobile,
-  stats,
   promptResendId,
   onPromptResendHandled,
 }) {
   const rowActionBusyRef = useRef(false);
   const reversingIdRef = useRef(false);
   const cancellingPlanInvoiceIdRef = useRef(false);
-  const batchSendingRef = useRef(false);
   const [searchParams, setSearchParams] = useSearchParams();
-  const customerFilterId =
-    searchParams.get("customer") || searchParams.get("customerId") || "";
+  const customerFilterId = searchParams.get("customer") || searchParams.get("customerId") || "";
   // POST /admin/invoices/:id/charge-card is requireAdmin on the server
   // (off-session saved-card charges are admin-only); the charge action only
   // renders for admin-role users, failing closed on missing/unknown role.
@@ -1758,7 +1734,6 @@ function InvoiceList({
   const [deepLinkError, setDeepLinkError] = useState("");
   const [deepLinkAttempt, setDeepLinkAttempt] = useState(0);
   const listReqIdRef = useRef(0);
-  const replacementLoadingRef = useRef(false);
   const [expanded, setExpanded] = useState(null);
   // A deep-linked invoice fetched ahead of its page lives OUTSIDE the
   // paginated collection (Codex PR r9 P2): merging it into `invoices`
@@ -1766,22 +1741,16 @@ function InvoiceList({
   // exhausted. Rendered rows merge it; pagination math never sees it.
   const [deepLinkedInvoice, setDeepLinkedInvoice] = useState(null);
   const [confirm, confirmDialog] = useConfirmDialog();
-  // "Select" shows the checkboxes; nothing can be picked before that.
-  const [selecting, setSelecting] = useState(false);
-  const [selected, setSelected] = useState(new Set());
   useEffect(() => {
     if (query === debouncedQuery) return undefined;
     const t = setTimeout(() => {
       listReqIdRef.current += 1;
-      replacementLoadingRef.current = true;
       setListLoading(true);
       setPage(1);
-      setSelected(new Set());
       setDebouncedQuery(query);
     }, 300);
     return () => clearTimeout(t);
   }, [debouncedQuery, query]);
-  const [batchSending, setBatchSending] = useState(false);
   const [sendModalInvoice, setSendModalInvoice] = useState(null);
   const [receiptModalInvoice, setReceiptModalInvoice] = useState(null);
   const [addressModalInvoice, setAddressModalInvoice] = useState(null);
@@ -1804,14 +1773,6 @@ function InvoiceList({
   const [applyCreditInvoice, setApplyCreditInvoice] = useState(null);
   const [cardOnFileInvoice, setCardOnFileInvoice] = useState(null);
   const sendReceiptEnabled = useFeatureFlag("ff_invoice_send_receipt", true);
-  // While a typed search has not loaded yet, the rows on screen are the old
-  // ones: nothing may be picked or sent from them.
-  const listControlsDisabled =
-    batchSending || listLoading || query !== debouncedQuery;
-  const handleQueryChange = (value) => {
-    setQuery(value);
-    setSelected(new Set());
-  };
   const load = useCallback(
     async ({ append = false, pageNo = 1 } = {}) => {
       const params = buildInvoiceListParams({
@@ -1827,11 +1788,8 @@ function InvoiceList({
       const reqId = append ? listReqIdRef.current : ++listReqIdRef.current;
       setMoreError(false);
       if (!append) {
-        replacementLoadingRef.current = true;
         setListLoading(true);
         setListError(false);
-        // Replacement rows cannot retain a now-hidden selection.
-        setSelected(new Set());
       }
       const data = await adminFetch(`/admin/invoices?${params}`).catch(
         () => null,
@@ -1839,7 +1797,6 @@ function InvoiceList({
       // A newer request has been issued since — let it paint instead.
       if (reqId !== listReqIdRef.current) return;
       if (!append) {
-        replacementLoadingRef.current = false;
         setListLoading(false);
       }
       if (!data) {
@@ -1847,7 +1804,6 @@ function InvoiceList({
           setListError(true);
           setInvoices([]);
           setTotal(0);
-          setSelected(new Set());
         } else {
           setMoreError(true);
         }
@@ -1871,7 +1827,6 @@ function InvoiceList({
       setPage(Number(data.page || pageNo));
       setUndoPaymentEnabled(data.undoPaymentEnabled === true);
       setPartialPaymentsEnabled(data.partialPaymentsEnabled === true);
-      if (!append) setSelected(new Set());
     },
     [customerFilterId, debouncedQuery, section],
   );
@@ -2152,23 +2107,6 @@ function InvoiceList({
       setRowActionBusy(null);
     }
   };
-  const toggleSelect = (id) => {
-    if (replacementLoadingRef.current) return;
-    const next = new Set(selected);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setSelected(next);
-  };
-  // In the Needs receipt section the selection target flips from
-  // "invoices we can send" to "paid invoices that still owe a receipt".
-  const receiptMode = section === "needs_receipt";
-  const invoiceSendableStatuses = new Set([
-    "draft",
-    "scheduled",
-    "sent",
-    "viewed",
-    "overdue",
-  ]);
   const invoiceNonCollectibleStatuses = new Set([
     "paid",
     "prepaid",
@@ -2178,68 +2116,6 @@ function InvoiceList({
     "canceled",
     "cancelled",
   ]);
-  // Only the section's own rows can be ticked. An invoice opened from a link is not one of them: its open row has a Send button.
-  const sendableInvoices = receiptMode
-    ? invoices.filter((i) => i.status === "paid" && !i.receipt_sent_at)
-    : invoices.filter((i) => isBatchSendSelectableInvoice(i, invoiceSendableStatuses));
-  const sendableIds = new Set(sendableInvoices.map((i) => i.id));
-  const firstIds = sendableInvoices.slice(0, BATCH_SEND_MAX).map((i) => i.id);
-  const pickCount = firstIds.length;
-  const selectAllSendable = () => {
-    if (replacementLoadingRef.current) return;
-    setSelected(new Set(firstIds));
-  };
-  const picking = selecting && pickCount > 0;
-  const stopSelecting = () => {
-    setSelecting(false);
-    setSelected(new Set());
-  };
-  const handleBatchSend = async () => {
-    if (batchSendingRef.current || replacementLoadingRef.current) return;
-    const ids = Array.from(selected);
-    if (ids.length === 0) return;
-    const noun = receiptMode ? "receipt" : "invoice";
-    if (ids.length > BATCH_SEND_MAX) {
-      showToast(`Pick at most ${BATCH_SEND_MAX} ${noun}s per batch`, "error");
-      return;
-    }
-    // A paid row is picked for its receipt.
-    const resendIds = invoices
-      .filter((i) => selected.has(i.id) && i.status !== "paid" && !isFirstDeliveryRow(i))
-      .map((i) => i.id);
-    if (
-      !(await confirm(
-        `Send ${ids.length} ${noun}${ids.length === 1 ? "" : "s"} via SMS + email?` +
-          (resendIds.length ? `\n\n${resendIds.length} already went out and will be sent again.` : ""),
-        { confirmLabel: `Send ${ids.length}` },
-      ))
-    )
-      return;
-    batchSendingRef.current = true;
-    setBatchSending(true);
-    try {
-      const endpoint = receiptMode
-        ? "/admin/invoices/batch/send-receipts"
-        : "/admin/invoices/batch/send";
-      const result = await adminFetch(endpoint, {
-        method: "POST",
-        // Only the rows named above may go out again: this list can be hours old.
-        body: JSON.stringify({ invoiceIds: ids, resendIds }),
-      });
-      showToast(
-        batchSendToast(result, noun),
-        result.failed_count || result.held_count ? "error" : "ok",
-      );
-      stopSelecting();
-      reload();
-      onRefresh();
-    } catch (err) {
-      showToast(`Batch send failed: ${err.message}`, "error");
-    } finally {
-      batchSendingRef.current = false;
-      setBatchSending(false);
-    }
-  };
   const handleCopyPayLink = async (inv) => {
     try {
       await navigator.clipboard.writeText(
@@ -2371,6 +2247,26 @@ function InvoiceList({
       ? [deepLinkedInvoice, ...invoices]
       : invoices;
 
+  const rowActionHandlers = {
+    send: handleSend,
+    receipt: setReceiptModalInvoice,
+    edit: (inv) => onEdit?.(inv),
+    copyLink: handleCopyPayLink,
+    chargeCard: setCardOnFileInvoice,
+    tapToPay: handleTapToPay,
+    addPayment: setPaymentModalInvoice,
+    applyCredit: setApplyCreditInvoice,
+    paymentPlan: setPaymentPlanModalInvoice,
+    annualPrepay: setAnnualPrepayModalInvoice,
+    editAddress: setAddressModalInvoice,
+    cancelPlan: handleCancelPaymentPlan,
+    undoPayment: setUndoPaymentInvoice,
+    reversePrepaid: handleReversePrepaid,
+    void: handleVoid,
+    unvoid: handleUnvoid,
+    archive: handleArchive,
+    unarchive: handleUnarchive,
+  };
   // Group by day — date header matches "Saturday, April 18, 2026"
   const groups = [];
   const groupMap = new Map();
@@ -2399,57 +2295,19 @@ function InvoiceList({
   return (
     <div>
       {confirmDialog}
-      <div className="mb-4 flex gap-2">
-        <SearchInput
-          className="flex-1"
-          id="admin-invoice-search"
-          name="admin_invoice_search"
-          value={query}
-          disabled={batchSending}
-          onChange={(event) => handleQueryChange(event.target.value)}
-        />
-        <InvoiceSummaryStats stats={stats} isMobile={isMobile} />
-        {/* Nothing is ticked at first: whatever is ticked gets a text and an email. */}
-        {!picking && pickCount > 0 && (
-          <TapButton onClick={() => setSelecting(true)} disabled={listControlsDisabled}>
-            Select
-          </TapButton>
-        )}
-      </div>
-      {picking && (
-        <div className="sticky top-[calc(52px+env(safe-area-inset-top,0px))] z-10 mb-4 grid gap-2 rounded-md border-hairline border-zinc-200 bg-white px-4 py-3 md:top-[136px] md:max-w-md">
-          <Checkbox
-            id="invoice-select-all"
-            checked={firstIds.every((id) => selected.has(id))}
-            onChange={(event) =>
-              event.target.checked ? selectAllSendable() : setSelected(new Set())
-            }
-            disabled={listControlsDisabled}
-            label={sendableInvoices.length > pickCount ? `First ${pickCount}` : `All ${pickCount}`}
-          />
-          <div className="grid grid-cols-2 gap-2">
-            <TapButton onClick={stopSelecting} disabled={batchSending} variant="ghost">
-              Cancel
-            </TapButton>
-            <TapButton
-              onClick={handleBatchSend}
-              disabled={listControlsDisabled || selected.size === 0}
-              loading={batchSending}
-            >
-              {receiptMode
-                ? `Send ${selected.size} receipt${selected.size === 1 ? "" : "s"}`
-                : `Send ${selected.size}`}
-            </TapButton>
-          </div>
-        </div>
-      )}
+      <SearchInput
+        className="mb-4"
+        id="admin-invoice-search"
+        name="admin_invoice_search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
       {customerFilterId && (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-md border-hairline border-zinc-200 bg-white pl-4 text-ui-body">
           <span>One customer's invoices</span>
           <TapButton
             type="button"
             onClick={clearCustomerFilter}
-            disabled={batchSending}
             variant="ghost"
           >
             Show all
@@ -2490,7 +2348,7 @@ function InvoiceList({
                 onClick={reload}
                 style={{ marginTop: 12 }}
               >
-                Try again
+                Retry
               </TapButton>
             </>
           ) : listLoading ? (
@@ -2499,8 +2357,8 @@ function InvoiceList({
             <>
               <div>{query ? "No invoices match" : "No invoices here"}</div>
               {query && (
-                <Button className="mt-3" onClick={() => handleQueryChange("")}>
-                  Clear search
+                <Button className="mt-3" onClick={() => setQuery("")}>
+                  Clear
                 </Button>
               )}
             </>
@@ -2524,8 +2382,6 @@ function InvoiceList({
                   typeof inv.line_items === "string"
                     ? JSON.parse(inv.line_items)
                     : inv.line_items || [];
-                const canSelect = sendableIds.has(inv.id);
-                const isSelected = selected.has(inv.id);
                 const display = getDisplayStatus(inv);
                 const isOpen = expanded === inv.id;
                 const cardOnFile =
@@ -2535,7 +2391,6 @@ function InvoiceList({
                 const canCollect = !invoiceNonCollectibleStatuses.has(
                   inv.status,
                 );
-                const depositApplied = invoiceDepositCreditTotal(lineItems);
                 const payerActions = invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile);
                 return (
                   <div
@@ -2543,20 +2398,6 @@ function InvoiceList({
                     className="border-0 border-b border-solid border-zinc-200 last:border-b-0"
                   >
                     <div className="flex items-center">
-                      {picking && (
-                        <label className="-mr-3 flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center">
-                          <Checkbox
-                            id={`invoice-row-select-${inv.id}`}
-                            disabled={
-                              listControlsDisabled || !canSelect || (!isSelected && selected.size >= BATCH_SEND_MAX)
-                            }
-                            name="invoice_row_select"
-                            checked={isSelected}
-                            onChange={() => toggleSelect(inv.id)}
-                            aria-label={`Select invoice ${inv.invoice_number}`}
-                          />
-                        </label>
-                      )}
                       <TapButton
                         onClick={() => toggleExpanded(inv.id)}
                         variant="ghost"
@@ -2602,191 +2443,27 @@ function InvoiceList({
                         id={`invoice-detail-${inv.id}`}
                         className="border-0 border-t border-solid border-zinc-200 bg-zinc-50 pb-4"
                       >
-                        <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-ui-body text-ink-secondary">
-                          <span>
-                            {inv.title ||
-                              lineItems[0]?.description ||
-                              "Service"}
-                          </span>
-                          {inv.waveguard_tier && (
-                            <Badge className="max-w-full whitespace-normal">
-                              {inv.waveguard_tier}
-                            </Badge>
-                          )}
-                          {annualPrepayInvoiceLabel(inv) && (
-                            <Badge className="max-w-full whitespace-normal">
-                              {annualPrepayInvoiceLabel(inv)}
-                              {inv.annual_prepay_term_end
-                                ? ` · through ${formatInvoiceDate(inv.annual_prepay_term_end)}`
-                                : ""}
-                            </Badge>
-                          )}
-                          {depositApplied > 0 && (
-                            <Badge className="max-w-full whitespace-normal">
-                              {fmtMoney(depositApplied)} deposit applied
-                            </Badge>
-                          )}
-                          {cardOnFile && canCollect && (
-                            <span>
-                              Card {cardOnFile.brand || "Card"} •
-                              {cardOnFile.last_four} on file
-                            </span>
-                          )}
-                          {inv.active_payment_plan && (
-                            <Badge className="max-w-full whitespace-normal">
-                              Plan{" "}
-                              {fmtMoney(inv.active_payment_plan.payment_amount || 0)}{" "}
-                              {inv.active_payment_plan.payment_frequency}
-                            </Badge>
-                          )}
-                        </div>
-                        <div
-                          role="group"
-                          aria-label="Invoice actions"
-                          className="u-mobile-slider u-action-row mb-3 flex gap-2 px-4 md:flex-wrap"
-                        >
-                          {payerActions.canSendInitial && (
-                            <TapButton onClick={() => handleSend(inv)}>Send</TapButton>
-                          )}
-                          {payerActions.canResend && (
-                            <TapButton onClick={() => handleSend(inv)}>Resend</TapButton>
-                          )}
-                          {sendReceiptEnabled && inv.status === "paid" && (
-                            <TapButton onClick={() => setReceiptModalInvoice(inv)}>
-                              {inv.receipt_sent_at ? "Resend receipt" : "Send receipt"}
-                            </TapButton>
-                          )}
-                          {invoiceSendableStatuses.has(inv.status) &&
-                            !inv.stripe_payment_intent_id &&
-                            !inv.active_payment_plan &&
-                            !inv.annual_prepay_term_id && (
-                              <TapButton onClick={() => onEdit?.(inv)}>Edit</TapButton>
-                            )}
-                          {payerActions.copyPayLink && (
-                            <TapButton onClick={() => handleCopyPayLink(inv)}>Copy link</TapButton>
-                          )}
-                          {/* Payer-billed invoices collect from the payer's AP
-                              inbox — the saved card belongs to the homeowner,
-                              so the charge endpoint rejects them. */}
-                          {payerActions.chargeSavedCard && (
-                            <TapButton onClick={() => setCardOnFileInvoice(inv)}>
-                              Charge card on file
-                            </TapButton>
-                          )}
-                          {payerActions.tapToPay && (
-                            <TapButton
-                              onClick={() => handleTapToPay(inv)}
-                              disabled={tapToPayInvoiceId !== null}
-                              loading={tapToPayInvoiceId === inv.id}
-                            >
-                              Charge in person
-                            </TapButton>
-                          )}
-                          {payerActions.statementLink && (
-                            <Link
-                              to={`/admin/payers?payer=${encodeURIComponent(inv.payer_id)}`}
-                              className={buttonStyles({ density: "comfortable" })}
-                            >
-                              Record payment on the payer statement
-                            </Link>
-                          )}
-                          {payerActions.addPayment && (
-                            <TapButton onClick={() => setPaymentModalInvoice(inv)}>Add payment</TapButton>
-                          )}
-                          {payerActions.applyCredit && (
-                            <TapButton onClick={() => setApplyCreditInvoice(inv)}>Apply credit</TapButton>
-                          )}
-                          {payerActions.paymentPlan && !inv.active_payment_plan && (
-                            <TapButton onClick={() => setPaymentPlanModalInvoice(inv)}>Payment plan</TapButton>
-                          )}
-                          {inv.status !== "void" && (
-                            <TapButton onClick={() => setAnnualPrepayModalInvoice(inv)}>
-                              {inv.annual_prepay_term_id ? "Annual prepay ✓" : "Annual prepay"}
-                            </TapButton>
-                          )}
-                          {inv.status !== "void" && inv.token && (
-                            <a
-                              href={
-                                inv.status === "paid"
-                                  ? `${API_BASE}/receipt/${inv.token}/pdf`
-                                  : `${API_BASE}/pay/${inv.token}/invoice.pdf`
-                              }
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={buttonStyles({ density: "comfortable" })}
-                            >
-                              Download PDF
-                            </a>
-                          )}
-                          {isAdminUser && inv.status !== "void" && (
-                            <TapButton onClick={() => setAddressModalInvoice(inv)}>Edit address</TapButton>
-                          )}
-                          {isAdminUser && inv.status === "void" && (
-                            <TapButton
-                              onClick={() => handleUnvoid(inv.id)}
-                              disabled={rowActionBusy === inv.id}
-                            >
-                              Unvoid
-                            </TapButton>
-                          )}
-                          {inv.archived_at && (
-                            <TapButton
-                              onClick={() => handleUnarchive(inv.id)}
-                              disabled={rowActionBusy === inv.id}
-                            >
-                              Unarchive
-                            </TapButton>
-                          )}
-                          {/* What takes something back comes last, and asks first. */}
-                          {isAdminUser && inv.active_payment_plan && (
-                            <TapButton
-                              onClick={() => handleCancelPaymentPlan(inv.id, inv.active_payment_plan.id)}
-                              disabled={cancellingPlanInvoiceId === inv.id}
-                              variant="ghost"
-                            >
-                              {cancellingPlanInvoiceId === inv.id ? "Cancelling…" : "Cancel plan"}
-                            </TapButton>
-                          )}
-                          {isAdminUser && undoPaymentEnabled && offersUndoPayment(inv) && (
-                            <TapButton onClick={() => setUndoPaymentInvoice(inv)} variant="ghost">
-                              Undo payment
-                            </TapButton>
-                          )}
-                          {inv.status === "prepaid" && (
-                            <TapButton
-                              onClick={() => handleReversePrepaid(inv.id)}
-                              disabled={reversingId !== null}
-                              variant="ghost"
-                            >
-                              Reverse prepaid
-                            </TapButton>
-                          )}
-                          {canCollect && (
-                            <TapButton
-                              onClick={() => handleVoid(inv.id)}
-                              disabled={rowActionBusy === inv.id}
-                              variant="ghost"
-                            >
-                              Void
-                            </TapButton>
-                          )}
-                          {inv.status === "void" && !inv.archived_at && (
-                            <TapButton
-                              onClick={() => handleArchive(inv.id)}
-                              disabled={rowActionBusy === inv.id}
-                              variant="ghost"
-                            >
-                              Archive
-                            </TapButton>
-                          )}
-                        </div>
+                        <InvoiceRowFacts inv={inv} lineItems={lineItems} cardOnFile={canCollect ? cardOnFile : null} />
+                        <InvoiceRowActions
+                          inv={inv}
+                          can={payerActions}
+                          canCollect={canCollect}
+                          canSendReceipt={sendReceiptEnabled && inv.status === "paid"}
+                          canUndoPayment={isAdminUser && undoPaymentEnabled && offersUndoPayment(inv)}
+                          isAdmin={isAdminUser}
+                          busy={{
+                            row: rowActionBusy === inv.id,
+                            tapToPay: tapToPayInvoiceId !== null,
+                            reverse: reversingId !== null,
+                            cancelPlan: cancellingPlanInvoiceId === inv.id,
+                          }}
+                          on={rowActionHandlers}
+                        />
                         <div className="px-4">
+                        <OpenRecordForAsk invoice_id={inv.id} />
                         <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={reload} showToast={showToast} />
                         {/* Mounted only for the expanded row so attachment fetches stay lazy. */}
-                        <InvoiceAttachmentsPanel
-                          invoiceId={inv.id}
-                          showToast={showToast}
-                        />
+                        <InvoiceAttachmentsPanel invoiceId={inv.id} showToast={showToast} />
                         {canCollect && inv.status !== "draft" && (
                           <FollowupPanel
                             invoiceId={inv.id}
@@ -2826,7 +2503,7 @@ function InvoiceList({
                 setLoadingMore(false);
               }
             }}
-            disabled={loadingMore || listLoading || batchSending}
+            disabled={loadingMore || listLoading}
             loading={loadingMore}
           >
             {`Load more (${invoices.length} of ${total})`}
@@ -7000,7 +6677,7 @@ function CreateInvoice({
     onCreated();
   };
   const primaryActionLabel = editMode
-    ? "Save changes"
+    ? "Save"
     : sendTiming === "now"
       ? "Send invoice"
       : sendTiming === "draft"
@@ -7965,42 +7642,34 @@ function CreateInvoice({
                 ))}
               </div>
             )}
-            <div
-              style={{
-                position: "relative",
-              }}
-            >
+            <BoxWithTools value={notes} busy={aiNotesLoading} tools={<>
+              <AiWriteButton
+                disabled={builderBusy || dictationPending}
+                loading={aiNotesLoading}
+                onClick={handleWriteNotesWithAI}
+                title={notes.trim() ? "Rewrite with AI" : "Write with AI"}
+              />
+              <DictationButton
+                dictationContext={{ customerId: selectedCustomer?.id || editInvoice?.customer_id }}
+                disabled={builderBusy}
+                onAppend={(t) => {
+                  if (!builderBusy)
+                    setNotes((prev) => appendDictation(prev, t));
+                }}
+                title="Dictate notes"
+                size={38}
+              />
+            </>}>
               <Field className="min-w-0" label="Notes (optional)">
                 <Textarea
                   data-own-mic="true"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   rows={2}
-                  placeholder=""
-                  style={{
-                    resize: "vertical",
-                  }}
                   disabled={builderBusy}
                 />
               </Field>
-              <div className="mt-2 flex items-center justify-end gap-2">
-                <AiWriteButton
-                  disabled={builderBusy || dictationPending}
-                  loading={aiNotesLoading}
-                  onClick={handleWriteNotesWithAI}
-                  title={notes.trim() ? "Rewrite with AI" : "Write with AI"}
-                />
-                <DictationButton
-                  dictationContext={{ customerId: selectedCustomer?.id || editInvoice?.customer_id }}
-                  disabled={builderBusy}
-                  onAppend={(t) => {
-                    if (!builderBusy)
-                      setNotes((prev) => appendDictation(prev, t));
-                  }}
-                  title="Dictate notes"
-                />
-              </div>
-            </div>{" "}
+            </BoxWithTools>{" "}
           </div>{" "}
           {emailMessageEnabled && (
             <div
@@ -8008,45 +7677,34 @@ function CreateInvoice({
                 marginBottom: 14,
               }}
             >
-              <div
-                style={{
-                  position: "relative",
-                }}
-              >
+              <BoxWithTools value={emailMessage} busy={aiMessageLoading} tools={<>
+                <AiWriteButton
+                  disabled={builderBusy || dictationPending}
+                  loading={aiMessageLoading}
+                  onClick={handleWriteThankYouWithAI}
+                  title={emailMessage.trim() ? "Rewrite with AI" : "Write with AI"}
+                />
+                <DictationButton
+                  dictationContext={{ customerId: selectedCustomer?.id || editInvoice?.customer_id }}
+                  disabled={builderBusy}
+                  onAppend={(t) =>
+                    !builderBusy &&
+                    setEmailMessage((prev) => appendDictation(prev, t, 800))
+                  }
+                  title="Dictate thank-you"
+                  size={38}
+                />
+              </>}>
                 <Field className="min-w-0" label="Email message (optional)">
                   <Textarea
                     data-own-mic="true"
                     value={emailMessage}
-                    onChange={(e) =>
-                      setEmailMessage(e.target.value.slice(0, 800))
-                    }
+                    onChange={(e) => setEmailMessage(e.target.value.slice(0, 800))}
                     rows={2}
-                    style={{
-                      resize: "vertical",
-                    }}
                     disabled={builderBusy}
                   />
                 </Field>
-                <div className="mt-2 flex items-center justify-end gap-2">
-                  <AiWriteButton
-                    disabled={builderBusy || dictationPending}
-                    loading={aiMessageLoading}
-                    onClick={handleWriteThankYouWithAI}
-                    title={
-                      emailMessage.trim() ? "Rewrite with AI" : "Write with AI"
-                    }
-                  />
-                  <DictationButton
-                    dictationContext={{ customerId: selectedCustomer?.id || editInvoice?.customer_id }}
-                    disabled={builderBusy}
-                    onAppend={(t) =>
-                      !builderBusy &&
-                      setEmailMessage((prev) => appendDictation(prev, t, 800))
-                    }
-                    title="Dictate thank-you"
-                  />
-                </div>
-              </div>{" "}
+              </BoxWithTools>{" "}
               <div
                 style={{
                   marginTop: 4,

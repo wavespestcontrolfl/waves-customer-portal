@@ -25,6 +25,9 @@ vi.mock('./TechServicePhotosModal', () => ({
 }));
 
 import FastCompleteSheet from './FastCompleteSheet';
+import { keepExtrasOpen } from './openExtrasInTests';
+
+keepExtrasOpen();
 
 beforeEach(() => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
@@ -83,7 +86,7 @@ async function openSheet(request) {
 async function completeAndReadBody(request) {
   fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
   fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
   return JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
 }
@@ -118,7 +121,7 @@ describe('FastCompleteSheet recorded dictation', () => {
     await openSheet(request);
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
-    return screen.getByRole('button', { name: 'Complete re-service' });
+    return screen.getByRole('button', { name: 'Send and finish' });
   }
 
   test('a clip still recording holds the completion until it is stopped', async () => {
@@ -141,7 +144,7 @@ describe('FastCompleteSheet recorded dictation', () => {
     const submit = await fillRequired(makeRequest());
     expect(submit.disabled).toBe(true);
     expect(screen.getByText('Finish dictating before you complete.')).toBeTruthy();
-    const photos = screen.getByRole('button', { name: 'Add photos' });
+    const photos = screen.getByRole('button', { name: 'Photos' });
     expect(photos.disabled).toBe(true);
     fireEvent.click(photos);
     expect(screen.queryByRole('dialog', { name: 'Photo manager' })).toBeNull();
@@ -150,7 +153,7 @@ describe('FastCompleteSheet recorded dictation', () => {
   test('photos wait until a recorded clip is finished', async () => {
     dictation.state = { listening: true, mode: 'upload', uploading: false };
     await fillRequired(makeRequest());
-    const photos = screen.getByRole('button', { name: 'Add photos' });
+    const photos = screen.getByRole('button', { name: 'Photos' });
     expect(photos.disabled).toBe(true);
     fireEvent.click(photos);
     expect(screen.queryByRole('dialog', { name: 'Photo manager' })).toBeNull();
@@ -184,7 +187,7 @@ describe('FastCompleteSheet recorded dictation', () => {
     dictation.state = { listening: true, mode: 'speech', uploading: false };
     const submit = await fillRequired(makeRequest());
     expect(submit.disabled).toBe(false);
-    expect(screen.getByRole('button', { name: 'Add photos' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Photos' }).disabled).toBe(false);
     expect(screen.getByRole('button', { name: 'Full form' }).disabled).toBe(false);
     expect(screen.getByRole('button', { name: '+ Other product' }).disabled).toBe(false);
   });
@@ -196,14 +199,14 @@ describe('FastCompleteSheet photos', () => {
     await openSheet(request);
 
     expect(screen.getByText('Optional')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Add photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Photos' }));
     expect(screen.getByText('photos for svc-1')).toBeTruthy();
 
     request.setPhotos([{ id: 'p1' }, { id: 'p2' }]);
     fireEvent.click(screen.getByRole('button', { name: 'Done with photos' }));
     expect(await screen.findByText('2 added')).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: 'Photo manager' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Add or view photos' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Photos' })).toBeTruthy();
   });
 
   test('the sheet is inert and hidden from assistive tech while the photo manager is open', async () => {
@@ -212,7 +215,7 @@ describe('FastCompleteSheet photos', () => {
     const sheet = screen.getByRole('dialog', { name: 'Complete re-service' });
     expect(sheet.hasAttribute('inert')).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Photos' }));
     expect(sheet.getAttribute('aria-hidden')).toBe('true');
     expect(sheet.hasAttribute('inert')).toBe(true);
     // The photo manager sits outside the hidden sheet.
@@ -241,7 +244,7 @@ describe('FastCompleteSheet photos', () => {
     });
     await openSheet(request);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Photos' }));
     fireEvent.click(screen.getByRole('button', { name: 'Done with photos' }));
     expect(await screen.findByText('1 added')).toBeTruthy();
 
@@ -257,7 +260,7 @@ describe('FastCompleteSheet photos', () => {
       return base(path, options);
     });
     await openSheet(request);
-    expect(screen.getByRole('button', { name: 'Add photos' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Photos' })).toBeTruthy();
     const body = await completeAndReadBody(request);
     expect(body.visitOutcome).toBe('completed');
   });

@@ -8,6 +8,7 @@ const {
   checkCronSchedulesInSource,
   checkInternalsExportInSource,
   reportAiFenceViolations,
+  lateDesignLogHeadings,
 } = require('../../scripts/check-domain-rules');
 
 const REPO_ROOT = path.join(__dirname, '../..');
@@ -15,6 +16,12 @@ const REPO_ROOT = path.join(__dirname, '../..');
 function ruleIds(relPath, src) {
   return checkSource(relPath, src).map((h) => h.rule);
 }
+
+test('the closed design log refuses entries dated 2026-12-24 or later', () => {
+  const late = '## 2026-12-24 — New look';
+  expect(lateDesignLogHeadings(`## 2026-04 — Baseline\n\n## 2026-12-22 — Old look\n\n${late}\n\ntext`)).toEqual([late]);
+  expect(lateDesignLogHeadings('## 2027-01-02 — Later')).toHaveLength(1);
+});
 
 describe('check-domain-rules promoted AST gates', () => {
   describe('no-client-server-timezone-import', () => {
@@ -71,6 +78,25 @@ describe('check-domain-rules promoted AST gates', () => {
       expect(ruleIds('client/src/pages/admin/LegacyPage.jsx', `
         const D = { bg: '#ffffff' };
       `)).toEqual([]);
+    });
+  });
+
+  describe('no-reloading-admin-link', () => {
+    const file = 'client/src/pages/admin/SamplePage.jsx';
+
+    test.each([
+      ['a fixed address', '<a className="x" href="/admin/alerts?tab=dispatch">All</a>'],
+      ['an address with an id', '<a onClick={() => go()}\n  href={`/admin/customers?customerId=${id}`}>Open</a>'],
+    ])('flags a plain link to a staff page: %s', (_, jsx) => {
+      expect(ruleIds(file, `export default () => ${jsx};`)).toEqual(['no-reloading-admin-link']);
+    });
+
+    test.each([
+      ['a new tab', '<a href="/admin/alerts" target="_blank" rel="noreferrer">All</a>'],
+      ['the shared link', '<AdminLink href="/admin/alerts">All</AdminLink>'],
+      ['another address', '<a href="/administrators">All</a>'],
+    ])('allows %s', (_, jsx) => {
+      expect(ruleIds(file, `export default () => ${jsx};`)).toEqual([]);
     });
   });
 

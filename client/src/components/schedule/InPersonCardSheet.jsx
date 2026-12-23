@@ -316,7 +316,7 @@ function SheetBody({
           <div className="flex flex-col gap-3">
             <StatusMessage tone="bad" role="alert">The card page did not load. The booking is saved.</StatusMessage>
             <div className="grid grid-cols-2 gap-2">
-              <Button type="button" className="w-full" onClick={load}>Try again</Button>
+              <Button type="button" className="w-full" onClick={load}>Retry</Button>
               <Button type="button" variant="ghost" className="w-full" onClick={onClose}>Not now</Button>
             </div>
           </div>

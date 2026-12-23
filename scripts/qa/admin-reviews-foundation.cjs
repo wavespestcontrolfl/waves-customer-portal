@@ -257,8 +257,6 @@ async function main() {
               { sequenceId: "seq-9", customerName: "Riley Test", step: 1, channel: "sms", nextEvalAt: "2026-09-15T14:00:00.000Z", detail: { hold: "overdue_invoice", heldSince: "2026-09-14T14:00:00.000Z" } },
             ],
           };
-        else if (url.pathname === "/api/admin/gbp/notifications")
-          body = { preferences: { enabled: true, frequency: "realtime" } };
         if (body === undefined) {
           report.unmatched.push(
             `${request.method()} ${url.pathname}${url.search}`,
@@ -338,7 +336,7 @@ async function main() {
       await page.getByRole("button", { name: "Requests", exact: true }).click();
       await page.getByText("Review Routing", { exact: true }).waitFor();
       await capture("outreach-dashboard");
-      await page.getByRole("button", { name: "Tech-voice texts", exact: true }).click();
+      await page.getByRole("button", { name: "Texts", exact: true }).click();
       await page.getByText("Held for payment", { exact: true }).waitFor();
       await page.getByText(/from the record: "Moisture under the kitchen sink"/).waitFor();
       await capture("tech-voice-texts");
@@ -423,14 +421,7 @@ async function main() {
       await page.getByLabel("Business Name", { exact: true }).fill("Waves Pest Control");
       await capture("gbp-profile");
       await page.getByRole("button", { name: /^Updates/ }).first().click();
-      await page.getByRole("button", { name: "Bulk", exact: true }).click();
-      await page.getByLabel("Field to Edit", { exact: true }).selectOption("phone");
-      await page.getByLabel("New Value", { exact: true }).fill("9415550117");
-      await capture("gbp-bulk");
-      await page.getByRole("button", { name: "Alerts", exact: true }).first().click();
-      await page.waitForFunction(() => document.querySelector("select")?.value === "realtime");
-      await page.getByLabel("Frequency", { exact: true }).selectOption("weekly");
-      await capture("gbp-alerts");
+      await capture("gbp-updates");
       await context.close();
     }
     assert.deepEqual(report.unmatched, []);

@@ -1,18 +1,16 @@
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Tag,
   Send,
   XCircle,
   RotateCcw,
   ChevronRight,
   ExternalLink,
   AlertTriangle,
-  Search,
-  Play,
   X,
 } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import ActionSlider from "../../components/admin/ActionSlider";
+import { BrandName } from "../../components/admin/BrandLogo";
 import {
   UiSurface,
   Button,
@@ -285,26 +283,12 @@ export default function PriceMatchPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      <AdminCommandHeader
-        variant="workspace"
-        title="Price match"
-        icon={Tag}
+      <ActionSlider
+        label="Scan actions"
+        className="mb-4"
         actions={[
-          {
-            key: "preview",
-            label: "Preview scan",
-            variant: "ghost",
-            icon: Search,
-            disabled: scanning,
-            onClick: () => triggerScan("select"),
-          },
-          {
-            key: "run",
-            label: scanning ? "Starting…" : "Run scan",
-            icon: Play,
-            disabled: scanning,
-            onClick: () => triggerScan("run"),
-          },
+          { key: "run", label: scanning ? "Starting…" : "Run scan", disabled: scanning, onClick: () => triggerScan("run") },
+          { key: "preview", label: "Preview scan", quiet: true, disabled: scanning, onClick: () => triggerScan("select") },
         ]}
       />
       <p className="mb-5 max-w-[720px] text-ui-body text-ink-secondary">
@@ -577,7 +561,7 @@ export default function PriceMatchPage() {
                         {m.competitor && m.competitor.vendor ? (
                           <span className="text-ink-secondary">
                             {" "}
-                            · {m.competitor.vendor}
+                            · <BrandName name={m.competitor.vendor} />
                           </span>
                         ) : null}
                       </span>

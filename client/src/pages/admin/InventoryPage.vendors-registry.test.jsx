@@ -69,11 +69,25 @@ test('each registry view shows how many products it holds and lists only those',
   open('registry');
   const views = within(await screen.findByRole('group', { name: 'Registry view' }));
   expect(views.getAllByRole('button').map((tab) => tab.textContent.replace(/\s+/g, ' ').trim()))
-    .toEqual(['All 3', 'Public 1', 'Portal 1', 'Drafts 2', 'Needs content 1']);
+    .toEqual(['All 3', 'Public 1', 'Portal 1', 'Drafts 2', 'Incomplete 1']);
   fireEvent.click(views.getByRole('button', { name: /Drafts/ }));
   expect(screen.queryByText('Synthetic public bait')).not.toBeInTheDocument();
   expect(screen.getByText('Synthetic portal gel')).toBeInTheDocument();
-  fireEvent.click(views.getByRole('button', { name: /Needs content/ }));
+  fireEvent.click(views.getByRole('button', { name: /Incomplete/ }));
   expect(screen.getByText('Synthetic portal gel')).toBeInTheDocument();
   expect(screen.queryByText('Synthetic internal dust')).not.toBeInTheDocument();
+});
+
+test('a vendor card shows the logo that matches the vendor website, or a letter', async () => {
+  const website = VENDOR.website;
+  try {
+    VENDOR.website = 'https://www.gemplers.com';
+    open('vendors');
+    const card = (await screen.findByText('Synthetic Supply')).closest('.ui-card');
+    expect(card.querySelector('img')).toHaveAttribute('src', '/brands/gemplers.png');
+    cleanup();
+    VENDOR.website = website;
+    open('vendors');
+    expect(await screen.findByText('S')).toBeInTheDocument();
+  } finally { VENDOR.website = website; }
 });

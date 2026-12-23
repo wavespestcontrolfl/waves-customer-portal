@@ -1,0 +1,5 @@
+# 2026-12-22 — Alerts, Services and Compliance: overlapping tabs combined
+
+**Decision** Alerts › Board's cards sit at the end of the first section, now named Action. Services shows Mixing as one tab with Calculator, Safety and Cards under it. Compliance's Dashboard sits above the records on Applications, which opens first. Work alone is named Clearance and Field AI is named Scoring.
+**Why** The owner asked for overlapping screens to be combined, with one-word names (2026-12-22). The board cards and the action inbox are both work to clear, the three mixing screens serve one job, and Compliance's Dashboard held only counts about the records on Applications.
+**Retained** Every card, count, search, Clear rule and decision card in Alerts, and the map's own pane. All three mixing screens. Every compliance count, warning, nitrogen blackout, filter and record, and Export for DACS. Role limits, server routes, every `?tab=` value and `?rule=`. Old links to Board scroll to its cards; old links to Compliance's Dashboard open Applications.

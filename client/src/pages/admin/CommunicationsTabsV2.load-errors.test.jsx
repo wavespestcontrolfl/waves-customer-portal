@@ -65,7 +65,7 @@ describe("SMS templates load failures", () => {
     expect(screen.queryByText("0")).not.toBeInTheDocument();
 
     listUp = true;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Synthetic reminder")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(countCalls(calls, "/api/admin/sms-templates")).toBe(2);
@@ -85,7 +85,7 @@ describe("SMS templates load failures", () => {
 
     render(<SmsTemplatesTabV2 />);
     await screen.findByRole("alert");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("Synthetic reminder");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -179,7 +179,7 @@ describe("SMS templates load failures", () => {
     expect(screen.getByText(/Variants could not load/)).toBeInTheDocument();
 
     variantsUp = true;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Variant B")).toBeInTheDocument();
     expect(screen.getByText("Variant C")).toBeInTheDocument();
     expect(screen.queryByText(/Variants could not load/)).not.toBeInTheDocument();
@@ -235,7 +235,7 @@ describe("CSR Coach load failures", () => {
     expect(screen.queryByText(/Overdue:/)).not.toBeInTheDocument();
 
     tasksUp = true;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText(/Action 1/)).toBeInTheDocument();
     expect(screen.getByText(/Pending:/)).toHaveTextContent("Pending: 1");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -279,17 +279,17 @@ describe("CSR Coach task list", () => {
 
     render(<CSRCoachTabV2 />);
     await screen.findByText(/Action 1\b/);
-    expect(screen.getAllByRole("button", { name: "Mark Done" })).toHaveLength(Math.min(count, 10));
+    expect(screen.getAllByRole("button", { name: "Done" })).toHaveLength(Math.min(count, 10));
     if (!hasMore) {
-      expect(screen.queryByRole("button", { name: "Show all" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
       expect(screen.queryByText(/Showing 10 of/)).not.toBeInTheDocument();
       return;
     }
     expect(screen.getByText("Showing 10 of 12")).toBeInTheDocument();
     expect(screen.getByText(/Pending:/)).toHaveTextContent("Pending: 12");
-    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
-    expect(screen.getAllByRole("button", { name: "Mark Done" })).toHaveLength(12);
-    expect(screen.queryByRole("button", { name: "Show all" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(screen.getAllByRole("button", { name: "Done" })).toHaveLength(12);
+    expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
   });
 });
 
@@ -304,8 +304,8 @@ describe("CSR Coach task actions", () => {
 
     render(<CSRCoachTabV2 />);
     await screen.findByText(/Action 1/);
-    const [done1, done2] = screen.getAllByRole("button", { name: "Mark Done" });
-    // Mark Done is the only task action: the old Reassign button only set
+    const [done1, done2] = screen.getAllByRole("button", { name: "Done" });
+    // Done is the only task action: the old Reassign button only set
     // in_progress and never changed who the task belongs to.
     expect(screen.queryByRole("button", { name: "Reassign" })).toBeNull();
 
@@ -342,7 +342,7 @@ describe("CSR Coach task actions", () => {
     await screen.findByText(/Action 1/);
     expect(screen.getByText(/Pending:/)).toHaveTextContent("Pending: 1");
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Mark Done" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("The task list could not refresh");
     expect(calls.filter((c) => c.method === "PUT")).toEqual([
@@ -360,7 +360,7 @@ describe("CSR Coach task actions", () => {
     expect(screen.getByText(/Overdue:/)).toHaveTextContent("Overdue: 1");
 
     refreshUp = true;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(screen.getByText(/Pending:/)).toHaveTextContent("Pending: 0");
     expect(countCalls(calls, "/api/admin/csr/follow-up-tasks")).toBe(3);
@@ -581,7 +581,7 @@ describe("finding a text template", () => {
     }
     fireEvent.change(search, { target: { value: "nothing like this" } });
     expect(screen.getByText(/No text template matches/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(names()).toHaveLength(2);
   });
 
@@ -599,7 +599,28 @@ describe("finding a text template", () => {
     fireEvent.click(await screen.findByText("bill_late"));
     expect(await screen.findByLabelText("Bill late text")).toBeInTheDocument();
     expect(names()).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "Back to text templates" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.queryByLabelText("Bill late text")).not.toBeInTheDocument();
+  });
+
+  it("leaves no timer behind when the page closes right after Back and a link", async () => {
+    load();
+    const { unmount } = render(<SmsTemplatesTabV2 />);
+    const link = await screen.findByText("bill_late");
+    await open("Bill late");
+    const back = await screen.findByRole("button", { name: "Back" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(back);
+      fireEvent.click(link);
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      unmount();
+      const find = vi.spyOn(document, "getElementById");
+      vi.advanceTimersByTime(200);
+      expect(find).not.toHaveBeenCalledWith("sms-template-row-bill_late");
+      find.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

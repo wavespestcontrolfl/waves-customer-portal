@@ -318,7 +318,8 @@ function untouchedDefaultedDraft(row) {
  * The background step. `rebuild(measurements)` is the caller's own draft
  * builder bound to the lead's inputs; it returns the builder's result.
  * Resolves { skipped } or { outcome }: repriced | no_trusted_size | changed |
- * not_rebuilt | lookup_failed. A database error rejects (the scheduler
+ * wizard_quoted (the person has a newer website quote) | not_rebuilt |
+ * lookup_failed. A database error rejects (the scheduler
  * logs it); the draft then stays as it was.
  */
 async function runLeadDraftPropertyLookup({ estimateId, address, rebuild, conn = db, onMeasurements = () => {} }) {
@@ -349,22 +350,23 @@ async function runLeadDraftPropertyLookup({ estimateId, address, rebuild, conn =
   if (!draft?.estimateData || !REPRICE_STATUSES.has(status)
       || draft.automation.sizeSource !== MEASUREMENTS_SOURCE) return { outcome: 'not_rebuilt' };
 
-  return conn.transaction(async (trx) => {
+  const { writeFormDraft, systemWriteFields } = require('./estimate-automation-duplicates');
+  return writeFormDraft(estimateId, (dbi) => dbi.transaction(async (trx) => {
     const row = await trx('estimates').where({ id: estimateId }).forUpdate().first();
     if (!untouchedDefaultedDraft(row) || estimateEditVersion(row) !== witness) return { outcome: 'changed' };
     await trx('estimates').where({ id: estimateId }).update({
       monthly_total: draft.monthly || null,
       annual_total: draft.annual || null,
       onetime_total: draft.oneTimeTotal || null,
+      show_one_time_option: draft.showOneTimeOption === true,
       // Same stamp as the webhook's insert: an engine-generated price is
       // SERVER, a parked draft stays unstamped (the auto-send lane fails
       // closed on anything but SERVER).
       pricing_authority: status === 'generated' ? 'SERVER' : null,
-      estimate_data: JSON.stringify(draft.estimateData),
-      updated_at: trx.fn.now(),
+      ...systemWriteFields(trx, draft.estimateData),
     });
     return { outcome: 'repriced' };
-  });
+  }), { database: conn });
 }
 
 // Fire-and-forget from the lead webhook: the website's answer never waits on

@@ -10,6 +10,13 @@ import ScheduleStatusTicker, { ScheduleStatusBar } from './ScheduleStatusTicker'
 afterEach(() => cleanup());
 
 describe('ScheduleStatusTicker', () => {
+  it.each([['office', true], ['technician', false]])('adds the rest of the day totals for the %s', (_role, shown) => {
+    const { container } = render(<ScheduleStatusTicker totals={{ doneCount: 1, leftCount: 1 }}
+      plan={{ range: { totalCount: 3, totalMin: 105, revenue: 1234 }, finishTime: '3:08 PM', showRevenue: shown }} />);
+    const labels = [...container.querySelectorAll('[data-ticker-primary="true"] .schedule-status-item')].map((el) => el.textContent);
+    expect(labels).toEqual(['1 done', '1 left', '3 services', '~1h 45m total', 'ETA 3:08 PM', ...(shown ? ['$1,234 revenue'] : [])]);
+  });
+
   it('combines weather and route totals into one continuously scrolling ticker where every item has an icon and uniform weight', () => {
     const { container } = render(
       <ScheduleStatusTicker
@@ -22,7 +29,6 @@ describe('ScheduleStatusTicker', () => {
           zoneLabels: { sarasota: 'Sarasota' },
         }}
         totals={{
-          inlineVisit: true,
           doneCount: 1,
           leftCount: 5,
           openHoursCount: 3,
@@ -47,7 +53,7 @@ describe('ScheduleStatusTicker', () => {
       '0% rain',
       'Spray: Go',
       'Sarasota 60%',
-      '1 of 6 done',
+      '1 done',
       '5 left',
       '3 open hrs',
       '~1h 15m driving',
@@ -68,7 +74,7 @@ describe('ScheduleStatusTicker', () => {
     const { container } = render(
       <ScheduleStatusTicker
         weather={{ weatherTemp: 57, windSpeed: 5, rainProbability: 0, sprayStatus: 'CHECK WIND' }}
-        totals={{ inlineVisit: false, doneCount: 0, leftCount: 2, openHoursCount: 1, driveLabel: null }}
+        totals={{ doneCount: 0, leftCount: 2, openHoursCount: 1, driveLabel: null }}
       />,
     );
     const ticker = container.querySelector('[data-status-ticker="true"]');

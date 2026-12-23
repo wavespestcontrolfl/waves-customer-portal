@@ -10,6 +10,7 @@ import { adminFetch } from '../../lib/adminFetch';
 import useTechScoreboard from '../../hooks/useTechScoreboard';
 import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
 import { FridayPayCard, LeanScoreboardTopCards } from './TechLeanScoreboardCards';
+import { GameCards, SendPerk } from './ScoreboardGame';
 import PersonalScorecard from './PersonalScorecard';
 import YearStatement from './YearStatement';
 
@@ -224,6 +225,7 @@ function StayBonusCard({ stayBonus }) {
 export function ScoreboardView({ scoreboard, onMonthChange }) {
   return <UiSurface density="comfortable" className="grid gap-4" aria-label={`Scoreboard for ${scoreboard.technician.name}`}>
     <LeanScoreboardTopCards scoreboard={scoreboard} />
+    <GameCards game={scoreboard.game} ladder={scoreboard.leanV3?.salesLadder} />
     <Card className="grid gap-4 p-4" aria-label="Monthly score summary">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -263,7 +265,7 @@ export default function Scoreboard() {
   return <UiSurface density="touch" aria-label="Scoreboard">
     {board.status === 'loading' && <p role="status">Loading…</p>}
     {board.status === 'error' && <div><p role="alert" className="text-alert-fg">{board.error}</p>
-      <Button type="button" className="w-full" onClick={reload}>Try again</Button></div>}
+      <Button type="button" className="w-full" onClick={reload}>Retry</Button></div>}
     {board.status === 'ready' && <PersonalScorecard
       key={`${data.technician.id}:${data.month}`} board={data} onMonthChange={setSelectedMonth} onRefresh={reload}
       parts={<PartsCard parts={data.monthly.parts || []} />}
@@ -354,7 +356,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
   </Card>;
 }
 
-// Staff page, Team > Scoreboard preview (admin only, works with the gate off).
+// Staff page, Pay > Rewards (admin only, works with the gate off).
 export function ScoreboardPreview() {
   const [technicians, setTechnicians] = useState(null);
   const [waiting, setWaiting] = useState(null);
@@ -422,7 +424,7 @@ export function ScoreboardPreview() {
       onResolveTruckCheck={handleResolveTruckCheck}
       onSavePrizeChoice={handleSavePrizeChoice}
     />
-    <Card className="grid gap-4 p-4" aria-label="Scoreboard preview">
+    <Card className="grid gap-4 p-4" aria-label="Rewards">
       <Field label="Technician">
         <Select value={technicianId} onChange={event => { setTechnicianId(event.target.value); setSelectedMonth(''); }} disabled={!technicians}>
           <option value="">Choose a technician</option>
@@ -432,6 +434,7 @@ export function ScoreboardPreview() {
       {notice && <p role="status" className="m-0 text-ui-caption text-ink-primary">{notice}</p>}
       {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
       {technicianId && !board && !error && <p role="status" className="m-0">Loading…</p>}
+      {board?.game && <SendPerk key={`perks:${technicianId}`} technician={board.technician} perks={board.game.perks} onSent={() => { setNotice('Perk sent.'); setReloadTick(t => t + 1); }} />}
       {board && <ScoreboardView
         scoreboard={board}
         onMonthChange={setSelectedMonth}

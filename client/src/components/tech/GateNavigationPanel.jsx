@@ -1,8 +1,10 @@
+// admin-ui-standard: v1
 import { useEffect, useRef, useState } from 'react';
 import { Navigation, Volume2 } from 'lucide-react';
 import { adminFetch } from '../../lib/adminFetch';
 import { directionsHref, gateFirstDirectionsHref, plainAddressDirectionsHref } from '../../lib/directionsHref';
 import { accessLinesOf } from '../../lib/schedule-access';
+import { Button, Input, Select, buttonStyles } from '../ui';
 import InsideTrackSvg from './InsideTrackSvg';
 
 const ACCESS_LABELS = {
@@ -21,6 +23,12 @@ const REPORT_OUTCOMES = [
   { value: 'wrong_turn', label: 'Wrong turn / bad pin' },
   { value: 'verified_here', label: 'Confirmed open here' },
 ];
+
+// Three or more actions sit on one swipe row; one or two share the width on a phone.
+const ACTION_STRIP = 'u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1';
+const ACTION_PAIR = 'flex gap-2 [&>*]:min-w-0 [&>*:not(:only-child)]:flex-1 sm:[&>*:not(:only-child)]:flex-none';
+// Driving links keep their native navigation and take the shared button look, at the field's 48 px.
+const driveLink = (variant) => buttonStyles({ variant, density: 'touch', className: 'no-underline' });
 
 function speechSupported() {
   return typeof window !== 'undefined'
@@ -83,7 +91,7 @@ export function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
   const submit = async (ev) => {
     ev.preventDefault();
     if (outcome === 'verified_here' && !coords && !gateId) {
-      setError('Tap "Use my parked GPS" first to pin this open gate.'); return;
+      setError('Tap GPS first to pin this open gate.'); return;
     }
     setBusy(true); setError('');
     try {
@@ -107,22 +115,19 @@ export function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
   return (
     <form onSubmit={submit} data-testid="gate-report-form" className="mt-2 grid gap-2 rounded-sm border border-solid border-zinc-200 bg-white p-2.5">
       <div className="text-14 font-semibold text-zinc-900">Report gate issue (parked)</div>
-      <select aria-label="Gate issue type" value={outcome} onChange={(e) => setOutcome(e.target.value)} className="box-border w-full rounded-sm border border-solid border-zinc-300 bg-white px-2.5 py-2 text-14 text-zinc-900">
+      <Select density="touch" aria-label="Gate issue type" value={outcome} onChange={(e) => setOutcome(e.target.value)}>
         {REPORT_OUTCOMES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-      </select>
-      <input
-        type="text" value={note} onChange={(e) => setNote(e.target.value)} maxLength={240}
+      </Select>
+      <Input
+        density="touch" value={note} onChange={(e) => setNote(e.target.value)} maxLength={240}
         aria-label="Gate issue note" placeholder="Short note (no keypad codes)"
-        className="box-border w-full rounded-sm border border-solid border-zinc-300 bg-white px-2.5 py-2 text-14 text-zinc-900"
       />
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={grabGps} disabled={busy} className="rounded-sm border border-solid border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-14 font-medium text-zinc-900 cursor-pointer">
-          {coords ? `GPS pinned (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})` : 'Use my parked GPS'}
-        </button>
-        <button type="submit" disabled={busy} className="rounded-sm border-0 bg-zinc-900 px-3 py-1.5 text-14 font-medium text-white cursor-pointer">
-          {busy ? 'Sending…' : 'Send report'}
-        </button>
-        <button type="button" onClick={onClose} disabled={busy} className="rounded-sm border-0 bg-transparent px-2 py-1.5 text-14 text-ink-secondary cursor-pointer">Cancel</button>
+      <div className={ACTION_STRIP}>
+        <Button density="touch" onClick={grabGps} disabled={busy}>
+          {coords ? `GPS pinned (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})` : 'GPS'}
+        </Button>
+        <Button density="touch" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send'}</Button>
+        <Button density="touch" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
       </div>
       {error && <div className="text-14 text-alert-fg">{error}</div>}
     </form>
@@ -190,30 +195,28 @@ function useActiveTrackRecorder(visitId, entryGateId, exitGateId, onNotice) {
 }
 
 function GateActionButtons({ entryHref, hideEntry, houseHref, canSpeak, speaking, onToggleSpeak, hasTrack, showTrack, onToggleTrack }) {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      {entryHref && !hideEntry && (
-        <a href={entryHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center gap-1.5 rounded-sm bg-[#065A8C] px-3.5 py-2 font-bold text-white no-underline">
-          <Navigation size={16} aria-hidden="true" />Drive to Visitor Gate
-        </a>
-      )}
-      {houseHref && (
-        <a href={houseHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center rounded-sm border border-solid border-zinc-300 bg-white px-3 py-2 font-medium text-zinc-900 no-underline">
-          {entryHref ? 'Direct to house' : 'Drive to house'}
-        </a>
-      )}
-      {canSpeak && (
-        <button type="button" onClick={onToggleSpeak} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-sm border border-solid border-zinc-300 bg-white px-3 py-2 font-medium text-zinc-900 cursor-pointer">
-          <Volume2 size={16} aria-hidden="true" />{speaking ? 'Stop brief' : 'Read gate brief'}
-        </button>
-      )}
-      {hasTrack && (
-        <button type="button" onClick={onToggleTrack} className="inline-flex min-h-[44px] items-center rounded-sm border border-solid border-zinc-300 bg-white px-3 py-2 font-medium text-zinc-900 cursor-pointer">
-          {showTrack ? 'Hide inside path' : 'Guide inside (offline)'}
-        </button>
-      )}
-    </div>
-  );
+  // With a visitor gate known, the gate is the way in: the straight-to-house link is quiet and comes last.
+  const [houseLook, houseName] = entryHref ? ['ghost', 'Direct to house'] : ['primary', 'Drive to house'];
+  const house = houseHref && <a key="house" href={houseHref} target="_blank" rel="noopener noreferrer" aria-label={houseName} className={driveLink(houseLook)}>House</a>;
+  // A control that stops or hides what it started takes the quiet look.
+  const [speakLook, speakLabel, speakName] = speaking ? ['ghost', 'Stop', 'Stop brief'] : ['primary', 'Read', 'Read gate brief'];
+  const [trackLook, trackLabel, trackName] = showTrack ? ['ghost', 'Hide', 'Hide inside path'] : ['primary', 'Inside', 'Guide inside (offline)'];
+  const actions = [
+    entryHref && !hideEntry && (
+      <a key="entry" aria-label="Drive to Visitor Gate" href={entryHref} target="_blank" rel="noopener noreferrer" className={driveLink('primary')}>
+        <Navigation size={16} aria-hidden="true" />Gate
+      </a>
+    ),
+    !entryHref && house,
+    canSpeak && (
+      <Button key="speak" density="touch" aria-label={speakName} variant={speakLook} onClick={onToggleSpeak}>
+        <Volume2 size={16} aria-hidden="true" />{speakLabel}
+      </Button>
+    ),
+    hasTrack && <Button key="track" density="touch" aria-label={trackName} variant={trackLook} onClick={onToggleTrack}>{trackLabel}</Button>,
+    entryHref && house,
+  ].filter(Boolean);
+  return <div className={actions.length > 2 ? ACTION_STRIP : ACTION_PAIR}>{actions}</div>;
 }
 
 function ExitBriefRow({ exitGate, hasRestrictedExit }) {
@@ -225,7 +228,7 @@ function ExitBriefRow({ exitGate, hasRestrictedExit }) {
   return (
     <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-zinc-200 pt-2 text-ink-secondary">
       <span>{label}</span>
-      {exitHref && <a href={exitHref} target="_blank" rel="noopener noreferrer" className="font-medium text-zinc-900 underline">Drive to Exit Gate</a>}
+      {exitHref && <a aria-label="Drive to Exit Gate" href={exitHref} target="_blank" rel="noopener noreferrer" className={driveLink('primary')}>Exit</a>}
     </div>
   );
 }
@@ -263,18 +266,18 @@ function GateFooterRow({ visitId, entryGateId, hasTrack, showReport, onToggleRep
   const showRecorder = Boolean(visitId && entryGateId) && !hasTrack;
   if (!visitId || (!onToggleReport && !showRecorder)) return null;
   const canSave = recorder.recording || recorder.hasPending;
-  const recLabel = recorder.recording ? `Save inside path (${recorder.count} pts)` : recorder.hasPending ? `Retry save path (${recorder.count} pts)` : 'Record inside path';
+  const [recLabel, recName] = recorder.recording ? ['Save', `Save inside path (${recorder.count} pts)`] : recorder.hasPending ? ['Retry', `Retry save path (${recorder.count} pts)`] : ['Record', 'Record inside path'];
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-3 border-0 border-t border-solid border-zinc-200 pt-2">
+    <div className={`mt-2 border-0 border-t border-solid border-zinc-200 pt-2 ${ACTION_PAIR}`}>
       {onToggleReport && (
-        <button type="button" onClick={onToggleReport} className="border-0 bg-transparent p-0 text-14 font-medium text-zinc-900 underline cursor-pointer">
-          {showReport ? 'Close report' : 'Report gate issue'}
-        </button>
+        <Button density="touch" variant={showReport ? 'ghost' : 'primary'} onClick={onToggleReport}>
+          {showReport ? 'Close' : 'Report gate issue'}
+        </Button>
       )}
       {showRecorder && (
-        <button type="button" disabled={recorder.saving} onClick={canSave ? recorder.finish : recorder.start} className="border-0 bg-transparent p-0 text-14 font-medium text-zinc-900 underline cursor-pointer">
-          {recLabel}
-        </button>
+        <Button density="touch" aria-label={recName} disabled={recorder.saving} onClick={canSave ? recorder.finish : recorder.start}>
+          {recLabel}{canSave && ` (${recorder.count})`}
+        </Button>
       )}
     </div>
   );

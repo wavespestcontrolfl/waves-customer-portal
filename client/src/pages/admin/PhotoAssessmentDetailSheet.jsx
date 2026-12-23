@@ -186,7 +186,7 @@ function SendReportForm({ open, onClose, type, id, data, onSent }) {
         ) : (
           <>
             <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-            <Button onClick={send} disabled={busy || !channels.every((channel) => to[SEND_CHANNELS[channel].field].trim())}>{busy ? "Sending…" : "Send report"}</Button>
+            <Button onClick={send} disabled={busy || !channels.every((channel) => to[SEND_CHANNELS[channel].field].trim())}>{busy ? "Sending…" : "Send"}</Button>
           </>
         )}
       </DialogFooter>
@@ -231,7 +231,7 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
         /* type-ahead is best-effort */
       }
     }, 250);
-    return () => { current = false; clearTimeout(t); };
+    return () => { current = false; clearTimeout(t); setFound(null); };
   }, [open, kind, query]);
 
   const results = found?.kind === kind ? found.rows : [];
@@ -629,9 +629,9 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
           </div>
           {assessment ? (
             <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider u-action-row" role="group" aria-label="Assessment actions">
-              {canRelease ? <Button onClick={() => setShowSend(true)}>Send report</Button> : null}
+              {canRelease ? <Button onClick={() => setShowSend(true)}>Send</Button> : null}
               {assessment.report_url
-                ? <Button onClick={copyLink}>{copied ? "Copied" : "Copy link"}</Button>
+                ? <Button onClick={copyLink}>{copied ? "Copied" : "Copy"}</Button>
                 : canRelease ? <Button onClick={generateLink} disabled={minting}>{copied ? "Copied" : minting ? "Getting link…" : "Get link"}</Button> : null}
               <Button onClick={() => setShowLink(true)}>Link…</Button>
             </div>

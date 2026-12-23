@@ -5,6 +5,7 @@ const { LIFETIME_REVENUE_SQL } = require('../services/customer-lifetime-revenue'
 const gbp = require('../services/google-business');
 const ReviewService = require('../services/review-request');
 const ReviewIncentives = require('../services/review-incentives');
+const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { isTechnicianRequest, technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
 const { WAVES_LOCATIONS, resolveReviewLocationId } = require('../config/locations');
@@ -768,10 +769,30 @@ router.post('/:id/ai-reply', async (req, res, next) => {
   }
 });
 
+// GET /api/admin/reviews/catch-up — customers served in 180 days, no review on record, never asked. A list only.
+// Owner account only (the page hides the tab from other office logins; this refuses them).
+router.get('/catch-up', requireAdmin, async (req, res, next) => {
+  try {
+    if (!ibFullAccess(req)) return res.status(403).json({ error: 'This list is limited to the owner account.', code: 'OWNER_ONLY' });
+    res.json(await require('../services/review-catch-up').reviewCatchUpList());
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/reviews/outreach-candidates — customers eligible for review request
 // requireAdmin: this returns full customer PII (name/phone/address/lifetime
 // revenue) and drives outbound SMS. The /incentives/* endpoints are already
 // admin-only; the PII-and-send surface must be at least as locked down.
+// `search` reaches every eligible customer, not only the 200 the page loads.
+const OUTREACH_CANDIDATE_SEARCH = {
+  nameGroups: [['customers.first_name', 'customers.last_name'], ['customers.service_contact_name']],
+  textExprs: [
+    'customers.first_name',
+    'customers.last_name',
+    'customers.service_contact_name',
+    "CONCAT_WS(', ', customers.address_line1, customers.city, customers.zip)",
+  ],
+  phoneExprs: ['customers.phone', 'customers.service_contact_phone'],
+};
 router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
   try {
     const days = Math.max(1, Math.min(365, parseInt(req.query.days, 10) || 90));
@@ -823,8 +844,8 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
         // has no production writer and reads $0/stale for every real customer.
         db.raw(`${LIFETIME_REVENUE_SQL} as lifetime_revenue`)
       )
-      .orderBy('customers.last_contact_date', 'desc')
-      .limit(200);
+      .modify(applyListSearch, req.query.search, OUTREACH_CANDIDATE_SEARCH)
+      .orderBy('customers.last_contact_date', 'desc').limit(200);
 
     // Get last completed service for each customer
     const customerIds = customers.map(c => c.id);
@@ -893,17 +914,15 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
     });
 
     const thirtyDaysAgo = Date.now() - 30 * 86400000;
-
     res.json({
-      // The worker's effective state rides with the rows it explains, so the
-      // page never renders a plan against an unknown gate (codex #4140 r15 P2).
+      // Rides with the rows it explains: the page never shows a plan against an unknown gate (codex #4140 r15 P2).
       reviewSequencesEnabled: isEnabled('reviewSequences') && isEnabled('cronJobs'),
+      catchUpList: ibFullAccess(req),
       customers: customers.map(c => {
         // Email review requests are off (owner 2026-12-21): eligibility is SMS-only.
         const contact = smsRecipient(c);
         const phone = contact.phone || c.phone || null;
-        const emailContact = getServiceContact(c);
-        const email = emailContact.email || c.email || null;
+        const email = getServiceContact(c).email || c.email || null;
         const ls = lastSvcMap[c.id];
         const ask = askMap[c.id] || { askCount: 0, lastAsked: null };
         const prefs = prefsMap[c.id];
@@ -932,7 +951,7 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
         if (sequence) eligibilityReasons.push('in_sequence');
         return {
           id: c.id,
-          name: `${c.first_name} ${c.last_name}`,
+          name: [c.first_name, c.last_name].filter(Boolean).join(' '),
           firstName: c.first_name,
           lastName: c.last_name,
           phone,
@@ -1097,9 +1116,14 @@ router.get('/outreach-analytics', requireAdmin, async (req, res, next) => {
       };
     } catch { /* short-code tables may not exist in older envs */ }
 
+    const reviewCodeScans = await require('../services/review-code-scans').reviewCodeScans(days).catch((err) => {
+      logger.warn(`[admin-reviews] review code scans failed: ${err.message}`);
+      return null;
+    });
+
     // Tell the client whether automated cadences are live so it can hide the
     // Start-Cadence affordance when the gate is off (one-off sends still work).
-    res.json({ ...analytics, cardScans, reviewSequencesEnabled: isEnabled('reviewSequences') && isEnabled('cronJobs') });
+    res.json({ ...analytics, cardScans, reviewCodeScans, reviewSequencesEnabled: isEnabled('reviewSequences') && isEnabled('cronJobs') });
   } catch (err) { next(err); }
 });
 

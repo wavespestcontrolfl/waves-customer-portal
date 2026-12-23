@@ -47,7 +47,6 @@ import { createPortal } from 'react-dom';
 import { io } from 'socket.io-client';
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { buildScheduleMessageTarget } from '../../components/schedule/customerMessageHref';
-import { buildScheduleQuickReplies } from '../../lib/scheduleQuickReplies';
 import { useCustomerSms } from '../../components/admin/customer360/CustomerSmsPanel';
 import TechFieldHome from './TechFieldHome';
 import TechHeldVisits from './TechHeldVisits';
@@ -55,7 +54,6 @@ import TechScheduleChanges, { HandoffCards } from './TechScheduleChanges';
 import CalendarRemindersStrip, { EditReminderModal } from '../../components/schedule/CalendarRemindersStrip';
 import { computeTechInlineReminders } from '../../components/schedule/inlineReminders';
 import TechFieldVisit from './TechFieldVisit';
-import TechIntelligenceBar from '../../components/tech/TechIntelligenceBar';
 import { useCloseStopVoiceCommand } from '../../components/tech/wavesVoiceCommands';
 import TechNoticeFeed from '../../components/tech/TechNoticeFeed';
 import TimecardSignoffCard from '../../components/tech/TimecardSignoffCard';
@@ -65,12 +63,18 @@ import ServiceRecapModal from '../../components/ServiceRecapModal';
 import FastCompleteSheet from '../../components/tech/FastCompleteSheet';
 import FastCompleteTreeShrubSheet from '../../components/tech/FastCompleteTreeShrubSheet';
 import FastCompleteLawnReserviceSheet from '../../components/tech/FastCompleteLawnReserviceSheet';
+import RoutedFastSheet from '../../components/tech/RoutedFastSheet';
+import FastCompleteTermiteTreatmentSheet from '../../components/tech/FastCompleteTermiteTreatmentSheet';
+import FastCompleteTermiteInspectionSheet from '../../components/tech/FastCompleteTermiteInspectionSheet';
+import FastCompleteRodentTrappingSheet from '../../components/tech/FastCompleteRodentTrappingSheet';
+import FastCompleteMosquitoSheet from '../../components/tech/FastCompleteMosquitoSheet';
 import FastCompleteLawnSheet from '../../components/tech/FastCompleteLawnSheet';
 import FastCompleteAssessmentSheet from '../../components/tech/FastCompleteAssessmentSheet';
 import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
+import { TapPaidReviewCode } from '../../components/tech/VisitReviewCode';
 import { useDrivewaySheetBridge } from './sameDrivewayFlow';
 import {
-  fastCompleteSheetFor, isProjectBackedCompletion, projectReportClosed,
+  fastCompleteSheetFor, isProjectBackedCompletion, projectReportClosed, shortFormKindOf,
 } from '../../lib/dispatchCompletionRouting';
 import { lawnSheetService } from './lawnSheetService';
 import { carriesAreaAddOnWork } from '../../lib/areaAddOns';
@@ -86,6 +90,7 @@ import { pruneRecapClipDrafts } from '../../lib/completion-resume-store';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import useSavedFastCompletions, { projectReportTool, savedAtLabel, withSavedCompletions } from '../../hooks/useSavedFastCompletions';
 import TechServicePhotosModal from '../../components/tech/TechServicePhotosModal';
+import { useGlassesActiveStop } from '../../hooks/useGlassesStopPhotos';
 import TechTreatmentZoneModal from '../../components/tech/TechTreatmentZoneModal';
 import { detectServiceCategory } from '../../lib/service-colors';
 import TechTimeTrackingCard from '../../components/tech/TechTimeTrackingCard';
@@ -97,6 +102,7 @@ import TechEstimateSheet from '../../components/tech/TechEstimateSheet';
 import useTechEstimateSetup from '../../components/tech/useTechEstimates';
 import VisualNotesPanel from '../../components/tech/VisualNotesPanel';
 import { useFeatureFlag, useFeatureFlagReady } from '../../hooks/useFeatureFlag';
+import { ReportFieldsFailed, useReportFields } from '../../hooks/useReportFields';
 import {
   bindStaffSocketTokenExpiry,
   clearStaffDeviceData,
@@ -110,7 +116,7 @@ import {
   PICK_KEY, customerFirstName, customerLastName, readOptionsAnswer, summarizeCustomerPickResult, summarizeQuickMoveResult, usablePick,
 } from '../../lib/quickMoveResult';
 import {
-  closesOutAsVisit, isFastCompleteReportEligible, isLaneReportEligible, isPestControlService, reportFlowFields,
+  closesOutAsVisit, isFastCompleteReportEligible, isLaneReportEligible, isPestControlService, offersInspectionCredit, reportFlowFields,
   stationMapKnownOff, stationMapKnownOn,
 } from '../../lib/pest-fast-complete';
 import { ROUTE_FETCH_TIMEOUT_MS, loadRouteSnapshot, saveRouteSnapshot, savedRouteNotice, formatSnapshotTime } from './routeSnapshot';
@@ -459,7 +465,7 @@ function serviceTechnicianId(service) {
 }
 
 import {
-  serviceWindowLabel, groupServicesIntoStops, currentStopOf, findSelectedStop, resolveTrackingStop,
+  serviceWindowLabel, groupServicesIntoStops, currentStopOf, findSelectedStop,
   resolveSelectedService, quickMoveReasonForStop, visitActionService,
   TERMINAL_STATUSES as TERMINAL_STATUSES_VISIT,
 } from './routeStops';
@@ -484,27 +490,56 @@ function openStopMessagesSheet(openMessages, svc, isAdminRole) {
   openMessages?.(target.customer, {
     layout: 'sheet',
     subtitle: target.subtitle,
-    quickReplies: buildScheduleQuickReplies(target.greetingFirstName),
   });
 }
 
-function useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, feedLive = true, pending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit }) {
-  const routeLive = !loading && !scheduleError && !routeNotice && feedLive;
-  const isAdminRole = (staffProfile?.role || techRole) === 'admin';
-  const ctxRef = useRef(null);
-  ctxRef.current = { stops, todayET, routeLive, pending, isAdminRole };
-  return useCallback((notice) => {
-    const match = resolveTrackingStop(notice, ctxRef.current);
-    if (!match) return null;
-    const fresh = () => resolveTrackingStop(notice, ctxRef.current);
-    const canMessage = Boolean(buildScheduleMessageTarget(match.service, ctxRef.current.isAdminRole));
-    return {
-      onQuickMove: () => { const live = fresh(); if (live) openQuickMove(live.service, 'running_late'); },
-      onMessage: canMessage ? () => { const live = fresh(); if (live) openStopMessagesSheet(openMessages, live.service, ctxRef.current.isAdminRole); } : null,
-      onEnRoute: match.canEnRoute ? () => { const live = fresh(); if (live?.canEnRoute) drivewayBridge.handleEnRoute(live.service.id); } : null,
-      onOpenStop: () => { const live = fresh(); if (live) openFieldVisit(live.stop, live.service); },
-    };
-  }, [stops, todayET, routeLive, pending, isAdminRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit]);
+const SHORT_FORMS = { termite_inspection: FastCompleteTermiteInspectionSheet, rodent_trapping: FastCompleteRodentTrappingSheet, mosquito: FastCompleteMosquitoSheet };
+const shortFormFor = (row) => SHORT_FORMS[shortFormKindOf(row)] || FastCompleteTermiteTreatmentSheet;
+// What the lawn re-service, termite, trapping and mosquito sheets read from the schedule row.
+function routedSheetService(service, drivewayFields) {
+  return {
+    // What the Wrap-up reads: billing facts, the customer, the check-in time.
+    ...wrapUpSheetFields(service),
+    // The stop's gate and access codes for the sheet header.
+    ...accessSheetFields(service),
+    ...drivewayFields,
+    id: service.id,
+    customerName: service.customer_name || service.customerName,
+    serviceType: service.service_type || service.serviceType,
+    address: shortAddress(service.address) || service.address || '',
+    timeLabel: serviceWindowLabel(service) || '',
+    // The visit the tech tapped, checked against the live context.
+    routedCustomerId: service.customerId || service.customer_id || null,
+    routedScheduledDate: service.scheduledDate || service.scheduled_date || null,
+    routedPropertyId: 'propertyId' in service ? service.propertyId : undefined,
+    routedAddress: typeof service.address === 'string' ? service.address : null,
+    // GATE_RESERVICE_ASKS rides the same row: only an exact true shows "They told us" on the sheet.
+    reserviceAsksEnabled: service.reserviceAsksEnabled === true,
+    inspectionCredit: offersInspectionCredit(service),
+  };
+}
+
+// Take payment from the day's open stop; a Tap to Pay on a finished visit then opens its review code.
+function DayPayment({ target, onClose, onPaid }) {
+  const [paidVisit, setPaidVisit] = useState(null);
+  const paid = () => { setPaidVisit(target.service); onClose(); onPaid(); };
+  return (
+    <>
+      <TapPaidReviewCode visit={paidVisit} onClose={() => setPaidVisit(null)} />
+      {target && (
+        <MobilePaymentSheet
+          desktopVisible
+          hideInvoiceTender
+          service={target.service}
+          invoiceId={target.invoiceId}
+          amount={target.amount}
+          onClose={onClose}
+          onChargeSuccess={paid}
+          onPrepaidRecorded={paid}
+        />
+      )}
+    </>
+  );
 }
 
 export default function TechHomePage({ section = 'today' }) {
@@ -606,6 +641,7 @@ export default function TechHomePage({ section = 'today' }) {
   const [fastCompleteService, setFastCompleteService] = useState(null);
   const [treeShrubFastService, setTreeShrubFastService] = useState(null);
   const [lawnReserviceFastService, setLawnReserviceFastService] = useState(null);
+  const [shortFormService, setShortFormService] = useState(null);
   // The lawn visit's own sheet (GATE_LAWN_FAST_COMPLETE), as admin Dispatch
   // opens it: { service, catalog }. The sheet builds its planned rows (units,
   // stock) from the product catalog, so it opens with the catalog it was read
@@ -615,7 +651,7 @@ export default function TechHomePage({ section = 'today' }) {
   // A saved Waves Assessment attempt, to retry or discard (assessmentRecoveryService).
   const [assessmentRecovery, setAssessmentRecovery] = useState(null);
   // The one-screen Fast Complete sheets (each null while closed).
-  const fastSheets = [fastCompleteService, treeShrubFastService, lawnReserviceFastService, lawnFastService, assessmentRecovery];
+  const fastSheets = [fastCompleteService, treeShrubFastService, lawnReserviceFastService, shortFormService, lawnFastService, assessmentRecovery];
   // The appointment details sheet (quick move, cancel, reschedule, price
   // edit) a Fast Complete sheet's Details pill opens (owner 2026-10-09):
   // the same sheet Dispatch opens, over the same /admin/schedule row.
@@ -632,6 +668,7 @@ export default function TechHomePage({ section = 'today' }) {
     setFastCompleteService(null);
     setTreeShrubFastService(null);
     setLawnReserviceFastService(null);
+    setShortFormService(null);
     setLawnFast(null);
     setAssessmentRecovery(null);
   }, []);
@@ -982,7 +1019,7 @@ export default function TechHomePage({ section = 'today' }) {
   const selectedVisit = findSelectedStop(stops, selectedVisitKey);
   const selectedTargetService = resolveSelectedService(selectedVisit, selectedVisitKey);
   // The stop the tech is at: of the stops on site, the one arrived at last.
-  const fieldNextStop = currentStopOf(stops);
+  const fieldNextStop = useGlassesActiveStop(currentStopOf(stops), { loading, error: scheduleError });
   // Reconcile FORWARD to the most advanced live member (codex r4): a sibling
   // that an admin/GPS signal already put on site pulls the whole stop to
   // on_site; the server's on-site path accepts an en_route primary.
@@ -1057,7 +1094,7 @@ export default function TechHomePage({ section = 'today' }) {
   const notifyTerminalVisit = useCallback((msg) => void confirm(msg, { title: 'Visit already closed', confirmLabel: 'OK', cancelLabel: null }), [confirm]);
   const todayET = etDateString();
   const routePending = Boolean(busyStopId || enRouteState.pendingId || onSiteState.pendingId || noticeReplySending);
-  const { feedLive, alertTarget, readyAlertFor, activeSheetService, activeSheetStop, activeSheetAlertTarget } = computeArrivalAlertView({ alertVisitId, detailService, pinnedAlertService, stops, trackingFeed, alertFeedPending, todayET, loading, scheduleError, routeNotice, routePending });
+  const { alertTarget, readyAlertFor, activeSheetService, activeSheetStop, activeSheetAlertTarget } = computeArrivalAlertView({ alertVisitId, detailService, pinnedAlertService, stops, trackingFeed, alertFeedPending, todayET, loading, scheduleError, routeNotice, routePending });
   const navigationBusy = [routePending, callBridgeBusy, detailService, pinnedAlertService, alertTarget?.status === 'ready', ...fastSheets, createProjectHasPendingPhotos, projectEditorDirty].some(Boolean);
   useLayoutEffect(() => {
     setNavigationBusy?.(navigationBusy);
@@ -1105,16 +1142,7 @@ export default function TechHomePage({ section = 'today' }) {
     setContinueProjectId(null);
     fetchSchedule();
   }, [fetchSchedule, projectEditorDirty, confirm]);
-  const [projectTypesRegistry, setProjectTypesRegistry] = useState(null);
-  useEffect(() => {
-    if (!continueProjectId || projectTypesRegistry) return;
-    fetch(`${API}/api/admin/projects/types`, {
-      headers: { Authorization: `Bearer ${getAdminAuthToken()}` },
-    })
-      .then((r) => r.json())
-      .then((d) => setProjectTypesRegistry(d.types || {}))
-      .catch(() => setProjectTypesRegistry({}));
-  }, [continueProjectId, projectTypesRegistry]);
+  const reportFields = useReportFields(Boolean(continueProjectId));
   const openProjectOrContinue = useCallback((service) => {
     // Terminal guard (Codex P1 + r3, stricter than DispatchPageV2's
     // projectCompletionIsClosed on purpose): a completed visit, a closed
@@ -1156,7 +1184,7 @@ export default function TechHomePage({ section = 'today' }) {
   const openDispatchChoice = useCallback((service) => {
     const kind = fastCompleteSheetFor(service, { stationMapOff, stationSheetOn });
     const open = {
-      lawn_reservice: setLawnReserviceFastService, tree_shrub: setTreeShrubFastService, lawn: openLawnSheet, pest: setFastCompleteService,
+      lawn_reservice: setLawnReserviceFastService, tree_shrub: setTreeShrubFastService, termite_treatment: setShortFormService, termite_inspection: setShortFormService, rodent_trapping: setShortFormService, mosquito: setShortFormService, lawn: openLawnSheet, pest: setFastCompleteService,
     }[kind];
     if (open) open(service);
     else openTypedCompletion(service, { sheet: kind === 'assessment', onTerminal: notifyTerminalVisit });
@@ -1205,10 +1233,10 @@ export default function TechHomePage({ section = 'today' }) {
     if (!tap) return;
     if (tap.kind) {
       const savedSheet = {
-        tree_shrub: setTreeShrubFastService, lawn_reservice: setLawnReserviceFastService, lawn_visit: openLawnSheet,
+        tree_shrub: setTreeShrubFastService, lawn_reservice: setLawnReserviceFastService, lawn_visit: openLawnSheet, termite_treatment: setShortFormService, termite_inspection: setShortFormService, rodent_trapping: setShortFormService, mosquito: setShortFormService,
         assessment: setAssessmentRecovery,
       }[tap.kind] || setFastCompleteService;
-      savedSheet({ ...service, fastCompletionRecoveryReportFlow: tap.kind === 'report' });
+      savedSheet({ ...service, savedCompletionKind: tap.kind, fastCompletionRecoveryReportFlow: tap.kind === 'report' });
       return;
     }
     if (TERMINAL_STATUSES_VISIT.has(service.status) && !service.visitCloseoutPacket && !recordlessVisitNeedsCloseout(service)) return;
@@ -1264,7 +1292,6 @@ export default function TechHomePage({ section = 'today' }) {
     ...(socialPostEnabled ? [{ label: 'Social Post', description: 'Prepare field photos for a post', icon: 'social', onClick: () => navigate(`${base}/social-post${visitSearch}`) }] : []),
   ];
   const isAdminRole = [staffProfile?.role, techRole, staff?.role].find(Boolean) === 'admin';
-  const resolveTrackingActions = useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, feedLive, pending: routePending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit });
   const closeActiveDetailSheet = buildCloseActiveDetailSheet({ detailService, alertVisitId, clearPinnedAlert, setDetailService, closeAlertVisit });
   const activeArrivalAlert = buildArrivalAlertProps({
     target: activeSheetAlertTarget, isAdminRole, callBridge, onClose: closeActiveDetailSheet, onQuickMove: openQuickMove,
@@ -1272,6 +1299,15 @@ export default function TechHomePage({ section = 'today' }) {
     onOpenFullStop: (stop, svc) => openFieldVisit(stop, svc, { force: true }), onDismissNotice: trackingFeed.dismiss,
   });
   const techInlineReminders = computeTechInlineReminders({ active: remindersState.active, date: todayET, stops, staff, loading, error: scheduleError });
+  const routedSheetProps = {
+    sheetService: (service) => routedSheetService(service, drivewayBridge.fieldsFor(service)),
+    request: sheetRequest,
+    operatorId: staffIdForDevice,
+    onCompleted: (service) => { drivewayBridge.clearHold(service.id); fetchSchedule(); },
+    onFullForm: (service) => openTypedCompletion(service, { onTerminal: notifyTerminalVisit }),
+    suspended: !!detailService,
+  };
+
   return (
     <div style={{ margin: '0 auto' }}>
       <TechNoticeFeed
@@ -1288,12 +1324,11 @@ export default function TechHomePage({ section = 'today' }) {
         techLine={techLine}
         request={techRequest}
         onReplySending={setNoticeReplySending}
-        resolveTrackingActions={resolveTrackingActions}
         onTrackingNoticesChange={setTrackingFeed}
-        onStormReview={(payload) => {
-          const svc = myServices.find((s) => String(s.id) === String(payload.job_id));
-          openQuickMove(svc || { id: payload.job_id, customer_name: payload.city ? `${payload.city} stop` : 'Upcoming stop', service_type: payload.service_type || null }, 'weather_rain');
-        }}
+        onVisitMoved={refreshRoute}
+        onEnRoute={(visit) => drivewayBridge.handleEnRoute(visit.id)}
+        onQuickMove={(visit, reason) => openQuickMove(myServices.find((s) => String(s.id) === String(visit.id))
+          || { id: visit.id, customer_name: visit.customerName, service_type: visit.serviceType }, reason)}
       />
         <TechFieldHome
           section={section} stops={stops} nextStop={fieldNextStop} inlineReminders={techInlineReminders.inline}
@@ -1400,9 +1435,10 @@ export default function TechHomePage({ section = 'today' }) {
                 Loading report…
               </div>
             )}>
+              <ReportFieldsFailed fields={reportFields} card className="mb-3" />
               <ProjectDetail
                 projectId={continueProjectId}
-                typesRegistry={projectTypesRegistry}
+                typesRegistry={reportFields.registry}
                 onDirtyChange={setProjectEditorDirty}
                 onClose={closeProjectEditor}
                 onChanged={() => fetchSchedule()}
@@ -1571,50 +1607,23 @@ export default function TechHomePage({ section = 'today' }) {
         />
       )}
 
-      {lawnReserviceFastService && (
-        <FastCompleteLawnReserviceSheet
-          key={lawnReserviceFastService.id}
-          service={{
-            // What the Wrap-up reads: billing facts, the customer, the check-in time.
-            ...wrapUpSheetFields(lawnReserviceFastService),
-            // The stop's gate and access codes for the sheet header.
-            ...accessSheetFields(lawnReserviceFastService), ...drivewayBridge.fieldsFor(lawnReserviceFastService),
-            id: lawnReserviceFastService.id,
-            customerName: lawnReserviceFastService.customer_name || lawnReserviceFastService.customerName,
-            serviceType: lawnReserviceFastService.service_type || lawnReserviceFastService.serviceType,
-            address: shortAddress(lawnReserviceFastService.address) || lawnReserviceFastService.address || '',
-            timeLabel: serviceWindowLabel(lawnReserviceFastService) || '',
-            // The visit the tech tapped, checked against the live context
-            // (same fields the pest and tree & shrub sheets route with).
-            routedCustomerId: lawnReserviceFastService.customerId || lawnReserviceFastService.customer_id || null,
-            routedScheduledDate: lawnReserviceFastService.scheduledDate || lawnReserviceFastService.scheduled_date || null,
-            routedPropertyId: 'propertyId' in lawnReserviceFastService ? lawnReserviceFastService.propertyId : undefined,
-            routedAddress: typeof lawnReserviceFastService.address === 'string' ? lawnReserviceFastService.address : null,
-            // GATE_RESERVICE_ASKS rides the same row: only an exact true shows "They told us" on the sheet.
-            reserviceAsksEnabled: lawnReserviceFastService.reserviceAsksEnabled === true,
-          }}
-          request={sheetRequest}
-          operatorId={staffIdForDevice}
-          // One gate for every sheet's voice fill: only an exact true turns it on.
-          voiceFillEnabled={lawnReserviceFastService.fastCompleteVoiceFillEnabled === true}
-          onClose={(options) => {
-            setLawnReserviceFastService(null);
-            if (options?.refresh) fetchSchedule();
-          }}
-          onCompleted={() => { drivewayBridge.clearHold(lawnReserviceFastService.id); setLawnReserviceFastService(null); fetchSchedule(); }}
-          // "Full form" and "+ Other product" with no catalog go to the full
-          // completion screen (the Dispatch typed-completion deep link).
-          onFullForm={() => {
-            const raw = lawnReserviceFastService;
-            setLawnReserviceFastService(null);
-            openTypedCompletion(raw, { onTerminal: notifyTerminalVisit });
-          }}
-          // Details opens the appointment details sheet over this visit; the fast
-          // sheet stays mounted (suspended) so its entries survive (owner 2026-10-09).
-          onViewDetails={detailsFor(lawnReserviceFastService)}
-          suspended={!!detailService}
-        />
-      )}
+      <RoutedFastSheet
+        sheet={FastCompleteLawnReserviceSheet}
+        row={lawnReserviceFastService}
+        setRow={setLawnReserviceFastService}
+        onClose={(options) => { setLawnReserviceFastService(null); if (options?.refresh) fetchSchedule(); }}
+        onViewDetails={detailsFor(lawnReserviceFastService)}
+        {...routedSheetProps}
+      />
+      <RoutedFastSheet
+        sheet={shortFormFor(shortFormService)}
+        row={shortFormService}
+        setRow={setShortFormService}
+        onClose={(options) => { setShortFormService(null); if (options?.refresh) fetchSchedule(); }}
+        onViewDetails={detailsFor(shortFormService)}
+        collectOnSheet
+        {...routedSheetProps}
+      />
 
       {lawnFastService && (
         <FastCompleteLawnSheet
@@ -1680,18 +1689,7 @@ export default function TechHomePage({ section = 'today' }) {
         />
       )}
 
-      {paymentTarget && (
-        <MobilePaymentSheet
-          desktopVisible
-          hideInvoiceTender
-          service={paymentTarget.service}
-          invoiceId={paymentTarget.invoiceId}
-          amount={paymentTarget.amount}
-          onClose={() => setPaymentTarget(null)}
-          onChargeSuccess={() => { setPaymentTarget(null); fetchSchedule(); }}
-          onPrepaidRecorded={() => { setPaymentTarget(null); fetchSchedule(); }}
-        />
-      )}
+      <DayPayment target={paymentTarget} onClose={() => setPaymentTarget(null)} onPaid={fetchSchedule} />
 
       {zoneTarget && (
         <TechTreatmentZoneModal
@@ -1833,10 +1831,6 @@ function ProjectServicePicker({ services, recoveryServiceIds, onClose, onSelect 
 function MoreResources({ documentsAvailable, base, visitSearch }) {
   return (
     <>
-      <section className="tf-card tf-card-main tf-more-ask" aria-label="Ask Waves AI">
-        <label className="tf-more-ask-label" htmlFor="tech-intelligence-prompt">Ask Waves AI</label>
-        <div className="tf-existing"><TechIntelligenceBar /></div>
-      </section>
       <section className="tf-tools-group" aria-label="Resources">
         <h2 className="tf-tools-group-title">Resources</h2>
         <div className="tf-card tf-tool-group-card">

@@ -748,7 +748,7 @@ describe('Property-owner collision guard, buyer creation/linking, opt-in preserv
     expect(procSrc).toContain("beehiivResult = { skipped: 'promoted_buyer_no_marketing' }");
     expect(procSrc).toContain('!isMarinTranscriptOnlyCall && !newsletterCandidate && !buyerPromotedAsCustomer');
     expect(procSrc).toContain('email: customerExtracted.email,');
-    expect(procSrc).toContain('buyerPromotedAsCustomer ? null : await resolveCallBillingPayer');
+    expect(procSrc).toContain('buyerPromotedAsCustomer ? null : await pendingCrmLink.verifiedOnly(() => resolveCallBillingPayer(');
     expect(procSrc).toContain('confirmPromotedCallerServiceContactOptin(db,');
     expect(procSrc).toContain('resolveImpliedSmsRouting({');
     expect(procSrc).toContain('resolveSecondarySlotPrecheck({ conn, customerId, contact, onSiteOnly, operatorAttach })');

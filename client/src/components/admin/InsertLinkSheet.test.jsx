@@ -75,3 +75,56 @@ describe("InsertLinkSheet 1-tap rows", () => {
     expect(screen.queryByRole("group", { name: /Send Review request by/ })).not.toBeInTheDocument();
   });
 });
+
+describe("InsertLinkSheet codes, labels and emergency", () => {
+  afterEach(() => cleanup());
+  const label = { key: "label-1", category: "labels", name: "Alpha label", url: "https://x.example/a.pdf", keywords: "product label" };
+  const pay = { key: "pay_balance", category: "customer", name: "Pay balance link", dynamic: true };
+  const draw = (links, more = {}) => {
+    const h = { onPick: vi.fn(), onCode: vi.fn(async () => "portal.example/l/abc") };
+    render(<InsertLinkSheet open onClose={() => {}} links={links} {...h} {...more} />);
+    return h;
+  };
+
+  it("a product label is found by name, picked as text, and shown as a code without asking the server", async () => {
+    const h = draw([label]);
+    fireEvent.click(screen.getByRole("button", { name: "Text Alpha label" }));
+    expect(h.onPick).toHaveBeenCalledWith(label);
+    fireEvent.click(screen.getByRole("button", { name: "Code Alpha label" }));
+    expect(await screen.findByRole("img", { name: "QR code: Alpha label" })).toBeInTheDocument();
+    expect(h.onCode).not.toHaveBeenCalled();
+    expect(linkMatchesQuery(label, "alpha labels")).toBe(true);
+  });
+
+  it("a customer link's code is made once when asked, and Back returns to the list", async () => {
+    const h = draw([pay]);
+    fireEvent.click(screen.getByRole("button", { name: "Code Pay balance link" }));
+    await screen.findByRole("img", { name: "QR code: Pay your balance" });
+    expect(h.onCode).toHaveBeenCalledTimes(1);
+    expect(h.onPick).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "Text Pay balance link" })).toBeInTheDocument();
+  });
+
+  it("a codeOnly row has no Text, and a noCode row has no Code", async () => {
+    const h = draw([{ ...pay, codeOnly: true }, { key: "estimate", category: "customer", name: "Latest estimate link", dynamic: true, noCode: true }]);
+    expect(screen.queryByRole("button", { name: "Code Latest estimate link" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Text Pay balance link" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Code Pay balance link" }));
+    await screen.findByRole("img", { name: "QR code: Pay your balance" });
+    expect(h.onPick).not.toHaveBeenCalled();
+  });
+
+  it("Emergency is on top, opens the call screen and never puts anything in a message", () => {
+    const h = draw([label], { emergency: { reporterId: null } });
+    fireEvent.click(screen.getByRole("button", { name: "Open emergency numbers" }));
+    expect(screen.getByRole("link", { name: "Call 911" })).toHaveAttribute("href", "tel:911");
+    expect(h.onPick).not.toHaveBeenCalled();
+  });
+
+  it("without onCode (the email composer) rows have no Code and no Emergency", () => {
+    render(<InsertLinkSheet open onClose={() => {}} links={[label]} onPick={() => {}} />);
+    expect(screen.queryByRole("button", { name: /^Code/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open emergency numbers" })).not.toBeInTheDocument();
+  });
+});

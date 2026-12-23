@@ -8,7 +8,7 @@ import TechServicePhotosModal from './TechServicePhotosModal';
 const VISIT = { customerId: 'customer-a', revision: 'revision-a', status: 'on_site' };
 const TAKE = { name: 'Take with glasses' };
 const STARTING = 'Starting the glasses camera…';
-let uploads, photos, captures, holdUpload;
+let uploads, photos, captures, holdUpload, queue, windowOpen;
 
 const send = (detail, name = 'wavesadmin:glasses') => window.dispatchEvent(new CustomEvent(name, { detail }));
 const push = detail => act(async () => { send(detail); });
@@ -23,6 +23,11 @@ function installApp({ connected = true, capabilities = ['glasses'] } = {}) {
     if (msg.type === 'capabilities') send({ requestId: msg.requestId, capabilities }, 'wavesadmin:capabilities');
     if (msg.type === 'glassesStatus') send({ requestId: msg.requestId, status: 'ok', connected });
     if (msg.type === 'glassesCapturePhoto') { captures.push(msg); captures.total += 1; }
+    if (msg.type === 'glassesSetPhotoWindow') windowOpen.push(msg.open);
+    if (msg.type === 'glassesQueueList') send({ requestId: msg.requestId, status: 'ok', items: queue });
+    if (msg.type === 'glassesQueueRead') send({ requestId: msg.requestId, status: 'ok', dataBase64: btoa('queued') });
+    if (msg.type === 'glassesQueueMarkStatus') send({ requestId: msg.requestId, status: 'ok' });
+    if (msg.type === 'glassesQueueDelete') { queue = queue.filter((entry) => entry.id !== msg.id); send({ requestId: msg.requestId, status: 'ok' }); }
   } } } };
 }
 const openWindow = async (props) => {
@@ -33,7 +38,7 @@ const openWindow = async (props) => {
 };
 
 beforeEach(() => {
-  uploads = []; photos = []; captures = Object.assign([], { total: 0 }); holdUpload = null;
+  uploads = []; photos = []; captures = Object.assign([], { total: 0 }); holdUpload = null; queue = []; windowOpen = [];
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {
     if (url.endsWith('photo-marks')) return { ok: true, json: async () => ({ supported: false }) };
@@ -79,7 +84,7 @@ it('uploads one JPEG with the chosen type and caption', async () => {
   fireEvent.click(await screen.findByRole('button', TAKE));
   expect(await screen.findByText(STARTING)).toBeInTheDocument();
   expect(screen.getByRole('button', TAKE)).toBeDisabled();
-  expect(screen.getByRole('button', { name: /Add Photos/ })).toBeDisabled();
+  expect(screen.getByRole('button', { name: /^Add \(/ })).toBeDisabled();
   await answer();
   await screen.findByText(/Photo saved — it will attach/);
   expect(screen.queryByText(STARTING)).not.toBeInTheDocument();
@@ -150,7 +155,7 @@ it('drops a photo after a visit change, even when the first visit is open again'
   await screen.findByRole('button', TAKE);
   await press('shortPress');
   rerender(<TechServicePhotosModal serviceId="visit-b" onClose={vi.fn()} />);
-  await waitFor(() => expect(screen.getByRole('button', { name: /Add Photos/ })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Add \(/ })).toBeEnabled());
   expect(screen.getByRole('button', TAKE)).toBeDisabled();
   rerender(<TechServicePhotosModal serviceId="visit-a" onClose={vi.fn()} />);
   await answer();
@@ -185,4 +190,43 @@ it('shows the plain error when the app sends an unreadable photo', async () => {
   await answer({ status: 'ok', dataBase64: '%%%' });
   expect(await screen.findByText(/glasses camera did not start/)).toBeInTheDocument();
   expect(uploads).toHaveLength(0);
+});
+
+it('claims the button while it is open, and leaves a press that the app took', async () => {
+  installApp();
+  const view = await openWindow();
+  await push({ event: 'captureButton', press: 'shortPress', handledByApp: true });
+  expect(captures.total).toBe(0);
+  view.unmount();
+  expect(windowOpen).toEqual([true, false]);
+});
+
+it('shows a photo held on the phone; only his tap adds it, and Delete removes it', async () => {
+  installApp();
+  queue = ['1', '2'].map((id) => ({ id, kind: 'service_photo', stopId: 'visit-a', status: 'pending', createdAtISO: '2026-12-21T15:00:00Z' }));
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
+  await openWindow();
+  await screen.findByText('Still on this phone (2)');
+  expect(uploads).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Add glasses photo 1' }));
+  await screen.findByText('Still on this phone (1)');
+  expect(uploads).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Delete glasses photo 1' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(queue).toEqual([]));
+  expect(uploads).toHaveLength(1);
+});
+
+it('a full visit takes no more photos, but the ones on the phone can still be deleted', async () => {
+  installApp();
+  photos = Array.from({ length: 10 }, (_, id) => ({ id, photo_type: 'after', url: 'blob:y' }));
+  queue = [{ id: '1', kind: 'service_photo', stopId: 'visit-a', status: 'pending', createdAtISO: '2026-12-21T15:00:00Z' }];
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
+  render(<TechServicePhotosModal serviceId="visit-a" onClose={vi.fn()} />);
+  await screen.findByText('Still on this phone (1)');
+  expect(screen.getByRole('button', { name: 'Add glasses photo 1' })).toBeDisabled();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Delete glasses photo 1' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Delete glasses photo 1' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(queue).toEqual([]));
 });

@@ -43,6 +43,7 @@ const open = (query = '') => render(
 );
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const openProduct = async () => fireEvent.click(await screen.findByRole('button', { name: /^Synthetic fertilizer/ }));
 const adds = () => fetch.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => JSON.parse(opts.body));
 
 test('a double tap in the add form stores the product once', async () => {
@@ -60,11 +61,11 @@ test('a double tap in the add form stores the product once', async () => {
   }]);
 });
 
-test('All lists what each service line still needs, and a tap opens that line with its warnings', async () => {
+test('All lists what each service line still needs, and a tap opens that line', async () => {
   open();
-  fireEvent.click(await screen.findByRole('button', { name: /^Lawn\s*warning/ }));
-  expect(screen.getByText('Templates 2 · Products 1 · Missing cost 1')).toBeInTheDocument();
-  expect(screen.getByText('Synthetic Lawn: No normalized cost data for Synthetic fertilizer')).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: /^Lawn\s*Needs prices/ }));
+  expect(screen.getByText('1 product · 1 without a cost')).toBeInTheDocument();
+  expect(screen.getByText('Needs a price or package size')).toBeInTheDocument();
   expect(within(screen.getByRole('group', { name: 'Service line' })).getByRole('button', { name: 'Lawn' })).toHaveAttribute('aria-pressed', 'true');
   tap('Service SOPs');
   expect(await screen.findByText('Service SOPs page')).toBeInTheDocument();
@@ -95,7 +96,8 @@ test('the unit list has fluid ounces and every unit already stored, by the names
 
 test('Edit opens the same form in the row, and a double tap on Save sends one change', async () => {
   open();
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+  await openProduct();
+  tap('Edit');
   expect(screen.getByRole('heading', { name: 'Synthetic fertilizer' })).toBeInTheDocument();
   expect(screen.queryByLabelText('Product')).not.toBeInTheDocument();
   expect(screen.getByLabelText('Unit')).toHaveDisplayValue('can');
@@ -103,16 +105,43 @@ test('Edit opens the same form in the row, and a double tap on Save sends one ch
   const save = screen.getByRole('button', { name: 'Save' });
   fireEvent.click(save);
   fireEvent.click(save);
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument());
   const puts = fetch.mock.calls.filter(([, opts]) => opts?.method === 'PUT');
   expect(puts).toHaveLength(1);
   expect(puts[0][0]).toContain('/service-usage/line-1');
   expect(JSON.parse(puts[0][1].body)).toMatchObject({ usageAmount: '4', usageUnit: 'can' });
 });
 
-test('a row without a cost says why, where a phone can show it', async () => {
+test('a row shows the product, its amount and what it needs; a tap opens its price and actions', async () => {
   open();
-  const row = (await screen.findByText('Synthetic fertilizer')).closest('tr');
-  expect(within(row).getByText('3 can')).toBeInTheDocument();
-  expect(within(row).getByText('No normalized cost data for Synthetic fertilizer')).toBeInTheDocument();
+  const row = await screen.findByRole('button', { name: /^Synthetic fertilizer/ });
+  expect(row).toHaveTextContent('3 can');
+  expect(row).toHaveTextContent('Needs a price or package size');
+  expect(row).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+  await openProduct();
+  expect(row).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: 'Remove Synthetic fertilizer' })).toBeInTheDocument();
+  expect(screen.queryByText(/normalized|COGS|Templates|\/app/)).not.toBeInTheDocument();
+});
+
+test('All keeps the services of one line together, Foam Drill Treatment sits with termite and a palm injection with trees', async () => {
+  const service = (serviceType, over = {}) => ({ serviceType, totalCost: 4.1, products: [
+    { id: serviceType, productName: `${serviceType} product`, usageAmount: '0.5000', usageUnit: 'fl_oz', usagePer1000sf: '32.0000', costPerApp: 4.1, bestPrice: '39.08', ...over },
+  ] });
+  const answer = fetch.getMockImplementation();
+  fetch.mockImplementation(async (url, opts) => (String(url).endsWith('/service-usage') && !opts?.method
+    ? reply({ services: [service('Bora-Care Treatment'), service('Flea Treatment'), service('Palm Fungal Injection'), service('Foam Drill Treatment'), service('Lawn Care')] })
+    : answer(url, opts)));
+  open();
+  await screen.findByRole('group', { name: 'Flea Treatment' });
+  const cards = () => screen.getAllByRole('group').map((group) => group.getAttribute('aria-label')).filter((name) => name !== 'Service line');
+  expect(cards()).toEqual(['Flea Treatment', 'Bora-Care Treatment', 'Foam Drill Treatment', 'Lawn Care', 'Palm Fungal Injection']);
+  const card = screen.getByRole('group', { name: 'Flea Treatment' });
+  expect(card).toHaveTextContent('Cost $4.10');
+  fireEvent.click(within(card).getByRole('button', { name: /^Flea Treatment product\s*0\.5 fl oz/ }));
+  expect(within(card).getByText('32 fl oz')).toBeInTheDocument();
+  expect(within(card).getByText('$39.08')).toBeInTheDocument();
+  fireEvent.click(within(screen.getByRole('group', { name: 'Service line' })).getByRole('button', { name: 'Termite' }));
+  expect(cards()).toEqual(['Bora-Care Treatment', 'Foam Drill Treatment']);
 });

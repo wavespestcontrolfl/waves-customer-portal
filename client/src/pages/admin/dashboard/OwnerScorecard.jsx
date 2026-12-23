@@ -10,13 +10,13 @@ const TrendLine = lazyPanel(() =>
   import("../../../components/dashboard/charts").then((module) => ({ default: module.TrendLine })),
 );
 
-const FEEDS = ["recurringPlansBridge", "capAlloc", "opsMetrics", "buyerView", "kpis"];
+const FEEDS = ["recurringPlansBridge", "capAlloc", "opsMetrics", "buyerView"];
 const TONE_CLASS = {
   good: "text-[var(--waves-ring-quality)]",
   bad: "text-[var(--waves-ring-alert)]",
   neutral: "text-[var(--text-secondary)]",
 };
-const PAIR_STATUS = { ...MISSING_SUB, none: "No paid customers" };
+const PAIR_STATUS = { ...MISSING_SUB, none: "No paid plan customers" };
 
 function Hero({ item }) {
   const change = heroChange(item);
@@ -75,7 +75,7 @@ function ScoreRow({ item }) {
 }
 
 // The numbers a buyer of a pest control company reads first: recurring revenue large with its 12-month line, LTV
-// beside the cost to win a customer, then seven more in one list (beside them on a wide screen).
+// beside the cost to win a customer, then eight more in one list (beside them on a wide screen).
 export default function OwnerScorecard({ feeds, errors = {}, pending = {}, onRetry }) {
   const { hero, pair, rows, failed } = buildOwnerScorecard(feeds, errors);
   const retrying = FEEDS.some((key) => pending[key]);

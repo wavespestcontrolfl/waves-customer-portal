@@ -18,6 +18,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import MobilePaymentSheet from './MobilePaymentSheet';
 import { launchTapToPay } from '../../lib/tapToPay';
+import { usePaidByTap } from '../../lib/tap-paid-visits';
+
+const PaidByTap = () => <output>{`by tap: ${usePaidByTap('svc-1')}`}</output>;
 
 vi.mock('../../lib/tapToPay', () => ({ launchTapToPay: vi.fn() }));
 
@@ -80,6 +83,19 @@ describe('MobilePaymentSheet tenders by role', () => {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
     expect(screen.getByText('Cash or check: the office records it.')).toBeInTheDocument();
+  });
+
+  it('a technician who handles billing also gets Cash and Check, never Send Invoice', () => {
+    stubLocalStorage({
+      waves_admin_token: 'test-token',
+      waves_admin_user: JSON.stringify({ id: 'u2', role: 'technician', canManageBilling: true }),
+    });
+    stubInvoiceRead({ id: 'inv-1', tech_card_on_file: false });
+    renderSheet();
+    expect(screen.getByText('Cash')).toBeInTheDocument();
+    expect(screen.getByText('Check')).toBeInTheDocument();
+    expect(screen.queryByText('Send Invoice')).not.toBeInTheDocument();
+    expect(screen.queryByText('Cash or check: the office records it.')).not.toBeInTheDocument();
   });
 
   it('a technician sees Card on File when the server marks the invoice chargeable for it', async () => {
@@ -253,6 +269,18 @@ describe('MobilePaymentSheet Tap to Pay inside the Waves Admin app', () => {
     );
     return { onChargeSuccess, onClose };
   }
+
+  // Runs before the paid tap below: that one marks the visit for the rest of the file.
+  it('a canceled tap does not mark the visit; a paid one does, so its review code can show', async () => {
+    launchTapToPay.mockResolvedValueOnce({ inApp: true, status: 'canceled' }).mockResolvedValueOnce({ inApp: true, status: 'succeeded', paymentIntentId: 'pi_1' });
+    renderTapSheet();
+    render(<PaidByTap />);
+    fireEvent.click(screen.getByText('Tap to Pay on iPhone'));
+    await waitFor(() => expect(screen.getByText('Tap to Pay on iPhone')).not.toBeDisabled());
+    expect(screen.getByText('by tap: false')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Tap to Pay on iPhone'));
+    expect(await screen.findByText('by tap: true')).toBeInTheDocument();
+  });
 
   it('a paid tap reports the charge and closes the sheet', async () => {
     launchTapToPay.mockResolvedValue({ inApp: true, status: 'succeeded', paymentIntentId: 'pi_1', message: null });

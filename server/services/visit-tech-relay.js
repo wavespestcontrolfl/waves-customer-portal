@@ -23,8 +23,8 @@
  *
  * A visit counts only while it is a live stop, by the same predicates
  * stops-ahead.js uses: no terminal or rescheduled status, no tracker-terminal
- * track_state ('complete' / 'cancelled'; NULL-safe), and no expired
- * estimate-slot hold. En route or on site reads from the status OR the
+ * track_state ('complete' / 'cancelled'; NULL-safe), no expired
+ * estimate-slot hold, and not on hold (visit-hold.js). En route or on site reads from the status OR the
  * tracker (track_state 'en_route' / 'on_property'), since either can lead.
  * The next stop is a physical stop: the rows of one appointment (stops-ahead.js
  * sibling identity: technician, date, customer, window) are one stop, so a row
@@ -43,6 +43,7 @@ const { etDateString } = require('../utils/datetime-et');
 const { NOT_A_STOP_STATUSES } = require('./stops-ahead');
 const { KNOWN_CALLER_PHONE_COLS, customerPhoneLookupKey } = require('../utils/known-caller-phone');
 const { applyAssignable } = require('./technician-eligibility');
+const { excludeHeld } = require('./visit-hold');
 
 const ACTIVE_STATUSES = ['en_route', 'on_site'];
 const ACTIVE_TRACK_STATES = ['en_route', 'on_property'];
@@ -61,7 +62,7 @@ function errorTag(err) {
 // The stops-ahead.js live-stop predicates (see the header). `p` qualifies the
 // columns for an aliased table ('sib.').
 function liveStops(query, conn, p = '') {
-  return query
+  return excludeHeld(query, p.slice(0, -1) || 'scheduled_services')
     .whereNotIn(`${p}status`, NOT_A_STOP_STATUSES)
     .where((q) => q.whereNull(`${p}track_state`).orWhereNotIn(`${p}track_state`, TRACKER_DONE_STATES))
     .where((q) => q.whereNull(`${p}reservation_expires_at`).orWhere(`${p}reservation_expires_at`, '>', conn.fn.now()));
@@ -138,7 +139,7 @@ async function customerForPhone(conn, phone) {
   return rows.length === 1 ? rows[0] : null;
 }
 
-async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, conn = db } = {}) {
+async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messageSid, conn = db } = {}) {
   const customer = await customerForPhone(conn, from);
   if (!customer?.id) return 0;
   const techs = await visitTechniciansFor(customer.id, { conn });
@@ -148,7 +149,8 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, conn =
   // from a service-contact or second phone gets no Reply.
   const repliesToSender = phoneOnFileTexted(customer, from);
   const senderName = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || 'Your customer';
-  const text = String(body || '').trim();
+  // Messages hides money and card texts from a technician (owner 2026-11-29); this card and the lock screen do too.
+  const text = require('./tech-visit-texts').textForTechnician(body);
   const mediaText = mediaCount > 0 ? `${mediaCount} photo${mediaCount === 1 ? '' : 's'}` : '';
   const snippet = text || mediaText || '(empty message)';
   let sent = 0;
@@ -178,7 +180,8 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, conn =
         title: `Text from ${senderName}`,
         body: snippet.slice(0, PUSH_SNIPPET_CHARS),
         url: '/tech',
-        tag: `visit-text-${customer.id}`,
+        // The tag of the general banner for the same text (notification-triggers.js sms_reply): one text is one banner.
+        tag: `waves-sms_reply-${messageSid}`,
         priority: 'high',
       });
     } catch (pushErr) {

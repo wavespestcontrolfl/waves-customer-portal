@@ -33,7 +33,7 @@ function serveLedger({ entries = [], writes = [] } = {}) {
 }
 
 async function fillEntry(memo = "Sample adjustment") {
-  fireEvent.click(await screen.findByRole("button", { name: "New Journal Entry" }));
+  fireEvent.click(await screen.findByRole("button", { name: "New entry" }));
   const popup = await screen.findByRole("dialog");
   await within(popup).findAllByRole("option", { name: /6350/ });
   fireEvent.change(within(popup).getByLabelText("Memo"), { target: { value: memo } });
@@ -44,7 +44,7 @@ async function fillEntry(memo = "Sample adjustment") {
   return popup;
 }
 
-const post = (popup, name = "Post Journal Entry") => fireEvent.click(within(popup).getByRole("button", { name }));
+const post = (popup, name = "Post entry") => fireEvent.click(within(popup).getByRole("button", { name }));
 
 describe("JournalEntriesTab", () => {
   const originalFetch = global.fetch;
@@ -84,7 +84,7 @@ describe("JournalEntriesTab", () => {
 
     post(popup);
     expect(await within(popup).findByRole("alert")).toHaveTextContent("on or before a finished reconciliation");
-    fireEvent.change(within(popup).getByLabelText("Entry Date (ET)"), { target: { value: "2026-12-01" } });
+    fireEvent.change(within(popup).getByLabelText("Entry date (ET)"), { target: { value: "2026-12-01" } });
 
     expect(within(popup).queryByLabelText("Reason for posting into a closed period")).not.toBeInTheDocument();
     expect(within(popup).queryByRole("alert")).not.toBeInTheDocument();
@@ -93,18 +93,18 @@ describe("JournalEntriesTab", () => {
   it("gives a transfer into a closed month a way out, but no override", async () => {
     const sent = serveLedger({ writes: [() => refusal("PERIOD_SOFT_CLOSED"), () => refusal("PERIOD_SOFT_CLOSED")] });
     render(<JournalEntriesTab />);
-    fireEvent.click(await screen.findByRole("button", { name: "Record Transfer / Card Payment" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Record transfer" }));
     const popup = await screen.findByRole("dialog");
     await within(popup).findAllByRole("option", { name: /1010/ });
     fireEvent.change(within(popup).getByLabelText("Amount ($)"), { target: { value: "25" } });
-    fireEvent.change(within(popup).getByLabelText("From Account (Credit)"), { target: { value: "acct-checking" } });
-    fireEvent.change(within(popup).getByLabelText("To Account / Card Paid (Debit)"), { target: { value: "acct-card" } });
+    fireEvent.change(within(popup).getByLabelText("From account (credit)"), { target: { value: "acct-checking" } });
+    fireEvent.change(within(popup).getByLabelText("To account or card (debit)"), { target: { value: "acct-card" } });
 
-    post(popup, "Post Transfer");
+    post(popup, "Post transfer");
     expect(await within(popup).findByRole("alert")).toHaveTextContent("Change the date, or post it as a journal entry with a reason.");
     expect(within(popup).queryByLabelText("Reason for posting into a closed period")).not.toBeInTheDocument();
 
-    post(popup, "Post Transfer");
+    post(popup, "Post transfer");
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1].body).toEqual(sent[0].body);
     expect(sent[1].body.allowSoftClosed).toBeUndefined();
@@ -135,7 +135,7 @@ describe("JournalEntriesTab", () => {
     await within(popup).findByRole("alert");
 
     fireEvent.click(within(popup).getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: "New Journal Entry" }));
+    fireEvent.click(screen.getByRole("button", { name: "New entry" }));
     const reopened = await screen.findByRole("dialog");
     expect(within(reopened).getByLabelText("Memo")).toHaveValue("Kept draft");
     post(reopened);
@@ -170,13 +170,14 @@ describe("JournalEntriesTab", () => {
       writes: [() => refusal("PERIOD_SOFT_CLOSED"), () => answer({ originalId: POSTED.id, reversal: { id: "entry-8" } }, 201)],
     });
     render(<JournalEntriesTab />);
-    fireEvent.click(await screen.findByRole("button", { name: "Reverse" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Posted sample/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Reverse entry" }));
     const popup = await screen.findByRole("dialog");
     fireEvent.change(within(popup).getByLabelText("Reason"), { target: { value: "Posted to the wrong account" } });
 
-    post(popup, "Post Reversal");
+    post(popup, "Post reversal");
     expect(await within(popup).findByRole("alert")).toHaveTextContent("Post again to reverse on this date for the reason given, or change the date.");
-    post(popup, "Post Reversal");
+    post(popup, "Post reversal");
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(sent[0]).toMatchObject({ path: "/journal-entries/entry-7/reverse", body: { reason: "Posted to the wrong account" } });
@@ -187,7 +188,8 @@ describe("JournalEntriesTab", () => {
   it("opens the reversal popup blank for the next entry", async () => {
     serveLedger({ entries: [POSTED, { ...POSTED, id: "entry-9", entry_number: 9 }] });
     render(<JournalEntriesTab />);
-    const [first, second] = await screen.findAllByRole("button", { name: "Reverse" });
+    for (const row of await screen.findAllByRole("button", { name: /Posted sample/ })) fireEvent.click(row);
+    const [first, second] = screen.getAllByRole("button", { name: "Reverse entry" });
     fireEvent.click(first);
     let popup = await screen.findByRole("dialog");
     fireEvent.change(within(popup).getByLabelText("Reason"), { target: { value: "Meant for entry 7" } });
@@ -224,7 +226,7 @@ describe("JournalEntriesTab", () => {
     fireEvent.change(within(popup).getByLabelText("Debit line 1"), { target: { value: "-50" } });
 
     expect(within(popup).getByText("Line 1: enter the amount as a number above zero.")).toBeInTheDocument();
-    expect(within(popup).getByRole("button", { name: "Post Journal Entry" })).toBeDisabled();
+    expect(within(popup).getByRole("button", { name: "Post entry" })).toBeDisabled();
   });
 
   it("sends one search per pause and ignores a slower answer to an older question", async () => {
@@ -255,7 +257,7 @@ describe("JournalEntriesTab", () => {
     const withContext = { ...POSTED, reference: "INV-204", lines: [{ ...POSTED.lines[0], vendor_name: "Sample Fumigation Co" }] };
     serveLedger({ entries: [withContext] });
     const { unmount } = render(<JournalEntriesTab />);
-    expect(await screen.findByText("Ref INV-204")).toBeInTheDocument();
+    expect(await screen.findByText(/Ref INV-204/)).toBeInTheDocument();
     expect(screen.getByText(/Sample Fumigation Co/)).toBeInTheDocument();
     unmount();
 
@@ -264,5 +266,43 @@ describe("JournalEntriesTab", () => {
     expect(await screen.findByText("No journal entries posted yet.")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search journal entries" }), { target: { value: "nothing" } });
     expect(await screen.findByText("No entries match.")).toBeInTheDocument();
+  });
+
+  it("groups entries by day and keeps debits and credits closed until opened", async () => {
+    serveLedger({ entries: [
+      { ...POSTED, id: "entry-9", entry_number: 9, entry_date: "2026-11-04", entry_type: "operational", source_type: "stripe_payout", memo: "Payout" },
+      { ...POSTED, id: "entry-8", entry_number: 8, entry_date: "2026-11-04", memo: "Undone", reversed_by_entry_id: "entry-9" },
+      POSTED,
+    ] });
+    render(<JournalEntriesTab />);
+    const day = (await screen.findByRole("heading", { name: "Wednesday, November 4, 2026" })).closest("section");
+    expect(within(day).getAllByRole("button")).toHaveLength(2);
+    expect(within(day).getByRole("button", { name: /Payout/ })).toHaveTextContent("#9, Stripe payout");
+    expect(screen.getByRole("button", { name: /Posted sample/ })).toHaveTextContent("#7, Adjusting");
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Undone/ }));
+    expect(screen.getByRole("cell", { name: /Software 6350/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Reverse entry" })).toBeNull();
+  });
+
+  it("opens a search result only when the match is inside the entry", async () => {
+    serveLedger({ entries: [POSTED] });
+    render(<JournalEntriesTab />);
+    const row = () => screen.getByRole("button", { name: /Posted sample/ });
+    const box = await screen.findByRole("searchbox", { name: "Search journal entries" });
+    fireEvent.change(box, { target: { value: "software" } });
+    await waitFor(() => expect(row()).toHaveAttribute("aria-expanded", "true"));
+    fireEvent.change(box, { target: { value: "posted" } });
+    await waitFor(() => expect(row()).toHaveAttribute("aria-expanded", "false"));
+  });
+
+  it("keeps each vendor beside its own line", async () => {
+    const line = (id, account_name, vendor_name) => ({ id, account_code: "6350", account_name, vendor_name, debit_cents: 2500, credit_cents: 0 });
+    serveLedger({ entries: [{ ...POSTED, lines: [line("a", "Software", "Vendor One"), line("b", "Rent", "Vendor Two"), line("c", "Utilities", null)] }] });
+    render(<JournalEntriesTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Posted sample/ }));
+    expect(screen.getByRole("cell", { name: /Software/ })).toHaveTextContent("Vendor One");
+    expect(screen.getByRole("cell", { name: /Rent/ })).toHaveTextContent("Vendor Two");
+    expect(screen.getByRole("cell", { name: /Utilities/ })).toHaveTextContent(/^Utilities 6350$/);
   });
 });

@@ -9,7 +9,8 @@
 
 const db = require('../models/db');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
-const { isMistingSystemIdentity, mistingInstallInvoiceLines } = require('../utils/mosquito-misting-system');
+const { mistingInstallInvoiceLines } = require('../utils/mosquito-misting-system');
+const { recurringServiceKey } = require('./estimates/recurring-service-key');
 const { ANNUAL_PREPAY_COVERAGE_LINE_KIND } = require('../utils/annual-prepay-line-kinds');
 const logger = require('./logger');
 const { isAssignable } = require('./technician-eligibility');
@@ -319,54 +320,6 @@ function determineTier(serviceCount, hasRecurringServices = false) {
   if (serviceCount >= t.bronze.minServices)   return { tier: 'Bronze',   discount: t.bronze.discount };
   if (hasRecurringServices)                   return { tier: 'Bronze',   discount: t.bronze.discount };
   return { tier: 'none', discount: 0 };
-}
-
-function recurringServiceKey(svc = {}) {
-  // serviceKey/service_key joined the vocabulary (codex r22 pre-push P1):
-  // a persisted { service_key: 'palm_injection' } line otherwise resolved
-  // through its LABEL alone and could misclassify.
-  const raw = String(svc.service || svc.serviceKey || svc.service_key || svc.key || svc.name || svc.label || svc.displayName || '').toLowerCase();
-  const words = raw.replace(/[_-]+/g, ' ');
-  if (
-    raw.includes('palm_injection')
-    || raw.includes('palm_treatment')
-    || /\bpalm injection\b|\bpalm tree\b|\bpalms?\b/.test(words)
-  ) return 'palm_injection';
-  // NOT commercial — commercial_rodent_bait must reach the commercial block below
-  // and keep its distinct (non-WaveGuard-discountable) key.
-  if (
-    !raw.includes('commercial') && (
-      raw.includes('rodent_bait')
-      || raw.includes('rodent_monitoring')
-      || (raw.includes('rodent') && /bait|station|monitor/.test(raw))
-    )
-  ) return 'rodent_bait';
-  // The mosquito MISTING system plan (GATE_MOSQUITO_MISTING) is its own identity: it must never read as the barrier
-  // mosquito program (solo-mosquito setup fee, prepay waiver, tier count, seeder routing). It is never a commercial
-  // auto-priced program, so this runs before the commercial and residential mosquito checks.
-  if (isMistingSystemIdentity(raw)) return 'mosquito_misting';
-  // Commercial auto-priced lines keep a DISTINCT key — they must never be
-  // classified as residential lawn_care/tree_shrub, which are discountable for
-  // annual prepay (the flat commercial price would then get a 5% prepay cut).
-  if (raw.includes('commercial')) {
-    if (raw.includes('lawn') || raw.includes('turf')) return 'commercial_lawn';
-    if (raw.includes('tree') || raw.includes('shrub') || raw.includes('ornamental')) return 'commercial_tree_shrub';
-    if (raw.includes('mosquito')) return 'commercial_mosquito';
-    // Only the recurring BAIT/monitoring/station programs get the bait key —
-    // commercial termite trenching/WDO or rodent trapping/exclusion are one-time
-    // specialty work and must not inherit the recurring line's prepay/tax/schedule
-    // behavior (mirrors the residential rodent_bait gate).
-    if (raw.includes('termite') && /bait|station|monitor/.test(raw)) return 'commercial_termite_bait';
-    if (raw.includes('rodent') && /bait|station|monitor/.test(raw)) return 'commercial_rodent_bait';
-    if (raw.includes('pest')) return 'commercial_pest';
-  }
-  if (!raw.includes('commercial') && /\b(?:foam\s*recurring|recurring\s*(?:termite\s*)?foam)\b/.test(words)) return 'foam_recurring';
-  if (raw.includes('pest')) return 'pest_control';
-  if (raw.includes('lawn')) return 'lawn_care';
-  if (raw.includes('tree') || raw.includes('shrub') || raw.includes('ornamental')) return 'tree_shrub';
-  if (raw.includes('mosquito')) return 'mosquito';
-  if (raw.includes('termite') && raw.includes('bait')) return 'termite_bait';
-  return raw.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 }
 
 // Combined-service routing (combined-service-completions.md cutover): the
@@ -4061,6 +4014,27 @@ function hasOneTimeDollarEvidence({ oneTimeTotal = 0, estimateData = {} } = {}) 
     || require('./member-free-wasp-usage').estimateHasMemberFreeWaspLine(estimateData);
 }
 
+function hasRecurringDollarCommitment({ monthlyRate, annualTotal, services, estimateData }) {
+  const monthly = Number(monthlyRate);
+  const annual = Number(annualTotal);
+  return (Number.isFinite(monthly) && monthly > 0)
+    || (Number.isFinite(annual) && annual > 0)
+    || services.some(recurringRowHasDollarAmount)
+    || recurringObjectsFromEstimateData(estimateData).some(recurringObjectHasDollarTotal);
+}
+
+function recurringSuppressionInputs(estimate, billingTerm, recurringServices, estimateData) {
+  return {
+    billingTerm,
+    monthlyRate: parseFloat(estimate.monthly_total || 0),
+    annualTotal: estimate.annual_total,
+    oneTimeTotal: estimate.onetime_total,
+    recurringServices,
+    estimateData,
+    acceptedServiceMode: estimate?.accepted_service_mode || null,
+  };
+}
+
 function shouldSuppressRecurringConversion({
   billingTerm = 'standard',
   monthlyRate = 0,
@@ -4068,22 +4042,16 @@ function shouldSuppressRecurringConversion({
   oneTimeTotal = 0,
   recurringServices = [],
   estimateData = {},
+  acceptedServiceMode = null,
 } = {}) {
+  if (acceptedServiceMode === 'one_time') return true;
   const services = mergeRecurringServiceLists(
     Array.isArray(recurringServices) ? recurringServices : [],
     recurringServicesFromEstimateData(estimateData),
   );
-  const monthly = Number(monthlyRate);
-  const annual = Number(annualTotal);
-  const hasTopLevelRecurringAmount = (Number.isFinite(monthly) && monthly > 0)
-    || (Number.isFinite(annual) && annual > 0);
-  const hasRecurringEvidence = hasTopLevelRecurringAmount
-    || services.some(recurringRowHasDollarAmount)
-    || recurringObjectsFromEstimateData(estimateData).some(recurringObjectHasDollarTotal);
-
   return billingTerm !== 'prepay_annual'
     && hasOneTimeDollarEvidence({ oneTimeTotal, estimateData })
-    && !hasRecurringEvidence
+    && !hasRecurringDollarCommitment({ monthlyRate, annualTotal, services, estimateData })
     && !services.some(recurringRowRequiresQuote);
 }
 
@@ -5447,6 +5415,7 @@ async function computeTermiteAnnualFrozenFinancials({
     oneTimeTotal: estimate.onetime_total,
     recurringServices,
     estimateData,
+    acceptedServiceMode: estimate?.accepted_service_mode || null,
   });
   const isLegacyRodentRow = legacyRodentRowPredicateFor(estimateData);
   const recurringServicesForConversion = suppressRecurringConversion
@@ -6189,14 +6158,9 @@ const EstimateConverter = {
     // CHECK constraint violation on customers.waveguard_tier and the whole accept rolled back.
     const recurringServices = recurringServicesFromEstimateData(estimateData);
     const monthlyRate = parseFloat(estimate.monthly_total || 0);
-    const suppressRecurringConversion = shouldSuppressRecurringConversion({
-      billingTerm,
-      monthlyRate,
-      annualTotal: estimate.annual_total,
-      oneTimeTotal: estimate.onetime_total,
-      recurringServices,
-      estimateData,
-    });
+    const suppressRecurringConversion = shouldSuppressRecurringConversion(
+      recurringSuppressionInputs(estimate, billingTerm, recurringServices, estimateData),
+    );
     // Station rental (owner 2026-07-26) is a pure BILLING rider, and unlike
     // the bond rider it is NOT a scheduling unit under any route. The bond
     // needs a visit identity — its "%Termite Bond% (N-Year Term)" name is

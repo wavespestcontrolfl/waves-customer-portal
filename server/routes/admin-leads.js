@@ -2,6 +2,7 @@ const express = require('express');
 const Joi = require('joi');
 const router = express.Router();
 const db = require('../models/db');
+const { officeMessagesAccess, followUpsForLogin } = require('../services/tech-messages');
 const { assertAssignableTechnician } = require('../services/technician-eligibility');
 const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { lockCustomerComms, tryLockCustomerComms, lockSmsPhone } = require('../utils/customer-comms-lock');
@@ -21,8 +22,10 @@ const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
 const { nanpPhoneProblem } = require('../utils/phone');
 const { leadServiceDisplay, catalogNameIndex } = require('../utils/lead-service-display');
-const { sourceEvidenceLabelSql, withSourceEvidence } = require('../services/lead-source-evidence');
+const { HEARD_ABOUT_OPTIONS, heardAboutHistory, sanitizeHeardAbout, staffHeardAboutUpdate } = require('../services/heard-about');
+const { DIALED_PHONE_SQL, joinFirstContactLine, sourceEvidenceLabelSql, withSourceEvidence } = require('../services/lead-source-evidence');
 const { projectRelatedVisits } = require('../services/related-visit-links');
+const { withQuotePath, quotePathReport } = require('../services/lead-quote-paths');
 const { leadServiceDisplayLive } = require('../config/feature-gates');
 
 const { leadRelatedVisitQuery, RELATED_VISITS_LIMIT } = require('../services/lead-related-visits');
@@ -120,6 +123,7 @@ const createLeadSchema = Joi.object({
   is_residential: Joi.boolean(),
   is_commercial: Joi.boolean(),
   notes: Joi.string().trim().max(5000).allow('', null),
+  heard_about: Joi.string().valid(...HEARD_ABOUT_OPTIONS).allow('', null),
   // Builder termite warranty the prospect holds today (new-construction
   // takeover leads). Provider is a data field — competitor names belong here,
   // never in code or customer copy. Expiry is a DATE-shaped string; the
@@ -132,6 +136,15 @@ const createLeadSchema = Joi.object({
     return value;
   }).allow('', null),
 }).unknown(true);
+
+function leadUpdateDescription(current, updates) {
+  if (updates.status && updates.status !== current.status) return `Status: ${current.status} → ${updates.status}`;
+  const { updated_at: _at, heard_about_prompt: _prompt, ...edited } = updates;
+  const { heard_about: heardAbout, ...others } = edited;
+  const parts = Object.keys(others).length || heardAbout === undefined ? [`Lead updated: ${Object.keys(others).join(', ')}`] : [];
+  if (heardAbout !== undefined) parts.push(heardAboutHistory(current.heard_about, heardAbout));
+  return parts.join('. ');
+}
 
 // The signed-in staff member's name for lead history. technicians has one `name`
 // column (no first_name / last_name), so reading those wrote "undefined " or "".
@@ -229,7 +242,18 @@ function medianMinutes(values) {
     : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 }
 
-router.use(adminAuthenticate, requireAdmin);
+router.use(adminAuthenticate);
+
+// GET /api/admin/leads/followup-queue — ranked daily follow-ups (Messages -> Queue).
+// A technician who may use office messages is let in here.
+router.get('/followup-queue', officeMessagesAccess, async (req, res, next) => {
+  try {
+    const { getFollowUpQueue } = require('../services/lead-followup-queue');
+    res.json(followUpsForLogin(req, await getFollowUpQueue({ includeWinback: false })));
+  } catch (err) { next(err); }
+});
+
+router.use(requireAdmin);
 
 const LEAD_STATUSES = [
   'new',
@@ -373,9 +397,9 @@ router.get('/analytics/overview', async (req, res, next) => {
       .reduce((s, r) => s + parseFloat(r.totalRevenue || 0), 0);
     const roi = costTotal > 0 ? Math.round((paidRevenue - costTotal) / costTotal * 1000) / 10 : 0;
 
-    // Cost per customer is the business's one cost to win a customer, as the scorecard
-    // shows it: all paid marketing in the last 90 days over the customers it won (owner
-    // 2026-12-20). It does not follow this page's dates. A failure leaves it null.
+    // Cost per customer is the business's one cost to win a plan customer, as the scorecard
+    // shows it: all paid marketing in the last 90 days over the plan customers it won (owner
+    // 2026-12-22). It does not follow this page's dates. A failure leaves it null.
     let cpa = null;
     try {
       cpa = (await require('./admin-ads').capitalAllocationFor('quarter')).headline.blendedCac;
@@ -441,6 +465,13 @@ router.get('/analytics/by-channel', async (req, res, next) => {
     }));
 
     res.json({ channels });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/leads/analytics/quote-paths — web form vs price tool, by person
+router.get('/analytics/quote-paths', async (_req, res, next) => {
+  try {
+    res.json(await quotePathReport());
   } catch (err) { next(err); }
 });
 
@@ -874,36 +905,6 @@ function withEstimatePreview(rows = []) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// FOLLOW-UP QUEUE (must be before /:id)
-// ═══════════════════════════════════════════════════════════════════════════
-
-// GET /api/admin/leads/followup-queue — ranked daily Follow-Up workspace
-router.get('/followup-queue', async (req, res, next) => {
-  try {
-    const { getFollowUpQueue } = require('../services/lead-followup-queue');
-    res.json(await getFollowUpQueue({ includeWinback: false }));
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/leads/followup-queue/dismiss — dismiss/resolve one item
-router.post('/followup-queue/dismiss', async (req, res, next) => {
-  try {
-    const { dismissFollowUpItem } = require('../services/lead-followup-queue');
-    const actor = req.technician?.name || req.user?.email || 'admin';
-    const result = await dismissFollowUpItem({
-      leadId: req.body?.leadId,
-      bucket: req.body?.bucket,
-      reason: req.body?.reason,
-      actor,
-    });
-    res.json(result);
-  } catch (err) {
-    if (err?.status) return res.status(err.status).json({ error: err.message, code: err.code });
-    next(err);
-  }
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
 // LEAD MANAGEMENT (/:id routes last to avoid catching /sources, /campaigns, /analytics)
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -919,16 +920,15 @@ router.get('/', async (req, res, next) => {
     let query = db('leads')
       .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id')
       .leftJoin('technicians', 'leads.assigned_to', 'technicians.id')
-      // The initiating call's dialed number, for the website-only-line rule in
-      // lead-source-evidence.js. twilio_call_sid is unique in call_log.
-      .leftJoin('call_log as lead_call', 'lead_call.twilio_call_sid', 'leads.twilio_call_sid')
+      // The line the first call or text reached, for lead-source-evidence.js.
+      .modify(joinFirstContactLine)
       .leftJoin('estimates', 'leads.estimate_id', 'estimates.id')
       .select(
         'leads.*',
         'lead_sources.name as source_name',
         'lead_sources.source_type',
         'lead_sources.channel as source_channel',
-        'lead_call.to_phone as call_dialed_phone',
+        db.raw(`${DIALED_PHONE_SQL} as dialed_phone`),
         'estimates.status as estimate_status',
         'estimates.source as _est_source',
         'estimates.monthly_total as _est_monthly',
@@ -1058,7 +1058,7 @@ router.get('/', async (req, res, next) => {
 
     leads = withEstimatePreview(leads);
     res.json({
-      leads: withSourceEvidence(await withServiceDisplay(leads)),
+      leads: withSourceEvidence(await withQuotePath(await withServiceDisplay(leads))),
       total: parseInt(count, 10),
       page: pg,
       limit: lim,
@@ -1096,7 +1096,7 @@ router.post('/', async (req, res, next) => {
     const {
       first_name, last_name, phone, email, address, city, zip,
       lead_source_id, lead_type, service_interest, urgency,
-      is_residential, is_commercial, notes,
+      is_residential, is_commercial, notes, heard_about,
       builder_warranty_provider, builder_warranty_expires_on,
     } = validated;
 
@@ -1114,6 +1114,7 @@ router.post('/', async (req, res, next) => {
       is_commercial: is_commercial === true,
       builder_warranty_provider: builder_warranty_provider || null,
       builder_warranty_expires_on: builder_warranty_expires_on || null,
+      heard_about: sanitizeHeardAbout(heard_about),
       first_contact_at: new Date(),
       first_contact_channel: 'manual',
       status: 'new',
@@ -1137,15 +1138,14 @@ router.get('/:id', async (req, res, next) => {
     const lead = await db('leads')
       .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id')
       .leftJoin('technicians', 'leads.assigned_to', 'technicians.id')
-      // The initiating call's dialed number, for the website-only-line rule in
-      // lead-source-evidence.js. twilio_call_sid is unique in call_log.
-      .leftJoin('call_log as lead_call', 'lead_call.twilio_call_sid', 'leads.twilio_call_sid')
+      // The line the first call or text reached, for lead-source-evidence.js.
+      .modify(joinFirstContactLine)
       .select(
         'leads.*',
         'lead_sources.name as source_name',
         'lead_sources.source_type',
         'lead_sources.channel as source_channel',
-        'lead_call.to_phone as call_dialed_phone',
+        db.raw(`${DIALED_PHONE_SQL} as dialed_phone`),
         db.raw("technicians.name as assigned_name"),
       )
       .where('leads.id', req.params.id)
@@ -1300,7 +1300,7 @@ router.get('/:id', async (req, res, next) => {
       console.error('[leads] call_log lookup failed (non-blocking):', e.message);
     }
 
-    const response = await require('../services/field-finding-photo').withLeadFieldFinding({ lead: withSourceEvidence(await withServiceDisplay([lead]))[0], activities, calls }, lead, activities);
+    const response = await require('../services/field-finding-photo').withLeadFieldFinding({ lead: withSourceEvidence(await withQuotePath(await withServiceDisplay([lead])))[0], activities, calls }, lead, activities);
     if (includeOutcomes) {
       const outcome = await relatedVisitsPromise;
       if (outcome.ok) {
@@ -1445,6 +1445,7 @@ router.put('/:id', async (req, res, next) => {
       if (updates.email !== undefined && updates.email !== currentEmailKey) {
         updates.email_confirmed_at = new Date();
       }
+      Object.assign(updates, staffHeardAboutUpdate(req.body, current));
       const statusChanged = updates.status && updates.status !== current.status;
       // Match booking/conversion semantics: first win owns the timestamp.
       // Reopening and retrying a manual win never re-dates earned revenue.
@@ -1459,9 +1460,7 @@ router.put('/:id', async (req, res, next) => {
       await trx('lead_activities').insert({
         lead_id: req.params.id,
         activity_type: statusChanged ? 'status_change' : 'updated',
-        description: statusChanged
-          ? `Status: ${current.status} → ${updates.status}`
-          : `Lead updated: ${Object.keys(updates).filter(k => k !== 'updated_at').join(', ')}`,
+        description: leadUpdateDescription(current, updates),
         performed_by: performedBy,
         metadata: JSON.stringify({ ...updates, ...(statusChanged ? { previous_status: current.status } : {}) }),
       });
@@ -1751,8 +1750,8 @@ router.post('/:id/send-sms', async (req, res, next) => {
   // must get the same definite-failure cleanup as the resolved-result path.
   let consultationAttemptId = null;
   try {
-    const { message, mediaUrls, mediaAttachments, fromNumber } = req.body;
-    if (!message) return res.status(400).json({ error: 'Message is required' });
+    const { mediaUrls, mediaAttachments, fromNumber } = req.body;
+    const message = typeof req.body.message === 'string' ? req.body.message.trim() : '';
 
     const lead = await db('leads').where('id', req.params.id).whereNull('deleted_at').first();
     if (!lead) return res.status(404).json({ error: 'Lead not found' });
@@ -1761,27 +1760,11 @@ router.post('/:id/send-sms', async (req, res, next) => {
       return res.status(409).json({ error: 'The lead phone changed. Reopen messages before sending.' });
     }
 
-    const { resolveVerifiedOutboundAttachments } = require('../services/sms-media');
-    const hasRawMediaUrls = Array.isArray(mediaUrls) && mediaUrls.some((u) => typeof u === 'string' && u.trim());
-    const rawAttachments = Array.isArray(mediaAttachments) ? mediaAttachments : [];
-    if (hasRawMediaUrls && rawAttachments.length === 0) {
-      return res.status(400).json({ error: 'Raw mediaUrls are not supported; upload attachments via /attach' });
-    }
-    const resolvedMedia = await resolveVerifiedOutboundAttachments(rawAttachments);
-    if (resolvedMedia.error) {
-      return res.status(resolvedMedia.status || 400).json({ error: resolvedMedia.error });
-    }
-    const { media, mediaUrls: verifiedMediaUrls } = resolvedMedia;
-    // Twilio caps a single MMS at 5MB total across all media — same check
-    // and message as the generic route, so an attachment rejected here
-    // reads the same to the operator whichever composer sent it.
-    const MAX_TOTAL_MEDIA_BYTES = 5 * 1024 * 1024;
-    const totalMediaBytes = media.reduce((sum, m) => sum + (Number(m.size) || 0), 0);
-    if (media.length > 0 && totalMediaBytes > MAX_TOTAL_MEDIA_BYTES) {
-      return res.status(413).json({
-        error: `Attachments total ${(totalMediaBytes / 1024 / 1024).toFixed(1)}MB, over Twilio's 5MB per-message limit`,
-      });
-    }
+    const resolvedMedia = await require('../services/sms-media').resolveStaffTextMedia({ mediaUrls, mediaAttachments });
+    if (resolvedMedia.error) return res.status(resolvedMedia.status).json({ error: resolvedMedia.error });
+    const { media, metadata: mediaMetadata } = resolvedMedia;
+    // A photo can go with no words (owner 2026-12-23).
+    if (!message && media.length === 0) return res.status(400).json({ error: 'Message or photo is required' });
     const TWILIO_NUMBERS = require('../config/twilio-numbers');
     if (fromNumber && !TWILIO_NUMBERS.findByNumber(fromNumber)) {
       return res.status(400).json({ error: 'fromNumber must be a Waves Twilio number' });
@@ -1918,9 +1901,7 @@ router.post('/:id/send-sms', async (req, res, next) => {
         original_message_type: 'lead_outreach',
         adminUserId: req.technicianId,
         fromNumber: fromNumber || undefined,
-        mediaUrls: verifiedMediaUrls.length ? verifiedMediaUrls : undefined,
-        allowMediaUrls: verifiedMediaUrls.length > 0,
-        media,
+        ...mediaMetadata,
       },
     });
     const { isRealProviderSend, isAmbiguousProviderOutcome } = require('../services/sms-auto-send');
@@ -1950,7 +1931,7 @@ router.post('/:id/send-sms', async (req, res, next) => {
     const { recordLeadSmsOutreach } = require('../services/lead-outreach');
     const updated = await recordLeadSmsOutreach({
       leadId: req.params.id,
-      message,
+      message: message || (media.length === 1 ? 'Photo' : `${media.length} photos`),
       performedBy: staffName(req),
     });
     res.json({ lead: updated, sent: true, providerMessageId: sendResult.providerMessageId });

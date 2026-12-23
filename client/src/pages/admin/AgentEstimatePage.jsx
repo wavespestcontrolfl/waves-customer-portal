@@ -19,7 +19,9 @@ import { useIntelligenceBar } from "../../hooks/useIntelligenceBar";
 import { adminFetch } from "../../utils/admin-fetch";
 import { cn, Button, Card, CardHeader, Input, SearchInput, Textarea, UiSurface, Dialog, DialogHeader, DialogTitle, DialogBody } from "../../components/ui";
 import PendingActionsCard from "../../components/admin/PendingActionsCard";
-import { AttachIcon } from "../../components/admin/IntelligenceBarShell";
+import AskBarTools from "../../components/admin/AskBarTools";
+import DictationButton from "../../components/tech/DictationButton";
+import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import { EstimateSendProvider, useEstimateSend } from "../../components/admin/EstimateSendDialog";
 
 const BUILD_PROMPT = "Build the estimate from all available evidence. If this is a recognized customer, preserve current services and price only requested additions using the selected lead account context. Verify property facts, protocols, inventory, presentation sections, and per-line margin, then propose the draft for my confirmation.";
@@ -94,7 +96,7 @@ function leadName(lead) {
 }
 
 function laneDot(lane) {
-  return lane === "yellow" ? "bg-zinc-500" : "bg-zinc-900";
+  return lane === "yellow" ? "bg-[var(--waves-ring-gold)]" : "bg-[var(--waves-ocean)]";
 }
 
 function AgentInline({ children }) {
@@ -151,10 +153,13 @@ function LeadPicker({ selectedId, leads, value, loading, disabled, onValueChange
       />
       <div className="max-h-64 divide-y divide-zinc-100 overflow-y-auto rounded-sm border border-zinc-200">
         {loading && <div className="p-4 text-ui-body text-zinc-500">Loading leads…</div>}
-        {!loading && leads.length === 0 && (
+        {!loading && !leads && (
+          <div role="alert" className="p-4 text-ui-body text-alert-fg">Leads could not be loaded. Change the search to try again.</div>
+        )}
+        {!loading && leads?.length === 0 && (
           <div className="p-4 text-ui-body text-zinc-500">No open leads match this search.</div>
         )}
-        {!loading && leads.map((lead) => {
+        {!loading && leads?.map((lead) => {
           const selected = String(lead.id) === String(selectedId);
           return (
             <Button variant="ghost"
@@ -163,11 +168,11 @@ function LeadPicker({ selectedId, leads, value, loading, disabled, onValueChange
               onClick={() => onSelect(lead.id)}
               disabled={disabled}
               className={cn(
-                "h-auto min-h-16 w-full whitespace-normal px-3 py-3 text-left",
+                "h-auto min-h-16 w-full justify-start whitespace-normal px-3 py-3 text-left",
                 selected ? "bg-zinc-100" : "bg-white hover:bg-zinc-50",
               )}
             >
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex w-full min-w-0 items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="truncate text-ui-body font-medium text-zinc-950">{leadName(lead)}</div>
                   <div className="mt-0.5 truncate text-ui-body text-zinc-500">
@@ -616,7 +621,7 @@ export default function AgentEstimatePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedLeadId = searchParams.get("leadId") || "";
   const [leadSearch, setLeadSearch] = useState("");
-  const [leadOptions, setLeadOptions] = useState([]);
+  const [leadOptions, setLeadOptions] = useState([]); // null = the search failed
   const [leadSearchLoading, setLeadSearchLoading] = useState(false);
   const [context, setContext] = useState(null);
   const [contextLoading, setContextLoading] = useState(false);
@@ -635,7 +640,6 @@ export default function AgentEstimatePage() {
   // quotes from pasted text land the draft in the yellow lane by design.
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState("");
-  const fileInputRef = useRef(null);
   const primedLeadRef = useRef(null);
   const activeLeadRef = useRef(selectedLeadId);
   const contextRequestRef = useRef(0);
@@ -742,7 +746,7 @@ export default function AgentEstimatePage() {
         const data = await adminFetch(`/admin/leads?${qs.toString()}`);
         if (leadSearchRequestRef.current === requestId) setLeadOptions(data.leads || []);
       } catch {
-        if (leadSearchRequestRef.current === requestId) setLeadOptions([]);
+        if (leadSearchRequestRef.current === requestId) setLeadOptions(null);
       } finally {
         if (leadSearchRequestRef.current === requestId) setLeadSearchLoading(false);
       }
@@ -781,6 +785,7 @@ export default function AgentEstimatePage() {
   // actions, or a typed Ask AI prompt — since every Agent Estimate prompt is
   // instructed to propose create_agent_estimate_draft.
   const askDisabled = buildDisabled || !openLead || buildBlocked;
+  const sendSpoken = useSendWhenSpoken(() => { if (!askDisabled) intelligence.submit(); }, intelligence.attachmentsLoading);
 
   const chooseLead = (leadId) => {
     setSearchParams(leadId ? { leadId } : {});
@@ -971,6 +976,7 @@ export default function AgentEstimatePage() {
 
                   <Textarea
                     aria-label="Ask AI"
+                    data-own-mic="true"
                     value={intelligence.prompt}
                     onChange={(event) => intelligence.setPrompt(event.target.value)}
                     onKeyDown={(event) => {
@@ -993,26 +999,12 @@ export default function AgentEstimatePage() {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-[auto_1fr] gap-2 sm:flex">
-                    <Button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={askDisabled || intelligence.attachmentsLoading}
-                      className="flex items-center justify-center gap-2"
-                    >
-                      <AttachIcon /> Add photo
-                    </Button>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      className="hidden"
-                      onChange={(event) => {
-                        intelligence.addAttachments(event.target.files);
-                        event.target.value = "";
-                      }}
-                    />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <AskBarTools shown hasText={false} attaching={askDisabled || intelligence.attachmentsLoading}
+                      addAttachments={intelligence.addAttachments}>
+                      <DictationButton onAppend={intelligence.appendTranscript} onDone={sendSpoken} disabled={askDisabled}
+                        title="Tap to talk" size={38} />
+                    </AskBarTools>
                     <Button variant="primary"
                       type="button"
                       disabled={!intelligence.prompt.trim() || askDisabled || intelligence.attachmentsLoading}

@@ -93,7 +93,7 @@ async function fill(request, count = 1) {
 const tile = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 const editorFor = (name) => screen.getByRole('group', { name });
 const confirmList = () => screen.getByRole('region', { name: 'Confirm what I filled' });
-const completeButton = () => screen.getByRole('button', { name: 'Complete lawn re-service' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 
 describe('lawn re-service, voice fill off', () => {
   test('no fill button, and the mic is as it was', async () => {
@@ -170,13 +170,14 @@ describe('lawn re-service, voice fill on', () => {
     expect(body.products).toEqual([expect.objectContaining({ productId: 'celsius', totalAmount: 0.5, amountUnit: 'oz', applicationMethod: 'spot_treatment' })]);
   });
 
-  test('a way the note says is set on a tile that had none, with the square feet that way needs', async () => {
+  test('a granule the note names is filled on its one way, with the square feet that way needs', async () => {
     const request = makeRequest({ fill: read([HEADWAY_THREE]) });
     await openSheet(request);
     typeNote();
     await fill(request);
     expect(tile('Headway G').getAttribute('aria-pressed')).toBe('true');
-    expect(within(confirmList()).getByText(/Headway G — 3 lb · Granular broadcast/)).toBeTruthy();
+    expect(within(confirmList()).getByText(/Headway G — 3 lb/)).toBeTruthy();
+    expect(within(editorFor('Headway G')).getByRole('button', { name: 'Granular broadcast' }).getAttribute('aria-pressed')).toBe('true');
     // granular broadcast needs square feet: seeded from the lawn size, as a tap would
     expect(within(editorFor('Headway G')).getByDisplayValue('6400')).toBeTruthy();
   });
@@ -235,7 +236,7 @@ describe('lawn re-service, voice fill on', () => {
     typeNote();
     await fill(request);
     expect(within(screen.getByRole('region', { name: 'Check' })).getByText(/the blue stuff/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
     await fill(request, 2);
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
   });

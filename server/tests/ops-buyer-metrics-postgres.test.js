@@ -274,6 +274,25 @@ postgres('ops buyer metrics (live Postgres)', () => {
     });
   });
 
+  describe('route days, day by day', () => {
+    it('gives each worked day before today, their average over all route days, and today so far apart', async () => {
+      const visitId = await group('2037-11-20');
+      await record('2037-11-20', { revenue: 100, technician_id: owner }, { visit_id: visitId });
+      await record('2037-11-20', { revenue: 60, technician_id: owner }, { visit_id: visitId }); // same stop
+      await record('2037-11-20', { revenue: 200, technician_id: other });
+      await record('2037-11-24', { revenue: 90, technician_id: owner });
+      await record('2037-11-26', { revenue: 75, technician_id: owner }); // today
+      await record('2037-10-28', { revenue: 999, technician_id: owner }); // before the 28 days
+      const { routeDays: out } = await svc.buildOpsBuyerMetrics({ db: trx, now: NOW });
+      expect(out).toMatchObject({ window: { from: '2037-10-29', to: '2037-11-25' }, revenue: 450, routeDays: 3, stops: 3, perRouteDay: 150, stopsPerRouteDay: 1 });
+      expect(out.days).toEqual([
+        { date: '2037-11-20', revenue: 360, routeDays: 2, stops: 2, perRouteDay: 180 },
+        { date: '2037-11-24', revenue: 90, routeDays: 1, stops: 1, perRouteDay: 90 },
+      ]);
+      expect(out.today).toMatchObject({ date: '2037-11-26', stops: 1, perRouteDay: 75 });
+    });
+  });
+
   describe('return-visit rate', () => {
     it('counts callbacks and included follow-ups over every completed stop, a grouped visit once', async () => {
       await seedYear();
@@ -436,5 +455,45 @@ postgres('ops buyer metrics (live Postgres)', () => {
       const { routeFill } = await svc.buildOpsBuyerMetrics({ db: trx, now: NOW });
       expect(routeFill).toMatchObject({ routeDaysAvailable: 0, fillRatio: null });
     });
+  });
+
+  describe('job profit per paid hour', () => {
+    const perHour = async () => (await svc.buildOpsBuyerMetrics({ db: trx, now: NOW })).profitPerPaidHour;
+
+    it('is null until the time clock has a shift, whatever the visits earned', async () => {
+      await record('2037-11-02', { technician_id: owner, revenue: 100, gross_profit: 60 });
+      expect(await perHour()).toMatchObject({ paidHours: 0, value: null });
+    });
+
+    it('counts a technician only on the days they clocked, and each visit once under two shifts', async () => {
+      await shift(owner, '2037-11-02T14:00:00Z', 120);
+      await shift(owner, '2037-11-02T18:00:00Z', 120);
+      await shift(owner, '2037-11-03T14:00:00Z', 480, { status: 'voided' });
+      await record('2037-11-02', { technician_id: owner, revenue: 200, gross_profit: 120 });
+      await record('2037-11-03', { technician_id: owner, revenue: 200, gross_profit: 500 }); // no paid shift that day
+      await record('2037-11-02', { technician_id: other, revenue: 200, gross_profit: 700 }); // never clocked
+      expect(await perHour()).toMatchObject({ paidHours: 4, value: 30 });
+    });
+
+    it('leaves office shifts out, keeps a field day with no visit and a technician who has since left the field', async () => {
+      const office = await technician({ role: 'admin', field_dispatchable: false });
+      const left = await technician({ field_dispatchable: false, employment_status: 'inactive', active: false });
+      await shift(office, '2037-11-02T14:00:00Z', 480);
+      await shift(owner, '2037-11-02T14:00:00Z', 240);
+      await shift(left, '2037-11-02T14:00:00Z', 240);
+      await record('2037-11-02', { technician_id: left, revenue: 300, gross_profit: 160 });
+      expect(await perHour()).toMatchObject({ paidHours: 8, value: 20 });
+    });
+  });
+
+  it('hire inputs: the average stop over 12 months, a grouped visit once, free returns counted, and the costs saved in Settings', async () => {
+    const visitId = await group('2037-11-05');
+    await record('2037-11-05', { technician_id: owner, revenue: 60, material_cost: 6 }, { visit_id: visitId });
+    await record('2037-11-05', { technician_id: owner, revenue: 40, material_cost: 4 }, { visit_id: visitId });
+    await record('2037-11-06', { technician_id: owner, revenue: 200, material_cost: 20 });
+    await record('2037-11-07', { technician_id: owner, revenue: 0, material_cost: 9 }); // a free return still takes a stop
+    await trx('company_financials').insert({ effective_date: '2037-11-01', loaded_labor_rate: 31, vehicle_cost_per_month: 700, insurance_cost_per_month: 300 });
+    const { hireInputs } = await svc.buildOpsBuyerMetrics({ db: trx, now: NOW });
+    expect(hireInputs).toMatchObject({ revenuePerStop: 100, productsPerStop: 13, hourlyCost: 31, truckMonthly: 1000 });
   });
 });

@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, Star } from "lucide-react";
+import { Link, useOutletContext } from "react-router-dom";
 import { adminFetch } from "../../utils/admin-fetch";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import OnboardingCard from "../../components/staffDocuments/OnboardingCard";
-import RainOutSheet from "../../components/schedule/RainOutSheet";
 import TechNoticeFeed from "../../components/tech/TechNoticeFeed";
 import TechTruckCheckCard from "../../components/tech/TechTruckCheckCard";
 import TimecardSignoffCard from "../../components/tech/TimecardSignoffCard";
+import UnfinishedVisits from "../../components/tech/UnfinishedVisits";
 import { useTechNavigationLock } from "../../components/tech/TechNavigationLock";
 import useTruckKit from "../../components/tech/useTruckKit";
 import "../../components/tech/tech-field.css";
@@ -24,45 +25,62 @@ function useTechLine() {
   return line;
 }
 
-// What waits for a technician, above their schedule. These cards showed on Today alone, and a
-// technician works from Schedule (owner 2026-12-21). Each is absent until it has something to say.
-export default function FieldNotices({ onVisitMoved }) {
+// This month's score and reviews, as the scoreboard shows them. It opens the board. The numbers fill in on a line that is
+// already there, so the route under it does not move. They are read once: the board is a slow read.
+function ScoreLine() {
+  const [board, setBoard] = useState(null);
+  useEffect(() => {
+    let live = true;
+    adminFetch("/tech/rewards-scoreboard").then((d) => { if (live) setBoard(d?.scoreboard || null); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  const score = board?.monthly?.score;
+  const reviews = board?.reviews?.countedCount;
+  return (
+    <Link to="/admin/dispatch?tab=scoreboard" className="tf-notice-line">
+      <Star aria-hidden="true" />
+      <span>{score == null ? "Scoreboard" : `${board.monthLabel.split(" ")[0]} score ${Math.round(score * 10) / 10}`}</span>
+      {reviews > 0 && <span className="tf-score-reviews">{reviews} {reviews === 1 ? "review" : "reviews"}</span>}
+      <ChevronRight aria-hidden="true" />
+    </Link>
+  );
+}
+
+// One line for the alerts and unfinished visits, so the route shows under it (owner 2026-12-23).
+function NoticeLine({ total, late, open, onToggle }) {
+  if (!total) return null;
+  return (
+    <button type="button" className="tf-notice-line" aria-expanded={open} onClick={onToggle}>
+      <span>{total} {total === 1 ? "notice" : "notices"}</span>
+      {late > 0 && <span className="tf-notice-late">{late} no arrival</span>}
+      <ChevronDown aria-hidden="true" />
+    </button>
+  );
+}
+
+// A technician's score and what waits for them, above their route (owner 2026-12-23). Each card is absent until it has
+// something to say.
+export default function FieldNotices({ hasScoreboard, onVisitMoved }) {
   const { user } = useOutletContext() || {};
-  const navigate = useNavigate();
   // A reply in flight holds the page, as on Today: leaving would lose whether it was sent.
   const lock = useTechNavigationLock();
   const busy = Boolean(lock?.navigationBusy);
   const holdLinks = (event) => { if (busy && event.target.closest("a")) { event.preventDefault(); event.stopPropagation(); } };
-  // A storm warning opens the move options for its visit, with Rain picked, as on Today.
-  const [stormVisit, setStormVisit] = useState(null);
-  const moved = useRef(false);
-  const closeStorm = () => {
-    setStormVisit(null);
-    if (moved.current) onVisitMoved?.();
-    moved.current = false;
-  };
   const truck = useTruckKit();
   const techLine = useTechLine();
   const documentsAvailable = useStaffDocumentsAvailable(true);
-  const openVisit = useCallback((id) => { if (!busy) navigate(`${BASE}?alertVisit=${encodeURIComponent(id)}`); }, [busy, navigate]);
-  const trackingActions = useCallback((n) => {
-    const id = n.payload?.visit_id || n.payload?.job_id;
-    return id ? { onOpenStop: () => openVisit(id) } : null;
-  }, [openVisit]);
+  const [open, setOpen] = useState(false);
+  const [notices, setNotices] = useState({ total: 0, late: 0 });
+  const [unfinished, setUnfinished] = useState(0);
   return (
     <div className="tech-field tf-page tf-landing-notices" onClickCapture={holdLinks}>
-      <TechNoticeFeed techLine={techLine} request={adminFetch} onReplySending={lock?.setNavigationBusy} navigationBusy={busy}
-        resolveTrackingActions={trackingActions} onStormReview={(p) => p.job_id && setStormVisit({ id: p.job_id, customerName: p.city ? `${p.city} stop` : 'Upcoming stop' })} />
+      {hasScoreboard && <ScoreLine />}
+      <NoticeLine total={notices.total + unfinished} late={notices.late} open={open} onToggle={() => setOpen(!open)} />
+      <TechNoticeFeed collapsed={!open} onCount={setNotices} techLine={techLine} onReplySending={lock?.setNavigationBusy} navigationBusy={busy} onVisitMoved={onVisitMoved} />
+      <UnfinishedVisits collapsed={!open} onCount={setUnfinished} busy={busy} />
       <OnboardingCard available={documentsAvailable === true} base={BASE} />
       <TechTruckCheckCard kit={truck.data} base={BASE} />
       <TimecardSignoffCard techName={user?.name} />
-      {stormVisit && <RainOutSheet service={stormVisit} initialReason="weather_rain" allowRouteScope={false}
-        onClose={closeStorm}
-        onDone={(result) => {
-          moved.current = result?.movedCount > 0;
-          // The sheet stays open to say what went wrong; closing it then refreshes the schedule.
-          if (!result?.failedCount && !result?.notTexted && !result?.overlapCount) closeStorm();
-        }} />}
     </div>
   );
 }

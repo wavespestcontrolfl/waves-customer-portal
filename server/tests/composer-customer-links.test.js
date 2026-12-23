@@ -1049,6 +1049,13 @@ describe('buildCardRequestLink', () => {
     expect(r.line).not.toMatch(/\n[^\n]/);
   });
 
+  test('skipAutoSecure (a technician): a saved card is left alone, and the answer sends it to the office', async () => {
+    requestCardForAppointment.mockResolvedValue({ requested: false, action: 'skipped', reason: 'saved_card_on_file' });
+    const r = await buildCardRequestLink(VISIT, { skipAutoSecure: true });
+    expect(requestCardForAppointment).toHaveBeenCalledWith(expect.objectContaining({ skipAutoSecure: true }));
+    expect(r).toMatchObject({ url: null, reason: expect.stringMatching(/already has a saved card/) });
+  });
+
   test('auto_secured → autoSecured outcome, nothing to insert', async () => {
     requestCardForAppointment.mockResolvedValue({ requested: false, action: 'auto_secured', reason: 'saved_method_satisfied' });
     const r = await buildCardRequestLink(VISIT);

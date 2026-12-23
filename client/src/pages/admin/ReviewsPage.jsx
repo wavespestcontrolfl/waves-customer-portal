@@ -59,7 +59,7 @@ const REVIEWS_LEAF_SECTIONS = [
   },
   {
     key: "drafts",
-    label: "Tech-voice texts",
+    label: "Texts",
   },
 ];
 
@@ -1910,11 +1910,10 @@ function ReviewIncentivesPanel() {
                           <div className="mt-[12px] border-t border-hairline border-zinc-200 pt-[12px]">
                             <div className="flex gap-[8px] items-center flex-wrap mb-[10px]">
                               <SearchInput
-                                aria-label="Search customers by name, phone, address or city"
+                                aria-label="Search customers to match"
                                 value={candidateSearch}
-                                onChange={(e) =>
-                                  setCandidateSearch(e.target.value)
-                                }
+                                onChange={(e) => setCandidateSearch(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === "Enter" && !candidateLoading) searchCandidates(review); }}
                                 className="flex-[1_1_280px] min-w-[0px]"
                               />
                               <Button

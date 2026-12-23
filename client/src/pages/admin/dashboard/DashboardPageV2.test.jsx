@@ -113,6 +113,7 @@ const FIXTURES = {
     expected_available: true,
     lowest: { booked: { week_start: "2026-08-10", usd: 4200 }, expected: { week_start: "2026-07-20", usd: 9800 } },
   },
+  "/admin/dashboard/profit-by-zip": { zips: [{ zip: "00001", revenue: 5400, profit: 3100, visits: 60, callbacks: 2, cancels: 1 }] },
   "/admin/dashboard/compare": {
     deltas: { revenue: 230.6 },
     period: { series: [] },
@@ -287,6 +288,12 @@ const FIXTURES = {
   "/admin/dashboard/calls-by-source": { sources: [], period: { label: "Month to Date" } },
   "/admin/dashboard/leads-by-source": { sources: [], period: {} },
   "/admin/dashboard/channel-mix": { channels: [] },
+  "/admin/leads/analytics/lost": { reasons: [] },
+  "/admin/leads/analytics/quote-paths": { rows: [] },
+  "/admin/consultations/stats": { booked: 0 },
+  "/admin/dashboard/calls-this-month": { start: "2026-12-01", total: 0, sources: [] },
+  "/admin/call-recordings/stats": { processing: 0 },
+  "/ai/admin/calls/route-calibration": { total: 0, byAction: [] },
   "/admin/dashboard/lead-funnel": {
     period: { label: "Month to Date" },
     sources: [
@@ -310,7 +317,7 @@ function mockFetchWithFixtures() {
 
 function renderPage() {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/admin/dashboard?tab=today"]}>
       <DashboardPageV2 />
     </MemoryRouter>,
   );
@@ -382,10 +389,6 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("today")).toContainElement(
       screen.getByRole("link", { name: "Board alerts" }),
     );
-    // The only screen that shows it.
-    expect(document.getElementById("today")).toContainElement(
-      screen.getByTestId("fill-open-hours-panel"),
-    );
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Weekly ops scoreboard"),
     );
@@ -446,7 +449,7 @@ describe("DashboardPageV2 sections", () => {
     expect(screen.getByText("$120.0k")).toBeInTheDocument();
     expect(within(screen.getByLabelText("Buyer view")).getByText("$31.0k")).toBeInTheDocument();
     expect(within(screen.getByLabelText("Buyer view")).queryByText("61.2%")).not.toBeInTheDocument();
-    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem")).toHaveLength(7);
+    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem")).toHaveLength(8);
     expect(screen.getByText("94.1%")).toBeInTheDocument();
     // Office cost per stop: the stored-snapshot card, with the owner-time note while it is not counted.
     expect(document.getElementById("profit")).toContainElement(
@@ -539,7 +542,7 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
 
     expect(await screen.findByText("Dashboard access requires an admin account.")).toBeInTheDocument();
-    expect(screen.queryAllByRole("button", { name: "Try again" })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: "Retry" })).toHaveLength(0);
     expect(screen.queryByRole("navigation", { name: "Dashboard sections" })).not.toBeInTheDocument();
   });
 
@@ -550,13 +553,13 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     await screen.findByText("Could not load profitability.");
     await act(async () => {});
-    const retry = screen.getAllByRole("button", { name: "Try again" })[0];
+    const retry = screen.getAllByRole("button", { name: "Retry" })[0];
     const completedCalls = adminFetch.mock.calls.length;
     adminFetch.mockImplementation(() => new Promise(() => {}));
 
     fireEvent.click(retry);
 
-    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Try again" })).toHaveLength(0));
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Retry" })).toHaveLength(0));
     expect(screen.queryByRole("button", { name: "Refresh", exact: true })).not.toBeInTheDocument();
     expect(adminFetch).toHaveBeenCalledTimes(completedCalls + 4);
     fireEvent.click(retry);
@@ -571,7 +574,7 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     await screen.findByText("Too many requests. The dashboard will retry automatically.");
     await act(async () => {});
-    expect(screen.queryAllByRole("button", { name: "Try again" })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: "Retry" })).toHaveLength(0);
     expect(screen.queryByText(/Some dashboard data could not be refreshed/)).not.toBeInTheDocument();
 
     adminFetch.mockImplementation(fetchFixture);
@@ -598,7 +601,8 @@ describe("DashboardPageV2 sections", () => {
     adminFetch.mockImplementation((path, options) => path.includes("/core-kpis")
       ? Promise.resolve({ ...CORE_KPIS, service }) : fetchFixture(path, options));
     renderPage();
-    expect(await screen.findByText("4 callbacks · $58 cost")).toBeInTheDocument();
+    expect(await screen.findByText("4 callbacks · $19 each")).toBeInTheDocument();
+    expect(screen.getByText("industry 3% · $57 each")).toBeInTheDocument();
     expect(screen.getByText("1 not costed")).toBeInTheDocument();
     cleanup();
     adminFetch.mockImplementation((path, options) => path.includes("/core-kpis")

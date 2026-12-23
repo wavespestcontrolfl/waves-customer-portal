@@ -237,7 +237,7 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     expect(latestWrapUp.fields({})).toMatchObject({ requestReview: false });
   });
 
-  test('FastCompleteWrapUp shows explicit Retry card on preview failure and renders 1-tap safe pest chips after retry', async () => {
+  test('FastCompleteWrapUp shows explicit Retry card on preview failure and opens the review text after retry', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'admin-1', role: 'admin' }));
     let shouldFail = true;
     const request = vi.fn(async (path) => {
@@ -254,9 +254,6 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
           composerTechName: 'Adam',
           composerClosing: 'Share how it went:',
           composerServiceDate: '2026-12-18',
-          composerPestChips: [
-            { key: 'mud_daubers', label: 'Mud daubers', middle: 'Glad we took care of those mud daubers around your home.' },
-          ],
         };
       }
       return {};
@@ -270,9 +267,8 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     expect(screen.queryByText(/send-time preview has not loaded/i)).toBeNull();
     shouldFail = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Customize review text' }));
-    const chip = await screen.findByRole('button', { name: 'Mud daubers' });
-    fireEvent.click(chip);
+    fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
+    fireEvent.change(await screen.findByLabelText(/Personal middle line/), { target: { value: 'Glad we handled those mud daubers for you.' } });
     await waitFor(() => expect(screen.getByLabelText('Review text preview').textContent).toContain('mud daubers'));
   });
 
@@ -294,7 +290,6 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
           composerTechName: 'Adam',
           composerClosing: 'Share how it went:',
           composerServiceDate: '2026-12-18',
-          composerPestChips: [{ key: 'mud_daubers', label: 'Mud daubers', middle: 'Glad we handled those mud daubers for you.' }],
         };
       }
       if (path === '/admin/reviews/compose-ai-options') {
@@ -320,14 +315,13 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     // Review AI card stays behind 1-tap Customize review text until clicked (zero AI calls on mount)
     expect(screen.queryByRole('button', { name: 'Write with AI' })).toBeNull();
     expect(aiCalls).toBe(0);
-    fireEvent.click(await screen.findByRole('button', { name: 'Customize review text' }));
-    const chip = await screen.findByRole('button', { name: 'Mud daubers' });
-    fireEvent.click(chip);
+    fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
+    fireEvent.change(await screen.findByLabelText(/Personal middle line/), { target: { value: 'Glad we handled those mud daubers for you.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Try another (1/3)' })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Another (1/3)' })).toBeTruthy());
     expect(aiCalls).toBe(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Try another (1/3)' }));
-    expect(screen.getByRole('button', { name: 'Try another (2/3)' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Another (1/3)' }));
+    expect(screen.getByRole('button', { name: 'Another (2/3)' })).toBeTruthy();
     expect(aiCalls).toBe(1);
     // Email channel toggle and 2-follow-up (old email slot) option are removed (owner 2026-12-21).
     expect(screen.queryByRole('button', { name: 'Email' })).toBeNull();
@@ -358,7 +352,6 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
           composerTechName: 'Adam',
           composerClosing: 'Share how it went:',
           composerServiceDate: '2026-12-18',
-          composerPestChips: [],
         };
       }
       if (path === '/admin/reviews/compose-ai-options') {
@@ -372,7 +365,7 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
       return <FastCompleteWrapUp wrapUp={latestWrapUp} />;
     }
     render(<SkipHarness />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Customize review text' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Customize' }));
     const textarea = await screen.findByPlaceholderText(/Swept the spider webs/i);
     fireEvent.change(textarea, { target: { value: 'Customer was angry about billing' } });
     fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));

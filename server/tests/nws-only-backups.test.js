@@ -42,6 +42,14 @@ describe('getOpenMeteoDaytime window (Codex #6119 r3)', () => {
     return { getOpenMeteoDaytime: require('../services/weather-forecast').getOpenMeteoDaytime, fetchPropertyForecast };
   }
 
+  test('the backup client loads with the file, never during a read', () => {
+    jest.resetModules();
+    const loaded = jest.fn(() => ({ fetchPropertyForecast: jest.fn() }));
+    jest.doMock('../services/service-report/application-conditions', loaded);
+    require('../services/weather-forecast');
+    expect(loaded).toHaveBeenCalledTimes(1);
+  });
+
   test('at noon ET the read starts at today 6 AM, so today is a complete date', async () => {
     jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-08T16:00:00Z'));
     const { getOpenMeteoDaytime, fetchPropertyForecast } = load();

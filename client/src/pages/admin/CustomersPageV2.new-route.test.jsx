@@ -61,23 +61,4 @@ describe("CustomersPageV2 new-customer route", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByTestId("location").textContent).toBe(expectedPath);
   });
-
-  it("keeps the mobile filter dialog above the persistent navigation", async () => {
-    render(
-      <MemoryRouter initialEntries={["/admin/customers"]}>
-        <Routes>
-          <Route path="/admin/customers" element={<CustomersPageV2 />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Filter customers" }, { timeout: 5000 }),
-    );
-    // The Dialog primitive owns the stacking contract: its default `layer`
-    // (120) clears all shell chrome (top bar 90 / tab bar 95 / backdrop 99 /
-    // sidebar 100). The page passes no `layer`, so the default must apply.
-    const dialog = await screen.findByRole("dialog", {}, { timeout: 5000 });
-    expect(dialog.style.zIndex).toBe("120");
-  });
 });

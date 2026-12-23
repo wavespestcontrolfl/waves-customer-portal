@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCustomerSms, openEstimateMessages } from "../../components/admin/customer360/CustomerSmsPanel";
 import OfflineQuoteNotesBar from "../../components/admin/OfflineQuoteNotesBar";
@@ -989,7 +990,7 @@ class EstimateErrorBoundary extends Component {
             {this.state.error.stack}
           </pre>{" "}
           <Button onClick={() => this.setState({ error: null })}>
-            Try Again
+            Retry
           </Button>{" "}
         </Card>
       );
@@ -6450,10 +6451,10 @@ function EstimateToolViewV2({
               <div>
                 <span className="font-medium text-zinc-900">Could not start the new-home estimate.</span> {moveSeed.error}
                 {moveSeed.estimateId && (
-                  <> <a className="underline" href={`/admin/estimates?editEstimateId=${encodeURIComponent(moveSeed.estimateId)}`}>Open new-home estimate</a></>
+                  <> <AdminLink className="underline" href={`/admin/estimates?editEstimateId=${encodeURIComponent(moveSeed.estimateId)}`}>Open new-home estimate</AdminLink></>
                 )}
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <Button type="button" variant="primary" size="sm" onClick={() => setMoveSeedAttempt((n) => n + 1)}>Try again</Button>
+                  <Button type="button" variant="primary" size="sm" onClick={() => setMoveSeedAttempt((n) => n + 1)}>Retry</Button>
                   <Button type="button" variant="primary" size="sm" onClick={() => onStartNew({ form, unsaved: dirty, customerMatch: existingCustomerMatch })}>Start a normal estimate instead</Button>
                 </div>
               </div>
@@ -6956,7 +6957,7 @@ function EstimateToolViewV2({
                   </span>
                   {canChangeLeadLink && (
                     <button data-ui-text-action type="button" onClick={unlinkLead} className="text-14 underline cursor-pointer">
-                      Remove link
+                      Remove
                     </button>
                   )}
                 </div>
@@ -9555,7 +9556,7 @@ function EstimateToolViewV2({
             {reopenNotice && <ActionFeedback error>{reopenNotice}</ActionFeedback>}
             {saveError && <ActionFeedback error>{saveError}</ActionFeedback>}
             {/* Action buttons */}
-            <div className="ui-record-actions">
+            <div className="u-mobile-slider ui-record-actions">
               {" "}
               <Button
                 onClick={() => doGenerate()}
@@ -9576,7 +9577,7 @@ function EstimateToolViewV2({
                   onClick={() => doSave()}
                   title={scopeQuestion || "Update the existing estimate — the customer's link shows the new quote without a resend"}
                 >
-                  {editMode?.status === "sent" || editMode?.status === "viewed" ? "Save changes" : "Save draft"}
+                  Save
                 </Button>
               )}
               <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}>{estimate && (

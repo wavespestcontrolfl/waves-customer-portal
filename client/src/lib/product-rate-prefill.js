@@ -12,6 +12,7 @@
 //      ("0.1 g/spot", "4 fl_oz/100gal", …)
 // A product whose label rate is kept in mL takes none of these but the house
 // default: nothing on a completion is in mL (resolveRatePrefill).
+import { methodsForProduct, normalizeApplicationMethod } from "@application-method";
 import { TSP_PER_FL_OZ, isMlUnit } from "./measure-units";
 import { PEST_DEFAULT_MIX } from "./pest-default-mix";
 
@@ -215,41 +216,6 @@ export function isAdjuvantProduct(product = {}) {
   );
 }
 
-export function normalizeApplicationMethod(value = "") {
-  const normalized = String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  if (!normalized) return "";
-  if (
-    [
-      "perimeter_spray",
-      "broadcast_spray",
-      "spot_treatment",
-      "granular_broadcast",
-      "soil_drench",
-      "bait_placement",
-      "station_check",
-      "fog_ulv",
-      "foliar_spray",
-      "trunk_injection",
-      "pin_stream",
-    ].includes(normalized)
-  ) return normalized;
-  if (normalized.includes("trunk") || normalized.includes("inject")) return "trunk_injection";
-  if (normalized.includes("foliar")) return "foliar_spray";
-  if (normalized.includes("pin")) return "pin_stream";
-  if (normalized.includes("granular")) return "granular_broadcast";
-  if (normalized.includes("bait") || normalized.includes("gel") || normalized.includes("glue")) return "bait_placement";
-  if (normalized.includes("station")) return "station_check";
-  if (normalized.includes("fog") || normalized.includes("ulv")) return "fog_ulv";
-  if (normalized.includes("spot")) return "spot_treatment";
-  if (normalized.includes("broadcast")) return "broadcast_spray";
-  if (normalized.includes("perimeter") || normalized.includes("band")) return "perimeter_spray";
-  return normalized;
-}
-
 // Application-method inference with the service LINE already resolved —
 // SchedulePage wraps this with its serviceLineFromType(serviceType);
 // ServiceRecapModal calls it with "pest" directly (the recap path is
@@ -272,7 +238,8 @@ export function defaultApplicationMethodForLine(
     rateUnit.includes("fl") || rateUnit.includes("gal") ||
     /\b(liquid|flow?)\b/i.test(String(product.name || ""));
   if (category.includes("fert") && liquidProduct) return "broadcast_spray";
-  if (category.includes("fert") || category.includes("granular")) return "granular_broadcast";
+  // A granule is never sprayed, whatever its category ("Headway G" is a fungicide).
+  if (category.includes("fert") || String(methodsForProduct(product)) === "granular_broadcast") return "granular_broadcast";
   if (serviceLine === "mosquito") return "fog_ulv";
   if (serviceLine === "lawn") return category.includes("herb") ? "spot_treatment" : "broadcast_spray";
   if (serviceLine === "palm" || serviceLine === "tree_shrub") return "foliar_spray";
@@ -303,13 +270,13 @@ export function prefillRateCeiling(resolved, product = {}) {
 }
 
 // The pest perimeter house default's rate: a product in the house mix starts at
-// that mix's own amount (Taurus 1.6, Crosscheck 2.5) so its rate and total agree;
+// that mix's own amount (Taurus 0.292, Crosscheck 1.25) so its rate and total agree;
 // every other liquid pest product starts at 4.
 const PEST_HOUSE_RATE_DEFAULT = 4;
 function pestHouseRate(product) {
   const name = String(product?.name || "").trim();
   const entry = PEST_DEFAULT_MIX.find((e) => e.pattern.test(name));
-  return entry ? entry.totalAmount : PEST_HOUSE_RATE_DEFAULT;
+  return product?.houseAmount ?? entry?.totalAmount ?? PEST_HOUSE_RATE_DEFAULT;
 }
 
 // The rate-prefill decision. Returns everything the caller needs to build

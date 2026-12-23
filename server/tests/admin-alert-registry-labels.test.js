@@ -96,10 +96,6 @@ describe('the relevance sweep classes are not captured by the labels', () => {
   test.each(entries)('%s: classify gives the same class with and without labels', (key, trigger) => {
     for (const prefix of prefixes) {
       for (const extra of [{}, { requestId: UUID, customerId: UUID, leadId: UUID }]) {
-        // Not a real pairing: messenger_reply (doneWhen customer_answered) is a banner for a bell messenger-inbox.js composes
-        // under its own key; it never carries a portal hand-off's or an unfinished booking's dedupe key, which is what those
-        // two classes (doneWhen customer_answered, category alert) need besides the label.
-        if (key === 'messenger_reply' && prefix.startsWith('portal-')) continue;
         const dedupeKey = prefix ? `${prefix}x` : undefined;
         const base = { ...extra, ...(dedupeKey ? { dedupeKey } : {}) };
         const row = (meta) => ({ category: trigger.category, link: '/admin/communications?lead=' + UUID, metadata: meta });

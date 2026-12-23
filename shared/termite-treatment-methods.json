@@ -4,5 +4,6 @@
     "Spot treatment", "Liquid perimeter", "Trenching", "Rodding",
     "Foam / void injection", "Drill-and-inject", "Wood treatment"
   ],
-  "TERMITE_NON_DILUTION_METHODS": ["Bait station setup", "Cartridge replacement", "Other"]
+  "TERMITE_NON_DILUTION_METHODS": ["Bait station setup", "Cartridge replacement", "Other"],
+  "TERMITE_NO_LENGTH_METHODS": ["Spot treatment", "Foam / void injection", "Drill-and-inject", "Wood treatment"]
 }

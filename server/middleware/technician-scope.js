@@ -58,6 +58,10 @@ const TECHNICIAN_ALLOW_LIST = [
   // customer's report"). The route returns name, address, service and the report link: no price, no phone.
   { bucket: 'reports-read', methods: READ, pattern: /^\/api\/admin\/report-archive$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/visit-closeouts(\/.*)?$/ },
+  // The visit's Customer info card (sprinklers, pets): the service pins it to the caller's own visit.
+  { bucket: 'own-visits', methods: ['GET', 'HEAD', 'PUT'], pattern: /^\/api\/admin\/visit-customer-info\/[^/]+$/ },
+  // Asking for a second contact and taking the ask back. Deciding is admin-only (/api/admin/contact-requests).
+  { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/admin\/visit-customer-info\/[^/]+\/contact(\/withdraw)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/services(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/line(\/.*)?$/ },
   // Instant answers (next stop, access notes, last treatment): read-only, and the
@@ -81,6 +85,9 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/field-lead(\/.*)?$/ },
   // Field Tech Hub Emergency SOS office alert & 1-tap field tip flag (owner 2026-11-28).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/sos\/(alert|field-flag)$/ },
+  // Message office (GATE_OFFICE_CHAT): the technician's own thread with the owner; the router pins it to his login.
+  { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/office-chat$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/office-chat\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/got-it$/i },
   // Technician estimate tool (GATE_TECH_ESTIMATES + the technician's own switch; the router answers 404 otherwise):
   // the setup read, the list-price preview, saving a draft, and reading his OWN drafts (the router filters to the
   // caller's tool rows; any other id is a 404). It sends nothing; a customer is checked against his route.
@@ -99,6 +106,14 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(property-lookup|turf-preview|calculate-estimate|estimates|send)$/i },
   { bucket: 'estimates', methods: ['PUT'], pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/edit-source$/i },
+  // Review link by text (GATE_STAFF_REVIEW_TEXT): only a customer of his own visits in the last 60 days, by visit id.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/review-text\/(setup|customers|prepare)$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/review-text\/(send|ai-options)$/ },
+  // The review code of his own finished visit: a link to show, nothing sent.
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/visit-review-code\/[0-9a-f-]{36}$/i },
+  // Quote link by text (GATE_WALKUP_LINK_TEXT): the person types their own number; no customer is read or shown.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/walkup-link-text\/setup$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/walkup-link-text\/?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/lawn-diagnostic(\/.*)?$/ },
   // Field Tech Hub Bug Snap-to-ID (GATE_TECH_FIELD_PHOTO_ID, dark by default; read-only vision).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/pest-id$/ },
@@ -112,7 +127,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // Lawn assessment: the field flow only (the router scopes each of these to
   // the technician's own route/customers; reset-baseline is requireAdmin).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/lawn-assessment\/customers$/ },
-  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/lawn-assessment\/(assess|confirm|irrigation-capture)$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/lawn-assessment\/(assess|confirm|irrigation-capture|mowing-day)$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/lawn-assessment\/photos\/[^/]+\/original$/ },
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/lawn-assessment\/(service|history|baseline|latest)\/[^/]+$/ },
   // Consultation outcome on a visit (the router pins it to the assigned tech).
@@ -136,6 +151,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // field overrides; the Field Estimator UI is admin-only). Codex #5568 r3.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/protocols(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/protocols\/job-card(\/.*)?$/ },
+  // "This step is wrong" on the SOP of a visit. The route pins it to the technician's own visit; closing a report is requireAdmin.
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/protocols\/visit-sop\/[^/]+\/reports$/ },
   // Mix safety rules (owner 2026-11-27): the tech reads them for the tank (no customer data). Writes are requireAdmin.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/product-mix-rules(\/check)?$/ },
   // Neighborhood gate codes from a visit (owner 2026-10-03): add a code that
@@ -144,10 +161,11 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/visits\/[^/]+\/entries(\/[^/]+\/wrong)?$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/community-gates\/visits\/[^/]+\/(report|track)$/ },
   // Pay at the visit (owner: card on file, pay after the first visit).
-  // Void is not on the list (owner 2026-10-03, "narrow"): the route is
-  // requireAdmin, so a technician login never reached it.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/invoices\/[^/]+$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/invoices\/[^/]+\/(charge-card|charge-card-quote)$/ },
+  // Billing by a technician whose Can handle billing switch is on (GATE_TECH_BILLING, owner 2026-12-22): the
+  // routes check the switch and that the invoice's customer is on their route (tech-billing.js).
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/invoices\/[^/]+\/(record-payment|void)$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/pricing-config\/(estimate|quick-quote)$/ },
   // Job costs (/api/admin/job-costs) are not on the list (owner 2026-10-03,
   // "narrow"): per-job cost and margin data is the owner's.
@@ -179,16 +197,13 @@ const TECHNICIAN_ALLOW_LIST = [
   // list closes the routes a technician has no business calling at all:
   // stats, the compliance export, outbound calls from the business line,
   // and link library configuration.
-  // The reschedule, re-service and customer link builders are not on the list
-  // (owner 2026-11-04): their routes are requireAdmin, so a technician login
-  // never reached them.
+  // Quick Links (owner 2026-12-21, "build all"): the link builders make a link only for a customer on the
+  // technician's own route, and for a text only while
+  // GATE_TECH_QUICK_LINK_TEXTS is on (services/tech-quick-links.js).
+  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(customer|reschedule|reservice|moving)-link$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/(log|unread-count|link-library|agent-draft)$/ },
-  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(sms|messages\/read|send-prep|send-howto|send-welcome|rewrite-sms|ai-draft|name-check)$/ },
+  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(sms|attach|messages\/read|send-prep|send-howto|send-welcome|rewrite-sms|ai-draft|name-check)$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/blocked-numbers$/ },
-  // Facebook Messenger threads: the router scopes a
-  // technician to threads linked to a customer on their own route, like the SMS inbox.
-  { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/messenger\/(summary|threads|threads\/[^/]+)$/ },
-  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/messenger\/threads\/[^/]+\/(read|reply)$/ },
   // The line a text to this number leaves from (the composer's server-chosen
   // sender); it returns one of the business's own lines, never customer data.
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/sender$/ },
@@ -219,6 +234,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // A technician's own rewards scoreboard (GATE_TECH_REWARDS_SCOREBOARD, owner 2026-11-20, Tech Rewards Plan D5-4). The router
   // reads only req.technicianId and refuses any other id with 403. Under the board, their own yearly pay statement (D5-6).
   { bucket: 'pay-growth', methods: READ, pattern: /^\/api\/tech\/rewards-scoreboard(\/availability|\/year-statement)?$/ },
+  // Their own weekly challenge pick and their own perk pop-up (owner 2026-12-22). The router pins both to the caller.
+  { bucket: 'pay-growth', methods: ['POST'], pattern: /^\/api\/tech\/rewards-scoreboard\/(challenge|perks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/seen)$/i },
 
   // Knowledge base: read, and ask. Never write, verify, or run paid jobs.
   { bucket: 'knowledge-read', methods: READ, pattern: /^\/api\/admin\/kb(\/[^/]+)?$/ },
@@ -239,7 +256,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // jobs, aliases, movements (rows carry costUsed), service-usage,
   // protocol-health, the label tools and the unit-review queue (an admin-only
   // tab: its one action is an admin write) are admin-only.
-  { bucket: 'equipment-read', methods: READ, pattern: /^\/api\/admin\/inventory(\/(stats|waveguard-forecast|restock-requests|order-catalog))?$/ },
+  { bucket: 'equipment-read', methods: READ, pattern: /^\/api\/admin\/inventory(\/(stats|waveguard-forecast|restock-requests|order-catalog|photos))?$/ },
   // Two field writes a technician keeps (owner 2026-10-03; Order screen 2026-12-21).
   // Both file a restock REQUEST only: the route records the requesting technician
   // (created_by), dedupes against a live request, strips office/price fields, and
@@ -253,6 +270,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // vehicle assigned to req.technicianId), never from the body. Marking a tool
   // lost or retired stays an admin write on the alert.
   { bucket: 'own-truck', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/truck-check$/ },
+  // The Truck page: the route gives a technician only their own truck and visits.
+  { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-day$/ },
   // Sprayer calibration stays admin-only for now (owner 2026-10-03: not set
   // up yet; revisit when it is).
 ];
@@ -263,9 +282,28 @@ function normalizePath(req) {
   return trimmed || '/';
 }
 
-function technicianMayReach(method, fullPath) {
+// Added for a technician whose Can use office messages switch is on (services/tech-messages.js, owner 2026-12-22).
+// Each route checks the switch itself too (officeMessagesAccess).
+const OFFICE_MESSAGES_ALLOW_LIST = [
+  { bucket: 'office-messages', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(call|conversations\/triage)$/ },
+  { bucket: 'office-messages', methods: READ, pattern: /^\/api\/ai\/admin\/calls$/ },
+  { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/call-recordings\/(audio\/[^/]+|calls\/[^/]+\/intelligence)$/ },
+  { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/voicemail\/(summary|returned)$/ },
+  { bucket: 'office-messages', methods: ['POST', 'DELETE'], pattern: /^\/api\/admin\/voicemail\/[^/]+\/done$/ },
+  // The Portal tab: its list, a thread, an answer and Mark handled (one route for each kind of item).
+  { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/portal-inbox(\/summary|\/messages\/[^/]+)?$/ },
+  { bucket: 'office-messages', methods: ['POST'], pattern: /^\/api\/admin\/portal-inbox\/(reply|messages\/[^/]+\/handled)$/ },
+  { bucket: 'office-messages', methods: ['PUT'], pattern: /^\/api\/ai\/admin\/escalations\/[^/]+$/ },
+  { bucket: 'office-messages', methods: ['PATCH'], pattern: /^\/api\/admin\/requests\/[^/]+$/ },
+  { bucket: 'office-messages', methods: ['PUT'], pattern: /^\/api\/admin\/notifications\/[^/]+\/done$/ },
+  // The Queue's lead follow-ups.
+  { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/leads\/followup-queue$/ },
+];
+
+function technicianMayReach(method, fullPath, { officeMessages = false } = {}) {
   const m = String(method || '').toUpperCase();
-  return TECHNICIAN_ALLOW_LIST.some((e) => e.methods.includes(m) && e.pattern.test(fullPath));
+  const listed = (list) => list.some((e) => e.methods.includes(m) && e.pattern.test(fullPath));
+  return listed(TECHNICIAN_ALLOW_LIST) || (officeMessages && listed(OFFICE_MESSAGES_ALLOW_LIST));
 }
 
 function staffDefaultDenyEnabled() {
@@ -316,7 +354,7 @@ function enforceTechnicianScope(req, res) {
   if (req.techRole === 'admin') return false;
   const method = String(req.method || 'GET').toUpperCase();
   const fullPath = normalizePath(req);
-  if (technicianMayReach(method, fullPath)) return false;
+  if (technicianMayReach(method, fullPath, { officeMessages: req.technician?.can_use_office_messages === true })) return false;
   if (!staffDefaultDenyEnabled()) {
     // Keyed on the matched route template once the response is done; a
     // request reaching here through several staff routers logs once.
@@ -332,6 +370,7 @@ function enforceTechnicianScope(req, res) {
 
 module.exports = {
   TECHNICIAN_ALLOW_LIST,
+  OFFICE_MESSAGES_ALLOW_LIST,
   technicianMayReach,
   enforceTechnicianScope,
   normalizePath,

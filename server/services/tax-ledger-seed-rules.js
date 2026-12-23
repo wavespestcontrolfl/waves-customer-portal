@@ -28,14 +28,17 @@ const L = 'Contract Labor';
 const I = 'Insurance';
 const O = 'Office Expenses';
 const S = 'Supplies';
+const Q = 'Tools & Equipment';
+const R = 'Uniforms';
 const T = 'Taxes & Licenses';
 const U = 'Utilities';
 const W = 'Software & Technology';
+const G = 'AI Tools';
 const E = 'Training & Education';
 const H = 'Home Office';
 
 const CATEGORY_LINES = {
-  [A]: '8', [V]: '9', [F]: '10', [L]: '11', [I]: '15', [O]: '18', [S]: '22', [T]: '23', [U]: '25', [W]: '27a', [E]: '27a', [H]: '30',
+  [A]: '8', [V]: '9', [F]: '10', [L]: '11', [I]: '15', [O]: '18', [S]: '22', [Q]: '22', [T]: '23', [U]: '25', [W]: '27a', [G]: '27a', [R]: '27a', [E]: '27a', [H]: '30',
 };
 
 const x = (pattern, kind, category = null, note = null, priority = 100) => ({ pattern, kind, category, note, priority });
@@ -69,9 +72,11 @@ const SEED_RULES = [
   // ── office, postage, shipping (line 18)
   x('the ups store|office depot|staples|fedex office|\\busps\\b|stamps\\.com|pirate ship', 'expense', O, null, 90),
   x('walmart\\.com|best buy', 'review', O, 'office or equipment, or personal?', 80),
-  // ── supplies, chemicals, hardware (line 22)
-  x('siteone|site one|veseris|propest|sprayer depot|do my own|domyown|solutions pest|forestry supp|\\bewing\\b|pestrong|univar|target specialty|nisus|bell labs|catchmaster|tractor supply|harbor freight|northern tool|rural king|ace hardware|home depot|homedepot|lowe.?s|gulf coast hardware|crowder bros|menards|invatechitalia', 'expense', S, null, 90),
-  x('amazon|amzn', 'review', S, 'mixed orders: confirm it is a business item', 80),
+  // ── supplies and chemicals (line 22)
+  x('siteone|site one|veseris|propest|do my own|domyown|solutions pest|forestry supp|\\bewing\\b|pestrong|univar|target specialty|nisus|bell labs|catchmaster', 'expense', S, null, 90),
+  // ── tools, sprayer parts, hardware and field gear (line 22). After the 90s: a LOWES SYF PAYM row is a card payment
+  x('sprayer depot|spraysmarter|tipco|gemplers|turf-?tec|u-build-it|alro steel|west marine|the ?park ?wholesale|tractor supply|harbor freight|northern tool|rural king|ace hardware|home depot|homedepot|lowe.?s|gulf coast hardware|crowder bros|menards|invatechitalia', 'expense', Q, null, 95),
+  x('amazon|amzn', 'review', Q, 'mixed orders: confirm it is a business item', 80),
   x('\\btemu\\b', 'review', S, 'mixed: confirm it is a business item', 80),
   // ── taxes and licences (line 23)
   x('nic\\W*fl|sunbiz|fdacs|fl dept of agri|myfloridalicense|dept of revenue|business tax receipt|tax collector', 'expense', T, null, 90),
@@ -80,8 +85,12 @@ const SEED_RULES = [
   x('verizon|vzwrlss|t-mobile|at&t', 'review', U, 'phone: business share'),
   x('spectrum|frontier comm|comcast|xfinity', 'review', U, 'internet: home office share'),
   x('peace river|\\bfpl\\b|\\bteco\\b|duke energy', 'review', H, 'electric: home office share (Form 8829)'),
+  // ── uniforms (line 27a)
+  x('jiffy\\.com|ninja (patches|transfers)', 'expense', R, null, 90),
+  // ── AI (line 27a)
+  x('openai|chatgpt|anthropic|claude\\.ai|\\bcursor\\b|elevenlabs|midjourney|perplexity', 'expense', G, null, 90),
   // ── software and services (line 27a)
-  x('openai|chatgpt|anthropic|claude\\.ai|railway|github|google\\W*gsuite|google workspace|gsuite|name.?cheap|pipedream|intuit|qbooks|quickbooks|transcriptapi|open-meteo|bouncie|zernio|dropbox|notion|slack|zoom|calendly|godaddy|cloudflare|vercel|heroku|digitalocean|\\baws\\b|microsoft|adobe|grammarly|1password|lastpass|wix|mailchimp|constant contact|jobber|housecall|fieldroutes|pestpac|gorilladesk|yardbook|elevenlabs|paddle\\.(net|com)|proxysell|stealth code|midjourney|x corp\\.? paid|pageoptimizer|local dominator|qi.addons|hix\\.ai|cuppa|themeisle|visualcomposer|wp rocket|gptzero|wordpress|webflow|hostinger|wp all import|wp media|shapedplugin|freemius|aycd\\.io|pingproxies|perplexity|hugedomains|nodemaven|gumrd|geoimgr|justdoneai|leapworx|numerous\\.ai|openweather|pdfsimpli|chaty|gptforwork|flexinput|twilio|sendgrid', 'expense', W, null, 90),
+  x('railway|github|google\\W*gsuite|google workspace|gsuite|name.?cheap|pipedream|intuit|qbooks|quickbooks|transcriptapi|open-meteo|bouncie|zernio|dropbox|notion|slack|zoom|calendly|godaddy|cloudflare|vercel|heroku|digitalocean|\\baws\\b|microsoft|adobe|grammarly|1password|lastpass|wix|mailchimp|constant contact|jobber|housecall|fieldroutes|pestpac|gorilladesk|yardbook|paddle\\.(net|com)|proxysell|stealth code|x corp\\.? paid|pageoptimizer|local dominator|qi.addons|hix\\.ai|cuppa|themeisle|visualcomposer|wp rocket|gptzero|wordpress|webflow|hostinger|wp all import|wp media|shapedplugin|freemius|aycd\\.io|pingproxies|hugedomains|nodemaven|gumrd|geoimgr|justdoneai|leapworx|numerous\\.ai|openweather|pdfsimpli|chaty|gptforwork|flexinput|twilio|sendgrid', 'expense', W, null, 90),
   x('fl pest mgmt assoc|npma\\b', 'expense', E, 'association dues', 90),
   // ── card interest (line 16b): business share decided at year end
   x('interest charge', 'review', null, 'card interest: business share goes on Schedule C line 16b (other interest); no category carries 16b, so it is entered at year end, not booked here'),
@@ -96,6 +105,6 @@ const SEED_RULES = [
   x('apple\\.com/bill|apple com bill', 'personal', null, 'Apple subscriptions on a personal account'),
 ];
 
-const SEED_CATEGORY_NAMES = [A, V, F, L, I, O, S, T, U, W, E, H];
+const SEED_CATEGORY_NAMES = [A, V, F, L, I, O, S, Q, R, T, U, W, G, E, H];
 
 module.exports = { SEED_RULES, SEED_CATEGORY_NAMES, CATEGORY_LINES };

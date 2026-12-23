@@ -162,13 +162,27 @@ maybeDescribe('AI close of open call promises (live Postgres)', () => {
       expect((await row(w.commitment.id)).fulfillment).toMatchObject({ kind: 'ai_check', record_type: 'scheduled_service', record_id: visit });
     });
 
-    test('a visit rescheduled after the call keeps it too', async () => {
+    test('a visit already on the books keeps it once a person moves it after the call, never when it is only confirmed', async () => {
       const w = await world({ kind: 'schedule_visit' });
-      const visit = await addVisit(w, { status: 'rescheduled', created_at: new Date(Date.now() - 30 * DAY) });
-      await db('job_status_history').insert({ job_id: visit, from_status: 'confirmed', to_status: 'rescheduled', transitioned_at: later(20) });
-      say(w, fulfilledBy(`visit:${visit}`, 'status rescheduled'));
+      const visit = await addVisit(w, { scheduled_date: '2026-12-01', status: 'confirmed', created_at: new Date(Date.now() - 30 * DAY), updated_at: later(20) });
+      await db('job_status_history').insert({ job_id: visit, from_status: 'pending', to_status: 'confirmed', transitioned_at: later(20) });
+      say(w, fulfilledBy(`visit:${visit}`, 'status confirmed'));
+      expect(await run(w)).toMatchObject({ model_calls: 0, closed: 0 });
+      await db('reschedule_log').insert({ scheduled_service_id: visit, customer_id: w.customerId, original_date: '2026-11-20', new_date: '2026-12-01', initiated_by: 'admin', created_at: later(20) });
       expect(await run(w)).toMatchObject({ closed: 1 });
       expect((await row(w.commitment.id)).status).toBe('fulfilled');
+    });
+
+    test('the customer\'s yes to an offered time never closes a scheduling promise, and costs no model call', async () => {
+      const w = await world({ kind: 'schedule_visit' });
+      await addSms(w, { message_body: 'Would noon tomorrow work for you?', created_at: later(30) });
+      const yes = await addSms(w, { direction: 'inbound', from_phone: w.phone, to_phone: OUR_NUMBER, message_type: null, status: 'received', metadata: null,
+        message_body: 'Yes, noon tomorrow is fine', created_at: later(60) });
+      say(w, (payload) => (payload.text.includes(THREAD_PROMPT)
+        ? { ok: true, json: { verdict: 'completed', record_ref: `sms:${yes}`, quote: 'noon tomorrow is fine' } }
+        : { ok: true, json: { verdict: 'open', record_ref: null, quote: null } }));
+      expect(await run(w)).toMatchObject({ model_calls: 0, closed: 0 });
+      expect((await row(w.commitment.id)).status).toBe('open');
     });
 
     test('the customer\'s confirmation counts from any phone on the account, not only the one that called', async () => {

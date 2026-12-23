@@ -15,8 +15,10 @@ const router = express.Router();
 const db = require('../models/db');
 const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../services/customer-lifetime-revenue');
 const { technicianCurrentVisitFilter, technicianServicesCustomer } = require('../services/technician-visit-scope');
+const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { techHandlesBilling, billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
@@ -1769,6 +1771,21 @@ const SERVICE_CONTACT_PARTS = [
 // check and must read as a phone number; an email takes the primary email's
 // normalization and must look like an address. Returns the first problem as
 // { error, field } (field = the request body key), else null.
+// The second phone the office typed, stored the way every other number is; a number nobody could dial is refused.
+function normalizeSecondPhone(updates) {
+  const value = updates.secondary_phone;
+  if (value === undefined) return null;
+  const field = 'secondaryPhone';
+  if (value !== null && typeof value !== 'string') return { error: 'Second phone must be text.', field };
+  const typed = cleanText(value);
+  // A typed country code is kept: the US rule would turn another country's number into a different one.
+  updates.secondary_phone = typed && (typed.startsWith('+') ? require('../utils/phone').toE164(typed) : normalizeContactPhone(typed)) || null;
+  if (!updates.secondary_phone) return null;
+  const problem = contactPhoneProblem(value);
+  if (problem) return { error: problem, field };
+  return require('../utils/phone').isLikelyE164(updates.secondary_phone) ? null : { error: `${cleanText(value)} is not a valid phone number for the second phone.`, field };
+}
+
 function normalizeChangedServiceContacts(updates, before) {
   const { isLikelyE164 } = require('../utils/phone');
   for (const slot of SERVICE_CONTACT_SLOTS) {
@@ -1791,7 +1808,7 @@ function normalizeChangedServiceContacts(updates, before) {
       if (updates[column].length > max) return { error: `${slot.label} ${part} must be ${max} characters or fewer.`, field };
     }
   }
-  return null;
+  return normalizeSecondPhone(updates);
 }
 
 const ADMIN_NOTIFICATION_PREF_BOOLEAN_FIELDS = [
@@ -2950,6 +2967,10 @@ function buildCustomerListColumnSelector({ compactEligible, touchSql, healthColu
   );
 }
 
+// The recipient search in Messages (suggest=1 with search words) finds every customer for a technician who may use
+// office messages (tech-messages.js).
+const isMessagesRecipientSearch = (req) => readsAllMessages(req) && req.query.suggest === '1' && Boolean(String(req.query.search || '').trim());
+
 // GET /api/admin/customers — directory + pipeline
 router.get('/', async (req, res, next) => {
   try {
@@ -2977,7 +2998,7 @@ router.get('/', async (req, res, next) => {
     // Admin requests are unscoped.
     const isTechRequest = req.techRole === 'technician';
     const scopeTechAssigned = (q) => {
-      if (isTechRequest) {
+      if (isTechRequest && !isMessagesRecipientSearch(req)) {
         q.whereIn('customers.id', technicianCurrentVisitFilter(
           req,
           db('scheduled_services').select('customer_id'),
@@ -3971,7 +3992,10 @@ router.get('/:id', async (req, res, next) => {
         cancelFlowV2Enabled: require('../services/cancellation-resolution').cancelFlowV2Enabled,
       },
     });
-    res.json(isTechnician ? techSafe360Payload(payload, { technicianId: req.technicianId }) : payload);
+    if (!isTechnician) return res.json(payload);
+    const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
+    if (techHandlesBilling(req)) techPayload.payments = await techPaymentHistory(c.id);
+    res.json(techPayload);
   } catch (err) { next(err); }
 });
 
@@ -4562,9 +4586,8 @@ const customerUpdateHandler = async (req, res, next) => {
           // can't fully see. Advisory-then-rows puts both paths in one
           // order (comms → combined → rows here); the later release call
           // re-acquires re-entrantly.
-          if (updates.payer_id) {
-            await require('../services/pay-combined').lockCombinedCustomers(trx, [String(req.params.id)]);
-          }
+          await require('../services/call-second-phone').lockSecondPhone(trx, updates);
+          if (updates.payer_id) await require('../services/pay-combined').lockCombinedCustomers(trx, [String(req.params.id)]);
           // Serialize overlapping address edits on the same customer: the row
           // lock makes a second editor WAIT, and before/after are re-derived
           // from the locked row — a pre-transaction 'before' from the losing
@@ -4665,7 +4688,9 @@ const customerUpdateHandler = async (req, res, next) => {
             impliedLaneStamp = impliedMonthlyStampForWrite(lockedBefore, { ...lockedBefore, ...updates });
             if (impliedLaneStamp) updates.billing_mode = impliedLaneStamp;
           }
-          const lockedAfter = { ...lockedBefore, ...updates };
+          // A save that names the second phone carries the office's name on it, in this same write; that is what lets
+          // the number name the customer on a call (call-second-phone.js).
+          const lockedAfter = { ...lockedBefore, ...require('../services/call-second-phone').stampStaffSave(updates, lockedBefore, req.technicianId) };
           committedBefore = lockedBefore;
           committedAfter = lockedAfter;
           // Assigning an email serializes against a customer-merge UNDO
@@ -5296,7 +5321,7 @@ router.get('/:id/home-note', requireAdmin, async (req, res, next) => {
   try {
     const HomeNote = require('../services/home-note');
     const row = await homeNoteCustomer(req, res);
-    if (row) HomeNote.sendHomeNote(res, await HomeNote.readHomeNote(row));
+    if (row) HomeNote.sendHomeNote(res, await require('../services/home-note-photos').withPhotos(await HomeNote.readHomeNote(row)));
   } catch (err) { next(err); }
 });
 router.put('/:id/home-note', requireAdmin, require('../services/home-note').homeNoteLimiter, async (req, res, next) => {
@@ -5307,6 +5332,21 @@ router.put('/:id/home-note', requireAdmin, require('../services/home-note').home
     HomeNote.sendHomeNote(res, await HomeNote.saveHomeNote(row, { ...HomeNote.saveInput(req), actor: HomeNote.homeNoteActor(req) }));
   } catch (err) { next(err); }
 });
+
+// Photos beside the note (services/home-note-photos.js).   POST body { data (base64), expectedCustomerId }
+const homeNotePhotoRoute = (handle) => async (req, res, next) => {
+  try {
+    const HomeNote = require('../services/home-note');
+    const row = await homeNoteCustomer(req, res);
+    if (row) HomeNote.sendHomeNote(res, await handle(req, HomeNote.homeNoteActor(req), (work) => db.transaction((trx) => work(trx, row))));
+  } catch (err) { next(err); }
+};
+router.post('/:id/home-note/photos', requireAdmin, require('../services/home-note').homeNoteLimiter, homeNotePhotoRoute((req, actor, authorize) => (
+  require('../services/home-note-photos').addPhoto({ ...req.body, actor }, authorize)
+)));
+router.delete('/:id/home-note/photos/:photoId', requireAdmin, require('../services/home-note').homeNoteLimiter, homeNotePhotoRoute((req, actor, authorize) => (
+  require('../services/home-note-photos').removePhoto({ photoId: req.params.photoId, actor }, authorize)
+)));
 
 // PUT /api/admin/customers/:id/property-preferences
 //
@@ -6008,6 +6048,7 @@ async function customerArchiveHandler(req, res, next) {
           .where({ customer_id: req.params.id })
           .whereIn('status', ['open', 'submitted'])
           .update({ status: 'closed', closed_reason: 'cancelled', closed_at: archiveNow, updated_at: archiveNow });
+        await require('../services/customer-contact-requests').supersedeForCustomer(trx, req.params.id, 'archived');
         const familyUnlink = await Family.unlinkMemberInExistingTx(trx, req.params.id, req.technicianId, { reason: 'customer_archived' });
         const result = await relinkSubscribersFromArchivedCustomer(trx, req.params.id);
         await auditCustomerMutation(req, 'customer.archive', req.params.id, {
@@ -7156,12 +7197,15 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
 // =========================================================================
 // POST /api/admin/customers/:id/refund — Refund a Stripe payment
 // =========================================================================
-router.post('/:id/refund', requireAdmin, async (req, res, next) => {
+// Admin, or a technician who handles billing, for a customer on their route (tech-billing.js); a payer's payment stays with the office.
+router.post('/:id/refund', billingAccess(customerOfProfile), async (req, res, next) => {
+  let payment;
   try {
-    const { paymentId, amount, reason } = req.body;
+    const { paymentId, amount } = req.body;
+    const reason = req.body.reason || 'requested_by_customer';
     if (!paymentId) return res.status(400).json({ error: 'paymentId required' });
 
-    const payment = await db('payments').where({ id: paymentId, customer_id: req.params.id }).first();
+    payment = await refundablePayment(req, paymentId);
     if (!payment) return res.status(404).json({ error: 'Payment not found for this customer' });
     if (amount !== undefined && amount !== null && amount !== '') {
       const refundAmount = parseFloat(amount);
@@ -7176,12 +7220,16 @@ router.post('/:id/refund', requireAdmin, async (req, res, next) => {
     await auditCustomerMutation(req, 'customer.payment.refund', req.params.id, {
       paymentId,
       amount: amount || null,
-      reason: reason || 'requested_by_customer',
+      reason,
     }, true);
     const StripeService = require('../services/stripe');
-    const result = await StripeService.refund(paymentId, { amount, reason: reason || 'requested_by_customer' });
-    res.json(result);
-  } catch (err) { next(err); }
+    const result = await StripeService.refund(paymentId, { amount, reason, billingTech: billingTech(req) });
+    await alertTechBilling(req, { customerId: req.params.id, what: `${money(result.refund_issued_amount)} refund`, did: 'refunded a payment', paymentId: result.stripe_refund_id });
+    res.json(refundForCaller(req, result));
+  } catch (err) {
+    await alertUnsettledTechRefund(req, payment);
+    next(err);
+  }
 });
 
 // =========================================================================

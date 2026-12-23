@@ -37,6 +37,13 @@ function consentVersionKeyPart(saveCard, consentTextVersion) {
   return stamp ? `cv-${stamp}` : 'nocv';
 }
 
+// True = this refund attempt provably moved no money, so its marker can go. A refund held back because the customer left
+// the technician's route (neverSent) says nothing about the earlier attempt it was replaying: that marker stays.
+function refundNeverLanded(err, isReplayedKey) {
+  if (err?.neverSent) return !isReplayedKey;
+  return ['StripeInvalidRequestError', 'StripeCardError'].includes(err?.type);
+}
+
 // ═══════════════════════════════════════════════════════════════
 // Lazy-init Stripe client — don't crash if key is missing
 // ═══════════════════════════════════════════════════════════════
@@ -1825,6 +1832,8 @@ const StripeService = {
     // before any Stripe call (COLLECTION_HOLD_ACTIVE / _CHECK_FAILED,
     // retryable). No caller overrides it (a fee charge is always automatic).
     await assertNoCollectionHold(customerId);
+    // The same for a visit booked from a number nobody has confirmed (NEW_NUMBER_BOOKING_HOLD).
+    await require('./call-billing-payer-guard').assertVisitNumberConfirmed(db, metadata.scheduled_service_id, logger);
     if (!paymentMethodId) throw new Error('No payment method to charge');
     const amountCents = Math.round(Number(amountDollars) * 100);
     if (!Number.isFinite(amountCents) || amountCents <= 0) throw new Error('Invalid charge amount');
@@ -3830,7 +3839,7 @@ const StripeService = {
     );
   },
 
-  async _refundPayment(paymentId, { amount, reason } = {}) {
+  async _refundPayment(paymentId, { amount, reason, billingTech } = {}) {
     const stripe = getStripe();
     if (!stripe) throw new Error('Stripe not configured');
 
@@ -4104,19 +4113,19 @@ const StripeService = {
           const parentLock = require('./annual-prepay-renewals').assertParentDecisionLockAlive;
           if (typeof parentLock === 'function') parentLock();
         }
-        refund = await stripe.refunds.create(refundParams, { idempotencyKey });
+        // billingTech: a technician's own refund (tech-billing.js) is sent only while their route is proved, under lock.
+        refund = await require('./tech-billing').whileOnRoute(billingTech, payment.customer_id, () => stripe.refunds.create(refundParams, { idempotencyKey }));
       }
     } catch (err) {
       // Definitive rejections clear the pending attempt so a corrected
       // retry isn't wedged replaying Stripe's stored error. Ambiguous
       // outcomes (connection/API errors) KEEP it — replaying the same key
       // is safe whether or not the original request landed.
-      const definitiveRejection = ['StripeInvalidRequestError', 'StripeCardError'].includes(err?.type);
-      if (definitiveRejection) {
+      if (refundNeverLanded(err, idempotencyKey === meta.pending_refund_key)) {
         await db('payments').where({ id: paymentId }).update({ metadata: JSON.stringify(clearedMeta) }).catch(() => {});
       }
       logger.error(`[stripe] Refund failed for payment ${paymentId}: ${err.message}`);
-      throw new Error('Refund processing failed');
+      throw (err.neverSent ? err : new Error('Refund processing failed'));
     }
 
     // From here the money HAS moved. The cumulative refunded total comes

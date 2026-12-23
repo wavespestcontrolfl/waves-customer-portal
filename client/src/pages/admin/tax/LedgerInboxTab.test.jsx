@@ -55,7 +55,7 @@ const posts = () => calls.filter((c) => c.method === 'POST');
 it('renders a row with its suggestion chip and signed amount', async () => {
   render(<LedgerInboxTab />);
   expect(await screen.findByText('ACME HARDWARE 123')).toBeInTheDocument();
-  expect(screen.getByText('expense · Tools')).toBeInTheDocument();
+  expect(screen.getByText('Business · Tools')).toBeInTheDocument();
   expect(screen.getByText('Hardware store')).toBeInTheDocument();
   expect(screen.getByText('-$42.50')).toBeInTheDocument();
   expect(screen.getByText('1 rows to review · 3 rules')).toBeInTheDocument();
@@ -273,16 +273,16 @@ it('a page load and a decision never overlap: Load more disables the rows, a row
   render(<LedgerInboxTab />);
   await screen.findByText('ACME HARDWARE 123');
   const personal = (id) => within(screen.getByTestId(`ledger-row-${id}`)).getByRole('button', { name: 'Personal' });
-  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Load' }));
   await waitFor(() => expect(personal('row-1')).toBeDisabled()); // the page is in flight: no decision can shift it
   await act(async () => { resolvePage(); });
   await screen.findByText('OTHER SHOP 55');
   expect(personal('row-1')).not.toBeDisabled();
   fireEvent.click(personal('row-2'));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Load more' })).toBeDisabled()); // a decision is in flight: no page can be read past a moving list
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Load' })).toBeDisabled()); // a decision is in flight: no page can be read past a moving list
   await act(async () => { resolveDecide(); });
   await waitFor(() => expect(screen.queryByText('OTHER SHOP 55')).not.toBeInTheDocument());
-  expect(screen.getByRole('button', { name: 'Load more' })).not.toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Load' })).not.toBeDisabled();
 });
 
 it('a full reload after an Always decision never brings back a row decided while the reload was in flight', async () => {
@@ -518,7 +518,7 @@ it('checking Always removes the Later action, and a decided row shows the decisi
   expect(within(card).queryByRole('button', { name: 'Later' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Income view' }));
   const decided = await screen.findByTestId('ledger-row-row-4');
-  expect(within(decided).getByText('income')).toBeInTheDocument();
+  expect(within(decided).getByText('Income')).toBeInTheDocument();
   expect(within(decided).queryByText(/review/)).not.toBeInTheDocument();
 });
 
@@ -540,7 +540,8 @@ it('an Always decision reloads the view so sibling rows show the new rule', asyn
   fireEvent.click(within(card).getByRole('button', { name: 'Personal' }));
   await waitFor(() => expect(inboxLoads).toBeGreaterThanOrEqual(2));
   const sibling = await screen.findByTestId('ledger-row-row-5');
-  await waitFor(() => expect(within(sibling).getByText('personal')).toBeInTheDocument());
+  // the rule's tag, not the Personal answer button
+  await waitFor(() => expect(within(sibling).getByText('Personal', { ignore: 'button' })).toBeInTheDocument());
   expect(screen.queryByTestId('ledger-row-row-1')).not.toBeInTheDocument();
 });
 
@@ -563,4 +564,28 @@ it('an action that finishes after a view switch does not write the old view into
   await waitFor(() => expect(calls.filter((c) => c.url.includes('/ledger/status')).length).toBeGreaterThanOrEqual(2));
   expect(screen.getByTestId('ledger-row-row-L')).toBeInTheDocument();
   expect(screen.getByText('1 rows to review · 3 rules')).toBeInTheDocument();
+});
+
+it('the Rules button sits above the rows, the rules open right under it, and each rule shows its saved note', async () => {
+  const base = fetch;
+  vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('/ledger/rules') && (opts.method || 'GET') === 'GET') {
+      return json({ rules: [
+        { id: 'r1', pattern: 'example nursery', kind: 'expense', category_name: 'Supplies', note: 'Plants and sod', priority: 10, hits: 1, enabled: true },
+        { id: 'r2', pattern: 'example streaming', kind: 'personal', category_name: null, note: null, priority: 10, hits: 0, enabled: true },
+      ] });
+    }
+    return base(url, opts);
+  }));
+  render(<LedgerInboxTab />);
+  const bankRow = await screen.findByText('ACME HARDWARE 123');
+  const order = () => Array.from(document.body.querySelectorAll('*'));
+  const rulesButton = screen.getByRole('button', { name: 'Rules' });
+  expect(order().indexOf(rulesButton)).toBeLessThan(order().indexOf(bankRow));
+  fireEvent.click(rulesButton);
+  const pattern = await screen.findByText('example nursery');
+  expect(order().indexOf(pattern)).toBeLessThan(order().indexOf(bankRow));
+  expect(pattern.closest('tr')).toHaveTextContent('Plants and sod');
+  expect(screen.getByText('example streaming').closest('tr')).toHaveTextContent('Personal');
 });

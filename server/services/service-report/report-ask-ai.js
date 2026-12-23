@@ -51,6 +51,7 @@ const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../../constants/business');
 const { validateCustomerCopy } = require('./customer-copy-forbidden');
 const { isWateringRecommendation, wateringRestricted } = require('./report-assistant');
 const { writerRulesRejection } = require('./report-writer-rules');
+const { statesARating } = require('./report-without-scores');
 const { weekPlanOnCard, rainSensorLineOnCard } = require('../../../shared/lawn-water-card.cjs');
 const RAIN_COPY = require('../../../shared/lawn-water-rain-copy.json');
 
@@ -565,8 +566,8 @@ function keeperFor(data) {
 }
 
 // Lawn assessment facts the rule answers (answerTrend, answerFindings,
-// answerNextSteps) read. Scores are given out of 100 (the report shows them
-// as percentages; the answer screen rejects a percent sign).
+// answerNextSteps) read. No score is on the sheet: the report shows none (owner
+// 2026-12-22), so an answer that states one has no ground and is rejected.
 // The serviced-area labels the report shows (Codex P1 #5964 r57). The payload
 // names them serviceAreas (pre-push audit). A pest report names no treated
 // areas (owner 2026-10-05; hidesTreatedAreas), so the model gets none there
@@ -597,11 +598,6 @@ function legacyWaterFacts(water) {
 function lawnAssessmentFacts(data = {}, keep = () => true) {
   const lawn = data.lawnAssessment;
   if (!lawn || typeof lawn !== 'object') return null;
-  const scores = lawn.scores || {};
-  const out100 = (value) => {
-    const n = readingOrNull(value);
-    return n === null ? null : Math.round(n);
-  };
   const text = (value, max) => {
     const out = clip(value, max);
     return out && keep(out) ? out : null;
@@ -625,11 +621,6 @@ function lawnAssessmentFacts(data = {}, keep = () => true) {
     water_this_week: data.reportV2 ? null : legacyWaterFacts(lawn.waterContext),
     // The recorded turf, so a grass identity answer has ground (Codex P1 #5964 r42).
     grass_type: grassTypeOf(lawn.turfProfile),
-    overall_out_of_100: out100(scores.overallScore),
-    density_out_of_100: out100(scores.turfDensity),
-    weed_control_out_of_100: out100(scores.weedSuppression),
-    color_out_of_100: out100(scores.colorHealth),
-    stress_damage_out_of_100: out100(scores.stressDamage),
   };
   const kept = Object.fromEntries(Object.entries(row)
     .filter(([, value]) => value !== null && !(Array.isArray(value) && !value.length)));
@@ -652,27 +643,10 @@ function keptText(keep) {
   };
 }
 
-// The category rows a report card draws (label, status, explanation), from
-// either service line. Only the tree & shrub card shows a score per row, out of
-// 100, kept a number so a 100 survives the 3-digit scrub. Text goes through the
-// watering keeper; a row with no label is dropped.
-function diagnosisFacts(rows, text, { scored = false } = {}) {
-  return asArray(rows).slice(0, 6).map((row) => {
-    const score = scored ? readingOrNull(row?.score) : null;
-    return dropEmpty({
-      area: cleanText(row?.label),
-      score_out_of_100: score === null ? null : Math.round(score),
-      status: underscoresToSpaces(row?.status),
-      explanation: text(row?.explanation || row?.customerExplanation, 240),
-    });
-  }).filter((row) => row.area);
-}
-
 // Tree & shrub reports keep their customer-visible read in data.reportV2
-// (tree-shrub-report-v2.js): the plant-health score out of 100, what we are
-// watching, the homeowner's one task and the insight cards. Not carried: the
-// treatment block (products, narrative) and photo text. The five category rows
-// the plant health card draws are carried (label, score, status, what we saw).
+// (tree-shrub-report-v2.js): the headline finding, what we are watching, the
+// homeowner's one task and the insight cards. Not carried: the treatment block
+// (products, narrative) and photo text.
 // Card text can quote the customer's own concern or a technician's edit; scrubFacts
 // covers it like every other string.
 function treeShrubFacts(data = {}, keep = () => true) {
@@ -680,21 +654,17 @@ function treeShrubFacts(data = {}, keep = () => true) {
   if (data.serviceLine !== 'tree_shrub' || !v2 || typeof v2 !== 'object') return null;
   const snapshot = v2.snapshot || {};
   const text = keptText(keep);
-  const score = readingOrNull(snapshot.overallScore);
   return dropEmpty({
-    plant_health_score_out_of_100: score === null ? null : Math.round(score),
     // The "From your technician" paragraph the hero shows (Codex P1 #5964 r61).
     tech_paragraph: text(v2.techParagraph, 700),
     status_headline: text(snapshot.statusHeadline, 200),
     // The hero's peace-of-mind box (Codex P1 #5964 r72).
     peace_of_mind: text(snapshot.peaceOfMind, 300),
-    score_explanation: text(snapshot.scoreExplanation, 300),
     watching: asArray(snapshot.watching).slice(0, 3).map((item) => text(item, 160)).filter(Boolean),
     main_watch: text(snapshot.mainWatch, 240),
     customer_action: text(snapshot.customerAction, 240),
     waves_next: text(snapshot.wavesNext, 240),
-    diagnosis: diagnosisFacts(v2.diagnosis, text, { scored: true }),
-    insights: asArray(v2.insights).slice(0, 4).map((card) => dropEmpty({
+    insights: asArray(v2.insights).slice(0, 8).map((card) => dropEmpty({
       headline: text(card?.headline, 160),
       what_we_saw: text(card?.whatWeSaw, 240),
       // Every field the card renders (Codex P1 #5964 r64).
@@ -703,8 +673,8 @@ function treeShrubFacts(data = {}, keep = () => true) {
       next_visit_plan: text(card?.nextVisitPlan, 240),
       customer_action: text(card?.customerAction, 240),
     })).filter((card) => Object.keys(card).length),
-    // The plant-group cards, the landscape water card and the trend chart the
-    // page renders (TreeShrubReportV2Section.jsx) (Codex P2 #5964 r9).
+    // The plant-group cards and the landscape water card the page renders
+    // (TreeShrubReportV2Section.jsx) (Codex P2 #5964 r9).
     // Every card the page renders (Codex P1 #5964 r60).
     plant_groups: asArray(v2.plantGroups).slice(0, 12).map((group) => dropEmpty({
       group: cleanText(group?.label),
@@ -713,7 +683,6 @@ function treeShrubFacts(data = {}, keep = () => true) {
       waves_action: text(group?.wavesAction, 240),
     })).filter((group) => group.group),
     water: treeShrubWaterFacts(objectOr(v2.water), text),
-    trends: orNull(dropEmpty(Object.fromEntries(TREE_SHRUB_TRENDS.map(([name, key]) => [name, trendEnds(objectOr(v2.trends)[key])])))),
   });
 }
 
@@ -732,18 +701,13 @@ function treeShrubWaterFacts(water, text) {
   }));
 }
 
-const TREE_SHRUB_TRENDS = [
-  ['overall_out_of_100', 'overall'], ['foliage_out_of_100', 'foliage'], ['color_out_of_100', 'color'],
-  ['pest_out_of_100', 'pest'], ['water_stress_out_of_100', 'water'],
-];
-
 function lawnLeadFacts(v2, text) {
   const lead = objectOr(v2.lead);
   const snapshot = objectOr(v2.snapshot);
   const texts = (values, count, max) => asArray(values).slice(0, count).map((value) => text(value, max)).filter(Boolean);
   return {
     headline: text(lead.headline || snapshot.statusHeadline, 200),
-    why: text(lead.why || snapshot.rootCause || snapshot.scoreExplanation, 300),
+    why: text(lead.why || snapshot.rootCause, 300),
     // The snapshot hero's "What we applied today" box when there is no lead
     // (Codex P1 #5964 r70).
     applied_today: text(lead.applied || snapshot.treatmentSummary, 300),
@@ -760,7 +724,7 @@ function lawnLeadFacts(v2, text) {
 
 function lawnCardFacts(v2, text) {
   return {
-    insights: asArray(v2.insights).slice(0, 4).map((card) => dropEmpty({
+    insights: asArray(v2.insights).slice(0, 8).map((card) => dropEmpty({
       headline: text(card?.headline, 160),
       what_we_saw: text(card?.whatWeSaw, 240),
       // Every field the card renders (Codex P1 #5964 r64).
@@ -769,7 +733,6 @@ function lawnCardFacts(v2, text) {
       next_visit_plan: text(card?.nextVisitPlan, 240),
       customer_action: text(card?.customerAction, 240),
     })).filter((card) => Object.keys(card).length),
-    diagnosis: diagnosisFacts(v2.diagnosis, text, { scored: true }),
   };
 }
 
@@ -825,11 +788,7 @@ function lawnMowingFacts(mowing, text) {
 // First and last point of each series the trend cards draw. The values stay
 // numbers: a string would lose a score of 100 to the 3-digit scrub (Codex P2
 // #5964 r6).
-const LAWN_TRENDS = [
-  ['overall_out_of_100', 'overall'], ['density_out_of_100', 'coverage'], ['weed_control_out_of_100', 'weed'],
-  ['color_out_of_100', 'color'], ['stress_damage_out_of_100', 'stress'], ['water_gap_inches', 'waterGap'],
-  ['mowing_height_inches', 'mowing'],
-];
+const LAWN_TRENDS = [['water_gap_inches', 'waterGap'], ['mowing_height_inches', 'mowing']];
 function trendEnds(series) {
   const points = asArray(series)
     .map((point) => ({ month: cleanText(point?.label), value: inchesOf(point?.value) }))
@@ -845,9 +804,9 @@ function lawnTrendFacts(trends) {
 }
 
 // Lawn reports keep their customer-visible dashboard in data.reportV2
-// (lawn-report-v2.js, LawnReportV2Section.jsx): the lead, the insight and
-// diagnosis cards, the water intake card, the seven-day rain chart, the
-// mowing gauge and the score trends. Without these the model would answer a
+// (lawn-report-v2.js, LawnReportV2Section.jsx): the lead, the insight cards,
+// the water intake card, the seven-day rain chart, the mowing gauge and the
+// water and mowing trends. Without these the model would answer a
 // question about this week's rain or the mowing height from nothing, or from
 // the visit's own 24-hour weather (Codex P2 #5964 r5). Photos, the treatment
 // block and the PDF-only fields are not carried. Every string goes through the
@@ -955,7 +914,7 @@ RULES
 2a. REQUIRED LINES. When the facts hold required_lines, those are the office's recorded instructions for this customer. Put every one of them into your answer exactly as written, word for word, with the same punctuation, as its own sentence. You may put your own sentence before or after a required line. Never reword, shorten, merge, split, skip or contradict one, and never add a different instruction on the same subject. If a required line has no end punctuation, you may end it with a period. Required lines do not count toward the 4 sentences. If a required line already answers the question, add at most one short sentence of your own.
 3. Answer the question that was asked, about the thing that was asked. A question about one product talks about that product only: what it does and where it went. Do not bring in the other products or the rest of the visit.
 4. If the customer's own concern (customer_concern) bears on the question, lead with it and tie the answer to it.
-5. Never give amounts, rates, totals, mix strengths, percentages, counts of product used, or EPA numbers. Lawn scores in lawn_assessment, lawn_report and plant_health_score_out_of_100 are out of 100: say "82 out of 100", never with a percent sign. The inches of rain, irrigation and water and the mowing heights in lawn_report are not product amounts and may be stated as written.
+5. Never give amounts, rates, totals, mix strengths, percentages, counts of product used, or EPA numbers. Never give the lawn, plants or trees a score, rating or grade: this report has none. The inches of rain, irrigation and water and the mowing heights in lawn_report are not product amounts and may be stated as written.
 5a. weather_during_visit is the weather at the visit only, with rain in the 24 hours before it. For rain over the past week, use lawn_report water_this_week and rain_by_day_last_7_days. If the facts do not hold the period asked about, say the report does not show it.
 6. Never use the word "safe" in any form (safe, safely, safety). Never say "non-toxic", "harmless", "chemical-free", or that anything is pet-, kid-, child-, family- or people-friendly. For a question about pets, kids, or when anyone can go back out, give the dry or re-entry instruction from the facts (pet_precaution_today first when present, then pets_and_kids_wording, label_reentry, label_precaution, reentry) in plain words, and always include pet_precaution_today when it is present. If the facts hold none, say treated areas should dry completely before pets and kids go back, and offer to confirm by text or call.
 7. Never list which pests a product targets. If asked what a product is for, use only its what_it_does and labeled_for lines (for example "labeled for 25+ pests").
@@ -1331,7 +1290,7 @@ function statesADate(text, { requiredLines, facts, question }) {
 // Every number the model writes itself must be a number the fact sheet holds,
 // of the same kind and for the same measurement: a score ("out of 100") must
 // be a score fact, an inch figure an inch fact, and a sentence that names
-// rain, irrigation, mowing or a score area must match that fact ("3.5 inches
+// rain, irrigation or mowing must match that fact ("3.5 inches
 // of rain" fails when 3.5 is the mowing height). Number words count too
 // ("ninety-five out of 100", "ninety days") (Codex P1 #5964 r7-r9). Required lines
 // keep their own numbers.
@@ -1357,7 +1316,6 @@ const MEASUREMENTS = [
   [/\bcolou?r\b/i, /color/],
   [/\bstress\b|\bdamage\b/i, /stress|damage/],
   [/\bpests?\b|\binsects?\b/i, /pest/],
-  [/\boverall\b|\bhealth\b/i, /overall|plant_health/],
 ];
 const GENERIC_SCORE = [/\bscores?\b/i, /out_of_100|score/];
 MEASUREMENTS.push(GENERIC_SCORE);
@@ -1419,9 +1377,7 @@ function factNumbers(value, key = '', out = []) {
       });
     }
   }
-  // A diagnosis row keeps its category in the path, so "Pests scored 55" is
-  // grounded only by the Pests row (pre-push audit, #5964 r52).
-  else if (Array.isArray(value)) value.forEach((item) => factNumbers(item, item && typeof item === 'object' && item.area ? `${key}.${normalizeKey(item.area).replace(/ /g, '_')}` : key, out));
+  else if (Array.isArray(value)) value.forEach((item) => factNumbers(item, key, out));
   else if (value && typeof value === 'object') Object.entries(value).forEach(([child, item]) => factNumbers(item, `${key}.${child}`, out));
   return out;
 }
@@ -1455,17 +1411,15 @@ function numberIsKnown(value, after, sentence, known) {
   // A number with no score or inch unit must match the measurement its clause
   // names ("the score went from 70 to 100"); with none named ("82 days") it
   // may only repeat a number the report's own text states (Codex P1 r12).
-  const rowArea = (fact) => (/\.diagnosis\.([a-z0-9_]+)\./.exec(fact.key) || [])[1];
-  const fitsRow = (fact) => !rowArea(fact) || rowArea(fact).split('_').filter((word) => word.length > 3).some((word) => normalizeKey(sentence).includes(word.replace(/s$/, '')));
   // A trend's starting point grounds only a claim about the past: "your current
-  // score is 50" may not borrow the 50 the trend began at (pre-push audit,
-  // #5964).
+  // mowing height is 5" may not borrow the 5 the trend began at (pre-push
+  // audit, #5964).
   const pastClaim = PAST_CLAIM_RE.test(sentence);
   // An ideal or target value grounds only a claim about the ideal or target:
   // "the measured height was 4 inches" may not borrow the ideal maximum
   // (pre-push audit, #5964).
   const idealClaim = IDEAL_CLAIM_RE.test(sentence);
-  known = known.filter((fact) => fitsRow(fact) && (pastClaim || !/\.trends\.[^.]+\.(?:from|readings)\./.test(fact.key))
+  known = known.filter((fact) => (pastClaim || !/\.trends\.[^.]+\.(?:from|readings)\./.test(fact.key))
     && (idealClaim || !/(?:^|\.)(?:ideal_|target_)/.test(fact.key))
     // A one-day rain reading grounds only a claim about a day, never a weekly
     // total (pre-push audit, #5964).
@@ -1935,17 +1889,16 @@ const TECH_NAME_STOP = new Set('we it they he she you i your our the this that o
 
 // A health verdict on the lawn or plants must fit the report: "Your lawn
 // health is poor" on a 92 report (Codex P1 #5964 r41). A word the report's own
-// text uses is grounded; otherwise the overall score must agree.
+// text uses is grounded; a named plant group is judged on its own status card.
 const HEALTH_SUBJECT = /\b(?:lawn|grass|turf|yard|health|density|coverage|colou?r|foliage|leaves|leaf|canopy|plants?|shrubs?|trees?|hedges?|palms?|beds?|landscape)\b/i;
-// [words, lawn_assessment key, Tree & Shrub trend key] (Codex P1 #5964 r52).
 const HEALTH_DIMENSIONS = [
-  [/\b(?:density|dense|coverage|thick\w*|thin\w*|sparse|bare|patchy|fill\w*)\b/, 'density_out_of_100', null],
-  [/\b(?:foliage|leaves|leaf|canopy)\b/, null, 'foliage_out_of_100'],
-  [/\b(?:colou?r|green\w*|yellow\w*|brown\w*|pale)\b/, 'color_out_of_100', 'color_out_of_100'],
-  [/\bweeds?\b/, 'weed_control_out_of_100', null],
-  [/\b(?:pests?|insects?)\b/, null, 'pest_out_of_100'],
-  [/\b(?:water\s+stress|drought)\b/, null, 'water_stress_out_of_100'],
-  [/\b(?:stress\w*|damage\w*)\b/, 'stress_damage_out_of_100', null],
+  /\b(?:density|dense|coverage|thick\w*|thin\w*|sparse|bare|patchy|fill\w*)\b/,
+  /\b(?:foliage|leaves|leaf|canopy)\b/,
+  /\b(?:colou?r|green\w*|yellow\w*|brown\w*|pale)\b/,
+  /\bweeds?\b/,
+  /\b(?:pests?|insects?)\b/,
+  /\b(?:water\s+stress|drought)\b/,
+  /\b(?:stress\w*|damage\w*)\b/,
 ];
 // Clauses: a "not low; it was high" sentence is judged clause by clause
 // (Codex P1 #5964 r42).
@@ -1953,25 +1906,6 @@ const clausesOf = (text) => splitSentences(matchForm(text))
   .flatMap((sentence) => sentence.split(/[;,:]\s*|\s+(?:but|and|while|whereas|though|although|yet)\s+|\s+[—–-]\s+/i)).filter(Boolean);
 const GROUP_NEEDS_CARE = /needs\s+attention|urgent|watch|deficit|declin|poor|stress/i;
 const GROUP_FINE = /healthy|strong|stable|good|excellent|thriving/i;
-// A score that plainly disagrees (past the hard cut) fails even with sheet
-// wording; past the soft cut, only sheet wording grounds it.
-// Each dimension is judged on its own score: the lawn score, the Tree & Shrub
-// trend's latest point, or a diagnosis row for that dimension.
-function dimensionScores(lower, facts) {
-  const treeTrends = facts?.tree_shrub_report?.trends || {};
-  const own = HEALTH_DIMENSIONS.filter(([re]) => re.test(lower))
-    .map(([, lawnKey, treeKey]) => (lawnKey ? facts?.lawn_assessment?.[lawnKey] : null) ?? (treeKey ? treeTrends[treeKey]?.to?.value : null));
-  const rows = [...asArray(facts?.lawn_report?.diagnosis), ...asArray(facts?.tree_shrub_report?.diagnosis)]
-    .filter((row) => row.score_out_of_100 != null && HEALTH_DIMENSIONS.some(([re]) => re.test(lower) && re.test(String(row.area || '').toLowerCase())))
-    .map((row) => row.score_out_of_100);
-  return [...own, ...rows].filter((value) => value != null);
-}
-// Plants, shrubs and trees take the Tree & Shrub score (Codex P1 #5964 r44).
-function overallScores(lower, facts) {
-  const plantScore = facts?.tree_shrub_report?.plant_health_score_out_of_100;
-  if (PLANT_SUBJECT.test(lower) && plantScore != null) return [plantScore];
-  return [facts?.lawn_assessment?.overall_out_of_100 ?? plantScore];
-}
 // A named plant group is judged on its own status card (Codex P1 #5964 r53).
 function plantGroupScores(lower, facts) {
   return asArray(facts?.tree_shrub_report?.plant_groups)
@@ -1980,37 +1914,34 @@ function plantGroupScores(lower, facts) {
     .map((status) => (GROUP_NEEDS_CARE.test(status) ? 40 : (GROUP_FINE.test(status) ? 85 : null)))
     .filter((value) => value != null);
 }
+// A status that plainly disagrees (past the hard cut) fails even with sheet
+// wording; past the soft cut, only sheet wording grounds it.
 function verdictFails(known, grounded, [hard, soft], beyond) {
   if (!known.length) return !grounded;
   return known.some((n) => beyond(n, hard)) || (!grounded && known.some((n) => beyond(n, soft)));
 }
-const PLANT_SUBJECT = /\b(?:plants?|shrubs?|trees?|hedges?|palms?|beds?|landscape)\b/i;
 const HEALTH_BAD = ['poor', 'unhealthy', 'bad', 'struggling', 'stressed', 'declining', 'thin', 'thinning', 'sparse', 'weak', 'sick', 'dying', 'dead', 'patchy', 'bare', 'damaged', 'diseased', 'worse', 'worsening', 'failing', 'suffering'];
 const HEALTH_GOOD = ['healthy', 'good', 'great', 'excellent', 'thriving', 'lush', 'strong', 'thick', 'dense', 'vibrant', 'perfect'];
+// "Your lawn is not healthy" is no ground for "your lawn is healthy"; "healthy and no pests were found" is.
+const NOT_NEGATED = "(?<!(?:\\b(?:no|not|never|none|nothing|without)|n['’]t)\\s+(?:(?!and\\b|but\\b|while\\b|with\\b)[\\w'’-]+\\s+){0,3})";
 function contradictsHealth(text, facts) {
   const sheet = JSON.stringify([facts?.lawn_assessment, facts?.lawn_report, facts?.tree_shrub_report, facts?.findings, facts?.report_sections, facts?.waves_summary, facts?.visit_summary]).toLowerCase();
   // A sheet word grounds only the same dimension: "Color is poor" does not
   // ground "Overall lawn health is poor" (Codex P1 #5964 r43).
-  const sheetClauses = sheet.split(/[.;!?"]+|\\n/).filter(Boolean);
+  const sheetSentences = sheet.split(/[.;!?"]+|\\n/).filter(Boolean);
+  // "Healthy and no pests were found" says two things, each about its own subject.
+  const sheetClauses = sheetSentences.concat(sheetSentences.flatMap((part) => part.split(/,|\b(?:and|but|while)\b/)).filter((part) => HEALTH_SUBJECT.test(part)));
   return clausesOf(text).some((clause) => {
     const lower = clause.toLowerCase();
     if (!HEALTH_SUBJECT.test(lower) || UNCERTAIN_RE.test(lower)) return false;
     // "Not healthy" is a bad verdict and "not poor" a good one (Codex P1 #5964 r52).
     const negated = NOT_CONFIRMED_RE.test(lower) || NEGATION_RE.test(lower);
-    const claimed = HEALTH_DIMENSIONS.filter(([re]) => re.test(lower));
-    const sameDimension = (part) => (claimed.length ? claimed.some(([re]) => re.test(part)) : !HEALTH_DIMENSIONS.some(([re]) => re.test(part)));
-    const has = (word) => sheetClauses.some((part) => new RegExp(`\\b${word}`).test(part) && sameDimension(part));
-    // Each dimension is judged on its own score: "Density is excellent" on a
-    // density of 20 fails even when the overall is 72 (Codex P1 #5964 r42).
-    const scores = dimensionScores(lower, facts);
-    const overall = overallScores(lower, facts);
-    const groupScores = plantGroupScores(lower, facts);
-    const pool = [groupScores, scores, overall].find((list) => list.length);
-    const known = pool.filter((value) => value != null && Number.isFinite(Number(value))).map(Number);
+    const claimed = HEALTH_DIMENSIONS.filter((re) => re.test(lower));
+    const sameDimension = (part) => (claimed.length ? claimed.some((re) => re.test(part)) : !HEALTH_DIMENSIONS.some((re) => re.test(part)));
+    const has = (word) => sheetClauses.some((part) => new RegExp(`${NOT_NEGATED}\\b${word}`).test(part) && sameDimension(part));
+    const known = plantGroupScores(lower, facts);
     const used = (words) => words.filter((word) => new RegExp(`\\b${word}\\b`).test(lower));
-    // A score that plainly disagrees wins over any sheet wording; between the
-    // bands, wording from the same dimension or the score may ground it.
-    // A negated verdict is judged on the score alone: "not healthy" is no
+    // A negated verdict is judged on the status alone: "not healthy" is no
     // sheet word.
     const grounded = (word) => !negated && has(word);
     return used(negated ? HEALTH_GOOD : HEALTH_BAD).some((word) => verdictFails(known, grounded(word), [75, 60], (n, cut) => n >= cut))
@@ -2124,15 +2055,13 @@ function deniesRecordedApplication(text, facts) {
   });
 }
 
-// A trend claim must run the way the report's trend runs: "improved from 50
-// to 80" on an 80 -> 50 trend fails (Codex P1 #5964 r46).
+// A trend claim must run the way the report's trend runs: "the mowing
+// height rose" on a 5 -> 4 trend fails (Codex P1 #5964 r46).
 const TREND_UP = /\b(?:improv\w*|increas\w*|ros(?:e|en)|rising|climb\w*|grew|grow(?:ing|n|s)?|went\s+up|gone\s+up|up\b|higher|better|gain\w*)\b/i;
 const TREND_DOWN = /\b(?:declin\w*|decreas\w*|dropp?\w*|fell|fall(?:en|ing|s)?|went\s+down|gone\s+down|down\b|lower|worse|slipp?\w*|los[st]\w*)\b/i;
-const TREND_KEYS = [[/\bwater\s+(?:gap|balance)\b/i, 'water_gap_inches'], [/\bfoliage\b/i, 'foliage_out_of_100'], [/\b(?:water\s+stress|drought)\b/i, 'water_stress_out_of_100'], [/\b(?:mow\w*|height)\b/i, 'mowing_height_inches'], [/\b(?:density|thick\w*)\b/i, 'density_out_of_100'], [/\bcolou?r\b/i, 'color_out_of_100'], [/\bweeds?\b/i, 'weed_control_out_of_100']];
-// The trend a clause speaks about: a named series, else the overall one.
+const TREND_KEYS = [[/\bwater\s+(?:gap|balance)\b/i, 'water_gap_inches'], [/\b(?:mow\w*|height)\b/i, 'mowing_height_inches']];
 function trendEndsFor(clause, trends) {
-  const key = (TREND_KEYS.find(([re]) => re.test(clause)) || [])[1]
-    || (/\b(?:lawn|overall|health|score|grass|turf|plants?|shrubs?|trees?|palms?|hedges?|landscape)\b/i.test(clause) ? 'overall_out_of_100' : null);
+  const key = (TREND_KEYS.find(([re]) => re.test(clause)) || [])[1];
   const trend = key && trends[key];
   const from = Number(trend?.from?.value);
   const to = Number(trend?.to?.value);
@@ -2141,8 +2070,7 @@ function trendEndsFor(clause, trends) {
   return key === 'water_gap_inches' ? { from: -Math.abs(from), to: -Math.abs(to), gap: true } : { from, to };
 }
 function contradictsTrend(text, facts) {
-  // Tree & Shrub trends too (Codex P1 #5964 r51).
-  const trends = facts?.lawn_report?.trends || facts?.tree_shrub_report?.trends;
+  const trends = facts?.lawn_report?.trends;
   if (!trends || typeof trends !== 'object') return false;
   return clausesOf(text).some((clause) => {
     if (UNCERTAIN_RE.test(clause)) return false;
@@ -2250,34 +2178,6 @@ function deniesConcern(text, facts) {
 }
 const CONCERN_STOP = new Set('the and you your did not was were have has had any about report reported mention mentioned'.split(' '));
 
-// A Tree & Shrub diagnosis row's polarity must hold: "We detected a Ganoderma
-// conk" when the row says none was seen (Codex P1 #5964 r51).
-const DIAGNOSIS_CLEAR = /^(?:no|none|clear|not\s+(?:seen|observed|found|present)|absent|healthy|strong|stable|good|excellent|ok|okay)$/i;
-const PRESENCE_CLAIM = /\bneeds?\s+(?:attention|work|help|care|treatment|watching)\b|\b(?:problem|issue|concern|poor|weak|struggling)\b|\b(?:present|presence|found|seen|detected|visible|observed|spotted|showed|shows|signs?\s+of|has|have|had|there\s+(?:is|are|was|were)|infest\w*|affected|absent|clear\s+of|free\s+of)\b/i;
-const DIAGNOSIS_PRESENT = /^(?:yes|present|detected|confirmed|needs\s+attention|urgent|watch|tracking|deficit)$/i;
-const DIAGNOSIS_GENERIC = new Set('disease diseases pests insects insect health plant plants tree trees shrub shrubs issue issues damage pressure stress overall color foliage'.split(' '));
-function contradictsDiagnosis(text, facts) {
-  // Lawn diagnosis rows too (Codex P1 #5964 r55).
-  const rows = [...asArray(facts?.tree_shrub_report?.diagnosis), ...asArray(facts?.lawn_report?.diagnosis)];
-  if (!rows.length) return false;
-  return clausesOf(text).some((clause) => {
-    const lower = clause.toLowerCase();
-    if (UNCERTAIN_RE.test(lower)) return false;
-    const negated = NOT_CONFIRMED_RE.test(lower) || NEGATION_RE.test(lower);
-    // Only a presence or absence claim is judged, on every row, scored or not:
-    // "Leaf-spot signals were present" against a clear card (Codex P1 #5964 r54).
-    if (!PRESENCE_CLAIM.test(lower)) return false;
-    return rows.some((row) => {
-      const words = String(row.area || '').toLowerCase().split(/[^a-z]+/).filter((word) => word.length > 3 && !DIAGNOSIS_GENERIC.has(word));
-      if (!words.length || !words.every((word) => lower.includes(word.replace(/s$/, '')))) return false;
-      const status = String(row.status || '').trim();
-      const clear = DIAGNOSIS_CLEAR.test(status) || /^\s*no\b|\bnot\s+(?:seen|observed|found|present|visible)\b|\bno\s+(?:\w+\s+){0,3}?(?:signals?|signs?|activity)\b/i.test(String(row.explanation || ''));
-      const present = !clear && DIAGNOSIS_PRESENT.test(status);
-      return (clear && !negated) || (present && negated);
-    });
-  });
-}
-
 // A method verb must fit how_applied even when it is not on a known list:
 // "Alpine WSG was poured" on a sprayed record (Codex P1 #5964 r51).
 const METHOD_SUBJECT = /\b(?:it|this|that|the\s+(?:product|treatment|application|method|material))\b/i;
@@ -2353,7 +2253,6 @@ const SAYS_MISSING = /\b(?:(?:does|do|did)\s*n['’]?o?t\s+(?:say|show|list|ment
 const MEASURED_WORDS = [
   [/\brain\w*/i, /rain/], [/\birrigat\w*|\bsprinkler/i, /irrigation/], [/\bmow\w*|\bheight\b/i, /mowing|height/],
   [/\btotal\s+water\b|\bwater\s+total\b/i, /total/], [/\btarget\b/i, /target/],
-  [/\b(?:overall|health)\s+score\b/i, /overall|plant_health/], [/\bdensity\b/i, /density/],
 ];
 function deniesRecordedTerm(text, { data, facts }) {
   const visit = factText([facts?.report_sections, facts?.findings, facts?.waves_summary, facts?.visit_summary,
@@ -2399,7 +2298,6 @@ const ASK_CHECKS = [
   // The answer may not hand back an access word either (Codex P2 #5964 r56).
   ['access_phrase', (text) => splitSentences(text).some(isAccessSentence) || [...text.matchAll(ACCESS_PHRASE), ...text.matchAll(ACCESS_WORD_IS), ...text.matchAll(ACCESS_VALUE_FIRST), ...text.matchAll(ACCESS_VERB_DEVICE)].length > 0],
   ['lawn_status_claim', (text, { facts }) => contradictsLawnStatus(text, facts)],
-  ['diagnosis_claim', (text, { facts }) => contradictsDiagnosis(text, facts)],
   ['method_claim', (text, { facts }) => statesUnrecordedMethod(text, facts)],
   ['denies_concern', (text, { facts }) => deniesConcern(text, facts)],
   ['denies_ingredient', (text, { facts }) => deniesRecordedIngredient(text, facts)],
@@ -2438,6 +2336,8 @@ const ASK_CHECKS = [
   ['ingredient_claim', statesUnknownIngredient],
   ['unrecorded_product', namesUnrecordedProduct],
   ['unstated_number', statesUnknownNumber],
+  // No score, rating or grade of a lawn or plants, with or without a number (owner 2026-12-22).
+  ['states_a_rating', (text, { data }) => ['lawn', 'tree_shrub'].includes(data?.serviceLine) && statesARating(text)],
   // While the aftercare holds watering, no sentence of the model's own may
   // tell the customer to water (Codex P1 #5964 r7): a required line states
   // the hold itself.
@@ -2782,8 +2682,8 @@ const FIXED_INTENTS = [
   // Re-entry asked in other words: "When is the yard usable?", "Can we use
   // the patio?" (Codex P1 #5964 r70).
   ['reentry', (question) => REENTRY_QUESTION.test(question)],
-  // A legacy lawn page (no reportV2) draws its own trend and "since first
-  // assessment" delta, which the sheet does not carry (Codex P1 #5964 r70).
+  // A legacy lawn page (no reportV2) has no progress facts on the sheet, so the
+  // fixed answer points at the photos (Codex P1 #5964 r70).
   ['legacy_progress', (question, data) => data.serviceLine === 'lawn' && !data.reportV2 && LAWN_PROGRESS_QUESTION.test(question)],
   ['results', (question) => RESULTS_QUESTION.test(question)],
   ['photos', (question) => PHOTO_QUESTION.test(question)],

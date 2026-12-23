@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useEffect, useRef } from "react";
 import { Badge, Card, CardBody, CardHeader, CardTitle } from "../../../../components/ui";
 import { formatDate } from "../config";
@@ -19,7 +20,7 @@ export default function FactCard({ fact, ownerActions, onDone, onStale, onEditin
   const [label, tone] = STATUS_BADGE[fact.status] || STATUS_BADGE.draft;
   const Actions = { draft: DraftActions, approved: ApprovedActions, retired: RetiredActions }[fact.status] || RetiredActions;
   return (
-    <div ref={ref} data-highlighted={highlight || undefined} className={highlight ? "rounded-sm outline outline-2 outline-zinc-900" : undefined}>
+    <div ref={ref} data-highlighted={highlight || undefined} className={highlight ? "rounded-sm outline outline-2 outline-[var(--waves-ocean)]" : undefined}>
     <Card>
       <CardHeader className="flex flex-wrap items-start justify-between gap-2">
         <CardTitle className="text-18">{fact.topic}</CardTitle>

@@ -9,6 +9,7 @@ const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { acquireOccupancyLock, acquireOccupancyLocks, findConflictingVisits } = require('../services/scheduling/occupancy');
 const TwilioService = require('../services/twilio');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { billingTech, fenceTechRoute, techHandlesBilling, billingAccess, alertTechBilling, invoiceForCaller, money, customerOfVisit, customerOfVisitQuery } = require('../services/tech-billing');
 const { recordAuditEvent } = require('../services/audit-log');
 const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
@@ -54,6 +55,7 @@ const planTakenHour = require('../services/scheduling/plan-taken-hour');
 const { invoiceAmountDue, isInvoiceCollectibleStatus } = require('../services/invoice-helpers');
 const { previewText } = require('../utils/visit-notes');
 const { compilePropertyAlerts } = require('../services/nextstop-alerts');
+const { loadPrefsForVisit } = require('../services/call-notes-by-house');
 const {
   serializeScheduleRowNotes,
   toScheduleRowNoteSpread,
@@ -937,6 +939,9 @@ function visitPremiseFields(s) {
     lat: s.visit_lat != null ? Number(s.visit_lat) : null,
     lng: s.visit_lng != null ? Number(s.visit_lng) : null,
     checkInTime: s.check_in_time,
+    // The customer's email bounced (email-bounce-notice markBouncedEmails):
+    // the visit card asks for a new one. Present only when true.
+    ...(s.email_bounced === true ? { emailBounced: true } : {}),
   };
 }
 
@@ -1962,8 +1967,17 @@ async function attachOfficeToldFields(req, rows) {
   }
 }
 
+// The last visit of a prepaid year, not asked about yet: the stop card says to ask. A failed read shows no line.
+async function attachPrepaidYearEnds(rows) {
+  try {
+    const ends = await require('../services/prepaid-year-ask').yearEndsByVisit(db, rows.map((row) => row.id));
+    for (const row of rows) if (ends.has(String(row.id))) row.prepaidYearEnds = ends.get(String(row.id));
+  } catch (err) { logger.warn(`[admin-schedule] prepaid year read failed (${err.code || err.name || 'error'})`); }
+}
+
 async function attachScheduleFeedExtras(req, rows) {
   await attachOfficeToldFields(req, rows);
+  await attachPrepaidYearEnds(rows);
   await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req);
 }
 
@@ -7548,7 +7562,7 @@ router.get('/', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
-    const addonsByServiceId = await loadAddonsByServiceId(services.map((s) => s.id), { forTech: isTechnicianRequest(req) });
+    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id), { forTech: isTechnicianRequest(req) });
     const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
     // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
     const {
@@ -7703,9 +7717,9 @@ router.get('/', async (req, res, next) => {
       let effectivePrefs = null;
       if (s.property_id) {
         effectivePrefs = await PropertyPrefsStore.readEffectivePreferences(db, s.customer_id, s.property_id);
-        prefs = effectivePrefs && !effectivePrefs.error ? effectivePrefs.prefs : null;
+        prefs = await loadPrefsForVisit(db, effectivePrefs && !effectivePrefs.error ? effectivePrefs.prefs : null);
       } else {
-        prefs = await db('property_preferences').where({ customer_id: s.customer_id }).first();
+        prefs = await loadPrefsForVisit(db, await db('property_preferences').where({ customer_id: s.customer_id }).first());
       }
       // Any-line latest keeps the "Last:" card + new-customer detection
       // semantics; the line-scoped record feeds the service dashboard so a
@@ -8373,7 +8387,7 @@ router.get('/week', async (req, res, next) => {
         'technicians.name as tech_name')
       .orderByRaw('COALESCE(route_order, 999), scheduled_services.id');
 
-    const { byDate: servicesByDate, allServices } = bucketWeekServicesByDate(allWeekRows, calendarDays);
+    const { byDate: servicesByDate, allServices } = bucketWeekServicesByDate(await require('../services/email-bounce-notice').markBouncedEmails(allWeekRows), calendarDays);
     // Every visit of the week, in the shape the community-gates lookup reads.
     const weekGateVisits = calendarDays.flatMap(({ dateStr }) => (servicesByDate.get(dateStr) || []).map((s) => ({
       id: s.id, property_id: s.property_id, customer_id: s.customer_id, technician_id: s.technician_id, status: s.status,
@@ -12140,7 +12154,7 @@ router.get('/list', async (req, res, next) => {
       );
     const byDate = (qb) => qb
       .orderBy('scheduled_services.scheduled_date')
-      .orderByRaw('COALESCE(scheduled_services.route_order, 999)');
+      .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.id'); // id: ties never move between pages
     const exactServices = await byDate(listColumns(q)).limit(limit).offset(offset);
 
     // Sound-alike appointments: when the exact search found
@@ -25840,9 +25854,9 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
         // ASSIGNED-TECHNICIAN reads only (isTechnicianRequest): an
         // admin/dispatcher previewing the same stop must not mark a
         // customer's photos "seen" before the technician has actually
-        // opened them. Runs only after the reassignment recheck above
+        // opened them; the Schedule card, which loads by itself, sends peek=1. Runs only after the reassignment recheck above
         // confirms this request still owns the stop.
-        if (isTechnicianRequest(req) && facts.customerFlagged?.length) {
+        if (isTechnicianRequest(req) && req.query.peek !== '1' && facts.customerFlagged?.length) {
           const submissionIds = facts.customerFlagged.map((c) => c.id);
           void db('visit_prep_submissions')
             .whereIn('id', submissionIds)
@@ -25896,7 +25910,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
     const withHomeNote = async (payload) => {
       let out = null;
       try {
-        out = await require('../services/home-note').readHomeNote(svc);
+        out = await require('../services/home-note-photos').withPhotos(await require('../services/home-note').readHomeNote(svc));
       } catch (err) {
         logger.warn(`[admin-schedule] visit-brief home note failed for ${svc.id}: ${err.message}`);
       }
@@ -25908,7 +25922,8 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       const safeNote = (isTechnicianRequest(req) && !allowTechBriefAccessCodes && typeof out.note?.body === 'string')
         ? { ...out.note, body: redactFreeTextAccessCodes(out.note.body) }
         : out.note;
-      return { ...payload, homeNote: { note: safeNote, customerId: out.customerId } };
+      // A photo can show a gate code and cannot be redacted: it goes only to a reader who may see the codes.
+      return { ...payload, homeNote: { note: safeNote, customerId: out.customerId, photos: isTechnicianRequest(req) && !allowTechBriefAccessCodes ? undefined : out.photos } };
     };
     // THE chokepoint for a reassignment or a customer merge/undo during any lookup above: the LAST database operation
     // before the answer goes out, whenever the facts, Away Watch or access-flag lookup ran. The payload may hold live
@@ -25916,7 +25931,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
     // customer the brief was built for (a merge changes the visit's customer while the technician stays assigned).
     // No longer so, or the check itself failing: the whole answer is withheld. All three gates off and no home note looked up: no extra read.
     const stripCodesFromBriefPayload = (payload) => {
-      const next = { ...payload };
+      const next = { ...payload, ...(payload.homeNote && { homeNote: { ...payload.homeNote, photos: undefined } }) };
       delete next.awayWatch;
       const briefCodes = [
         ...Object.values(next.facts?.access?.codes || {}),
@@ -26026,7 +26041,7 @@ router.get('/:id/home-note', async (req, res, next) => {
       .modify((q) => technicianCurrentVisitFilter(req, q))
       .first(HOME_NOTE_VISIT_COLUMNS);
     if (!svc) return homeNoteVisitRefusal(req, res);
-    const out = await HomeNote.readHomeNote(svc);
+    const out = await require('../services/home-note-photos').withPhotos(await HomeNote.readHomeNote(svc));
     // Recheck as the last read before the answer: a note read for a visit reassigned meanwhile is never sent.
     const stillOwned = await db('scheduled_services')
       .where({ 'scheduled_services.id': svc.id, 'scheduled_services.customer_id': svc.customer_id })
@@ -26038,6 +26053,7 @@ router.get('/:id/home-note', async (req, res, next) => {
         && await sameHomeForTechVisitPrefs(db, req.technicianId, stillOwned.customer_id, stillOwned);
       if (!mayReadCodes) {
         out.editable = false;
+        delete out.photos; // a photo can show a gate code and cannot be redacted
         if (typeof out?.note?.body === 'string') {
           const prefs = stillOwned.customer_id
             ? await db('property_preferences').where({ customer_id: stillOwned.customer_id }).first().catch(() => null)
@@ -26050,53 +26066,66 @@ router.get('/:id/home-note', async (req, res, next) => {
     HomeNote.sendHomeNote(res, out);
   } catch (err) { next(err); }
 });
-router.put('/:id/home-note', require('../services/home-note').homeNoteLimiter, async (req, res, next) => {
+// Runs `work(trx, visit)` with the visit row locked and the caller allowed to write this home's note, or answers the refusal.
+async function withWritableHomeNoteVisit(req, work) {
+  if (!isHomeNoteVisitId(req.params.id)) return { status: 404, error: 'Scheduled service not found' };
+  // Required here, not in the file's shared import: that line is part of the handler chain the Intelligence Bar read catalog fingerprints.
+  const { lockOwnedLiveVisit } = require('../services/technician-visit-scope');
+  return db.transaction(async (trx) => {
+    // Same lock order as a customer merge: the customer first, then the visit (the merge locks customers, then repoints visits).
+    // The same scope as the visit-brief read: a visit that is not this technician's is refused here, before any customer lock.
+    const peek = await trx('scheduled_services')
+      .where({ 'scheduled_services.id': req.params.id })
+      .modify((q) => technicianCurrentVisitFilter(req, q))
+      .first('scheduled_services.customer_id');
+    if (!peek) {
+      throw isTechnicianRequest(req)
+        ? Object.assign(new Error('Not assigned to this service'), { status: 403, code: 'service_not_assigned' })
+        : Object.assign(new Error('Service not found'), { status: 404, code: 'not_found' });
+    }
+    if (peek.customer_id) await trx('customers').where({ id: peek.customer_id }).whereNull('deleted_at').forShare().first('id');
+    const svc = await lockOwnedLiveVisit(trx, req, req.params.id, [
+      'id', 'customer_id', 'technician_id', 'status', 'scheduled_date', 'property_id',
+      'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+      'source_estimate_id',
+    ], { allowCompleted: true });
+    if (String(peek.customer_id || '') !== String(svc.customer_id || '')) {
+      return { status: 409, error: 'This visit now belongs to another customer. Reload it.', code: 'customer_changed' };
+    }
+    if (isTechnicianRequest(req)) {
+      const mayReadCodes = technicianMayReadVisitAccessCodes(req, svc)
+        && await sameHomeForTechVisitPrefs(trx, req.technicianId, svc.customer_id, svc);
+      if (!mayReadCodes) {
+        return {
+          status: 403,
+          error: 'Home notes are read-only outside the active visit window at the matching service address.',
+          code: 'home_note_read_only',
+        };
+      }
+    }
+    return work(trx, svc);
+  });
+}
+const homeNoteWriteRoute = (handle) => async (req, res, next) => {
   try {
-    const HomeNote = require('../services/home-note');
-    // Required here, not in the file's shared import: that line is part of the handler chain the Intelligence Bar read catalog fingerprints.
-    const { lockOwnedLiveVisit } = require('../services/technician-visit-scope');
-    if (!isHomeNoteVisitId(req.params.id)) return res.status(404).json({ error: 'Scheduled service not found' });
-    const out = await db.transaction(async (trx) => {
-      // Same lock order as a customer merge: the customer first, then the visit (the merge locks customers, then repoints visits).
-      // The same scope as the visit-brief read: a visit that is not this technician's is refused here, before any customer lock.
-      const peek = await trx('scheduled_services')
-        .where({ 'scheduled_services.id': req.params.id })
-        .modify((q) => technicianCurrentVisitFilter(req, q))
-        .first('scheduled_services.customer_id');
-      if (!peek) {
-        throw isTechnicianRequest(req)
-          ? Object.assign(new Error('Not assigned to this service'), { status: 403, code: 'service_not_assigned' })
-          : Object.assign(new Error('Service not found'), { status: 404, code: 'not_found' });
-      }
-      if (peek.customer_id) await trx('customers').where({ id: peek.customer_id }).whereNull('deleted_at').forShare().first('id');
-      const svc = await lockOwnedLiveVisit(trx, req, req.params.id, [
-        'id', 'customer_id', 'technician_id', 'status', 'scheduled_date', 'property_id',
-        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
-        'source_estimate_id',
-      ], { allowCompleted: true });
-      if (String(peek.customer_id || '') !== String(svc.customer_id || '')) {
-        return { status: 409, error: 'This visit now belongs to another customer. Reload it.', code: 'customer_changed' };
-      }
-      if (isTechnicianRequest(req)) {
-        const mayReadCodes = technicianMayReadVisitAccessCodes(req, svc)
-          && await sameHomeForTechVisitPrefs(trx, req.technicianId, svc.customer_id, svc);
-        if (!mayReadCodes) {
-          return {
-            status: 403,
-            error: 'Home notes are read-only outside the active visit window at the matching service address.',
-            code: 'home_note_read_only',
-          };
-        }
-      }
-      return HomeNote.saveHomeNote(svc, { ...HomeNote.saveInput(req), actor: HomeNote.homeNoteActor(req) }, { conn: trx });
-    });
-    HomeNote.sendHomeNote(res, out);
+    require('../services/home-note').sendHomeNote(res, await handle(req, (work) => withWritableHomeNoteVisit(req, work)));
   } catch (err) {
     if (err && err.code === 'service_not_assigned') return res.status(403).json({ error: err.message, code: err.code });
     if (err && err.code === 'not_found') return res.status(404).json({ error: err.message });
     next(err);
   }
-});
+};
+router.put('/:id/home-note', require('../services/home-note').homeNoteLimiter, homeNoteWriteRoute((req, authorize) => {
+  const HomeNote = require('../services/home-note');
+  return authorize((trx, svc) => HomeNote.saveHomeNote(svc, { ...HomeNote.saveInput(req), actor: HomeNote.homeNoteActor(req) }, { conn: trx }));
+}));
+// Photos beside the note (services/home-note-photos.js), under the note's own write check.   body { data (base64), expectedCustomerId }
+router.post('/:id/home-note/photos', require('../services/home-note').homeNoteLimiter, homeNoteWriteRoute((req, authorize) => (
+  require('../services/home-note-photos').addPhoto({ ...req.body, actor: require('../services/home-note').homeNoteActor(req) }, authorize)
+)));
+router.delete('/:id/home-note/photos/:photoId', require('../services/home-note').homeNoteLimiter, homeNoteWriteRoute((req, authorize) => (
+  require('../services/home-note-photos').removePhoto({ photoId: req.params.photoId, actor: require('../services/home-note').homeNoteActor(req) }, authorize)
+)));
 
 // POST /api/admin/schedule/:id/access-flags/:questionId   body { verdict: 'right' | 'wrong', evidenceId }
 // The technician's tap on one visit access flag (GATE_VISIT_ACCESS_FLAGS=on; off or shadow = 404). `evidenceId` is
@@ -26324,9 +26353,9 @@ router.get('/:id/estimate-source', async (req, res, next) => {
     }
     if (req.query.completion === '1') {
       if (!isEnabled('completionServicePricing')) return res.json({ completionPricing: null });
-      const { loadCompletionPricing } = require('../services/completion-pricing');
+      const { loadCompletionPricing, completionPricingAnswer } = require('../services/completion-pricing');
       const result = await loadCompletionPricing(req.params.id, { role: req.techRole });
-      return res.json({ completionPricing: result.view });
+      return res.json({ completionPricing: completionPricingAnswer(result.view, req.techRole) });
     }
     const svc = await db('scheduled_services')
       .where({ 'scheduled_services.id': req.params.id })
@@ -26829,10 +26858,12 @@ async function resolveAcceptedSwitchTarget(scheduledServiceId, conn = db) {
 // the appointment sheet's "switch this accepted customer to annual prepay"
 // action. Same rule as `enabled` — the sheet renders the action only on true,
 // never an offered choice that no-ops while the lane is dark.
-router.get('/annual-prepay-availability', requireAdmin, async (_req, res, next) => {
+// A technician who handles billing (tech-billing.js) gets switchEnabled only: the
+// prepay-on-book control belongs to the office's New Appointment form.
+router.get('/annual-prepay-availability', (req, res, next) => (techHandlesBilling(req) ? next() : requireAdmin(req, res, next)), async (req, res, next) => {
   try {
     res.json({
-      enabled: isEnabled('prepayOnBook'),
+      enabled: req.techRole === 'technician' ? false : isEnabled('prepayOnBook'),
       switchEnabled: isEnabled('onsitePrepaySwitch'),
     });
   } catch (err) { next(err); }
@@ -27446,7 +27477,7 @@ async function computeAnnualPrepayPreview(query, conn = db, { switchLane: switch
 // prepay-switch endpoint can run the SAME eligibility+pricing computation
 // server-side instead of trusting a payload the client carried over from an
 // earlier preview call.
-router.get('/annual-prepay-preview', requireAdmin, async (req, res, next) => {
+router.get('/annual-prepay-preview', billingAccess(customerOfVisitQuery), async (req, res, next) => {
   try {
     const out = await computeAnnualPrepayPreview(req.query);
     if (out.httpStatus) return res.status(out.httpStatus).json(out.httpBody);
@@ -27512,7 +27543,7 @@ function prepaySwitchMatchesExpected(live, expected) {
 // payable") and nothing is voided here. Paying the prepay closes it
 // (annual-prepay-renewals closeAcceptInvoiceReplacedByPaidTerm).
 async function runPrepaySwitch({
-  visitId, acknowledgeNoticedAmount, actor, switchLane, expected, auditSource, payPageInvoiceId = null,
+  visitId, acknowledgeNoticedAmount, actor, switchLane, expected, auditSource, payPageInvoiceId = null, tech,
 }) {
   // Server-derived eligibility + pricing — the same computation the sheet
   // previewed, re-run fresh so nothing stale or client-shaped is minted.
@@ -27884,9 +27915,7 @@ async function runPrepaySwitch({
             || ['void', 'cancelled', 'canceled', 'refunded'].includes(String(bound.status || '').toLowerCase());
         }
         if (!rebindable) {
-          const err = new Error('An existing annual prepay term is still bound to another invoice — resolve it from Customer 360');
-          err.switchConflict = true;
-          throw err;
+          throw Object.assign(new Error('An existing annual prepay term is still bound to another invoice — resolve it from Customer 360'), { switchConflict: true });
         }
         await trx('annual_prepay_terms')
           .where({ id: term.id })
@@ -27894,7 +27923,7 @@ async function runPrepaySwitch({
         term.prepay_invoice_id = invoice.id;
       }
       mintedTerm = term;
-
+      await fenceTechRoute(trx, tech, lockCustomerId);
     });
   } catch (err) {
     if (err && err.annualPrepayOverlap) return { httpStatus: 409, httpBody: err.annualPrepayOverlap };
@@ -27935,7 +27964,12 @@ async function runPrepaySwitch({
   return { invoice, voided, term: mintedTerm, mintPayload, customerId: target.anchor.customer_id || target.visit.customer_id };
 }
 
-router.post('/:id/prepay-switch', requireAdmin, async (req, res, next) => {
+// One bell per invoice the undo just re-created; a retry that finds it already there mints nothing and rings nothing.
+async function bellForRestored(req, invoice) {
+  if (invoice) await alertTechBilling(req, { invoice, what: `${money(invoice.total)} restored invoice`, did: 'cancelled a prepay, which put back the bill' });
+}
+
+router.post('/:id/prepay-switch', billingAccess(customerOfVisit), async (req, res, next) => {
   try {
     if (!isEnabled('onsitePrepaySwitch')) return res.status(404).json({ error: 'Not found' });
     const out = await runPrepaySwitch({
@@ -27943,9 +27977,11 @@ router.post('/:id/prepay-switch', requireAdmin, async (req, res, next) => {
       acknowledgeNoticedAmount: req.body?.acknowledgeNoticedAmount === true,
       actor: { id: req.technicianId || null, name: req.technician?.name || null },
       auditSource: 'on-site switch',
+      tech: billingTech(req),
     });
     if (out.httpStatus) return res.status(out.httpStatus).json(out.httpBody);
-    res.status(201).json({ invoice: out.invoice, voided: out.voided });
+    await alertTechBilling(req, { invoice: out.invoice, what: `${money(out.invoice.total)} annual prepay`, did: 'switched them to a prepaid year' });
+    res.status(201).json({ invoice: invoiceForCaller(req, out.invoice), voided: out.voided });
   } catch (err) { next(err); }
 });
 
@@ -27966,7 +28002,7 @@ router.post('/:id/prepay-switch', requireAdmin, async (req, res, next) => {
 // claims success ONLY on this answer; a paid-but-pending state is repaired
 // synchronously here (the sync is idempotent) before answering. Ungated like
 // the undo: it is read-and-repair for switches already in flight.
-router.get('/:id/prepay-switch/status', requireAdmin, async (req, res, next) => {
+router.get('/:id/prepay-switch/status', billingAccess(customerOfVisit), async (req, res, next) => {
   try {
     const invoiceId = String(req.query.invoiceId || '').trim();
     if (!invoiceId) return res.status(400).json({ error: 'invoiceId is required' });
@@ -28030,7 +28066,7 @@ router.get('/:id/prepay-switch/status', requireAdmin, async (req, res, next) => 
 // endpoint is admin-only, provenance-bound, marker-idempotent, and refuses
 // under any live prepay term, so keeping it reachable while the lane is dark
 // exposes nothing new; only NEW switches (preview + mint) are gated.
-router.post('/:id/prepay-switch/undo', requireAdmin, async (req, res, next) => {
+router.post('/:id/prepay-switch/undo', billingAccess(customerOfVisit), async (req, res, next) => {
   try {
     const target = await resolveAcceptedSwitchTarget(req.params.id);
     if (!target.ok) return res.status(target.status || 409).json({ error: target.blockReason });
@@ -28049,8 +28085,7 @@ router.post('/:id/prepay-switch/undo', requireAdmin, async (req, res, next) => {
     // nothing. No estimate origin ⇒ nothing was superseded ⇒ nothing to
     // restore.
     const provenance = target.estimateId ? acceptProvenanceRe(target.estimateId) : null;
-    const restored = [];
-    const failed = [];
+    const restored = [], failed = [];
     for (const id of ids) {
       // IDEMPOTENT + TRANSACTIONAL (Codex P0 r3): the voided row is locked,
       // the restore-marker check and the re-mint commit together, and the
@@ -28107,9 +28142,7 @@ router.post('/:id/prepay-switch/undo', requireAdmin, async (req, res, next) => {
           if (!provenance || !provenance.test(String(row.notes || ''))) return { skipped: true };
           const supersededBy = /\[prepay-switch-superseded-by:([^\]]+)\]/.exec(String(row.notes || ''));
           if (!supersededBy) return { skipped: true };
-          const prepayRow = await trx('invoices')
-            .where({ id: supersededBy[1] })
-            .first('id', 'status');
+          const prepayRow = await trx('invoices').where({ id: supersededBy[1] }).first('id', 'status');
           const prepayDead = !!prepayRow
             && ['void', 'cancelled', 'canceled', 'refunded'].includes(String(prepayRow.status || '').toLowerCase());
           // Surfaced, not silently skipped (Codex P0 r17): the operator must
@@ -28182,6 +28215,7 @@ router.post('/:id/prepay-switch/undo', requireAdmin, async (req, res, next) => {
           if (lines.length === 0) return { failed: { id, invoiceNumber: row.invoice_number || null, error: 'no readable line items' } };
           let recreated;
           try {
+            await fenceTechRoute(trx, billingTech(req), undoCustomerId);
             recreated = await InvoiceService.create({
               database: trx,
               customerId: row.customer_id,
@@ -28195,12 +28229,12 @@ router.post('/:id/prepay-switch/undo', requireAdmin, async (req, res, next) => {
               dueDate: etDateString(),
             });
           } catch (createErr) {
-            // Caught INSIDE the transaction so the failure report keeps the
-            // row's identity; nothing was written, so committing is a no-op.
+            // Caught INSIDE the transaction: the report keeps the row's identity, and nothing was written.
             return { failed: { id, invoiceNumber: row.invoice_number || null, error: createErr.message } };
           }
-          return { restored: { replacedInvoiceId: id, invoiceId: recreated?.id || null, invoiceNumber: recreated?.invoice_number || null } };
+          return { minted: recreated, restored: { replacedInvoiceId: id, invoiceId: recreated?.id || null, invoiceNumber: recreated?.invoice_number || null } };
         });
+        await bellForRestored(req, outcome.minted);
         if (outcome.restored) restored.push(outcome.restored);
         else if (outcome.failed) failed.push(outcome.failed);
       } catch (err) {
@@ -29195,7 +29229,7 @@ router.post('/generate-report', async (req, res) => {
     const crypto = require('crypto');
     const { buildReportCopyContext } = require('../services/service-report/report-copy-context');
     const {
-      scheduledServiceId, lawnAssessmentId, customerName, serviceType, technicianName, serviceDate, arrivalTime,
+      scheduledServiceId, customerName, serviceType, technicianName, serviceDate, arrivalTime,
       serviceNotes: rawServiceNotes, productsApplied, products,
       areasServiced, actionsCompleted, observations: rawObservations, recommendations: rawRecommendations,
       customerInteraction, customerConcern, pestActivityRating, photoCount,
@@ -29236,7 +29270,7 @@ router.post('/generate-report', async (req, res) => {
     // The technician's station statuses (gate on, a bait station form): a serviced
     // station under the completed work, the rest under what the technician
     // observed (visit-station-facts.js stationChecksWriterLines).
-    const stationLines = await require('../services/visit-station-facts').stationChecksWriterLinesForVisit(db, { scheduledServiceId, structuredFindings, stationChecks });
+    const stationLines = await require('../services/visit-station-facts').stationChecksWriterLinesForVisit(db, { scheduledServiceId, structuredFindings, stationChecks, inspectionOnly: req.body.stationInspectionOnly === true });
     const asArray = (v) => (Array.isArray(v) ? v.filter(Boolean).map((x) => String(x).trim()).filter(Boolean) : []);
     const areas = asArray(areasServiced);
     const actions = asArray(actionsCompleted);
@@ -29281,27 +29315,6 @@ router.post('/generate-report', async (req, res) => {
     // visit input and may open generation (never the summary alone, and
     // never without at least one caption — matches the labeled grounding
     // block below, which only renders with captions present).
-    // A confirmed photo-scored lawn assessment is substantive input on its
-    // own — but only a VALIDATED one (exists, tech-confirmed, linked to the
-    // authorized visit). A stale/crafted id must not open the gate for an
-    // otherwise-empty request the grounding would later reject fail-soft.
-    let hasValidLawnAssessment = false;
-    if (scheduledServiceId && lawnAssessmentId !== null) {
-      try {
-        // Explicit id → validate that exact row. Absent field (failed client
-        // lookup / legacy caller / scores-only visit) → validate the same
-        // visit-linked row the grounding fallback will use, so the documented
-        // fallback stays reachable. Explicit null (retake pending) counts as
-        // no assessment.
-        hasValidLawnAssessment = !!(await db('lawn_assessments')
-          .where({
-            ...(lawnAssessmentId ? { id: lawnAssessmentId } : {}),
-            service_id: scheduledServiceId,
-            confirmed_by_tech: true,
-          })
-          .first('id'));
-      } catch { /* fail toward not-substantive */ }
-    }
     // Typed completion findings (unified Generate action, owner 2026-08-15 —
     // the recommendations-only findings-recap draft is retired). Shape-check
     // only here; the prompt block is assembled further down ONLY after the
@@ -29386,7 +29399,6 @@ router.post('/generate-report', async (req, res) => {
       || concernText.length > 0
       || ratingNum !== null
       || typedHasFindingInput
-      || hasValidLawnAssessment
       // Provisional, like companion input: submitted promise marks keep the
       // request alive to grounding, and only marks that resolve against the
       // customer's open promises open generation (re-checked below).
@@ -29435,8 +29447,8 @@ router.post('/generate-report', async (req, res) => {
     // below restore the EXACT prior wording when the gate is off; only the
     // gate-on branch mentions TECHNICIAN PHOTO OBSERVATIONS.
     const invalidObservationsProvenanceClause = photoContentLive
-      ? 'Three narrowly scoped sources may also be used, each with its own limited provenance: tech-confirmed LAWN ASSESSMENT scores (from GROUNDING CONTEXT) are verified findings for this visit and may support their supplied deltas; TREE & SHRUB REVIEWED PHOTO SIGNALS (from GROUNDING CONTEXT) may describe reviewed visual appearances only; TECHNICIAN PHOTO OBSERVATIONS below may reference what a specific photo shows ("the photo under the kitchen sink shows droppings") but never upgrades that observation into a confirmed finding, diagnosis, or completed work beyond what the photo visibly shows. None of these three establish a diagnosis, confirmed cause, observed pest species, or completed work.'
-      : 'Two narrowly scoped sources may also be used from GROUNDING CONTEXT: tech-confirmed LAWN ASSESSMENT scores are verified findings for this visit and may support their supplied deltas; TREE & SHRUB REVIEWED PHOTO SIGNALS may describe reviewed visual appearances only, with their photo-signal provenance. Tree photo signals never establish a diagnosis, confirmed cause, observed pest species, or completed work.';
+      ? 'Two narrowly scoped sources may also be used, each with its own limited provenance: TREE & SHRUB REVIEWED PHOTO SIGNALS (from GROUNDING CONTEXT) may describe reviewed visual appearances only; TECHNICIAN PHOTO OBSERVATIONS below may reference what a specific photo shows ("the photo under the kitchen sink shows droppings") but never upgrades that observation into a confirmed finding, diagnosis, or completed work beyond what the photo visibly shows. Neither establishes a diagnosis, confirmed cause, observed pest species, or completed work.'
+      : 'One narrowly scoped source may also be used from GROUNDING CONTEXT: TREE & SHRUB REVIEWED PHOTO SIGNALS may describe reviewed visual appearances only, with their photo-signal provenance. Tree photo signals never establish a diagnosis, confirmed cause, observed pest species, or completed work.';
     const photoCountProvenanceNote = photoContentLive
       ? 'use only separately supplied TREE & SHRUB REVIEWED PHOTO SIGNALS or a TECHNICIAN PHOTO OBSERVATIONS block below, each with its own limited provenance — never infer unseen photo contents'
       : 'use only separately supplied TREE & SHRUB REVIEWED PHOTO SIGNALS with their limited provenance, never infer unseen photo contents';
@@ -29975,9 +29987,8 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
       // gate open for callers the ownership branch refused, generating a
       // generic report with none of the submitted findings.
       || primaryTypedConfirmed
-      || hasValidLawnAssessment
       || treeShrubTechFindingsGrounded
-      || Object.keys(treeShrubReviewGrounding?.scores || {}).length > 0
+      || Object.keys(treeShrubReviewGrounding?.signs || {}).length > 0
       || promptPhotoCaptions.length > 0;
     // The technician's promise marks, resolved against this customer's open
     // promises (owner "ok yes add these" 2026-10-01): with the writer rules
@@ -30008,14 +30019,6 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
     try {
       const ctx = await buildReportCopyContext({
         customerId: groundingCustomerId,
-        // Only pass the visit linkage when the caller was authorized for
-        // service grounding (groundingCustomerId is set on that same path).
-        scheduledServiceId: groundingCustomerId ? scheduledServiceId : null,
-        // The closeout sends its CURRENT confirmation state: an id grounds
-        // exactly that row; explicit null means a retake is pending (the old
-        // confirmed row is superseded — no today section); absent (legacy
-        // caller) falls back to the visit-linked lookup.
-        lawnAssessmentId: groundingCustomerId ? lawnAssessmentId : undefined,
         treeShrubReviewGrounding,
         serviceType: groundingServiceType,
         serviceLine: null, // derived from the server-side service type, not the body
@@ -30052,7 +30055,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
       });
     }
 
-    if (Object.keys(treeShrubReviewGrounding?.scores || {}).length > 0
+    if (Object.keys(treeShrubReviewGrounding?.signs || {}).length > 0
       && !contextSignals.hasTreeShrubReviewedPhotoSignals) {
       return res.status(503).json({
         error: 'Tree & shrub photo review grounding is unavailable right now — try Generate again in a moment.',
@@ -30066,37 +30069,6 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
         error: 'Tree & shrub photo review grounding is unavailable right now — try Generate again in a moment.',
         code: 'tree_shrub_review_grounding_unavailable',
         retryable: true,
-      });
-    }
-
-    // Scores-only requests live or die by the assessment grounding: when the
-    // validated assessment was the ONLY substantive input and the grounding
-    // load then failed (or resolved to retake-pending), there is nothing real
-    // to write from — reject instead of returning generic copy the closeout
-    // would cache as this visit's report.
-    const assessmentWasOnlyInput = hasValidLawnAssessment
-      && !(serviceNotes || '').trim()
-      && !productsText.length
-      && !areas.length && !actions.length && !obs.length && !recs.length
-      && !concernText.length
-      && ratingNum === null
-      // Only PROFILE-AUTHORIZED customer-facing typed input counts here —
-      // internal_only companion facts never reach the prompt, so they must
-      // not defeat the assessment-only retryable 503 (codex r30; the
-      // primary term is the confirmed flag for the same reason, r72).
-      && !(primaryTypedConfirmed || companionCustomerInput)
-      // Reviewed photo captions are substantive on their own (pre-push P2,
-      // Codex #5145 r2) — cappedPhotoCaptions is only ever non-empty when
-      // the gate is on AND at least one caption survived capping, so a gate
-      // check here would be redundant. A request grounded by captions must
-      // proceed on the photo block even when the assessment load itself
-      // fails; only a TRUE assessment-only request (no captions either)
-      // still 503s retryable.
-      && !promptPhotoCaptions.length;
-    if (assessmentWasOnlyInput && !contextSignals.hasCurrentLawnAssessment) {
-      return res.status(503).json({
-        error: 'Lawn assessment grounding is unavailable right now — try again in a moment.',
-        code: 'lawn_assessment_grounding_unavailable',
       });
     }
 
@@ -30353,18 +30325,6 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
       ...(writerRulesOn ? { maxTokens: 2000, requireSections: true, repairNote } : {}),
     });
     if (!generated.ok) {
-      // Assessment-only requests carry no structured facts the deterministic
-      // fallback can echo — generic completed-service prose without the
-      // scores must not become this visit's report. Fail retryable instead.
-      if (assessmentWasOnlyInput) {
-        logger.warn('[generate-report] both AI providers missed on an assessment-only request; refusing deterministic fallback', {
-          failures: generated.failures,
-        });
-        return res.status(503).json({
-          error: 'AI report generation is temporarily unavailable. Your existing service notes were not changed.',
-          retryable: true,
-        });
-      }
       // Under the writer rules the last-resort copy echoes only recorded
       // items the rules allow: an item with a timeframe, price, amount or
       // other forbidden term is left out rather than published, and free-text

@@ -1,0 +1,5 @@
+[
+  { "key": "small", "label": "Small", "hint": "8 to 10 ft wide", "lb": 0.5 },
+  { "key": "medium", "label": "Medium", "hint": "11 to 15 ft wide", "lb": 1 },
+  { "key": "large", "label": "Large", "hint": "16 ft or wider", "lb": 2 }
+]

@@ -13,7 +13,7 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { heardAboutFromCallReferral } = require('./heard-about');
+const { STAFF_EDITED_HEARD_ABOUT_SQL, heardAboutFillIfEmpty, heardAboutFromCallReferral } = require('./heard-about');
 const { applyAssignable, isAssignable, assertAssignableTechnician } = require('./technician-eligibility');
 const MODELS = require('../config/models');
 const twilio = require('twilio');
@@ -61,6 +61,8 @@ const {
   stampCallSmsClearanceAndRequestCard,
   runSuppressedDeliveryCardAutoSecure,
 } = require('./call-billing-payer-guard');
+const { strongLinkMayBook, visitOfCall, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
+const { callerLookup, linkCallBySecondPhone, secondPhoneState, callerBooking, isSecondPhoneLinked } = require('./call-second-phone');
 const {
   REBINDABLE_PENDING_SQL,
   rethrowIfAbort,
@@ -220,7 +222,8 @@ function recoveryMarkerPayload(db, passStamp) {
     : db.raw('(coalesce(payload, \'{}\'::jsonb) - \'extraction_model\' - \'extraction_prompt_version\') || ?::jsonb',
       [JSON.stringify({ recovery_superseded_at: new Date().toISOString() })]);
 }
-const { detectContactDictationSignals, spellingCollapseSignals, decodeDictatedContacts, nameSpellingCardDecision, spouseCallerIsNotAccountHolder, unsettledNameDifferences, nameSpellingCardPayload, CONTACT_DICTATION_TRANSCRIPTION_PROMPT } = require('./contact-dictation');
+const { detectContactDictationSignals, spellingCollapseSignals, decodeDictatedContacts, nameSpellingCardDecision, spouseCallerIsNotAccountHolder, unsettledNameDifferences, nameSpellingCardPayload } = require('./contact-dictation');
+const { runContactPass } = require('./call-contact-pass');
 const { applyQuarantineArbiterVerdict, scrubSecondaryEmailFromCaller, buildDeferredStreetClarify, resolveDictationSecondaryGuard: runDictationSecondaryGuard, resolveStreetClarifyOwed: runStreetClarifyOwed } = require('./call-contact-clarify-guards');
 const { arbitrateQuarantinedEmail } = require('./contact-quarantine-arbiter');
 const { screenCallEmail, deadDomainQuestion } = require('./call-email-checks');
@@ -623,7 +626,7 @@ async function recheckCallBookingConflicts({
 }
 const OPENAI_TRANSCRIPTIONS_API = 'https://api.openai.com/v1/audio/transcriptions';
 const OPENAI_RESPONSES_API = 'https://api.openai.com/v1/responses';
-const OPENAI_TRANSCRIPTION_MODEL = process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-4o-transcribe-diarize';
+const OPENAI_TRANSCRIPTION_MODEL = process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-transcribe';
 const OPENAI_TRANSCRIPT_LABEL_MODEL = process.env.OPENAI_TRANSCRIPT_LABEL_MODEL || process.env.OPENAI_MODEL || 'gpt-5-mini';
 const OPENAI_COMPLETENESS_FALLBACK_SECONDS = Number(process.env.OPENAI_COMPLETENESS_FALLBACK_SECONDS) || 600;
 const OPENAI_COMPLETENESS_FALLBACK_CHARS = Number(process.env.OPENAI_COMPLETENESS_FALLBACK_CHARS) || 7000;
@@ -5890,13 +5893,12 @@ async function missingFirstNameCardStillOpen(conn, callLogId) {
   return !!card;
 }
 
-// Is this call's card for `reasonCode` still open? Finalization judges an early-filed card's review
-// reason on this, so staff settling it first never reopens call_log.review_status.
-async function callCardStillOpen(conn, callLogId, reasonCode) {
-  const card = await conn('triage_items')
-    .where({ call_log_id: callLogId, reason_code: reasonCode })
-    .whereIn('status', ['open', 'in_progress']).first('id');
-  return !!card;
+// Which of these review reasons, raised earlier in the pass, no longer have an open card? Finalization judges an early-filed
+// card's reason on this, so staff settling it first never reopens call_log.review_status.
+async function settledCardReasons(conn, callLogId, raised, reasons) {
+  const open = await conn('triage_items').where({ call_log_id: callLogId }).whereIn('reason_code', reasons)
+    .whereIn('status', ['open', 'in_progress']).pluck('reason_code');
+  return reasons.filter((r) => raised.includes(r) && !open.includes(r));
 }
 
 async function findCustomerForCallContact(phone, extracted = {}, opts = {}) {
@@ -6184,7 +6186,7 @@ async function closeDayBeforeAfterBookingText({ scheduledServiceId, scheduledDat
   }
 }
 
-async function registerScheduleSideEffects({ scheduledServiceId, customerId, scheduledDate, windowStart, serviceType, closeReminderWindows = false, callbackNumberHoldActive = false, disclaimedPhone = null, callLogId = null }) {
+async function registerScheduleSideEffects({ scheduledServiceId, customerId, scheduledDate, windowStart, serviceType, sendConfirmation, closeReminderWindows = false, callbackNumberHoldActive = false, disclaimedPhone = null, callLogId = null }) {
   // Codex round-2 finding #4 (PR #4807), tightened round 3: the AUTHORITATIVE
   // stamp for the two main call-booking paths (fresh insert, idempotency-
   // conflict reuse) now lands INSIDE the booking transaction itself
@@ -6263,7 +6265,8 @@ async function registerScheduleSideEffects({ scheduledServiceId, customerId, sch
         // reminder at a fabricated start — the cron must never text a time
         // nobody chose (Codex #3361 r24 P1; same rule the confirm hook's
         // registration leg applies).
-        { sendConfirmation: false, closeReminderWindows }
+        // sendConfirmation: only a second-phone booking (call-second-phone.js), which sends no text of its own below.
+        { sendConfirmation: !!sendConfirmation, closeReminderWindows }
       );
     } catch (err) {
       logger.error(`[call-proc] Appointment reminder registration failed: ${err.message}`);
@@ -6762,6 +6765,14 @@ const STAMPED_LEAD_RESTORE_FIELDS = [
   'is_qualified', 'status', 'next_follow_up_at', 'customer_id',
 ];
 
+// Puts a field back only while it still holds this call's value. An answer staff
+// ever picked is theirs, even when it is the same answer this call wrote.
+function stampedLeadRestoreSql(f) {
+  const cast = STAMPED_LEAD_FIELD_CASTS[f] || '';
+  const guard = f === 'heard_about' ? ` AND NOT ${STAFF_EDITED_HEARD_ABOUT_SQL}` : '';
+  return `${f} = CASE WHEN ${f} IS NOT DISTINCT FROM ?${cast}${guard} THEN ?${cast} ELSE ${f} END`;
+}
+
 // Key-sorted deep copy so two JSON values that are structurally equal
 // serialize to the SAME string. The prior side of a ledger snapshot comes
 // back through PostgreSQL's JSONB (which re-keys objects), while the
@@ -6819,11 +6830,12 @@ const FILL_ONLY_LEAD_FIELDS = ['phone', 'first_name', 'last_name', 'email', 'add
 
 function dropFilledLeadColumns(leadUpdates, lockedLead) {
   if (!lockedLead || !leadUpdates) return leadUpdates;
-  const stillEmpty = (v) => v === null || v === undefined || v === '';
+  // heard_about '' = staff cleared it, and it stays cleared (heard-about.js).
+  const stillEmpty = (v, f) => v === null || v === undefined || (v === '' && f !== 'heard_about');
   let out = leadUpdates;
   for (const f of FILL_ONLY_LEAD_FIELDS) {
     if (!Object.prototype.hasOwnProperty.call(out, f)) continue;
-    if (stillEmpty(lockedLead[f])) continue;
+    if (stillEmpty(lockedLead[f], f)) continue;
     if (out === leadUpdates) out = { ...leadUpdates };
     delete out[f];
   }
@@ -7341,8 +7353,7 @@ async function clearStampAndRestoreLead(call, procToken, callSid, existingTrx = 
       for (const f of STAMPED_LEAD_RESTORE_FIELDS) {
         if (!Object.prototype.hasOwnProperty.call(writtenState, f)) continue;
         if (ownedByLater.has(f)) continue;
-        const cast = STAMPED_LEAD_FIELD_CASTS[f] || '';
-        frags.push(`${f} = CASE WHEN ${f} IS NOT DISTINCT FROM ?${cast} THEN ?${cast} ELSE ${f} END`);
+        frags.push(stampedLeadRestoreSql(f));
         binds.push(writtenState[f] ?? null, (Object.prototype.hasOwnProperty.call(priorState, f) ? priorState[f] : null) ?? null);
       }
       if (frags.length) {
@@ -10162,8 +10173,8 @@ function labeledTranscriptPreservesWords(original, labeled) {
 
 // ── Primary transcription via OpenAI (multipart upload) ──
 // opts.model/opts.prompt override the defaults for secondary passes (the
-// contact-dictation pass runs gpt-4o-transcribe with a dictation-focused
-// prompt). NOTE: gpt-4o-transcribe-diarize does NOT support the prompt
+// contact pass's OpenAI leg sends a dictation-focused prompt, see
+// call-contact-pass.js). NOTE: gpt-4o-transcribe-diarize does NOT support the prompt
 // parameter (or logprobs/timestamp_granularities) — prompting only ever
 // applies on non-diarize models, which is why the branch below exists.
 async function transcribeWithOpenAI(audioBuffer, opts = {}) {
@@ -10352,10 +10363,28 @@ function propagationExpectedSeconds(call) {
   return withinPropagationWindow ? (recordingDurationSeconds(call || {}) || null) : null;
 }
 
+// The second listen (Google, then OpenAI), card numbers scrubbed: see call-contact-pass.js.
+// `firstListen` is the transcript of the SAME audio, or null when there is none to compare with.
+function contactPass(audioBuffer, { call, firstListen, reportDown }) {
+  return runContactPass(audioBuffer, {
+    transcribeOpenAI: transcribeWithOpenAI,
+    reportDown,
+    problemWith: (text) => {
+      if (isImplausibleTranscript(text, recordingDurationSeconds(call || {}))) return 'more words than the recording can hold';
+      if (spokenCharCount(text) < spokenCharCount(firstListen) * CONTACT_PASS_MIN_SHARE) return 'stopped early';
+      return null;
+    },
+  });
+}
+// A second listen with under half the first one's words stopped early. The 95 passes of Nov-Dec 2026
+// ran from 0.76 to about 1; a long test clip came back "completed" with its first few lines only.
+const CONTACT_PASS_MIN_SHARE = 0.5;
+
 // One extra dictation-focused transcription pass over the call audio, scrubbed like the primary.
 // Returns { text, model, chars } or, when this pass is the first leg to hear a card number,
 // { pan: true, panCount } with no text: the caller quarantines the recording and decodes nothing.
-async function lateContactPass(call) {
+// { failure } alone means no engine gave usable words.
+async function lateContactPass(call, firstListen) {
   let buffer;
   try {
     buffer = await downloadRecording(call.recording_url, { expectedSeconds: propagationExpectedSeconds(call) });
@@ -10365,15 +10394,10 @@ async function lateContactPass(call) {
     logger.warn(`[call-proc] late contact pass: recording not ready, pass skipped: ${err.message}`);
     return null;
   }
-  const second = await transcribeWithOpenAI(buffer, {
-    model: process.env.OPENAI_CONTACT_PASS_MODEL || 'gpt-4o-transcribe',
-    prompt: CONTACT_DICTATION_TRANSCRIPTION_PROMPT,
-  });
-  if (!second?.text) return null;
-  const scrubbed = scrubPansDetailed(second.text);
-  const panCount = Math.max(Number(second.panCount || 0), scrubbed.count);
-  if (panCount > 0) return { pan: true, panCount };
-  return { text: scrubbed.text, model: second.model || null, chars: scrubbed.text.length };
+  const second = await contactPass(buffer, { call, firstListen });
+  if (second.panCount > 0) return { pan: true, panCount: second.panCount };
+  if (!second.text) return { failure: second.failure };
+  return { text: second.text, model: second.model, chars: second.text.length, failure: second.failure };
 }
 
 // The same card-number handling the normal wrapper and the choke-point scrub use: quarantine the
@@ -10416,7 +10440,7 @@ async function lateContactPassTrigger({ call, contactPhone, transcription, extra
 // wrapper could not see before the extraction existed (the near miss): one late second pass on a
 // fresh, verified download. A pass that hears a card number is quarantined and nothing is decoded.
 // Fail-open: any failure leaves the decoder off. `late` carries what the caller must persist;
-// `panCount` means the recording is gone.
+// `panCount` means the recording is gone; `failure` (only when set) says why no engine could listen.
 async function contactDecoderGate(args) {
   const { call, transcription, contactPassTranscript, callSid } = args;
   const off = { run: false, lateContactPass: null, late: null, panCount: 0 };
@@ -10427,9 +10451,10 @@ async function contactDecoderGate(args) {
     const trigger = await lateContactPassTrigger(args);
     if (!trigger) return off;
     logCollapseTrigger(trigger, callSid, 'decoder');
-    const late = await lateContactPass(call);
+    const late = await lateContactPass(call, args.recordedText || transcription);
     if (late?.pan) return { ...off, panCount: await quarantineLatePanPass(call, late.panCount) };
-    return late ? { ...off, run: true, lateContactPass: late.text, late } : off;
+    if (late?.text) return { ...off, run: true, lateContactPass: late.text, late };
+    return late?.failure ? { ...off, failure: late.failure } : off;
   } catch (err) {
     logger.warn(`[call-proc] spelling collapse decoder gate skipped for ${maskSid(callSid)}: ${err.message}`);
     return off;
@@ -10455,7 +10480,12 @@ function lateContactPassMeta({ provenanceMetadata, gate }) {
   if (gate.panCount > 0) {
     return { pan_detected: true, pan_count: Math.max(Number(provenanceMetadata?.pan_count || 0), gate.panCount) };
   }
-  return { contact_pass_model: gate.late.model, contact_pass_chars: gate.late.chars };
+  if (!gate.late) return { contact_pass_failure: gate.failure };
+  return {
+    contact_pass_model: gate.late.model,
+    contact_pass_chars: gate.late.chars,
+    ...(gate.late.failure ? { contact_pass_failure: gate.late.failure } : {}),
+  };
 }
 
 // Written through the same token-fenced, quarantine-preserving metadata write as the main
@@ -10464,7 +10494,7 @@ function lateContactPassMeta({ provenanceMetadata, gate }) {
 // composite relay call has no structured form, so only the metadata is written there. Returns
 // false when the fence says a peer owns the call.
 async function persistLateContactPass({ call, procToken, provenanceMetadata, gate, relay }) {
-  if (!gate?.late && !(gate?.panCount > 0)) return true;
+  if (!gate?.late && !gate?.failure && !(gate?.panCount > 0)) return true;
   const meta = lateContactPassMeta({ provenanceMetadata, gate });
   if (provenanceMetadata) Object.assign(provenanceMetadata, meta);
   // Only the new fields are merged into the CURRENT jsonb: a relay close or summary write between
@@ -10489,45 +10519,50 @@ async function settleLateContactPass({ callSid, ...rest }) {
   return { success: false, skipped: true, reason: 'terminal_write_ownership_lost' };
 }
 
+// Does this first listen buy a second one?
+function wantsContactPass(result, opts) {
+  if (!result?.transcription || process.env.CONTACT_DICTATION_ENABLED === 'false') return false;
+  // forceContactPass (bounce re-verify): the primary transcript may have
+  // normalized a misheard address into a shape that no longer trips the
+  // dictation signals — the caller knows an email was dictated.
+  return opts.forceContactPass === true
+    || contactPassTriggerLogged(result.transcription, opts.call, 'second_pass', { call: opts.call });
+}
+
+// Runs the second listen for the wrapper below and records it on `result`.
+async function addContactPass(result, audioBuffer, { call, quarantine }) {
+  // Recorded BEFORE the paid call: a pass that returns nothing or throws still counts as tried, so
+  // the late decoder gate never repeats it for the same signal.
+  result.contactPassAttempted = true;
+  const second = await contactPass(audioBuffer, {
+    call,
+    firstListen: result.transcription,
+    reportDown: quarantine === true, // the same opt-in that tells a live pipeline from a read-only replay
+  });
+  // Same audio as the primary — max(), not sum, so one blurted card heard by both passes still counts
+  // once for the quarantine trigger. Set with or without text: a card can be heard in words that were
+  // thrown away.
+  const metadata = result.metadata || {};
+  metadata.pan_count = Math.max(metadata.pan_count || 0, second.panCount);
+  if (second.failure) metadata.contact_pass_failure = second.failure;
+  result.metadata = metadata;
+  if (!second.text) return;
+  result.contactPassTranscript = second.text;
+  metadata.contact_pass_model = second.model;
+  metadata.contact_pass_chars = second.text.length;
+  logger.info(`[call-proc] contact-dictation pass complete: ${second.text.length} chars (${second.model})`);
+}
+
 // Wrapper: primary transcription + (when the call dictated contact info) a
-// SECOND full-call pass on a promptable model. The diarized primary cannot be
-// prompted, so token-level dictation fidelity ("W, C as in Charlie, W, six
-// three") comes from this pass; the contact-dictation decoder consumes both
-// transcripts as evidence. Best-effort — a contact-pass failure never affects
-// the primary result.
+// SECOND full-call pass by another engine (call-contact-pass.js). Token-level
+// dictation fidelity ("W, C as in Charlie, W, six three") comes from this pass;
+// the contact-dictation decoder consumes both transcripts as evidence.
+// Best-effort — a contact-pass failure never affects the primary result.
 async function transcribeRecording(mp3Url, opts = {}) {
   const bufferRef = {};
   const result = await transcribeRecordingPrimary(mp3Url, opts, bufferRef);
   try {
-    if (
-      result?.transcription
-      && bufferRef.buffer
-      && process.env.CONTACT_DICTATION_ENABLED !== 'false'
-      // forceContactPass (bounce re-verify): the primary transcript may have
-      // normalized a misheard address into a shape that no longer trips the
-      // dictation signals — the caller knows an email was dictated.
-      && (opts.forceContactPass === true || contactPassTriggerLogged(result.transcription, opts.call, 'second_pass', { call: opts.call }))
-    ) {
-      // Recorded BEFORE the paid call: a pass that returns nothing or throws still counts as tried, so
-      // the late decoder gate never repeats it for the same signal.
-      result.contactPassAttempted = true;
-      const contactModel = process.env.OPENAI_CONTACT_PASS_MODEL || 'gpt-4o-transcribe';
-      const second = await transcribeWithOpenAI(bufferRef.buffer, {
-        model: contactModel,
-        prompt: CONTACT_DICTATION_TRANSCRIPTION_PROMPT,
-      });
-      if (second?.text) {
-        result.contactPassTranscript = second.text;
-        if (result.metadata) {
-          result.metadata.contact_pass_model = second.model;
-          result.metadata.contact_pass_chars = second.text.length;
-          // Same audio as the primary — max(), not sum, so one blurted card
-          // heard by both passes still counts once for the quarantine trigger.
-          result.metadata.pan_count = Math.max(result.metadata.pan_count || 0, second.panCount || 0);
-        }
-        logger.info(`[call-proc] contact-dictation pass complete: ${second.text.length} chars (${contactModel})`);
-      }
-    }
+    if (bufferRef.buffer && wantsContactPass(result, opts)) await addContactPass(result, bufferRef.buffer, opts);
   } catch (err) {
     logger.warn(`[call-proc] contact-dictation pass skipped: ${err.message}`);
   }
@@ -11757,8 +11792,10 @@ async function maybeAutoFlagVerbatimRobocall({ call, callSid, customerId, spamVe
   }).catch((err) => logger.warn(`[call-proc] verbatim robocall silent_voicemail upsert failed for ${maskSid(callSid)}: ${err?.code || err?.name || 'error'}`));
 }
 
-async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, pendingCrmAddressLink, transcript = null, procGeneration, spoofCallback }) {
+async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult: passResult = null, customerId = null, pendingCrmAddressLink, transcript = null, procGeneration, spoofCallback }) {
   try {
+    // A visit an earlier pass of this call booked still counts as its booking.
+    const appointmentResult = { ...passResult, ...await visitOfCall(db, { pending: pendingCrmAddressLink, call, customerId }) };
     const v2ForDisposition = v2Result?.status === 'valid' ? v2Result.extraction : null;
     let spamVerdictResult = null;
     let decidedDisposition = null;
@@ -11791,7 +11828,7 @@ async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v
       legacy: extracted,
       spamVerdict: spamVerdictResult,
       outcome: {
-        appointmentCreated: !!appointmentResult?.scheduledServiceId,
+        appointmentCreated: !!appointmentResult.scheduledServiceId,
         // A street-level address hold is booked only once the office confirms.
         appointmentPendingReview,
         customerId: customerId || null,
@@ -12453,12 +12490,14 @@ async function resolveStep3LinksForCall(opts) {
   }
   const promotedBuyer = await createOrLinkPromotedBuyerCustomer(opts.buyerArgs);
   if (promotedBuyer.claimLost) return { promotedBuyer, crmAddrLink: { linked: false, claimLost: false } };
-  const crmAddrLink = await runCallCrmAddressLink({
+  const linkArgs = {
     ...opts.crmArgs,
     customerId: promotedBuyer.promoted ? promotedBuyer.customerId : opts.crmArgs.customerId,
     buyerPromotedAsCustomer: promotedBuyer.promoted,
-  });
-  return { promotedBuyer, crmAddrLink };
+  };
+  const secondPhoneLink = await linkCallBySecondPhone(db, linkArgs);
+  if (secondPhoneLink.linked || secondPhoneLink.claimLost) return { promotedBuyer, crmAddrLink: secondPhoneLink };
+  return { promotedBuyer, crmAddrLink: await runCallCrmAddressLink(linkArgs) };
 }
 
 function isStep6NonMarinEarlySkip({ skipCustomerForAiOrTollFree, pendingCrmLink }) {
@@ -13694,7 +13733,7 @@ const CallRecordingProcessor = {
         ? (customerLinkOverride.customer_id
           ? await db('customers').where({ id: customerLinkOverride.customer_id }).whereNull('deleted_at').first()
           : null)
-        : await findCustomerForCallContact(contactPhone, {});
+        : await callerLookup(findCustomerForCallContact, db, call)(contactPhone, {});
       knownCaller = await summarizeKnownCallerWithPropertyCount(knownCustomer, contactPhone);
       knownCallerLastNameOnFile = !!knownCustomer
         && !require('./call-commitments').isMissingName(knownCustomer.last_name);
@@ -13732,9 +13771,7 @@ const CallRecordingProcessor = {
           knownCaller: bound,
           callCustomerId: call.customer_id,
           hasLinkOverride: !!customerLinkOverride,
-          resolveCustomer: (multiMatchOut) => findCustomerForCallContact(
-            resolveCallContactPhone(call, extractedNow?.phone), extractedNow || {}, { multiMatchOut },
-          ),
+          resolveCustomer: (multiMatchOut) => callerLookup(findCustomerForCallContact, db, call)(resolveCallContactPhone(call, extractedNow?.phone), extractedNow || {}, { multiMatchOut }),
         });
         if (!bound) return null;
       }
@@ -14517,7 +14554,7 @@ const CallRecordingProcessor = {
       // verdicts + terminal dispositions — it's the population the live
       // accrual exists to measure. Customer resolution hasn't run on this
       // path; enrichment keys on the webhook's pre-linked customer if any.
-      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, customerId: call.customer_id || null, transcript: transcription, spoofCallback: spoofCallbackVoicemail, procGeneration });
+      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, customerId: call.customer_id || null, pendingCrmAddressLink: isSecondPhoneLinked(call), transcript: transcription, spoofCallback: spoofCallbackVoicemail, procGeneration });
 
       // An applicant's voicemail (name + callback
       // number, no service ask) ends on this path too; the step skips spam and
@@ -14814,7 +14851,7 @@ const CallRecordingProcessor = {
     // processing-failure path instead of marking the call processed with the late transcript
     // neither saved nor decoded.
     const decoderGate = transcription
-      ? await contactDecoderGate({ call, contactPhone, transcription, contactPassTranscript, contactPassAttempted, extracted, callSid })
+      ? await contactDecoderGate({ call, contactPhone, transcription, contactPassTranscript, contactPassAttempted, extracted, callSid, recordedText: recordedSegmentText })
       : null;
     if (decoderGate?.lateContactPass) contactPassTranscript = decoderGate.lateContactPass;
     const lost = decoderGate
@@ -16384,10 +16421,11 @@ const CallRecordingProcessor = {
     };
     // fileFamilyAccountCard never throws; it reports a failed card write here, and a callback match whose
     // card could not be written retries the call instead of finalizing it (callbackSpokenNumberSuggested).
+    const crmArgs = { conn: db, call, procToken, extracted, v2CanonicalExtraction, v2ApprovedExtraction, statedAddress: v2StatedServiceAddressRaw, additionalProps: callAdditionalProps, transcription, callerAni: firstExternalPhone(call.from_phone), customerId, explicitUnlink, customerLinkOverride, isOutbound: isOutboundCall(call), callAniCannotText };
     const { promotedBuyer, crmAddrLink } = await resolveStep3LinksForCall({
       skipCustomerForAiOrTollFree,
       buyerArgs: { db, call, procToken, extracted, v2Extraction: v2CanonicalExtraction, secondaryContacts: callSecondaryContacts, contactPhone: phone, customerId, explicitUnlink, customerLinkOverride, v2NonCustomerCallNature, withoutAnsweringStaffName, backfillLinkedCustomerFromExtraction, resolveLocation, twilioNumbers: TWILIO_NUMBERS, applyContactNormalization, capitalizeName, logger },
-      crmArgs: { conn: db, call, procToken, extracted, v2CanonicalExtraction, statedAddress: v2StatedServiceAddressRaw, additionalProps: callAdditionalProps, transcription, callerAni: firstExternalPhone(call.from_phone), customerId, explicitUnlink, customerLinkOverride, isOutbound: isOutboundCall(call), callAniCannotText },
+      crmArgs,
     });
     if (promotedBuyer.claimLost) return abandonToPeer('promoted buyer creation');
     const buyerPromotedAsCustomer = promotedBuyer.promoted; if (buyerPromotedAsCustomer) { customerId = promotedBuyer.customerId; createdCustomerFromCall = promotedBuyer.createdCustomerFromCall; }
@@ -17550,10 +17588,9 @@ const CallRecordingProcessor = {
     // side effects (a fresh booking, a follow-up, a default technician,
     // a card-request text, reminder repairs) are held while the dispute
     // stands.
-    const pendingCrmLink = resolvePendingCrmLinkState({ call, customerId, linkedThisPass: crmAddrLink.linked, callerPhoneUnverified, callSecondaryContacts });
+    const pendingCrmLink = resolvePendingCrmLinkState({ call, customerId, linkedThisPass: crmAddrLink.linked, secondPhone: await secondPhoneState(db, { call, customerId, linkedThisPass: crmAddrLink.secondPhone, v2: v2ApprovedExtraction }), callerPhoneUnverified, callSecondaryContacts, bookingAllowed: await strongLinkMayBook(db, { customerId, link: crmAddrLink, crmArgs }) });
     ({ callerPhoneUnverified, callSecondaryContacts } = pendingCrmLink);
-    const verifiableAni = firstExternalPhone(call.from_phone);
-    if (customerId && verifiableAni && !createdCustomerFromCall && !isOutboundCall(call)) {
+    if (customerId && crmArgs.callerAni && !createdCustomerFromCall && !isOutboundCall(call)) {
       try {
         // CONTACT_MATCH_PHONE_COLS plus secondary_phone: the matcher's column
         // set omits it deliberately, but for IDENTITY an ANI stored in the
@@ -17562,35 +17599,36 @@ const CallRecordingProcessor = {
         const identityPhoneCols = [...CONTACT_MATCH_PHONE_COLS, 'secondary_phone'];
         const linked = await db('customers').where({ id: customerId })
           .first(['first_name', 'last_name', 'service_preferences', ...identityPhoneCols]);
-        const phoneOnFile = voiceEligibleIdentityMatch(linked, verifiableAni, identityPhoneCols);
+        const phoneOnFile = voiceEligibleIdentityMatch(linked, crmArgs.callerAni, identityPhoneCols);
         // Not for a no-text line: "save this number to the account" is the opposite ask
         // (the text_number_differs card above covers the phones).
         if (linked && !phoneOnFile && !callAniCannotText) {
           callerPhoneUnverified = true;
-          await db('triage_items')
-            .insert(buildTriageItem({
-              callLogId: call.id,
-              flag: 'caller_phone_not_on_file',
-              onFileAddress,
-              extraction: v2CanonicalExtraction,
-              severity: 'advisory',
-              extraPayload: {
-                caller_phone: verifiableAni,
-                matched_customer_name: [linked.first_name, linked.last_name].filter(Boolean).join(' ') || null,
-                on_file_phone: linked.phone || null,
-              },
-            }))
-            .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
-            .ignore();
-          // Mirror into the bridge list: the finalizer sets
-          // call_log.review_status='open' from bridgeNeedsConfirmation, and
-          // the lead timeline's CONFIRM-BEFORE-DISPATCH note reads it too —
-          // without this, a mismatch-only call looks fully processed
-          // (codex round-2 P2).
-          if (!bridgeNeedsConfirmation.includes('caller_phone_not_on_file')) {
+          // Not a second time when this call's new-number booking card asks it, or staff took the number off there.
+          if (!await numberCardAsks(db, call.id, customerId)) {
+            await db('triage_items')
+              .insert(buildTriageItem({
+                callLogId: call.id,
+                flag: 'caller_phone_not_on_file',
+                onFileAddress,
+                extraction: v2CanonicalExtraction,
+                severity: 'advisory',
+                extraPayload: {
+                  caller_phone: crmArgs.callerAni,
+                  matched_customer_name: [linked.first_name, linked.last_name].filter(Boolean).join(' ') || null,
+                  on_file_phone: linked.phone || null,
+                },
+              }))
+              .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
+              .ignore();
+            // Mirror into the bridge list: the finalizer sets
+            // call_log.review_status='open' from bridgeNeedsConfirmation, and
+            // the lead timeline's CONFIRM-BEFORE-DISPATCH note reads it too —
+            // without this, a mismatch-only call looks fully processed
+            // (codex round-2 P2).
             bridgeNeedsConfirmation.push('caller_phone_not_on_file');
+            logger.info(`[call-proc] Caller ANI not on any phone slot of linked customer ${customerId} — advisory identity-confirm card opened for ${maskSid(callSid)}`);
           }
-          logger.info(`[call-proc] Caller ANI not on any phone slot of linked customer ${customerId} — advisory identity-confirm card opened for ${maskSid(callSid)}`);
         }
       } catch (e) {
         // Fail CLOSED: we couldn't prove the number is on file, so the
@@ -18439,6 +18477,7 @@ const CallRecordingProcessor = {
     });
     if (!checkpointRows) return abandonToPeer('the customer checkpoint write');
 
+    const smsBlockedBeforeHold = v2SmsBlocked;
     ({ v2SmsBlocked, v2EmailBlocked } = pendingCrmLink.applyCommsHold(v2SmsBlocked, v2EmailBlocked));
     // GATE_NEW_CALLER_BOOKING (booking/new-caller-link-from-call.js): a visit
     // the office booked by address for this call, before the customer existed,
@@ -19059,7 +19098,8 @@ const CallRecordingProcessor = {
             if (composedLeadAddress && isEmpty(current?.address)) leadUpdates.address = composedLeadAddress;
             if (extracted.city && isEmpty(current?.city)) leadUpdates.city = extracted.city;
             if (extracted.zip && isEmpty(current?.zip)) leadUpdates.zip = extracted.zip;
-            if (callHeardAbout && isEmpty(current?.heard_about)) leadUpdates.heard_about = callHeardAbout;
+            // Offered always; each write below keeps an answer, or a cleared box, the lead has.
+            if (callHeardAbout) leadUpdates.heard_about = callHeardAbout;
             // Multi-service calls: matched_service is single-slot, so append the
             // requested families it doesn't cover ("pest and lawn" must not
             // price as pest-only). Fill-if-empty semantics unchanged.
@@ -19834,7 +19874,7 @@ const CallRecordingProcessor = {
                 currentStampedLeadId = String(leadId);
               }
             } else {
-              enriched = await enrichmentWrite.update(leadUpdates);
+              enriched = await enrichmentWrite.update({ ...leadUpdates, ...heardAboutFillIfEmpty(db, { heardAbout: callHeardAbout }) });
             }
             // A same-call row is excluded from the remint below because a
             // claim between lookup and write usually means an admin linked
@@ -20447,7 +20487,7 @@ const CallRecordingProcessor = {
             const unitOwed = !!unitCard && !unitCard.answered;
             const streetCheck = await resolveStreetClarifyOwed({ clarifyUnitOwed, hasStreet, customerId, createdCustomerFromCall, leadId, callSid, callQuotePromised, callQuoteRequested, callAgreedPrice, extracted, v2CanonicalExtraction, voicemailLeadPath, v2DoNotContact });
             const streetOwed = streetCheck.owed;
-            deferredStreetClarifyPhone = buildDeferredStreetClarify({ unitOwed, streetCheck, clarifyAni, leadId, customerId, extracted });
+            deferredStreetClarifyPhone = buildDeferredStreetClarify({ unitOwed, streetCheck, clarifyAni, leadId, customerId: pendingCrmLink.verifiedCustomerId, extracted });
             const clarifyMissing = unitOwed ? ['unit_number'] : (streetOwed ? ['street_address'] : []);
             if (clarifyUnitOwed && !unitOwed) {
               logger.info(`[call-proc] clarify unit ask skipped for ${maskSid(callSid)}: ${unitCard ? 'customer already replied on the card' : 'no active card'}`);
@@ -20468,7 +20508,7 @@ const CallRecordingProcessor = {
                 missing: clarifyMissing,
                 phone: clarifyAni,
                 firstName: extracted.first_name || null,
-                customerId: customerId || null,
+                customerId: pendingCrmLink.verifiedCustomerId,
                 leadId,
                 callLogId: call.id,
                 source: unitOwed ? 'call_missing_unit_number' : 'call_missing_service_address',
@@ -21142,7 +21182,7 @@ const CallRecordingProcessor = {
     v2RoutingBlocked = resolveEffectiveRoutingBlocked(v2RoutingBlocked, { extraction: v2CanonicalExtraction, buyerPromotedAsCustomer, catalogRow: callBookingCatalogRow, serviceResolution, forceAssessment: v2ForceAssessmentService });
     if (require('../config/feature-gates').callFlexTimeAutoBookLive()
       && v2FlexTimeCandidate && !v2RoutingBlocked && customerId && !extracted.is_spam
-      && canCreateAppointmentFromCall && !isMarinTranscriptOnlyCall) {
+      && bookingGate.mayPickFlexTime && !isMarinTranscriptOnlyCall) {
       const flexOutcome = await require('./call-flex-time-booking').prepareFlexBookingForCall({
         conn: db,
         callId: call.id,
@@ -21204,9 +21244,10 @@ const CallRecordingProcessor = {
       }
     }
     if (extracted.appointment_confirmed && extracted.preferred_date_time && customerId && hasSpecificTime && !canCreateAppointmentFromCall) {
-      appointmentResult = { service: serviceResolution.service || extracted.matched_service || extracted.requested_service || null, dateTime: extracted.preferred_date_time, scheduleCreated: false, smsSent: false, skippedReason: bookingGate.skippedReason };
+      const skip = await notBooked(db, { pending: pendingCrmLink.shouldFileSkippedBookingCard(), reason: bookingGate.skippedReason, call, customerId });
+      appointmentResult = { service: serviceResolution.service || extracted.matched_service || extracted.requested_service || null, dateTime: extracted.preferred_date_time, scheduleCreated: false, smsSent: false, skippedReason: skip.reason };
       logger.info(`[call-proc] Skipping appointment auto-create for ${callSid}: ${appointmentResult.skippedReason} (direction=${call.direction || 'unknown'}, service=${appointmentResult.service || 'none'})`);
-      await fileSkippedBookingCard({ onlyIf: pendingCrmLink.shouldFileSkippedBookingCard(), call, procToken, customerId, extraction: v2CanonicalExtraction || undefined, skippedReason: 'pending_crm_address_link', preferredDateTime: extracted.preferred_date_time, serviceType: appointmentResult.service, bridgeNeedsConfirmation, callSid });
+      await fileSkippedBookingCard({ onlyIf: skip.askOffice, call, procToken, customerId, extraction: v2CanonicalExtraction || undefined, skippedReason: 'pending_crm_address_link', preferredDateTime: extracted.preferred_date_time, serviceType: appointmentResult.service, bridgeNeedsConfirmation, callSid });
     }
     // Geographic hard veto inputs, resolved only when the legacy booking would
     // otherwise create a visit. The on-file customer row is read here (before
@@ -21875,7 +21916,7 @@ const CallRecordingProcessor = {
               // child to stamp. Reused rows are left as-is (see the note below).
               const v2CallerForPayer = v2CanonicalExtraction?.caller || {};
               const callerPhonesForPayer = [contactPhone, extracted.phone, v2CallerForPayer.phone_e164, v2CallerForPayer.phone_raw_spoken];
-              const callBookingPayerId = buyerPromotedAsCustomer ? null : await resolveCallBillingPayer(
+              const callBookingPayerId = buyerPromotedAsCustomer ? null : await pendingCrmLink.verifiedOnly(() => resolveCallBillingPayer(
                 callSecondaryContacts, v2CanonicalExtraction,
                 {
                   emails: resolveCallerEmailsForPayerCheck({
@@ -21884,7 +21925,7 @@ const CallRecordingProcessor = {
                   phones: callerPhonesForPayer,
                 },
                 call,
-              );
+              ));
               // Which property is this visit FOR? The booking transaction below resolves it
               // (resolveCallBookingPropertyLinkage, read only) from the inputs set here. They are set BEFORE the
               // transaction because the WDO inspection's table price (owner 2026-11-27 "yes booking") reads the same
@@ -21940,6 +21981,7 @@ const CallRecordingProcessor = {
                 customerId,
                 resolveLinkage: () => resolveCallBookingPropertyLinkage(customerId, callBookingLinkageInput, db, onFileAuthority),
               });
+              const newNumber = callerBooking({ secondPhone: pendingCrmLink.secondPhone, pending: pendingCrmLink.pending, customerId, link: crmAddrLink, crmArgs, followUpPlan: callFollowUpPlan });
               const svc = await db.transaction(async (trx) => {
                 const commitBillingHoldInTrx = (row) => persistUnresolvedBillingHoldInTrx({
                   trx, scheduledServiceId: row?.id, isMarinTranscriptOnlyCall,
@@ -21957,6 +21999,7 @@ const CallRecordingProcessor = {
                 const { lockCustomerComms } = require('../utils/customer-comms-lock');
                 if (customer?.id) {
                   await lockCustomerComms(trx, customer.id);
+                  await newNumber.recheck(trx);
                   // Revalidate UNDER the fence (r26): the pre-transaction
                   // read/validation may predate an undo this acquire just
                   // waited out — an inherited address/name could be gone.
@@ -22448,6 +22491,7 @@ const CallRecordingProcessor = {
                   serviceType,
                   trx,
                 });
+                await newNumber.found(trx, existing);
                 // The street-level proof binds only while it was computed against THIS customer.
                 const holdBinds = !!v2StreetLevelHold && resolveOnFileAddressAuthority({
                   usesOnFileAddress: v2UsesOnFileAddress,
@@ -22865,9 +22909,8 @@ const CallRecordingProcessor = {
                 const attachable = await findAttachableCallAppointment({
                   customerId, scheduledDate, serviceType, trx,
                 });
-                const attachMatch = attachable.row && attachCandidateMatchesProperty(attachable.row, propertyLinkage)
-                  ? attachable.row
-                  : null;
+                const attachMatch = await newNumber.found(trx, attachable.row && attachCandidateMatchesProperty(attachable.row, propertyLinkage)
+                  ? attachable.row : null);
                 if (attachMatch
                   && (attachMatch.status !== 'confirmed'
                     || !attachCandidateSlotAgrees(attachMatch, { scheduledDate, windowStart }))) {
@@ -23553,10 +23596,10 @@ const CallRecordingProcessor = {
                 }
                 const [created] = await trx('scheduled_services')
                   .insert(insertData)
-                  .onConflict('idempotency_key')
-                  .ignore()
+                  .onConflict('idempotency_key').ignore()
                   .returning('*');
                 if (created) {
+                  await newNumber.booked(trx, created);
                   // Inspection credit: a booked phone sale is a REAL
                   // customer booking — durable evidence, same transaction
                   // (Codex #3178 r6 P0). The hourly sweep mints from it.
@@ -23670,6 +23713,7 @@ const CallRecordingProcessor = {
                   };
                 }
                 if (existingByKey) {
+                  await newNumber.found(trx, existingByKey);
                   reusedExistingSchedule = true;
                   await promoteReusedRowToStreetLevelHold(trx, existingByKey, promoteArgs);
                   logger.info(`[call-proc] Idempotency conflict for ${callSid}; reusing existing scheduled service ${existingByKey.id}`);
@@ -23702,7 +23746,7 @@ const CallRecordingProcessor = {
                   return appendExcludedAccessNoteOnReusedRow(trx, existingByKey, excludedSellerAccessContacts, { callId: call.id, skip: existingByKeySkipped });
                 }
                 throw new Error('Idempotency conflict but no existing row found by key — unexpected state');
-              });
+              }).catch(heldResult);
               if (svc && svc.__held) {
                 // Booking held for human review (same-day duplicate or a
                 // previously-cancelled auto-booking). No schedule row, no SMS,
@@ -23758,7 +23802,7 @@ const CallRecordingProcessor = {
                   } catch (alertErr) {
                     logger.warn(`[call-proc] agreed one-time job alert failed for ${maskSid(callSid)}: ${alertErr.code || alertErr.name || 'error'}`);
                   }
-                } else if (svc.__held.reason !== 'on_file_house_number_conflict') await db('triage_items')
+                } else if (!['on_file_house_number_conflict', 'pending_crm_address_link', ALREADY_BOOKED].includes(svc.__held.reason)) await db('triage_items')
                   .insert(buildTriageItem({
                     callLogId: call.id,
                     flag: svc.__held.reason,
@@ -23806,7 +23850,7 @@ const CallRecordingProcessor = {
               } else if (svc && svc.__makeup) {
                 // The booking transaction found a missed recurring visit and
                 // inserted nothing: move it now, or hold (never a new visit).
-                appointmentResult = await settleMakeup(svc.__makeup.action === 'apply'
+                appointmentResult = await settleMakeup(pendingCrmLink.mayMoveVisit(svc.__makeup)
                   ? await callMakeupStep('move', callSid, (makeup) => makeup.applyCallMakeupMove({ conn: db, call, plan: svc.__makeup, procToken, procGeneration }))
                   : { outcome: 'needs_review', reason: svc.__makeup.reason, visitId: svc.__makeup.visitId || null });
               } else {
@@ -23997,7 +24041,7 @@ const CallRecordingProcessor = {
               // the booking.
               await require('./call-visit-recipient').recordForCall({
                 scheduledServiceId: svc.id,
-                customerId,
+                customerId: pendingCrmLink.verifiedCustomerId,
                 call,
                 contactPhone,
                 extracted,
@@ -24100,6 +24144,7 @@ const CallRecordingProcessor = {
                   scheduledDate,
                   windowStart: windowStart || '09:00',
                   serviceType: svc.service_type,
+                  sendConfirmation: pendingCrmLink.secondPhone.confirms({ smsBlocked: smsBlockedBeforeHold, impliedYes: v2SmsClearedByImpliedConsent, doNotContact: v2DoNotContact, numberHold: callbackNumberNeededHoldActive, aiAnswered: isMarinTranscriptOnlyCall }),
                   callbackNumberHoldActive: callbackNumberNeededHoldActive,
                   disclaimedPhone: contactPhone,
                   callLogId: call.id,
@@ -25445,7 +25490,7 @@ const CallRecordingProcessor = {
       appointmentResult,
       extracted,
       procToken,
-      customerId,
+      customerId: pendingCrmLink.verifiedCustomerId,
       isOutbound: isOutboundCall(call),
       conn: db,
       call,
@@ -25555,7 +25600,7 @@ const CallRecordingProcessor = {
     if (CALL_EXTRACTION_V2_DRIVES_ROUTING && v2ApprovedExtraction && extracted.appointment_confirmed) {
       const bookedServiceId = appointmentResult?.scheduledServiceId || null;
       // Held bookings already opened their own reason-specific card above.
-      const heldReasons = new Set(['existing_appointment_same_date', 'ambiguous_existing_appointment', 'auto_booking_previously_cancelled', 'open_reservice_callback_exists', 'reservice_eligibility_lapsed', 'reservice_property_uncovered', 'on_file_proof_customer_mismatch', 'arranger_slot_elapsed_pre_insert', 'makeup_move_applied']);
+      const heldReasons = new Set([ALREADY_BOOKED, 'existing_appointment_same_date', 'ambiguous_existing_appointment', 'auto_booking_previously_cancelled', 'open_reservice_callback_exists', 'reservice_eligibility_lapsed', 'reservice_property_uncovered', 'on_file_proof_customer_mismatch', 'arranger_slot_elapsed_pre_insert', 'makeup_move_applied']);
       if (isMarinTranscriptOnlyCall) heldReasons.add('marin_live_handles_booking');
       // The house-number hold has its own card only when that card actually
       // landed (a thrown insert or a lost claim holds the booking without
@@ -26414,18 +26459,13 @@ const CallRecordingProcessor = {
       // it, and a stale reason must not reopen a call with no open card.
       const streetLevelStillHeld = !bridgeNeedsConfirmation.includes('street_level_address_review')
         || (!!appointmentResult?.scheduledServiceId && await isStreetLevelHoldVisit(appointmentResult.scheduledServiceId, trx));
-      // …and the same for the owed-first-name reason: an office Resolve / Dismiss (or the
-      // auto-resolve sweep) may have closed the card since this pass filed it, and a
-      // closed card's reason must not reopen review. Judged under the lock just taken.
-      const firstNameStillOwed = !bridgeNeedsConfirmation.includes('missing_first_name')
-        || await missingFirstNameCardStillOpen(trx, call.id);
-      // …and the no-text line card, filed early at the hold decision (staff may have settled it since).
-      const textCardStillOpen = !bridgeNeedsConfirmation.includes('text_number_differs')
-        || await callCardStillOpen(trx, call.id, 'text_number_differs');
+      // …and the same for three cards filed early in the pass: the owed first name, the no-text line, and the
+      // number not on file (which a new-number booking replaces). The office or the auto-resolve sweep may have
+      // closed one since, and a closed card's reason must not reopen review. Judged under the lock just taken.
+      const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'caller_phone_not_on_file', ALREADY_BOOKED]);
       const reviewReasonCount = bridgeNeedsConfirmation
         .filter((r) => (r !== 'street_level_address_review' || streetLevelStillHeld)
-          && (r !== 'missing_first_name' || firstNameStillOwed)
-          && (r !== 'text_number_differs' || textCardStillOpen)).length;
+          && !settledReasons.includes(r)).length;
       // Keep the established leads -> call_log lock order. The transition
       // below must commit only with this processing token's final verdict.
       if (liveLeadConversation) await trx('leads').where({ id: leadId }).forUpdate().first('id');
@@ -27821,6 +27861,7 @@ function legacyDisputeServiceIntent(extracted) {
 }
 
 CallRecordingProcessor._test = {
+  applyZeroTriageLayers,
   notifyNewCallLead,
   eitherSpellingSuppressed,
   callMakeupStep,
@@ -27998,6 +28039,7 @@ CallRecordingProcessor._test = {
   phoneReuseStillValidOnLockedRow,
   shouldStampCallLeadLinkage,
   snapshotStampedLeadStates,
+  stampedLeadRestoreSql,
   resolveCallAdditionalProperties,
   resolveCallQuoteSignals,
   shouldTriggerEstimatorForCall,
@@ -28034,6 +28076,7 @@ CallRecordingProcessor._test = {
   preAdoptionPriceFields,
   resolveKnownCallerCustomer,
   v2IsoToEtWallClock,
+  settledCardReasons,
   phoneNearMissOfAni,
   isUsableContactPhone,
   labeledTranscriptPreservesWords,

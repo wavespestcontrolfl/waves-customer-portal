@@ -38,7 +38,42 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const renderPage = () => render(<MemoryRouter><ReferralsPageV2 /></MemoryRouter>);
+const renderPage = (link = "/admin/referrals") => render(<MemoryRouter initialEntries={[link]}><ReferralsPageV2 /></MemoryRouter>);
+
+describe("Referrals page: one Overview", () => {
+  it("an old Analytics link opens Overview: the month's results, and rewards and ROI only once", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const key = new URL(url, "http://x").pathname.replace("/api/admin/referrals/", "");
+      return response({
+        stats: { activePromoters: 3, totalReferrals: 9, convertedReferrals: 2, pendingReferrals: 1, totalRewardsDollars: 75, totalPaidOutCents: 5000, pendingPayouts: 1, programROI: 320 },
+        analytics: {
+          funnel: { clicks: 41, uniqueClicks: 30, referrals: 4, clickToReferralRate: 13, converted: 1, conversionRate: 25, lost: 2, pending: 1 },
+          financial: { totalRewardsDollars: 999, totalPaidOutCents: 5000, totalMonthlyValue: 55, estimatedAnnualRevenue: 660, roi: 888 },
+          topPromoters: [],
+        },
+        promoters: { promoters: [{ ...promoter(1), total_referrals_converted: 2, total_referrals_sent: 5, total_earned_cents: 5000 }], hasMore: false },
+        queue: { referrals: [] }, payouts: { payouts: [] }, inbound: { items: [] },
+      }[key] || {});
+    }));
+    const { container } = renderPage("/admin/referrals?tab=analytics");
+    expect(await screen.findByText("30 unique")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("button", { name: "Analytics" })).toBeNull();
+    expect(screen.getAllByText(/rewards/i)).toHaveLength(1);
+    expect(screen.getAllByText(/ROI/)).toHaveLength(1);
+    expect(container).toHaveTextContent("320%");
+    expect(container).not.toHaveTextContent("888%");
+    expect(container).not.toHaveTextContent("999");
+    expect(screen.getByText("2 converted / 5 sent")).toBeInTheDocument();
+  }, 30000);
+
+  it("a failed month read shows its own retry and leaves the totals up", async () => {
+    failing.add("analytics");
+    renderPage();
+    expect(await screen.findByText(/Could not load this month's referrals/)).toBeInTheDocument();
+    expect(screen.getByText("Active promoters")).toBeInTheDocument();
+  }, 30000);
+});
 
 describe("Referrals page: failed reads are not empty lists", () => {
   it("shows an error with Retry for the queue and payouts, never the empty text", async () => {
@@ -67,7 +102,7 @@ describe("Referrals page: promoters past the first page", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Queue \(/ }, { timeout: 15000 }));
     fireEvent.click(screen.getByRole("button", { name: "Promoters" }));
     expect(await screen.findByText("Example Promoter 1")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(await screen.findByText("Example Promoter 51")).toBeInTheDocument();
     expect(promoterCalls.at(-1)).toContain("page=2");
     fireEvent.change(screen.getByRole("searchbox", { name: "Search promoters" }), { target: { value: "Promoter 60" } });

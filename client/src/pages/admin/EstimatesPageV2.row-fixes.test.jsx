@@ -15,7 +15,11 @@ vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({
   openEstimateMessages: vi.fn(),
 }));
 vi.mock("../../hooks/useFeatureFlag", () => ({ useFeatureFlag: () => false }));
-vi.mock("../../components/schedule/CreateAppointmentModal", () => ({ default: () => null }));
+vi.mock("../../components/schedule/CreateAppointmentModal", () => ({
+  default: ({ defaultEstimateId, defaultCustomer }) => (
+    <div role="dialog" aria-label="New appointment">{`${defaultEstimateId} ${defaultCustomer.first_name}/${defaultCustomer.last_name}`}</div>
+  ),
+}));
 vi.mock("./WinLossSlicesCard", () => ({ default: () => null }));
 vi.mock("./SourcePerformanceCard", () => ({ default: () => null }));
 
@@ -109,18 +113,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("(mobile) Follow up shows on waiting quotes under Awaiting Response and Follow Up Now, not only under All", async () => {
+it("(mobile) Follow up shows on waiting quotes under Awaiting, opened or not, not only under All", async () => {
   listRows = [
     quote("aw-1", "Waiting Customer"),
     quote("fu-1", "Opened Customer", { status: "viewed", viewedAt: ago(DAY) }),
   ];
   const { container } = renderPage(390);
   await rowShown(container, "aw-1");
-  fireEvent.click(screen.getByText("Awaiting Response (1)"));
-  await waitFor(() => expect(rowOf(container, "fu-1")).toBeNull());
+  fireEvent.click(screen.getByText("Awaiting (2)"));
+  await rowShown(container, "aw-1");
   expect(within(rowOf(container, "aw-1")).getByRole("button", { name: "Follow up" })).toBeInTheDocument();
-  fireEvent.click(screen.getByText("Follow Up Now (1)"));
-  await rowShown(container, "fu-1");
   expect(within(rowOf(container, "fu-1")).getByRole("button", { name: "Follow up" })).toBeInTheDocument();
 });
 
@@ -133,7 +135,7 @@ it.each([
   listRows = [quote("live-1", "Live Customer")];
   const { container } = renderPage(width);
   await rowShown(container, "live-1");
-  fireEvent.click(within(await openMenu(container, "live-1")).getByRole("button", { name: "Copy estimate link" }));
+  fireEvent.click(within(await openMenu(container, "live-1")).getByRole("button", { name: "Copy" }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/estimate/token-live-1`));
   expect(await screen.findByText("Estimate link copied.")).toBeInTheDocument();
 });
@@ -157,7 +159,7 @@ it.each([
     expect(row.queryByRole("button", { name: / estimate to / })).not.toBeInTheDocument();
     expect(row.queryByRole("button", { name: /^(Send|Resend|Retry sending)$/ })).not.toBeInTheDocument();
     const menu = await openMenu(container, id);
-    expect(within(menu).queryByRole("button", { name: "Copy estimate link" })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
     expect(within(menu).queryByRole("button", { name: /^(Send|Resend|Retry sending) estimate$/ })).not.toBeInTheDocument();
     expect(Boolean(within(menu).queryByRole("button", { name: "Delete draft" }))).toBe(deletable);
     fireEvent.click(within(menu).getByRole("button", { name: "Close actions menu" }));
@@ -173,13 +175,13 @@ it("(mobile) the chips count only the rows on screen: Archived until its rows lo
   ];
   const { container } = renderPage(390);
   await rowShown(container, "aw-1");
-  expect(screen.getByText("Awaiting Response (1)")).toBeInTheDocument();
+  expect(screen.getByText("Awaiting (1)")).toBeInTheDocument();
   expect(screen.queryByText(/^Archived \(/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Archived", { exact: true }));
   await rowShown(container, "arch-1");
   expect(screen.getByText("Archived (2)")).toBeInTheDocument();
-  expect(screen.getByText("Awaiting Response", { exact: true })).toBeInTheDocument();
-  expect(screen.queryByText(/^Awaiting Response \(/)).not.toBeInTheDocument();
+  expect(screen.getByText("Awaiting", { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText(/^Awaiting \(/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "All" }));
   await rowShown(container, "aw-1");
   expect(screen.getByText("All (1)")).toBeInTheDocument();
@@ -210,14 +212,17 @@ it.each([
   expect(within(rowOf(container, "snd-1")).queryByText("Draft")).not.toBeInTheDocument();
 });
 
-it("(desktop) turning invoice mode on asks first, then the list asks the server again and Send booking link leaves", async () => {
+it.each([
+  ["desktop", 1440],
+  ["mobile", 390],
+])("(%s) turning invoice mode on asks first, then the list asks the server again and Send booking link leaves", async (_label, width) => {
   listRows = [quote("inv-1", "Invoice Customer", {
     status: "viewed",
     viewedAt: ago(DAY),
     billByInvoice: false,
     bookingLinkEligible: true,
   })];
-  const { container } = renderPage(1440);
+  const { container } = renderPage(width);
   await rowShown(container, "inv-1");
   const menu = await openMenu(container, "inv-1");
   expect(within(menu).getByRole("button", { name: "Send booking link" })).toBeInTheDocument();
@@ -251,4 +256,65 @@ it("(desktop) Archive asks in the in-app confirm: Cancel archives nothing, and a
   fireEvent.click(within(await screen.findByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Archive" }));
   expect(await screen.findByText("Archive failed: Archive refused")).toBeInTheDocument();
   expect(requests.filter((r) => r.path.endsWith("/archive"))).toHaveLength(1);
+});
+
+const menuLabels = (menu) =>
+  within(menu).getAllByRole("button").map((b) => b.textContent.trim()).filter(Boolean);
+
+it.each([
+  ["a viewed quote", { status: "viewed", viewedAt: ago(DAY), bookingLinkEligible: true, pestOutlineAvailable: true }],
+  ["an accepted quote", { status: "accepted", acceptedAt: ago(DAY), bookingLinkEligible: true }],
+  ["a failed send", { status: "send_failed" }],
+  ["a commercial proposal", { isCommercialProposal: true }],
+  ["an open plan-start quote", { source: "plan_start" }],
+])("the phone menu offers every action in the desktop menu for %s", async (_label, extra) => {
+  listRows = [quote("par-1", "Parity Customer", extra)];
+  const desktop = renderPage(1440);
+  await rowShown(desktop.container, "par-1");
+  const desktopRow = within(rowOf(desktop.container, "par-1"));
+  const canSchedule = desktopRow.queryByRole("button", { name: "Schedule" }) !== null;
+  const wanted = menuLabels(await openMenu(desktop.container, "par-1"));
+  expect(wanted).toContain(extra.status === "accepted" ? "View accepted estimate" : "Commercial proposal");
+  cleanup();
+
+  const phone = renderPage(390);
+  await rowShown(phone.container, "par-1");
+  const offered = menuLabels(await openMenu(phone.container, "par-1"));
+  expect(offered).toEqual(expect.arrayContaining(wanted));
+  expect(offered.includes("Schedule")).toBe(canSchedule);
+  expect(offered.includes("Flag as urgent")).toBe(extra.status !== "accepted");
+});
+
+it("(mobile) Flag as urgent saves and shows the Urgent badge; a refused save says why and shows none", async () => {
+  listRows = [quote("urg-1", "Urgent Customer")];
+  const { container } = renderPage(390);
+  await rowShown(container, "urg-1");
+  const serve = globalThis.fetch.getMockImplementation();
+  globalThis.fetch.mockImplementation(async (url, init = {}) =>
+    (init.method === "PATCH" ? response({ error: "Save refused" }, false) : serve(url, init)));
+  fireEvent.click(within(await openMenu(container, "urg-1")).getByRole("button", { name: "Flag as urgent" }));
+  expect(await screen.findByText(/Failed to update priority/)).toBeInTheDocument();
+  expect(within(rowOf(container, "urg-1")).queryByText("Urgent")).not.toBeInTheDocument();
+
+  globalThis.fetch.mockImplementation(serve);
+  fireEvent.click(within(await openMenu(container, "urg-1")).getByRole("button", { name: "Flag as urgent" }));
+  expect(await within(rowOf(container, "urg-1")).findByText("Urgent")).toBeInTheDocument();
+  expect(requests).toContainEqual({ method: "PATCH", path: "/api/admin/estimates/urg-1", body: { isPriority: true } });
+});
+
+it("(mobile) Schedule opens a new appointment on the quote, also for a lead with no customer record", async () => {
+  listRows = [quote("sch-1", "Lead Van Person", { customerId: null })];
+  const { container } = renderPage(390);
+  await rowShown(container, "sch-1");
+  fireEvent.click(within(await openMenu(container, "sch-1")).getByRole("button", { name: "Schedule" }));
+  expect(await screen.findByRole("dialog", { name: "New appointment" })).toHaveTextContent("sch-1 Lead/Van Person");
+});
+
+it("(mobile) Mark lost opens the lost-reason dialog and changes nothing by itself", async () => {
+  listRows = [quote("lost-1", "Lost Customer")];
+  const { container } = renderPage(390);
+  await rowShown(container, "lost-1");
+  fireEvent.click(within(await openMenu(container, "lost-1")).getByRole("button", { name: "Lost" }));
+  expect(await screen.findByRole("dialog", { name: /lost/i })).toHaveTextContent("Lost Customer");
+  expect(requests).toEqual([]);
 });

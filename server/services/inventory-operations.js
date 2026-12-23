@@ -209,6 +209,8 @@ const actionSchema = Joi.object({
   quantity: numeric.positive().when('action', { is: 'receive', then: Joi.number(), otherwise: Joi.forbidden() }),
   unit: Joi.string().trim().max(50).when('action', { is: 'receive', then: Joi.string(), otherwise: Joi.forbidden() }),
   note: optionalText,
+  // The schedule's minus at one: cancel only the request as that screen showed it.
+  expectedQuantity: Joi.when('action', { is: 'cancel', then: numeric.positive(), otherwise: Joi.forbidden() }),
 });
 
 function inventoryError(message, statusCode = 400, code = 'invalid_input') {
@@ -780,11 +782,13 @@ async function createCatalogProduct(fields, options = {}) {
   return options.trx ? run(options.trx) : db.transaction(run);
 }
 
-async function loadRequest(requestId, conn = db, lock = false) {
+// `assertRequest`: a caller's own check, made on the row this returns (locked, when it locks).
+async function loadRequest(requestId, conn = db, lock = false, assertRequest = null) {
   let query = conn('product_restock_requests').where({ id: requestId }).select('*', conn.raw('updated_at::text as row_version'));
   if (lock) query = query.forUpdate();
   const request = await query.first();
   if (!request) throw inventoryError('Restock request not found', 404, 'request_not_found');
+  assertRequest?.(request);
   return request;
 }
 
@@ -917,7 +921,8 @@ async function updateRestockRequest(requestId, raw, options = {}) {
   const input = validated(actionSchema, raw);
   return db.transaction(async trx => {
     await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id');
-    const request = await loadRequest(requestId, trx, true);
+    const request = await loadRequest(requestId, trx, true, options.assertRequest);
+    await assertAsShown(trx, request, input.expectedQuantity);
     const dispatch = require('./procurement/order-dispatch');
     const guard = await dispatch.assertManualActionAllowed(trx, requestId, input.action);
     const product = await loadProduct(request.product_id, trx, true);
@@ -957,9 +962,65 @@ async function updateRestockRequest(requestId, raw, options = {}) {
   });
 }
 
+const countSchema = Joi.object({
+  count: Joi.number().integer().required(), sizeKey: Joi.string().trim().max(80).required(),
+  expectedQuantity: numeric.positive().required(),
+});
+
+// Only a line nobody has acted on: once it is marked ordered, or an automatic order owns it, its amount is what was bought.
+async function assertCountChangeable(trx, request) {
+  if (request.status !== 'open') throw inventoryError(`This request is already ${request.status}. Refresh the list.`, 409, 'request_not_open');
+  const automatic = require('./procurement/order-dispatch').DISPATCHABLE_SOURCES.includes(request.source)
+    || await trx('vendor_orders').where({ restock_request_id: request.id }).first('id');
+  if (automatic) throw inventoryError('An automatic order handles this one. Change it on the Order tab.', 409, 'auto_order_amount');
+}
+
+// `shownQuantity`: the amount the screen showed, so two people changing one line never overwrite each other.
+// A screen that sends none (the Order tab's own buttons) is not held to it.
+async function assertAsShown(trx, request, shownQuantity) {
+  if (shownQuantity === undefined) return;
+  await assertCountChangeable(trx, request);
+  if (numberOrNull(request.requested_quantity) !== shownQuantity) {
+    throw inventoryError('Someone else just changed this amount. Check it and try again.', 409, 'request_changed');
+  }
+}
+
+// What an invoice brought is judged against the amount asked for (order-list-close.js), so a new amount judges it again.
+async function cameInFor(trx, request, product) {
+  const { cameIn } = restockMeta(request.metadata);
+  if (!cameIn) return {};
+  const found = await require('./purchase-receipts/order-list-close').stockInSinceAsked(trx, request, product);
+  return { cameIn: { ...cameIn, enough: found?.enough === true } };
+}
+
+/**
+ * Sets how many containers an open request asks for (the schedule's minus and plus).
+ * Taking a product off the list is `cancel`, with the same `expectedQuantity`.
+ */
+async function changeRestockCount(requestId, raw, options = {}) {
+  const input = validated(countSchema, raw);
+  const { loadVerifiedPackSizes, resolveOrderSelection } = require('./inventory-order-sizes');
+  return db.transaction(async (trx) => {
+    await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id');
+    const request = await loadRequest(requestId, trx, true, options.assertRequest);
+    await assertAsShown(trx, request, input.expectedQuantity);
+    const product = await loadProduct(request.product_id, trx, true);
+    const packSizes = await loadVerifiedPackSizes(trx, [product.id]);
+    const { requestedQuantity, unit } = resolveOrderSelection(product, packSizes[product.id] || null, { ...input, isAdmin: options.isAdmin !== false });
+    const [updated] = await trx('product_restock_requests').where({ id: requestId }).update({
+      requested_quantity: requestedQuantity, unit, updated_at: new Date(),
+      metadata: { ...restockMeta(request.metadata), ...await cameInFor(trx, { ...request, requested_quantity: requestedQuantity, unit }, product), lastManualAction: {
+        action: 'change_count', from: `${request.requested_quantity} ${request.unit}`, to: `${requestedQuantity} ${unit}`,
+        actorId: options.actorId || null, recordedAt: new Date().toISOString(),
+      } },
+    }).returning('*');
+    return { success: true, request: updated };
+  });
+}
+
 module.exports = { previewStockAdjustment, adjustStock, attributeMovementTechnician, recordGarageTechTransfer,
   previewRestockRequest, createRestockRequest,
-  previewRestockAction, updateRestockRequest, productIdentity, createCatalogProduct,
+  previewRestockAction, updateRestockRequest, changeRestockCount, productIdentity, createCatalogProduct,
   lockCatalogCreate, findActiveProductByExactName, findAliasByNormalizedName, createProductAlias, stockShortfallKey,
   clearStockShortfallAlert, notifyUnverifiedStockArrival, unverifiedArrivalKey,
   techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell, receiptStockAddedSince };

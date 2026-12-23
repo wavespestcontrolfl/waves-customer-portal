@@ -110,6 +110,7 @@ beforeEach(() => {
         when: 'Today, 9–11 AM',
         promised_window: { start_at: start9, end_at: end11 },
       },
+      visits: [{ id: 'svc-1', date: today, status: 'confirmed', customerId: 'cust-1', customerName: 'Jordan Example', customerFirstName: 'Jordan', customerPhone: '+19415550199', serviceType: 'Quarterly Pest Control', address: '100 Example Lane' }],
     },
   ];
   rainOutOptionsResponse = {
@@ -145,25 +146,26 @@ afterEach(() => {
 });
 
 describe('TechHomePage — tracking card actions & deep link', () => {
-  it('opens Quick Move pre-set to running_late before first fetch, picks a later-only slot, opens Message with Running behind quick reply, and routes En Route through drivewayBridge', async () => {
+  it('opens Quick Move pre-set to running_late before first fetch, picks a later-only slot, opens Message in place, and routes En Route through drivewayBridge', async () => {
     mount('/admin/today', 'technician');
     const card = await screen.findByTestId('tracking-notice');
-    expect(card).toHaveTextContent('Window ending soon');
+    expect(card).toHaveTextContent('Arrival window passed');
 
-    // Message client reuses CustomerSmsPanel with the live "Running behind" quick reply.
+    // Message client reuses CustomerSmsPanel.
     // The notice can render before the route resolves its stop and enables actions.
     fireEvent.click(await within(card).findByRole('button', { name: 'Message' }));
     expect(mocks.openMessages).toHaveBeenCalledTimes(1);
-    const [customerArg, optsArg] = mocks.openMessages.mock.calls[0];
+    const [customerArg] = mocks.openMessages.mock.calls[0];
     expect(customerArg).toMatchObject({ id: 'cust-1', phone: '+19415550199' });
-    expect(optsArg.quickReplies.some((q) => q.label === 'Running behind')).toBe(true);
 
     // En Route routes through drivewayBridge (preserving earlier-stop guard).
-    fireEvent.click(screen.getByRole('button', { name: 'En Route' }));
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'En route' })).toBeEnabled());
+    fireEvent.click(within(card).getByRole('button', { name: 'En route' }));
     expect(mocks.bridgeEnRoute).toHaveBeenCalledWith('svc-1');
 
     // Quick Move pre-selects running_late (no ?reasonCode=weather_rain on initial fetch) and skips the 09:00 same-start slot.
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'Move' })).toBeEnabled());
+    fireEvent.click(within(card).getByRole('button', { name: 'Move' }));
     await screen.findByText(/Today, 1:00 PM-3:00 PM/);
     const optionsCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('/rain-out-options'));
     expect(optionsCalls).toHaveLength(1);
@@ -248,7 +250,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     // Stored visit group cannot be held individually: Hold control stays hidden.
     expect(screen.queryByRole('button', { name: /Customer will call - put on hold/i })).not.toBeInTheDocument();
     // Quick Move targets grp-b (Lawn Care), NOT grp-a (Pest Control).
-    fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/grp-b/rain-out-options'), expect.anything()));
   });
 
@@ -267,8 +269,8 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     cleanup();
     mount('/admin/today?alertVisit=missing-id', 'admin');
     await waitFor(() => expect(screen.getByTestId('arrival-alert-missing-sheet')).toHaveTextContent(/no longer on today/i));
-    expect(screen.getByRole('button', { name: 'Back to Today' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open Dispatch' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dispatch' })).toBeInTheDocument();
   });
 
   it('saves dirty appointment notes when loaded, blocks note editing when notes are unloaded, and transitions on Open full stop', async () => {
@@ -289,7 +291,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     await screen.findByTestId('arrival-alert-sheet-header');
     const noteBox = await screen.findByDisplayValue('Original gate note');
     fireEvent.change(noteBox, { target: { value: 'Gate latch sticks' } });
-    fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(within(screen.getByTestId('arrival-alert-primary-actions')).getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/admin/dispatch/svc-1/note'), expect.objectContaining({ method: 'PATCH' })));
   });
 
@@ -319,7 +321,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     await screen.findByText('Property brief for grp-b');
     fireEvent.click(screen.getByRole('button', { name: 'En route' }));
     expect(mocks.bridgeEnRoute).toHaveBeenCalledWith('grp-b');
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/grp-b/rain-out-options'), expect.anything()));
   });
 
@@ -377,7 +379,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     mount('/admin/today?alertVisit=svc-1', 'admin');
     const errSheet = await screen.findByTestId('arrival-alert-error');
     expect(errSheet).toHaveTextContent(/Could not verify arrival alert/i);
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
 
     // 2. Stale tracking notice on an already on_site stop hides the visit-arrival-banner.
     cleanup();

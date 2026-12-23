@@ -1,5 +1,7 @@
 // admin-ui-standard: v1
+import AdminLink from "../../components/admin/AdminLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
+import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
@@ -11,13 +13,13 @@ import React, {
   useMemo,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, ArrowUpDown, Clock, FilePlus2, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Clock, FilePlus2 } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import LeadHeardAbout, { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import { LeadVisitDisclosure } from "../../components/admin/SourceVisitLinks";
-import { MobileCreateAction } from "../../components/admin/AdminMobileActionSlot";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useFeatureFlag } from "../../hooks/useFeatureFlag";
 import {
@@ -48,14 +50,11 @@ import {
 } from "../../components/ui";
 import { leadAddressUnverifiedNotice } from "../../lib/leadAddressUnverified";
 import { quizAnswerLine } from "../../lib/leadQuizAnswers";
+import { LOST_REASONS } from "../../lib/leadLostReasons";
 import { etDateString, etNowMinutes, formatETDateTime } from "../../lib/timezone";
 import { isConsultationVisit } from "../../lib/consultationVisit";
-import ConsultationStatsPanel from "./ConsultationStatsPanel";
-import LeadFollowUpPanel from "../../components/admin/LeadFollowUpPanel";
 import ActionSlider from "../../components/admin/ActionSlider";
-import SectionChips from "../../components/admin/SectionChips";
 import { appointmentStartTimes, bookLeadAppointment, leadAppointmentDraft, withAppointmentService } from "../../lib/leadAppointmentDraft";
-import { formatPhone } from "../../lib/formatPhone";
 import { leadServiceAddress } from "../../utils/format-address";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -122,7 +121,7 @@ function LeadDraftActionStrip({ lead, openEstimateSend, navigate, onSent }) {
             if (res && onSent) onSent();
           }}
         >
-          Send Quote
+          Send
         </Button>
       ) : (
         <Button
@@ -348,7 +347,7 @@ function LeadOwedPromises({ leadId }) {
           </div>
           {enabled && (
             <div className="grid grid-cols-2 gap-2 md:flex">
-              <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Mark done</Button>
+              <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Done</Button>
               <Button variant="ghost" disabled={busyId === row.id} onClick={() => act(row, "dismiss")}>Dismiss</Button>
             </div>
           )}
@@ -357,9 +356,9 @@ function LeadOwedPromises({ leadId }) {
       {rows.length > LEAD_OWED_LIMIT && (
         <div className="text-ink-secondary text-ui-body">
           More promises are owed on this lead —{" "}
-          <a href="/admin/communications#tab=owed" className="text-zinc-900">
+          <AdminLink href="/admin/communications#tab=owed" className="text-zinc-900">
             open the Owed tab
-          </a>{" "}
+          </AdminLink>{" "}
           for the full queue.
         </div>
       )}
@@ -417,11 +416,6 @@ const stageLabel = (status) => {
 };
 // Timeline badges show plain words, not the stored code ("ai_triage" reads "AI triage").
 const activityLabel = (type) => stageLabel(String(type || "activity")).replace(/\b(ai|sms|qa)\b/gi, (word) => word.toUpperCase());
-const LEAD_STAGE_OPTIONS = [
-  { value: "open", label: "Open" },
-  { value: "all", label: "All" },
-  ...STATUSES.map((value) => ({ value, label: stageLabel(value) })),
-];
 const CLOSED_STATUSES = [
   "won",
   "lost",
@@ -431,20 +425,13 @@ const CLOSED_STATUSES = [
   "handled",
 ];
 // Mirrors the server's expansion of the virtual `open` filter (admin-leads
-// OPEN_LEAD_STATUSES) — needed to know whether a given lead would survive
-// the table's current status filter.
+// OPEN_LEAD_STATUSES).
 const OPEN_FILTER_STATUSES = [
   "new",
   "contacted",
   "estimate_sent",
   "estimate_viewed",
 ];
-const leadMatchesStatusFilter = (lead, status) =>
-  !status ||
-  (status === "open"
-    ? OPEN_FILTER_STATUSES.includes(lead.status)
-    : lead.status === status);
-const BOARD_STAGES = STATUSES;
 const LEAD_TYPES = [
   "inbound_call",
   "inbound_sms",
@@ -521,6 +508,10 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
       {formatETDateTime(lead.first_contact_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
     </time>
   );
+  // How a website lead asked for a price, by person (services/lead-quote-paths.js).
+  const quotePath = lead.quote_path_label && (
+    <div className="text-ui-body text-ink-secondary">{lead.quote_path_label}</div>
+  );
   const followUp = lead.next_follow_up_at && (
     <div className="text-ui-body text-ink-secondary">Follow up {fmtShortDate(lead.next_follow_up_at)}</div>
   );
@@ -537,6 +528,7 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
           <div className="min-w-0 text-ink-secondary">
             {service}
             {number}
+            {quotePath}
           </div>
           {quote}
         </div>
@@ -559,6 +551,7 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
       <div className="flex flex-wrap items-center gap-[8px]">{name}<AgingBadge lead={lead} />{quote}</div>
       <div className="text-ink-secondary text-ui-body">{contact}</div>
       {mode === "compact" && service}
+      {quotePath}
       {children}
       {received && <div className="text-ui-body text-ink-secondary">Received {received}</div>}
       {followUp}
@@ -608,26 +601,6 @@ const TIMELINE_LABELS = {
   browsing: "Just pricing it out",
 };
 
-// Self-reported "How did you hear about us?" answer (leads.heard_about,
-// optional quote-form question, owner-approved 2026-09-27) — keys match the
-// Astro quote form's allowlisted <select> options and the portal's own
-// server-side allowlist (lead-webhook.js sanitizeHeardAbout). Kept SEPARATE
-// from the technically-observed lead source (source_name / SOURCE_NAMES on
-// the server) — this is what the customer typed, never merged with it.
-const HEARD_ABOUT_LABELS = {
-  google_search: "Google search",
-  google_maps: "Google Maps / Business Profile",
-  chatgpt: "ChatGPT",
-  other_ai: "Another AI assistant",
-  facebook_instagram: "Facebook or Instagram",
-  facebook_group: "Facebook group",
-  nextdoor: "Nextdoor",
-  yelp: "Yelp",
-  friend_neighbor: "Friend or neighbor",
-  truck_yard_sign: "Truck or yard sign",
-  other: "Other",
-};
-
 // preferred_date_time is an ET wall-clock string with NO timezone
 // ("2026-04-20T14:00" — the call extraction stores Eastern local time).
 // Don't route it through new Date(): a non-Eastern browser would reinterpret
@@ -645,16 +618,11 @@ function fmtCallDuration(seconds) {
   const s = Math.max(0, Math.round(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
-// Main's roiColor(): positive/zero ROI stays the default heading color,
-// negative ROI is a genuine alert (red).
-function roiColorClass(roi) {
-  return roi < 0 ? "text-alert-fg" : "text-zinc-900";
-}
 // Main's STATUS_COLORS: only lost/disqualified are a real color (alert
 // red); new/won/estimate_sent are zinc-900/900/700, contacted/
 // estimate_viewed are zinc-600, unresponsive/duplicate are zinc-400 — a
 // weight ladder, not a hue-coded status system. Restored for the stage
-// Select and the Kanban dot so lost/disqualified read as genuine alerts
+// Select so lost/disqualified read as genuine alerts
 // and the other stages keep their relative weight. Full literal class
 // strings per key (not template-interpolated) so Tailwind's static
 // content scan can find and generate them.
@@ -670,23 +638,8 @@ const STATUS_SELECT_CLASS = {
   duplicate: "!bg-zinc-400/10 !border-zinc-400/25 !text-zinc-400",
   handled: "!bg-zinc-400/10 !border-zinc-400/25 !text-zinc-400",
 };
-const STATUS_DOT_CLASS = {
-  new: "bg-zinc-900",
-  contacted: "bg-zinc-600",
-  estimate_sent: "bg-zinc-700",
-  estimate_viewed: "bg-zinc-600",
-  won: "bg-zinc-900",
-  lost: "bg-[var(--waves-ring-alert)]",
-  unresponsive: "bg-zinc-400",
-  disqualified: "bg-[var(--waves-ring-alert)]",
-  duplicate: "bg-zinc-400",
-  handled: "bg-zinc-400",
-};
 function statusSelectClass(status) {
   return STATUS_SELECT_CLASS[status] || "";
-}
-function statusDotClass(status) {
-  return STATUS_DOT_CLASS[status] || "bg-zinc-400";
 }
 function LeadBadge({ label, tone = "neutral", className }) {
   // The old inline-styled badge had whiteSpace: "nowrap"; the shared Badge
@@ -780,90 +733,6 @@ function AgingBadge({ lead }) {
     );
   return (
     <LeadBadge label={label} tone={days < 1 ? "strong" : "alert"} />
-  );
-}
-function MetricCard({ label, value, sub, alert = false, valueClassName }) {
-  return (
-    <Card
-      className={`min-w-0 p-4 md:min-w-[160px] md:flex-[1_1_180px] md:p-5 ${alert ? "border-alert-fg" : ""}`}
-    >
-      {" "}
-      <div className="text-ui-body text-ink-secondary mb-[4px]">
-        {label}
-      </div>{" "}
-      {/* The old "26" class was not a configured fontSize utility
-          (tailwind.config.js only defines 11/12/13/14/16/18/22/28), so it
-          silently rendered at the inherited body size instead of main's
-          explicit 26px. There is no nearby custom token (22 and 28 both
-          drift 2-4px), so this uses the arbitrary-value syntax below for
-          an exact match instead. */}
-      <div
-        className={`text-[26px] font-medium ${alert ? "text-alert-fg" : valueClassName || ""}`}
-      >
-        {value}
-      </div>
-      {sub && (
-        <div className="text-ui-body text-ink-secondary mt-[2px]">{sub}</div>
-      )}
-    </Card>
-  );
-}
-function PipelineStatusCard({ label, value }) {
-  return (
-    <Card className="flex-[1_1_140px] min-w-[140px] p-[14px] text-left">
-      <div className="flex items-center gap-[6px] mb-[4px]">
-        <span className="text-ui-body font-medium text-ink-secondary">
-          {label}
-        </span>
-      </div>
-      <div className="text-[22px] font-medium text-zinc-900">{value}</div>
-    </Card>
-  );
-}
-const SOURCE_COLUMNS = [
-  "Source", "Type", "Channel", "Monthly cost", "Leads this month", "Conversions", "Conversion rate", "Cost per lead",
-  "Cost per customer", "ROI",
-];
-const PHONE_ROI_COLUMNS = ["Number", "Source", "Cost", "Leads", "Conversions", "Revenue", "ROI"];
-const SOURCE_READ_COPY = {
-  roi: {
-    loading: "Loading source ROI…",
-    refreshing: "Refreshing source ROI…",
-    error:
-      "Source ROI is unavailable. Lead counts and configured costs remain visible.",
-    refreshError:
-      "Source ROI could not be refreshed. The last loaded ROI remains visible.",
-  },
-  detail: {
-    loading: "Loading source details…",
-    refreshing: "Refreshing source details…",
-    error: "Source funnel and ROI details are unavailable.",
-    refreshError:
-      "Source details could not be refreshed. The last loaded totals remain visible.",
-  },
-};
-function SourceReadFeedback({
-  enabled,
-  active = true,
-  read,
-  hasData,
-  kind,
-  onRetry,
-}) {
-  if (!enabled || !active || (!read.loading && !read.error)) return null;
-  const failed = Boolean(read.error);
-  const copy = SOURCE_READ_COPY[kind];
-  const message = failed
-    ? copy[hasData ? "refreshError" : "error"]
-    : copy[hasData ? "refreshing" : "loading"];
-  return (
-    <ActionFeedback
-      error={failed}
-      onRetry={failed ? onRetry : undefined}
-      className="mb-4"
-    >
-      {message}
-    </ActionFeedback>
   );
 }
 function LeadField({
@@ -1002,16 +871,7 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
     </div>
   );
 }
-function fmtMoney(v) {
-  return v != null
-    ? "$" +
-        Number(v).toLocaleString("en-US", {
-          minimumFractionDigits: 0,
-          maximumFractionDigits: 0,
-        })
-    : "--";
-}
-// Like fmtMoney but preserves cents — use for exact per-lead figures
+// Preserves cents: for exact per-lead figures
 // (e.g. monthly value) where whole-dollar rounding would misstate the amount.
 function fmtMoneyExact(v) {
   return v != null
@@ -1021,9 +881,6 @@ function fmtMoneyExact(v) {
           maximumFractionDigits: 2,
         })
     : "--";
-}
-function fmtPct(v) {
-  return v != null ? v.toFixed(1) + "%" : "--";
 }
 // Minutes in plain words: "under 1 min", "12 min", "3 h 5 min", "35 d 10 h".
 // A long wait reads as days, never as a clock past 24 hours ("850:19:00").
@@ -1040,9 +897,7 @@ function fmtTime(min) {
   if (hours) return minutes ? `${hours} h ${minutes} min` : `${hours} h`;
   return `${minutes} min`;
 }
-// Short "M/D" for the Speed-to-Lead fresh-start baseline label. Pinned to ET:
-// speedToLeadSince is an ET-midnight cutoff, so a non-ET browser would otherwise
-// render 2026-07-01 as 6/30 (ET wall-clock discipline).
+// Short "M/D", pinned to ET so another browser time zone never shows the day before.
 function fmtShortDate(iso) {
   if (!iso) return "";
   const d = new Date(iso);
@@ -1107,12 +962,9 @@ function SpeedToLeadTimer({ firstContactAt }) {
     </span>
   );
 }
-// What each popup needs before it can save. The server files a blank new lead, answers a blank source with a raw
-// database error, and lets a blank cost overwrite the month's cost with zero.
+// What each popup needs before it can save. The server files a blank new lead.
 const LEAD_FORM_READY = {
   newLead: (form) => ["first_name", "last_name", "phone", "email", "address"].some((key) => form[key]?.trim()),
-  newSource: (form) => Boolean(form.name?.trim() && form.source_type),
-  logCost: (form) => Boolean(form.cost_amount),
   convert: (form) => Boolean(form.customer_id),
   lost: (form) => Boolean(form.reason),
   callback: (form) => Boolean(form.date && form.time) && !callbackHasPassed(form),
@@ -1124,44 +976,6 @@ function callbackHasPassed({ date, time }) {
   return date < etDateString() || (date === etDateString() && hour * 60 + minute <= etNowMinutes());
 }
 const leadFormBlocked = (kind, form, saving) => saving || !(LEAD_FORM_READY[kind]?.(form) ?? true);
-const LOST_REASONS = [
-  {
-    value: "price",
-    label: "Price too high",
-  },
-  {
-    value: "competitor",
-    label: "Chose competitor",
-  },
-  {
-    value: "diy",
-    label: "DIY / self-treating",
-  },
-  {
-    value: "not_ready",
-    label: "Not ready yet",
-  },
-  {
-    value: "no_response",
-    label: "No response",
-  },
-  {
-    value: "out_of_area",
-    label: "Out of service area",
-  },
-  {
-    value: "no_need",
-    label: "No longer needed",
-  },
-  {
-    value: "other",
-    label: "Other",
-  },
-];
-// The lost-reasons chart counts stored codes ("no_response"): show the words the
-// Mark lost popup offers, and plain words for a code it does not list.
-const lostReasonLabel = (reason) =>
-  LOST_REASONS.find((option) => option.value === reason)?.label ?? String(reason).replace(/_/g, " ");
 
 // ═══════════════════════════════════════════════════════════════════════════
 // MAIN COMPONENT
@@ -1197,10 +1011,6 @@ const LEAD_FILTER_KEYS = {
   builder_warranty: "builder_warranty",
 };
 const LEAD_PAGE_SIZE = 50;
-const LEAD_VIEWS = [
-  { value: "table", label: "List" },
-  { value: "board", label: "Board" },
-];
 const BUILDER_WARRANTY_FILTER_LABELS = {
   expiring: "Builder warranty expiring",
 };
@@ -1215,18 +1025,9 @@ const LEAD_TABLE_COLUMNS = [
 ];
 const ALL_LEAD_TABLE_COLUMNS = LEAD_TABLE_COLUMNS.map((column) => column.id);
 
-// Follow-Up, Sources and Analytics sit beside Leads in the page's one tab row. The address holds the choice, so Back,
-// refresh and a link all land on it.
-export const LEADS_PARTS = ["followup", "sources", "analytics"];
-export function leadsPartFromParams(params) {
-  if (params.get("followup") === "1") return "followup";
-  return LEADS_PARTS.find((part) => part === params.get("leadsTab")) || "";
-}
-
 // A link to one lead, a search or a source report looks at every stage unless it names one; the plain list shows open leads.
 function leadStatusFromParams(params, drill) {
   const status = params.get("leadStatus");
-  if (status === "all") return "";
   if (["open", ...STATUSES].includes(status)) return status;
   if (["lead", "leadId", "search", "leadSearch"].some((key) => params.get(key))) return "";
   return drill?.status ?? "open";
@@ -1247,30 +1048,22 @@ function leadFiltersFromParams(params) {
       params.get("builder_warranty") === "expiring" ? "expiring" : "",
   };
 }
-// Footnote for the "Reached in 15 min" card. A lead is left out of the counts when the record cannot
-// say who reached it or when (a call with no answer time, an estimate sent again after the app sent it).
-function reachedSub(reach) {
-  const base = "First contact by a person: call, text, email or estimate";
-  return reach.notJudged > 0
-    ? `${base}. ${reach.notJudged} left out: who reached them, or when, is not recorded`
-    : base;
-}
-
 function LeadFilterSummary({ filters, sourcePeriodLabel, phone, onShowAllLeads, onClearFilters }) {
   const details = [
     filters.source_name,
     sourcePeriodLabel || [filters.start_date, filters.end_date].filter(Boolean).join(" to "),
     BUILDER_WARRANTY_FILTER_LABELS[filters.builder_warranty],
+    // Only a link sets a stage; say so, because the list has no stage buttons.
+    (filters.status !== "open" || filters.search) && filters.status && stageLabel(filters.status),
   ].filter(Boolean);
-  const stageActive = filters.status && (filters.status !== "open" || filters.search);
-  const count = details.length + Number(Boolean(phone && stageActive));
+  const count = details.length;
   if (!count) return null;
   if (phone) details.unshift(count === 1 ? "1 filter active" : `${count} filters active`);
   return (
     <div className="flex items-center justify-between gap-2 text-ui-body text-zinc-900">
       <span className="min-w-0 break-words u-nums">{details.join(" · ")}</span>
       <Button type="button" variant="ghost" className="shrink-0" onClick={phone ? onClearFilters : onShowAllLeads}>
-        {phone ? "Clear filters" : "Show all leads"}
+        {phone ? "Clear" : "Show all leads"}
       </Button>
     </div>
   );
@@ -1289,14 +1082,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // Only this lead can seed the builder. Back restores the previous queue filters.
   const startEstimate = (lead) => navigate(`/admin/pipeline?${leadEstimateParams(lead)}`);
   const [searchParams, setSearchParams] = useSearchParams();
-  const feedbackEnabled = searchParams.get("feedback") === "1";
-  const feedbackEnabledRef = useRef(feedbackEnabled);
-  feedbackEnabledRef.current = feedbackEnabled;
   const agentEstimateEnabled = useFeatureFlag("agent_estimate", false);
   const compactQueue = useIsMobile(1280);
   const phone = useIsMobile();
   const queueLayout = phone ? "phone" : compactQueue ? "compact" : "full";
-  const tab = leadsPartFromParams(searchParams) || "pipeline";
   const openMessages = useCustomerSms();
   const openEstimateSend = useEstimateSend();
   // appendDraft: unlike initialDraft (only seeds an EMPTY draft — an
@@ -1318,9 +1107,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         ...(append ? { appendDraft: initialDraft } : { initialDraft }),
         onSent: () => {
           loadLeads();
-          loadLeadActivities(lead.id, {
-            silent: true,
-          });
+          loadLeadActivities(lead.id, { silent: true });
         },
       },
     );
@@ -1330,24 +1117,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const [services, setServices] = useState([]);
   const [leads, setLeads] = useState([]);
   const { callLead, callDialog } = useLeadCalls(leads, (lead) =>
-    tab === "pipeline" && pipelineLoadState === "success" && expandedLead === lead.id);
+    pipelineLoadState === "success" && expandedLead === lead.id);
   const [leadsTotal, setLeadsTotal] = useState(0);
   const [sources, setSources] = useState([]);
-  const [overview, setOverview] = useState(null);
-  const [funnel, setFunnel] = useState([]);
-  const [bySource, setBySource] = useState([]);
-  // Sources-table ROI is kept separate from `bySource`: it includes inactive
-  // sources and is fetched only on the Sources tab, so a late-resolving response
-  // can never overwrite the Analytics tab's active-only `bySource`.
-  const [sourcesRoi, setSourcesRoi] = useState([]);
-  const [sourceRoiRead, setSourceRoiRead] = useState({
-    loading: false,
-    error: null,
-  });
-  const sourceRoiRequestRef = useRef(0);
-  const [byChannel, setByChannel] = useState([]);
-  const [responseBuckets, setResponseBuckets] = useState([]);
-  const [lostReasons, setLostReasons] = useState([]);
   const [expandedLead, setExpandedLead] = useState(null);
   const expandedLeadRef = useRef(null);
   // Monotonic id of the newest loadLeads request — stale responses bail.
@@ -1425,11 +1197,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             if (next[key] && next[key] !== plain[key]) updated.set(param, String(next[key]));
             else updated.delete(param);
           }
-          // A stage is kept when somebody chose it, "All" too. Without one, a typed word looks at every stage and an empty box
-          // shows open leads again.
-          const stage = next.status === current.status
-            ? params.get("leadStatus") || params.get("status")
-            : next.status || "all";
+          // A stage from a link is kept. Without one, a typed word looks at every stage and an empty box shows open leads again.
+          const stage = next.status === current.status && (params.get("leadStatus") || params.get("status"));
           if (!clearStage && stage && (stage !== "open" || next.search || next.source_name)) updated.set("leadStatus", stage);
           return updated;
         },
@@ -1449,32 +1218,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const [sourcePeriodLabel, setSourcePeriodLabel] = useState(
     () => readSourceDrillParams()?.period_label || "",
   );
-  // The board works by dragging cards, so a phone always gets the list.
-  const boardOpen = !phone && searchParams.get("leadView") === "board";
-  const setPipelineView = useCallback(
-    (view) => {
-      setSearchParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          if (view === "board") next.set("leadView", "board");
-          else next.delete("leadView");
-          return next;
-        },
-        {
-          replace: true,
-        },
-      );
-    },
-    [setSearchParams],
-  );
-  const [draggingLeadId, setDraggingLeadId] = useState(null);
   const [confirm, confirmDialog] = useConfirmDialog();
   const [loading, setLoading] = useState(false);
   const [pipelineLoadState, setPipelineLoadState] = useState("loading");
-  useTabReady("pipeline", tab === "pipeline", pipelineLoadState === "success");
+  useTabReady("pipeline", true, pipelineLoadState === "success");
   const [pipelineLoadError, setPipelineLoadError] = useState(null);
   const hasLoadedLeadsRef = useRef(false);
-  const [loadError, setLoadError] = useState(null);
   const [techs, setTechs] = useState([]);
   // Consultation link (lead-inspection-link-scope.md §4), dark behind
   // GATE_LEAD_INSPECTION_LINK — { [leadId]: { loading, available, reason,
@@ -1539,8 +1288,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     async ({ silent = false } = {}) => {
       // A word that is still being typed has already changed the stage: wait, and ask once for both.
       if (filters.search !== debouncedSearch) return;
-      // The requested scope depends on the view + filters, so a slow response
-      // from a superseded request (quick Table↔Board toggle, filter change)
+      // The requested scope depends on the filters, so a slow response
+      // from a superseded request (a quick filter change)
       // must never overwrite the current view's rows — only the newest
       // request commits.
       const requestId = ++leadsRequestRef.current;
@@ -1550,7 +1299,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           setPipelineLoadState("loading");
         }
         const params = new URLSearchParams();
-        // List and board apply the same server-side filters and pagination.
         const narrow = { ...filters, id: linkedLeadId, search: debouncedSearch.trim() };
         ["id", "status", "search", "source_name", "builder_warranty", "start_date", "end_date"].forEach((key) => {
           if (narrow[key]) params.set(key, narrow[key]);
@@ -1598,75 +1346,21 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       debouncedSearch,
     ],
   );
+  // For a save that can finish after the filters or page have changed.
+  const loadLeadsRef = useRef(loadLeads);
+  loadLeadsRef.current = loadLeads;
   // A lead that leaves the list can empty the last page.
   useEffect(() => {
     if (pipelineLoadState !== "success") return;
     const lastPage = Math.max(1, Math.ceil(leadsTotal / LEAD_PAGE_SIZE));
     if (filters.page > lastPage) setFilters((current) => ({ ...current, page: lastPage }));
   }, [pipelineLoadState, leadsTotal, filters.page, setFilters]);
-  const loadSources = useCallback(async ({ silent = false } = {}) => {
+  const loadSources = useCallback(async () => {
     try {
-      if (!silent) setLoadError(null);
       const data = await adminFetch("/admin/leads/sources");
       setSources(data.sources || []);
     } catch (e) {
       console.error("loadSources", e);
-      if (!silent) setLoadError(e);
-    }
-  }, []);
-
-  // Real revenue-based ROI for the Sources table (same backend as Analytics).
-  // Loaded only on the Sources tab — the Pipeline/Analytics tabs already get
-  // `bySource` via loadAnalytics, so this avoids double-running the expensive
-  // calculateAllSourceROI on those tabs.
-  const loadSourceROI = useCallback(async () => {
-    const requestId = ++sourceRoiRequestRef.current;
-    if (feedbackEnabledRef.current) {
-      setSourceRoiRead({ loading: true, error: null });
-    }
-    try {
-      // include_inactive: the Sources table lists inactive sources too and needs
-      // their ROI. The Analytics tab (loadAnalytics) calls without it, so its
-      // ROI Matrix / Phone / Channel panels stay active-only and consistent.
-      const bs = await adminFetch(
-        "/admin/leads/analytics/by-source?include_inactive=1",
-      );
-      if (requestId !== sourceRoiRequestRef.current) return;
-      setSourcesRoi(bs.sources || []);
-    } catch (e) {
-      if (requestId !== sourceRoiRequestRef.current) return;
-      console.error("loadSourceROI", e);
-      if (feedbackEnabledRef.current) {
-        setSourceRoiRead({ loading: false, error: e });
-      } else {
-        setSourceRoiRead({ loading: false, error: null });
-      }
-      return;
-    }
-    if (requestId === sourceRoiRequestRef.current) {
-      setSourceRoiRead({ loading: false, error: null });
-    }
-  }, []);
-  const loadAnalytics = useCallback(async ({ silent = false } = {}) => {
-    try {
-      if (!silent) setLoadError(null);
-      const [ov, fn, bs, bc, rb, lr] = await Promise.all([
-        adminFetch("/admin/leads/analytics/overview"),
-        adminFetch("/admin/leads/analytics/funnel"),
-        adminFetch("/admin/leads/analytics/by-source"),
-        adminFetch("/admin/leads/analytics/by-channel"),
-        adminFetch("/admin/leads/analytics/response"),
-        adminFetch("/admin/leads/analytics/lost"),
-      ]);
-      setOverview(ov);
-      setFunnel(fn.funnel || []);
-      setBySource(bs.sources || []);
-      setByChannel(bc.channels || []);
-      setResponseBuckets(rb.buckets || []);
-      setLostReasons(lr.reasons || []);
-    } catch (e) {
-      console.error("loadAnalytics", e);
-      if (!silent) setLoadError(e);
     }
   }, []);
   const loadTechs = useCallback(async () => {
@@ -1692,15 +1386,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     loadServices();
   }, [loadTechs, loadServices]);
   useEffect(() => {
-    if (tab === "pipeline") void loadLeads();
-  }, [tab, loadLeads]);
+    void loadLeads();
+  }, [loadLeads]);
   useEffect(() => {
     void loadSources();
-    if (tab === "sources") void loadSourceROI();
-    if (tab === "analytics") void loadAnalytics();
-  }, [tab, loadSources, loadSourceROI, loadAnalytics]);
+  }, [loadSources]);
   useEffect(() => {
-    if (tab !== "pipeline") return undefined;
     const id = window.setInterval(() => {
       if (isPageVisible())
         void loadLeads({
@@ -1711,7 +1402,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       window.clearInterval(id);
       leadsRequestRef.current += 1;
     };
-  }, [tab, loadLeads]);
+  }, [loadLeads]);
   const loadLeadActivities = useCallback(
     async (leadId, { silent = false } = {}) => {
       if (!leadId) return;
@@ -1754,7 +1445,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     [leadReviewEnabled],
   );
   useEffect(() => {
-    if (tab !== "pipeline" || !expandedLead) return undefined;
+    if (!expandedLead) return undefined;
     const id = window.setInterval(() => {
       if (!isPageVisible()) return;
       loadLeadActivities(expandedLead, {
@@ -1762,7 +1453,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       });
     }, EXPANDED_LEAD_REFRESH_MS);
     return () => window.clearInterval(id);
-  }, [tab, expandedLead, loadLeadActivities]);
+  }, [expandedLead, loadLeadActivities]);
 
   // Notifications and duplicate matches use the same exact-record filter,
   // including records outside the first page. Ordinary filters clear it.
@@ -1780,29 +1471,23 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     );
   }, [legacyLinkedLeadId, setSearchParams]);
   useEffect(() => {
-    if (!linkedLeadId || tab !== "pipeline") {
-      if (!linkedLeadId) openedLinkedLeadRef.current = null;
+    if (!linkedLeadId) {
+      openedLinkedLeadRef.current = null;
       return;
     }
-    // URL writes (for example switching List -> Board) can replace the
+    // URL writes (for example a sort change) can replace the
     // searchParams setter. Do not treat those writes as a fresh deep link and
-    // snap the operator back to List or refetch the same activity timeline.
+    // refetch the same activity timeline.
     if (openedLinkedLeadRef.current === linkedLeadId) return;
     openedLinkedLeadRef.current = linkedLeadId;
-    if (!legacyLinkedLeadId) {
-      setPipelineView("table");
-    }
     setActiveLead(linkedLeadId);
     loadLeadActivities(linkedLeadId);
     // The consultation probe for this deep-linked row runs from the
     // gate-aware effect below once the list response says the gate is on.
   }, [
     linkedLeadId,
-    legacyLinkedLeadId,
-    tab,
     setActiveLead,
     loadLeadActivities,
-    setPipelineView,
   ]);
 
   // Probe the expanded lead once the page-level gate is known to be on —
@@ -1814,20 +1499,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     loadConsultationLink(expandedLead);
   }, [consultationGate, expandedLead, consultationLinks, loadConsultationLink]);
 
-  // Drill-down from the dashboard Marketing Attribution panel:
-  // /admin/leads?source_name=<name>&from=<YYYY-MM-DD>&to=<YYYY-MM-DD>&period_label=<label>
-  // filters the pipeline table to that source for the panel's period window.
-  // Initial filters already use these params; keep the cohort in the URL.
-  const sourceDeepLinkDone = useRef(false);
-  useEffect(() => {
-    if (sourceDeepLinkDone.current) return;
-    sourceDeepLinkDone.current = true;
-    const sp = new URLSearchParams(window.location.search);
-    if (!sp.get("source_name")) return;
-    setPipelineView("table");
-    // Keep the scoped filters in the URL so Back and refresh preserve the
-    // exact reporting cohort. Ordinary filter changes normalize legacy keys.
-  }, [setSearchParams]);
   const expandLead = async (lead) => {
     if (expandedLead === lead.id) {
       setActiveLead(null);
@@ -1912,28 +1583,15 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         setActiveLead(null);
         setLeadActivities([]);
       }
-      loadAnalytics();
       loadSources();
     } catch (e) {
       setNotice({ error: true, text: `Lead not deleted: ${e.message}` });
     }
   };
-  const retryCurrentTab = () => {
-    if (tab === "pipeline") {
-      setPipelineLoadError(null);
-      loadLeads();
-      loadAnalytics();
-      loadSources();
-    }
-    if (tab === "sources") {
-      setLoadError(null);
-      loadSources();
-      loadSourceROI();
-    }
-    if (tab === "analytics") {
-      setLoadError(null);
-      loadAnalytics();
-    }
+  const retryLoad = () => {
+    setPipelineLoadError(null);
+    loadLeads();
+    loadSources();
   };
   // Refreshes the open lead's history in place; expandLead would close the lead that is already open.
   const refreshOpenLead = (leadId) => {
@@ -1947,12 +1605,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       if (showModal === "newLead") {
         await adminFetch("/admin/leads", { method: "POST", body: formData });
         loadLeads();
-      } else if (showModal === "newSource") {
-        await adminFetch("/admin/leads/sources", {
-          method: "POST",
-          body: formData,
-        });
-        loadSources();
       } else if (showModal === "convert") {
         await adminFetch(`/admin/leads/${formData.leadId}/convert`, {
           method: "POST",
@@ -1981,16 +1633,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           },
         });
         refreshOpenLead(formData.leadId);
-      } else if (showModal === "logCost") {
-        await adminFetch(`/admin/leads/sources/${formData.sourceId}/cost`, {
-          method: "POST",
-          body: formData,
-        });
-        loadSources();
-        // Cost/ROI columns AND the expanded detail row both render from this
-        // attributed payload now, so refreshing it reflects the just-logged cost
-        // immediately (no tab reload, no separate /sources/:id refresh needed).
-        loadSourceROI();
       }
       setShowModal(null);
       setFormData({});
@@ -1998,6 +1640,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       setFormError(e.message);
     }
     setLoading(false);
+  };
+  const saveHeardAbout = async (leadId, answer) => {
+    await adminFetch(`/admin/leads/${leadId}`, { method: "PUT", body: { heard_about: answer } });
+    setLeads((rows) => rows.map((row) => (row.id === leadId ? { ...row, heard_about: answer, heard_about_prompt: null } : row)));
+    loadLeadsRef.current({ silent: true });
+    if (String(expandedLeadRef.current) === String(leadId)) loadLeadActivities(leadId, { silent: true });
   };
   const saveCallback = async (lead) => {
     setLoading(true);
@@ -2017,7 +1665,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // PIPELINE TAB
   // ═════════════════════════════════════════════════════════════════════════
   const renderPipeline = () => {
-    const draggingLead = leads.find((lead) => lead.id === draggingLeadId);
     const showAllLeads = () => {
       setFilters({ status: "open", search: "", sort: "first_contact_at", page: 1 });
       setSourcePeriodLabel("");
@@ -2040,35 +1687,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       (sum, column) => sum + column.width,
       0,
     );
-    const handleBoardDrop = (event, stage) => {
-      event.preventDefault();
-      const droppedId = event.dataTransfer.getData("text/plain");
-      const lead = leads.find((item) => String(item.id) === droppedId);
-      if (lead && lead.status !== stage) updateLeadStatus(lead.id, stage, lead.status, lead.updated_at);
-      setDraggingLeadId(null);
-    };
     return (
       <>
         <div className="mb-3 grid gap-3">
-          <div className="flex items-center gap-3">
-            <SearchInput
-              className="flex-1"
-              value={filters.search}
-              onChange={(event) => setFilters((current) => ({ ...current, search: event.target.value, page: 1 }))}
-            />
-            <SectionChips
-              label="Lead view"
-              className="hidden md:flex"
-              value={boardOpen ? "board" : "table"}
-              options={LEAD_VIEWS}
-              onChange={setPipelineView}
-            />
-          </div>
-          <SectionChips
-            label="Stage"
-            value={filters.status || "all"}
-            options={LEAD_STAGE_OPTIONS}
-            onChange={(stage) => setFilters((current) => ({ ...current, status: stage === "all" ? "" : stage, page: 1 }))}
+          <SearchInput
+            value={filters.search}
+            onChange={(event) => setFilters((current) => ({ ...current, search: event.target.value, page: 1 }))}
           />
           <LeadFilterSummary
             filters={filters}
@@ -2081,7 +1705,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             {{
               loading: "Loading leads…",
               error: "Lead results unavailable",
-              success: `${leadsTotal.toLocaleString("en-US")} ${leadsTotal === 1 ? "lead" : "leads"}${boardOpen ? " · column counts show this page" : ""}`,
+              success: `${leadsTotal.toLocaleString("en-US")} ${leadsTotal === 1 ? "lead" : "leads"}`,
             }[pipelineLoadState]}
           </div>
         </div>
@@ -2094,10 +1718,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             Loading leads…
           </Card>
         )}
-        {pipelineLoadState === "success" && ({
-          table: (
-          <>
-            {/* Leads Table */}
+        {pipelineLoadState === "success" && (
             <Card className="p-[0px]">
               <Table
                 className="lead-queue-table table-fixed"
@@ -2245,7 +1866,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                               colSpan={renderedColumns.length}
                               className="p-[0px]"
                             >
-                              {" "}
+                              <OpenRecordForAsk lead_id={lead.id} />
                               <div className="border-b border-solid border-zinc-200 bg-zinc-50 px-6 py-4">
                                 {/* In the order staff use them. */}
                                 <ActionSlider
@@ -2299,7 +1920,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                     },
                                     {
                                       key: "lost",
-                                      label: "Mark lost",
+                                      label: "Lost",
                                       onClick: () => openLostModal(lead.id, lead.status, lead.updated_at),
                                     },
                                     { key: "delete", label: "Delete lead", quiet: true, onClick: () => deleteLead(lead) },
@@ -2459,8 +2080,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                       <div>
                                         Type:{" "}
                                         <span className="text-zinc-900">
-                                          {lead.lead_type?.replace(/_/g, " ") ||
-                                            "--"}
+                                          {(lead.quote_path_label || lead.lead_type || "--").replace(/_/g, " ")}
                                         </span>
                                       </div>{" "}
                                       <div>
@@ -2533,27 +2153,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                         <div className="mb-1 font-medium text-zinc-900">Source evidence</div>
                                         <LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} />
                                         {lead.source_evidence?.basis && <p className="mb-0 mt-1">{lead.source_evidence.basis}</p>}
+                                        <LeadHeardAbout key={`heard-${lead.id}`} lead={lead} save={(answer) => saveHeardAbout(lead.id, answer)} />
                                         <LeadVisitDisclosure key={lead.id} id={lead.id} read={adminFetch} />
                                       </div>
-                                      {lead.heard_about && (
-                                        <div>
-                                          Heard about us:{" "}
-                                          <span className="text-zinc-900">
-                                            {HEARD_ABOUT_LABELS[
-                                              lead.heard_about
-                                            ] || lead.heard_about}
-                                          </span>
-                                        </div>
-                                      )}
-                                      {lead.heard_about_prompt && (
-                                        <div>
-                                          Asked:{" "}
-                                          <span className="text-zinc-900">
-                                            &ldquo;{lead.heard_about_prompt}
-                                            &rdquo;
-                                          </span>
-                                        </div>
-                                      )}
                                       {(() => {
                                         const ex = parseLeadExtractedData(
                                           lead.extracted_data,
@@ -2924,145 +2526,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                 </TBody>
               </Table>{" "}
             </Card>
-          </>
-          ),
-          board: (
-          <div
-            role="region"
-            aria-label="Lead board"
-            tabIndex={0}
-            className="flex gap-[12px] overflow-x-auto pb-[8px]"
-          >
-            {BOARD_STAGES.map((stage) => {
-              const stageLeads = leads.filter((lead) => lead.status === stage);
-              // 'handled' is system-set only (the server refuses it): its column
-              // shows handled requests (dragged out to reopen) but takes no drops.
-              const acceptsDrops = stage !== "handled";
-              const isDropTarget =
-                acceptsDrops && draggingLead && draggingLead.status !== stage;
-              return (
-                <div
-                  key={stage}
-                  onDragOver={acceptsDrops ? (e) => e.preventDefault() : undefined}
-                  onDrop={acceptsDrops ? (e) => handleBoardDrop(e, stage) : undefined}
-                  className={
-                    isDropTarget
-                      ? "flex-[0_0_260px] min-w-[240px] bg-zinc-50 border-hairline border-zinc-200 rounded-md p-[10px] ring-2 ring-zinc-900"
-                      : "flex-[0_0_260px] min-w-[240px] bg-zinc-50 border-hairline border-zinc-200 rounded-md p-[10px]"
-                  }
-                >
-                  <div className="flex items-center gap-[8px] mb-[10px]">
-                    {/* lost/disqualified are a genuine alert (real red)
-                        in main's STATUS_COLORS, not a zinc weight —
-                        statusDotClass keeps that distinct from the other
-                        stages' grayscale ladder. */}
-                    <span
-                      className={`w-2.5 h-2.5 rounded-full inline-block ${statusDotClass(stage)}`}
-                    />{" "}
-                    <span className="text-zinc-900 text-ui-body font-medium flex-[1]">
-                      {stageLabel(stage)}
-                    </span>{" "}
-                    <span className="text-ink-secondary text-ui-body">
-                      {stageLeads.length}
-                    </span>{" "}
-                  </div>{" "}
-                  <div className="max-h-[70vh] overflow-y-auto flex flex-col gap-[8px]">
-                    {stageLeads.map((lead) => (
-                      <div
-                        key={lead.id}
-                        draggable
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(event) => {
-                          if (event.target !== event.currentTarget) return;
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            setPipelineView("table");
-                            expandLead(lead);
-                          }
-                        }}
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData("text/plain", String(lead.id));
-                          setDraggingLeadId(lead.id);
-                        }}
-                        onDragEnd={() => setDraggingLeadId(null)}
-                        onClick={() => {
-                          // The expanded detail row only renders in the table,
-                          // and the table's status filter (default `open`)
-                          // would hide a closed lead's row entirely — widen
-                          // the filter when this card wouldn't pass it.
-                          setPipelineView("table");
-                          if (!leadMatchesStatusFilter(lead, filters.status)) {
-                            setFilters((f) => ({
-                              ...f,
-                              status: "",
-                              page: 1,
-                            }));
-                          }
-                          expandLead(lead);
-                        }}
-                        className={`bg-white border-hairline border-zinc-200 rounded-md p-[10px] cursor-grab ${draggingLeadId === lead.id ? "opacity-40" : "opacity-100"}`}
-                      >
-                        {" "}
-                        <div className="flex items-center gap-[8px] mb-[6px]">
-                          {" "}
-                          <div className="text-zinc-900 text-ui-body font-medium overflow-hidden whitespace-nowrap text-ellipsis flex-[1]">
-                            {[lead.first_name, lead.last_name]
-                              .filter(Boolean)
-                              .join(" ") || "Unknown"}
-                          </div>{" "}
-                          <AgingBadge lead={lead} />{" "}
-                        </div>{" "}
-                        <div className="text-ink-secondary text-ui-body mb-[5px] overflow-hidden whitespace-nowrap text-ellipsis">
-                          {lead.phone || lead.email || "--"}
-                        </div>{" "}
-                        <div className="text-zinc-900 text-ui-body mb-[8px] overflow-hidden whitespace-nowrap text-ellipsis" title={lead.service_interest || undefined}>
-                          {leadServiceName(lead) || "--"}
-                        </div>{" "}
-                        <div className="flex items-center gap-[6px] flex-wrap">
-                          <LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} />
-                          {lead.urgency && lead.urgency !== "normal" && (
-                            <LeadBadge
-                              label={lead.urgency}
-                              tone={
-                                lead.urgency === "urgent" ? "alert" : "neutral"
-                              }
-                              className={
-                                lead.urgency === "urgent"
-                                  ? undefined
-                                  : "!bg-zinc-600/15 !text-zinc-600"
-                              }
-                            />
-                          )}
-                        </div>{" "}
-                        <Button
-                          type="button"
-                          aria-label={`Delete lead for ${[lead.first_name, lead.last_name].filter(Boolean).join(" ") || "unknown"}`}
-                          title="Delete lead"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteLead(lead);
-                          }}
-                          variant="ghost"
-                          className="inline-flex items-center gap-[5px] mt-[10px]"
-                        >
-                          <Trash2 size={13} strokeWidth={1.8} />
-                          Delete
-                        </Button>
-                      </div>
-                    ))}
-                    {stageLeads.length === 0 && (
-                      <div className="text-ink-secondary text-ui-body text-center">
-                        Drop here
-                      </div>
-                    )}
-                  </div>{" "}
-                </div>
-              );
-            })}
-          </div>
-          ),
-        }[boardOpen ? "board" : "table"])}
+        )}
         {pipelineLoadState === "success" && leadsTotal > LEAD_PAGE_SIZE && (
           <TablePagination
             label="Leads"
@@ -3079,828 +2543,15 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   };
 
   // ═════════════════════════════════════════════════════════════════════════
-  // SOURCES TAB
-  // ═════════════════════════════════════════════════════════════════════════
-  const [expandedSource, setExpandedSource] = useState(null);
-  const expandedSourceRef = useRef(null);
-  const [sourceDetails, setSourceDetails] = useState({});
-  const [sourceDetailRead, setSourceDetailRead] = useState({
-    sourceId: null,
-    loading: false,
-    error: null,
-  });
-  const sourceDetailRequestRef = useRef(0);
-  const loadSourceDetail = async (sourceId) => {
-    const requestId = ++sourceDetailRequestRef.current;
-    if (feedbackEnabledRef.current) {
-      setSourceDetailRead({ sourceId, loading: true, error: null });
-    }
-    try {
-      const data = await adminFetch(`/admin/leads/sources/${sourceId}`);
-      if (
-        requestId !== sourceDetailRequestRef.current ||
-        expandedSourceRef.current !== sourceId
-      ) {
-        return;
-      }
-      setSourceDetails((current) => ({ ...current, [sourceId]: data }));
-      setSourceDetailRead({ sourceId, loading: false, error: null });
-    } catch (e) {
-      if (
-        requestId !== sourceDetailRequestRef.current ||
-        expandedSourceRef.current !== sourceId
-      ) {
-        return;
-      }
-      if (feedbackEnabledRef.current) {
-        console.error("loadSourceDetail", e);
-        setSourceDetailRead({ sourceId, loading: false, error: e });
-      } else {
-        setSourceDetails((current) => {
-          if (!Object.prototype.hasOwnProperty.call(current, sourceId))
-            return current;
-          const next = { ...current };
-          delete next[sourceId];
-          return next;
-        });
-        setSourceDetailRead({ sourceId, loading: false, error: null });
-      }
-    }
-  };
-  const expandSource = async (source) => {
-    if (expandedSource === source.id) {
-      sourceDetailRequestRef.current += 1;
-      expandedSourceRef.current = null;
-      setExpandedSource(null);
-      return;
-    }
-    expandedSourceRef.current = source.id;
-    setExpandedSource(source.id);
-    await loadSourceDetail(source.id);
-  };
-  const renderSources = () => {
-    // Real revenue-based ROI per source from /analytics/by-source (same backend
-    // as Channel Comparison / ROI Matrix / Phone Number ROI), keyed by id.
-    const roiBySourceId = new Map(sourcesRoi.map((b) => [b.source?.id, b]));
-    const expandedDetail =
-      roiBySourceId.get(expandedSource) || sourceDetails[expandedSource];
-    return (
-      <>
-        {" "}
-        <div className="mb-4 grid gap-3 md:flex md:items-center md:justify-between">
-          <h2 className="m-0 text-16 font-medium text-zinc-900">Lead sources ({sources.length})</h2>
-          <MobileCreateAction onClick={() => {
-            setFormData({ source_type: "phone_tracking", cost_type: "per_month" });
-            setShowModal("newSource");
-          }}>
-            Add source
-          </MobileCreateAction>
-        </div>
-        <SourceReadFeedback
-          enabled={feedbackEnabled}
-          read={sourceRoiRead}
-          hasData={sourcesRoi.length > 0}
-          kind="roi"
-          onRetry={loadSourceROI}
-        />
-        <SourceReadFeedback
-          enabled={feedbackEnabled}
-          active={sourceDetailRead.sourceId === expandedSource}
-          read={sourceDetailRead}
-          hasData={Boolean(expandedDetail)}
-          kind="detail"
-          onRetry={() => loadSourceDetail(expandedSource)}
-        />
-        <Card className="p-[0px] overflow-auto">
-          {" "}
-          <Table className="lead-stack-table w-full md:min-w-[900px]">
-            <THead>
-              <TR>
-                {SOURCE_COLUMNS.map((h) => (
-                  <TH
-                    key={h}
-                    className="text-left text-ink-secondary whitespace-nowrap"
-                  >
-                    {h}
-                  </TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {sources.map((src) => {
-                const monthLeads = parseInt(src.month_leads || 0);
-                const monthConv = parseInt(src.month_conversions || 0);
-                const convRate =
-                  monthLeads > 0 ? (monthConv / monthLeads) * 100 : 0;
-                const mc = parseFloat(src.monthly_cost || 0);
-                // Real revenue-based cost + ROI from the analytics backend when
-                // the source is active; fall back to the configured monthly cost
-                // for inactive sources that have no ROI row.
-                const r = roiBySourceId.get(src.id);
-                const cpl = r
-                  ? r.costPerLead
-                  : monthLeads > 0
-                    ? mc / monthLeads
-                    : 0;
-                const cpa = r
-                  ? r.costPerAcquisition
-                  : monthConv > 0
-                    ? mc / monthConv
-                    : 0;
-                const roi = r ? r.roi : null;
-                // Negative ROI (spend, no revenue) is meaningful — only blank it
-                // when the source had no cost AND no revenue in range.
-                const hasRoiSignal =
-                  !!r && (r.totalCost > 0 || r.totalRevenue > 0);
-                // Expanded-row totals come from the globally-attributed table row
-                // (r) so they agree with the row above; /sources/:id (sourceROI)
-                // has no winner map and would show un-attributed revenue.
-                const detail = r || sourceDetails[src.id];
-                const isExp = expandedSource === src.id;
-                return (
-                  <React.Fragment key={src.id}>
-                    {" "}
-                    <TR
-                      onClick={() => expandSource(src)}
-                      className={`cursor-pointer ${isExp ? "bg-zinc-50" : ""} ${src.is_active ? "" : "opacity-50"}`}
-                    >
-                      <TD>
-                        <Button
-                          variant="ghost"
-                          aria-expanded={isExp}
-                          className="min-h-11 !justify-start !px-0 text-left"
-                          onClick={(event) => { event.stopPropagation(); expandSource(src); }}
-                        >
-                          {src.name}
-                        </Button>
-                        {src.domain && (
-                          <div className="text-ink-secondary text-ui-body">
-                            {src.domain}
-                          </div>
-                        )}
-                      </TD>
-                      <TD data-label="Type" className="text-zinc-900">{src.source_type ? stageLabel(src.source_type) : "--"}</TD>
-                      <TD data-label="Channel" className="text-zinc-900">{src.channel || "--"}</TD>
-                      <TD data-label="Monthly cost" className="text-zinc-900">{fmtMoney(mc)}</TD>
-                      <TD data-label="Leads this month" className="text-zinc-900">{monthLeads}</TD>
-                      <TD data-label="Conversions" className="text-zinc-700">{monthConv}</TD>
-                      <TD
-                        data-label="Conversion rate"
-                        className={
-                          convRate > 20
-                            ? "text-zinc-700"
-                            : convRate > 10
-                              ? "text-zinc-600"
-                              : "text-ink-secondary"
-                        }
-                      >
-                        {fmtPct(convRate)}
-                      </TD>
-                      <TD data-label="Cost per lead" className="text-zinc-900">
-                        {cpl > 0 ? fmtMoney(cpl) : "--"}
-                      </TD>
-                      <TD data-label="Cost per customer" className="text-zinc-900">
-                        {cpa > 0 ? fmtMoney(cpa) : "--"}
-                      </TD>
-                      <TD data-label="ROI" className={`font-medium ${hasRoiSignal ? roiColorClass(roi) : "text-ink-secondary"}`}>
-                        {hasRoiSignal ? fmtPct(roi) : "--"}
-                      </TD>
-                    </TR>
-                    {isExp && detail && (
-                      <TR>
-                        <TD colSpan={10} className="p-[0px]">
-                          {" "}
-                          <div className="border-b border-solid border-zinc-200 bg-zinc-50 px-6 py-4">
-                            {" "}
-                            <div className="flex gap-[24px] flex-wrap mb-[12px]">
-                              {" "}
-                              <div>
-                                <span className="text-ink-secondary text-ui-body">
-                                  Total Leads:{" "}
-                                </span>
-                                <span className="text-zinc-900">
-                                  {detail.totalLeads}
-                                </span>
-                              </div>{" "}
-                              <div>
-                                <span className="text-ink-secondary text-ui-body">
-                                  Conversions:{" "}
-                                </span>
-                                <span className="text-zinc-700">
-                                  {detail.conversions}
-                                </span>
-                              </div>{" "}
-                              <div>
-                                <span className="text-ink-secondary text-ui-body">
-                                  Total Cost:{" "}
-                                </span>
-                                <span className="text-zinc-900">
-                                  {fmtMoney(detail.totalCost)}
-                                </span>
-                              </div>{" "}
-                              <div>
-                                <span className="text-ink-secondary text-ui-body">
-                                  Total Revenue:{" "}
-                                </span>
-                                <span className="text-zinc-700">
-                                  {fmtMoney(detail.totalRevenue)}
-                                </span>
-                              </div>{" "}
-                              <div>
-                                <span className="text-ink-secondary text-ui-body">
-                                  ROI:{" "}
-                                </span>
-                                <span className={roiColorClass(detail.roi)}>
-                                  {fmtPct(detail.roi)}
-                                </span>
-                              </div>{" "}
-                              <div>
-                                <span className="text-ink-secondary text-ui-body">
-                                  Avg Response:{" "}
-                                </span>
-                                <span className="text-zinc-900">
-                                  {fmtTime(detail.avgResponseTime)}
-                                </span>
-                              </div>{" "}
-                            </div>{" "}
-                            <Button
-                              className="w-full md:w-auto"
-                              onClick={() => {
-                                setFormData({
-                                  sourceId: src.id,
-                                  cost_category: "monthly_fee",
-                                });
-                                setShowModal("logCost");
-                              }}
-                            >
-                              Log cost
-                            </Button>{" "}
-                          </div>{" "}
-                        </TD>
-                      </TR>
-                    )}
-                  </React.Fragment>
-                );
-              })}
-            </TBody>
-          </Table>{" "}
-        </Card>{" "}
-      </>
-    );
-  };
-
-  // ═════════════════════════════════════════════════════════════════════════
-  // ROI ANALYTICS TAB
-  // ═════════════════════════════════════════════════════════════════════════
-  const renderAnalytics = () => {
-    const ov = overview || {};
-    const funnelByStage = new Map(funnel.map((f) => [f.stage, f]));
-    const countStages = (stages) =>
-      stages.reduce(
-        (sum, stage) => sum + Number(funnelByStage.get(stage)?.count || 0),
-        0,
-      );
-    const pipelineOrder = [
-      {
-        stage: "new",
-        label: "New leads",
-        count: countStages(["new"]),
-      },
-      {
-        stage: "contacted",
-        label: "Contacted",
-        count: countStages(["contacted"]),
-      },
-      {
-        stage: "estimate_sent",
-        label: "Estimate sent",
-        count: countStages(["estimate_sent", "estimate_viewed", "negotiating"]),
-      },
-      {
-        stage: "won",
-        label: "Won",
-        count: countStages(["won"]),
-      },
-      {
-        stage: "lost",
-        label: "Lost",
-        count: countStages([
-          "lost",
-          "unresponsive",
-          "disqualified",
-          "duplicate",
-        ]),
-      },
-    ];
-    const funnelData = pipelineOrder;
-    const maxChannelVal = Math.max(
-      ...byChannel.map((c) => Math.max(c.totalCost, c.totalRevenue)),
-      1,
-    );
-
-    // Scatter plot data
-    const scatterSources = bySource.filter((s) => s.totalLeads > 0);
-    const maxCost = Math.max(...scatterSources.map((s) => s.totalCost), 1);
-    const maxRev = Math.max(...scatterSources.map((s) => s.totalRevenue), 1);
-    const maxLeads = Math.max(...scatterSources.map((s) => s.totalLeads), 1);
-
-    // Response time data
-    const maxResp = Math.max(...responseBuckets.map((b) => b.total), 1);
-
-    // Lost reasons pie
-    const totalLost = lostReasons.reduce((s, r) => s + r.count, 0);
-    // Main's C.red/C.heading/C.text/C.green/C.amber/C.muted are (in this
-    // file's local palette) #991B1B (real red) / #09090B / #27272A / #3F3F46
-    // / #52525B / #71717A — i.e. zinc-950/800/700/600/500 for all but the
-    // first slot. Main gave the first (most common) lost-reason slice the
-    // real red, but that's whichever reason happens to sort first — neutral
-    // categorical/frequency data, not a genuinely negative condition — so
-    // alert red is NOT reused here; this is a pure zinc gradient instead.
-    const pieClasses = [
-      "text-zinc-900",
-      "text-zinc-800",
-      "text-zinc-700",
-      "text-zinc-600",
-      "text-zinc-500",
-      "text-zinc-400",
-      "text-zinc-300",
-    ];
-
-    // Phone number ROI
-    const phoneROI = bySource.filter((s) => s.source?.twilio_phone_number);
-    return (
-      <>
-        {/* Metric Cards */}
-        <div className="mb-6 grid grid-cols-2 gap-2 md:flex md:flex-wrap md:gap-4">
-          {" "}
-          <MetricCard label="New leads (month)" value={ov.total || 0} />{" "}
-          <MetricCard
-            label="Conversion rate"
-            value={fmtPct(ov.conversionRate)}
-          />{" "}
-          <MetricCard
-            label="Median response time"
-            value={fmtTime(ov.medianResponseTime)}
-            sub={
-              ov.recentMedianResponseTime != null
-                ? `7-day: ${fmtTime(ov.recentMedianResponseTime)}`
-                : undefined
-            }
-          />{" "}
-          {(ov.leadReach?.cohort > 0 || ov.leadReach?.notJudged > 0) && (
-            <>
-              <MetricCard
-                label="Reached in 15 min"
-                value={`${ov.leadReach.reachedWithin} of ${ov.leadReach.cohort}`}
-                sub={reachedSub(ov.leadReach)}
-              />{" "}
-              <MetricCard
-                label="Never reached"
-                value={ov.leadReach.neverReached}
-                sub="No call, text, email or estimate on record"
-              />{" "}
-            </>
-          )}
-          <MetricCard label="Cost per customer" value={fmtMoney(ov.cpa)} sub="Last 90 days" />{" "}
-          <MetricCard
-            label="Average speed to lead"
-            value={
-              ov.avgSpeedToLead != null ? fmtTime(ov.avgSpeedToLead) : "--"
-            }
-            sub={(() => {
-              const since = ov.speedToLeadSince
-                ? ` since ${fmtShortDate(ov.speedToLeadSince)}`
-                : "";
-              if (ov.avgSpeedToLead == null) return `None waiting${since}`;
-              const quality =
-                ov.avgSpeedToLead < 5
-                  ? "Fast"
-                  : ov.avgSpeedToLead < 15
-                    ? "Good"
-                    : "Needs work";
-              return `${ov.openUnansweredCount} waiting${since} · ${quality}`;
-            })()}
-            alert={ov.avgSpeedToLead >= 15}
-            valueClassName={
-              ov.avgSpeedToLead != null && ov.avgSpeedToLead >= 5
-                ? "text-zinc-600"
-                : "text-zinc-700"
-            }
-          />{" "}
-          <MetricCard
-            label="Monthly ROI" sub="Paid sources only"
-            value={ov.roi != null ? fmtPct(ov.roi) : "--"}
-            alert={ov.roi < 0}
-          />{" "}
-        </div>
-        {/* Pipeline status */}
-        <h2 className="m-0 mb-2 text-16 font-medium text-zinc-900">Leads this month by stage</h2>
-        <div className="flex items-center gap-[8px] mb-[16px] flex-wrap">
-          {funnelData.map((f) => (
-            <PipelineStatusCard
-              key={f.stage}
-              label={f.label || f.stage.replace(/_/g, " ")}
-              value={f.count}
-            />
-          ))}
-        </div>
-        {/* Channel Comparison */}
-        <Card className="mb-[24px] p-5">
-          {" "}
-          <h2 className="m-0 mb-[16px] text-zinc-900 text-ui-body font-medium">
-            Channel comparison
-          </h2>
-          {byChannel.length === 0 && (
-            <div className="text-ink-secondary text-ui-body">
-              No channel data available yet
-            </div>
-          )}
-          {byChannel.map((ch) => (
-            <div key={ch.channel} className="mb-[12px]">
-              {" "}
-              <div className="flex justify-between text-ui-body mb-[4px]">
-                {" "}
-                <span className="text-zinc-900 font-medium">
-                  {ch.channel}
-                </span>{" "}
-                <span className="text-ink-secondary">
-                  Leads: {ch.totalLeads} | Conv: {ch.conversions} | ROI:{" "}
-                  {fmtPct(ch.roi)}
-                </span>{" "}
-              </div>{" "}
-              <div className="grid grid-cols-2 gap-2">
-                <progress
-                  aria-label={`${ch.channel} cost`}
-                  value={ch.totalCost}
-                  max={maxChannelVal}
-                  // Main painted this C.red, but alert-fg is reserved for
-                  // genuinely negative conditions (e.g. negative ROI) — cost
-                  // here is routine comparison data, not an alert. Restored
-                  // as a lighter zinc weight, distinct from revenue's zinc-700.
-                  className="h-3 w-full accent-zinc-400"
-                />
-                <progress
-                  aria-label={`${ch.channel} revenue`}
-                  value={ch.totalRevenue}
-                  max={maxChannelVal}
-                  className="h-3 w-full accent-zinc-700"
-                />
-              </div>{" "}
-              <div className="flex gap-[16px] text-ui-body text-ink-secondary mt-[2px]">
-                {" "}
-                <span>Cost: {fmtMoney(ch.totalCost)}</span>{" "}
-                <span>Revenue: {fmtMoney(ch.totalRevenue)}</span>{" "}
-              </div>{" "}
-            </div>
-          ))}
-          <div className="flex gap-[16px] text-ui-body text-ink-secondary mt-[8px]">
-            {" "}
-            <span>
-              <span className="inline-block w-3 h-3 rounded-sm mr-1 bg-zinc-400" />
-              Cost
-            </span>{" "}
-            <span>
-              <span className="inline-block w-3 h-3 rounded-sm mr-1 bg-zinc-700" />
-              Revenue
-            </span>{" "}
-          </div>{" "}
-        </Card>
-        {/* Source ROI Matrix */}
-        <Card className="mb-[24px] p-5">
-          {" "}
-          <h2 className="m-0 mb-[16px] text-zinc-900 text-ui-body font-medium">
-            Source ROI matrix
-          </h2>
-          {scatterSources.length === 0 ? (
-            <div className="text-ink-secondary text-ui-body">
-              No source data with leads yet
-            </div>
-          ) : (
-            <svg viewBox="0 0 400 300" className="w-full max-w-[600px]">
-              {/* Quadrant lines */}
-              <line
-                x1="200"
-                y1="10"
-                x2="200"
-                y2="280"
-                stroke="currentColor"
-                className="text-zinc-200"
-                strokeDasharray="4"
-              />{" "}
-              <line
-                x1="20"
-                y1="145"
-                x2="380"
-                y2="145"
-                stroke="currentColor"
-                className="text-zinc-200"
-                strokeDasharray="4"
-              />
-              {/* Quadrant labels */}
-              <text
-                x="110"
-                y="80"
-                fill="currentColor"
-                className="text-ink-secondary text-[14px]"
-                fontSize="14"
-                textAnchor="middle"
-              >
-                Question Marks
-              </text>{" "}
-              <text
-                x="300"
-                y="80"
-                fill="currentColor"
-                className="text-zinc-900 text-[14px]"
-                fontSize="14"
-                textAnchor="middle"
-              >
-                Stars
-              </text>{" "}
-              <text
-                x="110"
-                y="230"
-                fill="currentColor"
-                className="text-ink-secondary text-[14px]"
-                fontSize="14"
-                textAnchor="middle"
-              >
-                Dogs
-              </text>{" "}
-              <text
-                x="300"
-                y="230"
-                fill="currentColor"
-                className="text-zinc-700 text-[14px]"
-                fontSize="14"
-                textAnchor="middle"
-              >
-                Cash Cows
-              </text>
-              {/* Axes */}
-              <text
-                x="200"
-                y="296"
-                fill="currentColor"
-                className="text-ink-secondary text-[14px]"
-                fontSize="14"
-                textAnchor="middle"
-              >
-                Revenue →
-              </text>{" "}
-              <text
-                x="12"
-                y="145"
-                fill="currentColor"
-                className="text-ink-secondary text-[14px]"
-                fontSize="14"
-                textAnchor="middle"
-                transform="rotate(-90 12 145)"
-              >
-                Cost →
-              </text>
-              {/* Dots */}
-              {scatterSources.map((s, i) => {
-                const x = 30 + (s.totalRevenue / maxRev) * 340;
-                const y = 270 - (s.totalCost / maxCost) * 250;
-                const r = Math.max(
-                  4,
-                  Math.min(20, (s.totalLeads / maxLeads) * 18),
-                );
-                // Main's C.heading/C.green/C.amber are zinc-950/zinc-700/
-                // zinc-600 in this file's local palette, NOT real hues —
-                // only C.red is a genuine color (the <=0% tier, a real
-                // alert). Restored as the matching zinc shades.
-                const toneClass =
-                  s.roi > 200
-                    ? "text-zinc-900"
-                    : s.roi > 50
-                      ? "text-zinc-700"
-                      : s.roi > 0
-                        ? "text-zinc-600"
-                        : "text-alert-fg";
-                return (
-                  <g key={i}>
-                    {" "}
-                    <circle
-                      cx={x}
-                      cy={y}
-                      r={r}
-                      fill="currentColor"
-                      className={toneClass}
-                      opacity={0.7}
-                    />{" "}
-                    <title>
-                      {s.source?.name}: Cost {fmtMoney(s.totalCost)}, Rev{" "}
-                      {fmtMoney(s.totalRevenue)}, {s.totalLeads} leads, ROI{" "}
-                      {fmtPct(s.roi)}
-                    </title>{" "}
-                  </g>
-                );
-              })}
-            </svg>
-          )}
-        </Card>{" "}
-        <div className="flex gap-[16px] flex-wrap mb-[24px]">
-          {/* Response Time vs Conversion */}
-          <Card className="flex-[1_1_400px] p-5">
-            {" "}
-            <h2 className="m-0 mb-[16px] text-zinc-900 text-ui-body font-medium">
-              Response time vs conversion
-            </h2>
-            <div className="text-ink-secondary text-ui-body">Year to date</div>
-            {responseBuckets.length === 0 ? (
-              <div className="text-ink-secondary text-ui-body">
-                No response data yet
-              </div>
-            ) : (
-              <div className="grid gap-3 mt-3">
-                {responseBuckets.map((b, i) => {
-                  return (
-                    <div
-                      key={i}
-                      className="grid grid-cols-[minmax(90px,1fr)_2fr_auto] items-center gap-3"
-                    >
-                      <span className="text-ui-body text-ink-secondary">
-                        {b.label}
-                      </span>
-                      <div className="grid gap-1">
-                        <progress
-                          aria-label={`${b.label} total leads`}
-                          value={b.total}
-                          max={maxResp}
-                          className="h-1.5 w-full accent-zinc-400"
-                        />
-                        <progress
-                          aria-label={`${b.label} won leads`}
-                          value={b.won || 0}
-                          max={maxResp}
-                          className="h-1.5 w-full accent-zinc-700"
-                        />
-                      </div>
-                      <span className="text-ui-body text-ink-secondary">
-                        {b.total} · {b.conversionRate}%
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            <div className="flex gap-[12px] text-ui-body text-ink-secondary mt-[12px]">
-              {" "}
-              <span>
-                <span className="inline-block w-[10px] h-[10px] bg-zinc-400 rounded-sm mr-[4px]" />
-                Total
-              </span>{" "}
-              <span>
-                <span className="inline-block w-[10px] h-[10px] bg-zinc-700 rounded-sm mr-[4px]" />
-                Won
-              </span>{" "}
-            </div>{" "}
-          </Card>
-          {/* Lost Lead Analysis */}
-          <Card className="flex-[1_1_300px] p-5">
-            {" "}
-            <h2 className="m-0 mb-[16px] text-zinc-900 text-ui-body font-medium">
-              Lost lead reasons
-            </h2>
-            <div className="text-ink-secondary text-ui-body">Year to date</div>
-            {totalLost === 0 ? (
-              <div className="text-ink-secondary text-ui-body">
-                No lost leads yet
-              </div>
-            ) : (
-              <div className="flex gap-[24px] items-center">
-                {" "}
-                <svg viewBox="0 0 100 100" className="w-[120px] h-[120px]">
-                  {(() => {
-                    let cumAngle = 0;
-                    return lostReasons.slice(0, 7).map((r, i) => {
-                      const pct = r.count / totalLost;
-                      const angle = pct * 360;
-                      const startAngle = cumAngle;
-                      cumAngle += angle;
-                      const startRad = ((startAngle - 90) * Math.PI) / 180;
-                      const endRad = ((cumAngle - 90) * Math.PI) / 180;
-                      const largeArc = angle > 180 ? 1 : 0;
-                      const x1 = 50 + 45 * Math.cos(startRad);
-                      const y1 = 50 + 45 * Math.sin(startRad);
-                      const x2 = 50 + 45 * Math.cos(endRad);
-                      const y2 = 50 + 45 * Math.sin(endRad);
-                      if (lostReasons.length === 1) {
-                        return (
-                          <circle
-                            key={i}
-                            cx="50"
-                            cy="50"
-                            r="45"
-                            fill="currentColor"
-                            className={pieClasses[i % pieClasses.length]}
-                          />
-                        );
-                      }
-                      return (
-                        <path
-                          key={i}
-                          d={`M50,50 L${x1},${y1} A45,45 0 ${largeArc},1 ${x2},${y2} Z`}
-                          fill="currentColor"
-                          className={pieClasses[i % pieClasses.length]}
-                        />
-                      );
-                    });
-                  })()}
-                </svg>{" "}
-                <div>
-                  {lostReasons.slice(0, 7).map((r, i) => (
-                    <div
-                      key={i}
-                      className="text-ui-body mb-[4px] flex items-center gap-[6px]"
-                    >
-                      {" "}
-                      <span
-                        className={`inline-block w-2.5 h-2.5 rounded-sm bg-current ${pieClasses[i % pieClasses.length]}`}
-                      />{" "}
-                      <span className="text-zinc-900">{lostReasonLabel(r.reason)}</span>{" "}
-                      <span className="text-ink-secondary">{r.count}</span>{" "}
-                    </div>
-                  ))}
-                </div>{" "}
-              </div>
-            )}
-          </Card>{" "}
-        </div>
-        {/* Phone Number ROI Table */}
-        <Card className="p-[0px] overflow-auto">
-          {" "}
-          <div className="border-b border-solid border-zinc-200 px-5 py-4">
-            {" "}
-            <h2 className="m-0 text-zinc-900 text-ui-body font-medium">
-              Phone number ROI
-            </h2>{" "}
-          </div>{" "}
-          <Table className="lead-stack-table w-full md:min-w-[700px]">
-            <THead>
-              <TR>
-                {PHONE_ROI_COLUMNS.map((h) => (
-                  <TH key={h} className="text-left text-ink-secondary">
-                    {h}
-                  </TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {phoneROI.map((s, i) => (
-                <TR key={i}>
-                  <TD className="text-zinc-900">{formatPhone(s.source?.twilio_phone_number)}</TD>
-                  <TD data-label="Source" className="text-zinc-900">{s.source?.name?.slice(0, 30)}</TD>
-                  <TD data-label="Cost" className="text-zinc-900">{fmtMoney(s.totalCost)}</TD>
-                  <TD data-label="Leads" className="text-zinc-900">{s.totalLeads}</TD>
-                  <TD data-label="Conversions" className="text-zinc-700">{s.conversions}</TD>
-                  <TD data-label="Revenue" className="text-zinc-700">{fmtMoney(s.totalRevenue)}</TD>
-                  {/* Main applied roiColor(s.roi) unconditionally (so a
-                      negative ROI showed red) but only displayed the
-                      percentage text when roi > 0 (otherwise "--") — the
-                      color and the value-guard are independent, not gated
-                      on the same condition. */}
-                  <TD data-label="ROI" className={`font-medium ${roiColorClass(s.roi)}`}>
-                    {s.roi > 0 ? fmtPct(s.roi) : "--"}
-                  </TD>
-                </TR>
-              ))}
-              {phoneROI.length === 0 && (
-                <TR>
-                  <TD
-                    colSpan={7}
-                    className="p-[30px] text-center text-ink-secondary"
-                  >
-                    No phone source data yet
-                  </TD>
-                </TR>
-              )}
-            </TBody>
-          </Table>{" "}
-        </Card>{" "}
-        {/* Consultations (Waves Assessment outcomes) — own fetch, own
-            loading/error/empty states, so a failure here never breaks the
-            rest of this tab. See ConsultationStatsPanel.jsx. */}
-        <ConsultationStatsPanel />
-      </>
-    );
-  };
-
-  // ═════════════════════════════════════════════════════════════════════════
   // MODALS
   // ═════════════════════════════════════════════════════════════════════════
   const saveOff = leadFormBlocked(showModal, formData, loading);
   const save = (label, disabled = saveOff) => ({ label, disabled, loading, onClick: submitForm });
-  // The Follow-Up panel loads and reports for itself.
-  const tabLoadError = { pipeline: pipelineLoadError, sources: loadError, analytics: loadError }[tab];
   const renderModal = () => {
     if (!showModal) return null;
     if (showModal === "newLead")
       return (
         <LeadDialog title="New lead" error={formError} onClose={() => setShowModal(null)} action={save("Create lead")}>
-          {" "}
           <div className="flex gap-[12px] flex-wrap">
             {" "}
             <div className="flex-[1_1_45%]">
@@ -4004,6 +2655,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               label: s.name,
             }))}
           />{" "}
+          <HeardAboutSelect className="mb-3" value={formData.heard_about} onChange={(heard_about) => setFormData((f) => ({ ...f, heard_about }))} />
           <LeadField
             label="Notes"
             value={formData.notes}
@@ -4244,161 +2896,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           />{" "}
         </LeadDialog>
       );
-    if (showModal === "newSource")
-      return (
-        <LeadDialog title="Add lead source" error={formError} onClose={() => setShowModal(null)} action={save("Add source")}>
-          {" "}
-          <LeadField
-            label="Name"
-            required
-            value={formData.name}
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                name: v,
-              }))
-            }
-          />{" "}
-          <LeadField
-            label="Source Type"
-            required
-            value={formData.source_type}
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                source_type: v,
-              }))
-            }
-            options={[
-              "phone_tracking",
-              "website_organic",
-              "website_paid",
-              "social_organic",
-              "social_paid",
-              "referral",
-              "direct",
-              "walk_in",
-              "marketplace",
-              "other",
-            ].map((t) => ({
-              value: t,
-              label: t.replace(/_/g, " "),
-            }))}
-          />{" "}
-          <LeadField
-            label="Channel"
-            value={formData.channel}
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                channel: v,
-              }))
-            }
-          />{" "}
-          <LeadField
-            label="Twilio Phone Number"
-            value={formData.twilio_phone_number}
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                twilio_phone_number: v,
-              }))
-            }
-            placeholder="+1XXXXXXXXXX"
-          />{" "}
-          <LeadField
-            label="Domain"
-            value={formData.domain}
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                domain: v,
-              }))
-            }
-            placeholder="example.com"
-          />{" "}
-          <LeadField
-            label="Cost Type"
-            value={formData.cost_type}
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                cost_type: v,
-              }))
-            }
-            options={["free", "fixed", "per_lead", "per_month", "one_time"]}
-          />{" "}
-          <LeadField
-            label="Monthly Cost ($)"
-            value={formData.monthly_cost}
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                monthly_cost: v,
-              }))
-            }
-            type="number"
-          />{" "}
-        </LeadDialog>
-      );
-    if (showModal === "logCost")
-      return (
-        <LeadDialog title="Log source cost" error={formError} onClose={() => setShowModal(null)} action={save("Log cost")}>
-          {" "}
-          <LeadField
-            label="Month"
-            value={formData.month}
-            // One cost a month and category: any day picked files under the 1st.
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                month: v && `${v.slice(0, 7)}-01`,
-              }))
-            }
-            type="date"
-          />{" "}
-          <LeadField
-            label="Cost Amount ($)"
-            required
-            value={formData.cost_amount}
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                cost_amount: v,
-              }))
-            }
-            type="number"
-          />{" "}
-          <LeadField
-            label="Category"
-            value={formData.cost_category}
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                cost_category: v,
-              }))
-            }
-            options={[
-              "monthly_fee",
-              "domain_renewal",
-              "ad_spend",
-              "setup",
-              "content",
-              "other",
-            ]}
-          />{" "}
-          <LeadField
-            label="Notes"
-            value={formData.notes}
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                notes: v,
-              }))
-            }
-          />{" "}
-        </LeadDialog>
-      );
     return null;
   };
 
@@ -4421,19 +2918,11 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           .lead-queue-record select { width: 100%; }
           .lead-queue-table > tbody > tr:not(.lead-queue-record) > td > div { padding: 16px !important; }
         }
-        @media (max-width: 767px) {
-          .lead-stack-table > thead { display: none; }
-          .lead-stack-table, .lead-stack-table > tbody, .lead-stack-table > tbody > tr > td { display: block; }
-          .lead-stack-table > tbody > tr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; padding: 12px 16px; border-bottom: 1px solid var(--border-default); }
-          .lead-stack-table > tbody > tr > td { padding: 0 !important; border: 0 !important; }
-          .lead-stack-table > tbody > tr > td:first-child { grid-column: 1 / -1; }
-          .lead-stack-table > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; color: var(--text-secondary); }
-        }
       `}</style>
-      {tabLoadError && (
-        <ActionFeedback error onRetry={retryCurrentTab} className="mb-4">
+      {pipelineLoadError && (
+        <ActionFeedback error onRetry={retryLoad} className="mb-4">
           Quotes data failed to load:{" "}
-          {tabLoadError.message || String(tabLoadError)}
+          {pipelineLoadError.message || String(pipelineLoadError)}
         </ActionFeedback>
       )}
       {notice && (
@@ -4441,26 +2930,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>
         </div>
       )}
-      {tab === "pipeline" && renderPipeline()}
-      {tab === "followup" && (
-        <LeadFollowUpPanel
-          onMessageLead={messageLead}
-          openEstimateSend={openEstimateSend}
-          navigate={navigate} pointedLeadId={linkedLeadId}
-          onOpenLead={(leadId) => {
-            openedLinkedLeadRef.current = null;
-            // A new step in the history: Back returns to Follow-Up.
-            setSearchParams((prev) => {
-              const next = new URLSearchParams(prev);
-              ["leadsTab", "followup", "leadId", "leadView"].forEach((key) => next.delete(key));
-              next.set("lead", leadId);
-              return next;
-            });
-          }}
-        />
-      )}
-      {tab === "sources" && renderSources()}
-      {tab === "analytics" && renderAnalytics()}
+      {renderPipeline()}
       {renderModal()}
       {confirmDialog}
     </UiSurface>

@@ -1,6 +1,7 @@
+import FieldViewStrip, { FIELD_VIEW_STRIP_HEIGHT } from "./admin/FieldViewStrip";
 import { forgetPhoneLists, switchPhoneTab } from "../hooks/usePhoneListReturn";
 import { beginTabTiming, useTabTimingSession } from "../hooks/useMobileTabTiming";
-import { clearStaffDeviceData, getAdminAuthToken, getStaffDeviceDataEpoch, isSameStaffSessionRenewal, notifyServerLogout, releaseWebPushOnSignOut, subscribeAdminTokenRefresh } from "../lib/adminAuth";
+import { clearStaffDeviceData, getStaffDeviceDataEpoch, isSameStaffSessionRenewal, notifyServerLogout, releaseWebPushOnSignOut, subscribeAdminTokenRefresh } from "../lib/adminAuth";
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/ScheduleSaveNotice';
 /*
@@ -12,20 +13,16 @@ import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/Schedul
  * clinical zinc). The `admin-shell-v2` className below is kept as a
  * stable selector for the shared admin theme and layout rules.
  */
-import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
+import { Fragment, Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { Outlet, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
 import { prepareInAppReader } from "../lib/tapToPay";
 import { onInAppAlertTap, registerInAppPush } from "../native/wavesAdminPush";
 import { registerSaveCardRelay } from "../native/wavesAdminSaveCard";
 import { Button } from "./ui";
-import useTechScoreboardAvailability from "../hooks/useTechScoreboardAvailability";
 import { AdminMobileTitleContext } from "./admin/AdminMobileTitleContext";
 import {
-  Bell,
-  Trophy,
-  Search,
-  Sparkles,
 } from "lucide-react";
 import useIsMobile from "../hooks/useIsMobile";
 import useDictationPending from "../hooks/dictationPending";
@@ -44,17 +41,22 @@ import NotificationBell from "./NotificationBell";
 import GlassesStatusPill from "./admin/GlassesStatusPill";
 import { useConversationCounts } from "../hooks/useUnreadConversations";
 import GlobalCommandPalette from "./admin/GlobalCommandPalette";
+import { lazyPanel } from "./LazyPanel";
+import { TECHNICIAN_HOME } from "../lib/fieldView";
 import FocusedBoxMic from "./admin/FocusedBoxMic";
 import CallScreenPop from "./admin/CallScreenPop";
-import { clearEmailDrafts } from "../lib/emailDrafts";
+import { clearEmailDrafts, settleHeldEmail } from "../lib/emailDrafts";
 import { clearLastAdminRoutes, useRememberLastAdminRoute } from "../lib/lastAdminRoute";
+import usePageState from "../hooks/usePageState";
 import useAdminNavigation, { AdminNavigationProvider } from "../hooks/useAdminNavigation";
+import { SolidBell, SolidQrCode, WavesFace } from "./WavesIcons";
 import AdminWorkspaceNavigation from "./admin/AdminWorkspaceNavigation";
 import { confirmLeaveIfGuarded } from "../lib/navigation-guard";
 import { useTechNavigationLock } from "./tech/TechNavigationLock";
 import { AdminPortalShellContext } from "./tech/fieldPortal";
 import useStaffSession from "../hooks/useStaffSession";
 import { CustomerSmsProvider } from "./admin/customer360/CustomerSmsPanel";
+import { usesOfficeMessages } from "../hooks/useStaffRole";
 
 
 // Alert red (owner ruling 2026-09-07, DECISIONS.md): an unread inbound text is
@@ -102,49 +104,22 @@ const MAIN_PADDING = [
   { top: "calc(52px + env(safe-area-inset-top) + 16px)", bottom: "calc(56px + env(safe-area-inset-bottom) + 16px)", x: 16 },
 ];
 
-// RoutesErrorBoundary replaces the shell on a pathname change. During that
-// render the outgoing phone bar is still mounted. Carry only its arrangement
-// across the handoff, never a profile, a badge, or permission to open a page.
-let visiblePhoneBar;
+// Field view's strip sits above the page, so the page starts below it.
+const mainPaddingFor = (isMobile, user) => {
+  const padding = MAIN_PADDING[Number(isMobile)];
+  if (!user?.fieldView) return padding;
+  const top = typeof padding.top === "number" ? `${padding.top}px` : padding.top;
+  return { ...padding, top: `calc(${top} + ${FIELD_VIEW_STRIP_HEIGHT}px)` };
+};
 
-function usePhoneTransition(isMobile, status) {
-  const [previous, setPrevious] = useState(() => isMobile ? visiblePhoneBar : null);
-  const switching = isMobile && status === "checking" && previous?.sameLogin();
-  useLayoutEffect(() => {
-    if (previous && !switching) setPrevious(null);
-  }, [previous, switching]);
-  return switching ? previous : null;
-}
-
-function useVisiblePhoneBar(role, fieldView, transition) {
-  useLayoutEffect(() => {
-    const token = getAdminAuthToken();
-    const epoch = getStaffDeviceDataEpoch();
-    const layout = role && token ? {
-      role, fieldView,
-      sameLogin: () => epoch === getStaffDeviceDataEpoch() && token === getAdminAuthToken(),
-    } : transition;
-    visiblePhoneBar = layout;
-    return () => { if (visiblePhoneBar === layout) visiblePhoneBar = null; };
-  }, [role, fieldView, transition]);
-}
-
-function MobileTabLinks({ location, navigate, unreadConversations, transition }) {
-  const { role, fieldView = false } = useAdminNavigation() || {};
-  useVisiblePhoneBar(role, fieldView, transition);
-  const display = transition || { role, fieldView };
-  return getAdminMobileTabs(display.role, display).map((item) => {
-    const active = isAdminNavItemActive(item, location.pathname, location.search, display);
+function MobileTabLinks({ location, navigate, unreadConversations }) {
+  const { role } = useAdminNavigation() || {};
+  return getAdminMobileTabs(role).map((item) => {
+    const active = isAdminNavItemActive(item, location.pathname, location.search, { role });
     const tabProps = {
       className: "admin-mobile-tab flex-1 flex flex-col items-center justify-center gap-[3px] select-none no-underline",
       "aria-current": active ? "page" : undefined,
     };
-    const face = <MobileTabFace item={item} active={active} unreadConversations={unreadConversations} />;
-    // Keep the four ordinary links usable on a slow connection. Only the
-    // extra slot is a placeholder until this check confirms the role.
-    if (transition && (item.adminOnly || item.technicianTab)) {
-      return <span key={item.id} {...tabProps} aria-disabled="true">{face}</span>;
-    }
     const { path } = item;
     const targetPath = role === "admin" && item.id === "schedule" && !active ? "/admin/dispatch?tab=schedule" : path;
     const warmTab = () => preloadAdminRouteOnIntent(targetPath);
@@ -172,7 +147,7 @@ function MobileTabLinks({ location, navigate, unreadConversations, transition })
           }
         }}
       >
-        {face}
+        <MobileTabFace item={item} active={active} unreadConversations={unreadConversations} />
       </Link>
     );
   });
@@ -210,62 +185,53 @@ function MobileTabFace({ item, active, unreadConversations }) {
   );
 }
 
-function WorkspaceStatus({ status, transition }) {
+function WorkspaceStatus({ status }) {
   if (status === "error") return <div role="alert">Unable to verify staff access. Refresh to try again.</div>;
-  if (!transition) return <div role="status">Verifying staff access…</div>;
-  return (
-    <div role="status" className="phone-tab-progress">
-      <span className="sr-only">Verifying staff access…</span>
-      <div className="phone-tab-rows" aria-hidden="true">
-        {["50%", "60%", "43%"].map((width) => (
-          <div key={width} className="phone-tab-row">
-            <span />
-            <div className="flex-1">
-              <div style={{ width }} />
-              <div />
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+  return <div role="status">Verifying staff access…</div>;
 }
+
+// Pages with no menu entry still name themselves in the phone top bar.
+const UNLISTED_PAGE_TITLES = { "/admin/agent-estimate": "Agent estimate", "/admin/tool-health": "Tool health", "/admin/mic-test": "Mic test" };
 
 function useWorkspaceViewport(location) {
   const isMobile = useIsMobile();
   if (!isMobile) return { isMobile, phoneTitle: "" };
   const phoneTitle = location.pathname === "/admin/more"
     ? ADMIN_NAV_ITEMS.more.label
-    : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || "";
+    : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || UNLISTED_PAGE_TITLES[location.pathname] || "";
   return { isMobile, phoneTitle };
 }
 
-function TechnicianScoreLink() {
-  const { status } = useTechScoreboardAvailability();
-  if (status !== 'ready') return null;
-  return <Link aria-label="My scoreboard" title="My scoreboard" to="/admin/timetracking?tab=scoreboard"
-    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg"
-    style={{ background: "var(--waves-ice)", color: "var(--waves-ocean)" }}>
-    <Trophy size={20} aria-hidden />
-  </Link>;
-}
-
-function MobilePageTitle({ title, user, sessionReady, fieldBusy }) {
-  const location = useLocation();
+function MobilePageTitle({ title }) {
   return <>
     <div style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center" }}>
       {title ? <span className="admin-mobile-title">{title}</span> : null}
     </div>
-    {sessionReady && user?.role === "technician" && !fieldBusy && (
-      location.pathname === "/admin/today" && !new URLSearchParams(location.search).has("visit")
-        ? <span id="tech-today-score" className="empty:hidden" />
-        : ["/admin/today/tools", "/admin/today/more", "/admin/more", "/admin/dispatch", "/admin/inventory", "/admin/equipment"].includes(location.pathname)
-          && <TechnicianScoreLink key={user.id} />
-    )}
   </>;
 }
 
-function WorkspaceOutlet({ user, unreadConversations, needsReplyConversations, phoneTitle, isMobile }) {
+// A technician's Office button. Extra to the page, so a part that cannot load leaves the page as it is.
+const MessageOffice = lazyPanel(() => import("./tech/MessageOffice").catch(() => ({ default: () => null })));
+const TechWalkupQrDrawer = lazyPanel(() => import("./tech/TechWalkupQrDrawer"));
+
+// The top bar's Quote and Review codes. The bar is its own layer under the bottom tabs, so the drawer is
+// drawn on the shell itself. A wider screen has no top bar, so the button sits in the sidebar there.
+function CodesButton({ user, sidebar = false }) {
+  const [shell, setShell] = usePageState(null, useLocation().pathname);
+  const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
+  const open = (event) => { if (!fieldBusy) setShell(event.currentTarget.closest(".admin-shell-v2")); };
+  return <>
+    {sidebar ? <Button variant="primary" onClick={open} className="min-h-11 w-full !justify-start"><SolidQrCode />Codes</Button> : <button type="button" aria-label="Show a code" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
+      onClick={open}>
+      <SolidQrCode />
+    </button>}
+    {shell && createPortal(<Suspense fallback={null}><div className="tech-field">
+      <TechWalkupQrDrawer open onClose={() => setShell(null)} staffProfile={user} />
+    </div></Suspense>, shell)}
+  </>;
+}
+
+function WorkspaceOutlet({ pageBoundary: PageBoundary = Fragment, user, unreadConversations, needsReplyConversations, phoneTitle, isMobile }) {
   const location = useLocation();
   const navigation = useNavigationType();
   const phoneLists = Boolean(isMobile && user?.id && user.role === "admin");
@@ -273,10 +239,17 @@ function WorkspaceOutlet({ user, unreadConversations, needsReplyConversations, p
   useTabTimingSession(user?.id);
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
-      <Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists ? needsReplyConversations : null, phoneLists, returnTab }} />
+      <OfficeButtonSlot user={user} pathname={location.pathname} />
+      <PageBoundary><Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists ? needsReplyConversations : null, phoneLists, returnTab }} /></PageBoundary>
       <ScheduleSaveNotice />
     </AdminMobileTitleContext.Provider>
   );
+}
+
+// Today has its own (TechFieldShell), which knows the open stop.
+function OfficeButtonSlot({ user, pathname }) {
+  if (user?.role !== "technician" || pathname.toLowerCase().startsWith("/admin/today")) return null;
+  return <Suspense fallback={null}><MessageOffice pathname={pathname} /></Suspense>;
 }
 
 function AdminCallScreenPopSlot({ sessionReady, user, isMobile }) {
@@ -284,9 +257,13 @@ function AdminCallScreenPopSlot({ sessionReady, user, isMobile }) {
   return <CallScreenPop isMobile={isMobile} />;
 }
 
+// A technician who may use office messages also texts a number with no customer, still as a technician.
 function staffSmsSession(sessionReady, user) {
   const isAdmin = Boolean(sessionReady && user?.role === "admin");
-  return { isAdmin, markReadOnOpen: isAdmin, userId: sessionReady ? (user?.id ?? null) : null };
+  return {
+    isAdmin, textsUnknownNumbers: Boolean(sessionReady && usesOfficeMessages(user)), markReadOnOpen: isAdmin,
+    userId: sessionReady ? (user?.id ?? null) : null,
+  };
 }
 
 function isDictationRecordingActive() {
@@ -348,7 +325,8 @@ function usePendingAlertBanner({ sessionReady, fieldBusy, location, navigate }) 
   return { path: pendingAlertPath, open, dismiss: () => setPendingAlertPath(null) };
 }
 
-export default function AdminLayoutV2() {
+// `pageBoundary` (App.jsx) starts each page fresh and keeps its crash inside the frame.
+export default function AdminLayoutV2({ pageBoundary }) {
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -380,11 +358,12 @@ export default function AdminLayoutV2() {
   // Staff-session state machine (verify, offline pass, cross-tab sign-in,
   // 401 handling): see useStaffSession.
   const { user, userId, authStatus, sessionReady } = useStaffSession();
-  const transition = usePhoneTransition(isMobile, authStatus);
   // Per verified account, like the field-workspace read below: an account
   // switch in another tab refetches flags (Codex #5573 r8).
   const agentEstimateEnabled = useFeatureFlag("agent_estimate", false, userId);
   const paletteRef = useRef(null);
+  // The unsent Ask Waves question, kept across page moves for this login only.
+  const askDraft = useMemo(() => ({ text: "", dictated: false, pasted: false }), [userId]);
   // Global Messages badge: conversations needing a reply. Polled
   // only once staff access is verified (same cadence as the bell). The icon's
   // destination is the inbox, never a particular customer.
@@ -431,10 +410,9 @@ export default function AdminLayoutV2() {
   useEffect(() => {
     if (!user || user.role === "admin") return;
     if (isPathAdminOnly(location.pathname)) {
-      // Today, not dashboard: admin-dashboard.js is requireAdmin, so the
+      // Schedule, not dashboard: admin-dashboard.js is requireAdmin, so the
       // dashboard would land a technician on a page of 403s (codex P1).
-      // /admin/today is the technician's home inside Waves Admin.
-      navigate("/admin/today", { replace: true });
+      navigate(TECHNICIAN_HOME, { replace: true });
     }
   }, [user, location.pathname, navigate]);
 
@@ -459,40 +437,38 @@ export default function AdminLayoutV2() {
   // phone app restores the stop, quote, or thread instead of bouncing home.
   useRememberLastAdminRoute(sessionReady, user, location);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (fieldBusy) return;
     // Sign-out navigates by calling navigate() from a plain button — no
     // popstate, no <a href> click — so it reaches neither CustomersPageV2's
     // own guardLink/guardHistory nor any other page's in-app draft guard.
     // Ask the shared registry (client/src/lib/navigation-guard.js) first.
     if (!confirmLeaveIfGuarded()) return;
+    const emailSent = settleHeldEmail();
+    if (emailSent && !(await emailSent)) { navigate("/admin/email"); return; }
     pendingAlert.dismiss();
     // Server logout (clears HttpOnly MFA device cookie + disconnects live
     // sockets), browser Web Push unsubscribe, and iOS push release all need
     // the bearer token BEFORE localStorage is cleared.
-    const token = getAdminAuthToken();
-    void notifyServerLogout(token);
-    void releaseWebPushOnSignOut(token);
+    void notifyServerLogout();
+    void releaseWebPushOnSignOut();
     clearStaffDeviceData();
     clearEmailDrafts();
     clearLastAdminRoutes();
     forgetPhoneLists();
     clearScheduleSaveNotices();
-    localStorage.removeItem("waves_admin_token");
-    localStorage.removeItem("waves_admin_user");
+    ["waves_admin_token", "waves_admin_user"].forEach((key) => localStorage.removeItem(key));
     Promise.resolve(refetchFlags()).catch(() => {});
     navigate("/admin/login", { replace: true });
   };
 
-  // The page-data provider takes this opener as a context value, so it has to
-  // be stable across renders.
-  const openPalette = useCallback(() => { if (fieldBusy) return; paletteRef.current?.open(); }, [fieldBusy]);
   const openPageFinder = useCallback(() => { if (fieldBusy) return; paletteRef.current?.openNavigation(); }, [fieldBusy]);
 
   // /admin/today keeps the admin top bar and tab bar on a phone, like every
   // other page (owner 2026-10-05); the navigation hold below covers them.
-  const mainPadding = MAIN_PADDING[Number(isMobile)];
-  const fieldHold = { onClickCapture: holdWhileFieldBusy, "aria-busy": fieldBusy || undefined };
+  const mainPadding = mainPaddingFor(isMobile, user);
+  // Enter is held too: in the Ask Waves box it sends the question, like the button.
+  const fieldHold = { onClickCapture: holdWhileFieldBusy, onKeyDownCapture: (event) => { if (event.key === "Enter") holdWhileFieldBusy(event); }, "aria-busy": fieldBusy || undefined };
   // The redirect effect runs after render. Apply its existing role policy to
   // the outlet too, so a restricted child's effects cannot run for one frame.
   // An offline-pass session is ready for the field workspace only: off Today
@@ -505,12 +481,10 @@ export default function AdminLayoutV2() {
   const routeKey = `${location.pathname}${location.search}${location.hash}`;
 
   return (
-    <AdminPortalShellContext.Provider value="admin-shell-v2"><IntelligenceBarPageDataProvider open={openPalette}>
+    <AdminPortalShellContext.Provider value="admin-shell-v2"><IntelligenceBarPageDataProvider pathname={location.pathname}>
     <AdminNavigationProvider key={user?.id || 'unverified'} user={user} enabled={sessionReady} agentEstimateEnabled={agentEstimateEnabled}>
     <CustomerSmsProvider
-      isAdmin={smsSession.isAdmin}
-      markReadOnOpen={smsSession.markReadOnOpen}
-      userId={smsSession.userId}
+      {...smsSession}
       routePathname={location.pathname}
       routeKey={routeKey}
       navigationType={navigationType}
@@ -549,32 +523,15 @@ export default function AdminLayoutV2() {
           }}
         >
           {/* No menu button: on a phone the Settings tab is the one full menu
-              (owner 2026-10-29), so the top bar keeps search, Ask and the bell. */}
+              (owner 2026-10-29), so the top bar keeps search, the codes and the bell.
+              Ask Waves is the box at the top of every page. */}
           <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
-          <MobilePageTitle title={phoneTitle} user={user} sessionReady={sessionReady} fieldBusy={fieldBusy} />
-          <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><Search size={20} aria-hidden /></Button>
-          <button
-            type="button"
-            className="admin-mobile-topbar-action"
-            onClick={openPalette}
-            aria-label="Ask Waves"
-            style={{
-              background: "none",
-              border: "none",
-              width: 44,
-              height: 44,
-              borderRadius: 10,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "pointer",
-            }}
-          >
-            <Sparkles size={20} strokeWidth={1.75} />
-          </button>
-          {/* Only the verified bell starts polling, once per page. */}
-          {sessionReady ? <><GlassesStatusPill /><NotificationBell type="admin" /></> : (
-            <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary"><Bell size={22} /></span>
+          <MobilePageTitle title={phoneTitle} />
+          <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><WavesFace style={{ color: "var(--waves-navy)" }} /></Button>
+          <CodesButton user={user} />
+          {/* Only the verified bell starts polling. */}
+          {sessionReady ? <><GlassesStatusPill /><NotificationBell type="admin" pathname={location.pathname} /></> : (
+            <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center text-[color:var(--waves-navy)]"><SolidBell /></span>
           )}
         </div>
       )}
@@ -601,11 +558,11 @@ export default function AdminLayoutV2() {
             overflowY: "hidden",
           }}
         >
-          <AdminWorkspaceNavigation user={user} sessionReady={sessionReady} onAsk={openPalette} onSearch={openPageFinder} onLogout={handleLogout} unreadCount={unreadConversations} />
+          <AdminWorkspaceNavigation user={user} sessionReady={sessionReady} codesAction={<CodesButton user={user} sidebar />} onSearch={openPageFinder} onLogout={handleLogout} unreadCount={unreadConversations} />
         </aside>
       )}
 
-      {/* Main content */}
+      <FieldViewStrip isMobile={isMobile} hold={fieldHold} />
       <main id="admin-main" tabIndex={-1}
         style={{
           flex: 1,
@@ -629,11 +586,12 @@ export default function AdminLayoutV2() {
       >
         {canRenderRoute ? (
           <>
+            <GlobalCommandPalette key={location.pathname} ref={paletteRef} user={user} hold={fieldHold} askDraft={askDraft} />
             <PendingAlertBanner path={pendingAlert.path} onOpen={pendingAlert.open} onDismiss={pendingAlert.dismiss} />
-            <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
+            <WorkspaceOutlet pageBoundary={pageBoundary} isMobile={isMobile} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
           </>
         ) : (
-          <WorkspaceStatus status={authStatus} transition={transition} />
+          <WorkspaceStatus status={authStatus} />
         )}
       </main>
 
@@ -655,13 +613,11 @@ export default function AdminLayoutV2() {
           }}
         >
           <div style={{ display: "flex", alignItems: "stretch", height: 56 }}>
-            <MobileTabLinks transition={transition} location={location} navigate={navigate} unreadConversations={unreadConversations} />
+            <MobileTabLinks location={location} navigate={navigate} unreadConversations={unreadConversations} />
           </div>
         </nav>
       )}
 
-      {/* Global ⌘K palette */}
-      <GlobalCommandPalette ref={paletteRef} user={user} />
       {/* One Waves mic on every staff text box with none of its own. */}
       {sessionReady ? <FocusedBoxMic /> : null}
       {/* Global admin-only inbound call screen-pop (GATE_CALL_SCREEN_POP, dark by default; never technicians). */}

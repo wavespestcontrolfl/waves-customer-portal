@@ -16,7 +16,7 @@ vi.mock('../../hooks/useFeatureFlag', () => ({
 vi.mock('../../components/admin/AuthenticatedCallAudio', () => ({ default: () => null }));
 vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => <div>Day strip</div> }));
 vi.mock('../../components/schedule/RecurringAlertsBannerV2', () => ({ default: () => null }));
-vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, EditReminderModal: () => null, patchCalendarReminder: vi.fn() }));
+vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, ReminderModal: () => null, patchCalendarReminder: vi.fn() }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
 vi.mock('./ForgottenMoneyStrip', () => ({ default: () => null }));
 vi.mock('./OnHoldStrip', () => ({ default: () => null }));
@@ -241,7 +241,8 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
     const urls = adminFetch.mock.calls.map(([u]) => u);
     expect(urls).toContain('/admin/communications/log?customerId=11111111-1111-4111-8111-111111111111&limit=100');
     expect(urls.some((u) => u.includes('/comms'))).toBe(false);
-    expect(urls.some((u) => u.includes('phone='))).toBe(false);
+    // Only the sending-number check names the phone, and the server answers it for the technician's own customer alone.
+    expect(urls.filter((u) => u.includes('phone=')).every((u) => u.startsWith('/admin/communications/sender?'))).toBe(true);
     expect(urls.some((u) => u === '/admin/communications/messages/read')).toBe(false);
   });
 
@@ -277,7 +278,6 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
     expect(buildScheduleMessageTarget(STOP_NO_CUSTOMER_ID, false)).toBeNull();
     expect(buildScheduleMessageTarget(STOP_NO_CUSTOMER_ID, true)).toEqual({
       customer: { id: null, firstName: 'Phone Only Customer', lastName: '', phone: '+19415550199' },
-      greetingFirstName: null,
       subtitle: '9:00–10:00 AM · 123 Palm Ave, Bradenton',
     });
     expect(buildScheduleMessageTarget(STOP_FULL, false)).toEqual({
@@ -287,60 +287,12 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
         lastName: '',
         phone: '+19415550101',
       },
-      greetingFirstName: 'Avery',
       subtitle: '9:00–10:00 AM · 123 Palm Ave, Bradenton',
     });
     expect(buildScheduleMessageTarget(STOP_NEW_CALLER, true)).toEqual({
       customer: { id: null, firstName: 'New caller', lastName: '', phone: '+19415550188' },
-      greetingFirstName: null,
       subtitle: '9:00–10:00 AM · 123 Palm Ave, Bradenton',
     });
-  });
-
-  it('shows quick-reply chips for both admin and technician logins with the customer record first name and never sends on tap', async () => {
-    adminFetch.mockImplementation(async (url) => {
-      if (url.startsWith('/admin/schedule?date=')) {
-        return { date: '2026-09-12', services: [STOP_FULL], technicians: [], products: [], types: [] };
-      }
-      if (url.includes('/comms') || url.includes('/communications/log')) {
-        return { comms: [], messages: [] };
-      }
-      return { products: [] };
-    });
-
-    for (const role of ['admin', 'technician']) {
-      sessionStorage.clear();
-      const { unmount } = renderDispatch({ role });
-      fireEvent.click(await screen.findByRole('button', { name: 'Message Avery Sample' }));
-      const box = await screen.findByLabelText(/Message to Avery Sample/);
-      fireEvent.click(screen.getByRole('button', { name: 'Running behind' }));
-      expect(box).toHaveValue(
-        "Hi Avery, it's Waves. We're running about 15 minutes behind. Sorry for the wait!",
-      );
-      expect(adminFetch.mock.calls.some(([u]) => u === '/admin/communications/sms')).toBe(false);
-      unmount();
-    }
-  });
-
-  it('falls back to "Hi there" for a New caller stop and never produces "Hi New"', async () => {
-    adminFetch.mockImplementation(async (url) => {
-      if (url.startsWith('/admin/schedule?date=')) {
-        return { date: '2026-09-12', services: [STOP_NEW_CALLER], technicians: [], products: [], types: [] };
-      }
-      if (url.includes('/communications/log')) {
-        return { messages: [] };
-      }
-      return { products: [] };
-    });
-
-    renderDispatch({ role: 'admin' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Message New caller' }));
-    const box = await screen.findByLabelText(/Message to New caller/);
-    fireEvent.click(screen.getByRole('button', { name: 'Gate locked' }));
-    expect(box).toHaveValue(
-      "Hi there, it's Waves. Your back gate is locked. If you can unlock it in the next few minutes, reply here and we'll treat the backyard before we leave.",
-    );
-    expect(box.value).not.toContain('Hi New');
   });
 
   it('keeps the typed draft open across schedule re-renders while the SMS sheet is open', async () => {

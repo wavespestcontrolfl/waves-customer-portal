@@ -1788,6 +1788,19 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       expect(JSON.stringify(out.facts)).not.toContain('pool');
     });
 
+    test('a text from before the last completed service never shows (owner 2026-12-23)', async () => {
+      const spy = jest.spyOn(require('../services/tech-visit-texts'), 'lastServiceDay').mockResolvedValue('2026-08-31');
+      try {
+        const out = await jobCard.loadJobCardFacts('svc1', withTexts(onSite, [
+          { created_at: '2026-09-02T15:00:00Z', message_body: 'Ants are back by the pool', message_type: 'sms' },
+          { created_at: '2026-08-30T15:00:00Z', message_body: 'Also wasps by the lanai', message_type: 'sms' },
+        ]), deps);
+        expect(out.notes.customerTexts.map((t) => t.date)).toEqual(['2026-09-02']);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     test('a long run of tapbacks never hides the real text before it (Codex r1)', async () => {
       // 300 tapbacks only their body gives away: more than any fixed page cap (Codex r2).
       const tapbacks = Array.from({ length: 300 }, (_, i) => ({ created_at: new Date(Date.parse('2026-09-03T15:00:00Z') - i * 60000).toISOString(), message_body: 'Liked "Your visit is confirmed"', message_type: 'sms' }));
@@ -1938,7 +1951,7 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
       deps: { getRecentCalls: async () => [], getHourly: async () => null, protocols: {} },
       now: new Date('2026-09-04T12:00:00Z'),
     });
-    expect(result).toEqual({ serviceId: 'svc1', checkedAt: '2026-09-04T12:00:00.000Z', issues: [{ kind: 'protocol', status: 'unknown', label: 'No products resolved' }] });
+    expect(result).toEqual({ serviceId: 'svc1', checkedAt: '2026-09-04T12:00:00.000Z', issues: [{ kind: 'protocol', status: 'unknown', label: 'No products resolved' }], stock: [], products: [] });
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -2224,6 +2237,8 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(cards).toHaveLength(2);
     expect(celsius.conditional).toBe(false);
     expect(celsius.line).toBe('Tree & Shrub Care: Celsius WG · Celsius WG');
+    // Each card names the added service it is from; the visit's own products name none.
+    expect(cards.map((c) => c.service)).toEqual([null, 'Tree & Shrub Care']);
   });
 
   test('a failed add-on read fails the card (503); rows carry the catalog category', async () => {
@@ -4619,7 +4634,8 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       deps: { getHourly: async () => readinessHourly },
       now: new Date('2028-03-10T15:00:00Z'),
     });
-    expect(mosquitoBtiReadiness.issues.some((i) => i.kind === 'stock')).toBe(false);
+    // Conditional and at zero: a reminder to order, never the red "Out of stock" hold (owner 2026-12-22).
+    expect(mosquitoBtiReadiness.issues.filter((i) => i.kind === 'stock')).toEqual([{ kind: 'stock', status: 'low', label: 'Out, if needed: Summit Mosquito Dunk Tablets' }]);
     const mosquitoBtiCard = await jobCard.buildJobCard('svc26', {
       dbh: mosquitoBtiDb,
       deps: { getRecentCalls: async () => [], getHourly: async () => readinessHourly },

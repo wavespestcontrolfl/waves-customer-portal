@@ -12,6 +12,7 @@ import {
   DialogTitle,
   Field,
   Input,
+  SearchInput,
   Select,
   Textarea,
 } from "../../components/ui";
@@ -322,7 +323,7 @@ function BulkSendGuideCard({ bulk }) {
             <Input type="number" min="1" max="250" value={bulk.limit} onChange={(event) => bulk.onLimitChange(event.target.value)} />
           </Field>
           <Field label="Search">
-            <Input value={bulk.search} onChange={(event) => bulk.onSearchChange(event.target.value)} placeholder="Optional name, phone, email, address" />
+            <SearchInput value={bulk.search} onChange={(event) => bulk.onSearchChange(event.target.value)} />
           </Field>
           <Field label="City">
             <Input value={bulk.city} onChange={(event) => bulk.onCityChange(event.target.value)} placeholder="Optional city" />
@@ -367,7 +368,7 @@ export default function ContractTemplateEditor({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button type="button" variant="ghost" size="sm" onClick={onClose} className="-ml-2 min-h-[44px] px-2 text-ui-body">
           <ArrowLeft size={16} className="mr-1.5" />
-          {newMode ? "Back to templates" : "Back to send"}
+          Back
         </Button>
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" onClick={saveTemplate} disabled={saving} className="min-h-[44px]">

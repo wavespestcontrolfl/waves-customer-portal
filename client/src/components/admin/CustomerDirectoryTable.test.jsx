@@ -165,7 +165,7 @@ it("distinguishes same-name phone results by the address and available phone end
   const address = screen.getByRole("link", { name: first.address });
   expect(address.href).toContain(encodeURIComponent(first.address));
   expect(screen.getAllByRole("button", { name: "Open Jordan Brooks customer profile" })[0])
-    .toHaveAccessibleDescription(/9 Lake Rd, Unit 3.*Venice, FL 34285.*0102/);
+    .toHaveAccessibleDescription(/9 Lake Rd, Unit 3 ?, Venice.*0102/);
   expect(screen.getAllByText("Beach house")).toHaveLength(3);
   for (const ending of ["0102", "0103"]) {
     expect(screen.getByText(new RegExp(ending)).closest("button, a")).toBeNull();
@@ -225,6 +225,25 @@ it("omits MapPin and CalendarDays in compact rows while keeping Maps link, date 
   expect(nextServiceCell).toHaveTextContent("Next Nov 10");
   expect(nextServiceCell.querySelector("svg")).toBeNull();
   expect(firstRow.querySelector(".directory-phone svg")).toBeInTheDocument();
-  expect(firstRow.querySelector('td[data-label="WaveGuard Tier"] svg')).toBeInTheDocument();
   expect(firstRow.querySelector('td[data-label="Attention"] svg')).toBeInTheDocument();
+});
+
+it.each([true, false])("shows the WaveGuard shield right after the score and leaves an unbooked visit blank (compact: %s)", (compact) => {
+  const { container } = render(<CustomerDirectoryTable compact={compact} customers={[
+    { id: "gold", firstName: "Jordan", lastName: "Brooks", healthScore: 50, tier: "gold", nextServiceDate: "2026-11-10" },
+    { id: "none", firstName: "Avery", lastName: "Sample", healthScore: 56 },
+  ]} />);
+  const score = screen.getByRole("img", { name: "Health score: 50/100" });
+  expect(score.nextElementSibling).toBe(screen.getByRole("img", { name: "WaveGuard Gold" }));
+  expect(screen.getAllByRole("img", { name: /^WaveGuard/ })).toHaveLength(1);
+  expect(container.querySelector('tr[data-place-id="gold"] td[data-label="Next service"]')).toHaveTextContent("Nov 10");
+  expect(container.querySelector('tr[data-place-id="none"] td[data-label="Next service"]')).toBeEmptyDOMElement();
+});
+
+it("names only the street and city on a phone row while the link maps the full address", () => {
+  const address = "9 Lake Rd, Venice, FL 34285";
+  render(<CustomerDirectoryTable compact customers={[{ id: "one", firstName: "Jordan", address }]} />);
+  const link = screen.getByRole("link", { name: address });
+  expect(link).toHaveTextContent(/^9 Lake Rd, Venice$/);
+  expect(link.href).toContain(encodeURIComponent(address));
 });

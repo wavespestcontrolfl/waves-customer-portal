@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
 import { Badge, Button, Card, Checkbox, UiSurface } from "../../../components/ui";
+import { TimesheetTab } from "./TimesheetTab";
 import { ApprovalsWeekDetail } from "./ApprovalsWeekDetail";
 import { API_BASE, STATUS_TONE, StatList, adminFetch, errMessage, fmt, fmtPct, sentenceCase, weekWords } from "./staffShared";
 
@@ -11,7 +12,7 @@ import { API_BASE, STATUS_TONE, StatList, adminFetch, errMessage, fmt, fmtPct, s
 const hours = (minutes) => (parseFloat(minutes) || 0) / 60;
 
 // ===========================================================================
-// ApprovalsTab — weekly timesheet approval workflow
+// ApprovalsTab — Staff > Timesheets: approve each tech's week, then the week by day
 // ===========================================================================
 // The weekStart a bell link carries: used only when it is a real YYYY-MM-DD Monday.
 function mondayFromParam(value) {
@@ -40,7 +41,7 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const loadRequestRef = useRef(0);
   const detailRequestRef = useRef(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(new Set());
   const [expanded, setExpanded] = useState(null);
   const expandedRef = useRef(expanded);
@@ -262,31 +263,25 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
     }
   };
 
-  const exportCsv = () => {
-    const token = localStorage.getItem("waves_admin_token");
-    fetch(`${API_BASE}/admin/timesheets/export?weekStart=${weekStart}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(async (r) => {
-        if (!r.ok) {
-          let msg = `HTTP ${r.status}`;
-          try {
-            const body = await r.json();
-            if (body?.error) msg = body.error;
-          } catch { /* non-JSON error */ }
-          throw new Error(msg);
-        }
-        return r.blob();
-      })
-      .then((blob) => {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `payroll_week_${weekStart}.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
-      })
-      .catch((e) => showToast(`Export failed: ${e.message}`));
+  const exportCsv = async () => {
+    try {
+      const token = localStorage.getItem("waves_admin_token");
+      const r = await fetch(`${API_BASE}/admin/timesheets/export?weekStart=${weekStart}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!r.ok) {
+        const body = await r.json().catch(() => null);
+        throw new Error(body?.error || `HTTP ${r.status}`);
+      }
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `payroll_week_${weekStart}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      showToast(`Export failed: ${e.message}`);
+    }
   };
 
   const totalOT = rows.reduce((s, t) => s + hours(t.overtime_minutes), 0);
@@ -305,10 +300,11 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
             <ChevronRight aria-hidden size={18} />
           </Button>
         </div>
-        {/* Two actions on one row: it swipes sideways only when it is too narrow. */}
+        {/* The actions share one row: it swipes sideways only when it is too narrow. */}
         <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
           <Button variant="ghost" onClick={() => setWeekStart(lastMonday)}>Last week</Button>
-          <Button onClick={exportCsv}>Export CSV</Button>
+          <Button variant="ghost" onClick={() => setWeekStart(addDays(lastMonday, 7))}>This week</Button>
+          <Button onClick={exportCsv}>Export</Button>
         </div>
       </div>
       {totalOT > 0 && (
@@ -328,14 +324,11 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
           )}
         </div>
       </div>
-      {loadFailed && !loading && (
+      {loadFailed && (
         <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
           Could not load timesheets for {week}.
           <Button variant="ghost" onClick={load}>Retry</Button>
         </p>
-      )}
-      {current && rows.length === 0 && !loading && (
-        <p className="m-0 py-10 text-center text-ink-secondary">No timesheets for {week}.</p>
       )}
       {rows.map((t) => (
         <TechWeekCard
@@ -361,6 +354,13 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
           />
         </TechWeekCard>
       ))}
+      {/* After the read above, which refreshes the daily totals; every change reads both again. */}
+      {current && !loading && (
+        <>
+          {rows.length === 0 && <p className="m-0 py-10 text-center text-ink-secondary">No timesheets for {week}.</p>}
+          <TimesheetTab weekStart={weekStart} showToast={showToast} />
+        </>
+      )}
     </UiSurface>
   );
 }

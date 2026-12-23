@@ -90,7 +90,13 @@ describe("AdminMicTestPage", () => {
     renderAtMicTest("admin");
     await waitFor(() => expect(screen.getByTestId("mic-test-prompt").textContent).toContain("Test script line 1"));
     expect(screen.getByText("Line 1 of 25")).toBeTruthy();
-    expect(mockHookState.lastOptions.audioConstraints).toBeUndefined();
+    // Filters on is explicit: omitting constraints would record browser defaults, not the filtered pass
+    expect(mockHookState.lastOptions.audioConstraints).toEqual({
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    });
 
     // Switch speaker to Matt (15 core lines)
     fireEvent.click(screen.getByText("Matt (15)"));
@@ -147,11 +153,11 @@ describe("AdminMicTestPage", () => {
     await waitFor(() => expect(screen.getByTestId("mic-test-prompt")).toBeTruthy());
 
     await mockHookState.lastOptions.clipHandler(new Blob(["audio"], { type: "audio/webm" }), 5.1, null);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy());
 
     failUpload = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry" })).toBeNull());
 
     // Clear saved clip prompts for confirmation before deleting.
     fireEvent.click(screen.getByRole("button", { name: /Clear saved clip/i }));
@@ -191,7 +197,7 @@ describe("AdminMicTestPage", () => {
     await waitFor(() => expect(screen.getByTestId("mic-test-prompt")).toBeTruthy());
 
     await mockHookState.lastOptions.clipHandler(new Blob(["audio"], { type: "audio/webm" }), 5.1, null);
-    const retryBtn = await screen.findByRole("button", { name: "Try again" });
+    const retryBtn = await screen.findByRole("button", { name: "Retry" });
     fireEvent.click(retryBtn);
 
     await waitFor(() => expect(screen.getByTestId("mic-test-record-btn").disabled).toBe(true));
@@ -199,7 +205,7 @@ describe("AdminMicTestPage", () => {
     expect(screen.getByRole("button", { name: /New session/i }).disabled).toBe(true);
     expect(screen.getByRole("button", { name: /Delete session/i }).disabled).toBe(true);
     expect(screen.getByRole("button", { name: "Line 2" }).disabled).toBe(true);
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 
     resolveRetry({
       ok: true,
@@ -245,7 +251,7 @@ describe("AdminMicTestPage", () => {
     await mockHookState.lastOptions.clipHandler(new Blob(["a1"], { type: "audio/webm" }), 5.0, null);
     await waitFor(() => expect(screen.getByText(/Line 1 \(Filters on\)/)).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Line 2" }));
-    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     await mockHookState.lastOptions.clipHandler(new Blob(["a2"], { type: "audio/webm" }), 5.0, null);
     await waitFor(() => expect(screen.getByText("1 / 25 saved")).toBeTruthy());
     expect(screen.getByText(/Line 1 \(Filters on\)/)).toBeTruthy();
@@ -286,7 +292,7 @@ describe("AdminMicTestPage", () => {
     expect(screen.getByTestId("mic-test-record-btn").disabled).toBe(true);
 
     failLoad = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getByText("1 / 25 saved")).toBeTruthy());
     expect(screen.getByText("Saved")).toBeTruthy();
     expect(screen.getByTestId("mic-test-record-btn").disabled).toBe(false);

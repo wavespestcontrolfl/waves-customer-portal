@@ -23,6 +23,14 @@ const services = [
     technicianId: user.id, address: '200 Example Court, Example City, FL 34201',
     serviceType: 'Quarterly Pest Control', completionProfile: { category: 'pest_control' }, windowStart: '16:00', windowEnd: '18:00', traceEligible: false },
 ];
+// The "Customer info" card on the brief reads this for each visit.
+const customerInfoRoutes = Object.fromEntries(services.flatMap((service) => [[`/api/admin/visit-customer-info/${service.id}/contact`, { contact: {
+  customerId: service.customerId, contacts: [], request: null, canAsk: true, canDecide: false,
+} }], [`/api/admin/visit-customer-info/${service.id}`, { info: {
+  customerId: service.customerId, editable: true, reason: null, secondHome: false,
+  sprinklers: { irrigationInchesPerWeek: null, irrigationRunMinutes: 20, irrigationZones: 6, irrigationControllerBrand: null, irrigationControllerModel: null, wateringDays: ['Tue'], showInches: false, fromLastHome: false, version: 'example' },
+  pets: { pets: [{ name: 'Example dog', type: 'Dog', breed: '' }], petsSecuredPlan: '', petDetails: '', version: 'example' },
+} }]]));
 
 function writeGallery(report) {
   const titles = { today: 'Today', 'access-plan': 'Access and approved plan', photos: 'Visit photos',
@@ -71,7 +79,7 @@ async function main() {
         }, user);
         page.on('pageerror', (error) => state.errors.push(error.message));
         page.on('console', (message) => { if (message.type() === 'error') state.consoleErrors.push({ text: message.text(), url: message.location().url }); });
-        const routes = new Map(Object.entries({
+        const routes = new Map(Object.entries({ ...customerInfoRoutes,
           '/api/admin/auth/me': user,
           '/api/admin/feature-flags': { flags: {} },
           '/api/tech/staff-documents/availability': { available: false },
@@ -79,7 +87,7 @@ async function main() {
           '/api/admin/schedule/reminders': { reminders: [] },
           '/api/admin/schedule/reminders/teammates': { teammates: [] },
           '/api/tech/notifications': { notifications: [] },
-          '/api/tech/line': { line: null },
+          '/api/tech/line': { line: null }, '/api/tech/office-chat': { enabled: false },
           '/api/admin/intelligence-bar/quick-actions': { actions: [] },
           '/api/tech/answers': { kinds: [] },
           '/api/tech/snap-id': { enabled: false, modes: [] },
@@ -221,8 +229,8 @@ async function main() {
           await screenshot('photo-pending', dialog.getByText('Uploading photo…', { exact: true }));
           releasePhoto();
           await dialog.getByText('Example photo upload failed.', { exact: true }).waitFor();
-          await screenshot('photo-error', dialog.getByRole('button', { name: 'Retry upload', exact: true }));
-          await dialog.getByRole('button', { name: 'Retry upload', exact: true }).click();
+          await screenshot('photo-error', dialog.getByRole('button', { name: 'Retry', exact: true }));
+          await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
           await dialog.getByText(/Photo saved — it will attach/).waitFor();
           await dialog.getByText('Attached (1)', { exact: true }).waitFor();
           const uploads = state.writes.filter((write) => write.endpoint.endsWith('/photos'));
@@ -240,9 +248,9 @@ async function main() {
           await page.getByRole('button', { name: /Photos/ }).click();
           await dialog.getByText('Example photo list unavailable.', { exact: true }).waitFor();
           assert.equal(await dialog.getByText('No photos yet.', { exact: true }).count(), 0);
-          await screenshot('photo-list-error', dialog.getByRole('button', { name: 'Retry photos', exact: true }));
+          await screenshot('photo-list-error', dialog.getByRole('button', { name: 'Retry', exact: true }));
           failPhotoList = false;
-          await dialog.getByRole('button', { name: 'Retry photos', exact: true }).click();
+          await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
           await dialog.getByText('Attached (1)', { exact: true }).waitFor();
         }
         await page.getByRole('button', { name: /Close|×/, exact: false }).last().click();
@@ -352,7 +360,7 @@ async function main() {
           await mark.click();
           await marks.getByRole('img', { name: 'Treated area', exact: true }).click();
           await marks.getByText('1 mark', { exact: true }).waitFor();
-          await marks.getByRole('button', { name: 'Save marks', exact: true }).click();
+          await marks.getByRole('button', { name: 'Save', exact: true }).click();
           await marks.waitFor({ state: 'detached' });
           const markWrites = state.writes.filter((write) => write.endpoint.endsWith('/photo-marks'));
           assert.equal(markWrites.length, 1);

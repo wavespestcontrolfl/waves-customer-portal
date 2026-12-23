@@ -153,6 +153,8 @@ function parseClipAnswer(data) {
   if (d.cleaned === true) out.cleaned = true;
   if (d.commands && typeof d.commands === "object") out.commands = d.commands;
   if (Array.isArray(d.suggestions) && d.suggestions.length) out.suggestions = d.suggestions;
+  // Only an admin login during the 7-day dictation pilot gets one (lib/dictationOutcome.js).
+  if (typeof d.pilotClipId === "string" && d.pilotClipId.trim()) out.pilotClipId = d.pilotClipId.trim();
   return out;
 }
 
@@ -361,39 +363,30 @@ export function pickRecorderMime() {
   return ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((t) => window.MediaRecorder.isTypeSupported(t));
 }
 
-// 24 kbps mono keeps a 30-second field clip around ~90 KB (13x-15x smaller than default high-bitrate webm).
-export const DICTATION_AUDIO_BPS = 24000;
-export const DICTATION_AUDIO_CONSTRAINTS = Object.freeze({
-  audio: Object.freeze({
-    channelCount: 1,
-    echoCancellation: true,
-    noiseSuppression: true,
-    autoGainControl: true,
-  }),
-});
-
-/** Opens the microphone with mono field noise suppression (or explicit test constraints), falling back to `{ audio: true }` on constraint rejection. */
+/**
+ * Opens the microphone with the browser's own capture defaults. An explicit
+ * constraints object (the mic test's filters on/off passes) falls back to those
+ * defaults when the browser rejects it; a permission denial always propagates.
+ */
 export async function requestMicStream(audioConstraints) {
-  const constraints = audioConstraints && typeof audioConstraints === "object"
-    ? { audio: audioConstraints }
-    : DICTATION_AUDIO_CONSTRAINTS;
+  if (!audioConstraints) return navigator.mediaDevices.getUserMedia({ audio: true });
   try {
-    return await navigator.mediaDevices.getUserMedia(constraints);
+    return await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
   } catch (err) {
     if (err?.name !== "OverconstrainedError" && err?.name !== "TypeError") throw err;
     return navigator.mediaDevices.getUserMedia({ audio: true });
   }
 }
 
-/** Creates a compressed mono MediaRecorder (24 kbps), falling back to default bitrate when unsupported. */
+/**
+ * Creates a MediaRecorder at the browser's default bitrate (forcing 24 kbps came
+ * with a jump in empty clips), or with no options when the container is rejected.
+ */
 export function createAudioRecorder(stream, mimeType) {
-  const compressed = mimeType
-    ? { mimeType, audioBitsPerSecond: DICTATION_AUDIO_BPS }
-    : { audioBitsPerSecond: DICTATION_AUDIO_BPS };
   try {
-    return new window.MediaRecorder(stream, compressed);
-  } catch {
     return new window.MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+  } catch {
+    return new window.MediaRecorder(stream);
   }
 }
 

@@ -20,7 +20,7 @@ afterEach(() => {
 describe('EmergencyContactsView', () => {
   it('renders core emergency contacts, 13 verified ERs, and Maps link offline with zero sms: links', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
-    const { container } = render(<EmergencyContactsView variant="communications" reporterId="tech-1" />);
+    const { container } = render(<EmergencyContactsView reporterId="tech-1" />);
 
     expect(screen.getByRole('link', { name: 'Call 911' })).toHaveAttribute('href', 'tel:911');
     expect(screen.getByRole('link', { name: /Poison Control/i })).toHaveAttribute('href', 'tel:18002221222');
@@ -63,13 +63,13 @@ describe('EmergencyContactsView', () => {
       }),
     }));
 
-    const { rerender } = render(<EmergencyContactsView variant="communications" reporterId="tech-a" />);
+    const { rerender } = render(<EmergencyContactsView reporterId="tech-a" />);
     const adamLink = await screen.findByRole('link', { name: /Call Adam · \(941\) 555-0199/i });
     expect(adamLink).toHaveAttribute('href', 'tel:+19415550199');
 
     // Switching to another reporter while offline must not leak tech-a's cached payload.
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
-    rerender(<EmergencyContactsView variant="communications" reporterId="tech-b" />);
+    rerender(<EmergencyContactsView reporterId="tech-b" />);
     await waitFor(() => expect(screen.queryByRole('link', { name: /Call Adam/i })).not.toBeInTheDocument());
   });
 
@@ -85,7 +85,7 @@ describe('EmergencyContactsView', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    render(<EmergencyContactsView variant="communications" reporterId="tech-1" />);
+    render(<EmergencyContactsView reporterId="tech-1" />);
     fireEvent.change(screen.getByLabelText(/Optional note for urgent office bell/i), { target: { value: 'Spill near curb' } });
     fireEvent.click(screen.getByRole('button', { name: /Alert Office/i }));
 
@@ -110,7 +110,7 @@ describe('EmergencyContactsView', () => {
       if (String(url).includes('/tech/sos/alert')) sent.push(JSON.parse(opts.body).category);
       return { ok: true, json: async () => ({ products: [], emergency: {} }) };
     }));
-    render(<EmergencyContactsView variant="communications" reporterId="tech-1" />);
+    render(<EmergencyContactsView reporterId="tech-1" />);
     // The first playbook is on screen, but nobody picked it.
     expect(screen.getByRole('tab', { name: /Chemical Exposure/i })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByRole('button', { name: /Alert Office/i }));
@@ -129,16 +129,16 @@ describe('EmergencyContactsView', () => {
       posts.push(JSON.parse(opts.body).incidentId);
       return refuse ? { ok: false, status: 503, json: async () => ({ error: 'down' }) } : { ok: true, json: async () => ({ ok: true }) };
     }));
-    render(<EmergencyContactsView variant="communications" reporterId="tech-1" />);
+    render(<EmergencyContactsView reporterId="tech-1" />);
     fireEvent.click(screen.getByRole('button', { name: /Alert Office/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/office has not received this alert yet/i);
 
     refuse = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(/Queued alert recorded in office bell/i)).toBeInTheDocument();
     expect(posts).toHaveLength(2);
     expect(posts[1]).toBe(posts[0]);
-    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 
   it('builds a valid vCard for iPhone Contacts with public emergency numbers and optional field lead', () => {

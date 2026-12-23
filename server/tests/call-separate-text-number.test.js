@@ -192,7 +192,7 @@ describe('schema 1.28.0, normalizer, flat view, prompt, replay watch list', () =
   });
 
   test('prompt v30 carries the rule and allows both flags on a shared line that cannot get texts (codex r10 P1)', () => {
-    expect(PROMPT_VERSION).toBe('v38');
+    expect(PROMPT_VERSION).toBe('v39');
     const prompt = buildExtractionPrompt('', '', '');
     expect(prompt).toMatch(/- ani_cannot_text: set true whenever the caller says the line they are calling from cannot receive text messages/);
     expect(prompt).toMatch(/WITH or WITHOUT naming another number to text/);
@@ -380,10 +380,10 @@ describe('processor wiring (source pins; nothing automatic uses the dictated num
   });
 
   test('finalization judges the early-filed text card by its CURRENT state, so a settled card never reopens review_status', () => {
-    expect(src).toContain("const textCardStillOpen = !bridgeNeedsConfirmation.includes('text_number_differs')\n        || await callCardStillOpen(trx, call.id, 'text_number_differs');");
-    expect(src).toContain("&& (r !== 'text_number_differs' || textCardStillOpen)).length;");
+    expect(src).toContain("const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'caller_phone_not_on_file', ALREADY_BOOKED]);");
+    expect(src).toContain('&& !settledReasons.includes(r)).length;');
     // judged after the per-call lock taken for the final write
-    expect(src.indexOf('await lockTriageCall(trx, call.id);\n      // A street-level hold')).toBeLessThan(src.indexOf('const textCardStillOpen'));
+    expect(src.indexOf('await lockTriageCall(trx, call.id);\n      // A street-level hold')).toBeLessThan(src.indexOf('const settledReasons'));
   });
 
   test('a hard-vetoed no-text call gets neither the hold nor the card (the veto the pipeline applies)', () => {

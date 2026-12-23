@@ -6,7 +6,7 @@
 //  - the read rides beside the note's facts, before the report is written, and
 //    the report is written from the rows as the read leaves them;
 //  - every row the read set waits on a ✓, and every Check on a tap, before
-//    Complete & send;
+//    Send and finish;
 //  - a failed read fills nothing and holds nothing;
 //  - the note's mic hands its clip to the sheet (our transcriber), not the
 //    browser's speech recognition.
@@ -84,7 +84,7 @@ const SERVICE = {
 
 async function openSheet(request, props = { voiceFillEnabled: true }) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
-  await screen.findByText('1.6 fl oz');
+  await screen.findByText('1¾ tsp');
 }
 async function generate(label = 'Generate AI report') {
   if (label === 'Generate AI report') {
@@ -98,7 +98,7 @@ async function generate(label = 'Generate AI report') {
   fireEvent.click(screen.getByRole('button', { name: label }));
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 }
-const completeButton = () => screen.getByRole('button', { name: 'Complete & send' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const confirmList = () => screen.getByRole('region', { name: 'Confirm what I filled' });
 const sent = (request) => request.bodies('/complete')[0];
 
@@ -135,13 +135,13 @@ describe('report flow, voice fill on: products from the note', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Taurus SC — 6 fl oz' }));
     expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
     // confirming is not a change to what the report was written from
-    expect(screen.queryByRole('button', { name: 'Write it again' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rewrite' })).toBeNull();
     fireEvent.click(completeButton());
     await screen.findByTestId('fast-complete-sent');
     const taurus = sent(request).products.find((p) => p.productId === 'taurus');
     expect(taurus).toMatchObject({ totalAmount: 6, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
     // a product the note did not name keeps the amount it opened with
-    expect(sent(request).products.find((p) => p.productId === 'talstar')).toMatchObject({ totalAmount: 2.5, amountUnit: 'fl_oz' });
+    expect(sent(request).products.find((p) => p.productId === 'talstar')).toMatchObject({ totalAmount: 1.25, amountUnit: 'fl_oz' });
   });
 
   test('a product the note names that is not on the sheet is added, and the report is written with it', async () => {
@@ -153,7 +153,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(payload.productsApplied).toContain('Advion Ant Bait Gel');
     expect(within(confirmList()).getByText(/Advion Ant Bait Gel — 5 g/)).toBeTruthy();
     // the report was written from these rows: nothing is stale
-    expect(screen.queryByRole('button', { name: 'Write it again' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rewrite' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Taurus SC — 6 fl oz' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Advion Ant Bait Gel — 5 g' }));
     fireEvent.click(completeButton());
@@ -177,7 +177,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(within(screen.getByRole('region', { name: 'Check' })).getByText(/the other stuff/)).toBeTruthy();
     expect(screen.getByText("Check what I couldn't fill.")).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
     expect(completeButton().disabled).toBe(false);
   });
 
@@ -185,10 +185,10 @@ describe('report flow, voice fill on: products from the note', () => {
     const request = makeRequest({ fill: read([], [{ heard: 'the other stuff', reason: 'unknown_product' }]) });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
-    await generate('Write it again');
+    await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
     expect(completeButton().disabled).toBe(false);
@@ -198,7 +198,7 @@ describe('report flow, voice fill on: products from the note', () => {
     const request = makeRequest({ fill: read([GEL_FIVE]) });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: /^Advion Ant Bait Gel/ }));
     fireEvent.click(screen.getByRole('button', { name: /Remove/ }));
@@ -206,7 +206,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
     // the same note, read again: the reader may quote other words for it this time
     request.fill = read([{ ...GEL_FIVE, heard: 'grams of the Advion gel on the counter edge' }]);
-    await generate('Write it again');
+    await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(request.bodies('/generate-report')[1].productsApplied).not.toContain('Advion');
     expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
@@ -216,13 +216,13 @@ describe('report flow, voice fill on: products from the note', () => {
     const request = makeRequest({ fill: read([GEL_FIVE]) });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: /^Advion Ant Bait Gel/ }));
     fireEvent.click(screen.getByRole('button', { name: /Remove/ }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: `${NOTE} Two grams of the Advion gel by the sink.` } });
     request.fill = read([{ ...GEL_FIVE, amount: 2, heard: 'Two grams of the Advion gel' }]);
-    await generate('Write it again');
+    await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(request.bodies('/generate-report')[1].productsApplied).toContain('Advion Ant Bait Gel');
     expect(within(confirmList()).getByText(/Advion Ant Bait Gel — 2 g/)).toBeTruthy();
@@ -239,20 +239,20 @@ describe('report flow, voice fill on: products from the note', () => {
     // a product said aloud is not on the record: one Check says so and holds the send
     expect(within(screen.getByRole('region', { name: 'Check' })).getByText(PRODUCT_READ_FAILED)).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
     await screen.findByTestId('fast-complete-sent');
-    expect(sent(request).products.find((p) => p.productId === 'taurus')).toMatchObject({ totalAmount: 1.6 });
+    expect(sent(request).products.find((p) => p.productId === 'taurus')).toMatchObject({ totalAmount: 0.292 });
   });
 
   test('the gate going off since the sheet opened (404) stops the read, and the report is still written', async () => {
     const request = makeRequest({ fill: () => Object.assign(new Error('Request failed (404)'), { status: 404 }) });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
-    await generate('Write it again');
+    await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/voice-fill/products')).toHaveLength(1);
     // voice fill is simply gone: that is not a failed read
@@ -265,9 +265,9 @@ describe('report flow, voice fill on: products from the note', () => {
     await generate();
     expect(screen.getByText(PRODUCT_READ_FAILED)).toBeTruthy();
     request.fill = read([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
-    await generate('Write it again');
+    await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
     expect(screen.queryByText(PRODUCT_READ_FAILED)).toBeNull();
     expect(completeButton().disabled).toBe(false);
@@ -278,11 +278,11 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     expect(screen.getByText('Enter the amount for Advion Ant Bait Gel.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: `${NOTE} Five grams of the gel.` } });
     request.fill = read([GEL_FIVE]);
     // the missing amount does not hold a note that has not been read yet
-    await generate('Write it again');
+    await generate('Rewrite');
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/voice-fill/products')).toHaveLength(2);
     expect(within(confirmList()).getByText(/Advion Ant Bait Gel — 5 g/)).toBeTruthy();
@@ -293,10 +293,10 @@ describe('report flow, voice fill on: products from the note', () => {
     const request = makeRequest({ fill: read([{ ...GEL_FIVE, amount: null, unit: '', heard: 'the Advion gel' }]) });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
     expect(screen.getByText('Enter the amount for Advion Ant Bait Gel.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Write it again' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Rewrite' }).disabled).toBe(true);
   });
 });
 

@@ -48,16 +48,17 @@
 //                          chasing cash from an autopay customer.
 //   style        object  — optional outer wrapper style (margins, etc.)
 
+import { CardLabel } from '../admin/brandMarks';
 import { cardOnFileTitle, chargeableCardOnFile, isCardExpired } from '../../hooks/useCustomerCards';
 
-const BLUE = { bg: '#F0F9FF', border: '#BAE6FD', ink: '#0369A1' };
+const BLUE = { bg: 'var(--waves-ice, #F0F9FF)', border: 'var(--waves-ice-border, #BAE6FD)', ink: 'var(--waves-ocean, #0369A1)' };
 // Amber caution used for the "billed to a third party — don't collect from the
 // customer" banner. Deliberately NOT the admin alert red: this is an
 // operational heads-up, not a system error.
-const WARN = { bg: '#FFFBEB', border: '#FDE68A', ink: '#92400E' };
-const MUTED = '#64748B';
-const INK = '#0F172A';
-const GREEN = '#166534';
+const WARN = { bg: 'var(--waves-tint-warn-bg, #FFFBEB)', border: 'var(--waves-tint-warn-border, #FDE68A)', ink: 'var(--waves-tint-warn-ink, #92400E)' };
+const MUTED = 'var(--text-secondary, #64748B)';
+const INK = 'var(--text-primary, #0F172A)';
+const GREEN = 'var(--waves-tint-success-ink, #166534)';
 
 const EXEMPT_LABEL = {
   prepay_annual: 'not required — annual prepay',
@@ -320,7 +321,7 @@ function cardOnFileRow(cardsOnFile, { adminActions = true } = {}) {
   if (others > 0) subParts.push(`+${others} more on file`);
   return {
     label: card.method_type === 'ach' ? 'Bank on file' : 'Card on file',
-    value: cardOnFileTitle(card),
+    value: <CardLabel brand={card.brand}>{cardOnFileTitle(card)}</CardLabel>,
     sub: subParts.join(' · ') || null,
     tone: 'muted',
   };
@@ -339,14 +340,14 @@ function EstimateServiceLinesList({ show, serviceLines, lineStyle }) {
   if (!show || !serviceLines.length) return null;
   return (
     <div style={{ marginTop: 8, borderTop: `1px solid ${BLUE.border}`, paddingTop: 6 }}>
-      <div style={{ fontSize: 10, fontWeight: 500, letterSpacing: '0.06em', textTransform: 'uppercase', color: MUTED }}>
+      <div style={{ fontSize: 14, fontWeight: 500, letterSpacing: '0.06em', textTransform: 'uppercase', color: MUTED }}>
         Estimate includes
       </div>
       {serviceLines.map((line, i) => (
         <div key={`${line.name}-${i}`} style={lineStyle}>
-          <div style={{ fontSize: 13, fontWeight: 500, color: INK, minWidth: 0 }}>{line.name}</div>
+          <div style={{ fontSize: 14, fontWeight: 500, color: INK, minWidth: 0 }}>{line.name}</div>
           {(line.cadence || line.perAppPrice != null || line.oneTimePrice != null) && (
-            <div style={{ fontSize: 12, fontWeight: 500, color: BLUE.ink, whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: 14, fontWeight: 500, color: BLUE.ink, whiteSpace: 'nowrap' }}>
               {line.perAppPrice != null
                 ? `${money(line.perAppPrice)}/application${line.cadence ? ` · ${line.cadence}` : ''}`
                 : line.monthlyPrice != null
@@ -365,7 +366,7 @@ function EstimateServiceLinesList({ show, serviceLines, lineStyle }) {
 function PriceDriftNote({ show, price, quotedComparable, deltaPct }) {
   if (!show) return null;
   return (
-    <div style={{ fontSize: 11, color: MUTED, marginTop: 4, paddingLeft: 2 }}>
+    <div style={{ fontSize: 14, color: MUTED, marginTop: 4, paddingLeft: 2 }}>
       {quotedComparable > 0
         ? `Current price ${money(price)} (${deltaPct > 0 ? '+' : ''}${deltaPct}% vs quoted)`
         : `Current price ${money(price)} (quoted ${money(quotedComparable)})`}
@@ -457,11 +458,11 @@ export default function EstimateProvenanceCard({ quotedTotal, currentPrice, onet
       <div style={{ background: BLUE.bg, border: `1px solid ${BLUE.border}`, borderRadius: 4, padding: '10px 12px' }}>
         {/* Header: FROM ESTIMATE EST-2026-NNNN · Quoted $X */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 11, fontWeight: 500, letterSpacing: '0.06em', textTransform: 'uppercase', color: BLUE.ink, whiteSpace: 'nowrap' }}>
+          <span style={{ fontSize: 14, fontWeight: 500, letterSpacing: '0.06em', textTransform: 'uppercase', color: BLUE.ink, whiteSpace: 'nowrap' }}>
             From Estimate
           </span>
           {refLabel && (
-            <span style={{ fontSize: 11, fontWeight: 500, color: BLUE.ink, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <span style={{ fontSize: 14, fontWeight: 500, color: BLUE.ink, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {refLabel}
             </span>
           )}
@@ -470,7 +471,7 @@ export default function EstimateProvenanceCard({ quotedTotal, currentPrice, onet
               is wider than a phone-width card — nowrap forced horizontal
               page overflow on the exact surface this targets. */}
           {adminActions && quotedLabel && (
-            <span style={{ fontSize: 12, fontWeight: 500, color: BLUE.ink, fontVariantNumeric: 'tabular-nums', textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>
+            <span style={{ fontSize: 14, fontWeight: 500, color: BLUE.ink, fontVariantNumeric: 'tabular-nums', textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>
               Quoted {quotedLabel}
             </span>
           )}
@@ -492,10 +493,10 @@ export default function EstimateProvenanceCard({ quotedTotal, currentPrice, onet
           >
             <span aria-hidden style={{ fontSize: 14, lineHeight: '18px' }}>⚠</span>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 13, fontWeight: 500, color: WARN.ink }}>
+              <div style={{ fontSize: 14, fontWeight: 500, color: WARN.ink }}>
                 Billed to a third party
               </div>
-              <div style={{ fontSize: 12, color: WARN.ink, marginTop: 1 }}>
+              <div style={{ fontSize: 14, color: WARN.ink, marginTop: 1 }}>
                 Do not collect payment from the customer — this visit invoices to the billing party on file.
               </div>
             </div>
@@ -514,10 +515,10 @@ export default function EstimateProvenanceCard({ quotedTotal, currentPrice, onet
               return (
                 <div key={`${row.label}-${i}`} style={lineStyle}>
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 500, color: ink }}>{row.label}</div>
-                    {row.sub && <div style={{ fontSize: 11, color: subInk, marginTop: 1 }}>{row.sub}</div>}
+                    <div style={{ fontSize: 14, fontWeight: 500, color: ink }}>{row.label}</div>
+                    {row.sub && <div style={{ fontSize: 14, color: subInk, marginTop: 1 }}>{row.sub}</div>}
                   </div>
-                  <div style={{ fontSize: 13, fontWeight: 500, color: ink, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+                  <div style={{ fontSize: 14, fontWeight: 500, color: ink, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
                     {row.value}
                   </div>
                 </div>

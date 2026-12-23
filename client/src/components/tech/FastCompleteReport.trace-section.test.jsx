@@ -21,9 +21,9 @@ describe('TraceSection', () => {
     mounts = 0;
     const tracer = <FakeTracer />;
     const { rerender } = render(<TraceSection trace={{ zone: null }} tracer={tracer} onTrace={() => {}} optional />);
-    expect(screen.getByRole('button', { name: 'Trace where we sprayed' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Trace' })).toBeTruthy();
     rerender(<TraceSection trace={null} tracer={tracer} onTrace={() => {}} optional />);
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
     expect(screen.getByRole('region', { name: 'Tracer' })).toBeTruthy();
     expect(mounts).toBe(1);
   });

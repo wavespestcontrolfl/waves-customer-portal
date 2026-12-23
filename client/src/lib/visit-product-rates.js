@@ -1,0 +1,98 @@
+import { formatMeasuredRange } from "./mix-amount";
+import { SPRAYERS } from "./protocol-mix-amounts";
+import { lawnDoseForAsk } from "./lawn-doses";
+import { fillAmounts, pestTankPlan } from "./pest-tank-plan";
+import { tankFills } from "./pest-tanks";
+
+// What to put down for each product on a visit card, read from the visit's own published protocol rows
+// (card.protocol, services/job-card.js): a rate per gallon times each tank the row allows, any other dose as written.
+
+const TANK_GALLONS = { bg: 1, flowzone: 4, rig: 110, ...Object.fromEntries(SPRAYERS.map((s) => [s.key, s.gallons])) };
+
+const rowsOf = (procedure) => procedure?.fieldGuide?.mixRates || procedure?.mixRates || [];
+
+// A chemical area add-on's product reads its own service's rows. Any other card can carry the visit's product and an added
+// service's at once (job-card.js mergeProductLines), so it reads both and names the added one.
+function rowsForProduct(protocol, product) {
+  const addons = (protocol?.addons || []).filter((addon) => (product.addOnKey ? !product.source || addon.name === product.source : !/^area_addon_/.test(addon.serviceKey || "")));
+  return [...(product.addOnKey ? [] : [{ procedure: protocol?.procedure }]), ...addons]
+    .flatMap(({ name, procedure }) => rowsOf(procedure).map((row) => ({ row, procedure, service: name })))
+    .filter(({ row }) => row.productId != null && String(row.productId) === String(product.id));
+}
+
+// The guide's short form of a product's only dose, or the row's own dose when that has no number ("Dose by plant size").
+export const shortRate = (summary, dose) => (/\d/.test(summary || "") ? summary : dose || summary || null);
+
+function shortDose({ row, procedure }, only) {
+  const guide = only && Object.values(procedure?.fieldGuide?.products || {}).find((item) => item.name === row.product);
+  return shortRate(guide?.summary, row.dose);
+}
+
+// `smallSprayer`: the label's own tsp per gallon. A single rate is not cut to a truck measure: that could mix it too weak.
+function tankAmount({ perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
+  if (smallSprayer && gallons <= 4) return `${smallSprayer.tsp * gallons} – ${smallSprayer.tspMax * gallons} tsp`;
+  return formatMeasuredRange(amount * gallons, amountMax > amount ? amountMax * gallons : null, unit, { truckMeasures: amountMax > amount });
+}
+
+// A product the visit's plan has sized, or one with its own governed label rate, has its number already: no second one.
+// `gallons`: only that tank's amount, where the row allows it.
+export function visitProductRates(protocol, product, gallons = null) {
+  if (product.planned?.amount != null || product.governed) return [];
+  const found = rowsForProduct(protocol, product);
+  // One product at two strengths (TriTek 1% and 1.5%): each line names its strength and when to use it.
+  const mixed = new Set(found.map(({ row }) => `${row.product}|${row.condition}`)).size > 1;
+  return found.map(({ row, procedure, service }) => {
+    const { amount, amountMax, unit } = row.perGallon || {};
+    const allowed = amount > 0 && unit ? (row.sprayers || []).map((key) => TANK_GALLONS[key]).filter(Boolean) : [];
+    const picked = allowed.includes(gallons) ? [gallons] : allowed;
+    const tanks = picked.map((size) => `${tankAmount(row, size)} in ${size} gal`);
+    const amounts = tanks.length ? tanks : [shortDose({ row, procedure }, found.length === 1)].filter(Boolean);
+    const condition = (row.condition || "").replace(/^(Routine when due|If you find): /, "") || null;
+    return {
+      where: [service, ...(mixed ? [row.product, condition] : []), row.where].filter(Boolean).join(" · ") || null,
+      condition,
+      tank: tanks.length > 0,
+      dose: row.dose || null,
+      amounts,
+      detail: [row.dose, row.sprayVolume, row.note, row.limit].filter((text) => text && !amounts.includes(text)).join(" "),
+      warning: [row.labelRateMissing ? "Label rate not on file" : row.labelWarning, ...(row.calibrationWarnings || [])].filter(Boolean).join(" · ") || null,
+    };
+  });
+}
+
+// The outside tanks, in order, as the pest Job tab shows them (`picked`: the feet around the home chosen there), or undefined on any other visit.
+function outsideTanks(card, picked) {
+  const plan = pestTankPlan(card, picked);
+  if (!plan) return undefined;
+  const steps = plan.tanks.map(({ name, gallons, products, rinseFirst }) => ({
+    tank: name, rinse_or_switch_tanks_first: rinseFirst, gallons, fills_gal: tankFills(gallons),
+    mix: products.map((row) => ({ product: row.product, where: row.where, amount_each_fill: fillAmounts(row, gallons) })),
+  }));
+  return { sized_from: picked ? `${picked} ft around, picked by the technician` : plan.size, steps, skip_today: plan.skip };
+}
+
+// Whether the Job tab already gives a protocol row's amount and warning, so the Protocol tab need not repeat them.
+export const isOnJobTab = (card, row) => (card.products || []).some((product) => String(product.id) === String(row.productId) && visitProductRates(card.protocol, product).length > 0);
+
+// The open visit's products and rates, sent with each question so Waves AI answers from the card on screen.
+// `pending`: the card is being read again, so its amounts belong to the old selection and none is sent.
+export function visitProtocolForAsk(card, pending = false, pickedFeet = null) {
+  if (pending || !card?.enabled) return null;
+  const today = (product) => (product.addOnKey ? null : card.treeShrubPlan?.doses.find((dose) => dose.productId === String(product.id)));
+  return {
+    program: card.protocol?.procedure?.name || card.strip?.program || null,
+    month: card.visit?.month || null,
+    outside_tanks: outsideTanks(card, pickedFeet),
+    products: (card.products || []).map((product) => ({
+      product: product.name,
+      if_needed: Boolean(product.conditional),
+      planned_amount: product.planned ? formatMeasuredRange(product.planned.amount, null, product.planned.unit) : undefined,
+      put_down_lb: today(product)?.lb,
+      skip_today: today(product)?.skip || undefined,
+      rates: visitProductRates(card.protocol, product),
+      label_rate: product.governed?.rate,
+      ...lawnDoseForAsk(product),
+      warnings: [product.amountNote, product.verdict !== "ok" && product.verdictReason].filter(Boolean),
+    })),
+  };
+}

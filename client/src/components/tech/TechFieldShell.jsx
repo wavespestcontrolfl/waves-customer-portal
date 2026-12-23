@@ -4,10 +4,13 @@ import { useTechNavigationLock } from './TechNavigationLock';
 import { useTechBasePath } from './techBasePath';
 import TechEmergencySosDrawer from './TechEmergencySosDrawer';
 import TechMixCalcDrawer from './TechMixCalcDrawer';
-import TechWalkupQrDrawer from './TechWalkupQrDrawer';
+import { MessageOfficeButton, MessageOfficeSheet, useMessageOffice } from './MessageOffice';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { dispatchVoiceCommand, normalizeVoiceCommand, useGlassesVoiceCommands, WAVES_VOICE_COMMANDS, WAVES_VOICE_EVENT } from './wavesVoiceCommands';
 import './tech-field.css';
+
+// How long a spoken call for help waits to learn whether Message office is on, before it opens SOS.
+const HELP_WAIT_MS = 4000;
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -22,12 +25,12 @@ async function fetchVoiceAnswer(kind) {
   return res.json();
 }
 
-function useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, setSosOpen }) {
+function useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, openHelp }) {
   const [voiceCard, setVoiceCard] = useState(null);
   const handleCommand = useCallback((rawCommand, source = 'siriIntent') => {
     const cmd = normalizeVoiceCommand(rawCommand);
     if (!cmd) return;
-    if (cmd === 'need_office_help') { setSosOpen(true); return; }
+    if (cmd === 'need_office_help') { openHelp(); return; }
     const spec = WAVES_VOICE_COMMANDS.find((c) => c.id === cmd);
     const answerKind = spec?.answerKind || (cmd === 'what_did_we_promise' ? 'promises' : null);
     if (answerKind) {
@@ -42,7 +45,7 @@ function useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navig
       }
       if (source !== 'windowEvent') dispatchVoiceCommand('close_stop', source);
     }
-  }, [base, navigate, navigationBusy, pathname, setSosOpen, visitKey]);
+  }, [base, navigate, navigationBusy, pathname, openHelp, visitKey]);
   useGlassesVoiceCommands(handleCommand);
   useEffect(() => {
     const onVoiceCommand = (ev) => {
@@ -52,6 +55,20 @@ function useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navig
     return () => window.removeEventListener(WAVES_VOICE_EVENT, onVoiceCommand);
   }, [handleCommand]);
   return [voiceCard, setVoiceCard];
+}
+
+// "Need office help" or "Message office" by voice opens the chat when it is on, and SOS when it is not. Said as the app
+// starts, it waits for the answer to that first; with no answer in time it opens SOS.
+function useSpokenHelp({ enabled, known, setOpen }, setSosOpen) {
+  const [asked, setAsked] = useState(false);
+  useEffect(() => {
+    if (!asked) return undefined;
+    const open = () => { setAsked(false); (enabled ? setOpen : setSosOpen)(true); };
+    if (known) { open(); return undefined; }
+    const timer = setTimeout(open, HELP_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [asked, enabled, known, setOpen, setSosOpen]);
+  return useCallback(() => setAsked(true), []);
 }
 
 function VoiceAnswerBanner({ card, onClose }) {
@@ -78,7 +95,6 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
   const { pathname, search } = useLocation();
   const [mixOpen, setMixOpen] = useState(false);
   const [sosOpen, setSosOpen] = useState(false);
-  const [qrOpen, setQrOpen] = useState(false);
   // The page scrolls in the admin main area (.admin-main), which stays mounted
   // across child routes. AdminLayoutV2 snaps it to the top when the path
   // changes; opening or closing a visit changes only ?visit=, so reset then
@@ -87,7 +103,9 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
   const visitKey = new URLSearchParams(search).get('visit');
   useEffect(() => { rootRef.current?.closest('.admin-main')?.scrollTo?.({ top: 0, behavior: 'instant' }); }, [pathname, visitKey]);
   const { navigationBusy, setNavigationBusy } = useTechNavigationLock();
-  const [voiceCard, setVoiceCard] = useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, setSosOpen });
+  const messageOffice = useMessageOffice({ active: techRole === 'technician' });
+  const openHelp = useSpokenHelp(messageOffice, setSosOpen);
+  const [voiceCard, setVoiceCard] = useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, openHelp });
   const documentsRoute = Boolean(matchPath(`${base}/documents`, pathname));
   const todayRoute = Boolean(matchPath(base, pathname));
   const toolsRoute = Boolean(matchPath(`${base}/tools`, pathname));
@@ -99,6 +117,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
     : todayRoute ? 'today' : 'tools';
   return (
     <div className="tech-field" ref={rootRef}>
+      <MessageOfficeButton chat={messageOffice} />
       <div className="tf-top-strip">
         <nav className="tf-tabs" aria-label="Field sections">
           {[
@@ -112,21 +131,20 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
           ))}
         </nav>
         <div className="tf-quick-pills" aria-label="Field quick tools">
-          <button type="button" className="tf-pill-btn tf-pill-qr" onClick={() => setQrOpen(true)}>Quote QR</button>
           <button type="button" className="tf-pill-btn" onClick={() => setMixOpen(true)}>Mix</button>
           <button type="button" className="tf-pill-btn tf-pill-sos" onClick={() => setSosOpen(true)}>SOS</button>
         </div>
       </div>
       <div className="tf-main">
         <VoiceAnswerBanner card={voiceCard} onClose={() => setVoiceCard(null)} />
-        {visit && !todayRoute && <Link className="tf-button tf-return-visit" data-tools={toolsRoute} to={`${base}${visitSearch}`} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>Return to visit</Link>}
+        {visit && !todayRoute && <Link className="tf-button tf-return-visit" data-tools={toolsRoute} to={`${base}${visitSearch}`} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>Visit</Link>}
         <div className={legacyTool ? 'tf-existing' : undefined}>
           {documentsRoute && !documentsAvailable
             ? <p>Staff documents are unavailable.</p>
             : <Outlet context={{ techRole, staffProfile, documentsAvailable, setNavigationBusy }} />}
         </div>
       </div>
-      <TechWalkupQrDrawer open={qrOpen} onClose={() => setQrOpen(false)} staffProfile={staffProfile} />
+      <MessageOfficeSheet chat={messageOffice} stopKey={visitKey} />
       <TechMixCalcDrawer open={mixOpen} onClose={() => setMixOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />
       <TechEmergencySosDrawer open={sosOpen} onClose={() => setSosOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />
     </div>

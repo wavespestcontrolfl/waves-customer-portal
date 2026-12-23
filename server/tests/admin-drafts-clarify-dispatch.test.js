@@ -183,6 +183,23 @@ describe('approve — clarify dispatch wiring', () => {
     expect(reopenClarifyAfterFailedSend).not.toHaveBeenCalled();
   });
 
+  test('confirmed words that were partly answered since come back for another look, unsent', async () => {
+    enqueue('message_drafts', { returning: [clarifyDraft()] });
+    claimClarifyDispatch.mockImplementation(async ({ isRevision }) => (isRevision
+      ? { outcome: 'rewritten' }
+      : { outcome: 'send', body: 'Words nobody read', flags: CLARIFY_FLAGS }));
+
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/drafts/draft-9/approve`, {
+        method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ expectedText: 'Claimed-row question?' }),
+      });
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe('CLARIFY_UPDATED');
+    });
+
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
   test("outcome 'retired' → 409 CLARIFY_STALE, no send, no claim release", async () => {
     enqueue('message_drafts', { returning: [clarifyDraft()] });
     claimClarifyDispatch.mockResolvedValue({

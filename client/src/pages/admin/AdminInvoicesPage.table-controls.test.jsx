@@ -8,7 +8,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,7 +34,6 @@ const invoice = (id, status = "sent") => ({
 let requests;
 let listResponse;
 let detailResponse;
-let batchResponse;
 const invoiceRequests = () =>
   requests.filter((request) => request.url.pathname === "/api/admin/invoices");
 
@@ -46,13 +44,6 @@ beforeEach(() => {
     return json({ invoices: [invoice(page)], total: 250, page });
   };
   detailResponse = () => json(invoice("deep"));
-  batchResponse = () =>
-    json({
-      total: 1,
-      sent_count: 1,
-      failed_count: 0,
-      held_count: 0,
-    });
   localStorage.clear();
   localStorage.setItem("waves_admin_token", "synthetic-token");
   localStorage.setItem(
@@ -68,9 +59,6 @@ beforeEach(() => {
       if (method === "GET" && url.pathname === "/api/admin/invoices") {
         return listResponse(url);
       }
-      if (method === "GET" && url.pathname === "/api/admin/invoices/stats") {
-        return json({ paid: 0, outstanding: 250, overdue: 0 });
-      }
       if (
         method === "GET" &&
         url.pathname === "/api/admin/invoices/payment-notices"
@@ -79,12 +67,6 @@ beforeEach(() => {
       }
       if (method === "GET" && url.pathname === "/api/admin/feature-flags") {
         return json({ flags: {} });
-      }
-      if (
-        method === "POST" &&
-        url.pathname === "/api/admin/invoices/batch/send"
-      ) {
-        return batchResponse();
       }
       if (method === "GET" && url.pathname.startsWith("/api/admin/invoices/")) {
         return detailResponse(url);
@@ -157,21 +139,10 @@ describe("invoice list paging", () => {
     expect(screen.getByRole("button", { name: "Load more (1 of 125)" })).toBeInTheDocument();
   });
 
-  it("cannot tick an invoice opened from a link, which no section listed", async () => {
-    listResponse = () => json({ invoices: [invoice(1)], total: 1, page: 1 });
-    await openPage("/admin/invoices?invoice=invoice-deep");
-    await screen.findByRole("button", { name: /Customer deep.*INV-deep/ });
-    section("Select");
-    fireEvent.click(screen.getByRole("checkbox", { name: "All 1" }));
-    expect(screen.getByLabelText("Select invoice INV-1")).toBeChecked();
-    expect(screen.getByLabelText("Select invoice INV-deep")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Send 1" })).toBeEnabled();
-  });
-
   it("reads each section by its own name and puts a search on top of it", async () => {
     await openPage("/admin/invoices");
     expect(latest().has("status")).toBe(false);
-    for (const [name, status] of [["Overdue", "overdue"], ["Unpaid", "unpaid"], ["Drafts", "draft"], ["Needs receipt", "needs_receipt"], ["Paid", "paid"], ["Prepaid", "prepaid"]]) {
+    for (const [name, status] of [["Overdue", "overdue"], ["Unpaid", "unpaid"], ["Drafts", "draft"], ["Receipts", "needs_receipt"], ["Paid", "paid"], ["Prepaid", "prepaid"]]) {
       section(name);
       await waitFor(() => expect(latest().get("status")).toBe(status));
       expect(screen.getByRole("button", { name, exact: true })).toHaveAttribute("aria-current", "page");
@@ -184,33 +155,25 @@ describe("invoice list paging", () => {
     await waitFor(() => expect([latest().get("status"), latest().get("search"), latest().get("page")]).toEqual(["unpaid", "needle", "1"]));
   });
 
-  it("forgets picked invoices when the section changes, and locks the list while a batch goes out", async () => {
+  it("filters by a status word typed in the search, whatever section is open", async () => {
     await openPage("/admin/invoices");
-    section("Select");
-    fireEvent.click(screen.getByLabelText("Select invoice INV-1"));
-    expect(screen.getByRole("button", { name: "Send 1" })).toBeEnabled();
-    let releaseList;
-    const answerNow = listResponse;
-    listResponse = () => new Promise((resolve) => { releaseList = resolve; });
-    section("Unpaid");
-    await waitFor(() => expect(releaseList).toBeTypeOf("function"));
-    // The old rows are still on screen, but nothing can be picked from them.
-    expect(screen.getByLabelText("Select invoice INV-1")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
-    listResponse = answerNow;
-    await act(async () => releaseList(json({ invoices: [invoice(1)], total: 1, page: 1 })));
+    const type = (value) => fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value } });
+    type("overdue smith");
+    await waitFor(() => expect([latest().get("status"), latest().get("search")]).toEqual(["overdue", "smith"]));
+    section("Paid");
+    type("drafts");
+    await waitFor(() => expect([latest().get("status"), latest().get("search")]).toEqual(["draft", null]));
+    // Only voided invoices can be archived, so the Paid filter would hide every one.
+    type("archived");
+    await waitFor(() => expect([latest().get("archived"), latest().get("status")]).toEqual(["only", null]));
+    type("");
+    await waitFor(() => expect(latest().get("status")).toBe("paid"));
+  });
 
-    let releaseBatch;
-    batchResponse = () => new Promise((resolve) => { releaseBatch = resolve; });
-    fireEvent.click(screen.getByLabelText("Select invoice INV-1"));
-    fireEvent.click(screen.getByRole("button", { name: "Send 1" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Send 1" }));
-    await waitFor(() => expect(releaseBatch).toBeTypeOf("function"));
-    expect(screen.getByRole("searchbox", { name: "Search" })).toBeDisabled();
-    expect(screen.getByLabelText("Select invoice INV-1")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-    await act(async () => releaseBatch(json({ total: 1, sent_count: 1 })));
-    expect(await screen.findByRole("button", { name: "Select", exact: true })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Select invoice INV-1")).not.toBeInTheDocument();
+  it("shows only the search bar above the rows: no totals, no Select", async () => {
+    await openPage("/admin/invoices");
+    expect(screen.queryByText(/outstanding/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Select", exact: true })).not.toBeInTheDocument();
+    expect(requests.some((request) => request.url.pathname.endsWith("/stats"))).toBe(false);
   });
 });

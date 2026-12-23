@@ -10,7 +10,11 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { Camera } from 'lucide-react';
+import { getAdminAuthToken } from '../../lib/adminAuth';
 import { fileToImagePart } from '../../utils/ibImages';
+import PestPhotoForm from '../protocols/PestPhotoForm';
+
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 const D = {
   bg: '#fafaf9',
@@ -246,7 +250,21 @@ function BulletList({ title, items }) {
   );
 }
 
-function SnapResultCard({ result, previewUrl, copied, onCopy, onSnapAnother, onClose }) {
+// Photo ID never stores a photo. The owner may save this one as an example in the Pest ID list, on purpose, for a pest or a lawn finding only.
+function SaveExample({ result }) {
+  const [open, setOpen] = useState(false);
+  const [saved, setSaved] = useState(false);
+  if (!['pest', 'weed_lawn'].includes(result.category)) return null;
+  if (saved) return <p role="status" style={{ fontSize: 14 }}>Saved. Approve it in Schedule, Protocols, Pest ID photos.</p>;
+  return (
+    <>
+      <button type="button" className="tf-button tf-btn-outline" style={{ marginTop: 12, width: '100%' }} onClick={() => setOpen(true)}>Save example</button>
+      {open && <PestPhotoForm file={result.photo} name={result.name} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); setSaved(true); }} />}
+    </>
+  );
+}
+
+function SnapResultCard({ result, previewUrl, copied, onCopy, onSnapAnother, onClose, saveExample }) {
   return (
     <div aria-live="polite" style={{ fontFamily: FONT }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
@@ -269,11 +287,7 @@ function SnapResultCard({ result, previewUrl, copied, onCopy, onSnapAnother, onC
             <span style={{ fontSize: 15, fontWeight: 600, color: D.text }}>{result.name}</span>
             <ConfidenceBadge confidence={result.confidence} />
           </div>
-          {result.scientificName && (
-            <div style={{ fontSize: 14, fontStyle: 'italic', color: D.muted, marginTop: 2 }}>
-              {result.scientificName}
-            </div>
-          )}
+          {result.scientificName && <div style={{ fontSize: 14, fontStyle: 'italic', color: D.muted, marginTop: 2 }}>{result.scientificName}</div>}
         </div>
       </div>
 
@@ -302,10 +316,11 @@ function SnapResultCard({ result, previewUrl, copied, onCopy, onSnapAnother, onC
       <ProtocolCard protocol={result.protocol} />
       <BulletList title="Field guidance" items={result.fieldGuidance} />
       <BulletList title="Safety notes" items={result.safetyNotes} />
+      {saveExample}
 
       <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
         <button
-          type="button"
+          type="button" aria-label="Snap another"
           onClick={onSnapAnother}
           style={{
             flex: 1,
@@ -320,7 +335,7 @@ function SnapResultCard({ result, previewUrl, copied, onCopy, onSnapAnother, onC
             fontFamily: FONT,
           }}
         >
-          Snap another
+          Another
         </button>
         <button
           type="button"
@@ -344,7 +359,21 @@ function SnapResultCard({ result, previewUrl, copied, onCopy, onSnapAnother, onC
   );
 }
 
-export default function TechSnapId({ techFetch }) {
+export function snapFetch(path, options = {}) {
+  const token = getAdminAuthToken();
+  return fetch(`${API_BASE}${path}`, {
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...options,
+  }).then(async r => {
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      throw new Error(body.message || body.error || `HTTP ${r.status}`);
+    }
+    return r.json();
+  });
+}
+
+export default function TechSnapId({ techFetch = snapFetch }) {
   const [enabled, setEnabled] = useState(false);
   const [modes, setModes] = useState(DEFAULT_MODES);
   const [open, setOpen] = useState(false);
@@ -355,6 +384,7 @@ export default function TechSnapId({ techFetch }) {
   const [error, setError] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
   const [result, setResult] = useState(null);
+  const [canSaveExample, setCanSaveExample] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const fileInputRef = useRef(null);
@@ -367,13 +397,12 @@ export default function TechSnapId({ techFetch }) {
       .then((d) => {
         if (!alive) return;
         setEnabled(Boolean(d?.enabled));
+        setCanSaveExample(Boolean(d?.canSaveExample));
         if (Array.isArray(d?.modes) && d.modes.length) {
           setModes(d.modes);
         }
       })
-      .catch(() => {
-        if (alive) setEnabled(false);
-      });
+      .catch(() => { if (alive) setEnabled(false); });
     return () => {
       alive = false;
       requestSeqRef.current += 1;
@@ -431,14 +460,12 @@ export default function TechSnapId({ techFetch }) {
         body: buildAnalyzeBody({ mode, note, serviceType: jugCtx.serviceType, grassType: jugCtx.grassType, part }),
       });
       if (requestSeqRef.current !== seq) return;
-      setResult(data.result || null);
+      setResult(data.result ? { ...data.result, photo: file } : null);
     } catch (err) {
       if (requestSeqRef.current !== seq) return;
       setError(err?.message || 'Could not analyze that photo. Try again.');
     } finally {
-      if (requestSeqRef.current === seq) {
-        setBusy(false);
-      }
+      if (requestSeqRef.current === seq) setBusy(false);
     }
   };
 
@@ -544,7 +571,7 @@ export default function TechSnapId({ techFetch }) {
                   fontFamily: FONT,
                 }}
               >
-                {busy ? 'Analyzing photo...' : '📷 Take or Choose Photo'}
+                {busy ? 'Analyzing…' : '📷 Photo'}
               </button>
             </>
           ) : (
@@ -555,6 +582,7 @@ export default function TechSnapId({ techFetch }) {
               onCopy={handleCopy}
               onSnapAnother={clearResultState}
               onClose={handleClose}
+              saveExample={canSaveExample && <SaveExample result={result} />}
             />
           )}
 

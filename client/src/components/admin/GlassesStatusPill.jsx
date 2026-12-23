@@ -1,12 +1,16 @@
 // admin-ui-standard: v1
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import ActionSlider from './ActionSlider';
+import { lazyPanel } from '../LazyPanel';
 import { Glasses, MapPin, ShieldAlert, Video, Camera, Volume2, Briefcase } from 'lucide-react';
 import {
-  checkGlassesCapability, clearGlassesLastSeen, captureGlassesPhoto, getGlassesStatus,
-  pairGlasses, setGlassesInCase, speakOnGlasses, startGlassesClip, stopGlassesClip, subscribeGlassesEvents,
+  checkGlassesCapability, clearGlassesLastSeen, getGlassesStatus,
+  pairGlasses, pressSavesPhotoSync, setGlassesInCase, speakOnGlasses, startGlassesClip, stopGlassesClip, subscribeGlassesEvents,
 } from '../../native/wavesAdminGlasses';
+import { useCurrentGlassesVisit, useStopPhotoUploads } from '../../hooks/useGlassesStopPhotos';
+
+const GlassesPurposePhotos = lazyPanel(() => import('../tech/GlassesPurposePhotos'), { dialog: 'Glasses photos' });
 
 const formatBatteryLabel = (s) => (!s?.connected ? 'Pair' : (typeof s.batteryPercent === 'number' ? `${s.batteryPercent}%` : 'Ready'));
 
@@ -65,6 +69,7 @@ function useGlassesController({ forceVisible, initialStatus, onCaptureReady }) {
       if (!alive) return;
       if (ev.event === 'deviceState') setStatus((prev) => ({ ...(prev || {}), ...ev }));
       if (ev.event === 'healthAlert') setNotice({ severity: ev.severity || 'warn', text: ev.body || ev.title });
+      if (ev.event === 'stopPhoto') setNotice(ev.status === 'ok' ? { severity: 'info', text: 'Photo saved.' } : { severity: 'warn', text: ev.message || 'No photo was saved.' });
       if (ev.event === 'clipFinished') {
         setBusy('');
         setStatus((prev) => ({ ...(prev || {}), recordingClip: false }));
@@ -158,7 +163,7 @@ function TruckCaseRow({ status, busy, onToggle }) {
   );
 }
 
-function GlassesControlPopover({ status, busy, notice, activeStopId, canCapture, runAction }) {
+function GlassesControlPopover({ status, busy, notice, activeStopId, visit, onOpenPhotos, canCapture, waitingPhotos, runAction }) {
   const isRecording = Boolean(status?.recordingClip);
   const noticeClass = notice && (notice.severity === 'critical' || notice.severity === 'warn')
     ? 'border-red-200 bg-red-50 text-red-800'
@@ -166,13 +171,16 @@ function GlassesControlPopover({ status, busy, notice, activeStopId, canCapture,
   const clipFn = () => (isRecording
     ? stopGlassesClip()
     : startGlassesClip({ maxSeconds: 20, resolution: status?.recommendedResolution || 'high' }));
-  const captureActions = [
-    ['Damage Shield', ShieldAlert, captureGlassesPhoto, { kind: 'damage_shield', stopId: activeStopId }],
-    ['Callback Proof', Camera, captureGlassesPhoto, { kind: 'callback_proof', stopId: activeStopId }],
-    [isRecording ? 'Stop Clip' : '720p POV Clip', Video, clipFn, { kind: 'pov_training', stopId: activeStopId }],
-  ];
-  // Keep Stop Clip visible at the start of the phone slider during a recording.
-  if (isRecording) captureActions.unshift(captureActions.pop());
+  // Each opens the photo window of the visit on site; nothing is captured from this menu.
+  const captureActions = visit ? [
+    ['Damage Shield', ShieldAlert, () => onOpenPhotos('damage_shield')],
+    ['Callback Proof', Camera, () => onOpenPhotos('callback_proof')],
+  ] : [];
+  if (canCapture) {
+    const label = isRecording ? 'Stop Clip' : '720p POV Clip';
+    // Keep Stop Clip visible at the start of the phone slider during a recording.
+    captureActions[isRecording ? 'unshift' : 'push']([label, Video, () => runAction(label, clipFn, { kind: 'pov_training', stopId: activeStopId })]);
+  }
   return (
     <div
       role="dialog"
@@ -186,13 +194,13 @@ function GlassesControlPopover({ status, busy, notice, activeStopId, canCapture,
         label="Glasses actions"
         className="mt-2.5"
         actions={[
-          ...(canCapture ? captureActions.map(([label, Icon, fn, meta]) => ({
+          ...captureActions.map(([label, Icon, onClick]) => ({
             key: label,
             label: <><Icon size={16} aria-hidden /> {label}</>,
             density: 'comfortable',
             disabled: Boolean(busy),
-            onClick: () => runAction(label, fn, meta),
-          })) : []),
+            onClick,
+          })),
           {
             key: 'ear',
             label: <><Volume2 size={16} aria-hidden /> Test Ear</>,
@@ -202,8 +210,13 @@ function GlassesControlPopover({ status, busy, notice, activeStopId, canCapture,
           },
         ]}
       />
-      {!canCapture && (
-        <p className="mt-2 text-12 text-zinc-600">To save a photo: open the visit, tap Photos, then Take with glasses.</p>
+      <p className="mt-2 text-12 text-zinc-600">{pressSavesPhotoSync()
+        ? 'To save a photo: start the visit, lock the phone, then press the glasses’ button once. The photo goes to that visit.'
+        : 'To save a photo: open the visit, tap Photos, then Glasses.'}</p>
+      {waitingPhotos > 0 && (
+        <p role="status" className="mt-2 text-12 text-zinc-900">
+          Glasses photos still on this phone: {waitingPhotos}. To see them, open the visit and tap Photos.
+        </p>
       )}
       <TruckCaseRow status={status} busy={busy} onToggle={(next) => runAction('Truck Case', () => setGlassesInCase(next))} />
       <LastSeenRow pin={status?.lastSeenPin} onClear={() => runAction('Clear Pin', clearGlassesLastSeen)} />
@@ -215,12 +228,20 @@ export default function GlassesStatusPill({
   forceVisible = false, initialStatus = null, activeStopId = null, onCaptureReady = null,
 }) {
   const { available, status, busy, notice, refresh, runAction } = useGlassesController({ forceVisible, initialStatus, onCaptureReady });
+  const waitingPhotos = useStopPhotoUploads(available && !forceVisible);
+  const visit = useCurrentGlassesVisit();
+  const [photoWindow, setPhotoWindow] = useState(null); // { purpose, visit }
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
 
   useEffect(() => {
     if (!open) return undefined;
-    const onDown = (e) => { if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false); };
+    const onDown = (e) => {
+      // For a mouse or iPhone Mirroring click, iOS WebKit first sends a stray mousedown at
+      // (-1,-1) on <html>. Closing on it let the real click land on the page behind (SOS, Mix).
+      if (e.clientX < 0 || e.clientY < 0) return;
+      if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false);
+    };
     const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
@@ -230,25 +251,27 @@ export default function GlassesStatusPill({
   if (!available) return null;
   const isAlert = isLowOrHot(status);
 
-  return (
+  return <>
     <div ref={rootRef} className="relative inline-flex items-center">
       <button
         type="button"
         aria-label="Waves Vision glasses controls"
         aria-expanded={open}
         onClick={() => { setOpen((v) => !v); if (!open) refresh(); }}
-        className="inline-flex h-11 min-w-[44px] items-center gap-1.5 rounded-md border border-hairline border-zinc-200 bg-white px-2.5 text-14 font-medium text-zinc-900 hover:bg-zinc-50"
+        className="inline-flex h-11 min-w-[44px] items-center gap-1.5 rounded-md border border-hairline border-zinc-200 bg-white px-2.5 text-14 font-medium text-zinc-900 max-md:justify-center hover:bg-zinc-50"
       >
         <Glasses size={17} aria-hidden />
-        <span>{formatBatteryLabel(status)}</span>
+        <span className="max-md:sr-only">{formatBatteryLabel(status)}</span>
         {isAlert && <span aria-label="Glasses health warning" className="h-2 w-2 rounded-full bg-red-600" />}
       </button>
       {open && (
         <GlassesControlPopover
           status={status} busy={busy} notice={notice} activeStopId={activeStopId}
-          canCapture={typeof onCaptureReady === 'function'} runAction={runAction}
+          visit={visit} onOpenPhotos={(purpose) => { setOpen(false); setPhotoWindow({ purpose, visit }); }}
+          canCapture={typeof onCaptureReady === 'function'} waitingPhotos={waitingPhotos} runAction={runAction}
         />
       )}
     </div>
-  );
+    {photoWindow && <Suspense fallback={null}><GlassesPurposePhotos {...photoWindow} onClose={() => setPhotoWindow(null)} /></Suspense>}
+  </>;
 }

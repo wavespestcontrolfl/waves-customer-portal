@@ -151,12 +151,12 @@ describe("DiscountsSection", () => {
       "Could not load discount statistics.",
     );
     expect(screen.queryByText("Total Applications")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(
       await screen.findByText("Loading discount statistics…"),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Try again" }),
+      screen.queryByRole("button", { name: "Retry" }),
     ).not.toBeInTheDocument();
     resolveRetry({
       ok: true,
@@ -209,7 +209,7 @@ describe("DiscountsSection", () => {
 
     renderScreen();
     expect(await screen.findByRole("alert")).toHaveTextContent("Discounts unavailable: down");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     expect(await screen.findByRole("status")).toHaveTextContent("No discounts found");
   });
@@ -261,7 +261,7 @@ describe("DiscountsSection", () => {
     renderScreen("/admin/service-library?tab=discounts&discount=7");
     expect(await screen.findByRole("alert")).toHaveTextContent("Discounts unavailable: down");
     expect(screen.getByTestId("link").textContent).toBe("?tab=discounts&discount=7");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("Summer");
   });
 

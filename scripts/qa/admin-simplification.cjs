@@ -90,6 +90,7 @@ async function main() {
       else if (api === '/admin/ads/advisor/history') body = { reports: [] };
       else if (api === '/admin/ads/capacity-heatmap') body = { heatmap: {} };
       else if (api === '/admin/ads/route-fill') body = { status: 'never_ran', gates: {}, health: {}, window: null, portfolio: { status: 'unavailable' }, capacityPool: null, campaigns: [], watchOnlySummary: { windowDays: 14, totalChecks: 0, wouldChangeCount: 0 }, recentBudgetChanges: [] };
+      else if (api === '/admin/ads/lsa-simulation') body = null;
       else if (api === '/admin/ads/gap-rule') body = { mode: 'off', campaigns: [] };
       else if (api === '/admin/ads/health') body = {};
       else if (api === '/admin/seo/dashboard') body = { current: {}, change: {}, topQueries: [], topPages: [], daily: [] };
@@ -104,9 +105,11 @@ async function main() {
       else if (api === '/admin/call-recordings/proposals') body = { proposals: [], has_more: false };
       else if (api === '/admin/call-recordings/live') body = { enabled: true, calls: [] };
       else if (api === '/admin/voicemail/summary' || api === '/admin/portal-inbox/summary') body = { count: 0 };
-      else if (api === '/admin/messenger/summary') body = { unanswered: 0 };
+      else if (api === '/admin/staff-chat/threads') body = { enabled: false, threads: [] };
       else if (api === '/admin/communications/blocked-numbers') body = { numbers: [] };
       else if (api === '/tech/rewards-scoreboard/availability') body = { available: false };
+      else if (api === '/admin/sms-templates') body = { templates: [] };
+      else if (api === '/admin/sms-templates/issues') body = { issues: [] };
       else if (api === '/admin/notification-events') body = { events: [{ event_key: 'fixture_automation', name: 'Synthetic automation', channels_expected: [], sms_templates: [] }], catalog: [] };
       else { status = 404; body = { error: 'Unmatched synthetic fixture' }; report.unmatched.push({ stage, method: request.method(), path: api, search: url.search }); }
       await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -196,9 +199,10 @@ async function main() {
       await page.getByRole('searchbox', { name: 'Customers search' }).waitFor();
       await shot(page, 'customers-desktop-1440');
       await page.goto(`${server.baseUrl}/admin/communications`);
-      await page.getByRole('button', { name: 'Automations', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Templates', exact: true }).waitFor();
       await page.getByRole('button', { name: 'Promises', exact: true }).waitFor();
       await shot(page, 'communications-desktop-1440');
+      await page.getByRole('button', { name: 'Templates', exact: true }).click();
       await page.getByRole('button', { name: 'Automations', exact: true }).click();
       await page.getByRole('heading', { name: 'Synthetic automation', exact: true }).waitFor();
       await page.goto(`${server.baseUrl}/admin/communications#tab=events`);
@@ -214,7 +218,7 @@ async function main() {
       await settings.waitFor();
       assert.equal(await mobile.getByRole('link', { name: 'Integrations', exact: true }).count(), 0);
       assert.equal(await mobile.getByRole('link', { name: 'Tap to Pay', exact: true }).count(), 0);
-      await mobile.getByRole('button', { name: 'Team', exact: true }).click();
+      await mobile.getByRole('button', { name: 'Company', exact: true }).click();
       await mobile.getByRole('link', { name: 'Staff', exact: true }).waitFor();
       await mobile.getByRole('link', { name: 'Recruiting', exact: true }).waitFor();
       await shot(mobile, 'settings-index-mobile-390');
@@ -243,8 +247,8 @@ async function main() {
     await scenario('technician Settings retain identity and hide owner workflows', async () => {
       await tech.goto(`${server.baseUrl}/admin/more`);
       await tech.getByRole('link', { name: 'Settings', exact: true }).waitFor();
-      await tech.getByRole('button', { name: 'Team', exact: true }).click();
-      await tech.getByRole('button', { name: 'Team', exact: true, expanded: true }).waitFor();
+      await tech.getByRole('button', { name: 'Company', exact: true }).click();
+      await tech.getByRole('button', { name: 'Company', exact: true, expanded: true }).waitFor();
       assert.equal(await tech.getByRole('link', { name: 'Recruiting', exact: true }).count(), 0);
       assert.equal(await tech.getByRole('link', { name: 'Integrations', exact: true }).count(), 0);
       await tech.goto(`${server.baseUrl}/admin/settings?tab=integrations`);

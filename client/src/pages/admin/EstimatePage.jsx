@@ -494,7 +494,7 @@ function DeclineModal({ estimate, onClose, onSaved }) {
               opacity: saving || !reason ? 0.5 : 1,
             }}
           >
-            {saving ? "Saving..." : "Mark as Lost"}
+            {saving ? "Saving..." : "Lost"}
           </button>{" "}
         </div>{" "}
       </div>{" "}
@@ -504,18 +504,6 @@ function DeclineModal({ estimate, onClose, onSaved }) {
 }
 
 /* ── Action-oriented filter logic ─────────────────────────── */
-const PIPELINE_FILTERS = [
-  { key: "all", label: "All", color: C.heading },
-  { key: "needs_estimate", label: "Needs Estimate", color: C.amber },
-  { key: "ready_to_send", label: "Ready to Send", color: C.teal },
-  { key: "scheduled", label: "Scheduled", color: C.teal },
-  { key: "awaiting", label: "Awaiting Response", color: C.blue },
-  { key: "follow_up", label: "Follow Up Now", color: C.amber },
-  { key: "won", label: "Won", color: C.green },
-  { key: "lost", label: "Lost", color: C.red },
-  { key: "archived", label: "Archived", color: C.muted || C.heading },
-];
-
 // The customer converted another way after the offer expired (the daily pass
 // stamps disposition converted_other_path on it). Archived rows never reach
 // this page's list, as before.
@@ -575,7 +563,6 @@ function classifyEstimateForPipeline(estimate) {
 
 export {
   STATUS_CONFIG,
-  PIPELINE_FILTERS,
   DECLINE_REASONS,
   declinePayload,
   classifyEstimate,

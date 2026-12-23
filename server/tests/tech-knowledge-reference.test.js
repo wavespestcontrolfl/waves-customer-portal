@@ -8,7 +8,7 @@ const state = {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/knowledge/wiki-qa', () => ({ query: jest.fn(), lookup: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => ({
-  adminAuthenticate: (req, _res, next) => { req.techRole = req.headers['x-role'] || 'technician'; req.technicianId = 'tech-1'; next(); },
+  adminAuthenticate: (req, res, next) => { if (req.headers['x-role'] === 'signed-out') return res.status(401).json({ error: 'Sign in' }); req.techRole = req.headers['x-role'] || 'technician'; req.technicianId = 'tech-1'; return next(); },
   requireTechOrAdmin: (_req, _res, next) => next(),
 }));
 jest.mock('../models/db', () => jest.fn((table) => {
@@ -25,6 +25,9 @@ jest.mock('../models/db', () => jest.fn((table) => {
     },
     whereNull() { return qb; },
     whereNotIn() { return qb; },
+    whereNotNull() { return qb; },
+    whereIn(column, values) { preds.push((r) => values.includes(r[column])); return qb; },
+    join() { return qb; },
     whereRaw() { return qb; },
     orderBy() { return qb; },
     select() { return qb; },
@@ -231,8 +234,21 @@ describe('GET /api/tech/knowledge/reference', () => {
       const nonchem = body.protocols.find((p) => p.id === 'field_nonchemical');
       expect(nonchem.visits.map((v) => v.visitType)).toEqual(['Mud Dauber Nest Removal', 'Web Sweep', 'Wildlife Trapping — Refer Out']);
 
-      // Species: approved entries present
-      expect(Array.isArray(body.species)).toBe(true);
+      // Species: approved entries, each with its fully credited pictures
+      const ant = body.species.find((s) => s.id === 'ghost-ant');
+      expect(ant.libraryPhotos.length).toBeGreaterThan(0);
+      for (const photo of body.species.flatMap((s) => s.libraryPhotos)) {
+        expect(photo.author).toBeTruthy();
+        expect(photo.license).toMatch(/^(CC|Public domain)/);
+        expect(photo.licenseUrl).toMatch(/^https:/);
+        expect(photo.source).toMatch(/^https:/);
+      }
+      const noPicture = body.species.find((s) => s.id === 'american-cockroach');
+      expect(noPicture.libraryPhotos).toEqual([]);
+      expect(noPicture.fieldChecks).toEqual([]);
+      expect(body.species.find((s) => s.id === 'large-patch').fieldChecks).toEqual([expect.stringMatching(/rotted leaf bases/)]);
+      // A draft entry stays hidden, field check and all.
+      expect(body.species.find((s) => s.id === 'laurel-wilt')).toBeUndefined();
     });
   });
 
@@ -245,6 +261,54 @@ describe('GET /api/tech/knowledge/reference', () => {
       expect(body.protocols).toEqual([]);
       expect(body.species).toEqual([]);
       expect(body.products.map((p) => p.name)).toEqual(['Demand CS']);
+    });
+  });
+
+  test('lawn guides: numbers match the spreader sheet, only a real test reads "Field tested", and unapproved steps stay out', async () => {
+    const { spreaderCatalog } = require('../services/spreader-settings');
+    const guidePath = 'guides/using-the-spreader';
+    state.knowledge_base = [{ id: 'g', path: guidePath, title: 'Using the spreader', content: 'Draft steps', visible_to_techs: false, status: 'active', active: true }];
+    state['equipment_calibrations as c'] = [
+      { 'c.active': true, 's.active': true, name: 'Fixture tank', carrier_gal_per_1000: '2.000', calibration_status: 'field_verified', expires_at: null },
+      { 'c.active': true, 's.active': true, name: 'Fixture old test', carrier_gal_per_1000: '1.500', calibration_status: 'field_verified', expires_at: '2020-01-01' },
+      { 'c.active': true, 's.active': true, name: 'Fixture guess', carrier_gal_per_1000: '4.000', calibration_status: 'owner_estimate', expires_at: null },
+    ];
+    await withServer(async (base) => {
+      const read = async () => (await (await fetch(`${base}/api/tech/knowledge/reference?section=articles`)).json());
+      const [spreader, spray] = (await read()).guides;
+      expect(spreader.content).toBeNull();
+      expect(spreader.numbers.rows.map((row) => [row.label, row.value, row.basis])).toEqual(spreaderCatalog().rows.map((row) => [row.productMatch, row.settingLabel, row.basisLabel]));
+      // A setting for another spreader or walking width says so, and no caution on the sheet is left out.
+      const sheet = spreaderCatalog();
+      sheet.rows.forEach((row, i) => { if (row.note) expect(spreader.numbers.rows[i].cautions).toContain(row.note); });
+      expect(spreader.numbers.rows.find((row) => /Grubout/.test(row.label)).cautions[0]).toBe('Only for the LESCO 705698 (7 ft swath). Walk 7 ft apart.');
+      expect(spreader.numbers.rows[0].cautions).toEqual([]);
+      expect(spray.numbers.rows.map((row) => [row.value, row.basis])).toEqual([['2 gal', 'Field tested'], ['1.5 gal', 'Test out of date'], ['4 gal', 'Estimate']]);
+      state.knowledge_base[0].visible_to_techs = true;
+      expect((await read()).guides[0].content).toBe('Draft steps');
+    });
+  });
+});
+
+describe('GET /api/tech/knowledge/species-photos/:id', () => {
+  const get = (base, id, role = 'technician') => fetch(`${base}/api/tech/knowledge/species-photos/${id}`, { headers: { 'x-role': role } });
+
+  test('serves the large and small picture to staff, cached on that phone only', async () => {
+    await withServer(async (base) => {
+      const large = await get(base, 'ghost-ant-1');
+      const small = await get(base, 'ghost-ant-1?size=small');
+      expect([large.status, small.status]).toEqual([200, 200]);
+      expect(large.headers.get('content-type')).toBe('image/webp');
+      expect(large.headers.get('cache-control')).toBe('private, max-age=86400');
+      expect((await small.arrayBuffer()).byteLength).toBeLessThan((await large.arrayBuffer()).byteLength);
+    });
+  });
+
+  test('refuses a signed-out request, an unknown id and a path', async () => {
+    await withServer(async (base) => {
+      expect((await get(base, 'ghost-ant-1', 'signed-out')).status).toBe(401);
+      expect((await get(base, 'nope-1')).status).toBe(404);
+      expect((await get(base, encodeURIComponent('../species-catalog-v1/index.json'))).status).toBe(404);
     });
   });
 });

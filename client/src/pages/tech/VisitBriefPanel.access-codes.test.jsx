@@ -8,6 +8,11 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitBriefPanel from './VisitBriefPanel';
 
+// Reads its own facts (CustomerInfoCard.test.jsx); here it would only add to the request counts.
+vi.mock('../../components/visit/CustomerInfoCard', () => ({ default: () => null }));
+// The call-notes box makes its own read; these tests count and order the panel's other requests (BeforeYouGoBox.test.jsx covers it).
+vi.mock('../../components/schedule/BeforeYouGoBox', () => ({ default: () => null }));
+
 afterEach(cleanup);
 
 const SERVICE = {
@@ -106,7 +111,7 @@ describe('VisitBriefPanel access codes', () => {
     const request = vi.fn(() => { calls += 1; return calls === 1 ? Promise.reject(Object.assign(new Error('timeout'), { status: 504 })) : Promise.resolve({ accessCodes: [code()] }); });
     renderPanel(request);
     expect(await screen.findByRole('alert')).toHaveTextContent("Could not load this stop's access codes");
-    screen.getByRole('button', { name: 'Try again' }).click();
+    screen.getByRole('button', { name: 'Retry' }).click();
     expect(await screen.findByText('1234')).toBeInTheDocument();
   });
 

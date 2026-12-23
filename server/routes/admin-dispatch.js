@@ -98,6 +98,7 @@ const { buildRecapVisitContext } = require('../services/recap-visit-context');
 const CompletionAttempts = require('../services/completion-attempts');
 const PropertyZones = require('../services/property-zones');
 const TermiteStations = require('../services/termite-stations');
+const { saveStationMap, sendStationMapRefusal } = require('../services/station-map-save');
 const { resolveZoneRowsImageDrift } = require('../services/service-report/zone-drift');
 
 const { assignDispatchJob, emitDispatchJobUpdate, flushDispatchQualityDates } = require('../services/dispatch-assignment');
@@ -122,7 +123,7 @@ const {
   REENTRY_SEND_SEAL_TTL_MS,
 } = require('../services/service-report/email-delivery');
 
-const { previewTreeShrubAssessment, treeShrubReviewSignature, treeShrubPhotosHash, suggestLandscapeCondition } = require('../services/tree-shrub-assessment');
+const { previewTreeShrubAssessment, treeShrubReviewSignature, treeShrubPhotosHash } = require('../services/tree-shrub-assessment');
 const {
   resolveCompletionProfileForScheduledService,
   resolveCompletionProfileForServiceId,
@@ -1547,61 +1548,30 @@ router.put('/customers/:customerId/termite-stations', requireAdmin, async (req, 
     const customer = await db('customers').where({ id: req.params.customerId }).select('id').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
 
-    const entries = req.body?.stations;
-    if (!Array.isArray(entries) || !entries.length) {
-      return res.status(400).json({ error: 'stations must be a non-empty array', code: 'termite_stations_invalid' });
-    }
-    // Program routes the save to the termite or rodent registry slice —
-    // explicit and validated, never inferred from pins.
-    const program = req.body?.program == null ? 'termite' : req.body.program;
-    if (!TermiteStations.STATION_PROGRAMS.includes(program)) {
-      return res.status(400).json({
-        error: `program must be one of: ${TermiteStations.STATION_PROGRAMS.join(', ')}`,
-        code: 'termite_stations_invalid',
-      });
-    }
-    const entriesError = TermiteStations.validateStationEntriesBody(entries, { allowStatus: false, program });
-    if (entriesError) {
-      return res.status(400).json({ error: entriesError, code: 'termite_stations_invalid' });
-    }
-    // Same pre-write cap rejection as the completion route — a silently
-    // skipped pin would leave the office view claiming a station the
-    // registry never got. Shared helper keeps the netting arithmetic
-    // aligned with the sync (validated retires only, replay-aware creates).
-    if (await TermiteStations.stationCapWouldOverflow(db, customer.id, entries, program)) {
-      return res.status(400).json({
-        error: `this property is at the ${TermiteStations.MAX_ACTIVE_STATIONS}-station cap — retire stations before adding more`,
-        code: 'termite_stations_cap',
-      });
-    }
-
-    const summary = await db.transaction(async (trx) => {
-      const result = await TermiteStations.upsertStationsForCustomer(trx, {
-        customerId: customer.id,
-        entries,
-        program,
-      });
-      // Unlike the completion's post-commit sync, this write IS the primary
-      // action and runs inside its own transaction — a cap skip under the
-      // lock (preflight raced another writer) fails loudly and rolls back
-      // rather than persisting a partial save the office view disagrees with.
-      if (result.skipped.includes('new:station-cap')) {
-        const capErr = new Error('station cap exceeded under lock');
-        capErr.code = 'termite_stations_cap';
-        throw capErr;
-      }
-      const { stationIdByIndex, ...counts } = result;
-      return counts;
-    });
+    const summary = await saveStationMap(db, { customerId: customer.id, body: req.body });
     return res.json({ ok: true, summary });
   } catch (err) {
-    if (err && err.code === 'termite_stations_cap') {
-      return res.status(409).json({
-        error: `this property is at the ${TermiteStations.MAX_ACTIVE_STATIONS}-station cap — another save landed first; reload the map and retry`,
-        code: 'termite_stations_cap',
-      });
-    }
-    next(err);
+    if (sendStationMapRefusal(res, err)) return undefined;
+    return next(err);
+  }
+});
+
+// PUT /api/admin/dispatch/:serviceId/stations — the same save from a bait station
+// visit's Complete service sheet. A technician may edit the map only of a visit that
+// is currently theirs (the property-map read's own rule); any technician may retire.
+router.put('/:serviceId/stations', async (req, res, next) => {
+  try {
+    const visit = await db('scheduled_services')
+      .where('scheduled_services.id', req.params.serviceId)
+      .modify((q) => { if (isTechnicianRequest(req)) technicianCurrentVisitFilter(req, q); })
+      .first('id', 'customer_id');
+    if (!visit?.customer_id) return res.status(404).json({ error: 'Service not found' });
+    const summary = await saveStationMap(db, { customerId: visit.customer_id, body: req.body, strict: true });
+    logger.info('[dispatch] station map saved from a visit', { serviceId: visit.id, technicianId: req.technicianId, ...summary });
+    return res.json({ ok: true, summary });
+  } catch (err) {
+    if (sendStationMapRefusal(res, err)) return undefined;
+    return next(err);
   }
 });
 
@@ -5344,6 +5314,42 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/dispatch/:serviceId/termite-treatment/fast-context, /termite-inspection/fast-context, /rodent-trapping/fast-context and /mosquito/fast-context
+// What these short forms load (services/termite-treatment-fast-context.js).
+// Same refusals as the lawn re-service context above: 409 when the visit is another type.
+async function sendShortFormContext(req, res, builder, otherType, line = 'termite') {
+  if (!(await assertRecapOwnership(req, res))) return;
+  const ctx = await require('../services/termite-treatment-fast-context')[builder](req.params.serviceId);
+  if (!ctx.ok) {
+    const status = ctx.reason === otherType ? 409 : recapStatusForReason(ctx.reason);
+    res.status(status).json({ error: ctx.reason, code: ctx.reason });
+    return;
+  }
+  const { ok, ...body } = ctx;
+  const handoff = require('../services/closeout-handoff');
+  res.json({
+    enabled: true,
+    ...body,
+    ...handoff.phase1ContextField(),
+    ...await stripRecentCommsIfReassigned(req, body, await handoff
+      .handoffContextField(db, body, line, { includeRecentComms: true, techRole: req.techRole })),
+    ...await handoff.treatmentAddonsContextField(db, req.params.serviceId),
+    ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, line),
+  });
+}
+router.get('/:serviceId/termite-treatment/fast-context', async (req, res, next) => {
+  try { await sendShortFormContext(req, res, 'buildTermiteTreatmentFastContext', 'not_termite_treatment'); } catch (err) { next(err); }
+});
+router.get('/:serviceId/termite-inspection/fast-context', async (req, res, next) => {
+  try { await sendShortFormContext(req, res, 'buildTermiteInspectionFastContext', 'not_termite_inspection'); } catch (err) { next(err); }
+});
+router.get('/:serviceId/rodent-trapping/fast-context', async (req, res, next) => {
+  try { await sendShortFormContext(req, res, 'buildRodentTrappingFastContext', 'not_rodent_trapping', 'rodent'); } catch (err) { next(err); }
+});
+router.get('/:serviceId/mosquito/fast-context', async (req, res, next) => {
+  try { await sendShortFormContext(req, res, 'buildMosquitoFastContext', 'not_mosquito', 'mosquito'); } catch (err) { next(err); }
+});
+
 // GET /api/admin/dispatch/:reserviceAsksServiceId/reservice-asks
 // Every message in which the customer described the problem behind a pest or
 // lawn re-service: the booking words, texts, calls and emails
@@ -5492,7 +5498,8 @@ router.post('/:lawnFastServiceId/lawn-fast/watering-preview', async (req, res, n
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/dispatch/:lawnFastServiceId/lawn-fast/treatment-guide?assessmentId=
+// GET /api/admin/dispatch/:lawnFastServiceId/lawn-fast/treatment-guide?assessmentId=&weeds=dollarweed,sedge
+// (`weeds`: the known weed keys the technician's note names, never its words; see shared/lawn-named-weeds.cjs)
 // The "Suggested from this lawn" cards for the visit's confirmed lawn assessment (owner 2026-10-08):
 // one card per photo finding from a fixed rule table, each with its check to do first and a product
 // the technician taps. Read-only; no model call. Dark behind GATE_LAWN_TREATMENT_GUIDE (404
@@ -5504,7 +5511,8 @@ router.get('/:lawnFastServiceId/lawn-fast/treatment-guide', async (req, res, nex
     const serviceId = await lawnFastRequestId(req, res);
     if (!serviceId) return;
     const productIds = lawnFastProductIds(req);
-    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(productIds ? { productIds } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
+    const namedWeeds = require('../../shared/lawn-named-weeds.cjs').parseWeedKeys(req.query.weeds);
+    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(namedWeeds.length ? { namedWeeds } : {}), ...(productIds ? { productIds } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
     if (!result.ok) {
       const status = TREATMENT_GUIDE_STATUS[result.reason] || recapStatusForReason(result.reason);
       return res.status(status).json({ error: result.reason, code: result.reason });
@@ -5519,7 +5527,7 @@ router.get('/:lawnFastServiceId/lawn-fast/treatment-guide', async (req, res, nex
 // Starts the completion's lawn recommendation call before the Complete tap, so the completion does not wait on it (report
 // speed plan step 4, owner 2026-11-19). Answers 202 once the call is running; the answer stays in the server's memory and
 // the completion uses it only when the saved visit matches. Writes nothing, sends nothing; one paid model call unless an
-// answer for the same scores and products is already held. Dark behind GATE_LAWN_REC_PREPARE (404 {enabled:false} while
+// answer for the same observations and products is already held. Dark behind GATE_LAWN_REC_PREPARE (404 {enabled:false} while
 // off, nothing read). See services/lawn-fast-complete.js prepareLawnRecommendations.
 const PREPARE_RECOMMENDATIONS_STATUS = { invalid_assessment: 400, invalid_products: 400, not_found: 404, not_eligible: 409, not_confirmed: 409, not_usable: 409 };
 router.post('/:lawnFastServiceId/lawn-fast/prepare-recommendations', async (req, res, next) => {
@@ -5740,7 +5748,8 @@ router.post('/:serviceId/field-finding-photo', fieldFindingPhotoLimiter, voiceFi
 // multipart: audio (the recording), duration_seconds
 // The report flow's note mic (owner ruling 2026-10-03, "always our transcriber"):
 // the clip is transcribed with the sheet's own product names and the words come
-// back for the note box, where the tech reads and edits them. Nothing is stored;
+// back for the note box, where the tech reads and edits them. Nothing is stored (except an
+// ADMIN login's clip during the 7-day pilot: services/dictation-pilot-storage.js);
 // the audit line carries sizes only. Silence answers { text: '' }.
 router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceFillGate, voiceFillDictationLimiter, voiceFillClipOwner, voiceFillClipParse, async (req, res, next) => {
   try {
@@ -5757,9 +5766,13 @@ router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceF
     const size = `bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds}`;
     const captureMeta = formatCaptureTelemetry(req);
     const timings = result.timings || { ctxMs: 0, transcribeMs: 0 };
+    const answer = (payload) => res.json(require('../services/dictation-pilot-storage').withPilotClip(req, payload, {
+      mimeType: baseType, ext: filename.split('.').pop(), durationSeconds, surface: 'visit_note', channel: 'tech_note', context: 'service',
+      captureMeta, heard: result.text, panCount: result.panCount,
+    }));
     if (!result.ok) {
       logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=false reason=${result.reason} ctxMs=${timings.ctxMs} transcribeMs=${timings.transcribeMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
-      if (result.reason === 'nothing_heard') return res.json({ text: '' });
+      if (result.reason === 'nothing_heard') return answer({ text: '' });
       if (VOICE_FILL_VISIT_REASONS.has(result.reason)) return voiceFillVisitRefusal(res, result.reason);
       return res.status(502).json({ error: 'Transcription unavailable. Type your notes instead.' });
     }
@@ -5768,7 +5781,7 @@ router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceF
     const formatted = formatVisitNoteTranscript(result.text, { recordName });
     const formatMs = Date.now() - formatStart;
     logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=true chars=${formatted.payload.text.length} cleaned=${formatted.cleaned} ctxMs=${timings.ctxMs} transcribeMs=${timings.transcribeMs} formatMs=${formatMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
-    return res.json(formatted.payload);
+    return answer(formatted.payload);
   } catch (err) { next(err); }
 });
 
@@ -5802,7 +5815,7 @@ router.post('/:serviceId/fast-complete/voice-fill/products', fastCompleteVoiceFi
 
 // POST /api/admin/dispatch/:serviceId/tree-shrub/assess-preview
 // body: { photos: [{ data: <dataURL> }] }
-// Scores the closeout photos with dual-vision (NO persistence) and returns the
+// Reads the closeout photos (NO persistence, no score) and returns the
 // tech-facing findings the Tree & Shrub closeout summary renders. The tech then
 // confirms/hides/edits and the decisions are submitted with completion.
 router.post('/:serviceId/tree-shrub/assess-preview', async (req, res) => {
@@ -5845,20 +5858,17 @@ router.post('/:serviceId/tree-shrub/assess-preview', async (req, res) => {
       },
     });
     if (!result) {
-      return res.status(200).json({ scores: null, findings: [], aiSummary: 'AI photo review could not score these photos.', suggestedCustomerAction: 'No action needed', suggestedCondition: null, status: 'failed' });
+      return res.status(200).json({ signs: null, findings: [], aiSummary: 'AI photo review could not read these photos.', suggestedCustomerAction: 'No action needed', status: 'failed' });
     }
-    // Sign the scores + observation + the EXACT photo set so the completion handler
+    // Sign the signs + observation + the EXACT photo set so the completion handler
     // can verify the review came from this preview for these images.
     const photosHash = treeShrubPhotosHash(photos.map((p) => p && p.data));
-    result.signature = treeShrubReviewSignature(result.scores, result.scoredCount, req.params.serviceId, photosHash, result.observations);
+    result.signature = treeShrubReviewSignature(result.signs, result.scoredCount, req.params.serviceId, photosHash, result.observations);
     // GATE_TS_LIGHTING: the per-photo light read (present only while the gate is on)
     // is signed on its own, so the signature above is the same whether or not it is.
     if (Array.isArray(result.photoLights)) {
       result.lightSignature = require('../services/tree-shrub-lighting').lightSignature(result.photoLights, req.params.serviceId, photosHash);
     }
-    // Fast Complete's condition suggestion — the tech confirms it; not part of
-    // the signed review.
-    result.suggestedCondition = suggestLandscapeCondition(result.scores?.overallScore);
     return res.json({ ...result, photosHash, status: 'complete' });
   } catch (err) {
     return res.status(500).json({ error: 'Tree & shrub assessment preview failed', detail: err.message });
@@ -5949,8 +5959,7 @@ router.post('/:serviceId/rain-out', async (req, res, next) => {
       }
     }
 
-    const RainOut = require('../services/rain-out');
-    const result = await RainOut.commit({
+    const result = await require('../services/rain-out').commit({
       serviceId: req.params.serviceId,
       technicianId: svc.technician_id,
       reasonCode,
@@ -5975,6 +5984,8 @@ router.post('/:serviceId/rain-out', async (req, res, next) => {
       requireAssignedTechnicianId: req.techRole !== 'admin' ? req.technicianId : null,
       // Save road buy: only an admin's Quick Move buys road times.
       ...(req.techRole === 'admin' && req.technicianId ? { roadSpender: req.technicianId } : {}),
+      // Set by quickMoveReply only (an approved card); an HTTP request has no such property.
+      approved: req.approvedMove,
     });
 
     if (!result.ok) {
@@ -6030,6 +6041,26 @@ router.post('/:serviceId/rain-out', async (req, res, next) => {
     return res.json(result);
   } catch (err) { next(err); }
 });
+
+// The two Quick Move route handlers above, run in process for the Intelligence Bar (quick-move-tools.js) as the office:
+// { status, json } exactly as the route would answer. `handler` is 'options' or 'commit'. A thrown error
+// propagates to the caller (the route would hand it to the error middleware). `approvedMove` binds a commit to the
+// card the operator confirmed (rain-out.js cardPins).
+async function quickMoveReply(handler, { serviceId, query = {}, body = {}, actorTechnicianId = null, approvedMove = null }) {
+  const path = { options: '/:serviceId/rain-out-options', commit: '/:serviceId/rain-out' }[handler];
+  const route = router.stack.find((layer) => layer.route?.path === path)?.route;
+  if (!route) throw new Error(`unknown Quick Move handler: ${handler}`);
+  let failure = null;
+  const reply = { status: 200, json: undefined };
+  const res = {
+    status(code) { reply.status = code; return res; },
+    json(payload) { reply.json = payload; return res; },
+  };
+  const req = { params: { serviceId }, query, body, techRole: 'admin', technicianId: actorTechnicianId, approvedMove };
+  await route.stack.at(-1).handle(req, res, (err) => { failure = err; });
+  if (failure) throw failure;
+  return reply;
+}
 
 // POST /api/admin/dispatch/:serviceId/customer-pick
 // body: { reasonCode }
@@ -8719,6 +8750,7 @@ module.exports.normalizeHHMM = normalizeHHMM;
 module.exports.rescheduleReminderTime = rescheduleReminderTime;
 module.exports.planVisitMoveForStaff = planVisitMoveForStaff;
 module.exports.runPlannedVisitMove = runPlannedVisitMove;
+module.exports.quickMoveReply = quickMoveReply;
 module.exports._test = {
   pastRescheduleDateError,
   technicianPestRatingAllowedForService,

@@ -19,9 +19,9 @@ vi.mock('../../hooks/useFeatureFlag', () => ({
   useFeatureFlagReady: () => ({ enabled: false, ready: true, known: true }),
 }));
 vi.mock('../../components/admin/AuthenticatedCallAudio', () => ({ default: () => null }));
-vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => <div>Day strip</div> }));
+vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: ({ tools }) => <div><div>Day strip</div>{tools}</div> }));
 vi.mock('../../components/schedule/RecurringAlertsBannerV2', () => ({ default: () => null }));
-vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, EditReminderModal: () => null, patchCalendarReminder: vi.fn() }));
+vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, ReminderModal: () => null, patchCalendarReminder: vi.fn() }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
 vi.mock('./ForgottenMoneyStrip', () => ({ default: () => null }));
 vi.mock('./OnHoldStrip', () => ({ default: () => null }));
@@ -107,9 +107,9 @@ function answerSends(reply = {}) {
 // Review request is 1-tap SMS only (owner ruling 2026-12-21).
 async function pickReview() {
   const menu = await openMenu();
-  fireEvent.click(within(menu).getByRole('button', { name: 'Review request' }));
+  fireEvent.click(within(menu).getByRole('button', { name: 'Text Review request' }));
 }
-const sendText = () => fireEvent.click(screen.getByRole('button', { name: 'Send text' }));
+const sendText = () => fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
 // Every request the page made that could change a visit or reach the customer.
 function writes() {
@@ -163,10 +163,12 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search appointments' }));
     const search = screen.getByRole('searchbox', { name: 'Search' });
     expect(search).toHaveFocus();
-    expect(search).not.toHaveAttribute('placeholder');
+    expect(search).toHaveAttribute('placeholder', 'Search');
     expect(screen.getByRole('button', { name: 'Block Time' })).toBeVisible();
     expect(adminFetch.mock.calls.filter(([url]) => url.startsWith('/admin/schedule?date='))).toHaveLength(1);
     expect(writes()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'List', exact: true }));
+    expect(await screen.findByRole('button', { name: 'Block Time' })).toBeVisible();
   });
 
   it('keeps the three common actions and the assigned name visible and opens the right protocol', async () => {
@@ -276,21 +278,41 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     expect(writes()).toEqual([]);
   });
 
-  it('technician: Message and a dialer Call only', async () => {
+  it('technician: Message, Call with no dialer link, and Quick links as codes, with nothing sent', async () => {
     renderDispatch('technician');
     const menu = await openMenu();
     expect(within(menu).getByRole('button', { name: 'Message' })).toBeInTheDocument();
-    expect(within(menu).getByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+19415550101');
-    expect(within(menu).queryByRole('button', { name: 'Call' })).not.toBeInTheDocument();
+    expect(within(menu).getByRole('button', { name: 'Call' })).toBeInTheDocument();
+    expect(within(menu).queryByRole('link', { name: 'Call' })).not.toBeInTheDocument();
     expect(within(menu).queryByRole('button', { name: 'Reschedule' })).not.toBeInTheDocument();
     expect(within(menu).queryByRole('button', { name: 'Cancel appointment' })).not.toBeInTheDocument();
-    expect(within(menu).queryByRole('group', { name: 'Quick links' })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole('button', { name: /^Text/ })).not.toBeInTheDocument();
+
+    const asked = [];
+    answerLinks(async (body) => { asked.push(body); return { kind: body.kind, url: 'example.test/l/pay1' }; });
+    fireEvent.click(within(menu).getByRole('button', { name: 'Code Pay balance link' }));
+    expect(await screen.findByRole('img', { name: 'QR code: Pay your balance' })).toBeInTheDocument();
+    expect(asked).toEqual([{ phone: STOP.customerPhone, customerId: STOP.customerId, use: 'code', kind: 'pay_balance', serviceId: 'svc-1' }]);
+    expect(writes()).toEqual(['POST /admin/communications/customer-link']);
+  });
+
+  it('technician with texting on: Text makes the link and puts it in the draft', async () => {
+    const base = adminFetch.getMockImplementation();
+    adminFetch.mockImplementation(async (url, init) => (url === '/admin/communications/link-library' ? { links: [], techLinkTextsEnabled: true } : base(url, init)));
+    const asked = [];
+    answerLinks(async (body) => { asked.push(body); return payLink(1); });
+    renderDispatch('technician');
+    fireEvent.click(await within(await openMenu()).findByRole('button', { name: 'Text Pay balance link' }));
+    await screen.findByRole('dialog', sheetName);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ kind: 'pay_balance', customerId: STOP.customerId });
+    expect(writes()).toEqual(['POST /admin/communications/customer-link']);
   });
 
   it('office: a Quick link is made for the tapped visit and lands in the message sheet draft; nothing is sent', async () => {
     answerLinks(async () => ({ ...payLink(1), balance: { total: 120, count: 1 } }));
     renderDispatch('admin');
-    fireEvent.click(within(await openMenu()).getByRole('button', { name: 'Pay balance link' }));
+    fireEvent.click(within(await openMenu()).getByRole('button', { name: 'Text Pay balance link' }));
 
     const sheet = await screen.findByRole('dialog', sheetName);
     // The panel fills the draft in an effect after the sheet opens.
@@ -309,10 +331,10 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     });
     renderDispatch('admin');
     const menu = await openMenu();
-    fireEvent.click(within(menu).getByRole('button', { name: 'Visit prep guide' }));
+    fireEvent.click(within(menu).getByRole('button', { name: 'Text Visit prep guide' }));
 
     expect(await within(menu).findByRole('alert')).toHaveTextContent('The next one is the Flea Treatment guide for Sun, Sep 20.');
-    expect(within(menu).getByRole('button', { name: 'Visit prep guide' })).toBeEnabled();
+    expect(within(menu).getByRole('button', { name: 'Text Visit prep guide' })).toBeEnabled();
     expect(screen.queryByRole('dialog', sheetName)).not.toBeInTheDocument();
   });
 
@@ -325,7 +347,7 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     });
     renderDispatch('admin');
     const menu = await openMenu();
-    fireEvent.click(within(menu).getByRole('button', { name: 'Service report link' }));
+    fireEvent.click(within(menu).getByRole('button', { name: 'Text Service report link' }));
     expect(await within(menu).findByRole('button', { name: 'Getting service report link…' })).toBeDisabled();
 
     fireEvent.click(within(menu).getByRole('button', { name: 'Close' }));
@@ -334,7 +356,7 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
       release({ kind: 'service_report', url: 'example.test/r/1', line: 'Here is your latest service report: example.test/r/1', customerId: STOP.customerId });
     });
     expect(screen.queryByRole('dialog', sheetName)).not.toBeInTheDocument();
-    expect(within(await openMenu()).getByRole('button', { name: 'Service report link' })).toBeEnabled();
+    expect(within(await openMenu()).getByRole('button', { name: 'Text Service report link' })).toBeEnabled();
   });
 
   it('office: a link that comes back for another customer record is not added', async () => {
@@ -344,7 +366,7 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     }));
     renderDispatch('admin');
     const menu = await openMenu();
-    fireEvent.click(within(menu).getByRole('button', { name: 'Service report link' }));
+    fireEvent.click(within(menu).getByRole('button', { name: 'Text Service report link' }));
 
     expect(await within(menu).findByRole('alert')).toHaveTextContent('That link is for a different customer record, so it was not added.');
     expect(screen.queryByRole('dialog', sheetName)).not.toBeInTheDocument();
@@ -355,12 +377,12 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     let n = 0;
     answerLinks(async () => { n += 1; return payLink(n); });
     renderDispatch('admin');
-    fireEvent.click(within(await openMenu()).getByRole('button', { name: 'Pay balance link' }));
+    fireEvent.click(within(await openMenu()).getByRole('button', { name: 'Text Pay balance link' }));
     expect(await screen.findByRole('textbox', { name: 'Message to Avery Sample' }))
       .toHaveValue('Running about 10 minutes late.\n\nYou can pay your balance here: example.test/pay/t1');
 
     fireEvent.click(screen.getByRole('button', { name: 'Close messages' }));
-    fireEvent.click(within(await openMenu()).getByRole('button', { name: 'Pay balance link' }));
+    fireEvent.click(within(await openMenu()).getByRole('button', { name: 'Text Pay balance link' }));
     expect(await screen.findByRole('textbox', { name: 'Message to Avery Sample' }))
       .toHaveValue('Running about 10 minutes late.\n\nYou can pay your balance here: example.test/pay/t2');
     expect(writes()).toEqual(['POST /admin/communications/customer-link', 'POST /admin/communications/customer-link']);
@@ -371,7 +393,7 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     answerLinks(async () => answers.shift());
     renderDispatch('admin');
     const pick = async () => {
-      fireEvent.click(within(await openMenu()).getByRole('button', { name: 'Pay balance link' }));
+      fireEvent.click(within(await openMenu()).getByRole('button', { name: 'Text Pay balance link' }));
       await screen.findByText('Pay link added.'); // the sheet's link effect has run
       return screen.getByRole('textbox', { name: 'Message to Avery Sample' });
     };

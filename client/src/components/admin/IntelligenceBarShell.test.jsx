@@ -106,7 +106,7 @@ it('offers recovery retry after an initial history outage', async () => {
     : ok({ actions: [] })));
   render(<IntelligenceBarShell context="dispatch" />);
   fireEvent.click(await screen.findByText('Saved requests'));
-  const retry = await screen.findByRole('button', { name: 'Retry saved requests' });
+  const retry = await screen.findByRole('button', { name: 'Retry' });
   unavailable = false;
   fireEvent.click(retry);
   expect(await screen.findByRole('button', { name: /Synthetic Selected · completed/ })).toBeInTheDocument();
@@ -188,7 +188,9 @@ it('answer text and controls are at least 14px', async () => {
   expect(small()).toEqual([]);
   ask('Fixture question');
   await screen.findByText('Fixture heading');
-  expect(screen.getByRole('textbox', { name: 'Follow-up question' })).toBeInTheDocument();
+  // One box: the follow-up is typed where the question was.
+  expect(screen.getAllByRole('textbox')).toHaveLength(1);
+  expect(screen.getByPlaceholderText('Follow up…')).toBeInTheDocument();
   expect(small()).toEqual([]);
 });
 

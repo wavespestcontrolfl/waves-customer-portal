@@ -419,6 +419,20 @@ function technicianCurrentVisitFilter(req, q) {
   return q;
 }
 
+// Visits made (done, or on site now; not declined or left incomplete), for a review link. A technician: his own, inside `days`.
+function staffPastVisitFilter(req, q, { days = null } = {}) {
+  q.whereIn('scheduled_services.status', ['completed', 'on_site', 'in_progress'])
+    .where('scheduled_services.scheduled_date', '<=', etDateString(new Date()))
+    .whereRaw(`NOT EXISTS (SELECT 1 FROM service_records sr WHERE sr.scheduled_service_id = scheduled_services.id
+      AND sr.structured_notes->>'visitOutcome' IN ('incomplete', 'customer_declined'))`);
+  require('./visit-hold').excludeHeld(q);
+  if (isTechnicianRequest(req)) {
+    q.where('scheduled_services.technician_id', req.technicianId)
+      .where('scheduled_services.scheduled_date', '>=', etDateString(addETDays(new Date(), -(days ?? TECH_ACCESS_WINDOW_DAYS))));
+  }
+  return q;
+}
+
 // Customer-level field access follows the same current/recent assignment
 // window, including post-visit paperwork. Call only after staff authentication.
 async function technicianServicesCustomer(req, customerId) {
@@ -429,6 +443,16 @@ async function technicianServicesCustomer(req, customerId) {
     db('scheduled_services').where({ customer_id: customerId }),
   ).first('id');
   return !!assigned;
+}
+
+// A visit of this customer today or tomorrow: when a customer TEXT rings the technician's phone (owner 2026-12-21). On the
+// wider rule above a plan's later visits would ring it for nearly every text. A visit on hold is off the route.
+async function technicianHasVisitSoon(technicianId, customerId, now = new Date()) {
+  const { etDateString, addETDays } = require('../utils/datetime-et');
+  const visits = require('./visit-hold').excludeHeld(require('../models/db')('scheduled_services').where({ customer_id: customerId }));
+  const visit = await technicianCurrentVisitFilter({ techRole: 'technician', technicianId }, visits)
+    .whereIn('scheduled_services.scheduled_date', [etDateString(now), etDateString(addETDays(now, 1))]).first('id');
+  return !!visit;
 }
 
 // The set of customers a technician currently services, as a subquery over
@@ -583,4 +607,4 @@ async function technicianMayChargeCardOnFile(req, invoice, conn = null) {
   return !(await require('./payment-method-consents').autopayOptedOut(invoice.customer_id, { dbh: database }));
 }
 
-module.exports = { isTechnicianRequest, adminOnlyFields, technicianCustomerIdsSubquery, TECH_DEAD_ASSIGNMENT_STATUSES, TECH_ACCESS_CODE_ENDED_STATUSES, TECH_ACCESS_WINDOW_DAYS, techAccessCutoff, technicianCurrentVisitFilter, technicianServicesCustomer, technicianLiveVisitFilter, technicianVisitRowInScope, lockOwnedLiveVisit, technicianCardOnFileVisitOk, technicianMayChargeCardOnFile, invoiceChargesBookedVisitOnly, technicianMayReadVisitAccessCodes, propertyPrefsMatchVisitHome, visitHasDirectPremiseStamp, visitMatchesPrimaryHomeForTechAccess, loadActiveHomesByCustomerIds, loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows, visitAllowsAccessCodes, isVisitLiveForTechAccess, sameHomeForTechVisitPrefs, collectStoredAccessCodes, redactFreeTextAccessCodes, stripAccessCodePrefs, stripAccessCodesFromBriefBlock };
+module.exports = { isTechnicianRequest, adminOnlyFields, technicianCustomerIdsSubquery, TECH_DEAD_ASSIGNMENT_STATUSES, TECH_ACCESS_CODE_ENDED_STATUSES, TECH_ACCESS_WINDOW_DAYS, techAccessCutoff, technicianCurrentVisitFilter, staffPastVisitFilter, technicianServicesCustomer, technicianHasVisitSoon, technicianLiveVisitFilter, technicianVisitRowInScope, lockOwnedLiveVisit, technicianCardOnFileVisitOk, technicianMayChargeCardOnFile, invoiceChargesBookedVisitOnly, technicianMayReadVisitAccessCodes, propertyPrefsMatchVisitHome, visitHasDirectPremiseStamp, visitMatchesPrimaryHomeForTechAccess, loadActiveHomesByCustomerIds, loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows, visitAllowsAccessCodes, isVisitLiveForTechAccess, sameHomeForTechVisitPrefs, collectStoredAccessCodes, redactFreeTextAccessCodes, stripAccessCodePrefs, stripAccessCodesFromBriefBlock, visitStampMatchesHome };

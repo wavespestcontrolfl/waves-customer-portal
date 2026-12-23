@@ -46,7 +46,7 @@ afterEach(() => {
 
 it.each([
   ['tab=vendors', '/inventory/vendors', 'vendors', 'Loading vendors...'],
-  ['tab=protocols', '/inventory/service-usage', 'protocols', 'Loading protocols...'],
+  ['tab=protocols', '/inventory/service-usage', 'product usage', 'Loading product usage...'],
   // Same class, follow-up: these three showed a failed read as an empty list.
   ['tab=registry', '/inventory?limit=500', 'the registry', 'Loading...'],
   ['tab=approvals', '/inventory/approvals', 'approvals', 'Loading approvals...'],
@@ -74,7 +74,7 @@ it.each([
 it('a failed protocols read does not open the deep-linked add form over an empty list', async () => {
   failing = ['/inventory/service-usage'];
   mount('tab=protocols&serviceLine=pest&add=1');
-  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load protocols: HTTP 503');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load product usage: HTTP 503');
   expect(screen.queryByText(/Add a COGS product/)).not.toBeInTheDocument();
 });
 

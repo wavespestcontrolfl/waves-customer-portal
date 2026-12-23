@@ -15,6 +15,7 @@ const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { etCalendarDaysUntil } = require('../utils/datetime-et');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -52,6 +53,8 @@ function toApi(row) {
     holderName: row.holder_name,
     issuedDate: row.issued_date,
     expirationDate: row.expiration_date,
+    // Eastern calendar days to the expiry day: 0 on the day itself (still valid), negative after it, null with no date.
+    daysUntilExpiration: row.expiration_date ? etCalendarDaysUntil(row.expiration_date) : null,
     status: row.status,
     jurisdictions: row.jurisdictions || [],
     displayFormatShort: row.display_format_short,
@@ -79,10 +82,13 @@ function mapBodyToColumns(body) {
   return updates;
 }
 
+// The required fields, by the label the form shows: the message is read on the screen.
+const REQUIRED_FIELDS = { slug: 'Slug', display_name: 'Display name', credential_type: 'Type', credential_number: 'Credential number' };
+
 function validate(updates, { partial = false } = {}) {
   if (!partial) {
-    for (const req of ['slug', 'display_name', 'credential_type', 'credential_number']) {
-      if (!updates[req]) return `Missing required field: ${req}`;
+    for (const [column, label] of Object.entries(REQUIRED_FIELDS)) {
+      if (!updates[column]) return `${label} is required`;
     }
   }
   if (updates.credential_type && !TYPES.includes(updates.credential_type)) {
@@ -150,6 +156,9 @@ router.post('/', async (req, res, next) => {
 router.patch('/:id', async (req, res, next) => {
   try {
     const updates = mapBodyToColumns(req.body);
+    // The slug is the key service reports (routes/documents.js) and the public feed find a credential by:
+    // it is set once, at creation, and an edit never moves it.
+    delete updates.slug;
     const invalid = validate(updates, { partial: true });
     if (invalid) return res.status(400).json({ error: invalid });
     if (Object.keys(updates).length === 0) {
@@ -178,6 +187,22 @@ router.delete('/:id', async (req, res, next) => {
     if (!row) return res.status(404).json({ error: 'Credential not found' });
     await logActivity(req.technicianId, 'credential_archived',
       `${row.display_name} (${row.slug}) archived`,
+      { credential_id: row.id, slug: row.slug });
+    res.json({ success: true, credential: toApi(row) });
+  } catch (err) { next(err); }
+});
+
+// POST /:id/restore — bring an archived credential back (an archive is not a one-way door)
+router.post('/:id/restore', async (req, res, next) => {
+  try {
+    const [row] = await db('business_credentials')
+      .where({ id: req.params.id })
+      .whereNotNull('archived_at')
+      .update({ archived_at: null, updated_at: db.fn.now() })
+      .returning('*');
+    if (!row) return res.status(404).json({ error: 'Archived credential not found' });
+    await logActivity(req.technicianId, 'credential_restored',
+      `${row.display_name} (${row.slug}) restored`,
       { credential_id: row.id, slug: row.slug });
     res.json({ success: true, credential: toApi(row) });
   } catch (err) { next(err); }

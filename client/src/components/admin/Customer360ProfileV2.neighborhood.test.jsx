@@ -92,10 +92,10 @@ describe('CustomerNeighborhoodBlock', () => {
     render(<CustomerNeighborhoodBlock customerId="customer-a" />);
     expect(await screen.findByText('Database unavailable')).toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Synthetic Oaks')).toBeInTheDocument();
     expect(screen.queryByText('Database unavailable')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(calls.filter((c) => c.path === PROPS_URL)).toHaveLength(2);
   });
 
@@ -105,7 +105,7 @@ describe('CustomerNeighborhoodBlock', () => {
     const { container } = render(<CustomerNeighborhoodBlock customerId="customer-a" />);
     expect(await screen.findByText('Database unavailable')).toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
 
@@ -271,7 +271,7 @@ describe('Customer 360 Access section', () => {
     stubFetch(route);
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     fireEvent.click(await screen.findByRole('tab', { name: 'Property' }));
-    expect(await screen.findByText('Access & Preferences')).toBeInTheDocument();
+    expect(await screen.findByText('Access')).toBeInTheDocument();
     expect(screen.queryByText('Synthetic Oaks')).toBeNull();
     expect(calls.some((c) => c.path === PROPS_URL)).toBe(false);
   });

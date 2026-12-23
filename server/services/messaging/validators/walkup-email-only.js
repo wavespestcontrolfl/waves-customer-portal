@@ -171,6 +171,9 @@ async function loadTypedIntakesForRecipient(conn, input) {
   return rows.filter((r) => r && r.typed_by_tech === true && toUsE164(r.consent_phone_normalized) === e164);
 }
 
+// A quote follow-up, or the quote link asked for on a staff phone: a number a technician typed gets neither, new customer or not.
+const isQuoteText = (input) => input.purpose === 'estimate_followup' || input.entryPoint === 'walkup_link_text';
+
 async function isBlockedByUnconsentedRecipient(conn, input, hasExplicitEstimateTarget, state) {
   const intakes = await loadTypedIntakesForRecipient(conn, input);
   if (intakes.length > 0) state.matchedWalkupIntake = true;
@@ -180,7 +183,7 @@ async function isBlockedByUnconsentedRecipient(conn, input, hasExplicitEstimateT
     if (intake.customer_was_created === true) {
       const anyAccepted = intake.customer_id ? await hasCustomerAcceptedAnyEstimate(conn, intake.customer_id) : false;
       if (!anyAccepted) return true;
-    } else if (!hasExplicitEstimateTarget && input.purpose === 'estimate_followup') {
+    } else if (!hasExplicitEstimateTarget && isQuoteText(input)) {
       return true;
     }
   }

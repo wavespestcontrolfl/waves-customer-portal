@@ -13,36 +13,18 @@
  * messaging gate server-side; both actions confirm first. Mutations are
  * owner-only at the route (requireAdmin) — a 403 here means a
  * technician session.
- *
- * Tier 2 styling (inline + light D palette) to match the sibling
- * AgentShadowDraftsPage; the hub shell stays Tier 1.
  */
+import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ActionSlider from "../../components/admin/ActionSlider";
+import { ActionFeedback, Badge, Button, Card, CardBody, SearchInput, Textarea, UiSurface, cn } from "../../components/ui";
+import StatusStrip from "./agents/StatusStrip";
+import { matchesRecordQuery } from "@search-query";
 import { adminFetch } from "../../utils/admin-fetch";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 
-const D = {
-  bg: "var(--surface-hover)",
-  card: "var(--surface-primary)",
-  border: "var(--border-default)",
-  borderStrong: "var(--border-strong)",
-  heading: "var(--waves-navy, var(--text-primary))",
-  text: "var(--text-primary)",
-  muted: "var(--text-secondary)",
-  ocean: "var(--waves-ocean, #065a8c)",
-  ice: "var(--waves-ice, #e3f5fd)",
-  iceBorder: "var(--waves-ice-border, #b8e3fa)",
-  gold: "var(--waves-gold, #ffd700)",
-  goldBorder: "var(--waves-gold-border, #e0bd00)",
-  goldInk: "var(--waves-gold-ink, #04395e)",
-  green: "var(--status-green, #15803D)",
-  amber: "var(--status-amber, #A16207)",
-  red: "var(--waves-ring-alert, #c8312f)",
-  blue: "var(--waves-ocean, #065a8c)",
-  blueBg: "var(--waves-ice, #e3f5fd)",
-  zinc: "var(--text-secondary)",
-};
+const LINK_CLASS = "inline-flex min-h-11 items-center text-14 font-medium text-[var(--waves-ocean)] no-underline hover:underline u-focus-ring";
 
 // Lane = which pipeline parked the draft. campaign_type is authoritative
 // when present (the campaign writers: 'reactivation' | 'upsell'); the
@@ -77,6 +59,18 @@ function laneLabel(lane) {
   return LANE_LABELS[lane] || String(lane).replace(/_/g, " ");
 }
 
+function intentLabel(draft) {
+  return String(draft.intent || "").replace(/_/g, " ");
+}
+
+// Search covers the loaded drafts: who it goes to, what it says and its lane.
+function matchesSearch(draft, query) {
+  return matchesRecordQuery([
+    draft.customerName, laneLabel(laneOf(draft)), intentLabel(draft),
+    draft.inboundMessage, draft.draftResponse, draft.contextSummary,
+  ], query, { phones: [draft.recipientPhone || draft.customerPhone] });
+}
+
 // Deep link that keeps the composer on the draft's own thread: phone pins
 // the recipient; the From comes from the composer's own draft fetch
 // (resolvedFromNumber/-Label are server-config-resolved on GET /:id), so
@@ -104,9 +98,9 @@ function AssessmentLink({ draft }) {
   if (draft.intent !== "photo_triage" || !ASSESSMENT_TYPES.has(type) || !id) return null;
   const params = new URLSearchParams({ open: `${type}:${id}` });
   return (
-    <a href={`/admin/lawn-assessments?${params.toString()}`} style={{ fontSize: 14, color: D.blue, textDecoration: "none" }}>
+    <AdminLink href={`/admin/lawn-assessments?${params.toString()}`} className={LINK_CLASS}>
       View assessment
-    </a>
+    </AdminLink>
   );
 }
 
@@ -123,184 +117,114 @@ function timeLabel(value) {
   });
 }
 
-function Chip({ children, bg, fg }) {
+function Bubble({ label, text, reply = false }) {
   return (
-    <span
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        minHeight: 22,
-        padding: "0 8px",
-        borderRadius: 6,
-        background: bg || D.bg,
-        color: fg || D.zinc,
-        fontSize: 12,
-        fontWeight: 700,
-        whiteSpace: "nowrap",
-      }}
-    >
-      {children}
-    </span>
-  );
-}
-
-function Bubble({ label, text, tone }) {
-  return (
-    <div style={{ minWidth: 0 }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: D.muted, textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 4 }}>{label}</div>
+    <div className="min-w-0">
+      <div className="mb-1 text-14 font-medium text-ink-secondary">{label}</div>
       <div
-        style={{
-          background: tone || D.bg,
-          border: `1px solid ${D.border}`,
-          borderRadius: 8,
-          padding: "8px 10px",
-          fontSize: 14,
-          color: D.text,
-          lineHeight: 1.45,
-          whiteSpace: "pre-wrap",
-          overflowWrap: "anywhere",
-        }}
+        className={cn(
+          "rounded-md border-hairline border-zinc-200 px-3 py-2 text-16 text-zinc-900 whitespace-pre-wrap [overflow-wrap:anywhere]",
+          reply ? "bg-[var(--surface-active)]" : "bg-surface-hover"
+        )}
       >
-        {text || <span style={{ color: D.muted }}>(none)</span>}
+        {text || <span className="text-ink-secondary">(none)</span>}
       </div>
     </div>
   );
 }
 
-function draftFilterStyle(selected) {
-  return {
-    minHeight: 44,
-    background: selected ? D.ice : D.card,
-    color: D.ocean,
-    border: `1px solid ${selected ? D.iceBorder : D.borderStrong}`,
-    borderRadius: 10,
-    padding: "6px 12px",
-    fontSize: 14,
-    fontWeight: selected ? 600 : 500,
-    cursor: "pointer",
-  };
+function DraftHeader({ draft }) {
+  const lane = laneOf(draft);
+  const toPhone = draft.recipientPhone || draft.customerPhone;
+  return (
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="min-w-0 text-16 font-semibold text-zinc-900 [overflow-wrap:anywhere]">{draft.customerName || "Unknown customer"}</span>
+        <Badge>{laneLabel(lane)}</Badge>
+        {draft.intent && lane === "reply_draft" && <Badge tone="accent">{intentLabel(draft)}</Badge>}
+      </div>
+      <div className="mt-0.5 flex flex-wrap gap-x-3 text-14 text-ink-secondary u-nums">
+        {toPhone && <span>{toPhone}</span>}
+        <span>{timeLabel(draft.createdAt)}</span>
+      </div>
+    </div>
+  );
 }
 
-function ActionButton({ children, onClick, disabled, tone }) {
-  const palette = {
-    primary: { bg: D.gold, fg: D.goldInk, border: D.goldBorder, weight: 600 },
-    danger: { bg: "transparent", fg: D.red, border: "transparent", weight: 500 },
-    neutral: { bg: "transparent", fg: D.muted, border: "transparent", weight: 500 },
-  }[tone || "neutral"];
+function RevisionEditor({ text, busy, onChange, onSend, onCancel }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      style={{
-        background: palette.bg,
-        color: palette.fg,
-        border: `1px solid ${palette.border}`,
-        borderRadius: 10,
-        minHeight: 44,
-        padding: "8px 14px",
-        fontSize: 14,
-        fontWeight: palette.weight,
-        cursor: disabled ? "default" : "pointer",
-        opacity: disabled ? 0.5 : 1,
-      }}
-    >
-      {children}
-    </button>
+    <div className="flex flex-col gap-2">
+      <Textarea aria-label="Revised text" value={text} onChange={(e) => onChange(e.target.value)} rows={4} />
+      <ActionSlider
+        label="Revision actions"
+        actions={[
+          { key: "send", label: "Send revised", disabled: busy || !text.trim(), onClick: onSend },
+          { key: "cancel", label: "Cancel", quiet: true, disabled: busy, onClick: onCancel },
+        ]}
+      />
+    </div>
   );
 }
 
 function DraftCard({ draft, busy, onApprove, onRevise, onReject, onRevisionStateChange }) {
   const [revising, setRevising] = useState(false);
   const [revisedText, setRevisedText] = useState("");
-  const lane = laneOf(draft);
-  const toPhone = draft.recipientPhone || draft.customerPhone;
 
   useEffect(() => () => {
     onRevisionStateChange(draft.id, false);
   }, [draft.id, onRevisionStateChange]);
 
+  const startRevision = () => {
+    onRevisionStateChange(draft.id, true);
+    setRevising(true);
+    setRevisedText(draft.draftResponse || "");
+  };
+  const cancelRevision = () => {
+    onRevisionStateChange(draft.id, false);
+    setRevising(false);
+    setRevisedText("");
+  };
+  // Gauge-written photo-triage drafts (flags.gauge_version) are
+  // approve-as-written or reject — the server refuses a revision
+  // (PHOTO_TRIAGE_NOT_REVISABLE). Older ones stay revisable.
+  const revisable = !(draft.intent === "photo_triage" && draft.flags?.gauge_version);
+  const grow = revisable ? "whitespace-nowrap max-md:!flex-auto" : "whitespace-nowrap max-md:!flex-1";
+
   return (
-    <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 14, boxShadow: "var(--waves-shadow-panel)", padding: 14, display: "grid", gap: 10 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 14, fontWeight: 700, color: D.heading }}>{draft.customerName || "Unknown customer"}</span>
-        {toPhone && <span style={{ fontSize: 12, color: D.muted }}>{toPhone}</span>}
-        <Chip>{laneLabel(lane)}</Chip>
-        {draft.intent && lane === "reply_draft" && <Chip bg={D.blueBg} fg={D.blue}>{String(draft.intent).replace(/_/g, " ")}</Chip>}
-        <span style={{ marginLeft: "auto", fontSize: 12, color: D.muted }}>{timeLabel(draft.createdAt)}</span>
-      </div>
-
-      <div className="pending-draft-grid">
-        {draft.inboundMessage && <Bubble label="Customer" text={draft.inboundMessage} />}
-        <Bubble label="Draft to send" text={draft.draftResponse} tone="var(--surface-active)" />
-      </div>
-
-      {draft.contextSummary && (
-        <div style={{ fontSize: 12, color: D.muted, lineHeight: 1.5 }}>{draft.contextSummary}</div>
-      )}
-
-      {revising ? (
-        <div style={{ display: "grid", gap: 8 }}>
-          <textarea
-            value={revisedText}
-            onChange={(e) => setRevisedText(e.target.value)}
-            rows={4}
-            style={{
-              width: "100%",
-              boxSizing: "border-box", background: D.card,
-              border: `1px solid ${D.borderStrong}`,
-              borderRadius: 10,
-              padding: "8px 10px",
-              fontSize: 16,
-              color: D.text,
-              lineHeight: 1.45,
-              fontFamily: "inherit",
-              resize: "vertical",
-            }}
+    <Card>
+      <CardBody className="flex flex-col gap-3">
+        <DraftHeader draft={draft} />
+        <div className={cn("grid gap-3", draft.inboundMessage && "lg:grid-cols-2")}>
+          {draft.inboundMessage && <Bubble label="Customer" text={draft.inboundMessage} />}
+          <Bubble label="Draft to send" text={draft.draftResponse} reply />
+        </div>
+        {draft.contextSummary && <div className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{draft.contextSummary}</div>}
+        {revising ? (
+          <RevisionEditor
+            text={revisedText}
+            busy={busy}
+            onChange={setRevisedText}
+            onSend={() => onRevise(draft, revisedText.trim())}
+            onCancel={cancelRevision}
           />
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <ActionButton tone="primary" disabled={busy || !revisedText.trim()} onClick={() => onRevise(draft, revisedText.trim())}>
-              Send revised
-            </ActionButton>
-            <ActionButton disabled={busy} onClick={() => {
-              onRevisionStateChange(draft.id, false);
-              setRevising(false);
-              setRevisedText("");
-            }}>
-              Cancel
-            </ActionButton>
+        ) : (
+          <div className="flex flex-col gap-1 md:flex-row md:items-center md:justify-between md:gap-4">
+            {/* Natural widths, so all three fit a phone without a swipe. */}
+            <div role="group" aria-label="Draft actions" className="flex min-w-0 gap-2 u-mobile-slider">
+              <Button className={grow} disabled={busy} onClick={() => onApprove(draft)}>Approve &amp; send</Button>
+              {revisable && <Button className={grow} disabled={busy} onClick={startRevision}>Revise</Button>}
+              <Button variant="ghost" className={grow} disabled={busy} onClick={() => onReject(draft)}>Reject</Button>
+            </div>
+            <div className="flex flex-wrap gap-x-4">
+              <a href={communicationsHref(draft)} className={LINK_CLASS}>
+                Open in Communications
+              </a>
+              <AssessmentLink draft={draft} />
+            </div>
           </div>
-        </div>
-      ) : (
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <ActionButton tone="primary" disabled={busy} onClick={() => onApprove(draft)}>
-            Approve &amp; send
-          </ActionButton>
-          {/* Gauge-written photo-triage drafts (flags.gauge_version) are
-              approve-as-written or reject — the server refuses a revision
-              (PHOTO_TRIAGE_NOT_REVISABLE). Older ones stay revisable. */}
-          {!(draft.intent === "photo_triage" && draft.flags?.gauge_version) && (
-            <ActionButton tone="primary" disabled={busy} onClick={() => {
-              onRevisionStateChange(draft.id, true);
-              setRevising(true);
-              setRevisedText(draft.draftResponse || "");
-            }}>
-              Revise
-            </ActionButton>
-          )}
-          <ActionButton tone="danger" disabled={busy} onClick={() => onReject(draft)}>
-            Reject
-          </ActionButton>
-          <a
-            href={communicationsHref(draft)}
-            style={{ marginLeft: "auto", fontSize: 14, color: D.blue, textDecoration: "none" }}
-          >
-            Open in Communications
-          </a>
-          <AssessmentLink draft={draft} />
-        </div>
-      )}
-    </div>
+        )}
+      </CardBody>
+    </Card>
   );
 }
 
@@ -315,7 +239,7 @@ function approvalQuestion(draft) {
       : `Send this draft to ${to} as-is?`;
 }
 
-export default function PendingDraftsTab({ embedded = false }) {
+export default function PendingDraftsTab() {
   const [drafts, setDrafts] = useState([]);
   const { ask, dialog } = useAdminDialogs(drafts);
   const [pendingCount, setPendingCount] = useState(0);
@@ -326,6 +250,7 @@ export default function PendingDraftsTab({ embedded = false }) {
   const [notice, setNotice] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [laneFilter, setLaneFilter] = useState("all");
+  const [query, setQuery] = useState("");
   // Monotonic load sequence: a mutation bumps it, and a GET that started
   // before the bump throws its response away — otherwise a background read in
   // flight across an approve could resolve late and restore the actioned
@@ -432,10 +357,10 @@ export default function PendingDraftsTab({ embedded = false }) {
   // A filtered lane whose last draft was just actioned would otherwise
   // strand the tab on an empty view (the chips row hides itself when only
   // one lane remains) — a vanished selection falls back to All.
-  const effectiveFilter = laneFilter !== "all" && !lanes.some(([lane]) => lane === laneFilter)
-    ? "all"
-    : laneFilter;
-  const visible = effectiveFilter === "all" ? drafts : drafts.filter((d) => laneOf(d) === effectiveFilter);
+  const effectiveFilter = lanes.some(([lane]) => lane === laneFilter) ? laneFilter : "all";
+  // A card with an open revision stays listed: hiding it would drop the typed text.
+  const visible = drafts.filter((d) => ["all", laneOf(d)].includes(effectiveFilter)
+    && (openRevisionIds.has(d.id) || matchesSearch(d, query)));
 
   // 409 = another session (or an auto-send race) already actioned the
   // draft; 422 = a campaign gate retired the row as terminally ineligible.
@@ -482,51 +407,40 @@ export default function PendingDraftsTab({ embedded = false }) {
   }, [ask, runAction]);
 
   return (
-    <div className="pending-drafts-wrap">
+    <UiSurface density="comfortable" className="flex flex-col gap-3 pb-6">
       {dialog}
-      <style>{`
-        .pending-drafts-wrap { padding: ${embedded ? "16px 24px 32px" : "0 24px 32px"}; display: grid; gap: 14px; align-content: start; }
-        .pending-draft-grid { display: grid; gap: 10px; grid-template-columns: 1fr; }
-        @media (min-width: 900px) { .pending-draft-grid { grid-template-columns: 1fr 1fr; } }
-      `}</style>
-
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span style={{ fontSize: 14, fontWeight: 700, color: D.heading }}>
-          {loading && drafts.length === 0 ? "Loading pending drafts" : `${pendingCount} pending draft${pendingCount === 1 ? "" : "s"}`}
-          {!loading && drafts.length < pendingCount && (
-            <span style={{ fontWeight: 500, color: D.muted }}> (showing {drafts.length})</span>
-          )}
-        </span>
-        {lanes.length > 1 && (
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginLeft: 8 }}>
-            <button type="button" onClick={() => setLaneFilter("all")} aria-pressed={effectiveFilter === "all"} style={draftFilterStyle(effectiveFilter === "all")}>
-              All
-            </button>
-            {lanes.map(([lane, count]) => (
-              <button key={lane} type="button" onClick={() => setLaneFilter(lane)} aria-pressed={effectiveFilter === lane} style={draftFilterStyle(effectiveFilter === lane)}>
-                {laneLabel(lane)} {count}
-              </button>
-            ))}
-          </div>
+      <SearchInput value={query} onChange={(e) => setQuery(e.target.value)} />
+      {lanes.length > 1 && (
+        <StatusStrip
+          label="Draft type"
+          value={effectiveFilter}
+          onChange={setLaneFilter}
+          chips={[{ key: "all", label: "All" }, ...lanes.map(([lane]) => ({ key: lane, label: laneLabel(lane) }))]}
+          counts={{ all: drafts.length, ...Object.fromEntries(lanes) }}
+          alertKeys={[]}
+        />
+      )}
+      <div className="text-14 font-semibold text-zinc-900 u-nums">
+        {loading && drafts.length === 0 ? "Loading pending drafts" : `${pendingCount} pending draft${pendingCount === 1 ? "" : "s"}`}
+        {!loading && drafts.length < pendingCount && (
+          <span className="font-normal text-ink-secondary"> (showing {drafts.length})</span>
         )}
       </div>
 
-      {notice && (
-        <div style={{ fontSize: 14, color: notice.tone === "ok" ? D.green : D.red }}>{notice.text}</div>
-      )}
+      {notice && <ActionFeedback error={notice.tone === "err"}>{notice.text}</ActionFeedback>}
       {error && (
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, fontSize: 14, color: D.red }} role="alert">
+        <div className="flex items-center justify-between gap-3 text-14 text-alert-fg" role="alert">
           <span>{error}</span>
-          <button type="button" onClick={load} disabled={loading || busyId !== null} style={{ background: D.gold, color: D.goldInk, border: `1px solid ${D.goldBorder}`, borderRadius: 10, minHeight: 44, padding: "8px 14px", fontSize: 14, fontWeight: 600, cursor: loading ? "default" : "pointer" }}>
-            {loading ? "Retrying…" : "Retry"}
-          </button>
+          <Button onClick={load} disabled={loading || busyId !== null}>
+            Retry
+          </Button>
         </div>
       )}
 
       {!loading && !error && visible.length === 0 && (
-        <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 14, boxShadow: "var(--waves-shadow-panel)", padding: 24, fontSize: 14, color: D.muted }}>
-          No pending drafts.
-        </div>
+        <Card>
+          <CardBody className="text-14 text-ink-secondary">{drafts.length ? "No loaded drafts match your search." : "No pending drafts."}</CardBody>
+        </Card>
       )}
 
       {visible.map((draft) => (
@@ -551,15 +465,10 @@ export default function PendingDraftsTab({ embedded = false }) {
       ))}
 
       {!loading && nextCursor && (
-        <button
-          type="button"
-          onClick={loadOlder}
-          disabled={loadingMore || busyId !== null}
-          style={{ justifySelf: "start", background: D.gold, color: D.goldInk, border: `1px solid ${D.goldBorder}`, borderRadius: 10, minHeight: 44, padding: "8px 16px", fontSize: 14, fontWeight: 600, cursor: loadingMore ? "default" : "pointer" }}
-        >
+        <Button className="w-full md:w-auto md:self-start" onClick={loadOlder} disabled={loadingMore || busyId !== null}>
           {loadingMore ? "Loading older drafts" : "Load older drafts"}
-        </button>
+        </Button>
       )}
-    </div>
+    </UiSurface>
   );
 }

@@ -40,6 +40,7 @@ const {
   formatSmsUnavailableSentence,
   normalizeWalkupTechId,
   resolveWalkupTech,
+  resolveFormTech,
   resolveWalkupLeadSourceId,
   walkupBellSource,
   resolveLeadCityAndLocation,
@@ -48,9 +49,12 @@ const {
   buildExistingCustomerLeadUpdates,
   createLeadCustomer,
 } = require('../services/lead-webhook-intake');
+const { checkWalkupScan, ringWalkupScanReview, stampWalkupScan, walkupScanNote } = require('../services/walkup-scan-credit');
 const {
   blockIfAutomatedEstimateDuplicate,
+  systemWriteFields,
   withAutomatedEstimatePhoneLock,
+  writeFormDraft,
 } = require('../services/estimate-automation-duplicates');
 const {
   automationNote,
@@ -76,7 +80,7 @@ const { determineLeadSource } = require('../services/lead-source-classify');
 const { printSourceByKey } = require('../services/print-lead-sources');
 const { sourceEvidenceFromAttribution } = require('../services/lead-source-evidence');
 const { GOOGLE_ADS_WEB_FORM_NAME } = require('../services/lead-source-resolver');
-const { sanitizeHeardAbout, sanitizeHeardAboutPrompt } = require('../services/heard-about');
+const { heardAboutFillIfEmpty, sanitizeHeardAbout, sanitizeHeardAboutPrompt } = require('../services/heard-about');
 
 function applyLeadEstimateAutomationGate(readiness = {}) {
   if (isEnabled('leadEstimateAutomation')) return readiness;
@@ -288,7 +292,7 @@ async function resolveLeadSourceId(leadSource, utmContent) {
  * Returns true if the response was already sent (either 400 out_of_area or
  * 200 held); returns false so the caller falls through to the 403 refusal.
  */
-async function handleUnverifiedTokenlessHold(req, res, body, turnstile) {
+async function handleUnverifiedTokenlessHold(req, res, body, turnstile, receivedAt) {
   if (turnstile.reason !== 'missing_token' || !isEnabled('leadUnverifiedHold') || !isHoldableTokenlessPost(req)) {
     return false;
   }
@@ -304,7 +308,7 @@ async function handleUnverifiedTokenlessHold(req, res, body, turnstile) {
     })) {
       return true;
     }
-    const holdAttr = await resolveUnverifiedHoldAttribution(heldIntake);
+    const holdAttr = await resolveUnverifiedHoldAttribution(heldIntake, receivedAt);
     const held = await holdUnverifiedLead({
       intake: heldIntake,
       commercialFields: commercialLeadFields(evaluateLeadEstimateAutomationReadiness({
@@ -326,6 +330,38 @@ async function handleUnverifiedTokenlessHold(req, res, body, turnstile) {
     logger.error(`[lead-webhook] unverified hold failed, refusing as before: ${holdErr.code || holdErr.name || 'error'}`);
   }
   return false;
+}
+
+function draftTotalsInsertFields(draft) {
+  return {
+    monthly_total: draft?.monthly || null,
+    annual_total: draft?.annual || null,
+    onetime_total: draft?.oneTimeTotal || null,
+    show_one_time_option: draft?.showOneTimeOption === true,
+  };
+}
+
+function resolveTriageServiceInterestUpdate(leadServiceKey, draftReadiness, currentInterest, triageInterest) {
+  if (leadServiceKey || draftReadiness?.serviceKeyUnverified) return null;
+  return serviceInterestUpdateFromTriage(currentInterest, triageInterest);
+}
+
+function scopeDraftServiceInterest(query, expectedInterest) {
+  if (expectedInterest) return query.where('service_interest', expectedInterest);
+  return query.where((q) => q.whereNull('service_interest').orWhere('service_interest', ''));
+}
+
+function buildLeadTriageReadiness({ intake, serviceInterest, customer, body, phone, isNewCustomer }) {
+  return {
+    ...applyLeadEstimateAutomationGate(evaluateLeadEstimateAutomationReadiness({
+      intake: { ...intake, serviceInterest },
+      customer,
+      body,
+      phone,
+      serviceInterest,
+    })),
+    existingCustomer: !isNewCustomer,
+  };
 }
 
 router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res) => {
@@ -368,7 +404,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           `(enforced=${turnstile.enforced}, gate=${isEnabled('leadTurnstile')})`
       );
       if (isEnabled('leadTurnstile') && turnstile.enforced) {
-        if (await handleUnverifiedTokenlessHold(req, res, body, turnstile)) return;
+        if (await handleUnverifiedTokenlessHold(req, res, body, turnstile, leadReceivedAt)) return;
         return res.status(403).json({ error: 'Verification failed. Please try again.' });
       }
     }
@@ -434,10 +470,8 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     const signHostNote = signHost
       ? `Saw our yard sign at: ${signHost} (neighbor page; that home gets a $25 thank-you credit after a new customer's first service)`
       : '';
-    const walkupTech = await resolveWalkupTech(walkupTechId);
-    const walkupTechNote = walkupTech
-      ? `Walk-up QR scanned on site with ${walkupTech.name}`
-      : '';
+    const walkupTech = await resolveFormTech(intake, { receivedAt: leadReceivedAt });
+    const walkupTechNote = walkupScanNote(walkupTech);
     // The quiz pages' three tap answers (services/lead-quiz.js): fixed tokens,
     // never typed text. They ride on the lead's extracted_data, both Customer
     // 360 notes and the new-lead bell.
@@ -504,7 +538,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       }
     }
 
-    let customer;
+    let customer, account; // account: only for a customer this form creates
     let isNewCustomer = false;
 
     if (existing) {
@@ -565,8 +599,10 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           metadata: { leadSource, formId, address: normalizedAddress },
         },
       });
-      customer = created.customer;
+      ({ customer, account } = created);
     }
+    const scan = await checkWalkupScan({ walkupTech, account, leadSource, customerId: customer.id, phoneFormatted, email, fullAddress, zip: normalizedAddress.zip });
+    await ringWalkupScanReview(scan, { customerId: customer.id, firstName, lastName });
 
     estimateAutomationReadiness = applyLeadEstimateAutomationGate(evaluateLeadEstimateAutomationReadiness({
       intake,
@@ -627,8 +663,8 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       // The visitor just submitted from a browser carrying this unit id — a
       // call-pipeline lead attaching to a web submission gains the join too.
       ...(anonId ? { anon_id: anonId } : {}),
-      ...(heardAbout ? { heard_about: heardAbout } : {}),
-      ...(heardAboutPrompt ? { heard_about_prompt: heardAboutPrompt } : {}),
+      // An answer already on the lead (staff, or the call) stays, and so does a cleared box.
+      ...heardAboutFillIfEmpty(db, { heardAbout, heardAboutPrompt }),
       // A commercial submission attaching to an open call lead promotes that
       // row too — the call pipeline leaves these columns at their defaults.
       ...commercialLeadFields(estimateAutomationReadiness),
@@ -809,6 +845,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       serviceKey: leadServiceKey,
       serviceKeyInstant: keyedService ? keyedService.instant === true : null,
       serviceKeyUnverified: !!serviceKey && !keyedService,
+      existingCustomer: !isNewCustomer,
     };
     // The draft step. A form runs it here, before its lead row. A quiz page
     // that asked to continue on a price page (quizPriceAsk) runs it AFTER
@@ -853,9 +890,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
               customer_phone: phoneFormatted,
               customer_email: email || null,
               address: fullAddress || '',
-              monthly_total: automatedDraftEstimate?.monthly || null,
-              annual_total: automatedDraftEstimate?.annual || null,
-              onetime_total: automatedDraftEstimate?.oneTimeTotal || null,
+              ...draftTotalsInsertFields(automatedDraftEstimate),
               status: 'draft',
               source: 'lead_webhook',
               // Engine-verified price → explicit SERVER stamp; a parked /
@@ -967,7 +1002,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           service_interest: serviceInterest || null,
           service_key: leadServiceKey,
           ...(declaredUrgency ? { urgency: declaredUrgency } : {}),
-          extracted_data: JSON.stringify(webhookStage),
+          extracted_data: JSON.stringify(stampWalkupScan(webhookStage, scan, { customerId: customer.id, draftEstimateId: createdEstimateId })),
           first_contact_at: new Date(),
           first_contact_channel: 'form',
           status: 'new',
@@ -1003,7 +1038,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       await createLeadDraftEstimate();
       await linkLeadToDraftEstimate(leadRecord, linkableLeadEstimateId());
     }
-    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(linkableLeadEstimateId(), 'lead-webhook');
+    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(linkableLeadEstimateId(), 'lead-webhook', { walkupScan: scan });
 
     // Enroll in the local new_lead automation sequence (SendGrid-backed).
     // Moved here (was originally right after the auto-reply block, before
@@ -1157,13 +1192,10 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
             // A keyed lead's label IS its catalog identity — triage prose must
             // not rewrite it (or reprice the draft under a different service)
             // while service_key stays put (pre-push codex P1).
-            const triageServiceInterestUpdate = leadServiceKey ? null : serviceInterestUpdateFromTriage(
-              leadRecord.service_interest,
-              triageResult.serviceInterest
+            const triageServiceInterestUpdate = resolveTriageServiceInterestUpdate(
+              leadServiceKey, draftReadiness, leadRecord.service_interest, triageResult.serviceInterest,
             );
-            if (triageServiceInterestUpdate) {
-              updates.service_interest = triageServiceInterestUpdate;
-            }
+            if (triageServiceInterestUpdate) updates.service_interest = triageServiceInterestUpdate;
             // The customer's declared timeline is the authority on urgency —
             // the triage's prose guess only fills in when the form didn't ask.
             if (triageResult.urgency && !declaredUrgency) updates.urgency = triageResult.urgency;
@@ -1205,68 +1237,10 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
                 return;
               }
             }
-            if (createdEstimateId && triageServiceInterestUpdate) {
-              const triageReadiness = applyLeadEstimateAutomationGate(evaluateLeadEstimateAutomationReadiness({
-                intake: {
-                  ...intake,
-                  serviceInterest: triageServiceInterestUpdate,
-                },
-                customer,
-                // Structured commercial flags must survive the triage
-                // re-evaluation too, or a concrete generic service label
-                // replaces the blocked snapshot with an auto-sendable
-                // residential one (codex r46 P1).
-                body,
-                phone: phoneFormatted,
-                serviceInterest: triageServiceInterestUpdate,
-              }));
-              const triageDraftEstimate = await buildAutomatedLeadDraftEstimate({
-                intake: {
-                  ...intake,
-                  serviceInterest: triageServiceInterestUpdate,
-                },
-                customer,
-                body,
-                readiness: triageReadiness,
-                // The county sizes the draft's background lookup proves, when
-                // one is still in flight: this write would otherwise land
-                // first, on the defaults, and the lookup's re-price then
-                // stands down for a row it no longer recognizes.
-                measurements: await pendingLeadMeasurements(createdEstimateId),
-              });
-              const estimateUpdateQuery = db('estimates')
-                .where({
-                  id: createdEstimateId,
-                  source: 'lead_webhook',
-                  status: 'draft',
-                })
-                // An archived draft is retired: never rewrite it unseen.
-                .whereNull('archived_at');
-              if (createdEstimateServiceInterest) {
-                estimateUpdateQuery.where('service_interest', createdEstimateServiceInterest);
-              } else {
-                estimateUpdateQuery.where((q) => {
-                  q.whereNull('service_interest').orWhere('service_interest', '');
-                });
-              }
-              await estimateUpdateQuery.update({
-                service_interest: triageServiceInterestUpdate,
-                monthly_total: triageDraftEstimate?.monthly || null,
-                annual_total: triageDraftEstimate?.annual || null,
-                onetime_total: triageDraftEstimate?.oneTimeTotal || null,
-                // Same stamp as the initial insert (GH codex P1 on #3750): a
-                // triage-generated engine price is SERVER, else unstamped —
-                // the auto-send lane fails closed on anything else.
-                pricing_authority: triageDraftEstimate?.automation?.status === 'generated' ? 'SERVER' : null,
-                estimate_data: JSON.stringify(triageDraftEstimate?.estimateData || {
-                  automation: {
-                    leadEstimateAutomation: triageReadiness,
-                    draftEstimateAutomation: triageDraftEstimate?.automation || null,
-                  },
-                }),
-                updated_at: new Date(),
-              });
-            }
+            await refreshLeadTriageDraftEstimate({
+              createdEstimateId, createdEstimateServiceInterest, triageServiceInterestUpdate,
+              intake, customer, body, phone: phoneFormatted, isNewCustomer, scan,
+            });
             await db('lead_activities').insert({
               lead_id: leadRecord.id,
               activity_type: 'ai_triage',
@@ -1784,8 +1758,8 @@ function normalizeSignHost(value) {
   return Array.from(cleaned).slice(0, SIGN_HOST_MAX_LENGTH).join('').trim();
 }
 
-async function resolveUnverifiedHoldAttribution(heldIntake) {
-  const walkupTech = await resolveWalkupTech(heldIntake.walkupTechId);
+async function resolveUnverifiedHoldAttribution(heldIntake, receivedAt) {
+  const walkupTech = await resolveFormTech(heldIntake, { receivedAt });
   const baseLeadSourceId = await resolveLeadSourceId(heldIntake.leadSource, heldIntake.utmContent);
   const leadSourceId = await resolveWalkupLeadSourceId({
     walkupTech,
@@ -1911,7 +1885,7 @@ function buildLeadWebhookIntake(body = {}) {
     additionalProperties,
     ...attribution,
     formId: body.form_id || body['Form Id'] || '',
-    formName: body.form_name || body['Form Name'] || body.source || '',
+    formName: body.form_name || body['Form Name'] || body.source || '', formSource: body.source,
     firstName,
     lastName,
     serviceInterest,
@@ -1929,7 +1903,7 @@ function buildLeadWebhookIntake(body = {}) {
     heardAboutPrompt: sanitizeHeardAboutPrompt(body.heard_about_prompt, heardAbout),
     // Exact key only, like `message` below — and kept OUT of `message`.
     signHost: normalizeSignHost(body.sign_host),
-    walkupTechId: normalizeWalkupTechId(body.walkup_tech_id),
+    walkupTechId: normalizeWalkupTechId(body.walkup_tech_id), walkupCode: body.walkup_tech_id,
     // Free-prose message body — the readiness gate's commercial-signal scan
     // reads it (a residential form whose own words describe a commercial
     // premises must park, not auto-price).
@@ -2404,6 +2378,7 @@ async function ringCustomerQuoteFormAlert(customer, { current, serviceInterest }
 module.exports = router;
 module.exports.flushPendingLeadFallbacks = flushPendingLeadFallbacks;
 module.exports._test = {
+  refreshLeadTriageDraftEstimate,
   leadCommercialSignalFromReadiness,
   commercialLeadFields,
   buildExistingCustomerLeadUpdates,
@@ -2412,7 +2387,7 @@ module.exports._test = {
   ringCustomerQuoteFormAlert,
   attachVoicemailPrefillLead,
   attachOpenCallLeadByPhone,
-  buildLeadWebhookIntake,
+  buildLeadWebhookIntake, resolveUnverifiedHoldAttribution,
   quizHandoffFor,
   submitsServiceKey,
   normalizeSignHost,
@@ -2447,3 +2422,40 @@ module.exports._test = {
   normalizeLeadWebhookPhone,
   buildSmsUnavailableNote,
 };
+
+async function refreshLeadTriageDraftEstimate({
+  createdEstimateId, createdEstimateServiceInterest, triageServiceInterestUpdate,
+  intake, customer, body, phone, isNewCustomer, scan,
+}) {
+  if (!createdEstimateId || !triageServiceInterestUpdate) return;
+  const triageReadiness = buildLeadTriageReadiness({
+    intake, serviceInterest: triageServiceInterestUpdate, customer, body, phone, isNewCustomer,
+  });
+  const triageDraftEstimate = await buildAutomatedLeadDraftEstimate({
+    intake: { ...intake, serviceInterest: triageServiceInterestUpdate },
+    customer, body, readiness: triageReadiness,
+    measurements: await pendingLeadMeasurements(createdEstimateId),
+  });
+  const totals = draftTotalsInsertFields(triageDraftEstimate);
+  const written = await writeFormDraft(createdEstimateId, (dbi) => scopeDraftServiceInterest(
+    dbi('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
+    createdEstimateServiceInterest,
+  ).update({
+    service_interest: triageServiceInterestUpdate,
+    ...totals,
+    pricing_authority: triageDraftEstimate?.automation?.status === 'generated' ? 'SERVER' : null,
+    ...systemWriteFields(dbi, triageDraftEstimate?.estimateData || {
+      automation: {
+        leadEstimateAutomation: triageReadiness,
+        draftEstimateAutomation: triageDraftEstimate?.automation || null,
+      },
+    }),
+  }));
+  // A scan credits the draft once it has a price, never the empty one: Sold by on an empty draft would stop the
+  // website price page from replacing it (untouchedWebFormShells). `written` is a row count, or an outcome object when a
+  // newer website quote kept this draft from being written.
+  const priced = [totals.monthly_total, totals.annual_total, totals.onetime_total].some((amount) => amount > 0);
+  if (scan && written === 1 && priced) {
+    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(createdEstimateId, 'lead-triage', { walkupScan: scan });
+  }
+}

@@ -115,7 +115,7 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
     expect("navigateToCustomerMessages" in customerMessageHrefMod).toBe(false);
   });
 
-  it("Call Log Text back opens CustomerSmsPanel in place with fromNumber + customerId, never reloads the page, and never shows AI-guessed caller names", async () => {
+  it("Call Log Text opens CustomerSmsPanel in place with fromNumber + customerId, never reloads the page, and never shows AI-guessed caller names", async () => {
     const calls = [
       {
         id: "call-linked",
@@ -167,7 +167,7 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
       </MemoryRouter>,
     );
 
-    const textBackButtons = await screen.findAllByRole("button", { name: "Text back" });
+    const textBackButtons = await screen.findAllByRole("button", { name: "Text" });
     fireEvent.click(textBackButtons[0]);
 
     const dialog = await screen.findByRole("dialog", { name: "Messages with Jordan Rivera" });
@@ -183,7 +183,7 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
 
     // Sending carries fromNumber + customerId.
     fireEvent.change(within(dialog).getByLabelText("Message to Jordan Rivera"), { target: { value: "Hi Jordan, calling you shortly." } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Send text" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await waitFor(() => {
       const sendReq = fetchCalls.find((c) => c.url.includes("/admin/communications/sms"));
       expect(sendReq).toBeTruthy();
@@ -196,7 +196,7 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
 
     // Close and open the unlinked caller — must NOT show AI-extracted guess as fact.
     fireEvent.click(within(dialog).getByRole("button", { name: "Close messages" }));
-    const historyButtons = screen.getAllByRole("button", { name: "Text back" });
+    const historyButtons = screen.getAllByRole("button", { name: "Text" });
     fireEvent.click(historyButtons[historyButtons.length - 1]);
     const unlinkedDialog = await screen.findByRole("dialog", { name: "Messages with Customer" });
     expect(within(unlinkedDialog).queryByText(/GuessedName/)).not.toBeInTheDocument();
@@ -274,7 +274,7 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
     fireEvent.click(within(noCustDialog).getByRole("button", { name: "Close details" }));
     fireEvent.click(screen.getByRole("button", { name: "Close fast" }));
 
-    // Stop with customerId opens the sheet in place with quick replies.
+    // Stop with customerId opens the sheet in place.
     fireEvent.click(screen.getByRole("button", { name: "Open Avery Sample" }));
     fireEvent.click(await screen.findByRole("button", { name: "Complete Avery Sample" }));
     fireEvent.click(await screen.findByRole("button", { name: "Details" }));
@@ -286,13 +286,6 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
     expect(screen.queryByTestId("fast-complete-sheet")).not.toBeInTheDocument();
     expect(within(smsDialog).getByText("Side gate unlocked")).toBeInTheDocument();
     expect(within(smsDialog).getByText("9:00–10:00 AM · 500 Oak St, Bradenton")).toBeInTheDocument();
-
-    // Quick replies shown and fill without sending.
-    const behindChip = within(smsDialog).getByRole("button", { name: "Running behind" });
-    fireEvent.click(behindChip);
-    expect(within(smsDialog).getByLabelText("Message to Avery Sample")).toHaveValue(
-      "Hi Avery, it's Waves. We're running about 15 minutes behind. Sorry for the wait!",
-    );
 
     expect(screen.getByTestId("location").textContent).toMatch(/^\/admin\/today/);
     expect(screen.queryByText("Communications route")).not.toBeInTheDocument();
@@ -357,7 +350,6 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
     fireEvent.click(within(detailDialog).getByRole("button", { name: "Message" }));
 
     expect(await screen.findByText("Admin thread msg")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Running behind" })).toBeInTheDocument();
     expect(fetchUrls.some((u) => u.includes("/admin/customers/cust-admin-1/comms"))).toBe(true);
     await waitFor(() => expect(fetchUrls.some((u) => u.includes("/admin/communications/messages/read"))).toBe(true));
   });

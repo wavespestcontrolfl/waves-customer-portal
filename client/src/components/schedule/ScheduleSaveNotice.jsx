@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Button } from '../ui';
+import { Button, UiSurface } from '../ui';
 import { registerReloadHold } from '../../lib/reloadHolds';
 
 let messages = [];
@@ -31,7 +31,7 @@ export function showScheduleSaveNotice(message) {
 export function seriesScopeSaveNotice(result) {
   if (result?.priceServiceScope?.scope !== 'following') return null;
   const n = Number(result.priceServiceScope.updatedVisits) || 0;
-  return `Price/service change applied to this visit and ${n} other upcoming visit${n === 1 ? '' : 's'} in the series. Visits the plan schedules later will use the new values too.`;
+  return `Price/service updated on this visit and ${n} other upcoming visit${n === 1 ? '' : 's'}. Future plan visits will match.`;
 }
 
 // Session boundary: logout is an SPA navigation, so this module (and its
@@ -45,17 +45,37 @@ export function clearScheduleSaveNotices() {
   listeners.forEach((listener) => listener());
 }
 
+// The first paragraph is the outcome ("Appointment saved."); each later one is
+// a separate thing to know about it, so it reads as its own bullet.
+function Notice({ message }) {
+  const [outcome, ...details] = message.split('\n\n').filter(Boolean);
+  return (
+    <div data-schedule-notice className="whitespace-pre-line [overflow-wrap:anywhere]">
+      <p className={details.length ? 'm-0 font-semibold text-[color:var(--waves-navy)]' : 'm-0'}>{outcome}</p>
+      {details.length > 0 && (
+        <ul className="m-0 mt-1 list-disc space-y-1 pl-5">
+          {details.map((detail, index) => <li key={index}>{detail}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// `ui-dialog` is what hands the admin theme (light and dark) to anything drawn
+// outside the shell; without it this card falls back to unthemed black and white.
 export default function ScheduleSaveNotice() {
   const notices = useSyncExternalStore(subscribe, snapshot);
   if (!notices.length) return null;
   return createPortal(
-    <aside aria-label="Schedule save notices"
+    <UiSurface as="aside" density="comfortable" aria-label="Schedule save notices"
       style={{ bottom: 'calc(80px + env(safe-area-inset-bottom, 0px))' }}
-      className="fixed right-4 z-[11000] box-border w-[360px] max-w-[calc(100%-2rem)] rounded-sm border-hairline border-zinc-300 bg-white p-4 font-sans text-sm text-zinc-900 shadow-lg">
-      <div role="status" className="max-h-[35dvh] overflow-y-auto whitespace-pre-line space-y-3">
-        {notices.map(({ id, message }) => <p key={id}>{message}</p>)}
+      className="ui-dialog fixed inset-x-4 z-[11000] md:left-auto md:w-[360px]">
+      <div data-modal-panel="true" className="box-border rounded-[14px] border border-solid p-4 font-sans text-14 leading-5 shadow-lg">
+        <div role="status" className="max-h-[35dvh] space-y-3 overflow-y-auto">
+          {notices.map(({ id, message }) => <Notice key={id} message={message} />)}
+        </div>
+        <Button variant="ghost" className="mt-2 w-full" onClick={clearScheduleSaveNotices}>Dismiss</Button>
       </div>
-      <Button className="mt-3 min-h-11 text-sm" onClick={clearScheduleSaveNotices}>Dismiss notices</Button>
-    </aside>, document.body,
+    </UiSurface>, document.body,
   );
 }

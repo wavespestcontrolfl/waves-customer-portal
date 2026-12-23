@@ -104,14 +104,13 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('updates the Billing summary after the billing arrangement saves (C04)', async () => {
     const { calls, state } = installFetch({ customer: {} });
     await openOverlay();
-    const summary = screen.getByText('Billing arrangement').parentElement;
-    expect(within(summary).getByText('Per application')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Pays')).toHaveDisplayValue('Per application');
 
     state.customer = { billingMode: 'one_time' };
-    fireEvent.change(await screen.findByLabelText('How this customer pays'), { target: { value: 'one_time' } });
+    fireEvent.change(await screen.findByLabelText('Pays'), { target: { value: 'one_time' } });
 
     expect(await screen.findByText('Saved')).toBeInTheDocument();
-    await waitFor(() => expect(within(screen.getByText('Billing arrangement').parentElement).getByText('One-time')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByLabelText('Pays')).toHaveDisplayValue('One-time'));
     expect(profileWrites(calls)).toHaveLength(1);
   });
 
@@ -119,7 +118,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
     const { calls, state } = installFetch();
     await openOverlay();
     state.failProfileGet = true;
-    fireEvent.change(await screen.findByLabelText('How this customer pays'), { target: { value: 'one_time' } });
+    fireEvent.change(await screen.findByLabelText('Pays'), { target: { value: 'one_time' } });
 
     expect((await screen.findAllByText('The change was saved. Refresh this record to see it.')).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Save failed|HTTP 503/)).not.toBeInTheDocument();
@@ -129,7 +128,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('re-reads the profile after account credit is added (C05)', async () => {
     const { calls } = installFetch();
     await openOverlay();
-    fireEvent.click(await screen.findByRole('button', { name: 'Issue credit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add credit' }));
     fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '25' } });
     const before = profileReads(calls);
     fireEvent.click(screen.getByRole('button', { name: /^Add credit to / }));
@@ -140,7 +139,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('closes the edit form and says the change was saved when the refresh fails, with one write (C06)', async () => {
     const { calls, state } = installFetch();
     await openOverlay('overview');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
     const first = within(dialog).getByDisplayValue('Avery');
     fireEvent.change(first, { target: { value: 'Averi' } });
@@ -160,7 +159,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
 
     state.autopayFails = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText('active')).toBeInTheDocument();
+    expect(await screen.findByText(/^Next charge/)).toBeInTheDocument();
     expect(screen.queryByText("Couldn't read the auto-pay status.")).not.toBeInTheDocument();
   });
 
@@ -177,11 +176,11 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('flags a failed auto-pay re-read after Charge now instead of showing the old status as current (C07)', async () => {
     const { state } = installFetch({ customer: { monthlyRate: 55 } });
     await openOverlay();
-    expect(await screen.findByText('active')).toBeInTheDocument();
+    expect(await screen.findByText(/^Next charge/)).toBeInTheDocument();
 
     state.autopayFails = true;
-    fireEvent.click(screen.getByRole('button', { name: /Charge now/ }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Charge \$55\.00/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Charge( |$)/ }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Charge now?' })).getByRole('button', { name: /^Charge \$55\.00/ }));
 
     expect(await screen.findByText("Couldn't refresh the auto-pay status. It may be out of date.")).toBeInTheDocument();
     state.autopayFails = false;
@@ -236,10 +235,10 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('closes the popup when one of its links opens a page, and only then', async () => {
     installFetch();
     const onClose = await openOverlay('overview');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.keyDown(document.activeElement, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('link', { name: 'Create estimate' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Quote' }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -253,7 +252,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('closes only the top nested dialog on Escape, then the overlay on the next Escape (C08)', async () => {
     installFetch();
     const onClose = await openOverlay('overview');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     await screen.findByRole('dialog', { name: 'Edit customer' });
 
     fireEvent.keyDown(document.activeElement, { key: 'Escape' });
@@ -270,14 +269,53 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
     await openOverlay('overview');
     const dialog = screen.getByRole('dialog', { name: /Avery Customer/ });
     expect(dialog.closest('[data-ui-density]')).toHaveAttribute('data-ui-density', 'comfortable');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const edit = await screen.findByRole('dialog', { name: 'Edit customer' });
     expect(edit).toHaveAttribute('data-ui-density', 'comfortable');
   });
 
+  describe('second phone', () => {
+    const editWith = async (overrides) => {
+      const calls = installFetch({ customer: overrides }).calls;
+      await openOverlay('overview');
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      await screen.findByRole('dialog', { name: 'Edit customer' });
+      return async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+        return JSON.parse(calls.find((c) => c.method === 'PUT').body);
+      };
+    };
+    const ask = () => screen.queryByRole('checkbox', { name: /This is their number/ });
+
+    it('sends a typed number, and never sends one nobody touched', async () => {
+      const save = await editWith({ secondaryPhone: '+19415550188', secondaryPhoneSavedByStaff: true });
+      expect(ask()).not.toBeInTheDocument();
+      expect(await save()).not.toHaveProperty('secondaryPhone');
+      cleanup();
+      const saveTyped = await editWith({});
+      fireEvent.change(screen.getByLabelText('Second phone'), { target: { value: '941-555-0177' } });
+      expect(await saveTyped()).toMatchObject({ secondaryPhone: '941-555-0177' });
+    });
+    it('asks about a number the office did not save, and sends it only when ticked', async () => {
+      const save = await editWith({ secondaryPhone: '+19415550188', secondaryPhoneSavedByStaff: false });
+      expect(ask()).not.toBeChecked();
+      fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Bradenton' } });
+      const untouched = await save();
+      expect(untouched).not.toHaveProperty('secondaryPhone');
+      expect(untouched).not.toHaveProperty('confirmSecondPhone');
+      cleanup();
+      const saveTicked = await editWith({ secondaryPhone: '+19415550188', secondaryPhoneSavedByStaff: false });
+      fireEvent.click(ask());
+      const ticked = await saveTicked();
+      expect(ticked).toMatchObject({ secondaryPhone: '+19415550188' });
+      expect(ticked).not.toHaveProperty('confirmSecondPhone');
+    });
+  });
+
   it('gives the Google review switch the visible label as its name (C09)', async () => {
     installFetch();
-    await openOverlay('overview');
+    await openOverlay('contacts');
     expect(await screen.findByRole('switch', { name: 'Already left a Google review' })).toBeInTheDocument();
   });
 });

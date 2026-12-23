@@ -73,7 +73,7 @@ describe("RSS tab", () => {
     renderTab("rss");
     expect(await screen.findByText(/RSS feed unavailable: HTTP 503/)).toBeInTheDocument();
     expect(screen.queryByText("No RSS items found")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Synthetic post")).toBeInTheDocument();
   });
 
@@ -145,7 +145,7 @@ describe("Analytics tab", () => {
     renderTab("analytics");
     expect(await screen.findByText(/Analytics unavailable: HTTP 503/)).toBeInTheDocument();
     expect(screen.queryByText("No analytics data yet")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.getByText("Performance by Platform")).toBeInTheDocument());
   });
 

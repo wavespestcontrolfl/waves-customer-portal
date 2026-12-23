@@ -1014,6 +1014,31 @@ async function runNightlyRetentionSweeps() {
   } catch (err) {
     logger.error(`ad_paid_clicks purge failed: ${err.message}`);
   }
+  try {
+    const deleted = require('../config/feature-gates').emailFileCleanupLive() ? await require('./email/email-files').deleteOldFiles() : 0;
+    if (deleted > 0) logger.info(`[email-files-purge] Removed ${deleted} stored email attachment(s) older than 30 days`);
+  } catch (err) {
+    logger.error(`[email-files-purge] ${err.message}`);
+  }
+  try {
+    await require('./email/agent-drafts').sweepAgentDrafts();
+  } catch (err) {
+    logger.error(`[agent-drafts] ${err.message}`);
+  }
+}
+
+// The dictation pilot's clips and words are kept 7 days at most, so this runs every hour whatever the
+// pilot gate or GATE_CRON_JOBS says (clips outlive both). A failed run is a failed job, and the next run catches up.
+async function runDictationPilotPurge() {
+  if (!require('../config').s3?.bucket) return;
+  try {
+    await runExclusive('dictation-pilot-purge', async () => {
+      const { deleted } = await require('./dictation-pilot-storage').deleteExpiredPilotClips();
+      if (deleted > 0) logger.info(`[dictation-pilot-purge] Removed ${deleted} object(s) at the 7-day limit`);
+    });
+  } catch (err) {
+    logger.error(`[dictation-pilot-purge] tick failed: ${err.message}`);
+  }
 }
 
 async function runPayerAndAutoFollowupTick() {
@@ -1142,14 +1167,7 @@ async function runAppointmentRemindersAndCatcherTick() {
   await runRescheduleLeftTick();
 }
 
-async function runThreeMinuteInboxAndRescueTick() {
-  try {
-    await runExclusive('messenger-inbox', async () => {
-      await require('./messenger-inbox').pollMessenger();
-    });
-  } catch (err) {
-    logger.error(`[messenger-inbox] poll failed: ${err.message}`);
-  }
+async function runThreeMinuteRescueTick() {
   // Fast 3-minute office rescue alerts (Phase 1a, owner 2026-12-18 "go all", $0/mo).
   try {
     const result = await require('./call-booking-rescue').runCallBookingRescueWatchdog();
@@ -1159,7 +1177,7 @@ async function runThreeMinuteInboxAndRescueTick() {
   } catch (err) {
     logger.error(`[call-booking-rescue] tick failed (${err?.code || err?.name || 'error'})`);
   }
-  // Deliver non-urgent milestones only after inbox polling and booking rescue.
+  // Deliver non-urgent milestones only after booking rescue.
   try {
     await require('./tech-win-alerts').dispatchTechWins();
   } catch (err) {
@@ -1391,7 +1409,7 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`Consultation-outcome reconcile tick failed: ${err.message}`);
-    }
+    } finally { await runDictationPilotPurge(); }
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -1449,7 +1467,7 @@ function initScheduledJobs() {
 
   cron.schedule('* * * * *', async () => {
     try {
-      await require('./tech-visit-notifications').flushBundledPushes();
+      await Promise.all([require('./tech-visit-notifications').flushBundledPushes(), require('./truck-left-stop').askAboutLeftStops()]);
     } catch (err) {
       logger.error(`[tech-push-bundle] sweep failed: ${err.message}`);
     }
@@ -1721,8 +1739,8 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // EVERY 3 MIN — Facebook Messenger intake + fast 3-minute call booking rescue alerts.
-  cron.schedule('*/3 * * * *', runThreeMinuteInboxAndRescueTick, { timezone: 'America/New_York' });
+  // EVERY 3 MIN — fast call booking rescue alerts, then tech wins.
+  cron.schedule('*/3 * * * *', runThreeMinuteRescueTick, { timezone: 'America/New_York' });
 
   // EVERY 2 MIN — Lock Screen visit cards (GATE_VISIT_LIVE_ACTIVITY, read in the sweep): the repair pass
   // behind the tracker's own pokes. Each live card is checked against its visit (a missed step is sent, a
@@ -2342,9 +2360,9 @@ function initScheduledJobs() {
   // =========================================================================
   // MONDAY-SATURDAY 7:00AM ET — Weekly buy list (owner 2026-11-27: "once a week
   // look at upcoming appts, and buy for the entire week, based on current
-  // inventory"). Monday: one admin alert per technician with what to buy for the
-  // Monday-Saturday week from that technician's supply store, and an end to last
-  // week's alerts. Tuesday-Saturday: the same run counted from today; it rings
+  // inventory"). Monday: ONE admin alert with each technician's list for the
+  // Monday-Saturday week, what else is low and what cannot be judged, and an end
+  // to last week's alert. Tuesday-Saturday: the same run counted from today; it rings
   // again only when a list grows, and closes an alert with nothing left to buy.
   // Admin notifications only (no gate, no order, no customer message). A failure
   // throws so job_health goes red. A deploy kill retries: a second run the same
@@ -2519,19 +2537,17 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // MONTHLY, 2ND 5:35 AM ET — monthly financial snapshot (office cost per stop). Writes last month's row and
-  // re-writes the month before it (late ledger entries). Days 3-7 at 5:35 are the catch-up for a lost tick on
-  // the 2nd: they write only while last month's row is missing, so a finished month is never written twice.
+  // DAILY 5:35 AM ET — monthly financial snapshot (office cost per stop). On the 2nd it writes last month's row and
+  // re-writes the month before it; days 3-7 are the catch-up for a lost tick on the 2nd. Every day it then brings the
+  // last three closed months up to date when their books changed (late or edited expenses, a Stripe sync).
   // Writes one table (monthly_financial_snapshots), sends nothing. runExclusive: a deploy overlap must not
   // double-write.
   // =========================================================================
-  cron.schedule('35 5 2-7 * *', async () => {
+  cron.schedule('35 5 * * *', async () => {
     try {
-      const { etDateString: etToday } = require('./../utils/datetime-et');
-      const catchUp = Number(etToday().slice(8, 10)) > 2;
       await runExclusive('monthly-financial-snapshot', async () => {
-        const { runMonthlyFinancialSnapshots } = require('./monthly-financial-snapshot');
-        await runMonthlyFinancialSnapshots({ catchUp });
+        const { runDailyFinancialSnapshots } = require('./monthly-financial-snapshot');
+        await runDailyFinancialSnapshots();
       });
     } catch (err) {
       logger.error(`[monthly-financial-snapshot] cron failed: ${err.message}`);

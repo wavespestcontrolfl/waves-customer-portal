@@ -36,10 +36,10 @@ describe('QuotePhoneControls', () => {
   it('shows restored draft notice only when restoredAt is set and calls onDiscard', () => {
     const onDiscard = vi.fn();
     const { rerender } = render(<RestoredQuoteDraftNotice restoredAt={null} onDiscard={onDiscard} />);
-    expect(screen.queryByRole('button', { name: 'Discard draft' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
 
     rerender(<RestoredQuoteDraftNotice restoredAt={Date.now()} onDiscard={onDiscard} />);
-    const btn = screen.getByRole('button', { name: 'Discard draft' });
+    const btn = screen.getByRole('button', { name: 'Discard' });
     expect(btn.className).not.toContain('rounded-full');
     fireEvent.click(btn);
     expect(onDiscard).toHaveBeenCalledTimes(1);

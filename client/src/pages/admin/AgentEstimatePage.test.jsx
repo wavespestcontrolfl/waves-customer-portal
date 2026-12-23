@@ -188,6 +188,16 @@ describe('AgentEstimatePage canonical send flow and blocked Add photo', () => {
     expect(adminFetch.mock.calls.some(([path]) => String(path).endsWith('/send'))).toBe(false);
   });
 
+  it('says the lead search failed instead of showing no matches', async () => {
+    adminFetch.mockImplementation(async (path) => {
+      if (path.startsWith('/admin/leads')) throw new Error('Synthetic outage');
+      return { memories: [] };
+    });
+    mountPage();
+    expect(await screen.findByText(/Leads could not be loaded/)).toBeInTheDocument();
+    expect(screen.queryByText('No open leads match this search.')).not.toBeInTheDocument();
+  });
+
   it('disables Add photo when the selected lead is closed', async () => {
     adminFetch.mockImplementation(async (path) => {
       if (path.startsWith('/admin/agent-estimate/lead/')) {
@@ -205,7 +215,7 @@ describe('AgentEstimatePage canonical send flow and blocked Add photo', () => {
 
     mountPage('lead-closed');
     expect(await screen.findByText(/Agent Estimate drafting works on open leads only/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Add photo/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add a photo' })).toBeDisabled();
   });
 
   it('distinguishes all-failed, partial-retry, and uncertain send outcomes without falsely reporting sent', async () => {
@@ -262,7 +272,7 @@ describe('AgentEstimatePage canonical send flow and blocked Add photo', () => {
     // 1. All-failed 422 keeps status draft and reports failure, not "Estimate sent."
     fireEvent.click(await screen.findByRole('button', { name: /Review & send/i }));
     fireEvent.click(await screen.findByRole('radio', { name: 'Text message', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
     await screen.findByText(/SMS suppressed/);
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(await screen.findByText(/Estimate send failed — sms: SMS suppressed/i)).toBeInTheDocument();
@@ -285,7 +295,7 @@ describe('AgentEstimatePage canonical send flow and blocked Add photo', () => {
     };
     fireEvent.click(screen.getByRole('button', { name: /Review & send/i }));
     fireEvent.click(await screen.findByRole('radio', { name: 'Text message and email', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
     await screen.findByText(/Email bounced/);
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(await screen.findByText(/Estimate sent with an issue — email: Email bounced/i)).toBeInTheDocument();
@@ -298,7 +308,7 @@ describe('AgentEstimatePage canonical send flow and blocked Add photo', () => {
     // 3. Closing after an uncertain transport failure surfaces an uncertain message.
     sendResponder = async () => Promise.reject(new Error('Network down'));
     fireEvent.click(screen.getByRole('radio', { name: 'Email', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
     await screen.findByRole('alert');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByText(/Send outcome is uncertain/i)).toBeInTheDocument();

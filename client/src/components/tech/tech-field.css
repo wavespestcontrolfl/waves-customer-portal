@@ -76,7 +76,8 @@
 .tf-tabs { display: flex; align-items: center; gap: 4px; max-width: 1200px; margin: 0 auto; border-bottom: 1px solid var(--tf-line); }
 .tf-tabs a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 48px; min-width: 48px; padding: 0 10px; border: 1.5px solid transparent; border-radius: 10px; color: var(--tf-muted); font-size: 14px; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .tf-tabs a:hover { color: var(--tf-ink); }
-.tf-tabs a[aria-current="page"] { background: var(--tf-ice); border-color: var(--tf-ocean); color: var(--tf-ocean); font-weight: 700; }
+/* Same underline tabs as the admin page header (owner 2026-12-21). */
+.tf-tabs a[aria-current="page"] { border-color: transparent; border-bottom-color: var(--tf-ocean); border-radius: 0; color: var(--tf-ocean); font-weight: 700; }
 .tf-tabs a[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
 .tf-nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 50; display: flex; justify-content: center; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); background: var(--tf-surface); border-top: 0.5px solid var(--tf-line); }
 .tf-nav a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 52px; flex: 1; max-width: 240px; color: var(--tf-faint); font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; text-decoration: none; border-radius: 6px; }
@@ -106,9 +107,12 @@
 .tf-hold-pill { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px 6px 14px; cursor: default; }
 .tf-hold-pill-main { flex: 1; min-width: 0; min-height: 36px; padding: 4px 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .tf-hold-pill-main:disabled { opacity: .6; cursor: not-allowed; }
-.tf-hold-pill-undo { flex-shrink: 0; min-height: 36px; padding: 6px 14px; border: 1px solid var(--tf-line-strong); border-radius: 5px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.tf-hold-pill-undo { flex-shrink: 0; min-height: 44px; padding: 6px 14px; border: 1px solid var(--tf-line-strong); border-radius: 5px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .tf-hold-pill-undo:hover:where(:not(:disabled)) { background: var(--tf-subtle); }
 .tf-hold-pill-undo:disabled { opacity: .5; cursor: not-allowed; }
+.tf-hold-pill--finished { border-color: var(--tf-ok-border, #a7f3d0); border-left-color: var(--tf-ok-ink, #065f46); border-radius: 12px; background: var(--tf-ok-bg, #ecfdf5); color: var(--tf-ok-ink, #065f46); }
+.tf-hold-pill--finished .tf-hold-pill-main { min-height: 44px; }
+.tf-hold-pill--finished .tf-hold-pill-undo { border-color: transparent; background: transparent; color: inherit; }
 .tf-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); background: rgba(9, 9, 11, 0.52); }
 .tf-modal-card { width: 100%; max-width: 420px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18); }
 .tf-input { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--tf-line-strong); border-radius: 6px; font: inherit; font-size: 14px; background: var(--tf-surface); color: var(--tf-ink); }
@@ -220,7 +224,7 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
   .tf-primary { width: auto; }
 }
 
-/* Field Tech Hub persistent Mix + SOS strip and drawers (owner 2026-11-28) */
+/* Field Tech Hub persistent Mix + SOS strip and the Mix drawer (owner 2026-11-28) */
 .tf-top-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; max-width: 1200px; margin: 0 auto; padding-bottom: 10px; border-bottom: 1px solid var(--tf-line); }
 .tf-top-strip .tf-tabs { margin: 0; border-bottom: 0; flex: 0 0 auto; }
 .tf-quick-pills { display: flex; align-items: center; gap: 6px; padding: 0; flex-shrink: 0; }
@@ -229,6 +233,7 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-pill-qr { border-color: var(--tf-line-strong); background: var(--tf-surface); color: var(--tf-ink); }
 .tf-pill-sos { border: 1.5px solid var(--tf-ink); background: var(--tf-surface); color: var(--tf-ink); font-weight: 700; }
 .tf-qr-card { display: flex; justify-content: center; padding: 16px; background: #ffffff; border: 1px solid var(--tf-line); border-radius: 10px; }
+.tf-qr-error { margin: 0; font-size: 14px; color: #1b2c5b; }
 .tf-qr-img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .tf-qr-badge { margin: 0; font-size: 14px; font-weight: 500; color: var(--tf-muted); text-align: center; }
 @media (max-width: 450px) {
@@ -260,24 +265,6 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-mix-tabs::-webkit-scrollbar { display: none; }
 .tf-mix-tab { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
 .tf-mix-drawer .tf-card-main, .tf-mix-drawer .tf-bullet-list, .tf-mix-drawer .tf-step-list { color: var(--tf-body); }
-/* EmergencyContactsView is also used in Messages. Keep these changes local. */
-.tech-field .tf-sos-drawer .rounded-md.border { border: 1px solid var(--tf-line); border-radius: 14px; }
-.tf-sos-drawer .tf-drawer-body { overflow-wrap: anywhere; background: var(--tfx-bg); }
-.tech-field .tf-sos-drawer :is(h2, h3, strong, p, li) { color: var(--tf-body); }
-.tech-field .tf-sos-drawer :is(.text-zinc-500, .text-zinc-600) { color: var(--tf-muted); }
-.tech-field .tf-sos-drawer .flex.items-baseline.justify-between,
-.tech-field .tf-sos-drawer .py-2\.5.flex { flex-wrap: wrap; }
-.tech-field .tf-sos-drawer .tf-drawer-body :is(a, button) { min-height: 48px; white-space: normal; text-align: center; }
-.tf-sos-drawer .tf-drawer-body input { min-height: 48px; font-size: 16px; }
-.tf-sos-drawer .whitespace-nowrap { max-width: 100%; white-space: normal; }
-.tf-sos-drawer .tf-drawer-body a[href^="tel:"].flex-1 { flex-basis: 142px; }
-.tf-sos-drawer .tf-drawer-body .flex-wrap > a { flex-grow: 1; }
-.tf-sos-drawer .tf-drawer-body .shrink-0 { max-width: 100%; }
-/* The dark selector is needed: without it the dark primary-button rule makes Call 911 48 px, shorter than the others. */
-html.admin-app[data-admin-theme="dark"] .tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a[href^="tel:"],
-.tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a[href^="tel:"] { min-height: 68px; border-radius: 10px; font-size: 16px; font-weight: 700; }
-.tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a.bg-zinc-900 { background: var(--tf-ocean); border-color: var(--tf-ocean); color: var(--tf-on-ocean); }
-.tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a:not(.bg-zinc-900) { background: var(--tf-ice); border-color: var(--tf-ice-border); color: var(--tf-ocean); }
 /* When the strip contains only its header, keep Add Reminder beside it.
    The form, alerts and populated lists retain their normal layout. */
 .tech-field section[aria-label="Reminders and Drive-Bys"]:has(> div:only-child) { border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); padding: 10px 12px; }
@@ -289,17 +276,6 @@ html.admin-app[data-admin-theme="dark"] .tech-field .tf-sos-drawer section[aria-
 @media (max-width: 365px) {
   .tech-field [aria-label="Reminders and Drive-Bys"] > div:only-child button { max-width: 104px; }
 }
-.tf-more-ask { margin-top: 14px; }
-.tf-more-ask-label { display: block; font-size: 16px; font-weight: 700; color: var(--tf-ink); margin-bottom: 10px; }
-.tf-more-ask .tf-existing { margin-top: 0; }
-.tf-more-ask .tf-existing > div { border: 0 !important; margin-bottom: 0 !important; background: transparent !important; border-radius: 0 !important; }
-.tf-more-ask [data-own-mic] { flex-wrap: wrap; padding: 0 !important; align-items: center !important; }
-.tf-more-ask [data-own-mic] > div:first-child { display: none !important; }
-.tf-more-ask textarea { flex-basis: 100px !important; min-height: 48px !important; border-radius: 10px !important; background: var(--tf-subtle) !important; border-color: var(--tf-line-strong) !important; color: var(--tf-body) !important; font-size: 16px !important; }
-.tf-more-ask [data-own-mic] > button { min-width: 48px; min-height: 48px; }
-.tf-more-ask [data-own-mic] > button[aria-label] { border-radius: 10px !important; }
-.tf-more-ask button[aria-label="Attach a photo"] { border: 1px solid var(--tf-line-strong) !important; color: var(--tf-ocean) !important; }
-.tf-more-ask textarea:focus-visible { outline: 2px solid var(--tf-ocean) !important; }
 .tf-resource-panel { padding: 0 14px 14px; margin-top: 0; }
 .tf-step-list, .tf-bullet-list { margin: 8px 0 0 18px; padding: 0; }
 .tf-step-list li, .tf-bullet-list li { margin-bottom: 4px; }
@@ -509,6 +485,7 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 @media (max-width: 767px) { .tf-docs-head .tf-docs-title { font-size: 20px; } }
 .tf-docs-error { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 0; }
 .tf-docs-filter-grid { --ui-control-height: 48px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
+.tf-docs-filter-grid svg { color: var(--tf-muted); }
 .tf-docs-label { font-weight: 600; color: var(--tf-ink); }
 /* A native select ignores min-height in WebKit: draw it like the search box beside it. */
 .tf-docs-filter-grid select.tf-input { appearance: none; -webkit-appearance: none; padding-right: 36px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%236b8296' stroke-width='2'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; }
@@ -620,7 +597,64 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tech-sales-sheet .tf-sales-success { margin: auto; text-align: center; padding: 28px 16px; color: var(--tf-ink, #1b2c5b); }
 .tech-sales-sheet .tf-sales-check { font-size: 40px; line-height: 1; margin-bottom: 8px; color: var(--tf-ocean, #065a8c); }
 .tech-sales-sheet .tf-sales-done { font-size: 16px; font-weight: 700; }
-/* What waits for the technician, above the schedule. Takes no space when nothing waits. */
-.tf-landing-notices { display: grid; gap: 12px; background: transparent; }
-.tf-landing-notices:not(:empty) { padding: 12px 12px 0; }
+/* The technician's score and what waits for them, above their route. Takes no space when nothing waits. */
+.tf-landing-notices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; background: transparent; }
+.tf-landing-notices:not(:empty) { padding: 12px 0 16px; }
 .tf-landing-notices > * { margin: 0 !important; }
+
+/* Office: one button that floats above the tab bar, under every sheet and window. The page ends with room to scroll past it. */
+.tech-field .tf-office-float { position: fixed; width: auto; right: max(16px, env(safe-area-inset-right, 0px)); bottom: var(--admin-float-bottom, 16px); z-index: 50; min-height: 52px; padding: 0 20px; border-radius: 26px; font-size: 17px; box-shadow: 0 4px 14px rgba(15, 23, 42, .28); }
+.tf-office-count { position: absolute; top: -8px; right: -4px; display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 6px; box-sizing: border-box; border: 2px solid var(--tf-surface); border-radius: 13px; background: #b91c1c; color: #fff; font-size: 14px; font-weight: 700; line-height: 1; }
+.admin-main:has(.tf-office-float)::after { content: ""; display: block; height: 72px; }
+/* Hidden while the keyboard is open, but still there to take focus back when its sheet closes. */
+html[data-keyboard-open] .tf-office-float { opacity: 0; pointer-events: none; }
+.tf-ask-sent { margin: 0; padding: 10px 12px; border: 1px solid var(--tf-ice-border); border-radius: 10px; background: var(--tf-ice); color: var(--tf-ink); }
+/* Send stays above the bottom 140px of an upright phone, which Safari's toolbar and the tab bar cover (12px are under the drawer). */
+@media (max-width: 767px) and (orientation: portrait) { .tf-ask-drawer .tf-drawer-body { padding-bottom: 128px; } }
+.tf-drawer-body > [aria-label="Office answered"] > .tf-button { margin-top: 12px; }
+.tf-ask-words { margin: 6px 0; color: var(--tf-ink); font-size: 18px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* The score, and the alerts, each as one line that opens them. */
+.tf-notice-line { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 16px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
+.tf-notice-line > .tf-notice-late { color: var(--tfx-red); }
+.tf-notice-line > svg { flex-shrink: 0; width: 20px; height: 20px; color: var(--tf-muted); }
+.tf-notice-line > svg:last-child { margin-left: auto; }
+.tf-notice-line > .tf-score-reviews { color: var(--tf-muted); font-weight: 500; }
+.tf-notice-line[aria-expanded="true"] > svg { transform: rotate(180deg); }
+
+/* One layout for every technician alert (TechNoticeCards.jsx). */
+.tf-notice-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 12px; min-width: 0; }
+.tf-notice { min-width: 0; padding: 4px 14px 14px; border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); color: var(--tf-body); overflow-wrap: anywhere; }
+.tf-notice-top { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--tf-ocean); }
+.tf-notice-top > svg { width: 20px; height: 20px; flex-shrink: 0; }
+.tf-notice-top > strong { flex: 1; min-width: 0; padding-block: 6px; font-size: 15px; font-weight: 600; line-height: 1.3; }
+.tf-notice[data-tone="warn"] .tf-notice-top { color: var(--tfx-amber); }
+.tf-notice[data-tone="late"] .tf-notice-top { color: var(--tfx-red); }
+.tf-notice-top > .tf-notice-time { flex-shrink: 0; color: var(--tf-muted); font-size: 14px; }
+.tf-notice-top > button { display: grid; place-items: center; width: 44px; height: 44px; margin-right: -12px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--tf-muted); cursor: pointer; }
+.tf-notice-top > button:disabled { opacity: .5; }
+.tf-notice-top > button svg { width: 20px; height: 20px; }
+.tf-notice p { margin: 0; font-size: 15px; line-height: 1.45; white-space: pre-wrap; }
+.tf-notice p.tf-notice-title { color: var(--tf-ink); font-size: 17px; font-weight: 700; }
+.tf-notice-buttons { display: flex; gap: 8px; margin-top: 12px; }
+.tf-notice-buttons > .ui-control { font-size: 15px; letter-spacing: 0; text-transform: none; }
+/* Four buttons fit a 390 px phone; a narrower one scrolls sideways. ActionSlider writes one shared width inline. */
+.tf-notice-buttons.u-mobile-slider > .ui-control { min-width: 0 !important; padding-inline: 12px; }
+@media (max-width: 767px) {
+  .tf-notice-buttons.u-mobile-slider > .ui-control { flex: 1 0 auto; }
+  .tf-notice-buttons.u-mobile-slider:has(> :nth-child(4)) { gap: 6px; }
+  .tf-notice-buttons.u-mobile-slider:has(> :nth-child(4)) > .ui-control { padding-inline: 5px; font-size: 14px; }
+}
+.tf-notice-visit { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.tf-notice-visit > p { flex: 1; min-width: 0; }
+.tf-notice-visit > p strong { display: block; color: var(--tf-ink); }
+.tf-notice-visit > .tf-notice-buttons { margin-top: 0; }
+.tf-notice-photos { display: flex; gap: 8px; margin-top: 12px; overflow-x: auto; }
+.tf-notice-photos a { flex-shrink: 0; }
+.tf-notice-photos img { display: block; width: 104px; height: 104px; border-radius: 10px; object-fit: cover; }
+.tf-notice-form { display: grid; gap: 4px; }
+.tf-notice-form .tf-input { min-height: 48px; font-size: 16px; }
+.tf-notice-more { margin: 0; padding: 0 4px; color: var(--tf-muted); font-size: 14px; }
+.tf-notice[data-tone="win"] { border-color: transparent; background: var(--waves-gold-ink, #04395e); color: #ffffff; }
+.tf-notice[data-tone="win"] .tf-notice-top, .tf-notice[data-tone="win"] .tf-notice-top > :is(.tf-notice-time, button) { color: #ffffff; }
+.tf-notice[data-tone="win"] .tf-notice-top > svg { color: var(--tf-gold); }

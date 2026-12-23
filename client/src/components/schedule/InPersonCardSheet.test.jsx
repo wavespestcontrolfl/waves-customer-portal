@@ -191,7 +191,7 @@ describe("InPersonCardSheet", () => {
       .mockResolvedValueOnce(LINK);
     renderSheet({}, fetcher);
     expect(await screen.findByText("The card page did not load. The booking is saved.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "Show a QR code" })).toBeInTheDocument();
   });
 

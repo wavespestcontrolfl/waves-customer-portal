@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
+import { BrowserRouter } from "react-router-dom";
 import AccountingPage from "./AccountingPage";
 
 function jsonResponse(body, status = 200) {
@@ -32,7 +33,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
       return jsonResponse({ enabled: false }, 404);
     });
 
-    render(<AccountingPage />);
+    render(<BrowserRouter><AccountingPage /></BrowserRouter>);
     expect((await screen.findAllByText(/GATE_ACCOUNTING_GL=true/)).length).toBeGreaterThan(0);
   });
 
@@ -41,10 +42,10 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
       .mockImplementationOnce(() => jsonResponse({ error: "Status unavailable" }, 503))
       .mockImplementationOnce(() => jsonResponse({ enabled: false }));
 
-    render(<AccountingPage />);
+    render(<BrowserRouter><AccountingPage /></BrowserRouter>);
     expect((await screen.findByRole("alert")).textContent).toContain("Status unavailable");
     expect(screen.queryByText(/GATE_ACCOUNTING_GL=true/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText(/GATE_ACCOUNTING_GL=true/)).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(global.fetch).toHaveBeenCalledTimes(2);
@@ -62,15 +63,15 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     });
 
     window.history.pushState({}, "", "/admin/accounting?tab=coa");
-    render(<AccountingPage />);
+    render(<BrowserRouter><AccountingPage /></BrowserRouter>);
     expect((await screen.findByRole("alert")).textContent).toContain("Summary unavailable");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect((await screen.findByRole("region", { name: "Ledger summary" })).textContent).toContain("2026-12-19");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Balanced, no months locked")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("tab", { name: "Chart of Accounts", selected: true })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Accounts", current: "page" })).toBeTruthy();
   });
 
-  it("renders balanced KPI overview, P&L statement, and Chart of Accounts register when enabled", async () => {
+  it("renders the balance status, P&L statement, and Chart of Accounts register when enabled", async () => {
     global.fetch = vi.fn((url) => {
       const u = String(url);
       if (u.endsWith("/admin/accounting/status")) return jsonResponse({ enabled: true });
@@ -159,29 +160,29 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
       return jsonResponse({});
     });
 
-    render(<AccountingPage />);
+    render(<BrowserRouter><AccountingPage /></BrowserRouter>);
 
-    expect(await screen.findByText("Books Balanced")).toBeTruthy();
-    expect(screen.getByText("Locked through 2026-10")).toBeTruthy();
+    expect(await screen.findByText("Balanced, locked through October 2026")).toBeTruthy();
     expect(await screen.findByText(/Residential Pest & Mosquito Revenue/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Chart of Accounts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accounts" }));
     expect(await screen.findByText("Capital One Operating Checking")).toBeTruthy();
 
-    const filter = screen.getByRole("searchbox", { name: "Filter accounts" });
+    const filter = screen.getByRole("searchbox", { name: "Search accounts" });
     fireEvent.change(filter, { target: { value: "no match" } });
     expect(screen.getByText("No accounts found.")).toBeTruthy();
     fireEvent.change(filter, { target: { value: "" } });
     expect(screen.queryByText("No accounts found.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "View Register" }));
+    fireEvent.click(screen.getByRole("button", { name: /Capital One Operating Checking/ }));
     await waitFor(() => expect(screen.getByText("Stripe payout settled")).toBeTruthy());
-    expect(screen.getByText(/Showing 1–1 of 150/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Next" }).disabled).toBe(false);
+    expect(screen.getByText("1–100 of 150 entries")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Next page" }).disabled).toBe(false);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
 
     // New Account dialog switches Account Subtype options to match selected Account Type using canonical statement subtypes
-    fireEvent.click(screen.getByRole("button", { name: "New Account" }));
-    const typeSelect = screen.getByLabelText("Account Type");
-    const subSelect = screen.getByLabelText("Account Subtype");
+    fireEvent.click(screen.getByRole("button", { name: "New account" }));
+    const typeSelect = screen.getByLabelText("Account type");
+    const subSelect = screen.getByLabelText("Account subtype");
     fireEvent.change(typeSelect, { target: { value: "asset" } });
     expect(subSelect.value).toBe("checking");
     const assetValues = Array.from(subSelect.options).map((o) => o.value);
@@ -205,12 +206,12 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     // Journal Entries tab paginates past the initial 50 entries so older entries can be inspected & reversed
-    fireEvent.click(screen.getByRole("tab", { name: "Journal Entries" }));
+    fireEvent.click(screen.getByRole("button", { name: "Journal" }));
     expect(await screen.findByText("Latest Nov Entry")).toBeTruthy();
-    expect(screen.getByText(/Showing 1–1 of 120/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("1–50 of 120 entries")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     expect(await screen.findByText("Older June Entry")).toBeTruthy();
-    expect(screen.getByText(/Showing 51–51 of 120/)).toBeTruthy();
+    expect(screen.getByText("51–100 of 120 entries")).toBeTruthy();
   });
 
   it("switches from Profit & Loss to Balance Sheet without crashing and ignores stale responses", async () => {
@@ -264,12 +265,12 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
       return jsonResponse({});
     });
 
-    render(<AccountingPage />);
+    render(<BrowserRouter><AccountingPage /></BrowserRouter>);
     expect(await screen.findByText(/Residential Pest & Mosquito Revenue/)).toBeTruthy();
 
-    // Switching immediately while Balance Sheet request is still pending must NOT pass P&L shape to BalanceSheetView.
-    fireEvent.change(screen.getByLabelText("Report"), { target: { value: "balance-sheet" } });
-    expect(await screen.findByText(/Loading financial statement/i)).toBeTruthy();
+    // Switching immediately while Balance Sheet request is still pending must NOT pass P&L shape to the balance sheet.
+    fireEvent.click(screen.getByRole("button", { name: "Balance" }));
+    expect(await screen.findByText("Loading statement...")).toBeTruthy();
 
     resolveBalanceSheet({
       ok: true,
@@ -302,13 +303,34 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
       }),
     });
 
-    expect(await screen.findByText(/Balanced \(Assets = Liabilities \+ Equity\)/)).toBeTruthy();
+    expect(await screen.findByText("Assets equal liabilities plus equity")).toBeTruthy();
     expect(screen.getByText(/Capital One Operating Checking/)).toBeTruthy();
     expect(screen.getByText(/Security Deposit \(Warehouse\)/)).toBeTruthy();
-    expect(screen.getByText(/Total Other Assets/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Other assets/ }).textContent).toContain("$250.00");
   });
 
-  it("opens the month-aware Monthly Close Packet view directly from query parameters", async () => {
+  it("keeps sections and statements in the address so Back returns to them", async () => {
+    global.fetch = vi.fn((url) => jsonResponse(String(url).endsWith("/status") ? { enabled: true } : { error: "No data" }, String(url).endsWith("/status") ? 200 : 503));
+    render(<BrowserRouter><AccountingPage /></BrowserRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Tax" }));
+    expect(window.location.search).toBe("?tab=reports&report=sales-tax");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(window.location.search).toBe("?tab=close");
+    expect(screen.queryByRole("button", { name: "Tax" })).toBeNull();
+    window.history.back();
+    expect(await screen.findByRole("button", { name: "Tax", current: "page" })).toBeTruthy();
+  });
+
+  it("raises an alert when the books do not balance", async () => {
+    global.fetch = vi.fn((url) => jsonResponse(String(url).endsWith("/overview")
+      ? { trial_balance_ok: false, balance_sheet_ok: true }
+      : { enabled: true, accounts: [] }));
+    window.history.pushState({}, "", "/admin/accounting?tab=coa");
+    render(<BrowserRouter><AccountingPage /></BrowserRouter>);
+    expect((await screen.findByRole("alert")).textContent).toContain("Out of balance");
+  });
+
+  it("opens the close packet on Close for the linked month, from the old statement link too", async () => {
     window.history.pushState({}, "", "/admin/accounting?tab=reports&report=monthly-packet&month=2026-11");
     global.fetch = vi.fn((url) => {
       const u = String(url);
@@ -337,13 +359,26 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
           exceptions: ["Florida sales tax payable shows a negative ending balance"],
         });
       }
+      if (u.includes("/admin/accounting/reports/")) return new Promise(() => {}); // other statements stay loading
       return jsonResponse({});
     });
 
-    render(<AccountingPage />);
-    expect(await screen.findByText(/Monthly Close Packet — 2026-11/)).toBeTruthy();
-    expect(screen.getByText(/Florida sales tax payable shows a negative ending balance/)).toBeTruthy();
-    expect(screen.getByText(/FL DR-15 Ending Sales Tax Payable/)).toBeTruthy();
+    render(<BrowserRouter><AccountingPage /></BrowserRouter>);
+    expect((await screen.findByLabelText("Month")).value).toBe("2026-11");
+    expect(await screen.findByText(/Florida sales tax payable shows a negative ending balance/)).toBeTruthy();
+    expect(screen.getByText("Florida sales tax owed at the end")).toBeTruthy();
+
+    // Moving around keeps the linked month in the address, so a refresh or a shared link opens the same month.
+    expect(screen.queryByRole("button", { name: "Trial" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Statements" }));
+    expect(screen.queryByRole("button", { name: "Close packet" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Trial" }));
+    await waitFor(() => expect(window.location.search).toBe("?tab=reports&report=trial-balance&month=2026-11"));
+    fireEvent.click(screen.getByRole("button", { name: "Journal" }));
+    await waitFor(() => expect(window.location.search).toBe("?tab=journal&month=2026-11"));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(window.location.search).toBe("?tab=close&month=2026-11"));
+    expect((await screen.findByLabelText("Month")).value).toBe("2026-11");
   });
 
   it("auto-fills live Plaid balances and supports Auto-Clear Plaid Lines on the Reconcile tab", async () => {
@@ -387,6 +422,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
               matched: true,
               partial_feed: false,
               masks: ["3965", "3098"],
+              balance_as_of: "2026-11-30",
               as_of: "2026-12-01",
             },
           ],
@@ -433,16 +469,21 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
       return jsonResponse({});
     });
 
-    render(<AccountingPage />);
-    expect(await screen.findByText(/Live Plaid Balance \(••3965 \+ ••3098\)/)).toBeTruthy();
+    render(<BrowserRouter><AccountingPage /></BrowserRouter>);
+    const start = await screen.findByRole("button", { name: "Start reconciliation" });
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
+    expect(await screen.findByText(/Live Plaid balance \(••3965 \+ ••3098\)/)).toBeTruthy();
     expect(screen.getByText(/Matched \$0\.00/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Use Plaid Balance" }));
-    expect(screen.getByLabelText("Statement Ending Balance ($)").value).toBe("16974.03");
+    fireEvent.click(screen.getByRole("button", { name: "Use Plaid balance" }));
+    expect(screen.getByLabelText("Statement ending balance ($)").value).toBe("16974.03");
+    // The balance carries the feed's own date, not the day the page was opened.
+    expect(screen.getByLabelText("Statement ending date").value).toBe("2026-11-30");
 
     // Open an existing in-progress workspace via fetch mock by switching reconciliations
     // Trigger Auto-Clear Plaid Lines directly after opening workspace
-    await waitFor(() => expect(screen.getByRole("button", { name: "Start Reconciling" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeTruthy());
 
     // Simulate POST /reconciliations returning workspace
     global.fetch = vi.fn((url, opts = {}) => {
@@ -487,9 +528,26 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
       return jsonResponse({});
     });
 
-    fireEvent.submit(screen.getByRole("button", { name: "Start Reconciling" }).closest("form"));
-    expect(await screen.findByRole("button", { name: "Auto-Clear Plaid Lines (1)" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Auto-Clear Plaid Lines (1)" }));
+    fireEvent.submit(screen.getByRole("button", { name: "Start" }).closest("form"));
+    expect(await screen.findByRole("button", { name: "Mark Plaid (1)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Mark Plaid (1)" }));
     await waitFor(() => expect(patchCalls).toEqual([{ lineIds: ["l-plaid"], cleared: true }]));
+  });
+
+  it("opens the Tax basis its link names, keeps it across statements, and drops it for Accrual", async () => {
+    global.fetch = vi.fn((url) => {
+      if (url.endsWith("/status")) return jsonResponse({ enabled: true });
+      if (url.endsWith("/overview")) return jsonResponse({ as_of: "2026-12-19", trial_balance_ok: true, balance_sheet_ok: true });
+      return jsonResponse({ error: "Not needed here" }, 503);
+    });
+    window.history.pushState({}, "", "/admin/accounting?tab=reports&report=pnl&basis=tax");
+    render(<BrowserRouter><AccountingPage /></BrowserRouter>);
+    expect((await screen.findByLabelText("Basis")).value).toBe("tax");
+    expect(global.fetch.mock.calls.some(([url]) => /\/admin\/tax\/pnl\?period=custom&start_date=\d{4}-\d\d-01&end_date=/.test(String(url)))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Balance" }));
+    expect(window.location.search).toBe("?tab=reports&report=balance-sheet&basis=tax");
+    fireEvent.click(screen.getByRole("button", { name: "Income" }));
+    fireEvent.change(await screen.findByLabelText("Basis"), { target: { value: "accrual" } });
+    expect(window.location.search).toBe("?tab=reports&report=pnl");
   });
 });

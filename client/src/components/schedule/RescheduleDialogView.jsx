@@ -154,7 +154,7 @@ export default function RescheduleDialogView({
           {loading ? <ActionFeedback>Finding best dates...</ActionFeedback> : optionsError ? (
             <div role="alert" className="space-y-2">
               <p className="text-ui-body">Could not load suggested dates. You can try again, or pick a custom date and time below.</p>
-              {onRetryOptions && <Button className="w-full sm:w-auto" onClick={onRetryOptions}>Try again</Button>}
+              {onRetryOptions && <Button className="w-full sm:w-auto" onClick={onRetryOptions}>Retry</Button>}
             </div>
           ) : options.length === 0 ? (
             <p className="text-ui-body text-ink-secondary">No suggested dates on route. Pick a custom date and time below.</p>

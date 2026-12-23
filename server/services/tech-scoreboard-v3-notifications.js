@@ -18,7 +18,7 @@ const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
 
 const MAX_SCOREBOARD_PUSHES_PER_DAY = 2;
 const SCOREBOARD_NOTIFICATION_PREFIX = 'scoreboard_';
-const SCOREBOARD_URL = '/admin/timetracking?tab=scoreboard';
+const SCOREBOARD_URL = '/admin/dispatch?tab=scoreboard';
 const gateOn = () => techRewardsScoreboardLive() === true;
 
 function evaluatePushEligibility({ gateEnabled, clockedIn, driving, todayPushCount }) {

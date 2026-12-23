@@ -55,7 +55,7 @@ const row = (name) => screen.findByRole("button", { name: new RegExp(name) });
 const rowFocused = (name) => waitFor(() => expect(screen.getByRole("button", { name: new RegExp(name) })).toHaveFocus());
 const nameBox = () => screen.getByRole("textbox", { name: "Name" });
 const search = () => screen.getByRole("searchbox", { name: "Search" });
-// The list's sections: [heading with its count, the rows]. The open Filters panel is no section.
+// The list's sections: [heading with its count, the rows].
 const sections = () =>
   screen.queryAllByRole("region").filter((region) => region.matches("section")).map((section) => [
     within(section).getByRole("heading").textContent,
@@ -216,7 +216,7 @@ describe("service catalog", () => {
   });
 
   it.each([
-    ["an edit", "?service=roach", "Save Changes"],
+    ["an edit", "?service=roach", "Save"],
     ["a new service", "?service=new", "Create Service"],
   ])("refuses a price finer than a cent on %s, before anything is sent", async (_what, link, save) => {
     renderPage("/admin/service-library" + link);
@@ -319,7 +319,7 @@ describe("service catalog", () => {
     renderPage("/admin/service-library?service=foam");
     await waitFor(() => expect(nameBox()).toHaveValue("Foam Visit"));
     expect(screen.getByRole("spinbutton", { name: "Duration (min)" })).toHaveValue(null);
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
   it("says when the catalog did not load, and tries again", async () => {
@@ -330,7 +330,7 @@ describe("service catalog", () => {
     expect(screen.queryByText("No services found")).not.toBeInTheDocument();
 
     vi.stubGlobal("fetch", working);
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await row("Ant Trail")).toBeInTheDocument();
     expect(screen.queryByText(/unavailable/)).not.toBeInTheDocument();
   });
@@ -343,46 +343,12 @@ describe("service catalog", () => {
     expect(sections()).toEqual([]);
   });
 
-  // The old screens: a category rail, saved views, chips, a phone dropdown and four status buttons.
-  it("keeps one filter, the category with its count, behind Filters, and clears it without clearing the search", async () => {
+  it("has one way to narrow the list, the search, which finds a category by its name", async () => {
     renderPage();
     await row("Ant Trail");
-    const filters = screen.getByRole("button", { name: /^Filters/ });
-    expect(search().compareDocumentPosition(filters) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(filters).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(filters);
-    const category = screen.getByRole("combobox", { name: "Category" });
-    expect([...category.options].map((option) => option.textContent)).toEqual([
-      "All Categories (6)", "Pest Control (3)", "Termite (1)", "Tree & Shrub (1)", "Other (1)",
-    ]);
-
-    fireEvent.change(search(), { target: { value: "visit" } });
-    fireEvent.change(category, { target: { value: "pest_control" } });
-    expect(headings()).toEqual(["Inactive1"]);
-    expect(filters).toHaveTextContent("1");
-
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(search()).toHaveValue("visit");
-    expect(category).toHaveValue("");
-    expect(headings()).toEqual(["Other1", "Inactive1"]);
-    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
-  });
-
-  it("drops a category filter once no service has that category, so All Categories never hides a service", async () => {
-    renderPage();
-    await row("Ant Trail");
-    fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Category" }), { target: { value: "tree_shrub" } });
+    expect(screen.queryByRole("button", { name: /^Filters/ })).not.toBeInTheDocument();
+    fireEvent.change(search(), { target: { value: "tree & shrub" } });
     expect(headings()).toEqual(["Tree & Shrub1"]);
-
-    fireEvent.click(await row("Palm Injection"));
-    fireEvent.change(screen.getByRole("combobox", { name: "Category" }), { target: { value: "pest_control" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled());
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-
-    await waitFor(() => expect(headings()).toEqual(["Pest Control3", "Other1", "Inactive1", "Archived1"]));
-    expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent(/^Filters$/);
   });
 
   it.each(["inactive", "archived", "waveguard", "recurring", "one-time"])("finds by the word %s what its old filter showed", async (word) => {

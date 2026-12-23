@@ -5,6 +5,9 @@ import { cn } from '../ui/cn';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { SearchInput } from '../ui/SearchInput';
+import EmergencyContactsView from '../tech/EmergencyContactsView';
+import LinkCode from './LinkCode';
+import { codeTitle } from '../../lib/quickLinkCodes';
 import PrepGuideForm, { PREP_GUIDE_LINKS, EMAIL_AGAIN_LINKS } from './PrepGuideForm';
 
 // The composers' Quick Links picker: one searchable sheet over links, prep
@@ -15,9 +18,9 @@ import PrepGuideForm, { PREP_GUIDE_LINKS, EMAIL_AGAIN_LINKS } from './PrepGuideF
 // (sitemap-synced website pages + hand-managed rows). Presentation only: the
 // parent owns the library fetch and what happens when a row is picked.
 //
-// Rows flagged `channels` (the review request) ask Text / Email / Both before
-// firing onPick(link, channel) — owner ruling 2026-09-03: a review ask goes
-// out by text, by email, or both, the operator's choice.
+// onCode (owner 2026-12-21): each row also offers Code, which shows the link as a QR code; it returns the link for a
+// row that has no address yet. A row marked codeOnly has no Text, a row marked noCode no Code. With `emergency` set,
+// the emergency numbers sit on top of the list; that screen only calls, it never puts anything in a message.
 
 export const LINK_GROUP_ORDER = [
   ['customer', 'For this customer'],
@@ -26,6 +29,7 @@ export const LINK_GROUP_ORDER = [
   ['howto', 'How-to guides'],
   ['reviews', 'Reviews'],
   ['booking', 'Booking & quotes'],
+  ['labels', 'Product labels'],
   ['app', 'Waves app'],
   ['website', 'Website'],
   ['social', 'Social'],
@@ -102,29 +106,119 @@ function rowBadge(link, busy) {
   return null;
 }
 
+// A form row (prep guides) or a partner without a web page has no link to show.
+const hasCode = (link) => !link.noCode && Boolean(link.dynamic || link.url) && !(link.pestType || link.sendForm);
+
+const opensForm = (link) => Boolean(link.pestType || link.steps || link.sendForm);
+
+function EmergencyRow({ shown, onOpen }) {
+  if (!shown) return null;
+  return (
+    <div className="flex items-center justify-between gap-3 px-5 pb-3 border-b border-zinc-200">
+      <span className="text-ui-body font-medium text-zinc-900">Emergency numbers</span>
+      <Button aria-label="Open emergency numbers" onClick={onOpen}>Open</Button>
+    </div>
+  );
+}
+
+function LinkIcon({ link, className }) {
+  return (
+    <span className={cn("shrink-0 w-8 h-8 rounded-sm bg-zinc-100 text-zinc-700 place-items-center", className)}>
+      {ICONS[link.category] || ICONS.link}
+    </span>
+  );
+}
+
+// A row with its own buttons: Text (or Open, for a form) and Code.
+function ActionRow({ link, busyKey, onText, onCode }) {
+  const verb = opensForm(link) ? "Open" : "Text";
+  return (
+    <div className="flex items-center gap-2 min-h-14 px-5 py-1.5" title={link.title || link.name}>
+      <LinkIcon link={link} className="hidden sm:grid" />
+      <span className="flex-1 min-w-0">
+        <span className="block text-ui-body font-medium text-zinc-900 [overflow-wrap:anywhere]">{link.name}</span>
+        {(link.description || !(link.dynamic || link.category === "labels")) && (
+          <span className="text-ui-caption text-ink-secondary line-clamp-2">{rowSubtitle(link)}</span>
+        )}
+      </span>
+      {!link.codeOnly && (
+        <Button className="shrink-0" disabled={busyKey != null} aria-label={`${verb} ${link.name}`} onClick={() => onText(link)}>
+          {busyKey != null && busyKey === link.key ? "Adding…" : verb}
+        </Button>
+      )}
+      {hasCode(link) && (
+        <Button className="shrink-0" disabled={busyKey != null} aria-label={`Code ${link.name}`} onClick={() => onCode(link)}>Code</Button>
+      )}
+    </div>
+  );
+}
+
+function PickRow({ link, busyKey, onText }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onText(link)}
+      disabled={busyKey != null}
+      title={link.title || link.name}
+      className={cn(
+        "w-full min-h-11 appearance-none border-0 bg-white flex items-center gap-3 text-left px-5 py-3 text-ui-body u-focus-ring",
+        "hover:bg-zinc-50 disabled:opacity-60",
+      )}
+    >
+      <LinkIcon link={link} className="grid" />
+      <span className="flex-1 min-w-0">
+        <span className="block text-ui-body font-medium text-zinc-900 truncate">{link.name}</span>
+        <span className="block text-ui-caption text-ink-secondary truncate">{rowSubtitle(link)}</span>
+      </span>
+      {rowBadge(link, busyKey != null && busyKey === link.key)}
+    </button>
+  );
+}
+
+// One screen inside the sheet, with the way back to the list.
+function SheetScreen({ onBack, disabled = false, children }) {
+  return (
+    <SheetBody>
+      <Button variant="ghost" disabled={disabled} onClick={onBack} className="mb-4">Back</Button>
+      {children}
+    </SheetBody>
+  );
+}
+
+// The rows that open a form to send a customer a guide or email; `noForms` leaves them out.
+const formRows = (noForms) => (noForms ? [] : [...EMAIL_AGAIN_LINKS, ...PREP_GUIDE_LINKS]);
+
+// The sheet's own list, with no screen over it.
+const LIST = {};
+
 export default function InsertLinkSheet({
   open,
   onClose,
   links,
-  loading = false,
-  error = null,
+  loading,
+  error,
   onRetry,
   busyKey = null,
   onPick,
+  onCode,
+  emergency,
   groupCaptions = {},
   recipientSearch = "",
-  prepChannel = "both",
+  prepChannel = "both", noForms,
   layer = 120,
 }) {
   const [query, setQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");
   const [prepGuide, setPrepGuide] = useState(null);
   const [prepSending, setPrepSending] = useState(false);
+  // The code or emergency screen shown over the list: { className, content }.
+  const [screen, setScreen] = useState(LIST);
   const searchRef = useRef(null);
 
   // Fresh search each open — a stale filter from the last insert is never
   // what the operator wants for the next one.
   useEffect(() => {
+    setScreen(LIST);
     if (open && !prepGuide) {
       setQuery("");
       setActiveCategory("all");
@@ -133,16 +227,27 @@ export default function InsertLinkSheet({
 
   // The list remounts after Back; focus only after its input exists.
   useEffect(() => {
-    if (!open || prepGuide) return undefined;
+    if (!open || prepGuide || screen !== LIST) return undefined;
     const t = setTimeout(() => searchRef.current?.focus({ preventScroll: true }), 60);
     return () => clearTimeout(t);
-  }, [open, prepGuide]);
+  }, [open, prepGuide, screen]);
 
   const groups = useMemo(
-    () => buildLinkGroups([...(links || []), ...EMAIL_AGAIN_LINKS, ...PREP_GUIDE_LINKS], query, activeCategory),
-    [links, query, activeCategory],
+    () => buildLinkGroups([...(links || []), ...formRows(noForms)], query, activeCategory),
+    [links, query, activeCategory, noForms],
   );
   const hasQuery = Boolean(query.trim());
+  const Row = onCode ? ActionRow : PickRow;
+  const pickRow = (link) => (opensForm(link) ? setPrepGuide(link) : onPick(link));
+  // Full width: the customer looks at the code, so it covers the inbox behind it.
+  const showCode = (link) => setScreen({
+    className: "!max-w-none",
+    content: <LinkCode name={codeTitle(link)} getUrl={() => link.url || onCode(link)} branded={link.key === "review_request"} />,
+  });
+  const showEmergency = () => setScreen({
+    className: "!max-w-3xl",
+    content: <EmergencyContactsView active reporterId={emergency.reporterId} />,
+  });
   const close = () => {
     if (prepSending) return;
     setPrepGuide(null);
@@ -150,7 +255,7 @@ export default function InsertLinkSheet({
   };
 
   return (
-    <Sheet open={open} onClose={close} width="sm" ariaLabel="Quick Links" layer={layer} keepMounted={!!prepGuide}>
+    <Sheet open={open} onClose={close} width="sm" ariaLabel="Quick Links" layer={layer} className={screen.className} keepMounted={!!prepGuide}>
       <SheetHeader>
         <span className="text-14 font-medium text-zinc-900">Quick Links</span>
         <Button
@@ -164,16 +269,13 @@ export default function InsertLinkSheet({
         </Button>
       </SheetHeader>
       {prepGuide ? (
-        <SheetBody>
-          <Button variant="ghost" disabled={prepSending}
-            onClick={() => setPrepGuide(null)}
-            className="mb-4">
-            Back to Quick Links
-          </Button>
+        <SheetScreen disabled={prepSending} onBack={() => setPrepGuide(null)}>
           <PrepGuideForm active={open} guide={prepGuide} initialSearch={recipientSearch}
             initialChannel={prepChannel} onSendingChange={setPrepSending}
             onInsertSteps={() => { setPrepGuide(null); onPick(prepGuide); }} />
-        </SheetBody>
+        </SheetScreen>
+      ) : screen !== LIST ? (
+        <SheetScreen onBack={() => setScreen(LIST)}>{screen.content}</SheetScreen>
       ) : <>
       <div className="px-5 pt-3 pb-2 border-b border-hairline border-zinc-200 shrink-0">
         <SearchInput
@@ -196,6 +298,7 @@ export default function InsertLinkSheet({
         </div>
       </div>
       <SheetBody className="p-0">
+        <EmergencyRow shown={emergency} onOpen={showEmergency} />
         {/* Groups render from whatever links the parent passed — the
             customer rows are local config, so a library fetch that is still
             loading (or failed) must never take the reschedule/re-service
@@ -210,34 +313,7 @@ export default function InsertLinkSheet({
                   {groupCaptions[key]}
                 </div>
               )}
-              {rows.map((link) => {
-                const busy = busyKey != null && busyKey === link.key;
-                return (
-                  <div key={link.key}>
-                  <button
-                    type="button"
-                    onClick={() => (link.pestType || link.steps || link.sendForm
-                      ? setPrepGuide(link)
-                      : onPick(link))}
-                    disabled={busyKey != null}
-                    title={link.title || link.name}
-                    className={cn(
-                      "w-full min-h-11 appearance-none border-0 bg-white flex items-center gap-3 text-left px-5 py-3 text-ui-body u-focus-ring",
-                      "hover:bg-zinc-50 disabled:opacity-60",
-                    )}
-                  >
-                    <span className="shrink-0 w-8 h-8 rounded-sm bg-zinc-100 text-zinc-700 grid place-items-center">
-                      {ICONS[link.category] || ICONS.link}
-                    </span>
-                    <span className="flex-1 min-w-0">
-                      <span className="block text-ui-body font-medium text-zinc-900 truncate">{link.name}</span>
-                      <span className="block text-ui-caption text-ink-secondary truncate">{rowSubtitle(link)}</span>
-                    </span>
-                    {rowBadge(link, busy)}
-                  </button>
-                  </div>
-                );
-              })}
+              {rows.map((link) => <Row key={link.key} link={link} busyKey={busyKey} onText={pickRow} onCode={showCode} />)}
             </div>
           ))}
         {loading && (

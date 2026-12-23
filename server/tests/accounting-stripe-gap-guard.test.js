@@ -205,7 +205,7 @@ describe('A/R integrity monitoring (dispute-aware overpayment, recursive reversa
     ]);
 
     const exceptions = nightlyPrivate.collectCloseExceptions({
-      stripeClearing: { code: '1050', balanceCents: 0, cleared: true },
+      ledgerGaps: { accounts: [], unposted_expenses: 0, stripe_gap_cents: 0 },
       unreviewedBankCount: 0,
       salesTax: { ending_payable_cents: 0 },
       arIntegrity: summary,
@@ -222,7 +222,7 @@ describe('A/R integrity monitoring (dispute-aware overpayment, recursive reversa
     expect(summary.unavailable).toBe(true);
     expect(summary.error).toMatch(/1100/);
     const exceptions = nightlyPrivate.collectCloseExceptions({
-      stripeClearing: { code: '1050', balanceCents: 0, cleared: true },
+      ledgerGaps: { accounts: [], unposted_expenses: 0, stripe_gap_cents: 0 },
       unreviewedBankCount: 0,
       salesTax: { ending_payable_cents: 0 },
       arIntegrity: summary,
@@ -234,7 +234,7 @@ describe('A/R integrity monitoring (dispute-aware overpayment, recursive reversa
 
   test('collectCloseExceptions never produces a clean close packet when the A/R integrity check fails', () => {
     const exceptions = nightlyPrivate.collectCloseExceptions({
-      stripeClearing: { code: '1050', balanceCents: 0, cleared: true },
+      ledgerGaps: { accounts: [], unposted_expenses: 0, stripe_gap_cents: 0 },
       unreviewedBankCount: 0,
       salesTax: { ending_payable_cents: 0 },
       arIntegrity: { unavailable: true, error: 'db timeout', negative_customer_ar: [], overpaid_invoices: [] },

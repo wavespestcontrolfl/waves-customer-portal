@@ -155,7 +155,7 @@ describe("CallLogTabV2 summary block", () => {
 
   it("renders no summary block for a call without a live-text summary", async () => {
     renderWithCalls([call("call-3", { call_summary: FINAL })]);
-    expect(await screen.findAllByText("+19415550123")).not.toHaveLength(0);
+    expect(await screen.findAllByText("(941) 555-0123")).not.toHaveLength(0);
     expect(screen.queryByText(FINAL)).not.toBeInTheDocument();
     expect(screen.queryByText("Summary from the live call")).not.toBeInTheDocument();
   });
@@ -231,7 +231,7 @@ describe("CallLogTabV2 reload while a summary is being written", () => {
     vi.setSystemTime(NOW);
     const claimed = { early_summary_claimed_at: "2026-11-17T15:00:03.000Z" };
     const { state, callLoads } = renderLive([row(claimed)]);
-    expect(await screen.findAllByText("+19415550123")).not.toHaveLength(0);
+    expect(await screen.findAllByText("(941) 555-0123")).not.toHaveLength(0);
     await vi.advanceTimersByTimeAsync(400); // the search box's first debounce load
     const first = callLoads();
 
@@ -256,7 +256,7 @@ describe("CallLogTabV2 reload while a summary is being written", () => {
       // live text that stopped 10 minutes ago with no claim: the gate was off for it
       row({ stopped_at: "2026-11-17T14:50:30.000Z" }, { id: "call-10", created_at: "2026-11-17T14:45:00.000Z" }),
     ]);
-    expect(await screen.findAllByText("+19415550123")).not.toHaveLength(0);
+    expect(await screen.findAllByText("(941) 555-0123")).not.toHaveLength(0);
     await vi.advanceTimersByTimeAsync(400);
     const first = callLoads();
     await vi.advanceTimersByTimeAsync(SUMMARY_POLL_MS * 4);

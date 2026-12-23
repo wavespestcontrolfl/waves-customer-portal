@@ -1373,6 +1373,8 @@ function isHeldReportCandidate(seq) {
 
 async function preSendSuppressionReason(request, customer) {
   if (request.template_key === "yearly_ask") return "yearly_removed";
+  // A staff member's text goes when they tap Send, never from a retry or the stranded-send cleanup.
+  if (request.triggered_by === "staff_review_text") return "staff-text-not-retried";
   if (customer && customer.deleted_at) return "customer-deleted";
   if (customer && customer.has_left_google_review) return "already-reviewed-flag";
   if (OUTREACH.isAskTemplate(request.template_key) && await isEmailOnlyReviewPref(request.customer_id)) return "email_review_channel";
@@ -5013,14 +5015,13 @@ const ReviewService = {
     // Quick Links manual composer send (owner 10-01 ruling "send anytime"):
     // skips click guard and 72h spacing while preserving consent/opt-out,
     // already-reviewed, and duplicate/unresolved send locks.
-    staffComposer, askContext, eveningCutoff,
+    // approvedPhone (staff review text): the full number the sender approved; any other recipient is refused.
+    staffComposer, askContext, eveningCutoff, approvedPhone,
   }) {
     if (templateId === "yearly_ask") return { ok: false, reason: "yearly_removed", terminal: true };
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
     if (customer.deleted_at) return { ok: false, reason: "deleted", terminal: true };
-    if (customer.has_left_google_review) {
-      return { ok: false, reason: "already_reviewed", terminal: true };
-    }
+    if (customer.has_left_google_review) return { ok: false, reason: "already_reviewed", terminal: true };
     // Send-time guard (services/review-click-guard.js): the customer already
     // tapped a tracked review link since this ask's visit. Runs inside the
     // review-send lock (the sequence runner / sendGatedAsk hold it) so it
@@ -5116,6 +5117,7 @@ const ReviewService = {
     // The SMS identity also waits for a contact's own YES (recipient-optin.js).
     const { resolveServiceContactSmsRecipient } = require("./recipient-optin");
     const contact = await resolveServiceContactSmsRecipient(customer);
+    if (approvedPhone && [contact, await resolveServiceContactSmsRecipient(await db("customers").where({ id: customer.id }).first())].some((c) => c.phone !== approvedPhone)) return { ok: false, reason: "approved_phone_drift", terminal: true };
     const emailContact = getServiceContact(customer);
 
     // Load consent prefs once. Channel resolution is OPT-OUT-AWARE and honors
@@ -5147,7 +5149,7 @@ const ReviewService = {
     const canSms = !!contact.phone && !smsBlocked && !phoneSuppressed;
 
     // A no-link private check-in (resolution_check / satisfaction_confirm) is SMS-only.
-    const noLinkSend = !!(templateId && OUTREACH.NO_LINK_TEMPLATE_KEYS.includes(templateId));
+    const noLinkSend = OUTREACH.NO_LINK_TEMPLATE_KEYS.includes(templateId);
 
     // Email review requests are disabled (owner 2026-12-21): never fall back to
     // email, and keep explicit `review_request_channel === 'email'` blocking SMS
@@ -5417,7 +5419,7 @@ const ReviewService = {
         // that path into the outreach machinery must not silently ADD a
         // customer touch it never had — the Day-3 follow-up is a separate
         // decision for the owner to make, not a side effect of the fold.
-        followup_sent: sequenceId || isNoLinkSms || skipLegacyFollowup || (templateId && OUTREACH.CAP_EXEMPT_TEMPLATE_KEYS.includes(templateId)) ? true : false,
+        followup_sent: sequenceId || isNoLinkSms || skipLegacyFollowup || OUTREACH.CAP_EXEMPT_TEMPLATE_KEYS.includes(templateId) ? true : false,
         expires_at: expiresAt || new Date(Date.now() + 14 * 86400000).toISOString(),
       })
       .returning("*");
@@ -6201,7 +6203,12 @@ const ReviewService = {
    * Returns {outcome: 'in_flight'} | {outcome: 'already_queued', nextAllowedAt,
    * queuedId} | null.
    */
-  async _pendingOneOffAsk(customerId) {
+  async _pendingOneOffAsk(customerId, { shownAskAt } = {}) {
+    // Staff review text: the last ask its sender saw (null = none). Of two people sending at once, the second stops here.
+    if (shownAskAt !== undefined) {
+      const at = await require("./review-ask-history").lastAskOfAnyKindAt(customerId);
+      if (at && !(at <= new Date(shownAskAt))) return { outcome: "newer_ask" };
+    }
     const inFlight = await this._unsentSendingAsk(customerId, { since: new Date(Date.now() - INLINE_CLAIM_STALE_MS) });
     if (inFlight) return { outcome: "in_flight" };
     const queued = await this._queuedOneOffAsk(customerId);
@@ -6497,7 +6504,7 @@ const ReviewService = {
    *
    * @returns {{allowed: boolean, outcome?: string, nextAllowedAt?: *}}
    */
-  async checkUnscheduledAskGates(customerId, { isAsk = true, staffComposer = false, allowActiveSequence } = {}) {
+  async checkUnscheduledAskGates(customerId, { isAsk = true, staffComposer = false, allowActiveSequence, shownAskAt } = {}) {
     if (!isAsk) return { allowed: true };
     if (!staffComposer && !allowActiveSequence && await this._activeCadenceFor(customerId)) return { allowed: false, outcome: "in_cadence" };
 
@@ -6511,7 +6518,7 @@ const ReviewService = {
       }
     }
 
-    const pendingOneOff = await this._pendingOneOffAsk(customerId);
+    const pendingOneOff = await this._pendingOneOffAsk(customerId, { shownAskAt });
     if (pendingOneOff) return { allowed: false, ...pendingOneOff };
     return { allowed: true };
   },
@@ -6564,7 +6571,7 @@ const ReviewService = {
     skipLegacyFollowup = false,
     canonicalTemplate = false,
     strictChannel = false,
-    staffComposer, allowActiveSequence,
+    staffComposer, allowActiveSequence, technicianId, scheduledServiceId, approvedPhone, shownAskAt,
   }) {
     const customer = customerArg
       || (customerId ? await db("customers").where({ id: customerId }).first() : null);
@@ -6587,7 +6594,7 @@ const ReviewService = {
       // reuse, and the active-cadence block. getDeliveredAskStats ignores them.
       const isAsk = OUTREACH.isAskTemplate(templateId);
 
-      const gate = await this.checkUnscheduledAskGates(cid, { isAsk, staffComposer: Boolean(staffComposer), allowActiveSequence });
+      const gate = await this.checkUnscheduledAskGates(cid, { isAsk, staffComposer: Boolean(staffComposer), allowActiveSequence, shownAskAt });
       if (!gate.allowed) {
         return { outcome: gate.outcome, nextAllowedAt: gate.nextAllowedAt };
       }
@@ -6641,7 +6648,7 @@ const ReviewService = {
         techName: tName,
         serviceType: svcType,
         serviceDate: svcDate,
-        serviceRecordId,
+        serviceRecordId, technicianId, scheduledServiceId, approvedPhone,
         triggeredBy,
         manageRetryVia,
         skipLegacyFollowup,
@@ -6698,7 +6705,7 @@ const ReviewService = {
           }
           return { outcome: "deferred", nextAllowedAt: persistedRetryAt, requestId: touch.requestId };
         }
-        return { outcome: "deferred", nextAllowedAt: touch.nextAllowedAt, requestId: touch.requestId };
+        return { outcome: "deferred", reason: touch.reason, uncertain: touch.uncertain, nextAllowedAt: touch.nextAllowedAt, requestId: touch.requestId };
       }
       if (touch.blocked || touch.terminal) {
         return { outcome: "blocked", code: touch.code || null, reason: touch.reason || null, nextAllowedAt: touch.nextAllowedAt || null,
@@ -6717,10 +6724,10 @@ const ReviewService = {
           .first("scheduled_for")
           .catch(() => null);
         if (retryRow?.scheduled_for) {
-          return { outcome: "send_failed", code: touch.code || null, reason: touch.reason || null };
+          return { outcome: "send_failed", code: touch.code || null, reason: touch.reason || null, requestId: touch.requestId };
         }
       }
-      return { outcome: "error", code: touch.code || null, reason: touch.reason || null };
+      return { outcome: "error", code: touch.code || null, reason: touch.reason || null, requestId: touch.requestId };
     }, { recordHealth: false });
 
     if (result && result.skipped) {
@@ -8780,6 +8787,7 @@ ReviewService.firstAskOptOutReasons = firstAskOptOutReasons;
 ReviewService.alreadyReviewedForVisit = alreadyReviewedForVisit;
 ReviewService.reserveSendableReviewSms = reserveSendableReviewSms;
 ReviewService.resultsVisitSkip = resultsVisitSkip;
+ReviewService.resultsVisitSkipFor = resultsVisitSkipFor; // visit-review-code.js
 
 // The review page reads the same delivered-ask evidence the sender trusts.
 ReviewService.reviewAskDeliveryEvidenceFor = reviewAskDeliveryEvidenceFor;

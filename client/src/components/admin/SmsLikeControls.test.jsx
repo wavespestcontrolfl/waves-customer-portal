@@ -61,3 +61,12 @@ it("offers the Like button to an admin and to an unknown role, never to a techni
   render(<OfficeLikeButton messageId="m1" customerName="Pat" />);
   expect(screen.getByRole("button", { name: "Text a thumbs-up to Pat" })).toBeInTheDocument();
 });
+
+// Owner 2026-12-23: the like is a thumbs-up, not the word.
+it("shows the like as a thumbs-up icon with no visible word", () => {
+  localStorage.clear();
+  render(<OfficeLikeButton messageId="m1" customerName="Pat" />);
+  const button = screen.getByRole("button", { name: "Text a thumbs-up to Pat" });
+  expect(button.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  expect(button.textContent).toBe("");
+});

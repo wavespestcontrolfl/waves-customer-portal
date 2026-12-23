@@ -38,7 +38,7 @@ import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
 import OnSiteContactFields, { onSiteContactPayload, optionalOnSiteField, savedServiceContactsOf } from './OnSiteContactFields';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
-import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
+import { useIsTechnicianLogin } from '../../hooks/useStaffCallAccess';
 import SlotConflictNotice from './SlotConflictNotice';
 import CallBookingConflictNotice from './CallBookingConflictNotice';
 import CancelCallNotice from './CancelCallNotice';
@@ -672,6 +672,10 @@ export function bookingPropertyTarget(property) {
     lat: lat !== undefined && lng !== undefined ? lat : undefined,
     lng: lat !== undefined && lng !== undefined ? lng : undefined,
   };
+}
+
+function bestTimesPropertyId(addressOnly, property) {
+  return addressOnly ? undefined : (property?.id || undefined);
 }
 
 export function formatBookingPropertyAddress(property) {
@@ -2169,7 +2173,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // The address ask is derived from a call and read from /admin/triage, an
   // owner-only route (technician allow-list, 2026-10-02): a technician login
   // neither looks it up nor re-checks it at submit.
-  const canReadAddressAsk = useCanAccessCalls();
+  const canReadAddressAsk = !useIsTechnicianLogin();
   const { addressAsk, addressAskPending, setAddressAsk } = useAddressAskLookup(canReadAddressAsk ? selectedCustomer?.id : null);
   const addressAskNoticeRef = useRef(null);
   const propertyPickerActive = bookingPropertyState === 'ready';
@@ -2208,7 +2212,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // Debounced Service Library search (picker mode drops hidden-description noise and ranks title matches first).
   useEffect(() => {
     const q = cleanSearchInput(serviceSearch);
-    if (!q) { setServiceResults([]); setServiceLoading(false); return; }
+    setServiceResults([]);
+    if (!q) { setServiceLoading(false); return; }
     setServiceLoading(true);
     // A response belongs to the customer + query that asked for it (codex
     // r27): once either changes, the superseded request's response is
@@ -2247,7 +2252,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           retiredForSale: s.retired_for_sale === true,
         })));
       } catch {
-        if (!superseded) setServiceResults([]);
+        if (!superseded) setServiceResults(null); // null = the search failed
       } finally {
         if (!superseded) setServiceLoading(false);
       }
@@ -3592,6 +3597,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const doSearch = async (val) => {
     setCustomerSearch(val);
     setCustomerSearchError('');
+    setCustomerResults([]);
     const seq = ++customerSearchSeqRef.current;
     if (val.trim().length >= 2) {
       setCustomerLoading(true);
@@ -3601,13 +3607,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         setCustomerResults(r.customers || []);
       } catch {
         if (seq !== customerSearchSeqRef.current) return;
-        setCustomerResults([]);
         setCustomerSearchError('Could not search customers. Try again.');
       } finally {
         if (seq === customerSearchSeqRef.current) setCustomerLoading(false);
       }
     } else {
-      setCustomerResults([]);
       setCustomerLoading(false);
     }
   };
@@ -4715,7 +4719,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // One search answers the open-times box.
   const { availability } = useBestTimes({
     date: apptDate ? String(apptDate).split('T')[0] : null,
-    customerId: selectedCustomer?.id,
+    customerId: selectedCustomer?.id, propertyId: bestTimesPropertyId(addressOnlyTimes, selectedBookingProperty),
     addressOnly: addressOnlyTimes,
     // Rank at the CHOSEN property, not the customer's primary.
     address: bestTimesTarget.address,
@@ -6184,7 +6188,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         <div role="alert" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, color: D.red }}>
                           <span>The calls did not load. Book waits until they do.</span>
                           <button type="button" onClick={() => setNewCallerCallsAttempt((n) => n + 1)} style={{ minHeight: 44, padding: '8px 14px', background: 'none', color: D.text, border: `1px solid ${D.border}`, borderRadius: 6, fontSize: 14, cursor: 'pointer' }}>
-                            Try again
+                            Retry
                           </button>
                         </div>
                       ) : newCallerCalls === null ? (

@@ -5,6 +5,11 @@
 // `reserviceAnswers`. A failed read never holds Complete. Synthetic data only.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+// The visit has no saved photos yet.
+vi.mock('../../lib/service-photo-recovery', async (original) => ({
+  ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
+}));
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FastCompleteLawnReserviceSheet from './FastCompleteLawnReserviceSheet';
 
@@ -82,7 +87,7 @@ function tapRequired() {
   fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
   fireEvent.click(within(within(screen.getByRole('group', { name: 'Celsius WG' })).getByRole('group', { name: 'Where' })).getByRole('button', { name: 'Front lawn' }));
 }
-const completeButton = () => screen.getByRole('button', { name: 'Complete lawn re-service' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const HINT = 'Answer each item in They told us.';
 const card = (label) => screen.getByRole('group', { name: label });
 const tap = (scope, name) => fireEvent.click(within(scope).getByRole('button', { name }));
@@ -206,7 +211,7 @@ describe('flag on', () => {
     expect(completeButton().disabled).toBe(false);
     // Turn the product off again on the sheet.
     fireEvent.click(within(screen.getByRole('heading', { name: 'Products used' }).closest('section')).getByRole('button', { name: /^Celsius WG/ }));
-    expect(screen.queryByRole('button', { name: 'Complete lawn re-service' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeTruthy();
     expect(within(first).getByRole('button', { name: 'Treated' }).disabled).toBe(true);
     expect(screen.getByText(/Select at least one product|Answer each item/)).toBeTruthy();
     // Back on: the old pick is gone, so the item needs a product again.

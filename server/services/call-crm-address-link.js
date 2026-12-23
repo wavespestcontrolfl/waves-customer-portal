@@ -12,9 +12,11 @@ const { isMembershipCustomerRow } = require('./waveguard-existing-services');
 const { lockSmsPhone } = require('../utils/customer-comms-lock');
 const { recordAuditEvent } = require('./audit-log');
 const { normalizeNamePart, sameFirstName } = require('../utils/name-match');
-const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
+const { KNOWN_CALLER_PHONE_COLS, voiceKnownCallerPhoneClause } = require('../utils/known-caller-phone');
 const { phoneIdentityKey, phoneMatchDigits, isImpossibleNanpPhone, toE164 } = require('../utils/phone');
 const { premiseUnitKey, unitLineValueKey, normalizeUnitLine, unitAnywhereOnLine } = require('../utils/address-normalizer');
+const { combinedUnitsOnFile } = require('../utils/combined-units');
+const { buyerOrMoveInVeto, splitTurns } = require('./call-move-in-veto');
 
 const AUTO_LINK_SOURCE = 'call_crm_address_link';
 const AUDIT_ACTION = 'call.crm_address_auto_link';
@@ -25,10 +27,7 @@ const SKIPPED_CALL_NATURES = new Set(['job_applicant', 'vendor_or_partner', 'spa
 const AGENT_ROLES = new Set(['property_manager', 'real_estate_agent', 'realtor', 'lender', 'builder', 'contractor', 'title_agent']);
 const HOUSEHOLD_CALLER_ROLES = new Set(['spouse_partner', 'family_member', 'tenant']);
 const AUTO_LINK_PHONE_SQL = "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(service_preferences->'auto_linked_sms_contacts') = 'array' THEN service_preferences->'auto_linked_sms_contacts' ELSE '[]'::jsonb END) elem WHERE regexp_replace(COALESCE(elem->>'phone_key', elem->>'phone', ''), '[^0-9]', '', 'g') = ANY(?::text[]))";
-const BUYER_OR_MOVE_IN_RE = /\b(?:bought|buying|purchased|purchasing|closing\s+on|just\s+closed|closed\s+on|new\s+owner|new\s+homeowner|previous\s+owner|prior\s+owner|old\s+owner|former\s+owner|last\s+owner|just\s+moved\s+in|moving\s+in)\b/i;
 const EXPLICIT_OWNERSHIP_RE = /\b(?:it(?:'s|\s+is)\s+my\s+(?:own\s+)?(?:propert(?:y|ies)|house|home|duplex|unit|building)|my\s+own\s+(?:propert(?:y|ies)|house|home|duplex)|i\s+own\s+(?:it|the\s+(?:house|home|propert(?:y|ies)|duplex|unit|building)|both\s+(?:units|properties|sides)))\b/i;
-const CALLER_LABEL_RE = /^(?:caller|customer)\s*:\s*(.*)$/i;
-const ANY_SPEAKER_LABEL_RE = /^[a-z][a-z0-9 _-]{0,20}\s*:/i;
 const trimStr = (v) => String(v ?? '').trim();
 const zip5Of = (v) => (trimStr(v).match(/\d{5}/) || [''])[0];
 const cityKeyOf = (v) => trimStr(v).toLowerCase().replace(/[^a-z]/g, '');
@@ -36,6 +35,8 @@ const fullPremiseUnitKey = (line1, line2) => premiseUnitKey(line1, line2) || uni
 const escapeRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function crmAddressMatchesStrictly(addr, row) {
   if (!statedAddressCorroborates(addr, row)) return false;
+  // Several units on file: the unit was already checked against the set, and no stated unit still matches.
+  if (combinedUnitsOnFile(row.address_line1, row.address_line2)) return true;
   const onFileUnit = fullPremiseUnitKey(row.address_line1, row.address_line2);
   if (!onFileUnit) return true;
   const statedUnit = fullPremiseUnitKey(addr.street_line_1, addr.street_line_2);
@@ -136,14 +137,7 @@ function classifyCandidateName(callerFirst, callerLast, candidate) {
 }
 
 function scrubAddressAndAgentSpeech(rawText, statedAddresses = []) {
-  const callerLines = [];
-  let inCallerTurn = false;
-  for (const rawLine of String(rawText || '').split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    const callerHit = trimmed.match(CALLER_LABEL_RE);
-    if (callerHit) { inCallerTurn = true; callerLines.push(callerHit[1]); } else if (ANY_SPEAKER_LABEL_RE.test(trimmed)) { inCallerTurn = false; } else if (inCallerTurn && trimmed) { callerLines.push(trimmed); }
-  }
-  let scrubbed = callerLines.join('\n');
+  let scrubbed = splitTurns(rawText).caller;
   for (const addr of (Array.isArray(statedAddresses) ? statedAddresses : [])) {
     for (const part of [addr?.street_line_1, addr?.city]) {
       const clean = trimStr(part);
@@ -177,7 +171,7 @@ function precheckSkipReason(p) {
   if (!p.callerPhone || isImpossibleNanpPhone(p.callerPhone)) return 'invalid_phone';
   if (p.phoneOwnedElsewhere) return 'phone_owned_elsewhere';
   if (p.isSpam || SKIPPED_CALL_NATURES.has(p.callNature)) return 'non_customer_nature';
-  if (p.callerRole === 'home_buyer' || BUYER_OR_MOVE_IN_RE.test(p.vetoText)) return 'buyer_or_move_in_language';
+  if (p.buyerOrMoveIn) return 'buyer_or_move_in_language';
   return null;
 }
 function decideNameMatchedTier({ callerFirst, callerLast, callerRole, nameMatched, fullNameMatched }) {
@@ -221,9 +215,9 @@ function decideCrmAddressLink(rawParams) {
   const hasV2 = Boolean(params.v2Extraction && typeof params.v2Extraction === 'object');
   const callNature = trimStr(params.v2Extraction?.call_nature).toLowerCase();
   const callerRole = trimStr(params.v2Extraction?.caller?.relationship_to_property).toLowerCase();
-  const vetoText = [params.transcript, params.callSummary].filter(Boolean).join('\n');
+  const buyerOrMoveIn = buyerOrMoveInVeto({ transcript: params.transcript, callSummary: params.callSummary, callerRole });
   const callerText = scrubAddressAndAgentSpeech(params.transcript, params.statedAddresses);
-  const skip = precheckSkipReason({ isOutbound: Boolean(params.isOutbound), isVoicemail: Boolean(params.isVoicemail), aniCannotText: Boolean(params.aniCannotText), missingV2: !hasV2, callerIdDisclaimed: params.v2Extraction?.caller?.caller_id_disclaimed === true, isSpam: Boolean(params.isSpam || params.v2Extraction?.is_spam === true), callerPhone: params.callerPhone, phoneOwnedElsewhere: Boolean(params.phoneOwnedElsewhere), callNature, callerRole, vetoText });
+  const skip = precheckSkipReason({ isOutbound: Boolean(params.isOutbound), isVoicemail: Boolean(params.isVoicemail), aniCannotText: Boolean(params.aniCannotText), missingV2: !hasV2, callerIdDisclaimed: params.v2Extraction?.caller?.caller_id_disclaimed === true, isSpam: Boolean(params.isSpam || params.v2Extraction?.is_spam === true), callerPhone: params.callerPhone, phoneOwnedElsewhere: Boolean(params.phoneOwnedElsewhere), callNature, buyerOrMoveIn });
   if (skip) return { action: 'skip', reason: skip };
   if (params.ambiguousBareStreetCities.length) return { action: 'skip', reason: 'ambiguous_crm_city' };
   if (!params.candidates.length) return { action: 'skip', reason: 'no_crm_address_match' };
@@ -238,29 +232,45 @@ function hasPendingCrmAddressContactOnly(row, canonKey) {
   return autoLinkedContactsOf(parseJsonObject(row.service_preferences)).some((e) => e.source === AUTO_LINK_SOURCE && phoneIdentityKey(e.phone_key || e.phone) === canonKey);
 }
 const rowOwnsCanonKey = (row, canonKey) => KNOWN_CALLER_PHONE_COLS.some((c) => phoneIdentityKey(row[c]) === canonKey) || autoLinkedContactsOf(parseJsonObject(row.service_preferences)).some((e) => phoneIdentityKey(e.phone_key || e.phone) === canonKey);
-async function inspectExistingPhoneOwnership(conn, callerAni) {
-  const canonKey = phoneIdentityKey(callerAni);
-  const forms = phoneMatchDigits(callerAni);
-  if (!canonKey || !forms.length) return { phoneOwnedElsewhere: false, alreadyHeldCustomerId: null };
+// Every live customer (up to five) who has this number in any way, one still waiting to be confirmed included.
+async function phoneOwners(conn, phone) {
+  const canonKey = phoneIdentityKey(phone);
+  const forms = phoneMatchDigits(phone);
+  if (!canonKey || !forms.length) return [];
   const colFrag = KNOWN_CALLER_PHONE_COLS.map((c) => `regexp_replace(COALESCE(${c}, ''), '[^0-9]', '', 'g') = ANY(?::text[])`).join(' OR ');
   const rows = await conn('customers').whereNull('deleted_at').whereRaw(`(${colFrag} OR ${AUTO_LINK_PHONE_SQL})`, [...KNOWN_CALLER_PHONE_COLS.map(() => forms), forms]).select('id', 'service_preferences', ...KNOWN_CALLER_PHONE_COLS).limit(5);
-  const owners = (rows || []).filter((r) => rowOwnsCanonKey(r, canonKey));
+  return (rows || []).filter((r) => rowOwnsCanonKey(r, canonKey));
+}
+async function inspectExistingPhoneOwnership(conn, callerAni) {
+  const canonKey = phoneIdentityKey(callerAni);
+  const owners = await phoneOwners(conn, callerAni);
   if (!owners.length) return { phoneOwnedElsewhere: false, alreadyHeldCustomerId: null };
   if (owners.length === 1 && hasPendingCrmAddressContactOnly(owners[0], canonKey)) return { phoneOwnedElsewhere: false, alreadyHeldCustomerId: String(owners[0].id) };
   return { phoneOwnedElsewhere: true, alreadyHeldCustomerId: null };
+}
+// What this customer's record says of a number: 'confirmed', 'waiting' (linked, nobody confirmed it) or 'none'.
+async function numberStateOn(conn, customerId, phone) {
+  const row = customerId && await conn('customers').where({ id: customerId }).whereNull('deleted_at').first('service_preferences', ...KNOWN_CALLER_PHONE_COLS);
+  if (!row || !rowOwnsCanonKey(row, phoneIdentityKey(phone))) return 'none';
+  const { sql, bindings } = voiceKnownCallerPhoneClause(phone);
+  return (await conn('customers').where({ id: customerId }).whereRaw(sql, bindings).first('id')) ? 'confirmed' : 'waiting';
 }
 const isCallLinkedByCrmAddressMeta = (call, customerId) => Boolean(call && customerId && parseJsonObject(call.metadata).crm_address_link?.linked === true && !parseJsonObject(call.metadata).customer_link_override);
 const isCallLinkedByCrmAddress = (call, customerId, linkedThisPass = false) => Boolean(linkedThisPass || isCallLinkedByCrmAddressMeta(call, customerId));
 const verifiedCustomerIdForCall = (call, customerId, linkedThisPass = false) => (isCallLinkedByCrmAddress(call, customerId, linkedThisPass) ? null : customerId);
 const effectiveLinkedCustomerId = (res, current) => (res?.linked ? res.customerId : current);
 const shouldCheckFamilyCard = (buyerPromotedAsCustomer, crmAddrLink) => !buyerPromotedAsCustomer && !crmAddrLink?.linked;
-function resolveBookingGateForPending(pending, { v2SmsBlocked, v2EmailBlocked, genericBookingUnbookable, inboundCanCreate, outboundCanCreate, isOutbound, serviceResolution }) {
+// `bookingAllowed` (GATE_CALL_NEW_NUMBER_BOOKING) lets a strong link book, and nothing else: every other output stays held.
+function resolveBookingGateForPending(pending, { v2SmsBlocked, v2EmailBlocked, genericBookingUnbookable, inboundCanCreate, outboundCanCreate, isOutbound, serviceResolution }, bookingAllowed = false) {
+  const held = pending && !bookingAllowed;
   const fallbackReason = isOutbound ? 'outbound_call' : (genericBookingUnbookable ? 'generic_service_fallback_unavailable' : serviceResolution.reason);
-  return { v2SmsBlocked: pending || v2SmsBlocked, v2EmailBlocked: pending || v2EmailBlocked, canCreate: !genericBookingUnbookable && !pending && (inboundCanCreate || outboundCanCreate), skippedReason: pending ? 'pending_crm_address_link' : fallbackReason };
+  return { v2SmsBlocked: pending || v2SmsBlocked, v2EmailBlocked: pending || v2EmailBlocked, canCreate: !genericBookingUnbookable && !held && (inboundCanCreate || outboundCanCreate), mayPickFlexTime: !genericBookingUnbookable && !pending && (inboundCanCreate || outboundCanCreate), skippedReason: held ? 'pending_crm_address_link' : fallbackReason };
 }
-function resolvePendingCrmLinkState({ call, customerId, linkedThisPass = false, callerPhoneUnverified = false, callSecondaryContacts = [] }) {
-  const pending = isCallLinkedByCrmAddress(call, customerId, linkedThisPass);
-  return { pending, verifiedCustomerId: pending ? null : customerId, callerPhoneUnverified: pending ? true : Boolean(callerPhoneUnverified), callSecondaryContacts: pending ? [] : callSecondaryContacts, verifiedProcToken: (token) => (pending ? null : token), applyCommsHold: (sms, email) => (pending ? { v2SmsBlocked: true, v2EmailBlocked: true } : { v2SmsBlocked: sms, v2EmailBlocked: email }), resolveBookingGate: (args) => resolveBookingGateForPending(pending, args), shouldFileSkippedBookingCard: () => pending };
+// `secondPhone`: a link by a staff-saved second phone (call-second-phone.js) is held the same way.
+function resolvePendingCrmLinkState({ call, customerId, linkedThisPass = false, secondPhone = {}, callerPhoneUnverified = false, callSecondaryContacts = [], bookingAllowed = false }) {
+  const pending = secondPhone.held || isCallLinkedByCrmAddress(call, customerId, linkedThisPass);
+  const mayBook = secondPhone.mayBook || bookingAllowed;
+  return { pending, secondPhone, verifiedCustomerId: pending ? null : customerId, callerPhoneUnverified: pending ? true : Boolean(callerPhoneUnverified), callSecondaryContacts: pending ? [] : callSecondaryContacts, verifiedOnly: (fn) => (pending ? null : fn()), verifiedProcToken: (token) => (pending ? null : token), applyCommsHold: (sms, email) => (pending ? { v2SmsBlocked: true, v2EmailBlocked: true } : { v2SmsBlocked: sms, v2EmailBlocked: email }), resolveBookingGate: (args) => resolveBookingGateForPending(pending, args, mayBook), shouldFileSkippedBookingCard: () => pending, mayMoveVisit: (makeup) => !pending && makeup.action === 'apply' };
 }
 function buildPendingCallContactPrefs(rawPrefs, { e164, key, extracted, decision, callId }) {
   const prefs = { ...parseJsonObject(rawPrefs) };
@@ -286,6 +296,12 @@ async function lockAndVerifyCallInTrx(trx, call, procToken, targetId) {
   if (row.customer_id && String(row.customer_id) !== String(targetId)) return { ok: false, claimLost: true, reason: 'claim_lost' };
   if (await operatorClosedCard(trx, call.id)) return { ok: false, claimLost: false, reason: 'operator_closed_card' };
   return { ok: true, row };
+}
+// Locks the call's row: is it still linked to this customer by the match, with no override? claimLost: a newer pass owns it.
+async function lockCallStillLinked(trx, { call, procToken }, customerId) {
+  const { ok, row } = await lockAndVerifyCallInTrx(trx, call, procToken, customerId);
+  if (ok) return { linked: String(row.customer_id) === String(customerId) && isCallLinkedByCrmAddressMeta(row, customerId) };
+  return { linked: false, claimLost: !await trx('call_log').where({ id: call.id, processing_token: procToken }).first('id') };
 }
 async function evaluateDecision(conn, ctx) {
   const { phoneOwnedElsewhere, alreadyHeldCustomerId } = await inspectExistingPhoneOwnership(conn, ctx.normalizedAni);
@@ -331,6 +347,13 @@ async function runCallCrmAddressLink(rawOpts) {
     return { linked: false, mode, reason: 'lookup_error' };
   }
 }
+// What the matcher says about this call now, writing nothing. `address` is judged in place of the ones the caller stated.
+async function currentCrmLinkDecision(conn, rawOpts, address = null) {
+  const opts = { ...DEFAULT_RUN_OPTS, ...rawOpts };
+  const statedAddresses = collectStatedAddresses(address ? { statedAddress: address } : opts);
+  if (!statedAddresses.length || opts.customerLinkOverride || await operatorClosedCard(conn, opts.call.id)) return { action: 'skip', reason: 'not_eligible' };
+  return (await evaluateDecision(conn, { ...opts, normalizedAni: toE164(opts.callerAni) || opts.callerAni, statedAddresses })).decision;
+}
 async function executeCallCrmAddressLink(ctx) {
   if (ctx.call?.id && await operatorClosedCard(ctx.conn, ctx.call.id)) return { linked: false, mode: ctx.mode, reason: 'operator_closed_card' };
   const { decision, candidateCount } = await evaluateDecision(ctx.conn, ctx);
@@ -346,6 +369,6 @@ async function executeCallCrmAddressLink(ctx) {
 }
 
 module.exports = {
-  AUTO_LINK_SOURCE, AUDIT_ACTION, MAX_AUTO_LINKED_CONTACTS, collectStatedAddresses, findCrmAccountsByStatedAddresses, decideCrmAddressLink, runCallCrmAddressLink, isCallLinkedByCrmAddressMeta, isCallLinkedByCrmAddress, verifiedCustomerIdForCall, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState,
-  _test: { BUYER_OR_MOVE_IN_RE, EXPLICIT_OWNERSHIP_RE, AGENT_ROLES, HOUSEHOLD_CALLER_ROLES, corroboratesAccountHolder, isBareStreetAmbiguousInCrm, hasPendingCrmAddressContactOnly, scrubAddressAndAgentSpeech, buildPendingCallContactPrefs },
+  AUTO_LINK_SOURCE, AUDIT_ACTION, MAX_AUTO_LINKED_CONTACTS, collectStatedAddresses, findCrmAccountsByStatedAddresses, decideCrmAddressLink, runCallCrmAddressLink, currentCrmLinkDecision, lockCallStillLinked, phoneOwners, numberStateOn, isCallLinkedByCrmAddressMeta, isCallLinkedByCrmAddress, inspectExistingPhoneOwnership, verifiedCustomerIdForCall, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState,
+  _test: { EXPLICIT_OWNERSHIP_RE, AGENT_ROLES, HOUSEHOLD_CALLER_ROLES, corroboratesAccountHolder, isBareStreetAmbiguousInCrm, hasPendingCrmAddressContactOnly, scrubAddressAndAgentSpeech, buildPendingCallContactPrefs },
 };

@@ -321,11 +321,20 @@ describe('NEW lead_webhook solo residential pest 3-plan frequency ladder', () =>
     );
     expect(bundleDraft.estimateData.engineInputs).toBeUndefined();
 
-    // 3. One-time pest excluded
+    // 3. PR C (owner ruling 2026-12-21): NEW residential one-time general pest gets the
+    //    dual-option 3-plan ladder (one-time preselected + showOneTimeOption=true);
+    //    specialty one-time pests (e.g. roach) stay excluded.
     const oneTimeDraft = await buildAutomatedLeadDraftEstimate(
       buildReferenceLeadInput({ serviceInterest: 'One-Time Pest Control' }),
     );
-    expect(oneTimeDraft.estimateData.engineInputs).toBeUndefined();
+    expect(oneTimeDraft.showOneTimeOption).toBe(true);
+    expect(oneTimeDraft.estimateData.initialServiceMode).toBe('one_time');
+    expect(oneTimeDraft.estimateData.engineInputs?.services?.pest?.frequency).toBe('quarterly');
+
+    const oneTimeRoachDraft = await buildAutomatedLeadDraftEstimate(
+      buildReferenceLeadInput({ serviceInterest: 'One-Time Roach Treatment' }),
+    );
+    expect(oneTimeRoachDraft.estimateData.engineInputs).toBeUndefined();
 
     // 4. Explicit non-quarterly pest requests excluded (never overwrite requested cadence with quarterly default)
     for (const interest of ['Monthly Pest Control', 'Bi-Monthly Pest Control', 'Semi-annual Pest Control']) {

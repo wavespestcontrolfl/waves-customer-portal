@@ -50,6 +50,45 @@ const ATTACHED_INVOICE_FIELDS = {
   ],
 };
 
+describe('what a technician sees of the money', () => {
+  // The sheet draws in a portal, so the whole page is read.
+  const show = (over = {}, props = {}) => { render(<MobileAppointmentDetailSheet adminActions={false} onClose={() => {}} service={{
+    ...BASE_SERVICE,
+    billingLane: { mode: 'per_application', prediction: { kind: 'invoice', amount: 115, breakdown: [{ serviceType: 'Lawn Care', amount: 40 }, { serviceType: 'Pest Control', amount: 75 }] } },
+    serviceAddons: [{ id: 'a1', serviceName: 'Wasp Treatment', estimatedPrice: 40 }], ...over,
+  }} {...props} />); return { container: document.body }; };
+
+  it('no price on a visit on another day, and still the add-on', () => {
+    const { container } = show();
+    expect(screen.getByText('Wasp Treatment')).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/\$\d/);
+  });
+
+  it('no prepaid amount', () => {
+    const { container } = show({ prepaidAmount: 115, prepaidMethod: 'card' });
+    expect(container).toHaveTextContent('Prepaid via card — no charge needed');
+    expect(container.textContent).not.toMatch(/\$\d/);
+  });
+
+  it('only the total on the day there is something to collect', () => {
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    const { container } = show({ scheduledDate: today });
+    expect(container.textContent.match(/\$[\d.]+/g)).toEqual(['$115.00']);
+  });
+
+  it('the balance due on an invoice, not its lines', () => {
+    const { container } = show(ATTACHED_INVOICE_FIELDS);
+    expect(container).toHaveTextContent('$214.00');
+    expect(container).not.toHaveTextContent('one-time setup fee');
+  });
+
+  it('the office keeps every price', () => {
+    const { container } = show({}, { adminActions: true });
+    expect(container).toHaveTextContent('$40.00');
+    expect(container).toHaveTextContent('$75.00');
+  });
+});
+
 describe('MobileAppointmentDetailSheet invoice-on-file block', () => {
   it('routes a no-charge project visit with an open invoice through checkout', () => {
     const onCompleteService = vi.fn();

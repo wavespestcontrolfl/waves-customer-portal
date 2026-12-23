@@ -97,7 +97,7 @@ describe("timesheet tab", () => {
     return calls;
   }
   const mount = async () => {
-    render(<TimesheetTab showToast={() => {}} onOpenApprovals={() => {}} />);
+    render(<TimesheetTab weekStart="2026-10-26" showToast={() => {}} />);
     await waitFor(() => expect(screen.getByText("Field Tech")).toBeInTheDocument());
   };
 
@@ -110,15 +110,6 @@ describe("timesheet tab", () => {
     const labels = Array.from(table.querySelectorAll("tbody tr")[0].querySelectorAll("td")).map((cell) => cell.getAttribute("data-label"));
     expect(labels).toEqual([null, "Mon, Oct 26", "Tue, Oct 27", "Wed, Oct 28", "Thu, Oct 29", "Fri, Oct 30", "Sat, Oct 31", "Sun, Nov 1", "Total", "OT", "Status"]);
     expect(within(table).getByText("Pending")).toBeInTheDocument();
-  });
-
-  // Owner 2026-12-20: short button words, and a row of buttons never drops to a second row.
-  it("keeps the two week actions short and on one swipe row", async () => {
-    stubTimesheet({ rows: [] });
-    await mount();
-    const row = screen.getByRole("button", { name: "Approve week" }).parentElement;
-    expect(row.classList.contains("u-scroll-strip")).toBe(true);
-    expect(Array.from(row.querySelectorAll("button")).map((button) => button.textContent)).toEqual(["Approve week", "Export CSV"]);
   });
 
   it("shows the paid hours of a stored lunch, and a no lunch marker", async () => {
@@ -196,9 +187,10 @@ describe("approvals tab", () => {
     ...extra,
   });
   const mount = async (weekly, dailies = []) => {
-    vi.stubGlobal("fetch", vi.fn(async (url) => (String(url).includes("/week-detail")
-      ? json({ dailies, entries: [] })
-      : json({ techs: [weekly] }))));
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (String(url).includes("/timetracking/daily")) return json([]);
+      return String(url).includes("/week-detail") ? json({ dailies, entries: [] }) : json({ techs: [weekly] });
+    }));
     render(<ApprovalsTab showToast={() => {}} />);
     await waitFor(() => expect(screen.getByText("Field Tech")).toBeInTheDocument());
   };

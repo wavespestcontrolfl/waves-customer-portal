@@ -8,9 +8,9 @@ export function categoryLabel(category) {
   return label[0].toUpperCase() + label.slice(1);
 }
 
-// Every word must appear in the name, category, key or wording.
-function matches(template, search) {
-  const text = plain([template.name, template.category, template.template_key, template.body].join(" "));
+// Every word must appear in one of the fields.
+export function matchesSearch(search, fields) {
+  const text = plain(fields.join(" "));
   return plain(search).split(/\s+/).every((word) => text.includes(word));
 }
 
@@ -51,7 +51,7 @@ function TemplateRow({ template: t, selected, unsaved, toggling, onSelect, onTog
 }
 
 export function SmsTemplateList({ templates, search, onSearch, selectedId, isUnsaved, togglingIds, onSelect, onToggle }) {
-  const found = templates.filter((t) => matches(t, search));
+  const found = templates.filter((t) => matchesSearch(search, [t.name, t.category, t.template_key, t.body]));
   return (
     <div className="flex flex-col gap-3">
       <SearchInput aria-label="Search text templates" value={search} onChange={(e) => onSearch(e.target.value)} />
@@ -61,7 +61,7 @@ export function SmsTemplateList({ templates, search, onSearch, selectedId, isUns
       {found.length ? null : (
         <div className="flex flex-col items-start gap-2 text-14 text-ink-secondary">
           No text template matches this search.
-          <Button variant="ghost" size="sm" onClick={() => onSearch("")}>Clear search</Button>
+          <Button variant="ghost" size="sm" onClick={() => onSearch("")}>Clear</Button>
         </div>
       )}
       {byCategory(found).map(([category, rows]) => (

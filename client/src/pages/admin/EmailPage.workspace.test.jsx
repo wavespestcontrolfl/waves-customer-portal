@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EmailPage from "./EmailPage";
 import { clearEmailDrafts } from "../../lib/emailDrafts";
 
+// Leaving the page sends a held email at once, as at the end of the undo wait.
+const skipUndo = () => fireEvent(window, new Event("pagehide"));
+
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
 const a = { id: "mail-a", gmail_thread_id: "thread-a", from_address: "a@example.invalid", subject: "First fixture", body_text: "First fixture body", is_read: true, received_at: new Date().toISOString() };
 const b = { ...a, id: "mail-b", gmail_thread_id: "thread-b", from_address: "b@example.invalid", subject: "Second fixture", body_text: "Second fixture body" };
@@ -40,6 +43,7 @@ beforeEach(() => {
     const url = new URL(input, "https://fixture.invalid");
     const override = overrides.get(url.pathname);
     if (override) return override(url, options);
+    if (url.pathname.endsWith("/signature")) return response({ signature: "<div>Synthetic signature</div>" });
     if (url.pathname.endsWith("/oauth/status")) return response({ connected: true });
     if (url.pathname.endsWith("/inbox")) return response({ emails: [a, b], total: 2 });
     if (url.pathname.endsWith("/stats")) return response({ total: 2, unread: 0, today: 2, starred: 0, vendor: 0 });
@@ -66,7 +70,7 @@ describe("Email workspace feedback and request ownership", () => {
     expect(screen.queryByRole("button", { name: /Connect Gmail/ })).not.toBeInTheDocument();
     expect(calls("/inbox")).toHaveLength(0);
     overrides.delete("/api/admin/email/oauth/status");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: (name) => name.startsWith("Open email:") && name.includes(a.subject) })).toBeInTheDocument();
     expect(calls("/oauth/status")).toHaveLength(2);
   });
@@ -86,7 +90,7 @@ describe("Email workspace feedback and request ownership", () => {
     view.rerender(emailRoute(true));
     await screen.findByText("Email connection status is unavailable.");
     // The retry hangs: the stale connected status must not bring the inbox back.
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("Loading email…");
     expect(screen.queryByRole("button", { name: (name) => name.startsWith("Open email:") })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New email" })).not.toBeInTheDocument();
@@ -104,7 +108,7 @@ describe("Email workspace feedback and request ownership", () => {
     fireEvent.change(screen.getByLabelText("Search emails"), { target: { value: "fixture & notes" } });
     await waitFor(() => expect(calls("/inbox").at(-1)[0]).toContain("search=fixture+%26+notes"));
     overrides.set("/api/admin/email/inbox", () => response({ emails: [], total: 0 }));
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("No emails found");
     expect(screen.getByLabelText("Search emails")).toHaveValue("fixture & notes");
     expect(calls("/inbox").at(-1)[0]).toContain("search=fixture+%26+notes");
@@ -128,7 +132,7 @@ describe("Email workspace feedback and request ownership", () => {
     const feedback = await screen.findByText("The email conversation is unavailable.");
     expect(screen.queryByText("No messages in this conversation.")).not.toBeInTheDocument();
     overrides.delete("/api/admin/email/thread/thread-a");
-    fireEvent.click(within(feedback.closest('[role="alert"]')).getByRole("button", { name: "Try again" }));
+    fireEvent.click(within(feedback.closest('[role="alert"]')).getByRole("button", { name: "Retry" }));
     await screen.findByText(a.body_text);
     expect(reply).toHaveValue("Retain this reply");
     expect(calls("/thread/thread-a")).toHaveLength(2);
@@ -144,7 +148,7 @@ describe("Email workspace feedback and request ownership", () => {
     await screen.findByText("The linked email is unavailable.");
     const attempts = calls(`/message/${a.id}`).length;
     overrides.delete(`/api/admin/email/message/${a.id}`);
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText(a.body_text);
     expect(calls(`/message/${a.id}`)).toHaveLength(attempts + 1);
     expect(screen.getByRole("textbox", { name: "Reply", exact: true })).toHaveValue("Keep the selected reply");
@@ -163,6 +167,55 @@ describe("Email workspace feedback and request ownership", () => {
     } finally { delete Element.prototype.scrollIntoView; }
   });
 
+  it("folds messages before the last one received, and shows our answer under it", async () => {
+    const mail = (n, extra) => ({ ...a, id: `mail-${n}`, body_text: `Fixture body ${n}`, ...extra });
+    overrides.set("/api/admin/email/thread/thread-a", () => response({ thread: [mail(1), mail(2, { label_ids: ["SENT"] }), a, mail(4, { label_ids: ["SENT"] })] }));
+    mount(); await open();
+    const history = within(screen.getByRole("region", { name: "Email history" }));
+    expect(await history.findByText("Fixture body 4")).toBeInTheDocument();
+    expect(history.getByText(a.body_text)).toBeInTheDocument();
+    expect(history.queryByText("Fixture body 1")).not.toBeInTheDocument();
+    fireEvent.click(history.getByRole("button", { name: "2 earlier messages" }));
+    expect(history.getByText("Fixture body 1")).toBeInTheDocument();
+  });
+
+  it("shows a website form's inquiry, which our site mails to itself, above our later answers", async () => {
+    const ours = (id, to) => ({ ...a, id, body_text: `Fixture ${id}`, from_address: "contact@waves.invalid", to_address: to, label_ids: ["SENT"] });
+    const opened = ours(a.id, "a@example.invalid");
+    overrides.set("/api/admin/email/thread/thread-a", () => response({ thread: [ours("form", "Waves <Contact@waves.invalid>"), ours("answer", "a@example.invalid"), opened] }));
+    mount(); await open();
+    const history = within(screen.getByRole("region", { name: "Email history" }));
+    expect(await history.findByText("Fixture answer")).toBeInTheDocument();
+    expect(history.getByText("Fixture form")).toBeInTheDocument();
+  });
+
+  it("counts sent mail saved without its recipients as ours, so the email it answers stays in view", async () => {
+    const unknown = (id) => ({ ...a, id, body_text: `Fixture ${id}`, from_address: "contact@waves.invalid", to_address: null, label_ids: ["SENT"] });
+    overrides.set("/api/admin/email/thread/thread-a", () => response({ thread: [{ ...a, id: "question", body_text: "Fixture question" }, unknown("answer"), unknown(a.id)] }));
+    mount(); await open();
+    const history = within(screen.getByRole("region", { name: "Email history" }));
+    expect(await history.findByText("Fixture answer")).toBeInTheDocument();
+    expect(history.getByText("Fixture question")).toBeInTheDocument();
+  });
+
+  it("keeps the activity error and its retry on every section while an email is open", async () => {
+    overrides.set("/api/admin/email/stats", () => response({}, 503));
+    mount(); await open();
+    const activity = () => screen.getByText("Email activity").closest("details");
+    await screen.findByText("Email counts are unavailable.");
+    expect(activity()).not.toHaveClass("max-xl:hidden");
+    fireEvent.click(screen.getByRole("button", { name: "Blocked" }));
+    expect(activity()).not.toHaveClass("max-xl:hidden");
+  });
+
+  it("hides Email activity behind an open email on small screens, only in the inbox", async () => {
+    mount(); await open();
+    const activity = () => screen.getByText("Email activity").closest("details");
+    expect(activity()).toHaveClass("max-xl:hidden");
+    fireEvent.click(screen.getByRole("button", { name: "Blocked" }));
+    expect(activity()).not.toHaveClass("max-xl:hidden");
+  });
+
   it("returns to the inbox when a retained message cannot be refreshed", async () => {
     const view = mount();
     fireEvent.change(await open(), { target: { value: "Keep this reply" } });
@@ -170,7 +223,7 @@ describe("Email workspace feedback and request ownership", () => {
     overrides.set(`/api/admin/email/message/${a.id}`, () => response({}, 404));
     view.rerender(emailRoute(true));
     await screen.findByText("The linked email is unavailable.");
-    fireEvent.click(screen.getByRole("button", { name: "Back to inbox", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Back", exact: true }));
     await waitFor(() => expect(window.location.search).toBe(""));
     await waitFor(() => expect(screen.queryByText("The linked email is unavailable.")).not.toBeInTheDocument());
     expect(await open(b)).toHaveValue("");
@@ -183,7 +236,7 @@ describe("Email workspace feedback and request ownership", () => {
     visit(b.id); await screen.findByText("The linked email is unavailable.");
     expect(screen.queryByRole("textbox", { name: "Reply" })).not.toBeInTheDocument();
     overrides.delete(`/api/admin/email/message/${b.id}`);
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText(b.body_text);
     expect(await open(a)).toHaveValue("Draft for the first message");
   });
@@ -211,7 +264,8 @@ describe("Email workspace feedback and request ownership", () => {
     if (action === "reply") {
       await screen.findByText(a.body_text);
       fireEvent.change(reply, { target: { value: "Reply to the first email" } });
-      fireEvent.click(screen.getByRole("button", { name: "Send reply" }));
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      skipUndo();
     }
     await open(b);
     await screen.findByText("Loading conversation…");
@@ -233,7 +287,7 @@ describe("Email workspace feedback and request ownership", () => {
     await screen.findByText("The linked email is unavailable.");
     await act(async () => finish(await response({ thread: [a] })));
     expect(screen.getByText("The linked email is unavailable.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it.each(["Archive", "Trash"])("retains the message and draft after a failed %s, guards a repeated action, and removes it after success", async (label) => {
@@ -301,6 +355,7 @@ describe("Email workspace feedback and request ownership", () => {
     fireEvent.change(within(dialog).getByLabelText("To *"), { target: { value: "recipient@example.invalid" } });
     fireEvent.change(within(dialog).getByLabelText("Message *"), { target: { value: "Unconfirmed fixture email" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
+    skipUndo();
     await within(dialog).findByText("Email send was not confirmed. Your draft is still here.");
     expect(within(dialog).getByLabelText("Message *")).toHaveValue("Unconfirmed fixture email");
     expect(within(dialog).getByRole("button", { name: "Send", exact: true })).toBeDisabled();
@@ -308,6 +363,7 @@ describe("Email workspace feedback and request ownership", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "I checked Sent: it was not sent" }));
     overrides.delete("/api/admin/email/send");
     fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
+    skipUndo();
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Email sent."));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "New email" }));
@@ -325,7 +381,8 @@ describe("Email workspace feedback and request ownership", () => {
       } else await open();
       const field = kind === "compose" ? screen.getByLabelText("Message *") : screen.getByRole("textbox", { name: "Reply", exact: true });
       fireEvent.change(field, { target: { value: "Recovery fixture" } });
-      fireEvent.click(screen.getByRole("button", { name: kind === "compose" ? "Send" : "Send reply", exact: true }));
+      fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+      skipUndo();
       const feedback = `${kind === "compose" ? "Email" : "Reply"} send was not confirmed. Your draft is still here.`;
       await screen.findByText(feedback);
       fireEvent.click(screen.getByRole("button", { name: `I checked Sent: it was ${outcome === "sent" ? "sent" : "not sent"}`, exact: true }));
@@ -338,7 +395,8 @@ describe("Email workspace feedback and request ownership", () => {
     let finish;
     overrides.set("/api/admin/email/send", () => new Promise((resolve) => { finish = resolve; }));
     mount(); fireEvent.change(await open(a), { target: { value: "Pending first reply" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    skipUndo();
     await open(b);
     await act(async () => finish(await response({}, 503)));
     expect(screen.queryByText("Reply send was not confirmed. Your draft is still here.")).not.toBeInTheDocument();
@@ -407,14 +465,14 @@ describe("Email workspace feedback and request ownership", () => {
     fireEvent.change(message, { target: { value: "First draft" } });
     const send = within(dialog).getByRole("button", { name: "Send", exact: true });
     const failure = "Email send was not confirmed. Your draft is still here.";
-    fireEvent.click(send); await within(dialog).findByText(failure);
+    fireEvent.click(send); skipUndo(); await within(dialog).findByText(failure);
     fireEvent.change(message, { target: { value: "Revised draft" } });
     expect(screen.queryByText(failure)).not.toBeInTheDocument();
     expect(send).toBeDisabled();
     expect(calls("/send")).toHaveLength(1);
     fireEvent.click(within(dialog).getByRole("button", { name: "I checked Sent: it was not sent" }));
-    fireEvent.click(send); await within(dialog).findByText(failure);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Discard draft" }));
+    fireEvent.click(send); skipUndo(); await within(dialog).findByText(failure);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
     expect(screen.queryByText(failure)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "New email" }));
     expect(screen.getByLabelText("Message *")).toHaveValue("");
@@ -442,7 +500,8 @@ describe("Email workspace feedback and request ownership", () => {
     overrides.set("/api/admin/email/send", () => new Promise((resolve) => { finish = resolve; }));
     mount(); const reply = await open(a);
     fireEvent.change(reply, { target: { value: "Submitted snapshot" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send reply", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+    skipUndo();
     fireEvent.change(reply, { target: { value: "Newer unsent edit" } });
     await act(async () => finish(await response({ success: true, messageId: "fixture-sent" })));
     expect(await screen.findByText("Reply sent. Your newer edits are still here.")).toBeInTheDocument();
@@ -456,7 +515,8 @@ describe("Email workspace feedback and request ownership", () => {
     overrides.set(`/api/admin/email/thread/${a.gmail_thread_id}`, () => ++threadCalls === 1 ? response({ thread: [a] }) : new Promise((resolve) => { finishRefresh = resolve; }));
     mount(); const reply = await open(a);
     fireEvent.change(reply, { target: { value: "Submitted snapshot" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send reply", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+    skipUndo();
     await waitFor(() => expect(finishRefresh).toBeDefined());
     expect(reply).toHaveValue("");
     fireEvent.change(reply, { target: { value: "Typed during refresh" } });
@@ -468,7 +528,8 @@ describe("Email workspace feedback and request ownership", () => {
   it("clears a plain sent banner when a new reply is started in the same conversation", async () => {
     mount(); const reply = await open(a);
     fireEvent.change(reply, { target: { value: "First reply" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send reply", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+    skipUndo();
     await screen.findByText("Reply sent.");
     expect(reply).toHaveValue("");
     fireEvent.change(reply, { target: { value: "Second reply" } });
@@ -483,6 +544,7 @@ describe("Email workspace feedback and request ownership", () => {
     fireEvent.change(within(dialog).getByLabelText("To *"), { target: { value: "recipient@example.invalid" } });
     fireEvent.change(within(dialog).getByLabelText("Message *"), { target: { value: "Submitted compose" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
+    skipUndo();
     fireEvent.change(within(dialog).getByLabelText("Message *"), { target: { value: "Newer compose edit" } });
     await act(async () => finish(await response({ success: true, messageId: "fixture-sent" })));
     expect(await within(dialog).findByText("Email sent. Your newer edits are still here.")).toBeInTheDocument();
@@ -557,7 +619,7 @@ describe("Email workspace feedback and request ownership", () => {
 
       await open(a);
       const frame = await screen.findByTitle("Email body");
-      expect(frame.getAttribute("srcdoc")).toContain("background: #FFFFFF");
+      expect(frame.getAttribute("srcdoc")).toContain("background: Canvas; color: CanvasText");
       expect(frame.getAttribute("srcdoc")).toContain("color-scheme: light");
     } finally {
       window.matchMedia = origMatchMedia;

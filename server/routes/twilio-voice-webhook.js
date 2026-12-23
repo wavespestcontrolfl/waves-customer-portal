@@ -124,6 +124,24 @@ async function findCustomerPhoneMatches(dbLike, phone) {
   return query.orderBy('updated_at', 'desc').limit(2);
 }
 
+// The customer to link a new inbound call to, and how the row says so: the main phone, else a second phone staff saved.
+async function findCallerCustomer(dbLike, phone) {
+  return require('../services/call-second-phone').callerMatch(dbLike, phone, await findSingleCustomerByPhone(dbLike, phone));
+}
+// The same while it rings, from the main-phone matches already read. A failed read never costs the caller the call.
+async function ringingCaller(phone, mainPhoneMatches) {
+  if (mainPhoneMatches.length > 1) {
+    logger.warn(`[voice] ${mainPhoneMatches.length} customers share caller phone ${maskPhone(phone)}; not auto-linking call_log`);
+    return { customer: null, linkStamp: {} };
+  }
+  try {
+    return await require('../services/call-second-phone').callerMatch(db, phone, mainPhoneMatches[0]);
+  } catch (err) {
+    logger.warn(`[voice] second-phone lookup failed: ${err.code || err.name || 'db_error'}`);
+    return { customer: null, linkStamp: {} };
+  }
+}
+
 async function findSingleCustomerByPhone(dbLike, phone) {
   const matches = await findCustomerPhoneMatches(dbLike, phone);
   if (matches.length === 1) return matches[0];
@@ -187,9 +205,9 @@ function connectingAnnouncement(row) {
  * in /relay-complete — one shape, so the screen URLs never diverge.
  */
 // Tech line (GATE_TECH_LINES): the holder's cell rings alone for this long
-// before the office list takes over — shorter than the office ring so a caller
-// who reaches voicemail waited ~50s at most, not a full minute.
-const TECH_LINE_RING_SEC = 20;
+// before the office list takes over (owner 2026-12-21: 15 seconds), so a caller
+// who reaches voicemail waited ~45s at most, not a full minute.
+const TECH_LINE_RING_SEC = 15;
 
 function appendStaffRingDial(twiml, forwardNumbers, ringTimeoutSec, { language = null, stage = null } = {}) {
   // A Spanish caller's selection rides the action (the ?lang=es the relay
@@ -1504,10 +1522,7 @@ router.post('/voice', async (req, res) => {
 
     // Single customer match links call_log; 2+ matches still bypass screening.
     const customerPhoneMatches = replayedAnyChallenge ? [] : await findCustomerPhoneMatches(db, From);
-    let customer = customerPhoneMatches.length === 1 ? customerPhoneMatches[0] : null;
-    if (customerPhoneMatches.length > 1) {
-      logger.warn(`[voice] ${customerPhoneMatches.length} customers share caller phone ${maskPhone(From)}; not auto-linking call_log`);
-    }
+    const { customer, linkStamp } = await ringingCaller(From, customerPhoneMatches);
 
     let knownCaller = customerPhoneMatches.length > 0;
     let allUnknownTrigger = replayedScreen.replayedTrial;
@@ -1557,6 +1572,7 @@ router.post('/voice', async (req, res) => {
         addons: parseAddOnsForAudit(req.body.AddOns),
         ...preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigger, smartReason, silentVoicemailRoute }),
         ...promiseChaserEligibilityStamp(),
+        ...linkStamp,
       });
     await db.transaction(async (trx) => {
       // Same per-SID advisory lock as /call-status and /recording-status.
@@ -1642,7 +1658,8 @@ router.post('/voice', async (req, res) => {
     // → voicemail). Sits BEFORE the answers-first block so Sandy never fronts
     // a call to a tech's own number (codex #4053 r1 P1); no Spanish vestibule
     // on this leg — the greeting alone carries the FL §934.03 disclosure. No
-    // assignable holder or no cell on file → the ordinary flow below.
+    // assignable holder, no cell on file or the holder off today → the office
+    // list below, never the answers-first agent.
     if (numberConfig?.type === 'tech_line') {
       const techCell = await ringTargetForLine(To).catch(() => null);
       if (techCell) {
@@ -1666,7 +1683,7 @@ router.post('/voice', async (req, res) => {
     // ⇒ no Spanish path ⇒ no menu. Falls open to null on any error.
     let vestibule = null;
     try {
-      if (isEnabled('voiceAiAgent')) {
+      if (isEnabled('voiceAiAgent') && numberConfig?.type !== 'tech_line') {
         const routingConfig = await getCallRoutingConfig(db);
         // Only let the configured ring timeout shorten the staff ring when the
         // AI can actually back the call up afterward (endpoint set + backstop
@@ -1676,7 +1693,7 @@ router.post('/voice', async (req, res) => {
         // Only shorten the staff ring when the AI can ACTUALLY back the call up
         // (a reachable agent + backstop enabled). A wss endpoint with the relay
         // server off is NOT reachable → keep the full 30s staff ring.
-        const agentReachable = handoffKind === 'relay' || handoffKind === 'gpt_live' || handoffKind === 'dial';
+        const agentReachable = ['relay', 'gpt_live', 'dial'].includes(handoffKind);
         const backstopActive = agentReachable && routingConfig.noAnswerBackstopEnabled !== false;
         if (backstopActive) ringTimeoutSec = routingConfig.ringTimeoutSec || 30;
         vestibule = languageVestibule({ routingConfig, handoffKind, reentry: langReentry });
@@ -2150,7 +2167,18 @@ router.post('/call-complete', async (req, res) => {
 // =========================================================================
 // POST /api/webhooks/twilio/voicemail-complete — Terminal <Record> action
 // =========================================================================
-router.post('/voicemail-complete', (req, res) => {
+// The voicemail recorder's own callback, and no other's: it is the proof that this recording is a voicemail and not
+// a call someone answered. A technician may play only such a recording (services/tech-line-calls.js).
+async function stampVoicemailRecording(body) {
+  const recordingSid = /\bRE[0-9a-f]{32}\b/i.exec(`${body?.RecordingSid || ''} ${body?.RecordingUrl || ''}`)?.[0];
+  if (!body?.CallSid || !recordingSid) return;
+  await db('call_log').where('twilio_call_sid', body.CallSid).update({
+    metadata: db.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{voicemail_recording_sid}', to_jsonb(?::text), true)", [recordingSid]),
+  }).catch((err) => logger.warn(`[voicemail-complete] recording stamp failed for ${maskSid(body.CallSid)} (${err?.code || err?.name || 'error'})`));
+}
+
+router.post('/voicemail-complete', async (req, res) => {
+  await stampVoicemailRecording(req.body);
   res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response></Response>');
 });
 
@@ -3887,7 +3915,7 @@ router.post('/recording-status', async (req, res) => {
             const fromPhone = toE164(recoveredFrom);
             const toPhone = toE164(recoveredTo);
             const numberConfig = TWILIO_NUMBERS.findByNumber(toPhone);
-            const customer = fromPhone ? await findSingleCustomerByPhone(trx, fromPhone) : null;
+            const { customer, linkStamp } = await findCallerCustomer(trx, fromPhone);
 
             const [created] = await trx('call_log').insert({
               customer_id: customer?.id || null,
@@ -3903,7 +3931,7 @@ router.post('/recording-status', async (req, res) => {
                 location: numberConfig?.label || 'unknown',
                 numberType: numberConfig?.type || 'unknown',
                 domain: numberConfig?.domain || null,
-                source: twilioCall ? 'twilio_recording_status_recovered' : 'twilio_studio_recording_status',
+                source: twilioCall ? 'twilio_recording_status_recovered' : 'twilio_studio_recording_status', ...linkStamp,
               }),
               ...recordingData,
             }, ['processing_generation']);
@@ -4470,7 +4498,6 @@ async function handleVoicemailDetected({ callLogId, customerNumber, callerIdNumb
     return;
   }
   const safeRow = row || {};
-  const safeCustomer = customer || {};
   const relatedCallId = foldVoiceMetadata(safeRow.metadata, {}).relatedCallId || null;
   // The customer number always comes from the TwiML query (the originator
   // set it) — never from call_log.to_phone, which on the auto-bridge rows
@@ -4478,8 +4505,7 @@ async function handleVoicemailDetected({ callLogId, customerNumber, callerIdNumb
   const why = await resolveOutboundCallReason({ call: safeRow, phone: customerNumber });
   const result = await sendOutboundVoicemailText({
     phone: customerNumber,
-    customerId: safeCustomer.id || safeRow.customer_id || null,
-    firstName: safeCustomer.first_name || '',
+    ...require('../services/call-second-phone').textedAs(safeRow, customer),
     callLogId: safeRow.id || null,
     callSid: childCallSid || null,
     callerId: callerIdNumber,
@@ -4722,9 +4748,7 @@ router.post('/call-status', async (req, res) => {
         });
         return;
       }
-      const customer = From
-        ? await findSingleCustomerByPhone(trx, From)
-        : null;
+      const { customer, linkStamp } = await findCallerCustomer(trx, From);
 
       await trx('call_log').insert({
         customer_id: customer?.id || null,
@@ -4745,6 +4769,7 @@ router.post('/call-status', async (req, res) => {
           // call's START, not post-call (codex #4919 round-14 P1; read by
           // call-timeline.js createdAfterTheCall).
           inserted_on_status: CallStatus || null,
+          ...linkStamp,
         }),
       });
 

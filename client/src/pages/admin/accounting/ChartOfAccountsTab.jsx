@@ -1,12 +1,9 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback } from "react";
 import {
   ActionFeedback,
-  Badge,
   Button,
   Card,
-  CardHeader,
-  CardTitle,
-  CardBody,
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -14,72 +11,76 @@ import {
   DialogFooter,
   Input, SearchInput,
   Select,
-  Table,
-  THead,
-  TBody,
-  TR,
-  TH,
-  TD,
 } from "../../../components/ui";
-import { getJson, postJson, formatCents, ACCOUNT_TYPE_LABELS, ACCOUNT_TYPE_ORDER } from "./api";
+import {
+  getJson,
+  postJson,
+  formatCents,
+  ACCOUNT_TYPE_LABELS,
+  ACCOUNT_TYPE_ORDER,
+} from "./api";
 import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
-
-const REGISTER_PAGE_SIZE = 100;
+import AccountRegisterSheet from "./AccountRegisterSheet";
+import { AccountRow, DisclosureRow } from "./LedgerRows";
 
 const SUBTYPE_OPTIONS_BY_TYPE = {
   asset: [
-    { value: "checking", label: "Checking Bank Account (Reconcilable)" },
-    { value: "savings", label: "Savings Account (Reconcilable)" },
-    { value: "stripe_clearing", label: "Payment Clearing (Reconcilable)" },
-    { value: "undeposited_funds", label: "Undeposited Funds (Reconcilable)" },
-    { value: "ar", label: "Accounts Receivable" },
-    { value: "prepaid", label: "Prepaid / Other Current Asset" },
-    { value: "inventory", label: "Inventory / Materials on Hand" },
-    { value: "fixed_asset", label: "Fixed Asset (Vehicle / Equipment)" },
-    { value: "accum_depreciation", label: "Accumulated Depreciation (Contra)" },
-    { value: "other_asset", label: "Other Long-Term Asset" },
+    { value: "checking", label: "Checking bank account (reconcilable)" },
+    { value: "savings", label: "Savings account (reconcilable)" },
+    { value: "stripe_clearing", label: "Payment clearing (reconcilable)" },
+    { value: "undeposited_funds", label: "Undeposited funds (reconcilable)" },
+    { value: "ar", label: "Accounts receivable" },
+    { value: "prepaid", label: "Prepaid / other current asset" },
+    { value: "inventory", label: "Inventory / materials on hand" },
+    { value: "fixed_asset", label: "Fixed asset (vehicle / equipment)" },
+    { value: "accum_depreciation", label: "Accumulated depreciation (contra)" },
+    { value: "other_asset", label: "Other long-term asset" },
   ],
   liability: [
-    { value: "credit_card", label: "Credit Card (Reconcilable)" },
-    { value: "loan_payable", label: "Loan / Note Payable (Reconcilable)" },
-    { value: "ap", label: "Accounts Payable / Other Current Liability" },
-    { value: "sales_tax_payable", label: "Sales Tax Payable" },
-    { value: "payroll_liability", label: "Payroll Tax / Benefit Liability" },
-    { value: "net_pay_clearing", label: "Net Pay Clearing" },
-    { value: "unearned_revenue", label: "Unearned Revenue / Deposits" },
-    { value: "customer_credits", label: "Customer Account Credits" },
-    { value: "other_liability", label: "Other Long-Term Liability" },
+    { value: "credit_card", label: "Credit card (reconcilable)" },
+    { value: "loan_payable", label: "Loan / note payable (reconcilable)" },
+    { value: "ap", label: "Accounts payable / other current liability" },
+    { value: "sales_tax_payable", label: "Sales tax payable" },
+    { value: "payroll_liability", label: "Payroll tax / benefit liability" },
+    { value: "net_pay_clearing", label: "Net pay clearing" },
+    { value: "unearned_revenue", label: "Unearned revenue / deposits" },
+    { value: "customer_credits", label: "Customer account credits" },
+    { value: "other_liability", label: "Other long-term liability" },
   ],
   equity: [
-    { value: "owner_equity", label: "Owner Equity / Capital" },
-    { value: "owner_draws", label: "Owner Draws (Contra)" },
-    { value: "retained_earnings", label: "Retained Earnings" },
+    { value: "owner_equity", label: "Owner equity / capital" },
+    { value: "owner_draw", label: "Owner draws (contra)" },
+    { value: "retained_earnings", label: "Retained earnings" },
   ],
   revenue: [
-    { value: "service_revenue", label: "Service Revenue" },
-    { value: "surcharge_revenue", label: "Processing Surcharge Revenue" },
-    { value: "contra_revenue", label: "Refunds & Allowances (Contra)" },
-    { value: "other_revenue", label: "Other Revenue" },
+    { value: "service_revenue", label: "Service revenue" },
+    { value: "surcharge_revenue", label: "Processing surcharge revenue" },
+    { value: "contra_revenue", label: "Refunds & allowances (contra)" },
+    { value: "other_revenue", label: "Other revenue" },
   ],
   cogs: [
-    { value: "field_labor", label: "Field Labor" },
-    { value: "materials", label: "Materials & Chemicals" },
+    { value: "field_labor", label: "Field labor" },
+    { value: "materials", label: "Materials & chemicals" },
     { value: "subcontractors", label: "Subcontractors (1099)" },
-    { value: "merchant_fees", label: "Merchant Processing Fees" },
-    { value: "other_cogs", label: "Other Cost of Goods Sold" },
+    { value: "merchant_fees", label: "Merchant processing fees" },
+    { value: "other_cogs", label: "Other cost of goods sold" },
   ],
   expense: [
-    { value: "operating_expense", label: "Operating Expense" },
-    { value: "depreciation_expense", label: "Depreciation Expense (EBITDA Add-Back)" },
-    { value: "interest_expense", label: "Interest Expense (EBITDA Add-Back)" },
-    { value: "meals", label: "Business Meals (50% Deductible)" },
-    { value: "nondeductible", label: "Non-Deductible Expense (0%)" },
+    { value: "operating_expense", label: "Operating expense" },
+    { value: "depreciation_expense", label: "Depreciation expense (EBITDA add-back)" },
+    { value: "interest_expense", label: "Interest expense (EBITDA add-back)" },
+    { value: "meals", label: "Business meals (50% deductible)" },
+    { value: "nondeductible", label: "Non-deductible expense (0%)" },
   ],
 };
 
 function defaultSubTypeFor(accountType) {
   return SUBTYPE_OPTIONS_BY_TYPE[accountType]?.[0]?.value || "operating_expense";
 }
+
+// A subtype names its own deductible rate, so the rate box follows the subtype until it is retyped.
+const DEDUCTIBLE_PCT_BY_SUBTYPE = { meals: "50", nondeductible: "0" };
+const withSubType = (form, subType) => ({ ...form, subType, deductiblePct: DEDUCTIBLE_PCT_BY_SUBTYPE[subType] || "100" });
 
 const EMPTY_FORM = {
   code: "",
@@ -93,8 +94,56 @@ const EMPTY_FORM = {
 
 function AccountListFeedback({ loading, error, empty }) {
   if (error) return <ActionFeedback error>{error}</ActionFeedback>;
-  if (loading) return <ActionFeedback>Loading Chart of Accounts...</ActionFeedback>;
+  if (loading) return <ActionFeedback>Loading accounts...</ActionFeedback>;
   return empty ? <ActionFeedback>No accounts found.</ActionFeedback> : null;
+}
+
+const DEBIT_NORMAL_TYPES = new Set(["asset", "cogs", "expense"]);
+const ALL_TIME_TYPES = new Set(["revenue", "cogs", "expense"]);
+
+// Signed in the direction of the section, as the statements do, so accounts such
+// as Accumulated Depreciation subtract from their group.
+function sectionCents(account) {
+  const net = Number(account.debit_cents || 0) - Number(account.credit_cents || 0);
+  return DEBIT_NORMAL_TYPES.has(account.account_type) ? net : -net;
+}
+
+function accountMeta(account) {
+  return [
+    account.code,
+    account.schedule_c_line && `Schedule C line ${account.schedule_c_line}`,
+    account.deductible_pct < 100 && `${account.deductible_pct}% deductible`,
+    account.active === false && "Inactive",
+  ].filter(Boolean).join(", ");
+}
+
+function matchesSearch(account, query) {
+  const text = [account.code, account.name, account.sub_type, account.schedule_c_line, account.description, ACCOUNT_TYPE_LABELS[account.account_type]];
+  return text.filter(Boolean).join(" ").toLowerCase().includes(query);
+}
+
+function AccountGroups({ accounts, query, showUnused, onOpenAccount }) {
+  const [openTypes, setOpenTypes] = useState({ asset: true });
+  return ACCOUNT_TYPE_ORDER.map((type) => {
+    const all = accounts.filter((a) => a.account_type === type);
+    const rows = all.filter((a) => (query ? matchesSearch(a, query) : showUnused || a.line_count !== 0));
+    if (!rows.length) return null;
+    return (
+      <Card key={type} className="overflow-hidden">
+        <DisclosureRow
+          title={ACCOUNT_TYPE_LABELS[type]}
+          meta={ALL_TIME_TYPES.has(type) ? "All time" : null}
+          amount={query ? null : formatCents(all.reduce((sum, a) => sum + sectionCents(a), 0))}
+          open={Boolean(query) || Boolean(openTypes[type])}
+          onToggle={() => setOpenTypes((prev) => ({ ...prev, [type]: !prev[type] }))}
+        >
+          {rows.map((a) => (
+            <AccountRow key={a.id} title={a.name} meta={accountMeta(a)} amount={formatCents(sectionCents(a))} onOpen={() => onOpenAccount(a)} />
+          ))}
+        </DisclosureRow>
+      </Card>
+    );
+  });
 }
 
 export default function ChartOfAccountsTab({ onChanged }) {
@@ -102,15 +151,8 @@ export default function ChartOfAccountsTab({ onChanged }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState("all");
-
-  // Register drawer / panel state (paginated + date filterable)
+  const [showUnused, setShowUnused] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState(null);
-  const [register, setRegister] = useState(null);
-  const [registerLoading, setRegisterLoading] = useState(false);
-  const [registerOffset, setRegisterOffset] = useState(0);
-  const [registerFrom, setRegisterFrom] = useState("");
-  const [registerTo, setRegisterTo] = useState("");
 
   // New account modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -134,31 +176,6 @@ export default function ChartOfAccountsTab({ onChanged }) {
   useEffect(() => {
     loadAccounts();
   }, [loadAccounts]);
-
-  const fetchRegisterPage = async (acct, { offset = 0, from = registerFrom, to = registerTo } = {}) => {
-    setSelectedAccount(acct);
-    setRegisterOffset(offset);
-    setRegisterLoading(true);
-    setError("");
-    try {
-      const params = new URLSearchParams({ limit: String(REGISTER_PAGE_SIZE), offset: String(offset) });
-      if (from) params.set("from", from);
-      if (to) params.set("to", to);
-      const res = await getJson(`/accounts/${acct.id}/register?${params.toString()}`);
-      setRegister(res);
-    } catch (err) {
-      setError(err.message || "Could not load account register.");
-    } finally {
-      setRegisterLoading(false);
-    }
-  };
-
-  const openRegister = (acct) => {
-    setRegister(null);
-    setRegisterFrom("");
-    setRegisterTo("");
-    fetchRegisterPage(acct, { offset: 0, from: "", to: "" });
-  };
 
   const handleCreate = async (e) => {
     e.preventDefault();
@@ -185,201 +202,52 @@ export default function ChartOfAccountsTab({ onChanged }) {
     }
   };
 
-  const q = search.trim().toLowerCase();
-  const filtered = accounts.filter((a) => {
-    if (typeFilter !== "all" && a.account_type !== typeFilter) return false;
-    if (!q) return true;
-    return `${a.code} ${a.name} ${a.sub_type} ${a.schedule_c_line || ""}`.toLowerCase().includes(q);
-  });
-
-  const grouped = ACCOUNT_TYPE_ORDER
-    .map((type) => ({ type, items: filtered.filter((a) => a.account_type === type) }))
-    .filter((g) => g.items.length > 0);
+  const query = search.trim().toLowerCase();
+  const unusedCount = accounts.filter((a) => a.line_count === 0).length;
+  const empty = query ? !accounts.some((a) => matchesSearch(a, query)) : accounts.length === 0;
 
   return (
-    <div className="space-y-4">
-      <Card>
-        <CardBody className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
-          <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-3 min-w-0">
-            <SearchInput
-              aria-label="Filter accounts"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full sm:w-64"
-            />
-            <Select aria-label="Filter by account type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="w-full sm:w-52">
-              <option value="all">All Account Types</option>
-              {ACCOUNT_TYPE_ORDER.map((t) => (
-                <option key={t} value={t}>{ACCOUNT_TYPE_LABELS[t]}</option>
-              ))}
-            </Select>
-          </div>
-          <MobileCreateAction variant="primary" onClick={() => setCreateOpen(true)}>New Account</MobileCreateAction>
-        </CardBody>
-      </Card>
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <SearchInput aria-label="Search accounts" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <MobileCreateAction onClick={() => { setSaveError(""); setCreateOpen(true); }}>New account</MobileCreateAction>
+      </div>
 
-      <AccountListFeedback error={error} loading={loading} empty={grouped.length === 0} />
-
+      <AccountListFeedback error={error} loading={loading} empty={empty} />
+      {loading ? null : (
+        <AccountGroups accounts={accounts} query={query} showUnused={showUnused} onOpenAccount={setSelectedAccount} />
+      )}
+      {!loading && !query && unusedCount > 0 ? (
+        <Button variant="ghost" className="w-full" onClick={() => setShowUnused((prev) => !prev)}>
+          {showUnused ? "Hide accounts with no activity" : `Show ${unusedCount} with no activity`}
+        </Button>
+      ) : null}
       {selectedAccount ? (
-        <Card>
-          <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle>
-              Account Register — {selectedAccount.code} {selectedAccount.name}
-            </CardTitle>
-            <div className="flex flex-wrap items-center gap-2">
-              {register ? (
-                <Badge tone="strong">Closing Balance: {formatCents(register.closing_balance_cents)}</Badge>
-              ) : null}
-              <Button variant="ghost" size="sm" onClick={() => setSelectedAccount(null)}>Close Register</Button>
-            </div>
-          </CardHeader>
-          <CardBody className="p-0">
-            <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-end lg:justify-between gap-3 border-b border-[var(--border-default)] bg-[var(--surface-hover)] px-4 py-3 text-14">
-              <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-end gap-2">
-                <div>
-                  <label className="block text-14 text-[var(--text-secondary)] mb-1" htmlFor="reg-from">From</label>
-                  <Input id="reg-from" type="date" value={registerFrom} onChange={(e) => setRegisterFrom(e.target.value)} />
-                </div>
-                <div>
-                  <label className="block text-14 text-[var(--text-secondary)] mb-1" htmlFor="reg-to">To</label>
-                  <Input id="reg-to" type="date" value={registerTo} onChange={(e) => setRegisterTo(e.target.value)} />
-                </div>
-                <Button
-                  size="sm"
-                  disabled={registerLoading}
-                  onClick={() => fetchRegisterPage(selectedAccount, { offset: 0 })}
-                >
-                  Apply Dates
-                </Button>
-              </div>
-              {register && Number(register.total) > 0 ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="w-full sm:w-auto text-[var(--text-secondary)]">
-                    Showing {registerOffset + 1}–{Math.min(registerOffset + (register.transactions?.length || 0), register.total)} of {register.total}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={registerLoading || registerOffset <= 0}
-                    onClick={() => fetchRegisterPage(selectedAccount, { offset: Math.max(0, registerOffset - REGISTER_PAGE_SIZE) })}
-                  >
-                    Previous
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={registerLoading || registerOffset + REGISTER_PAGE_SIZE >= register.total}
-                    onClick={() => fetchRegisterPage(selectedAccount, { offset: registerOffset + REGISTER_PAGE_SIZE })}
-                  >
-                    Next
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-            {registerLoading ? (
-              <div className="p-6 text-14 text-[var(--text-tertiary)]">Loading register...</div>
-            ) : (
-              <Table layout="records">
-                <THead>
-                  <TR>
-                    <TH>Date</TH>
-                    <TH>JE #</TH>
-                    <TH>Memo / Vendor</TH>
-                    <TH>Status</TH>
-                    <TH align="right">Debit</TH>
-                    <TH align="right">Credit</TH>
-                    <TH align="right">Balance</TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {!register?.transactions?.length ? (
-                    <TR><TD colSpan={7} className="text-center text-[var(--text-tertiary)] py-6">No posted entries for this account yet.</TD></TR>
-                  ) : register.transactions.map((t) => (
-                    <TR key={t.id}>
-                      <TD data-label="Date" className="whitespace-nowrap">{t.entry_date}</TD>
-                      <TD data-label="Journal" className="font-mono text-[var(--text-secondary)] whitespace-nowrap">#{t.entry_number}</TD>
-                      <TD>
-                        <div className="text-[var(--text-primary)]">{t.memo}</div>
-                        {t.vendor_name ? <div className="text-14 text-[var(--text-tertiary)]">{t.vendor_name}</div> : null}
-                      </TD>
-                      <TD data-label="Status">
-                        {t.reconciled ? <Badge tone="strong">R</Badge> : t.cleared ? <Badge tone="neutral">C</Badge> : null}
-                      </TD>
-                      <TD data-label="Debit" align="right" nums className="font-mono whitespace-nowrap">{t.debit_cents ? formatCents(t.debit_cents) : ""}</TD>
-                      <TD data-label="Credit" align="right" nums className="font-mono whitespace-nowrap">{t.credit_cents ? formatCents(t.credit_cents) : ""}</TD>
-                      <TD data-label="Balance" align="right" nums className="font-mono font-medium whitespace-nowrap text-[var(--waves-navy)]">{formatCents(t.running_balance_cents)}</TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
-            )}
-          </CardBody>
-        </Card>
+        <AccountRegisterSheet key={selectedAccount.id} account={selectedAccount} onClose={() => setSelectedAccount(null)} />
       ) : null}
 
-      {!loading && (
-        grouped.map(({ type, items }) => (
-          <Card key={type}>
-            <CardHeader>
-              <CardTitle>{ACCOUNT_TYPE_LABELS[type]} ({items.length})</CardTitle>
-            </CardHeader>
-            <CardBody className="p-0">
-              <Table layout="records">
-                <THead>
-                  <TR>
-                    <TH>Code</TH>
-                    <TH>Account Name</TH>
-                    <TH>Schedule C</TH>
-                    <TH align="right">Balance</TH>
-                    <TH align="right">Actions</TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {items.map((a) => (
-                    <TR key={a.id}>
-                      <TD data-label="Code" className="font-mono text-[var(--text-secondary)] whitespace-nowrap">{a.code}</TD>
-                      <TD>
-                        <div className="font-medium text-[var(--text-primary)]">{a.name}</div>
-                        {a.description ? <div className="text-14 text-[var(--text-tertiary)]">{a.description}</div> : null}
-                      </TD>
-                      <TD data-label="Schedule C" className="text-[var(--text-secondary)] whitespace-nowrap">
-                        <span>{a.schedule_c_line ? `Line ${a.schedule_c_line}` : "—"}{a.deductible_pct < 100 ? ` (${a.deductible_pct}%)` : ""}</span>
-                      </TD>
-                      <TD data-label="Balance" align="right" nums className="font-mono font-medium whitespace-nowrap text-[var(--waves-navy)]">{formatCents(a.balance_cents)}</TD>
-                      <TD align="right" className="whitespace-nowrap">
-                        <Button size="sm" onClick={() => openRegister(a)}>
-                          View Register
-                        </Button>
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
-            </CardBody>
-          </Card>
-        ))
-      )}
-
-      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} size="md" className="admin-shell-v2">
+      <Dialog open={createOpen} onClose={() => { if (!saving) setCreateOpen(false); }} size="md" className="admin-shell-v2">
         <form onSubmit={handleCreate}>
           <DialogHeader>
-            <DialogTitle>Add Account to Chart of Accounts</DialogTitle>
+            <DialogTitle>New account</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-3">
             {saveError ? <ActionFeedback error>{saveError}</ActionFeedback> : null}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-code">Account Code</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-code">Account code</label>
                 <Input id="coa-code" required placeholder="e.g. 6420" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
               </div>
               <div>
-                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-type">Account Type</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-type">Account type</label>
                 <Select
                   id="coa-type"
                   value={form.accountType}
                   onChange={(e) => {
                     const nextType = e.target.value;
-                    setForm({ ...form, accountType: nextType, subType: defaultSubTypeFor(nextType) });
+                    setForm(withSubType({ ...form, accountType: nextType }, defaultSubTypeFor(nextType)));
                   }}
                 >
                   {ACCOUNT_TYPE_ORDER.map((t) => <option key={t} value={t}>{ACCOUNT_TYPE_LABELS[t]}</option>)}
@@ -387,11 +255,11 @@ export default function ChartOfAccountsTab({ onChanged }) {
               </div>
             </div>
             <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-subtype">Account Subtype</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-subtype">Account subtype</label>
               <Select
                 id="coa-subtype"
                 value={form.subType}
-                onChange={(e) => setForm({ ...form, subType: e.target.value })}
+                onChange={(e) => setForm(withSubType(form, e.target.value))}
               >
                 {(SUBTYPE_OPTIONS_BY_TYPE[form.accountType] || []).map((opt) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -399,17 +267,17 @@ export default function ChartOfAccountsTab({ onChanged }) {
               </Select>
             </div>
             <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-name">Account Name</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-name">Account name</label>
               <Input id="coa-name" required placeholder="e.g. Storage Unit Rent" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-line">Schedule C Line (Optional)</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-line">Schedule C line (optional)</label>
                 <Input id="coa-line" placeholder="e.g. 20b" value={form.scheduleCLine} onChange={(e) => setForm({ ...form, scheduleCLine: e.target.value })} />
               </div>
               <div>
-                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-ded">Tax Deductible %</label>
-                <Input id="coa-ded" type="number" min="0" max="100" value={form.deductiblePct} onChange={(e) => setForm({ ...form, deductiblePct: e.target.value })} />
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-ded">Tax deductible %</label>
+                <Input id="coa-ded" type="number" min="0" max="100" required value={form.deductiblePct} onChange={(e) => setForm({ ...form, deductiblePct: e.target.value })} />
               </div>
             </div>
             <div>
@@ -418,8 +286,8 @@ export default function ChartOfAccountsTab({ onChanged }) {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button>
-            <Button variant="primary" type="submit" loading={saving}>Create Account</Button>
+            <Button variant="ghost" disabled={saving} onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button variant="primary" type="submit" loading={saving}>Create account</Button>
           </DialogFooter>
         </form>
       </Dialog>

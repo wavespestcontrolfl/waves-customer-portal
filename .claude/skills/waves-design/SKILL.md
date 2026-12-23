@@ -6,8 +6,9 @@ description: Use for ANY UI work on any portal surface — which style system a 
 # Waves portal design systems
 
 Authoritative specs (this skill is the map, those are the law):
-- `docs/design/DECISIONS.md` — architectural decisions log + full PR history;
-  append new entries at bottom, never edit old ones (see **2026-12-15** and
+- `docs/design/DECISIONS.md` — architectural decisions log + full PR history
+  through Dec 23, 2026; new entries are one file each in
+  `docs/design/decisions/`, never edit old ones (see **2026-12-15** and
   **2026-12-19 Waves Admin V2 unification** entries)
 - `docs/design/admin-ui-consistency-contract.md` — the admin contract; its
   **Phone-first standard** section governs every new,
@@ -16,13 +17,14 @@ Authoritative specs (this skill is the map, those are the law):
   `client/src/styles/ui-workspace.css` — canonical Waves Admin V2 light & dark tokens
 - `docs/design/waves-portal-ui-redesign-spec.md` — historical layout/density
   baseline (monochrome/light-only/radius rules superseded for `/admin/*` on 2026-12-19)
-- `docs/design/waves-customer-facing-design-brief.md` — customer-surface warm
-  tone (do NOT apply the admin spec to customer surfaces)
+- `docs/design/waves-customer-facing-design-brief.md` — customer-surface tone and
+  principles; `docs/design/customer-doc-style-guide.md` holds the sizes, colors
+  and components (do NOT apply the admin spec to customer surfaces)
 
 ## The two style systems (never mix in one component)
 
 **Tier 1 V2 (now-default admin — Waves Admin V2)** — `import { Button, Badge, Card, UiSurface, ... }
-from 'components/ui'`. 13 primitives in `client/src/components/ui/` wrapped in
+from 'components/ui'`. The primitives are listed in `client/src/components/ui/index.js`. Wrap them in
 `<UiSurface density="comfortable|compact|touch">` so labels, badges, tables,
 and controls stay at the 14px readability floor and 44–48px touch targets.
 Styling comes from semantic Waves Admin CSS variables in `admin-waves.css` and
@@ -32,7 +34,7 @@ Styling comes from semantic Waves Admin CSS variables in `admin-waves.css` and
 Tailwind keeps `darkMode: false` (never write Tailwind `dark:` utilities — they
 compile to nothing; use semantic CSS tokens and `admin-waves.css` classes).
 Weights 400/500/600/700 are allowed for meaningful hierarchy. Reference page at
-`/admin/_design-system` (dev-gated; excluded from robots.txt).
+`/admin/_design-system` (admin logins only; excluded from robots.txt).
 
 **Legacy / V1 / Tier 2** — inline styles + the `D` dark palette:
 
@@ -81,14 +83,13 @@ calling any export here dead. The
 `export default function ...Page()` component is gone from each — do not
 resurrect it, and do not delete these files as "dead code".
 
-## Rules for Tier 1 V2 work (updated 2026-12-20)
+## Rules for Tier 1 V2 work (updated 2026-12-23)
 
 - Visual-refresh PRs are **strict 1:1** on data, endpoints, metrics, and
   behavior. Content changes and visual changes never share a PR. One
   exception: a phone-first standard pass on one section (contract rules 2
-  to 9: buttons, sliders, header text, search, sections) is a single visual
-  change and ships as one PR.
-- **Phone layout:** Follow the [header](../../../docs/design/admin-ui-consistency-contract.md#header-placement), [slider](../../../docs/design/admin-ui-consistency-contract.md#sliders) and [search and dictation](../../../docs/design/admin-ui-consistency-contract.md#search-and-dictation) rules. Use a single visible title and put creation above tabs. Use text-only section rows, distinct from action buttons. Prefer the shared search, filter and mic controls. Apply the contract's regression checks when migrating files.
+  to 9 and 14 to 20) is a single change and ships as one PR.
+- **Phone layout:** Follow the [header](../../../docs/design/admin-ui-consistency-contract.md#header-placement), [slider](../../../docs/design/admin-ui-consistency-contract.md#sliders) and [search and dictation](../../../docs/design/admin-ui-consistency-contract.md#search-and-dictation) rules. Use a single visible title and put creation above tabs. Use text-only section rows, distinct from action buttons. Prefer the shared search, filter and mic controls. Apply the contract's [visual polish](../../../docs/design/admin-ui-consistency-contract.md#visual-polish) rules, and its regression checks when migrating files.
 - **Waves Admin V2 palette across all new and refreshed `/admin/*` screens:**
   - Use `components/ui` primitives inside `<UiSurface density="comfortable">` (or `touch` for field-heavy panels) and semantic tokens from `admin-waves.css` (`--waves-navy`, `--waves-ocean`, `--waves-ice`, `--surface-*`, `--text-*`, `--border-*`).
   - Use **Waves blues** for navigation, active selections, progress fills, and section emphasis; `14px` rounded cards (`Card` / `ui-card`).
@@ -173,4 +174,4 @@ Anton / Luckiest Guy / Baloo there. Full decisions:
   skill** (render, screenshot, compare against the spec).
 
 Full per-PR detail (endpoints touched, subcomponents shipped, alert-fg
-rules per page): `docs/design/DECISIONS.md`.
+rules per page): `docs/design/DECISIONS.md`, then `docs/design/decisions/`.

@@ -178,6 +178,7 @@ const { fieldFindingPhotoDocBlock } = require('../services/field-finding-publica
 const { photoAssessmentDocBlock } = require('../services/estimate-photo-assessment');
 const { noVisitLinePageBlock } = require('../services/estimate-no-visit-line');
 const { isMistingSystemIdentity, isMistingSelection, mistingCustomerFacts } = require('../utils/mosquito-misting-system');
+const { estimatePageServiceKey: recurringServiceKey } = require('../services/estimates/recurring-service-key');
 
 function lawnCalendarBlock(services) {
   if (!featureGates.isEnabled('estimateLawnCalendar')) return {};
@@ -4250,54 +4251,6 @@ function sameDayVisitTotalForPricingFrequency(frequency = {}, opts = {}) {
   return null;
 }
 
-function recurringServiceKey(svc = {}) {
-  const raw = String(svc.service || svc.key || svc.name || svc.label || svc.displayName || '').toLowerCase();
-  const words = raw.replace(/[_-]+/g, ' ');
-  if (
-    raw.includes('palm_injection')
-    || raw.includes('palm_treatment')
-    || /\bpalm injection\b|\bpalm tree\b|\bpalms?\b/.test(words)
-  ) return 'palm_injection';
-  // NOT commercial — commercial_rodent_bait must reach the commercial block below
-  // and keep its distinct (non-WaveGuard-discountable) key.
-  if (
-    !raw.includes('commercial') && (
-      raw.includes('rodent_bait')
-      || raw.includes('rodent_monitoring')
-      || (raw.includes('rodent') && /bait|station|monitor/.test(raw))
-    )
-  ) return 'rodent_bait';
-  if (!raw.includes('commercial') && /\brodent\b|\brat\b|\bmouse\b|\bmice\b/.test(words)) return 'rodent';
-  // The mosquito MISTING system plan (GATE_MOSQUITO_MISTING) is its own service, never the barrier mosquito program: the
-  // converter's key function (estimate-converter.js) resolves it the same way and with the same shared predicate, so what the
-  // customer sees here is what acceptance creates. It runs before the commercial and residential mosquito checks.
-  if (isMistingSystemIdentity(raw)) return 'mosquito_misting';
-  // Commercial auto-priced lines must keep a DISTINCT key — otherwise the
-  // residential lawn/tree special-cases below normalize them to lawn_care /
-  // tree_shrub, which are WaveGuard-qualifying, and an existing commercial
-  // customer's flat commercial price gets discounted on accept (money bug).
-  if (raw.includes('commercial')) {
-    if (raw.includes('lawn') || raw.includes('turf')) return 'commercial_lawn';
-    if (raw.includes('tree') || raw.includes('shrub') || raw.includes('ornamental')) return 'commercial_tree_shrub';
-    if (raw.includes('mosquito')) return 'commercial_mosquito';
-    // Only the recurring BAIT/monitoring/station programs get the bait key —
-    // commercial termite trenching/WDO or rodent trapping/exclusion are one-time
-    // specialty work, not the recurring line, and must not inherit its
-    // discount/tax/scheduling behavior (mirrors the residential rodent_bait gate).
-    if (raw.includes('termite') && /bait|station|monitor/.test(raw)) return 'commercial_termite_bait';
-    if (raw.includes('rodent') && /bait|station|monitor/.test(raw)) return 'commercial_rodent_bait';
-    if (raw.includes('pest')) return 'commercial_pest';
-  }
-  if (raw.includes('pest')) return 'pest_control';
-  if (raw.includes('lawn')) return 'lawn_care';
-  if (raw.includes('tree') || raw.includes('shrub') || raw.includes('ornamental')) return 'tree_shrub';
-  if (raw.includes('mosquito')) return 'mosquito';
-  if (raw.includes('termite') && raw.includes('bait')) return 'termite_bait';
-  if (raw.includes('pre_slab') || raw.includes('pre-slab') || raw.includes('preslab') || raw.includes('slab_pretreat') || /\bpre\s+slab\b|\bslab\s+pre\s?treat\b/.test(words)) return 'pre_slab_termiticide';
-  if (raw.includes('termite') && /(trench|trenching|liquid|barrier|termidor|treatment)/.test(raw)) return 'termite_trenching';
-  return raw.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-}
-
 // Service-level policy comes from the canonical discount-engine predicates;
 // only the ROUTE-specific pieces stay inline (the lawn_care legacy early
 // branch, the LAWN_V2 floor-price policy marker, and the 'rodent' alias
@@ -8100,7 +8053,7 @@ ${shellQuestionsBar()}
   const API = '/api/estimates/' + encodeURIComponent(TOKEN);
   const ESTIMATE_ASK_TOKEN = ${safeJsonForScript(estimateAskToken)};
   const DEFAULT_RECURRING_FREQUENCY = ${safeJsonForScript(selectedRecurringFrequencyKey)};
-  const INITIAL_SERVICE_MODE = ${safeJsonForScript(isOneTimeOnly ? 'one_time' : 'recurring')};
+  const INITIAL_SERVICE_MODE = ${safeJsonForScript(resolveSsrInitialServiceMode(estimate, isOneTimeOnly, canChooseOneTime, estData))};
   const REQUIRE_PAYMENT_SETUP_BEFORE_SLOTS = ${safeJsonForScript(requirePaymentSetupBeforeSlots)};
   const BILLING_INTERVAL_MONTHS = ${safeJsonForScript(billingIntervalMonthsForFrequencyKey(selectedRecurringFrequencyKey))};
   const PRICE_PERIOD_WORD = ${safeJsonForScript(recurringPricePeriodWord)};
@@ -8629,9 +8582,8 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
       document.querySelectorAll('[data-pay-pref]').forEach((b) => { b.disabled = false; });
     }
   }
-  document.querySelectorAll('[data-mode-set]').forEach((btn) => {
-    btn.addEventListener('click', () => setServiceMode(btn.dataset.modeSet));
-  });
+  document.querySelectorAll('[data-mode-set]').forEach((btn) => { btn.addEventListener('click', () => setServiceMode(btn.dataset.modeSet)); });
+  if (INITIAL_SERVICE_MODE === 'one_time' && document.querySelector('[data-mode-set="one_time"]')) setServiceMode('one_time');
 
   function syncPaymentMode() {
     const isOneTime = bookingState.serviceMode === 'one_time';
@@ -11227,9 +11179,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     const isOneTimeOnly = isStructuralOneTimeOnlyEstimate(estData, estimate);
     const oneTimeChoicePrice = resolveAcceptOneTimeTotal(estimateForPricing, pricingBundle);
     const canChooseOneTime = !!estimate.show_one_time_option && oneTimeChoicePrice > 0;
-    if (requestedOneTime && !isOneTimeOnly && !canChooseOneTime) {
-      return res.status(400).json({ error: 'one-time option is not available for this estimate' });
-    }
+    const modeErr = dualOptionAcceptModeError({ isOneTimeOnly, canChooseOneTime, requestedOneTime, estData, body: req.body });
+    if (modeErr) return res.status(400).json({ error: modeErr });
     // Customer-choice "treat as one-time" — either the estimate is
     // structurally one-time-only, OR the customer picked the one-time
     // toggle on the v2 view (serviceMode='one_time'). Gates the same
@@ -12570,10 +12521,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         try {
           const EstimateConverter = require('../services/estimate-converter');
           const frozenRecurring = EstimateConverter.recurringServicesFromEstimateData(nextEstimateData);
-          if (nextEstimateData.acceptedSetupFeeAmount == null
-            && EstimateConverter.shouldIncludeWaveGuardSetupFeeForRecurring({
-              recurringServices: frozenRecurring, estimateData: nextEstimateData,
-            })) {
+          if (shouldFreezeAcceptSetupFee({ treatAsOneTime, nextEstimateData, frozenRecurring, EstimateConverter })) {
             // Frozen-disclosure resolver: the amount the quote showed, with
             // the constant only as the pre-freeze legacy fallback.
             nextEstimateData.acceptedSetupFeeAmount = EstimateConverter.frozenSetupFeeAmount(nextEstimateData);
@@ -31176,6 +31124,37 @@ function addMissingBilledPerApplicationFlags(bundle) {
 // P1): the flags in this bundle and the cta.monthlyBilled beside it are read
 // by the same page, and a lookup that succeeds for one call and fails for the
 // other would tell it two contradictory things about the same plan.
+function resolveSsrInitialServiceMode(estimate, isOneTimeOnly, canChooseOneTime, estData) {
+  const accepted = estimate?.status === 'accepted' ? estimate.accepted_service_mode : null;
+  if (accepted === 'one_time' || accepted === 'recurring') return accepted;
+  if (isOneTimeOnly) return 'one_time';
+  return canChooseOneTime && estData?.initialServiceMode === 'one_time' ? 'one_time' : 'recurring';
+}
+
+function dualOptionAcceptModeError({ isOneTimeOnly, canChooseOneTime, requestedOneTime, estData, body }) {
+  if (!isOneTimeOnly && canChooseOneTime && estData?.initialServiceMode === 'one_time' && !body?.serviceMode) {
+    return 'Please select a service option before accepting.';
+  }
+  if (requestedOneTime && !isOneTimeOnly && !canChooseOneTime) {
+    return 'one-time option is not available for this estimate';
+  }
+  return null;
+}
+
+function shouldFreezeAcceptSetupFee({ treatAsOneTime, nextEstimateData, frozenRecurring, EstimateConverter }) {
+  return !treatAsOneTime
+    && nextEstimateData.acceptedSetupFeeAmount == null
+    && EstimateConverter.shouldIncludeWaveGuardSetupFeeForRecurring({
+      recurringServices: frozenRecurring, estimateData: nextEstimateData,
+    });
+}
+
+function publicInitialServiceModeField(estimate, defaultServiceMode, estData, pricingBundle) {
+  if (estimate.status === 'accepted' || defaultServiceMode === 'one_time') return {};
+  if (estimate.show_one_time_option !== true || estData?.initialServiceMode !== 'one_time') return {};
+  return Number(pricingBundle?.anchorOneTimePrice || 0) > 0 ? { initialServiceMode: 'one_time' } : {};
+}
+
 async function buildPricingBundle(estimate, { monthlyBilled = null, now } = {}) {
   let bundle = await buildPricingBundleInner(estimate, now);
   if (!bundle || typeof bundle !== 'object') return bundle;
@@ -34191,7 +34170,7 @@ async function composeEstimateDataPayload(estimate, {
         licenseNumber: process.env.WAVES_FDACS_LICENSE || null,
         showOneTimeOption: !!estimate.show_one_time_option,
         isOneTimeOnly: defaultServiceMode === 'one_time',
-        defaultServiceMode,
+        defaultServiceMode, ...publicInitialServiceModeField(estimate, defaultServiceMode, estimateDataForIntelligence, pricingBundle),
         // C4 restart quote (codex GH #3671 r27 P2): the offer is FROZEN —
         // cadence, add-ons, bond, interior, and opt-out mutations all 409
         // restart_quote_frozen, and accept refuses a non-default selection —
@@ -35079,6 +35058,7 @@ module.exports.acceptPrepayAvailable = acceptPrepayAvailable;
 module.exports.isPestServiceName = isPestServiceName;
 module.exports.resolveAcceptOneTimeTotal = resolveAcceptOneTimeTotal;
 module.exports.oneTimeChoiceAmountForEstimate = oneTimeChoiceAmountForEstimate;
+module.exports.resolveSsrInitialServiceMode = resolveSsrInitialServiceMode;
 module.exports.acceptedOneTimeChoiceListForEstimate = acceptedOneTimeChoiceListForEstimate;
 module.exports.isAnnualPrepayEligibleServiceMix = isAnnualPrepayEligibleServiceMix;
 module.exports.annualPrepayEligibleForEstimateData = annualPrepayEligibleForEstimateData;

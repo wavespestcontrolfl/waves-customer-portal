@@ -8,10 +8,8 @@ import {
   KeyRound,
   RotateCcw,
   Save,
-  Server,
   Settings as SettingsIcon,
   ShieldCheck,
-  Target,
   X,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -96,7 +94,7 @@ function AccountProfileCard({ user }) {
   const showPasswordLink = !(user?.googleOnly || user?.hasPassword === false);
   return (
     <Card>
-      <CardHeader><CardTitle>Logged In As</CardTitle></CardHeader>
+      <CardHeader><CardTitle>Signed in as</CardTitle></CardHeader>
       <CardBody>
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-[var(--waves-ice)] text-20 font-medium text-[color:var(--waves-ocean)]">
@@ -170,7 +168,7 @@ const SETTINGS_LEAF_META = {
   integrations: { label: "Integrations" },
   "service-reports": { label: "Reporting" },
   "blackout-days": { label: "Blackouts" },
-  "day-start": { label: "Day start" },
+  "day-start": { label: "Start" },
   "kpi-targets": { label: "Targets" },
   "operating-costs": { label: "Costs" },
   gates: { label: "Features" },
@@ -407,43 +405,7 @@ export default function SettingsPage() {
               Could not load your account, so owner settings are hidden.
             </ActionFeedback>
           )}
-          <Card>
-            <CardHeader><CardTitle>Company info</CardTitle></CardHeader>
-            <CardBody>
-              <dl className="grid gap-3 sm:grid-cols-2">
-                {[
-                  { label: "Company", value: "Waves Pest Control" },
-                  { label: "Main phone", value: "(941) 297-5749" },
-                  { label: "Website", value: "wavespestcontrol.com" },
-                  { label: "Service area", value: "Bradenton, Sarasota, Venice, Parrish, LWR, North Port, Port Charlotte" },
-                ].map((field) => (
-                  <div key={field.label} className="rounded-md bg-[var(--surface-hover)] p-3">
-                    <dt className="text-ui-caption text-ink-secondary">{field.label}</dt>
-                    <dd className="mt-1 font-medium text-ink-primary">{field.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </CardBody>
-          </Card>
           <AccountProfileCard user={user} />
-          {isAdminRole && (
-            <Card>
-              <CardHeader><CardTitle>WaveGuard tiers</CardTitle></CardHeader>
-              <CardBody className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                {[
-                  { tier: "Bronze", discount: "0%" },
-                  { tier: "Silver", discount: "10%" },
-                  { tier: "Gold", discount: "15%" },
-                  { tier: "Platinum", discount: "20%" },
-                ].map((t) => (
-                  <div key={t.tier} className="rounded-md border-hairline border-[color:var(--border-default)] bg-[var(--surface-hover)] p-3 text-center">
-                    <div className="font-medium text-ink-primary">{t.tier}</div>
-                    <div className="mt-1 text-ui-caption text-ink-secondary">{t.discount} discount</div>
-                  </div>
-                ))}
-              </CardBody>
-            </Card>
-          )}
           {isAdminRole && (
             <Card>
               <CardBody>
@@ -512,7 +474,8 @@ function GateListError({ error, onRetry }) {
 // other gates (see gate-list.js).
 function GateSettingBadge({ gate }) {
   if (!gate) return <Badge tone="neutral">Unknown</Badge>;
-  if (!gate.set) return <Badge tone="neutral" dot>Not set</Badge>;
+  // Some gates read as on until set to 'false'.
+  if (!gate.set) return <Badge tone={gate.readsOn ? "strong" : "neutral"} dot>{gate.readsOn ? "Not set, on by default" : "Not set"}</Badge>;
   if (gate.value === null) return <Badge tone="strong" dot>Set (value hidden)</Badge>;
   if (gate.value === "") return <Badge tone="neutral" dot>Set, empty</Badge>;
   // Stray spaces are shown in quotes: readers that do not trim see another value.
@@ -686,12 +649,31 @@ function filterFeatureGates(gates, query) {
   );
 }
 
+// One or two plain sentences, with the full note a tap away. The confirm
+// dialog always shows the full description (GateFlipDialog).
+function GateDescription({ gate: { name, description, summary } }) {
+  if (!description) return null;
+  return (
+    <>
+      <div className="mt-1 break-words text-ui-caption text-ink-secondary">{summary || description}</div>
+      {summary && summary !== description && (
+        <details>
+          <summary aria-label={`Details for ${name}`} className="inline-flex min-h-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">
+            Details
+          </summary>
+          <p className="break-words pb-1 text-ui-caption text-ink-secondary">{description}</p>
+        </details>
+      )}
+    </>
+  );
+}
+
 function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
   return (
-    <div className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
+    <div className="flex min-h-14 flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 flex-1">
         <div className="break-all font-medium text-ink-primary u-nums">{g.name}</div>
-        {g.description && <div className="mt-1 text-ui-caption text-ink-secondary">{g.description}</div>}
+        <GateDescription gate={g} />
         {!g.readByCode && <div className="mt-1 text-ui-caption text-ink-secondary">Set in Railway, but no code reads it.</div>}
         {g.value !== null && g.value !== g.value.trim() && (
           <div className="mt-1 text-ui-caption text-ink-secondary">The value has extra spaces. Some readers ignore them and some do not; remove them.</div>
@@ -703,7 +685,7 @@ function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
           <div className="mt-1 text-ui-caption text-ink-secondary">{g.notFlippableReason}</div>
         )}
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex items-center justify-between gap-3">
         <GateSettingBadge gate={g} />
         {flipAvailable && g.flippable && (
           <Switch
@@ -793,11 +775,10 @@ function FeatureGatesTab() {
           />
         )}
         <p className="mt-4 rounded-md bg-[var(--surface-hover)] p-3 text-ui-body text-ink-secondary">
-          This shows each setting, not whether its feature runs: many features also need
-          other gates or checks. Look a gate up in docs/gates-and-env.md before you change it.
+          Shows each feature switch currently set in Railway.
           {flipAvailable
-            ? " Flip an on/off gate with its switch; anything else: Railway Dashboard → Variables. Every change restarts the server."
-            : " To change one: Railway Dashboard → Variables. A change restarts the server."}
+            ? " Use an on/off switch to change simple toggles, or Railway Variables for mode settings; every change restarts the server."
+            : " To change a switch, update it in Railway Variables; every change restarts the server."}
         </p>
         {flipRequest && (
         <GateFlipDialog
@@ -816,16 +797,7 @@ function FeatureGatesTab() {
   );
 }
 
-// The SEO jobs register only inside the master scheduler, so they run only
-// when GATE_CRON_JOBS is on too (server/services/scheduler.js initScheduledJobs).
-const SCHEDULING_GATES = [
-  { env: "GATE_CRON_JOBS", label: "Scheduled jobs" },
-  { env: "GATE_SEO_INTELLIGENCE", label: "SEO jobs (run only while GATE_CRON_JOBS is on)" },
-];
-
 function SystemTab({ health }) {
-  const { gates, error, retry } = useGateList();
-  const byName = new Map((gates || []).map((g) => [g.name, g]));
   return (
     <div className="space-y-5">
       <Card>
@@ -847,21 +819,6 @@ function SystemTab({ health }) {
           <Link to="/admin/tool-health" className={buttonStyles({ variant: "primary", density: "comfortable", className: "mt-4 w-full sm:w-auto" })}>
             Tool Health
           </Link>
-        </CardBody>
-      </Card>
-      <Card>
-        <CardHeader><CardTitle>Scheduled jobs</CardTitle></CardHeader>
-        <CardBody className="divide-y divide-zinc-200">
-          {error && <GateListError error={error} onRetry={retry} />}
-          {SCHEDULING_GATES.map((row) => (
-            <div key={row.env} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
-              <div className="min-w-0">
-                <div className="font-medium text-ink-primary">{row.label}</div>
-                <div className="break-all text-ui-caption text-ink-secondary u-nums">{row.env}</div>
-              </div>
-              {gates ? <GateSettingBadge gate={byName.get(row.env)} /> : <Badge tone="neutral">{error ? "Unknown" : "Loading"}</Badge>}
-            </div>
-          ))}
         </CardBody>
       </Card>
     </div>
@@ -981,13 +938,13 @@ function VisitTimelineSettingsCard() {
   return (
     <Card>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle>Visit Timeline</CardTitle>
+        <CardTitle>Visit timeline</CardTitle>
         <div className="grid grid-cols-2 gap-2 sm:flex">
           <Button variant="ghost" onClick={reset} disabled={saving}>
             <RotateCcw size={15} aria-hidden /> Restore defaults
           </Button>
           <Button onClick={save} loading={saving}>
-            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save settings"}
+            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
           </Button>
         </div>
       </CardHeader>
@@ -1175,7 +1132,7 @@ function OperatingCostsSettingsTab() {
   return (
     <div className="space-y-5">
       <Card>
-        <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
             <CardTitle>Operating costs</CardTitle>
             <p className="mt-1 text-ui-body text-ink-secondary">
@@ -1187,7 +1144,7 @@ function OperatingCostsSettingsTab() {
             <p className="mt-2 text-ui-caption text-ink-secondary">{overheadStatusSummary(row, enteredAt)}</p>
           </div>
           <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>
-            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save costs"}
+            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
           </Button>
         </CardHeader>
         {message && (
@@ -1393,7 +1350,7 @@ function KpiTargetsSettingsTab() {
   return (
     <div className="space-y-5">
       <Card>
-        <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
             <CardTitle>KPI targets</CardTitle>
             <p className="mt-1 text-ui-body text-ink-secondary">
@@ -1402,7 +1359,7 @@ function KpiTargetsSettingsTab() {
             </p>
           </div>
           <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>
-            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save targets"}
+            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
           </Button>
         </CardHeader>
         {message && (
@@ -1412,7 +1369,7 @@ function KpiTargetsSettingsTab() {
 
       <Card>
         <CardBody className="p-0">
-          <Table className="min-w-[760px]" aria-label="KPI targets">
+          <Table layout="records" aria-label="KPI targets">
             <THead>
               <TR>
                 <TH>Metric</TH>
@@ -1429,11 +1386,11 @@ function KpiTargetsSettingsTab() {
                 const isDirty = !!dirty[metric];
                 return (
                   <TR key={metric}>
-                    <TD>
-                      {KPI_METRIC_LABELS[metric]}
-                      {isDirty && <Badge tone="neutral" className="ml-2">Unsaved</Badge>}
+                    <TD data-label="Metric">
+                      <span>{KPI_METRIC_LABELS[metric]}
+                      {isDirty && <Badge tone="neutral" className="ml-2">Unsaved</Badge>}</span>
                     </TD>
-                    <TD>
+                    <TD data-label="Target">
                       <Input
                         type="number"
                         step="any"
@@ -1444,7 +1401,7 @@ function KpiTargetsSettingsTab() {
                         className="w-28 u-nums"
                       />
                     </TD>
-                    <TD>
+                    <TD data-label="Direction">
                       <Select
                         value={e.lowerIsBetter ? "lower" : "higher"}
                         aria-label={`${KPI_METRIC_LABELS[metric]} direction`}
@@ -1455,7 +1412,7 @@ function KpiTargetsSettingsTab() {
                         <option value="lower">Lower is better</option>
                       </Select>
                     </TD>
-                    <TD>
+                    <TD data-label="Amber band %">
                       <Input
                         type="number"
                         min="0"
@@ -1467,7 +1424,7 @@ function KpiTargetsSettingsTab() {
                         className="w-28 u-nums"
                       />
                     </TD>
-                    <TD className="text-ink-secondary">
+                    <TD data-label="Last updated" className="text-ink-secondary">
                       {stored?.updatedAt
                         ? `${formatETDate(stored.updatedAt)}${stored.updatedBy ? ` · ${stored.updatedBy}` : ""}`
                         : stored ? "seeded" : "no target set"}
@@ -1580,6 +1537,7 @@ function LinkLibraryTab() {
   };
 
   const handleRemove = async (row) => {
+    if (!(await ask(`Remove ${row.name} from the link library?`, { confirmLabel: "Remove link" }))) return;
     setNotice(null);
     try {
       await adminFetch(`/admin/communications/link-library/${row.id}`, { method: "DELETE" });
@@ -1594,7 +1552,6 @@ function LinkLibraryTab() {
   const sitemapCount = all.filter((l) => l.source === "sitemap").length;
   const q = search.trim().toLowerCase();
   const matches = (l) =>
-    !q ||
     q.split(/\s+/).every((t) =>
       `${l.name} ${l.url} ${l.keywords || ""} ${LINK_LIBRARY_CATEGORY_LABELS[l.category] || ""}`
         .toLowerCase()
@@ -2188,7 +2145,7 @@ function ServiceCoverageSettingsTab() {
               <RotateCcw size={15} aria-hidden /> Restore defaults
             </Button>
             <Button onClick={save} loading={saving}>
-              <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save settings"}
+              <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
             </Button>
           </div>
         </CardHeader>

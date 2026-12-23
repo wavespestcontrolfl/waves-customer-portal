@@ -32,7 +32,7 @@ describe('customerMessageHref', () => {
     expect(customerMessageHref({ customerPhone: '9415550100' })).toBe('/admin/communications?phone=9415550100');
   });
 
-  it('builds a schedule message target only when eligible and keeps greetingFirstName null when unlinked', () => {
+  it('builds a schedule message target only when eligible', () => {
     expect(buildScheduleMessageTarget({ customerPhone: '' }, true)).toBeNull();
     expect(buildScheduleMessageTarget({ customerPhone: '9415550100' }, false)).toBeNull();
     expect(buildScheduleMessageTarget({
@@ -44,7 +44,6 @@ describe('customerMessageHref', () => {
       windowEnd: '10:00',
     }, true)).toEqual({
       customer: { id: null, firstName: 'New caller', lastName: '', phone: '9415550100' },
-      greetingFirstName: null,
       subtitle: '9:00–10:00 AM · 10 Palm Ave, Bradenton',
     });
     expect(buildScheduleMessageTarget({
@@ -57,7 +56,6 @@ describe('customerMessageHref', () => {
       windowEnd: '10:00',
     }, false)).toEqual({
       customer: { id: '11111111-1111-4111-8111-111111111111', firstName: 'Avery Sample', lastName: '', phone: '9415550100' },
-      greetingFirstName: 'Avery',
       subtitle: '9:00–10:00 AM · 10 Palm Ave, Bradenton',
     });
   });

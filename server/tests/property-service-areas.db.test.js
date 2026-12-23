@@ -84,6 +84,24 @@ describeDb('reviewed property service areas in PostgreSQL', () => {
     expect((await areas.readFertilizerMap(scope(), admin, knex)).map).toBeNull();
   });
 
+  test('the visit card saves the bed size and palm sizes for the address, and other saves keep them', async () => {
+    delete process.env.GATE_PROPERTY_SERVICE_AREAS;
+    const palms = { small: 2, medium: 1, large: 0 };
+    const row = () => knex('customer_properties').where({ id: primary.id }).first();
+    const sizes = (input, actor = tech) => areas.saveTreeShrubSizes({ serviceId: visit.id }, actor, input, knex);
+    await sizes({ palms: { ...palms, extra: 9 } });
+    await sizes({ bedSqft: 1200 });
+    expect(areas.savedPalmSizes(await row())).toEqual(palms);
+    expect(areas.reviewedAreas(await row()).beds).toMatchObject({ sqft: 1200, source: 'field', reviewedBy: tech.technicianId });
+    expect(await knex('audit_log').where({ resource_id: primary.id, action: 'property_palm_sizes_saved' })).toHaveLength(1);
+    for (const bad of [{}, { palms: { small: 1 } }, { palms: { ...palms, large: -1 } }, { bedSqft: 1.5 }]) {
+      await expect(sizes(bad)).rejects.toMatchObject({ status: 400 });
+    }
+    await expect(sizes({ palms }, { ...tech, technicianId: randomUUID() })).rejects.toMatchObject({ status: 403 });
+    await knex('customer_properties').where({ id: primary.id }).update({ address_line1: '300 New Street' });
+    expect(areas.savedPalmSizes(await row())).toBeNull();
+  });
+
   test.each([['Q' + '.'.repeat(47), 'Street'], ['L.T', 'Street'], ['L' + '.'.repeat(47), '  ']])(
     'rejects incomplete assignments or missing field landmarks', async (cells, landmarks) => {
       await expect(areas.saveFertilizerMap(scope(), admin, { cells, landmarks }, knex)).rejects.toMatchObject({ status: 400 });

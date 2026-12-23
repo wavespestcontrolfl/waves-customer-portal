@@ -85,6 +85,19 @@ describe('EstimateProposalDocument setup fee and first-visit total', () => {
     expect(container.textContent).not.toMatch(/\$45\.00\/mo/);
   });
 
+  it('explains the monthly average before the setup fee, so the note never reads as describing the first visit total', () => {
+    const { container } = render(
+      <EstimateProposalDocument
+        data={makeDocData({ amount: 99, waivedWithPrepay: true, firstVisitTotal: 234 })}
+        token="tok-synth-setup"
+      />,
+    );
+    const text = container.textContent;
+    const order = ['$45.00 a month', 'Averaged over the year.', 'One-time setup:', 'First visit total:'].map((part) => text.indexOf(part));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((x, y) => x - y));
+  });
+
   it('uses the amount from proposal.setupFeeDisplay rather than a hardcoded 99', () => {
     const { container } = render(
       <EstimateProposalDocument

@@ -30,7 +30,8 @@ const PRIOR_RAW = row('p-raw', 'Lockbox 2210 under the mat', { service_record_id
 const PRIOR_DETAILED = row('p-detail', 'Roach activity in the garage', { service_record_id: PRIOR_ID, detail: 'Two adults under the water heater.' });
 const PRIOR_OWN_LABEL = row('p-own', 'Fire ant mounds', { service_record_id: PRIOR_ID, severity: 'critical' });
 const PRIOR_OTHER_LABEL = row('p-other', 'Paper wasp nest', { service_record_id: PRIOR_ID, severity: 'medium' });
-const BARE_TEXT = /4471|side door|2210|Lockbox|Paper wasp/;
+// The codes count only on their own: the context carries a hash of the moment (inputHash), and four of its characters can spell one.
+const BARE_TEXT = /(?<![0-9a-f])(?:4471|2210)(?![0-9a-f])|side door|Lockbox|Paper wasp/;
 // The technician's own note (report-note-render.test.js): its record's form
 // labels pass the customer-copy screen before they prove a row.
 const NOTE_RECORD = { reportNote: { v: 1, text: 'I treated the perimeter and swept the webs.', source: 'cleaned' } };

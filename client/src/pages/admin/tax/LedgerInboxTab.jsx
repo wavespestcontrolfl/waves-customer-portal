@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
@@ -6,6 +8,7 @@ import {
   Card,
   CardBody,
   Checkbox,
+  Field,
   Input,
   Select,
   Table,
@@ -15,6 +18,7 @@ import {
   TH,
   TD,
 } from "../../../components/ui";
+import { formatETDateOnly } from "../../../lib/timezone";
 
 // Tax ledger Inbox: bank rows the rules could not settle on their own.
 // Built on the shared V2 primitives (same surface as the rest of the Tax
@@ -24,6 +28,8 @@ import {
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const PAGE = 50;
 const KINDS = ["expense", "personal", "transfer", "income", "review"];
+// The word the owner reads for each kind and decision: the same words as the answer buttons.
+const KIND_LABEL = { expense: "Business", personal: "Personal", transfer: "Transfer", income: "Income", review: "Review", later: "Later", recorded: "Recorded" };
 const VIEWS = [["open", "Open"], ["later", "Later"], ["income", "Income"]];
 const EMPTY = { open: "Nothing to review.", later: "Nothing set aside for later.", income: "No receipts outside the processor." };
 
@@ -65,14 +71,15 @@ function fmtAmount(r) {
 // The API sends the calendar day as text; a Date that slipped through as an
 // ISO timestamp still reads as its day, never shifted by the viewer's zone.
 function fmtDate(v) {
-  return String(v || "").slice(0, 10);
+  const day = String(v || "").slice(0, 10);
+  return formatETDateOnly(day, { month: "short", day: "numeric", year: "numeric" }) || day;
 }
 
 // The owner's decision first; a rule's label only while nothing was decided.
 function chipText(sug) {
   if (!sug) return "";
   const kind = sug.decision || sug.rule?.kind || (sug.income ? "income" : sug.ignore ? "transfer" : sug.personal ? "personal" : "review");
-  return [kind, sug.decision ? null : sug.categoryName].filter(Boolean).join(" · ");
+  return [KIND_LABEL[kind] || kind, sug.decision ? null : sug.categoryName].filter(Boolean).join(" · ");
 }
 
 function RowHeader({ row }) {
@@ -84,7 +91,7 @@ function RowHeader({ row }) {
         <span className="text-sm text-ink-secondary shrink-0">{fmtDate(row.txn_date)}</span>
         <strong className="text-base shrink-0">{fmtAmount(row)}</strong>
       </div>
-      <div className="font-semibold [overflow-wrap:anywhere]">{row.description}</div>
+      <div className="font-semibold [overflow-wrap:anywhere]"><PayeeName of={row.description} /></div>
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="neutral">{row.account_label}</Badge>
         {sug && <Badge tone="strong">{chipText(sug)}</Badge>}
@@ -131,11 +138,13 @@ function shelfActions(row, view, always) {
 }
 
 function ShelfActions({ row, view, always, busy, onAct }) {
+  const actions = shelfActions(row, view, always);
+  // every answer stays on screen, in full rows: three across, or two by two
   return (
-    <div className="u-mobile-slider flex flex-wrap items-center gap-2">
-      {shelfActions(row, view, always).map((d) => (
-        <Button key={d} disabled={busy} onClick={() => onAct(row, d)}>
-          {d[0].toUpperCase() + d.slice(1)}
+    <div className={`grid ${actions.length === 3 ? "grid-cols-3" : "grid-cols-2"} gap-2 md:flex md:flex-wrap md:items-center`}>
+      {actions.map((d) => (
+        <Button key={d} variant={d === "later" ? "ghost" : "primary"} disabled={busy} onClick={() => onAct(row, d)}>
+          {KIND_LABEL[d]}
         </Button>
       ))}
     </div>
@@ -206,40 +215,41 @@ function InboxRow({ row, categories, busy, error, onAct, view = "open" }) {
 function RulesTable({ rules, busy, onToggle }) {
   if (rules.length === 0) return <div className="text-sm text-ink-secondary">No rules yet.</div>;
   return (
-    <div className="overflow-x-auto max-w-full">
-      <Table>
-        <THead>
-          <TR>
-            <TH>Pattern</TH>
-            <TH>Kind</TH>
-            <TH>Category</TH>
-            <TH>Priority</TH>
-            <TH>Hits</TH>
-            <TH>On</TH>
+    <Table layout="records">
+      <THead>
+        <TR>
+          <TH>Pattern</TH>
+          <TH>Kind</TH>
+          <TH>Category</TH>
+          <TH>Priority</TH>
+          <TH>Hits</TH>
+          <TH>On</TH>
+        </TR>
+      </THead>
+      <TBody>
+        {rules.map((r) => (
+          <TR key={r.id}>
+            <TD className="[overflow-wrap:anywhere]">
+              <div className="font-medium">{r.pattern}</div>
+              {r.note && <div className="text-sm font-normal text-ink-secondary">{r.note}</div>}
+            </TD>
+            <TD data-label="Kind">{KIND_LABEL[r.kind] || r.kind}</TD>
+            <TD data-label="Category">{r.category_name || "-"}</TD>
+            <TD data-label="Priority">{r.priority}</TD>
+            <TD data-label="Hits">{r.hits ?? 0}</TD>
+            <TD data-label="On">
+              <Checkbox
+                role="switch"
+                aria-label={`Enable rule ${r.pattern}`}
+                checked={!!r.enabled}
+                disabled={busy}
+                onChange={() => onToggle(r)}
+              />
+            </TD>
           </TR>
-        </THead>
-        <TBody>
-          {rules.map((r) => (
-            <TR key={r.id}>
-              <TD className="[overflow-wrap:anywhere]">{r.pattern}</TD>
-              <TD>{r.kind}</TD>
-              <TD>{r.category_name || "-"}</TD>
-              <TD>{r.priority}</TD>
-              <TD>{r.hits ?? 0}</TD>
-              <TD>
-                <Checkbox
-                  role="switch"
-                  aria-label={`Enable rule ${r.pattern}`}
-                  checked={!!r.enabled}
-                  disabled={busy}
-                  onChange={() => onToggle(r)}
-                />
-              </TD>
-            </TR>
-          ))}
-        </TBody>
-      </Table>
-    </div>
+        ))}
+      </TBody>
+    </Table>
   );
 }
 
@@ -300,29 +310,27 @@ function RulesPanel({ categories }) {
         <RulesTable rules={rules} busy={busy} onToggle={toggle} />
         <form onSubmit={add} className="flex flex-col gap-2">
           <strong>Add rule</strong>
-          <Input aria-label="Pattern" placeholder="Pattern" value={form.pattern} onChange={set("pattern")} />
-          <div className="text-sm text-ink-secondary">
-            The pattern is a case-insensitive regular expression matched against the bank description.
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select aria-label="Kind" className="flex-1 min-w-[120px]" value={form.kind} onChange={set("kind")}>
-              {KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
-            </Select>
-            {form.kind === "expense" && (
-              <Select aria-label="Rule category" className="flex-1 min-w-[160px]" value={form.categoryId} onChange={set("categoryId")}>
-                <option value="">Choose category…</option>
-                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          <Field label="Pattern" help="The pattern is a case-insensitive regular expression matched against the bank description.">
+            <Input value={form.pattern} onChange={set("pattern")} />
+          </Field>
+          <div className="flex flex-wrap items-start gap-2">
+            <Field label="Kind" className="flex-1 min-w-[120px]">
+              <Select value={form.kind} onChange={set("kind")}>
+                {KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
               </Select>
+            </Field>
+            {form.kind === "expense" && (
+              <Field label="Rule category" className="flex-1 min-w-[160px]">
+                <Select value={form.categoryId} onChange={set("categoryId")}>
+                  <option value="">Choose category…</option>
+                  {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </Select>
+              </Field>
             )}
+            <Field label="Priority" className="w-24"><Input type="number" value={form.priority} onChange={set("priority")} /></Field>
           </div>
-          <Input aria-label="Note" placeholder="Note (optional)" value={form.note} onChange={set("note")} />
-          <label className="flex items-center gap-2 text-sm">
-            Priority
-            <Input aria-label="Priority" type="number" className="w-24" value={form.priority} onChange={set("priority")} />
-          </label>
-          <div>
-            <Button type="submit" variant="primary" disabled={busy}>Add rule</Button>
-          </div>
+          <Field label="Note (optional)"><Input value={form.note} onChange={set("note")} /></Field>
+          <Button type="submit" variant="primary" className="self-start" disabled={busy}>Add rule</Button>
         </form>
         {error && <ActionFeedback error>{error}</ActionFeedback>}
       </CardBody>
@@ -591,7 +599,11 @@ export default function LedgerInboxTab() {
   return (
     <div className="flex flex-col gap-3 text-sm min-w-0">
       <StatusBar status={status} applying={applying} onApply={applyRules} />
-      <ViewSwitch view={view} onView={setView} />
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1"><ViewSwitch view={view} onView={setView} /></div>
+        <Button aria-expanded={showRules} className="shrink-0" onClick={() => setShowRules((v) => !v)}>{showRules ? "Hide rules" : "Rules"}</Button>
+      </div>
+      {showRules && <RulesPanel categories={categories} />}
       <InboxNotices
         status={status}
         view={view}
@@ -619,16 +631,9 @@ export default function LedgerInboxTab() {
       {loading && <div className="text-ink-secondary">Loading…</div>}
       {!loading && rows.length < total && (
         <div>
-          <Button disabled={busyIds.size > 0} onClick={() => loadRows(view, rows.length)}>Load more</Button>
+          <Button disabled={busyIds.size > 0} onClick={() => loadRows(view, rows.length)}>Load</Button>
         </div>
       )}
-
-      <div>
-        <Button aria-expanded={showRules} onClick={() => setShowRules((v) => !v)}>
-          {showRules ? "Hide rules" : "Rules"}
-        </Button>
-      </div>
-      {showRules && <RulesPanel categories={categories} />}
     </div>
   );
 }

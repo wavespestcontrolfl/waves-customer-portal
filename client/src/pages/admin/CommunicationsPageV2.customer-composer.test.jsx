@@ -2,7 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SmsTab } from "./CommunicationsPageV2";
 import { reloadHoldNames } from "../../lib/reloadHolds";
@@ -236,7 +236,7 @@ it("keeps an international customer's history in the rewrite request", async () 
 
 it("the IMMEDIATE composer send carries replyToMessageId (the answered inbox row), not only the scheduled one (Codex #4623 r26 P1)", async () => {
   // Source contract: the recruiting rail decision on the server keys on this
-  // field, so the payload that Text back actually sends must include it.
+  // field, so the payload that Text actually sends must include it.
   const fs = await import("node:fs");
   const path = await import("node:path");
   // vitest runs from client/ locally and in CI; tolerate a repo-root cwd too
@@ -259,7 +259,7 @@ it("the IMMEDIATE composer send carries replyToMessageId (the answered inbox row
   const scheduled = src.slice(src.indexOf('adminFetch("/admin/communications/schedule-sms", {'));
   const scheduledPayload = scheduled.slice(0, scheduled.indexOf("});") + 3);
   expect(scheduledPayload).toMatch(/replyToMessageId: carriedReplyToMessageId,/);
-  // both Text back entry points feed that context, now tagged with the
+  // both Text entry points feed that context, now tagged with the
   // recipient (phone) and customer it was minted for.
   expect(src).toMatch(/onReply\(contactPhone, ourNumber, m\.customerId, \{ messageId: m\.id, messageType: m\.messageType(?:, createdAt: m\.createdAt \|\| null)? \}\)/);
   expect(src).toMatch(/onReply\(contactPhone, thread\.ourNumber, thread\.customerId, latestInboundContext\(thread\.messages\)\)/);
@@ -276,7 +276,7 @@ it("clears a stale reply context when the compose target diverges, and always on
   // the instant either no longer matches the values it was captured with —
   // an edited recipient, a different picked customer, or a new thread —
   // so a later send can't carry a messageId that answers something else.
-  const effectStart = src.indexOf("Invalidate a stale \"Text back\" context");
+  const effectStart = src.indexOf("Invalidate a stale \"Text\" context");
   expect(effectStart).toBeGreaterThan(-1);
   const effectBlock = src.slice(effectStart, src.indexOf("}, [toNumber, selectedCustomerId]);", effectStart) + "}, [toNumber, selectedCustomerId]);".length);
   expect(effectBlock).toMatch(/if \(!replyContext\) return;/);
@@ -441,4 +441,26 @@ it("shows sensitive-hold notice, clears prior unedited AI draft, and keeps hold 
   expect(await screen.findByText(/Held for personal reply: Legal or regulatory concern detected/)).toBeInTheDocument();
   await waitFor(() => expect(field).toHaveValue(""));
   expect(screen.getByRole("link", { name: "Review EST-2026-9001" })).toBeInTheDocument();
+});
+
+// The profile fills in the line this customer last texted. A technician may not text from every line.
+it("does not put back a line the technician may not text from", async () => {
+  responses["/tech/line"] = { line: { number: "+15555550100", formatted: "(555) 555-0100" }, canCall: true };
+  render(
+    <MemoryRouter>
+      <Routes>
+        <Route element={<Outlet context={{ user: { id: "tech-1", role: "technician" } }} />}>
+          <Route path="*" element={<SmsTab active customer={customer} customerMessages={customerMessages} onSent={vi.fn()} />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+  const sender = await screen.findByRole("combobox", { name: "Send from" });
+  await waitFor(() => expect(sender.querySelector('optgroup[label="Your number"]')).not.toBeNull());
+  await waitFor(() => expect(sender).toHaveValue(""));
+  const asked = () => fetch.mock.calls.filter(([url]) => String(url).includes("/communications/sender")).length;
+  const settled = asked();
+  await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+  expect(asked()).toBe(settled);
+  expect(sender).toHaveValue("");
 });

@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useCallback, useRef } from "react";
+import { forgetProductPhotos } from "../../lib/productPhotos";
+import { Suspense, useState, useEffect, useCallback, useRef } from "react";
 import {
   useLocation,
   useNavigate,
@@ -22,10 +23,13 @@ import {
 } from "lucide-react";
 import ProductLabelReview from "../../components/admin/ProductLabelReview";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
+import { BrandLogo, BrandName, MakerName } from "../../components/admin/BrandLogo";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { OrderAddCard } from "./InventoryOrderSection";
+import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
 import "./inventoryCompact.css";
+import { lazyPanel } from "../../components/LazyPanel";
 import {
   ConfirmDeleteDialog,
   CountTab,
@@ -40,6 +44,8 @@ import {
   adminFetch,
   unitText,
 } from "./inventoryCompactHelpers";
+import ProductPhoto from "../../components/ProductPhoto";
+import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
 import ProductStockPanel from "./ProductStockPanel";
 import {
   ActionFeedback,
@@ -126,7 +132,7 @@ const TAB_GROUPS = [
     key: "vendors",
     label: "Sourcing",
     Icon: Store,
-    tabs: ["price-sync", "approvals", "vendors"],
+    tabs: ["price-sync", "approvals", "vendors", "price-match"],
   },
   {
     key: "planning",
@@ -142,7 +148,7 @@ const TAB_GROUPS = [
   },
   {
     key: "protocols",
-    label: "Product usage",
+    label: "Usage",
     Icon: FileText,
     tabs: ["protocols"],
   },
@@ -162,6 +168,10 @@ const LEAF_META = {
   },
   vendors: {
     label: "Vendors",
+    Icon: Store,
+  },
+  "price-match": {
+    label: "Matching",
     Icon: Store,
   },
   forecast: {
@@ -198,7 +208,7 @@ const LEAF_META = {
     Icon: FileText,
   },
   protocols: {
-    label: "Product usage",
+    label: "Usage",
     Icon: FileText,
   },
 };
@@ -213,6 +223,8 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   "price-sync",
   "approvals",
   "vendors",
+  // Emails to the SiteOne rep (admin-price-match.js is requireAdmin).
+  "price-match",
   // Content authoring (product registry copy, lawn facts/content modules)
   // is owner-only too — its PATCH/PUT surface 403s the technician role.
   "registry",
@@ -250,6 +262,8 @@ function inventoryBookmarkGroup(tab) {
   };
 }
 
+const PriceMatchPage = lazyPanel(() => import("./PriceMatchPage"));
+
 // Sections that take only the toast and the header-count refresh.
 const PLAIN_TABS = {
   lawnFacts: LawnFactsTab,
@@ -257,6 +271,7 @@ const PLAIN_TABS = {
   "price-sync": PriceSyncTab,
   registry: RegistryTab,
   vendors: VendorsTab,
+  "price-match": PriceMatchPage,
   approvals: ApprovalsTab,
   limits: ReorderLimitsTab,
   "unit-review": UnitReviewTab,
@@ -382,7 +397,7 @@ export default function InventoryPage() {
           canAuthor={isAdminRole}
         />
       )}
-      {PlainTab && <PlainTab showToast={showToast} onUpdate={loadStats} />}
+      {PlainTab && <Suspense fallback={<p role="status" className="m-0">Loading…</p>}><PlainTab showToast={showToast} onUpdate={loadStats} /></Suspense>}
       {tab === "protocols" && (
         <ProtocolsTab
           showToast={showToast}
@@ -1035,7 +1050,7 @@ function PriceSyncTab({ showToast }) {
             <TBody>
               {vendors.map((vendor) => (
                 <TR key={vendor.id}>
-                  <TD className="font-medium text-zinc-900">{vendor.name}</TD>
+                  <TD className="font-medium text-zinc-900"><BrandName name={vendor.name} website={vendor.website} /></TD>
                   <TD data-label="Connections">
                     <div className="flex gap-1 flex-wrap">
                       {(vendor.connections || []).map((connection) => (
@@ -1122,7 +1137,7 @@ function PriceSyncTab({ showToast }) {
           {csvPreview && (
             <>
               <Textarea readOnly aria-label={csvName} value={csvPreview} className="w-full min-h-[260px]" />
-              <Button variant="primary" className="w-full md:w-auto md:justify-self-start" onClick={copyCsv}>Copy CSV</Button>
+              <Button variant="primary" className="w-full md:w-auto md:justify-self-start" onClick={copyCsv}>Copy</Button>
             </>
           )}
           <div>
@@ -1183,7 +1198,7 @@ function PriceSyncTab({ showToast }) {
                   <TD className="font-medium text-zinc-900">
                     {approval.productName}
                   </TD>
-                  <TD data-label="Vendor">{approval.vendorName}</TD>
+                  <TD data-label="Vendor"><BrandName name={approval.vendorName} /></TD>
                   <TD nums data-label="Old">
                     {approval.oldPrice != null
                       ? `$${approval.oldPrice.toFixed(2)}`
@@ -1513,7 +1528,7 @@ function ReorderLimitRow({ row, saving, onUse }) {
       <TD>
         <strong>{row.name}</strong>
         <div className="text-ink-secondary text-ui-body">
-          {row.vendor || "No vendor"}
+          {row.vendor ? <BrandName name={row.vendor} /> : "No vendor"}
           {row.autoReorder ? " · reorder when low on" : ""}
         </div>
       </TD>
@@ -1921,7 +1936,7 @@ export function ProductsTab({
     try {
       const linked = initialProductId && !query ? `&productId=${encodeURIComponent(initialProductId)}` : "";
       const pData = await adminFetch(
-        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}${LIST_FILTERS[filter] || ""}${linked}`,
+        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}&photos=1${LIST_FILTERS[filter] || ""}${linked}`,
       );
       if (sequence !== loadSequence.current) return;
       const rows = pData.products || [];
@@ -2148,7 +2163,7 @@ export function ProductsTab({
                         {formatUnitPriceList(p.unitPrices) ||
                           formatUnitCost(p.costPerUnit, p.costUnit)}
                       </TD>
-                      <TD className="inv-cell-vendor" data-label="Vendor">{p.bestVendor || "—"}</TD>
+                      <TD className="inv-cell-vendor" data-label="Vendor">{p.bestVendor ? <BrandName name={p.bestVendor} /> : "—"}</TD>
                       <TD className="inv-cell-status" data-label="Status">
                         {/* Main painted these amber vs green; both sides neutral
                             erased the at-a-glance signal. The kit has no success
@@ -2531,23 +2546,24 @@ function RestockRequestRow({
 
 // Everything else the office may want to know about a request, in the order they ask it.
 function RestockRequestFacts({ request }) {
-  const vendorHref = safeExternalHref(request.vendorProductUrl);
+  const productHref = safeExternalHref(request.vendorProductUrl);
+  const vendorHref = productHref || safeExternalHref(request.vendorSearchUrl);
   const visitDay = formatETDateOnly(request.scheduledDate, { month: "short", day: "numeric" });
   const facts = [
     request.shortName && request.shortName !== request.productName && request.productName,
     `${request.liveStock ?? "\u2014"} ${unitText(request.inventoryUnit || request.unit)} on hand`,
     request.neededBy && `Needed ${formatETDateOnly(request.neededBy, { month: "short", day: "numeric" })}`,
-    request.vendor && `${request.vendor}${request.vendorSku ? ` ${request.vendorSku}` : ""}`,
+    request.vendor && <><BrandName name={request.vendor} />{request.vendorSku ? ` ${request.vendorSku}` : ""}</>,
     visitDay && [request.customerName, request.serviceType, visitDay].filter(Boolean).join(", "),
     request.reason,
   ].filter(Boolean);
   return (
     <div className="text-ink-secondary">
-      {facts.map((fact) => <div key={fact}>{fact}</div>)}
+      {facts.map((fact, i) => <div key={i}>{fact}</div>)}
       {vendorHref && (
         <a href={vendorHref} target="_blank" rel="noopener noreferrer"
           className="inline-flex min-h-11 items-center underline underline-offset-2">
-          Open order page ↗
+          {productHref ? "Open order page" : `Find it at ${request.vendor}`} ↗
         </a>
       )}
     </div>
@@ -2808,14 +2824,9 @@ function AutoReorderEditor({
         onChange={(e) => setAutoForm((f) => ({ ...f, autoReorderEnabled: e.target.checked }))}
       />
       <div className="grid grid-cols-2 gap-2">
-        <Field label="Reorder from" className="col-span-full">
-          <Select value={autoForm.autoReorderVendorId} onChange={set("autoReorderVendorId")}>
-            <option value="">No vendor</option>
-            {vendors.map((v) => (
-              <option key={v.id} value={v.id}>{v.name}</option>
-            ))}
-          </Select>
-        </Field>
+        <VendorSelect label="Reorder from" vendors={vendors} value={autoForm.autoReorderVendorId} onChange={set("autoReorderVendorId")}>
+          <option value="">No vendor</option>
+        </VendorSelect>
         <Field label={`Reorder amount${unit}`}>
           <Input type="number" inputMode="decimal" step="0.0001" min="0" value={autoForm.reorderQuantity} onChange={set("reorderQuantity")} />
         </Field>
@@ -2904,6 +2915,21 @@ function BidListEditor({ product, showToast, onInventoryChanged }) {
     </DetailSection>
   );
 }
+// A browser menu shows words only, so the picked vendor's logo sits beside it.
+function VendorSelect({ label, vendors, children, ...select }) {
+  const picked = vendors.find((v) => String(v.id) === String(select.value));
+  return (
+    <div className="col-span-full flex items-end gap-2">
+      <Field label={label} className="min-w-0 flex-1">
+        <Select {...select}>
+          {children}
+          {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+        </Select>
+      </Field>
+      {picked && <span className="flex min-h-11 items-center"><BrandLogo name={picked.name} website={picked.website} size="md" /></span>}
+    </div>
+  );
+}
 function AddPriceForm({ vendors, onSave }) {
   const choices = vendors.filter((v) => v.active);
   const [vendorId, setVendorId] = useState("");
@@ -2921,13 +2947,7 @@ function AddPriceForm({ vendors, onSave }) {
   };
   return (
     <div className="grid grid-cols-2 gap-2">
-      <Field label="Vendor" className="col-span-full">
-        <Select value={vendorId || choices[0]?.id} onChange={(e) => setVendorId(e.target.value)} disabled={saving}>
-          {choices.map((v) => (
-            <option key={v.id} value={v.id}>{v.name}</option>
-          ))}
-        </Select>
-      </Field>
+      <VendorSelect label="Vendor" vendors={choices} value={vendorId || choices[0]?.id} onChange={(e) => setVendorId(e.target.value)} disabled={saving} />
       <Field label="Price">
         <Input value={price} onChange={(e) => setPrice(e.target.value)} type="number" inputMode="decimal" step="0.01" min="0" disabled={saving} />
       </Field>
@@ -2947,7 +2967,7 @@ function VendorPriceRow({ vp }) {
   const href = safeExternalHref(vp.url);
   return (
     <li className="inv-line">
-      <span className="font-medium">{vp.vendorName}{vp.isBest && <span className="text-[var(--waves-ocean)]"> · Best</span>}</span>
+      <span className="font-medium"><BrandName name={vp.vendorName} />{vp.isBest && <span className="text-[var(--waves-ocean)]"> · Best</span>}</span>
       <span className="u-nums font-medium">{formatMoney(vp.price)}</span>
       <span className="inv-line-meta u-nums">
         {[
@@ -2989,6 +3009,40 @@ function ProductFacts({ product }) {
   );
 }
 
+// The office's photo of the product: the schedule's low-stock tiles show it. Staff only.
+function PhotoEditor({ product, showToast, onInventoryChanged }) {
+  const input = useRef(null);
+  const [saving, setSaving] = useState(false);
+  const savePhoto = async (event) => {
+    const [file] = event.target.files;
+    event.target.value = "";
+    if (!file) return;
+    const form = new FormData();
+    form.append("photo", file);
+    setSaving(true);
+    try {
+      // Inventory's own helper always says JSON; a file needs its own content type.
+      await adminFetchFile(`/admin/inventory/${product.id}/photo`, { method: "POST", body: form });
+      forgetProductPhotos();
+      showToast?.("Photo saved");
+      onInventoryChanged?.();
+    } catch (e) {
+      showToast?.(`Failed: ${e.message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="flex items-center gap-3 pb-3">
+      <ProductPhoto url={product.photoUrl} size={72} />
+      <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={savePhoto} aria-label={`Photo of ${product.name}`} className="hidden" />
+      <Button onClick={() => input.current?.click()} disabled={saving}>
+        {saving ? "Saving…" : product.photoUrl ? "Replace photo" : "Add photo"}
+      </Button>
+    </div>
+  );
+}
+
 // Everything below the facts is authored by the owner only: the server refuses a
 // technician's write and sends them no prices (owner 2026-10-03, "narrow").
 function ExpandedProduct({
@@ -3013,6 +3067,7 @@ function ExpandedProduct({
   return (
     <div className="p-3">
       <ProductFacts product={product} />
+      {canAuthor ? <PhotoEditor {...shared} /> : <ProductPhoto url={product.photoUrl} size={72} />}
       {canAuthor && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />
@@ -3076,7 +3131,7 @@ const REGISTRY_VIEWS = [
   ["public", "Public", (p) => p.customerVisibility === "public"],
   ["portal", "Portal", (p) => p.customerVisibility === "portal_only"],
   ["draft", "Drafts", (p) => p.contentStatus === "draft"],
-  ["needs_content", "Needs content", (p) => p.customerVisibility !== "internal_only" && !p.publicSummary],
+  ["needs_content", "Incomplete", (p) => p.customerVisibility !== "internal_only" && !p.publicSummary],
 ];
 
 function RegistryTab({ showToast }) {
@@ -3169,7 +3224,7 @@ function RegistryTab({ showToast }) {
             <Card key={p.id} className="p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-ui-body text-zinc-900 font-medium basis-full md:basis-0 md:flex-1">
-                  {p.name}
+                  <MakerName of={p.manufacturer} product={p.name}>{p.name}</MakerName>
                 </span>
                 <span className="text-ui-body text-ink-secondary">
                   {p.category}
@@ -3385,9 +3440,12 @@ function VendorsTab({ showToast }) {
       {vendors.map((v) => (
         <Card key={v.id} className="grid content-start gap-2 p-4 text-ui-body text-ink-secondary">
           <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="font-medium text-zinc-900">{v.name}</div>
-              <div>{v.type}</div>
+            <div className="flex min-w-0 items-center gap-3">
+              <BrandLogo name={v.name} website={v.website} />
+              <div className="min-w-0">
+                <div className="break-words font-medium text-zinc-900">{v.name}</div>
+                <div>{v.type}</div>
+              </div>
             </div>
             <div className="flex gap-1">
               {v.hasCredentials && <Badge tone="neutral">Login saved</Badge>}
@@ -3600,7 +3658,7 @@ function ApprovalsTab({ showToast, onUpdate }) {
                   />
                   <div className="min-w-0 flex-1">
                     <div className="font-medium">{a.product_name}</div>
-                    <div className="text-ink-secondary">{a.vendor_name} · {a.category}</div>
+                    <div className="text-ink-secondary"><BrandName name={a.vendor_name} /> · {a.category}</div>
                     {a.notes && <div>{a.notes}</div>}
                     {source && (
                       <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-2">
@@ -3637,11 +3695,6 @@ function ApprovalsTab({ showToast, onUpdate }) {
 // ══════════════════════════════════════════════════════════════
 // PROTOCOLS TAB
 // ══════════════════════════════════════════════════════════════
-function costSourceLabel(product) {
-  if (product.costSource === "cost_per_unit") return "Unit cost";
-  if (product.costSource === "best_price_unit_size") return "Best price";
-  return product.costWarning ? "Missing" : "Fallback";
-}
 const PROTOCOL_FILTERS = [
   {
     key: "all",
@@ -3674,21 +3727,15 @@ const PROTOCOL_FILTERS = [
 ];
 function protocolLineForService(serviceType) {
   const value = String(serviceType || "").toLowerCase();
-  if (
-    value.includes("termite") ||
-    value.includes("bora-care") ||
-    value.includes("bora care") ||
-    value.includes("termidor")
-  )
-    return "termite";
+  if (/termite|bora[- ]care|termidor|foam drill/.test(value)) return "termite";
   if (value.includes("mosquito")) return "mosquito";
   if (value.includes("rodent")) return "rodent";
   if (value.includes("lawn")) return "lawn";
-  if (value.includes("tree") || value.includes("shrub")) return "tree_shrub";
+  if (/tree|shrub|palm/.test(value)) return "tree_shrub";
   return "pest";
 }
 const DEFAULT_PROTOCOL_SERVICE = {
-  pest: "General Pest Perimeter",
+  pest: "Quarterly Pest Control",
   termite: "Termite Bait Station",
   lawn: "Lawn Care",
   mosquito: "Mosquito Treatment",
@@ -3700,39 +3747,10 @@ function protocolLibraryHref(serviceLine) {
   return `/admin/dispatch?tab=protocols&category=${encodeURIComponent(category)}`;
 }
 
-// What each service line still needs. All lines as a tappable list, or the chosen line with its warnings.
-function ProtocolHealth({ lines, selected, lineLabel, addOpen, onSelect, onAdd, onShowMissing }) {
-  const navigate = useNavigate();
-  const facts = (line) => `Templates ${line.templateCount} · Products ${line.cogsRows} · Missing cost ${line.missingCostRows}`;
-  if (selected === "all") {
-    return lines.length > 0 && (
-      <Card className="mb-3 px-4 py-1">
-        {lines.map((line) => (
-          <button key={line.serviceLine} type="button" className="inv-line inv-line-button u-focus-ring" onClick={() => onSelect(line.serviceLine)}>
-            <span className="font-medium">{lineLabel(line.serviceLine)}</span>
-            <Badge tone={{ healthy: "neutral", warning: "warn" }[line.status] || "alert"}>{line.status}</Badge>
-            <span className="inv-line-meta">{facts(line)}</span>
-          </button>
-        ))}
-      </Card>
-    );
-  }
-  const line = lines.find((entry) => entry.serviceLine === selected);
-  if (!line) return null;
-  return (
-    <Card className="mb-3 grid grid-cols-2 gap-2 p-4 text-ui-body text-zinc-900">
-      <div className="col-span-full">{facts(line)}</div>
-      {(line.warnings || []).map((warning) => (
-        <div key={`${warning.serviceType}-${warning.productName}`} className="col-span-full text-warn-fg">{warning.serviceType}: {warning.warning}</div>
-      ))}
-      <Button variant="primary" className="w-full" onClick={() => navigate(protocolLibraryHref(line.serviceLine))}>Service SOPs</Button>
-      {line.cogsRows === 0 ? (
-        <Button variant="primary" className="w-full" disabled={addOpen} onClick={() => onAdd(line.serviceLine)}>Add product</Button>
-      ) : (
-        <Button variant="primary" className="w-full" disabled={!line.missingCostRows} onClick={() => onShowMissing(line.serviceLine)}>Missing costs</Button>
-      )}
-    </Card>
-  );
+// Services in the order of the line tabs, so one line's services sit together on All.
+function byServiceLine(services) {
+  const order = (svc) => PROTOCOL_FILTERS.findIndex((f) => f.key === protocolLineForService(svc.serviceType));
+  return [...services].sort((a, b) => order(a) - order(b));
 }
 
 function ProtocolsTab({
@@ -3740,6 +3758,7 @@ function ProtocolsTab({
   initialServiceLine = "all",
   initialAction = "",
 }) {
+  const navigate = useNavigate();
   const [services, setServices] = useState([]);
   const [products, setProducts] = useState([]);
   const [health, setHealth] = useState(null);
@@ -3803,13 +3822,10 @@ function ProtocolsTab({
           DEFAULT_PROTOCOL_SERVICE[normalizedInitialLine] ||
           normalizedInitialLine,
       );
-      showToast(
-        `Add a COGS product for ${PROTOCOL_FILTERS.find((f) => f.key === normalizedInitialLine)?.label || normalizedInitialLine}`,
-      );
     } else if (initialAction === "costs") {
       setCostHighlightLine(normalizedInitialLine);
       showToast(
-        `Highlighted missing cost data for ${PROTOCOL_FILTERS.find((f) => f.key === normalizedInitialLine)?.label || normalizedInitialLine}`,
+        `Products without a cost are marked for ${PROTOCOL_FILTERS.find((f) => f.key === normalizedInitialLine)?.label || normalizedInitialLine}`,
       );
     }
   }, [
@@ -3824,9 +3840,9 @@ function ProtocolsTab({
   const startEdit = (row) => {
     setEditingRow(row.id);
     setEditForm({
-      usageAmount: row.usageAmount || "",
+      usageAmount: editAmount(row.usageAmount),
       usageUnit: row.usageUnit || "oz",
-      usagePer1000sf: row.usagePer1000sf || "",
+      usagePer1000sf: editAmount(row.usagePer1000sf),
       isPrimary: row.isPrimary,
       notes: row.notes || "",
     });
@@ -3838,7 +3854,7 @@ function ProtocolsTab({
         method: "PUT",
         body: JSON.stringify(editForm),
       });
-      showToast("Protocol updated");
+      showToast("Saved");
       setEditingRow(null);
       load();
     } catch (e) {
@@ -3873,7 +3889,7 @@ function ProtocolsTab({
           notes: newRow.notes,
         }),
       });
-      showToast("Product added to protocol");
+      showToast("Product added");
       setShowAdd(null);
       setNewRow({
         productId: "",
@@ -3890,8 +3906,8 @@ function ProtocolsTab({
       setSaving(false);
     }
   };
-  if (loadError) return <LoadRetry what="protocols" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading protocols...</ActionFeedback>;
+  if (loadError) return <LoadRetry what="product usage" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
+  if (loading) return <ActionFeedback>Loading product usage...</ActionFeedback>;
   // Units already stored stay choosable, so a form never shows a different one. Most liquids are in fl_oz.
   const unitOpts = [...new Set([
     "fl_oz", "oz", "ml", "gal", "lb", "g", "packets", "tube", "station", "blocks", "traps", "each",
@@ -3899,7 +3915,7 @@ function ProtocolsTab({
   ])];
   const visibleServices =
     serviceFilter === "all"
-      ? services
+      ? byServiceLine(services)
       : services.filter(
           (svc) => protocolLineForService(svc.serviceType) === serviceFilter,
         );
@@ -3920,13 +3936,12 @@ function ProtocolsTab({
     setServiceFilter(lineKey);
     setCostHighlightLine(null);
     setShowAdd(serviceType);
-    showToast(`Add a COGS product for ${lineLabel(lineKey)}`);
   };
   const highlightMissingCosts = (lineKey) => {
     setServiceFilter(lineKey);
     setShowAdd(null);
     setCostHighlightLine(lineKey);
-    showToast(`Highlighted missing cost data for ${lineLabel(lineKey)}`);
+    showToast(`Products without a cost are marked for ${lineLabel(lineKey)}`);
   };
   return (
     <div>
@@ -3935,8 +3950,9 @@ function ProtocolsTab({
           <CountTab key={key} label={label} active={serviceFilter === key} onClick={() => selectLine(key)} />
         ))}
       </div>
-      <ProtocolHealth lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
-        onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts} />
+      <UsageLines lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
+        onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts}
+        onOpenSops={(lineKey) => navigate(protocolLibraryHref(lineKey))} />
       {!showNewService && (
         <MobileCreateAction variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>New service type</MobileCreateAction>
       )}
@@ -3968,99 +3984,28 @@ function ProtocolsTab({
       )}
       {visibleServices.length === 0 && !showAdd && (
         <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
-          No protocols yet.
+          No services here yet.
         </Card>
       )}
-      {visibleServices.map((svc) => {
-        const serviceLine = protocolLineForService(svc.serviceType);
-        const highlightService =
-          costHighlightLine === serviceLine &&
-          svc.products.some((p) => p.costWarning || !p.costPerApp);
-        return (
-          <Card
-            key={svc.serviceType}
-            className={cn("mb-3 p-4", highlightService && "border-warn-fg ring-2 ring-warn-bg")}
-          >
-            <div className="mb-3 flex items-baseline justify-between gap-3">
-              <h2 className="inv-detail-title !m-0">{svc.serviceType}</h2>
-              <span className="shrink-0 text-ui-body font-medium text-zinc-900 u-nums">${svc.totalCost.toFixed(2)}/app</span>
-            </div>
-            <div className="-mx-4">
-              <Table layout="records" aria-label={`${svc.serviceType} products`}>
-                <THead>
-                  <TR>
-                    {[
-                      "Product",
-                      "Usage",
-                      "Per 1000sf",
-                      "Best Price",
-                      "Cost/App",
-                      "Cost Source",
-                      "Notes",
-                      "",
-                    ].map((h) => (
-                      <TH key={h}>{h}</TH>
-                    ))}
-                  </TR>
-                </THead>
-                <TBody>
-                  {svc.products.map((p) => {
-                    const highlightProductCost =
-                      costHighlightLine === serviceLine &&
-                      (p.costWarning || !p.costPerApp);
-                    return editingRow === p.id ? (
-                      <TR key={p.id}>
-                        <TD colSpan={8}>
-                          <h3 className="inv-detail-title">{p.productName}</h3>
-                          <UsageForm row={editForm} setRow={setEditForm} unitOpts={unitOpts} saving={saving} action="Save"
-                            onSave={() => saveEdit(p.id)} onCancel={() => setEditingRow(null)} />
-                        </TD>
-                      </TR>
-                    ) : (
-                      <TR
-                        key={p.id}
-                        className={highlightProductCost ? "bg-warn-bg" : ""}
-                      >
-                        <TD className="font-medium">
-                          {p.productName}{" "}
-                          {p.isPrimary && <Badge tone="neutral">Primary</Badge>}
-                        </TD>
-                        <TD nums data-label="Usage">{p.usageAmount ?? "—"} {unitText(p.usageUnit)}</TD>
-                        <TD nums data-label="Per 1000sf">{p.usagePer1000sf || "—"}</TD>
-                        <TD nums data-label="Best price">{p.bestPrice ? `$${parseFloat(p.bestPrice).toFixed(2)}` : "—"}</TD>
-                        <TD nums data-label="Cost/App">{p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}</TD>
-                        <TD data-label="Cost source">
-                          <div>
-                            {costSourceLabel(p)}
-                            {p.costWarning && <div className="text-warn-fg">{p.costWarning}</div>}
-                          </div>
-                        </TD>
-                        <TD data-label="Notes" className="text-ink-secondary">{p.notes || "—"}</TD>
-                        <TD>
-                          <div className="grid grid-cols-2 gap-2">
-                            <Button variant="ghost" aria-label={`Remove ${p.productName}`} onClick={() => setRemoving({ ...p, serviceType: svc.serviceType })}>Remove</Button>
-                            <Button variant="primary" onClick={() => startEdit(p)}>Edit</Button>
-                          </div>
-                        </TD>
-                      </TR>
-                    );
-                  })}
-                </TBody>
-              </Table>
-            </div>
-            {showAdd === svc.serviceType ? (
-              <div className="mt-3">
-                <UsageForm products={products} row={newRow} setRow={setNewRow} unitOpts={unitOpts} saving={saving} action="Add product"
-                  onSave={() => addRow(svc.serviceType)} onCancel={() => setShowAdd(null)} />
-              </div>
-            ) : (
-              <Button variant="primary" className="mt-3 w-full md:w-auto" onClick={() => { setCostHighlightLine(null); setShowAdd(svc.serviceType); }}>
-                Add product
-              </Button>
-            )}
-          </Card>
-        );
-      })}
+      {visibleServices.map((svc) => (
+        <UsageServiceCard
+          key={svc.serviceType}
+          service={svc}
+          highlight={costHighlightLine === protocolLineForService(svc.serviceType)}
+          editingId={editingRow}
+          editForm={(
+            <UsageForm row={editForm} setRow={setEditForm} unitOpts={unitOpts} saving={saving} action="Save"
+              onSave={() => saveEdit(editingRow)} onCancel={() => setEditingRow(null)} />
+          )}
+          addForm={showAdd === svc.serviceType && (
+            <UsageForm products={products} row={newRow} setRow={setNewRow} unitOpts={unitOpts} saving={saving} action="Add product"
+              onSave={() => addRow(svc.serviceType)} onCancel={() => setShowAdd(null)} />
+          )}
+          onEdit={startEdit}
+          onRemove={(product) => setRemoving({ ...product, serviceType: svc.serviceType })}
+          onAdd={() => { setCostHighlightLine(null); setShowAdd(svc.serviceType); }}
+        />
+      ))}
       {removing && (
         <ConfirmDeleteDialog
           title={`Remove ${removing.productName} from ${removing.serviceType}?`}
@@ -4071,41 +4016,6 @@ function ProtocolsTab({
           Its amounts and notes for this service are deleted. It cannot be undone.
         </ConfirmDeleteDialog>
       )}
-    </div>
-  );
-}
-// Adds a product to a service, or (without the product list) edits one that is there.
-function UsageForm({ products, row, setRow, unitOpts, saving, action, onSave, onCancel }) {
-  const set = (key, value) => setRow((prev) => ({ ...prev, [key]: value }));
-  return (
-    <div className="grid grid-cols-2 items-end gap-3 md:grid-cols-4">
-      {products && (
-        <Field label="Product" className="col-span-full">
-          <Select value={row.productId} onChange={(e) => set("productId", e.target.value)}>
-            <option value="">Select...</option>
-            {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </Select>
-        </Field>
-      )}
-      <Field label="Amount">
-        <Input type="number" inputMode="decimal" step="0.01" value={row.usageAmount} onChange={(e) => set("usageAmount", e.target.value)} />
-      </Field>
-      <Field label="Unit">
-        <Select value={row.usageUnit} onChange={(e) => set("usageUnit", e.target.value)}>
-          {unitOpts.map((u) => <option key={u} value={u}>{unitText(u)}</option>)}
-        </Select>
-      </Field>
-      <Field label="Per 1000sf">
-        <Input type="number" inputMode="decimal" step="0.001" value={row.usagePer1000sf} onChange={(e) => set("usagePer1000sf", e.target.value)} />
-      </Field>
-      <Checkbox label="Primary" checked={row.isPrimary} onChange={(e) => set("isPrimary", e.target.checked)} />
-      <Field label="Notes" className="col-span-full">
-        <Input value={row.notes} onChange={(e) => set("notes", e.target.value)} />
-      </Field>
-      <div className="col-span-full grid grid-cols-2 gap-2">
-        <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" className="w-full" disabled={saving} onClick={onSave}>{action}</Button>
-      </div>
     </div>
   );
 }

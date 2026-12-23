@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UiSurface } from "../../ui";
+import { INTEGRATION_CATEGORIES, buildHubItems, filterHubItems, normalizeCategoryKey } from "./integrationsHubCatalog";
 import IntegrationsHubTab from "./IntegrationsHubTab";
 
 vi.mock("../../../hooks/useIsMobile", () => ({ default: () => false }));
@@ -130,6 +131,31 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("integration tabs", () => {
+  it("keeps six tabs, and links saved with an old category open the tab that holds it", () => {
+    expect(INTEGRATION_CATEGORIES.map((c) => c.label)).toEqual(["All", "Needs attention", "Messaging", "Marketing", "Operations", "Systems"]);
+    for (const [old, tab] of [["ads", "marketing"], ["social", "marketing"], ["mobile", "messaging"], ["payments", "operations"], ["fleet", "operations"], ["ai", "systems"], ["data", "systems"], ["infra", "systems"], ["nope", "all"]]) {
+      expect(normalizeCategoryKey(old)).toBe(tab);
+    }
+  });
+
+  it("puts every integration in exactly one of the four group tabs", () => {
+    const items = ["Messaging", "Mobile & Push", "Advertising", "Social & Listings", "Payments & Billing", "Fleet", "AI Providers", "Data & Research", "Infrastructure"]
+      .map((category, i) => ({ id: `synthetic-${i}`, name: `Synthetic ${i}`, category, health: { status: "connected" }, gates: [], env: [] }));
+    const all = buildHubItems({ integrations: items });
+    const grouped = ["messaging", "marketing", "operations", "systems"].flatMap((tab) => filterHubItems(all, tab, ""));
+    expect(grouped.map((i) => i.id).sort()).toEqual(all.map((i) => i.id).sort());
+  });
+
+  it("claims on or off only for a real gate", async () => {
+    mountHub();
+    fireEvent.click(await screen.findByText("LinkedIn"));
+    const dialog = screen.getByRole("dialog", { name: "LinkedIn details" });
+    expect(within(dialog).getByText("Used for")).toBeInTheDocument();
+    expect(within(dialog).queryByText("What is on")).not.toBeInTheDocument();
+  });
+});
+
 describe("IntegrationsHubTab", () => {
   it("merges the 3 Meta entries into one card, moves broken cards first, and filters by category + search", async () => {
     mountHub();
@@ -161,7 +187,7 @@ describe("IntegrationsHubTab", () => {
     // Empty search state offers Clear search.
     fireEvent.change(search, { target: { value: "does-not-exist" } });
     expect(screen.getByText("No integrations match your search.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(screen.getByText("Meta Ads")).toBeInTheDocument();
   });
 
@@ -230,7 +256,7 @@ describe("IntegrationsHubTab", () => {
     expect(screen.queryByText(/Not configured/)).not.toBeInTheDocument();
 
     fail = false;
-    screen.getAllByRole("button", { name: "Try again" }).forEach((btn) => fireEvent.click(btn));
+    screen.getAllByRole("button", { name: "Retry" }).forEach((btn) => fireEvent.click(btn));
     await waitFor(() => expect(screen.queryByText(/GBP read failed/)).not.toBeInTheDocument());
     expect(screen.queryByText(/LinkedIn read failed/)).not.toBeInTheDocument();
   });
@@ -408,7 +434,7 @@ describe("IntegrationsHubTab", () => {
         {
           id: "google_lsa",
           category: "Advertising",
-          name: "Local Services Ads",
+          name: "Google LSA",
           health: { status: "connected", label: "Connected", lastCheckedAt: twoHoursAgo, checkMode: "sync", children: [] },
           env: [{ key: "GOOGLE_LSA_CUSTOMER_ID", present: true, required: true }],
           gates: [],
@@ -472,15 +498,15 @@ describe("IntegrationsHubTab", () => {
 
     mountHub();
     expect(await screen.findByText("Google Ads")).toBeInTheDocument();
-    expect(screen.getByText("Local Services Ads")).toBeInTheDocument();
+    expect(screen.getByText("Google LSA")).toBeInTheDocument();
     expect(screen.getByText("Bank feed")).toBeInTheDocument();
     expect(screen.getByText("1 bank active")).toBeInTheDocument();
     expect(screen.getByText("YouTube")).toBeInTheDocument();
     expect(screen.getByText("Search Console")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText("Local Services Ads"));
-    const lsaDialog = screen.getByRole("dialog", { name: "Local Services Ads details" });
-    expect(within(lsaDialog).getByText(/Last sync status only\. Local Services Ads has no live key check\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Google LSA"));
+    const lsaDialog = screen.getByRole("dialog", { name: "Google LSA details" });
+    expect(within(lsaDialog).getByText(/Last sync status only\. Google LSA has no live key check\./)).toBeInTheDocument();
     expect(within(lsaDialog).queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
     fireEvent.click(within(lsaDialog).getByRole("button", { name: "Close" }));
 
@@ -553,11 +579,11 @@ describe("IntegrationsHubTab", () => {
     expect(await screen.findByText("Railway")).toBeInTheDocument();
     expect(screen.getByText("Apple Wallet Pass")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Infra" }));
+    fireEvent.click(screen.getByRole("button", { name: "Systems" }));
     expect(screen.getByText("Railway")).toBeInTheDocument();
     expect(screen.queryByText("Apple Wallet Pass")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Mobile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Messaging" }));
     expect(screen.getByText("Apple Wallet Pass")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Apple Wallet Pass"));
     const walletDialog = screen.getByRole("dialog", { name: "Apple Wallet Pass details" });

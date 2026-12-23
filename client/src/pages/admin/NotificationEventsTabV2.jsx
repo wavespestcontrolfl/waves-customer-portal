@@ -1,16 +1,7 @@
 // admin-ui-standard: v1
-import { useRowDialogs } from "../../hooks/useRowDialogs";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ActionFeedback,
-  Badge,
-  Button,
-  Card,
-  CardBody,
-  Switch,
-  Textarea,
-  cn,
-} from "../../components/ui";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActionFeedback, Badge, Button, Card, SearchInput } from "../../components/ui";
+import { matchesSearch } from "./SmsTemplateList";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -33,22 +24,6 @@ function adminFetch(path, options = {}) {
   });
 }
 
-function asArray(value) {
-  if (!value) return [];
-  if (Array.isArray(value)) return value;
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function canDeleteSmsTemplate(template) {
-  if (template?.can_delete !== undefined) return template.can_delete === true;
-  return template?.category === "custom";
-}
-
 function hashTo(params) {
   if (typeof window === "undefined") return;
   const nextHash = `#${new URLSearchParams(params).toString()}`;
@@ -59,225 +34,112 @@ function hashTo(params) {
   window.location.hash = nextHash;
 }
 
-function updateSmsRows(events, id, updater) {
-  return events.map((event) => ({
-    ...event,
-    sms_templates: (event.sms_templates || []).map((template) =>
-      template.id === id ? updater(template) : template,
-    ),
-  }));
+const openTemplate = (key) => hashTo({ tab: "templates", ...(key && { key }) });
+
+// One row for each message an automation sends: texts first, then emails.
+const messagesOf = (event) => [
+  ...event.sms_templates.map((t) => ({
+    id: `text-${t.id}`, key: t.template_key, name: t.name, kind: "Text", on: t.is_active !== false,
+    detail: t.body, tab: "templates", editor: "Text templates",
+  })),
+  ...event.email_templates.map((t) => ({
+    id: `email-${t.id}`, key: t.template_key, name: t.name, kind: "Email", on: t.status === "active",
+    tab: "email_templates", editor: "Email templates",
+  })),
+];
+
+function searchFields(event) {
+  return [
+    event.name, event.event_key, event.description, event.fires_when, event.audience,
+    ...messagesOf(event).flatMap((m) => [m.name, m.key, m.detail]),
+  ];
 }
 
-function removeSmsRows(events, id) {
-  return events.map((event) => ({
-    ...event,
-    sms_templates: (event.sms_templates || []).filter((template) => template.id !== id),
-  }));
-}
-
-function Variables({ variables }) {
-  const rows = asArray(variables);
-  if (!rows.length) return null;
+function LinkedMessage({ message }) {
   return (
-    <div className="mt-2 flex gap-1 flex-wrap">
-      {rows.map((v) => (
-        <span
-          key={v}
-          className="text-14 px-1.5 py-0.5 rounded-xs bg-zinc-50 text-ink-tertiary border-hairline border-zinc-200 font-mono"
-        >
-          {`{${v}}`}
+    <li>
+      <button
+        type="button"
+        aria-label={`Open ${message.name} in ${message.editor}, ${message.on ? "On" : "Off"}`}
+        onClick={() => hashTo({ tab: message.tab, key: message.key })}
+        className="block min-h-14 w-full px-4 py-2 text-left hover:bg-zinc-50 u-focus-ring"
+      >
+        <span className="flex flex-wrap items-center gap-2 text-14 font-medium text-ink-primary">
+          {message.name}
+          <Badge tone="neutral">{message.kind}</Badge>
+          <Badge tone={message.on ? "neutral" : "strong"}>{message.on ? "On" : "Off"}</Badge>
         </span>
-      ))}
-    </div>
+        {message.detail ? <span className="mt-0.5 block truncate text-14 text-ink-secondary">{message.detail}</span> : null}
+      </button>
+    </li>
   );
 }
 
-function SmsCard({
-  template,
-  draft,
-  pending,
-  showDelete,
-  onDraft,
-  onToggle,
-  onSave,
-  onDelete,
-  readOnly,
-}) {
+function Trigger({ event }) {
+  const messages = messagesOf(event);
+  const needsText = !event.sms_templates.length && event.channels_expected?.includes("sms");
   return (
-    <Card id={`sms-template-${template.template_key}`}>
-      <CardBody className="space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <div className="text-14 font-medium text-zinc-900 truncate">{template.name}</div>
-              <Badge tone="neutral" className="capitalize">{template.category || "sms"}</Badge>
-            </div>
-            <div className="mt-1 text-14 text-ink-tertiary font-mono truncate">
-              {template.template_key}
-            </div>
-          </div>
-          <Switch
-            checked={template.is_active !== false}
-            disabled={pending || readOnly}
-            aria-label={`${template.is_active !== false ? "Disable" : "Enable"} ${template.name}`}
-            onChange={onToggle}
-          />
-        </div>
-
-        <Textarea
-          rows={5}
-          aria-label={`${template.name} text`}
-          value={draft}
-          disabled={pending || readOnly}
-          onChange={(e) => onDraft(e.target.value)}
-        />
-        <Variables variables={template.variables} />
-
-        {/* Owner-only (ADMIN-BUG-R39): the server's write routes are
-            requireAdmin, so Save/Delete would just 403 for a technician —
-            match the staff-wide tab's email half, which already hides its
-            template-management controls from non-admin. */}
-        <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-          {!readOnly ? (
-            <Button variant="primary" size="sm" disabled={pending} onClick={onSave}>
-              Save
-            </Button>
-          ) : null}
-          <Button
-            size="sm"
-            onClick={() => hashTo({ tab: "templates", key: template.template_key })}
-          >
-            Open in Text templates
-          </Button>
-          {showDelete && !readOnly ? (
-            <Button variant="ghost" size="sm" disabled={pending} onClick={onDelete}>
-              Delete
-            </Button>
-          ) : null}
-        </div>
-      </CardBody>
+    <Card>
+      <div className="px-4 py-3 text-14">
+        <h3 className="flex flex-wrap items-center gap-2 text-16 font-medium text-ink-primary">
+          {event.name || event.event_key}
+          {event.audience ? <Badge tone="neutral">{event.audience}</Badge> : null}
+        </h3>
+        {event.description ? <p className="m-0 mt-1 text-ink-secondary">{event.description}</p> : null}
+        {event.fires_when ? <p className="m-0 mt-1 text-ink-secondary">{event.fires_when}</p> : null}
+        {needsText ? <p className="m-0 mt-1 text-ink-secondary">No text is linked to this trigger.</p> : null}
+      </div>
+      {messages.length ? (
+        <ul className="m-0 list-none divide-y divide-zinc-200 border-t border-hairline border-zinc-200 p-0">
+          {messages.map((m) => <LinkedMessage key={m.id} message={m} />)}
+        </ul>
+      ) : null}
     </Card>
   );
 }
 
-function EventSection({
-  event,
-  smsDrafts,
-  pending,
-  onSmsDraft,
-  onSmsToggle,
-  onSmsSave,
-  isAdminRole,
-}) {
-  const expectedSms = event.channels_expected?.includes("sms");
-  const smsTemplates = event.sms_templates || [];
-
+function TriggerList({ triggers, unlinked }) {
+  const [search, setSearch] = useState("");
+  const found = triggers.filter((event) => matchesSearch(search, searchFields(event)));
   return (
-    <section className="border-b border-hairline border-zinc-200 pb-5 last:border-b-0 last:pb-0">
-      <div className="mb-3 flex items-start justify-between gap-3 flex-wrap">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h3 className="text-16 font-medium text-zinc-900">{event.name || event.event_key}</h3>
-            {event.audience ? <Badge tone="neutral">{event.audience}</Badge> : null}
-            {event.fires_when ? <Badge tone="neutral">{event.fires_when}</Badge> : null}
-          </div>
-          {event.description ? (
-            <div className="mt-1 text-14 text-ink-secondary">{event.description}</div>
-          ) : null}
-          {event.source ? (
-            <div className="mt-1 text-14 text-ink-tertiary">Source: {event.source}</div>
-          ) : null}
-        </div>
-        <div className="text-14 text-ink-tertiary font-mono">{event.event_key}</div>
+    <div className="flex flex-col gap-3">
+      <SearchInput aria-label="Search automations" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div role="status" className="text-14 text-ink-secondary">
+        {search.trim() ? `${found.length} of ${triggers.length}` : triggers.length} automations
       </div>
-
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-        <div className="space-y-3">
-          {smsTemplates.map((template) => (
-            <SmsCard
-              key={template.id}
-              template={template}
-              draft={smsDrafts[template.id] ?? template.body ?? ""}
-              pending={!!pending[`sms:${template.id}`]}
-              onDraft={(next) => onSmsDraft(template.id, next)}
-              onToggle={(next) => onSmsToggle(template, next)}
-              onSave={() => onSmsSave(template)}
-              readOnly={!isAdminRole}
-            />
-          ))}
-          {!smsTemplates.length && expectedSms ? (
-            <div className="text-14 text-ink-secondary">No SMS template is mapped to this event.</div>
-          ) : null}
+      {found.length ? null : (
+        <div className="flex flex-col items-start gap-2 text-14 text-ink-secondary">
+          No automation matches this search.
+          <Button variant="ghost" size="sm" onClick={() => setSearch("")}>Clear</Button>
         </div>
-      </div>
-    </section>
+      )}
+      {found.map((event) => <Trigger key={event.event_key} event={event} />)}
+      {unlinked ? (
+        <div className="flex flex-col items-start gap-2 text-14 text-ink-secondary">
+          {unlinked} more texts are not linked to an automation here.
+          <Button size="sm" onClick={() => openTemplate()}>Open Text templates</Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
-function SmsOnlyBucket({ event, smsDrafts, pending, onSmsDraft, onSmsToggle, onSmsSave, onSmsDelete, isAdminRole }) {
-  const rows = event.sms_templates || [];
-  return (
-    <details className="rounded-md border-hairline border-zinc-200 bg-white">
-      <summary className="min-h-11 cursor-pointer px-4 py-3 text-14 font-medium text-zinc-900">
-        {event.name} ({rows.length})
-      </summary>
-      <div className="border-t border-hairline border-zinc-200 p-4">
-        {rows.length ? (
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-            {rows.map((template) => (
-              <SmsCard
-                key={template.id}
-                template={template}
-                draft={smsDrafts[template.id] ?? template.body ?? ""}
-                pending={!!pending[`sms:${template.id}`] || !!pending[`delete-sms:${template.id}`]}
-                showDelete={canDeleteSmsTemplate(template)}
-                onDraft={(next) => onSmsDraft(template.id, next)}
-                onToggle={(next) => onSmsToggle(template, next)}
-                onSave={() => onSmsSave(template)}
-                onDelete={() => onSmsDelete(template)}
-                readOnly={!isAdminRole}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="text-14 text-ink-secondary">No channel-only SMS templates.</div>
-        )}
-      </div>
-    </details>
-  );
-}
-
-export default function NotificationEventsTabV2({ isAdminRole }) {
-  const [events, setEvents] = useState([]);
+// What sends a message on its own, and which texts and emails it can send. Wording
+// and On/Off are changed in Text templates and Email templates only.
+export default function NotificationEventsTabV2() {
+  const [events, setEvents] = useState(null);
   const [loadError, setLoadError] = useState("");
-  const [smsDrafts, setSmsDrafts] = useState({});
-  const [pending, setPending] = useState({});
-  const [loading, setLoading] = useState(true);
-  const [toast, setToast] = useState("");
   const loadSeqRef = useRef(0);
-
-  const markPending = (key, value) => setPending((prev) => ({ ...prev, [key]: value }));
 
   const loadEvents = useCallback(() => {
     const seq = ++loadSeqRef.current;
-    setLoading(true);
     setLoadError("");
     return adminFetch("/admin/notification-events")
       .then((d) => {
-        if (seq !== loadSeqRef.current) return;
-        const nextEvents = d.events || [];
-        setEvents(nextEvents);
-        setSmsDrafts(Object.fromEntries(
-          nextEvents.flatMap((event) =>
-            (event.sms_templates || []).map((template) => [template.id, template.body || ""]),
-          ),
-        ));
+        if (seq === loadSeqRef.current) setEvents((d.events || []).map((e) => ({ ...e, sms_templates: e.sms_templates || [], email_templates: e.email_templates || [] })));
       })
       .catch((e) => {
         if (seq === loadSeqRef.current) setLoadError(e.message || "Request failed");
-      })
-      .finally(() => {
-        if (seq === loadSeqRef.current) setLoading(false);
       });
   }, []);
 
@@ -286,97 +148,17 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
     return () => { loadSeqRef.current += 1; };
   }, [loadEvents]);
 
-  const regularEvents = useMemo(
-    () => events.filter((event) => !event.event_key?.startsWith("__")),
-    [events],
-  );
-  const smsOnlyEvent = events.find((event) => event.event_key === "__sms_only__");
-  const { ask, dialog } = useRowDialogs(isAdminRole ? smsOnlyEvent?.sms_templates || [] : []);
-
-  // One field at a time: a switch never saves unsaved text, and Save never moves the switch.
-  const saveSms = async (template, change, done, failed) => {
-    const key = `sms:${template.id}`;
-    markPending(key, true);
-    setToast("");
-    try {
-      await adminFetch(`/admin/sms-templates/${encodeURIComponent(template.id)}`, {
-        method: "PUT",
-        body: JSON.stringify(change),
-      });
-      setEvents((prev) => updateSmsRows(prev, template.id, (row) => ({ ...row, ...change })));
-      setToast(`${template.name} ${done}`);
-    } catch (e) {
-      // Unsaved text stays in smsDrafts, so staff can fix it or try again without retyping.
-      setToast(`SMS ${failed} failed: ${e.message}`);
-    } finally {
-      markPending(key, false);
-    }
-  };
-  const saveText = (template) => saveSms(template, { body: smsDrafts[template.id] ?? template.body ?? "" }, "saved", "save");
-  const toggleSms = (template, next) => saveSms(template, { is_active: next }, next ? "turned on" : "turned off", "switch");
-
-  const deleteSms = async (template) => {
-    if (!(await ask(template, "Delete this SMS template? This can't be undone.", { confirmLabel: "Delete template" }))) return;
-    const key = `delete-sms:${template.id}`;
-    markPending(key, true);
-    setToast("");
-    try {
-      await adminFetch(`/admin/sms-templates/${template.id}`, { method: "DELETE" });
-      setEvents((prev) => removeSmsRows(prev, template.id));
-      setSmsDrafts((prev) => {
-        const next = { ...prev };
-        delete next[template.id];
-        return next;
-      });
-      setToast(`${template.name} deleted`);
-    } catch (e) {
-      setToast(`SMS delete failed: ${e.message}`);
-    } finally {
-      markPending(key, false);
-    }
-  };
-
-  if (loading) {
-    return <div className="p-10 text-center text-14 text-ink-secondary">Loading automations…</div>;
-  }
   if (loadError) {
     return <ActionFeedback error onRetry={loadEvents}>Automations could not load: {loadError}</ActionFeedback>;
   }
-
+  if (!events) {
+    return <div role="status" className="p-10 text-center text-14 text-ink-secondary">Loading automations…</div>;
+  }
+  const isBucket = (event) => event.event_key?.startsWith("__");
   return (
-    <div className="space-y-5">
-      {dialog}
-      {toast ? <ActionFeedback error={toast.includes(" failed: ")}>{toast}</ActionFeedback> : null}
-
-      <div className="space-y-5">
-        {regularEvents.map((event) => (
-          <EventSection
-            key={event.event_key}
-            event={event}
-            smsDrafts={smsDrafts}
-            pending={pending}
-            onSmsDraft={(id, next) => setSmsDrafts((prev) => ({ ...prev, [id]: next }))}
-            onSmsToggle={toggleSms}
-            onSmsSave={saveText}
-            isAdminRole={isAdminRole}
-          />
-        ))}
-      </div>
-
-      <div className={cn("space-y-3", regularEvents.length && "pt-2")}>
-        {smsOnlyEvent ? (
-          <SmsOnlyBucket
-            event={smsOnlyEvent}
-            smsDrafts={smsDrafts}
-            pending={pending}
-            onSmsDraft={(id, next) => setSmsDrafts((prev) => ({ ...prev, [id]: next }))}
-            onSmsToggle={toggleSms}
-            onSmsSave={saveText}
-            onSmsDelete={deleteSms}
-            isAdminRole={isAdminRole}
-          />
-        ) : null}
-      </div>
-    </div>
+    <TriggerList
+      triggers={events.filter((event) => !isBucket(event))}
+      unlinked={events.filter(isBucket).reduce((n, event) => n + event.sms_templates.length, 0)}
+    />
   );
 }

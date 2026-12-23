@@ -195,7 +195,7 @@ describe('tips with facts on the completion form (owner 2026-10-24)', () => {
     ...overrides,
   });
   async function pickTip(label) {
-    fireEvent.focus(await waitFor(() => { const box = screen.getByLabelText('Search tips'); if (box.placeholder) throw new Error('tips still loading'); return box; }));
+    fireEvent.focus(await waitFor(() => { const box = screen.getByLabelText('Search tips'); if (/loading/i.test(box.placeholder)) throw new Error('tips still loading'); return box; }));
     fireEvent.click(await screen.findByRole('option', { name: new RegExp(label) }));
   }
   const NOTE = `Filled from the tip “${TIP.label}”`;

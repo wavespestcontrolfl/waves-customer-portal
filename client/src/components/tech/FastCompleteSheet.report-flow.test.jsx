@@ -29,6 +29,9 @@ vi.mock('./TechServicePhotosModal', () => ({
 import FastCompleteSheet from './FastCompleteSheet';
 import { perimeterFeetOf, reportParts } from './FastCompleteReport';
 import { getFastCompletionAttempt } from '../../lib/completion-resume-store';
+import { keepExtrasOpen } from './openExtrasInTests';
+
+keepExtrasOpen();
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -102,7 +105,7 @@ const SERVICE = {
 
 async function openSheet(request, service = SERVICE) {
   render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
-  await screen.findByText('1.6 fl oz');
+  await screen.findByText('1¾ tsp');
 }
 
 // The schedule row a phone cached can predate GATE_FAST_COMPLETE_REPORT going
@@ -193,13 +196,13 @@ describe('the visit step', () => {
     expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
     // One product per line with its amount, under a search box that is always there; the tiles open on Edit.
     const lineOf = (name) => screen.getByText(name).closest('li').textContent;
-    expect(lineOf('Taurus SC')).toBe('Taurus SC1.6 fl oz');
-    expect(lineOf('LESCO Crosscheck Plus')).toBe('LESCO Crosscheck Plus2.5 fl oz');
+    expect(lineOf('Taurus SC')).toBe('Taurus SC1¾ tsp');
+    expect(lineOf('LESCO Crosscheck Plus')).toBe('LESCO Crosscheck Plus1.25 fl oz');
     expect(screen.getByLabelText('Search products')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.getByRole('button', { name: /Taurus SC — 1.6 fl oz/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
-    expect(screen.queryByRole('button', { name: /Taurus SC — 1.6 fl oz/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeNull();
   });
 
   test('a product tapped in the folded section\'s search opens on its amount', async () => {
@@ -231,7 +234,7 @@ describe('the visit step', () => {
     const request = makeRequest({ service: { ...REGULAR, serviceType: 'Initial Pest Cleanout', serviceKey: 'pest_initial_cleanout' } });
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Initial Pest Cleanout' }} request={request} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: 'Generate AI report' });
-    expect(screen.queryByText('1.6 fl oz')).toBeNull();
+    expect(screen.queryByText('1¾ tsp')).toBeNull();
     expect(screen.queryByText(/LESCO Crosscheck/)).toBeNull();
   });
 
@@ -253,7 +256,7 @@ describe('the visit step', () => {
     await generate();
     expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
     expect(request.bodies('/generate-report')[0].pestActivityRating).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
     expect(body).not.toHaveProperty('clientPestRating');
@@ -304,7 +307,7 @@ describe('the visit step', () => {
     expect(screen.getByRole('button', { name: 'Check stock' })).toBeTruthy();
     await generate();
     expect(screen.getByText(line)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')).toHaveLength(1);
   });
@@ -372,7 +375,7 @@ describe('generate and read', () => {
     expect(screen.queryByText('Suggested from your note')).toBeNull();
     expect(screen.queryByRole('heading', { name: 'Tips' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Pet bowls up overnight/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(request.bodies('/complete')).toHaveLength(1));
     expect(request.bodies('/complete')[0].techTips).toEqual({ ids: ['bulbs'], custom: null });
   });
@@ -393,8 +396,8 @@ describe('generate and read', () => {
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     expect(await screen.findByText('Writer is busy. Try again.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete & send' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
   });
 
   // Owner 2026-10-08: the sheet is the one form, as the lawn sheet is.
@@ -408,7 +411,7 @@ describe('generate and read', () => {
   test('a report the writer could not write offers the Full form, so an outage leaves a way to complete', async () => {
     const onFullForm = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={makeRequest({ report: Object.assign(new Error('Writer is busy.'), { status: 503 }) })} onClose={() => {}} onCompleted={() => {}} onFullForm={onFullForm} />);
-    await screen.findByText('1.6 fl oz');
+    await screen.findByText('1¾ tsp');
     expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
@@ -425,7 +428,7 @@ describe('generate and read', () => {
     await openSheet(request);
     await generate();
     expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Write again' }));
     await waitFor(() => expect(request.bodies('/voice-facts')).toHaveLength(2));
   });
@@ -441,7 +444,7 @@ describe('generate and read', () => {
     await generate();
     expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
     expect(screen.queryByText(/write it again/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
   });
 
   test('the report waits for the promise list to answer, so a mark is never left out (Codex #5538)', async () => {
@@ -456,8 +459,8 @@ describe('generate and read', () => {
     const request = makeRequest({ facts: { available: true, status: 'read', areas: ['Outside'], unclearAreas: [], pests: [] } });
     await openSheet(request);
     await generate({ note: 'Sprayed spots outside.' });
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0].products.every((product) => product.targets.length === 0)).toBe(true);
   });
@@ -466,7 +469,7 @@ describe('generate and read', () => {
     await openSheet(makeRequest({ facts: { available: true, status: 'too_long', areas: [], pests: [] } }));
     await generate();
     expect(screen.queryByText(/write it again/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
   });
 
   test('a voice-facts outage does not hold the send', async () => {
@@ -483,28 +486,28 @@ describe('generate and read', () => {
     });
     await openSheet(request);
     await generate();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
   });
 
   test('a change to the visit after the report makes it stale until it is written again (fresh)', async () => {
     const request = makeRequest();
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/generate-report')[1]).toMatchObject({ customerInteraction: 'Customer not home — full access', fresh: true });
-    expect(await screen.findByRole('button', { name: 'Complete & send' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Send and finish' })).toBeTruthy();
   });
 
-  test('a stale report holds Complete & send', async () => {
+  test('a stale report holds Send and finish', async () => {
     await openSheet(makeRequest());
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: `${NOTE} Also the garage.` } });
     // The visit step offers to write again rather than go back to the old report.
-    expect(screen.getByRole('button', { name: 'Write it again' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Rewrite' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Back to the report' })).toBeNull();
   });
 
@@ -515,10 +518,10 @@ describe('generate and read', () => {
     });
     await openSheet(request);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Taurus SC rate'), { target: { value: '0.5' } });
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const taurus = request.bodies('/complete')[0].products.find((product) => product.productId === 'taurus');
     expect(taurus.applicationMethod).toBe('perimeter_spray');
@@ -528,12 +531,12 @@ describe('generate and read', () => {
   test('a rate the tech changes after the report makes it stale', async () => {
     await openSheet(makeRequest());
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByRole('button', { name: 'Back to the report' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Taurus SC rate'), { target: { value: '0.5' } });
-    expect(screen.getByRole('button', { name: 'Write it again' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Rewrite' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Back to the report' })).toBeNull();
   });
 
@@ -552,11 +555,11 @@ describe('generate and read', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await screen.findByText('Report the customer will see');
     expect(request.bodies('/generate-report')[0].photoCaptions).toEqual(['Counter edge']);
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     list = [...list, { id: 'p2', url: 'https://example.test/p2.jpg', caption: 'Slider track' }];
-    fireEvent.click(screen.getByRole('button', { name: 'Add or view photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Photos' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Done with photos' }));
-    expect(await screen.findByRole('button', { name: 'Write it again' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Rewrite' })).toBeTruthy();
   });
 
   test('gate off: a failed later read counts as no photos, never a hold, as before', async () => {
@@ -566,10 +569,10 @@ describe('generate and read', () => {
     });
     await openSheet(request);
     expect(await screen.findByText('1 added')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Add or view photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Photos' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Done with photos' }));
     await waitFor(() => expect(screen.queryByText('1 added')).toBeNull());
-    expect(screen.getByRole('button', { name: 'Add photos' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Photos' })).toBeTruthy();
     expect(screen.queryByText('Read the photos again first.')).toBeNull();
   });
 
@@ -640,7 +643,7 @@ describe('generate and read', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await screen.findByText('Report the customer will see');
     expect(request.bodies('/generate-report')[0].customerInteraction).toBe("Customer home — didn't speak with them");
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0]).toMatchObject({
       customerInteraction: 'tech_home_no_answer',
@@ -684,7 +687,7 @@ describe('generate and read', () => {
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await screen.findByText('What we found');
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await screen.findByRole('button', { name: 'Remove tip' });
     expect(screen.queryByText('Paired from tip')).toBeNull();
     expect(screen.queryByText('Why Spiders Come Back After Treatment')).toBeNull();
@@ -735,7 +738,7 @@ describe('generate and read', () => {
     expect(await screen.findByText('Saved blog post')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await screen.findByText('Report the customer will see');
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(failLookupRequest.bodies('/complete')[0].blogPostId).toBe('post-ants-old');
     unmountFail();
@@ -763,15 +766,15 @@ describe('generate and read', () => {
     });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add or view photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Photos' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Done with photos' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back to the report' }));
     // The refresh has not landed: nothing is current, so nothing can go.
     expect(screen.getByText('Loading photos…')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     releaseRefresh();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
   });
 
   test('Write again on the report asks for a fresh draft of the same visit', async () => {
@@ -816,7 +819,7 @@ describe('the swept eaves and webs, read from the note', () => {
     await generate();
     expect(request.bodies('/generate-report')[0].actionsCompleted).toEqual([SWEEP_LABEL]);
     expect(request.bodies('/generate-report')[0]).not.toHaveProperty('sweepNotDone');
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
     expect(body.protocolActionsCompleted).toEqual([SWEEP_LABEL]);
@@ -830,7 +833,7 @@ describe('the swept eaves and webs, read from the note', () => {
       await generate();
       // The full form's shape: an empty list, which the writer reads as none.
       expect(request.bodies('/generate-report')[0].actionsCompleted).toEqual([]);
-      fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
       await screen.findByTestId('fast-complete-sent');
       const [body] = request.bodies('/complete');
       expect(body).not.toHaveProperty('protocolActionsCompleted');
@@ -872,7 +875,7 @@ describe('complete and send', () => {
     await openSheet(request);
     fireEvent.click(screen.getByRole('button', { name: 'Not home — partial access' }));
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
     expect(body).toMatchObject({
@@ -897,7 +900,7 @@ describe('complete and send', () => {
     expect(body.products[0]).not.toHaveProperty('areaValue');
     expect(body.products[0]).not.toHaveProperty('applicationArea');
     expect(screen.getByRole('heading', { name: 'Service complete' })).toBeTruthy();
-    expect(screen.getByText('The report went to the customer.')).toBeTruthy();
+    expect(screen.queryByText(/report went to the customer/)).toBeNull(); // only what needs someone is said
     expect(screen.getByText('Bill: $95.00 due.')).toBeTruthy();
   });
 
@@ -906,7 +909,7 @@ describe('complete and send', () => {
     const request = makeRequest({ complete: [{ success: true, completionAdvisories: [advisory] }] });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(screen.getByText(advisory)).toBeTruthy();
   });
@@ -914,7 +917,7 @@ describe('complete and send', () => {
   test('a bill to a third-party payer is never shown as the customer\'s balance (Codex #5538)', async () => {
     await openSheet(makeRequest({ complete: [{ success: true, completionSmsStatus: 'sent', invoiceId: 'inv-1', invoiceTotal: 95, invoiceStatus: 'sent', invoicePayerBilled: true }] }));
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(screen.getByText('Bill: $95.00, billed to the payer on file.')).toBeTruthy();
     expect(screen.queryByText('Bill: $95.00 due.')).toBeNull();
@@ -923,16 +926,16 @@ describe('complete and send', () => {
   test('a visit the annual prepay covers is settled: never shown as due, never offered for payment (codex r11)', async () => {
     await openSheet(makeRequest({ complete: [{ success: true, completionSmsStatus: 'sent', invoiceId: 'inv-1', invoiceToken: 'tok-1', invoiceTotal: 95, invoiceStatus: 'prepaid' }] }));
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
-    expect(screen.getByText('Bill: covered by the annual prepay.')).toBeTruthy();
+    expect(screen.queryByText(/^Bill:/)).toBeNull();
     expect(screen.queryByText(/Take payment now/)).toBeNull();
   });
 
   test('a text the server held back says so, with its reason', async () => {
     await openSheet(makeRequest({ complete: [{ success: true, completionSmsStatus: 'blocked', completionSmsError: 'customer opted out of texts' }] }));
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(screen.getByText('No text or app message went out: customer opted out of texts.')).toBeTruthy();
   });
@@ -940,7 +943,7 @@ describe('complete and send', () => {
   test('no phone on file names the message that did not go, never that nothing went (the report email goes on its own)', async () => {
     await openSheet(makeRequest({ complete: [{ success: true, completionSmsStatus: 'no_phone' }] }));
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(screen.getByText('No phone on file, so no text or app message went out. The report is in the customer’s portal.')).toBeTruthy();
   });
@@ -962,11 +965,11 @@ describe('complete and send', () => {
     });
     await openSheet(request);
     for (const description of ['Check under the dishwasher', 'Look at the garage door seal']) {
-      const group = screen.getByRole('group', { name: `Mark: ${description}` });
+      const group = await screen.findByRole('group', { name: `Mark: ${description}` });
       fireEvent.click(within(group).getByRole('button', { name: 'Done' }));
     }
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText('Off the customer’s open list: Check under the dishwasher')).toBeTruthy();
     expect(screen.getByText('Still open: Look at the garage door seal. The office will settle it.')).toBeTruthy();
     const reread = request.calls.map((call) => call.path).filter((path) => path.includes('/promises?include='));
@@ -977,7 +980,7 @@ describe('complete and send', () => {
     const request = makeRequest({ facts: { ...FACTS, areas: ['Outside'] } });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
     expect(body.areasServiced).toEqual(['Outside']);
@@ -994,7 +997,7 @@ describe('complete and send', () => {
     });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Take payment now ($95.00)' }));
     expect(opened).not.toHaveBeenCalled();
     expect(await screen.findByRole('button', { name: 'Tap to Pay on iPhone' })).toBeTruthy();
@@ -1012,7 +1015,7 @@ describe('complete and send', () => {
     const request = makeRequest({ complete: [{ success: true, invoiceId: 'inv-1', invoiceToken: 'tok-1', invoiceTotal: 95, invoicePaymentActionRequired: true, ...extra }] });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(screen.queryByTestId('fast-complete-collect')).toBeNull();
   });
@@ -1022,7 +1025,7 @@ describe('complete and send', () => {
     await openSheet(request, { ...SERVICE, serviceType: 'Pest Control Re-Service' });
     expect(screen.getByRole('heading', { name: 'Complete re-service' })).toBeTruthy();
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
     expect(body).toMatchObject({ sendCompletionSms: true, includePayLink: false, requestReview: false });
@@ -1034,7 +1037,7 @@ describe('complete and send', () => {
     await openSheet(request);
     expect(screen.getByRole('heading', { name: 'Complete re-service' })).toBeTruthy();
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
     expect(body).toMatchObject({ sendCompletionSms: true, includePayLink: false, requestReview: false });
@@ -1052,10 +1055,10 @@ describe('complete and send', () => {
     expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
     // owner 2026-10-22: no trace is required for any service, so nothing holds the send.
     expect(screen.queryByText('Trace where you sprayed: Taurus SC is a perimeter spray.')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
     // The tracer opens in the page, under the trace section, not over the sheet.
     expect(screen.queryByRole('region', { name: 'Tracer' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Trace where we sprayed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Trace' }));
     const tracer = await screen.findByRole('region', { name: 'Tracer' });
     expect(screen.queryByRole('dialog', { name: 'Tracer' })).toBeNull();
     expect(tracer.getAttribute('data-inline')).toBe('true');
@@ -1070,7 +1073,7 @@ describe('complete and send', () => {
     expect(await screen.findByText('Perimeter traced · 182 ft')).toBeTruthy();
     // The trace gives the length only: the report is not stale.
     expect(screen.queryByText(/You changed the visit/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
     expect(body.products.map((product) => [product.applicationMethod, product.areaValue, product.areaUnit])).toEqual([
@@ -1082,7 +1085,7 @@ describe('complete and send', () => {
     const request = makeRequest({ facts: { ...FACTS, spray: 'perimeter' } });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
     expect(body.traceSeen).toBeNull();
@@ -1095,16 +1098,16 @@ describe('complete and send', () => {
     const request = makeRequest({ facts: { ...FACTS, spray: 'perimeter' } });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Trace where we sprayed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Trace' }));
     await screen.findByRole('region', { name: 'Tracer' });
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     expect(screen.getByText('Finish the trace first.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Back to the visit' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Back' }).disabled).toBe(true);
     expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Close tracer' }));
     expect(screen.queryByText('Finish the trace first.')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
-    expect(screen.getByRole('button', { name: 'Back to the visit' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Back' }).disabled).toBe(false);
     expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(false);
   });
 
@@ -1112,8 +1115,8 @@ describe('complete and send', () => {
     const request = makeRequest({ facts: { ...FACTS, spray: 'perimeter' } });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Trace where we sprayed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Trace' }));
     await screen.findByRole('region', { name: 'Tracer' });
     expect(screen.getByRole('button', { name: 'Back to the report' }).disabled).toBe(true);
     expect(screen.getByText('Finish the trace first.')).toBeTruthy();
@@ -1129,21 +1132,21 @@ describe('complete and send', () => {
   test('a spot visit is offered no trace on either step', async () => {
     const request = makeRequest({ facts: { ...FACTS, spray: 'spot' } });
     await openSheet(request);
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
     await generate();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
   });
 
   test('the visit step offers the trace as optional once a perimeter spray is known, and the tracer opens in the same page', async () => {
     const request = makeRequest({ facts: { ...FACTS, spray: 'perimeter' } });
     await openSheet(request);
     // Before the report is written the spray's method is unknown: no trace yet.
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
-    const traceButton = await screen.findByRole('button', { name: 'Trace where we sprayed' });
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    const traceButton = await screen.findByRole('button', { name: 'Trace' });
     expect(within(traceButton.closest('section')).getByText('Optional')).toBeTruthy();
     fireEvent.click(traceButton);
     expect((await screen.findByRole('region', { name: 'Tracer' })).getAttribute('data-inline')).toBe('true');
@@ -1166,7 +1169,7 @@ describe('complete and send', () => {
     expect(screen.queryByText('With the trace.')).toBeNull();
     expect(screen.queryByText(/Remove the trace/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove the trace' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
   });
 
   test('the completion carries the trace the report was judged against, for the server to re-check (Codex #5538)', async () => {
@@ -1174,7 +1177,7 @@ describe('complete and send', () => {
     const traced = makeRequest({ facts: { ...FACTS, spray: 'perimeter' }, trace: { enabled: true, treatmentZone: zone } });
     await openSheet(traced);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(traced.bodies('/complete')[0].traceSeen).toBe('2026-10-02T05:00:00.123Z');
     cleanup();
@@ -1182,7 +1185,7 @@ describe('complete and send', () => {
     const untraced = makeRequest();
     await openSheet(untraced);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(untraced.bodies('/complete')[0]).toHaveProperty('traceSeen', null);
     cleanup();
@@ -1191,7 +1194,7 @@ describe('complete and send', () => {
     const off = makeRequest({ trace: { enabled: false, treatmentZone: null } });
     await openSheet(off);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(off.bodies('/complete')[0]).toHaveProperty('traceSeen', null);
   });
@@ -1200,7 +1203,7 @@ describe('complete and send', () => {
     const request = makeRequest({ complete: [conflict('trace_changed', 'The trace changed since you checked it. Close this visit and reopen it to review the trace before completing.')] });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText('The trace changed since you checked it. Close this visit and reopen it to review the trace before completing.')).toBeTruthy();
     expect(screen.queryByTestId('fast-complete-sent')).toBeNull();
   });
@@ -1213,7 +1216,7 @@ describe('complete and send', () => {
     ] });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0].photoCaptionsSeen).toEqual(['Counter edge', 'Garage door sweep']);
     cleanup();
@@ -1222,7 +1225,7 @@ describe('complete and send', () => {
     const bare = makeRequest();
     await openSheet(bare);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(bare.bodies('/complete')[0].photoCaptionsSeen).toEqual([]);
   });
@@ -1232,7 +1235,7 @@ describe('complete and send', () => {
     const request = makeRequest({ complete: [conflict('photo_captions_changed', message)] });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText(message)).toBeTruthy();
     expect(screen.queryByTestId('fast-complete-sent')).toBeNull();
   });
@@ -1248,10 +1251,10 @@ describe('complete and send', () => {
     fireEvent.click(within(within(editor).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.change(within(editor).getByLabelText('How much?'), { target: { value: '1' } });
     await generate();
-    expect(screen.getByRole('button', { name: 'Trace where we sprayed' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Trace' })).toBeTruthy();
     // offered, never required (owner 2026-10-22)
     expect(screen.queryByText('Trace where you sprayed: Gentrol IGR is a perimeter spray.')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
   });
 
   test('a trace read that failed holds the send until it reads (a saved perimeter would still show)', async () => {
@@ -1263,10 +1266,10 @@ describe('complete and send', () => {
     await openSheet(request);
     await generate();
     expect(screen.getByText('Couldn’t check for a saved trace. Check the trace again.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     failing = false;
     fireEvent.click(screen.getByRole('button', { name: 'Check the trace again' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
   });
 
   test('a way picked by hand for an added product stays when the note is read (codex r8)', async () => {
@@ -1284,7 +1287,7 @@ describe('complete and send', () => {
     fireEvent.click(within(within(editor).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Spot treatment' }));
     fireEvent.change(within(editor).getByLabelText('How much?'), { target: { value: '1' } });
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const body = request.bodies('/complete')[0];
     expect(body.products.find((product) => product.productId === 'gentrol')).toMatchObject({ applicationMethod: 'spot_treatment' });
@@ -1301,15 +1304,15 @@ describe('complete and send', () => {
     await generate();
     expect(screen.queryByText(/sprayed inside too/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove the trace' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
   });
 
   test('a spot visit with no trace saved completes with spot treatments and no trace step', async () => {
     const request = makeRequest();
     await openSheet(request);
     await generate();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
     expect(body.products[0]).toMatchObject({ applicationMethod: 'spot_treatment' });
@@ -1323,7 +1326,7 @@ describe('complete and send', () => {
     });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0].products[0]).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 140, areaUnit: 'linear_ft' });
   });
@@ -1334,9 +1337,9 @@ describe('complete and send', () => {
     await generate();
     expect(screen.queryByText(/is a perimeter spray and this visit can’t be traced here/)).toBeNull();
     expect(screen.queryByText(/Use the Full form/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0].traceSeen).toBeNull();
   });
@@ -1344,11 +1347,11 @@ describe('complete and send', () => {
   test('the trace step is left out when the map is off or the visit takes no trace', async () => {
     await openSheet(makeRequest({ trace: { enabled: false, treatmentZone: null } }));
     await generate();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
     cleanup();
     await openSheet(makeRequest(), { ...SERVICE, traceEligible: false });
     await generate();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
   });
 
   test('an edited report goes as the notes, with what was written as its base', async () => {
@@ -1360,7 +1363,7 @@ describe('complete and send', () => {
     fireEvent.change(screen.getByLabelText('Edit the report'), { target: { value: edited } });
     fireEvent.click(screen.getByRole('button', { name: 'Done editing' }));
     expect(screen.getByText('Edited by you')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
     expect(body.technicianNotes).toBe(edited);
@@ -1373,7 +1376,7 @@ describe('complete and send', () => {
     });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText('Refused words: "safe"')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send as is' }));
     await screen.findByTestId('fast-complete-sent');
@@ -1390,10 +1393,10 @@ describe('complete and send', () => {
     });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Go back' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [first, retried, fresh] = request.bodies('/complete');
     expect(retried.idempotencyKey).toBe(first.idempotencyKey);
@@ -1404,9 +1407,9 @@ describe('complete and send', () => {
     const request = makeRequest({ complete: [conflict('report_rules_review', 'Refused words: "safe"'), { success: true }] });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Go back' }));
-    expect((await screen.findByRole('button', { name: 'Complete & send' })).disabled).toBe(false);
+    expect((await screen.findByRole('button', { name: 'Send and finish' })).disabled).toBe(false);
     expect(request.bodies('/complete')).toHaveLength(1);
   });
 
@@ -1418,9 +1421,9 @@ describe('complete and send', () => {
     test('a Go back that cannot discard the saved attempt says so on the heads-up (pre-push P1 on 5f95bc558d)', async () => {
       const request = makeRequest({ complete: [conflict('report_rules_review', 'Refused words: "safe"'), { success: true }] });
       render(<FastCompleteSheet service={SERVICE} operatorId="tech-a" request={request} onClose={() => {}} onCompleted={() => {}} />);
-      await screen.findByText('1.6 fl oz');
+      await screen.findByText('1¾ tsp');
       await generate();
-      fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
       const back = await screen.findByRole('button', { name: 'Go back' });
       const [sent] = request.bodies('/complete');
       expect((await getFastCompletionAttempt('svc-1', 'tech-a')).attempt.body).toEqual(sent);
@@ -1432,7 +1435,7 @@ describe('complete and send', () => {
       } finally { globalThis.indexedDB = store; }
       expect((await getFastCompletionAttempt('svc-1', 'tech-a')).attempt.body).toEqual(sent);
       fireEvent.click(back);
-      expect((await screen.findByRole('button', { name: 'Complete & send' })).disabled).toBe(false);
+      expect((await screen.findByRole('button', { name: 'Send and finish' })).disabled).toBe(false);
       await waitFor(async () => expect((await getFastCompletionAttempt('svc-1', 'tech-a')).attempt).toBeNull());
       expect(request.bodies('/complete')).toHaveLength(1);
     });
@@ -1459,7 +1462,7 @@ describe('the Waves blog post', () => {
     expect(request.calls.some((call) => call.path.endsWith('/blog-posts?q=ghost%20ants'))).toBe(true);
     await generate();
     expect(screen.getByText(`At the bottom, from the Waves blog: ${POST.title}`)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0].blogPostId).toBe(POST.id);
   });
@@ -1474,7 +1477,7 @@ describe('the Waves blog post', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     expect(screen.getByLabelText('Search the Waves blog')).toBeTruthy();
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0]).not.toHaveProperty('blogPostId');
   });
@@ -1572,7 +1575,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep' }));
     expect(request.calls.some((call) => call.options?.method === 'DELETE')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Remove photo 1' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Remove photo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.queryByText('Counter edge')).toBeNull());
     const removal = request.calls.find((call) => call.options?.method === 'DELETE');
     expect(removal.path).toBe('/tech/services/svc-1/photos/ph-1');
@@ -1621,7 +1624,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save description' }));
     expect(await screen.findByText('Ants along the slider track')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Remove photo 1' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Remove photo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.queryByText('Counter edge')).toBeNull());
     await waitFor(() => expect(reads).toBeGreaterThanOrEqual(3));
     // The box shows the changes the server took, but an unread visit holds
@@ -1630,7 +1633,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     expect(await screen.findByText('Read the photos again first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
     online = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Read the photos again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
     await generate({ rating: null });
     const [payload] = request.bodies('/generate-report');
@@ -1643,7 +1646,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     await openSheet(makeRequest({ photos: staged.photos, photoChange: staged.photoChange }), NOTE_BOX);
     await screen.findByText('Counter edge');
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByRole('button', { name: 'Back to the report' }).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Describe photo 1' }));
     expect(screen.getByText('Save or cancel the photo description first.')).toBeTruthy();
@@ -1665,7 +1668,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     await openSheet(request, NOTE_BOX);
     await screen.findByText('Counter edge');
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     // The manager adds a photo; the read after it fails.
     staged.stored.push({ id: 'ph-3', url: PIXEL, caption: 'Kitchen counter' });
     online = false;
@@ -1674,13 +1677,13 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     expect(await screen.findByText('Couldn’t read the visit’s photos. Check the connection.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to the report' }));
     expect(screen.getByText('Read the photos again first.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     online = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Read the photos again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     // The added photo landed: the report is stale and is written again.
     expect(await screen.findByText('Kitchen counter')).toBeTruthy();
-    expect(await screen.findByRole('button', { name: 'Write it again' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Rewrite' })).toBeTruthy();
   });
 
   test('a first read that fails holds the report too, with a way to read again (pre-push P1 on #5624)', async () => {
@@ -1696,7 +1699,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     expect(screen.getByText('Read the photos again first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
     online = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Read the photos again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Counter edge')).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
   });
@@ -1740,7 +1743,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
   test('the product picker waits while a description is open, and a plain visit shows no Full form (codex local r3 on #5624)', async () => {
     const staged = stagedPhotos();
     render(<FastCompleteSheet service={NOTE_BOX} request={makeRequest({ photos: staged.photos, photoChange: staged.photoChange })} onClose={() => {}} onCompleted={() => {}} onFullForm={() => {}} />);
-    await screen.findByText('1.6 fl oz');
+    await screen.findByText('1¾ tsp');
     await screen.findByText('Counter edge');
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const otherProduct = () => screen.getByRole('button', { name: '+ Other product' });
@@ -1778,7 +1781,7 @@ describe('a visit already invoiced from the payment flow', () => {
     const request = makeRequest();
     await openSheet(request, service);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')).toHaveLength(1);
     return request.bodies('/complete')[0];
@@ -1811,9 +1814,9 @@ describe('a visit already invoiced from the payment flow', () => {
     const onCompleted = vi.fn();
     const request = makeRequest({ complete: [response] });
     render(<FastCompleteSheet service={{ ...SERVICE, checkoutInvoiceId: 'inv-fixture' }} request={request} onClose={() => {}} onCompleted={onCompleted} />);
-    await screen.findByText('1.6 fl oz');
+    await screen.findByText('1¾ tsp');
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalledWith(response);
@@ -1824,7 +1827,7 @@ describe('a visit already invoiced from the payment flow', () => {
     const request = makeRequest({ complete: [lost, { success: true }] });
     await openSheet(request, { ...SERVICE, completionInvoiceAlreadySent: true });
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     fireEvent.click(await screen.findByRole('button', { name: /Retry/ }));
     await screen.findByTestId('fast-complete-sent');
     const [first, second] = request.bodies('/complete');

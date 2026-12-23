@@ -1,34 +1,24 @@
-// The open-times box (owner 2026-10-25, layout A; refreshed 2026-12-02): the
-// staff time picker on New Appointment, Edit appointment, Reschedule, the
-// drag-and-drop confirm and Quick Move.
-//   1. Only open times: no verdict sentence and no "doesn't fit" anywhere.
-//   2. One list: up to 15 dates across four weeks (first 5 shown cleanly with
-//      "Show N more dates" toggle — zero clipped inner scroll box).
-//   3. Responsive layout: stacked 2-line rows under 560px (no wrapped 3-line
-//      dates on phones), fixed 4-column alignment at 560px+.
-//   4. #1 Best row highlighted in Waves Blue (#065A8C) + one "Far stop" note
-//      when every shown option adds over 30 min (no all-amber row wash).
-//   5. Best / Soonest + part-of-day filter + Date field search + Tech pick.
-// Warn-only: tapping a row only fills fields (onPick), never saves.
+// The open-times box: the staff time picker on New Appointment, Edit
+// appointment, Reschedule, the drag-and-drop confirm and Quick Move
+// (calendar layout, owner 2026-12-22; replaces the 2026-10-25 list).
+//   1. The 3 best times for the route.
+//   2. A four-week calendar in date order, each open day with the minutes its
+//      best hour adds; tap a day to see it.
+//   3. The shown day's open hours, stacked best first: 3, then "Show more times"
+//      (owner 2026-12-22).
+// Only open times: no verdict sentence and no "doesn't fit" anywhere.
+// Warn-only: tapping a time only fills fields (onPick), never saves.
 
 import { useEffect, useRef, useState } from 'react';
-import { fmtDay, fmtHour, EstimateLegend } from './AvailabilityStrip';
+import { fmtDay, fmtHour } from './AvailabilityStrip';
 
-const LIST_SIZE = 15;
-const INITIAL_VISIBLE = 5;
-const WIDE_BREAKPOINT = 560;
+const SUGGESTIONS = 3;
+const DAY_TIMES = 3;
 // A day nobody could check: a far day whose lookup failed ('unchecked'), or
 // a route the engine cannot verify ('unverified': a route under way, a stop
 // with no map location). Neither is a day with no open times.
 const NOT_CHECKED = new Set(['unchecked', 'unverified']);
 const FAR_MINUTES = 30;
-// Start hours in each part of the day (owner mock 2026-10-24).
-const BANDS = [
-  ['any', 'Any time', null],
-  ['morning', 'Morning', [8, 11]],
-  ['afternoon', 'Afternoon', [12, 15]],
-  ['evening', 'Evening', [16, 19]],
-];
 
 const finite = (v) => (Number.isFinite(v) ? v : Infinity);
 const FAMILY_TIE_MAX = 1.5;
@@ -41,24 +31,28 @@ const rankDetour = (hour) => {
 };
 const sameStart = (a, b) => !!a && !!b && String(a).slice(0, 5) === String(b).slice(0, 5);
 // The rain tier (0 sorts first) only orders an outdoor booking's hours; none = drive order.
+// Mow days sort after non-mow days in Best (owner 2026-12-21); staff can still pick them.
 const tier = (hour) => (Number.isFinite(hour.rainTier) ? hour.rainTier : 0);
-const byBestHour = (a, b) => tier(a) - tier(b) || rankDetour(a) - rankDetour(b) || finite(a.detourMinutes) - finite(b.detourMinutes) || a.start.localeCompare(b.start);
-const byBestDate = (a, b) => tier(a) - tier(b) || rankDetour(a) - rankDetour(b) || finite(a.detourMinutes) - finite(b.detourMinutes) || a.date.localeCompare(b.date);
-const bySoonestHour = (a, b) => a.start.localeCompare(b.start) || finite(a.detourMinutes) - finite(b.detourMinutes);
+const mowRank = (hour) => (hour?.mow ? 1 : 0);
+// Hours within the same minute of added drive: one the van reaches late in its window goes last.
+const lateRank = (hour) => (arrivesAtWindowEnd(hour) ? 1 : 0);
+const byRoute = (a, b) => tier(a) - tier(b) || Math.round(rankDetour(a)) - Math.round(rankDetour(b)) || lateRank(a) - lateRank(b)
+  || rankDetour(a) - rankDetour(b) || finite(a.detourMinutes) - finite(b.detourMinutes);
+const byBestHour = (a, b) => byRoute(a, b) || a.start.localeCompare(b.start);
+const byBestDate = (a, b) => mowRank(a) - mowRank(b) || byRoute(a, b) || a.date.localeCompare(b.date);
 
-// What the hour adds to the day's driving. "~" marks the straight-line
-// model; a number Google priced on real roads carries none.
+// What the hour adds to the day's driving. The Dispatch board marks the
+// straight-line model with "~"; the box says "about". A number Google priced
+// on real roads carries neither.
 const isEstimate = (hour) => hour.detourMinutes != null && hour.driveSource !== 'google';
+const addedMinutes = (hour) => Math.max(0, Math.round(hour.detourMinutes));
 export function addsPhrase(hour) {
   if (hour.detourMinutes == null) return 'drive unknown';
-  return `adds ${isEstimate(hour) ? '~' : ''}${Math.max(0, Math.round(hour.detourMinutes))} min`;
+  return `adds ${isEstimate(hour) ? '~' : ''}${addedMinutes(hour)} min`;
 }
-
-function inBand(hour, band) {
-  const range = BANDS.find(([key]) => key === band)?.[2];
-  if (!range) return true;
-  const h = parseInt(String(hour.start).slice(0, 2), 10);
-  return h >= range[0] && h <= range[1];
+export function addedDrive(hour) {
+  if (hour.detourMinutes == null) return 'drive unknown';
+  return `${isEstimate(hour) ? 'about ' : ''}+${addedMinutes(hour)} min`;
 }
 
 // Every technician the answer covers, in the order they first appear.
@@ -72,28 +66,48 @@ function techsOf(days) {
   return [...seen].map(([id, name]) => ({ id, name }));
 }
 
-/** The rows on screen: { rows, empty } for the all-dates list or one day. */
-export function openTimesRows(days, { mode, band, techId, focusDate }) {
-  const options = (day) => (day.closed ? [] : day.hours.filter((hour) => (!techId || String(hour.technicianId) === String(techId)) && inBand(hour, band)));
-  if (focusDate) {
-    const day = days.find((d) => d.date === focusDate);
-    if (NOT_CHECKED.has(day?.status)) return { rows: [], empty: 'Could not check this day' };
-    const rows = day ? [...options(day)].sort(mode === 'soonest' ? bySoonestHour : byBestHour) : [];
-    return { rows, empty: 'No open times this day' };
-  }
-  // A last-resort day is listed only when no other day has an open time.
-  const bestOf = (list) => list.map((day) => [...options(day)].sort(byBestHour)[0]).filter(Boolean);
-  let picks = bestOf(days.filter((day) => !day.closed && !day.last_resort));
-  if (!picks.length) picks = bestOf(days.filter((day) => !day.closed && day.last_resort));
-  picks.sort(mode === 'soonest' ? (a, b) => a.date.localeCompare(b.date) : byBestDate);
-  return { rows: picks.slice(0, LIST_SIZE), empty: 'No open times' };
+const openHours = (day, techId) => (day.closed ? [] : day.hours.filter((hour) => !techId || String(hour.technicianId) === String(techId)));
+const hoursBestFirst = (day, techId) => [...openHours(day, techId)].sort(byBestHour);
+const bestHour = (day, techId) => hoursBestFirst(day, techId)[0];
+
+/** The best hour of each of the best dates, best first. */
+export function suggestedTimes(days, techId = '') {
+  // A last-resort day is suggested only when no other day has an open time.
+  const bestOf = (list) => list.map((day) => bestHour(day, techId)).filter(Boolean);
+  let picks = bestOf(days.filter((day) => !day.last_resort));
+  if (!picks.length) picks = bestOf(days.filter((day) => day.last_resort));
+  return picks.sort(byBestDate).slice(0, SUGGESTIONS);
+}
+
+/** One day's open hours, best first: { hours, empty }. */
+export function dayHours(days, date, techId = '') {
+  const day = days.find((d) => d.date === date);
+  if (NOT_CHECKED.has(day?.status)) return { hours: [], empty: 'Could not check this day' };
+  return { hours: day ? hoursBestFirst(day, techId) : [], empty: 'No open times this day' };
+}
+
+// The weeks the answer covers, Sunday first: null pads the first week.
+function calendarDates({ from, to }) {
+  const cursor = new Date(`${from}T12:00:00Z`);
+  const last = new Date(`${to}T12:00:00Z`);
+  const dates = Array(cursor.getUTCDay()).fill(null);
+  for (; cursor <= last; cursor.setUTCDate(cursor.getUTCDate() + 1)) dates.push(cursor.toISOString().slice(0, 10));
+  return dates;
 }
 
 // The day's booked stops already arrive after their windows: plain note on the row.
 export const ALREADY_LATE_TAG = 'already late';
-// The van reaches this stop more than END_OF_WINDOW_MINUTES after the hour.
-export const END_OF_WINDOW_TAG = 'end of window';
+// The van reaches this stop more than END_OF_WINDOW_MINUTES after the hour:
+// the hour loses a tie. No arrival time on screen (owner 2026-12-22).
 export const END_OF_WINDOW_MINUTES = 90;
+// Lawn Care Service mowing-day labels (owner 2026-12-21; warn-only, staff can still pick).
+export const MOW_DAY_TAG = 'mow day';
+export const MOW_BEFORE_TAG = 'day before mowing';
+export function mowTagFor(mow) {
+  if (mow === 'day') return MOW_DAY_TAG;
+  if (mow === 'before') return MOW_BEFORE_TAG;
+  return null;
+}
 const minuteOf = (hhmm) => {
   const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || ''));
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
@@ -105,327 +119,239 @@ export function arrivesAtWindowEnd(hour) {
 }
 
 const SURFACE_PRIMARY = 'var(--surface-primary, #ffffff)';
-const SURFACE_PAGE = 'var(--surface-page, #f3f7fa)';
 const SURFACE_HOVER = 'var(--surface-hover, #edf5fb)';
-const BORDER_SUBTLE = 'var(--border-subtle, #e6eff6)';
 const BORDER_DEFAULT = 'var(--border-default, #d7e4ef)';
 const BORDER_STRONG = 'var(--border-strong, #bfd2e2)';
 const TEXT_PRIMARY = 'var(--text-primary, #1b2c5b)';
 const TEXT_SECONDARY = 'var(--text-secondary, #475569)';
 const OCEAN = 'var(--waves-ocean, var(--tf-ocean, #065a8c))';
 const ICE = 'var(--waves-ice, var(--tf-ice, #e3f5fd))';
-const ICE_BORDER = 'var(--waves-ice-border, var(--tf-ice-border, #b8e3fa))';
 const ALERT = 'var(--waves-ring-alert, var(--tfx-red, #c8312f))';
 
 const card = {
   borderRadius: 14, padding: 12, background: SURFACE_PRIMARY, border: `1px solid ${BORDER_DEFAULT}`,
-  color: TEXT_PRIMARY, display: 'flex', flexDirection: 'column', gap: 10,
+  color: TEXT_PRIMARY, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 14,
 };
-const segWrap = {
-  display: 'grid', gridTemplateColumns: '1fr 1fr', width: '100%', gap: 4,
-  background: SURFACE_PAGE, border: `1px solid ${BORDER_DEFAULT}`, borderRadius: 10, padding: 4,
-};
-const bandWrapStyle = (isWide) => ({
-  display: 'grid',
-  gridTemplateColumns: isWide ? 'repeat(4, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))',
-  width: '100%', gap: 4,
-  background: SURFACE_PAGE, border: `1px solid ${BORDER_DEFAULT}`, borderRadius: 10, padding: 4,
-});
-const segBtn = (on) => ({
-  minHeight: 44, border: `1px solid ${on ? ICE_BORDER : 'transparent'}`, borderRadius: 8,
-  fontFamily: 'inherit', fontSize: 14, fontWeight: on ? 600 : 500, cursor: 'pointer', padding: '0 8px',
-  background: on ? ICE : 'transparent', color: on ? OCEAN : TEXT_SECONDARY,
-});
-const ghostBtn = {
-  minHeight: 44, padding: '0 14px', borderRadius: 10, fontFamily: 'inherit', fontSize: 14, fontWeight: 600,
-  cursor: 'pointer', border: `1px solid ${BORDER_DEFAULT}`, background: SURFACE_HOVER, color: OCEAN,
-};
-const listStyle = { display: 'flex', flexDirection: 'column', gap: 8 };
-const noteBanner = {
-  background: SURFACE_HOVER, border: `1px solid ${BORDER_DEFAULT}`, borderRadius: 10,
-  padding: '8px 12px', fontSize: 14, color: TEXT_PRIMARY,
-};
+const heading = { margin: 0, fontSize: 14, fontWeight: 700, color: TEXT_PRIMARY };
+const panel = { background: SURFACE_HOVER, border: `1px solid ${BORDER_DEFAULT}`, borderRadius: 10, padding: '8px 12px', color: TEXT_PRIMARY };
+const gridOf = (columns, gap) => ({ display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap });
+const muted = { fontSize: 14, fontWeight: 400, color: TEXT_SECONDARY };
 
-function rowBaseStyle({ current, isBest, takeable }) {
-  const bg = current ? ICE : (isBest ? SURFACE_PRIMARY : SURFACE_HOVER);
-  const borderColor = current ? ICE_BORDER : (isBest ? BORDER_STRONG : BORDER_SUBTLE);
-  const leftColor = current || isBest ? OCEAN : 'transparent';
+function tapStyle(selected, enabled) {
   return {
-    width: '100%', textAlign: 'left', fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums',
-    borderRadius: 10, minHeight: 58, padding: '10px 12px',
-    border: `1px solid ${borderColor}`, borderLeft: `4px solid ${leftColor}`,
-    background: bg, color: TEXT_PRIMARY,
-    cursor: takeable ? 'pointer' : 'default',
+    minHeight: 44, borderRadius: 10, fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums', color: TEXT_PRIMARY,
+    border: `1px solid ${selected ? OCEAN : BORDER_DEFAULT}`, boxShadow: selected ? `inset 0 0 0 1px ${OCEAN}` : 'none',
+    background: selected ? ICE : SURFACE_PRIMARY, cursor: enabled ? 'pointer' : 'default',
   };
 }
 
-function noteElements({ hour, focusDate, isBest, band }) {
-  const items = [];
-  if (isBest) {
-    items.push(
-      <span key="best" style={{ fontWeight: 700, color: OCEAN }}>
-        {band === 'any' ? 'Best route' : 'Shortest in filter'}
-      </span>,
-    );
-  }
-  if (arrivesAtWindowEnd(hour)) {
-    items.push(
-      <span
-        key="eow"
-        data-testid="end-of-window-tag"
-        title={`Arrives about ${fmtHour(hour.estimatedArrival)}`}
-        style={{ color: TEXT_SECONDARY }}
-      >
-        {END_OF_WINDOW_TAG}
-      </span>,
-    );
-  }
-  if (hour.dayAlreadyLate && !focusDate) {
-    items.push(
-      <span key="late" data-testid="already-late-tag" style={{ color: ALERT, fontWeight: 700 }}>
-        {ALREADY_LATE_TAG}
-      </span>,
-    );
-  }
-  return items;
-}
-
-function joinInline(parts) {
-  const out = [];
-  parts.forEach((part, idx) => {
-    if (idx > 0) out.push(<span key={`sep-${idx}`} aria-hidden="true"> · </span>);
-    out.push(part);
-  });
-  return out;
-}
-
-function OpenTimeRow({ hour, focusDate, isWide, isBest, band, current, far, takeable, onTake }) {
-  const notes = noteElements({ hour, focusDate, isBest, band });
-  const addsColor = current || isBest ? OCEAN : TEXT_PRIMARY;
-  const addsWeight = current || isBest ? 700 : 500;
-  const muted = TEXT_SECONDARY;
-  const common = {
-    type: 'button',
-    'data-testid': 'open-time-row',
-    'data-far': far || undefined,
-    'data-best': isBest || undefined,
-    'aria-pressed': current,
-    disabled: !takeable,
-    onClick: () => onTake(hour),
-  };
-
-  if (isWide && !focusDate) {
-    return (
-      <button
-        {...common}
-        style={{
-          ...rowBaseStyle({ current, isBest, takeable }),
-          display: 'grid', gridTemplateColumns: '128px 110px minmax(0, 1fr) 124px',
-          alignItems: 'center', gap: 12,
-        }}
-      >
-        <span style={{ minWidth: 0 }}>
-          <span style={{ display: 'block', fontSize: 16, fontWeight: 700, whiteSpace: 'nowrap' }}>{fmtDay(hour.date)}</span>
-          {hour.technicianName ? <span style={{ display: 'block', fontSize: 14, color: muted }}>{hour.technicianName}</span> : null}
-        </span>
-        <span style={{ fontSize: 16, fontWeight: 700, whiteSpace: 'nowrap' }}>{fmtHour(hour.start)}</span>
-        <span style={{ fontSize: 14, color: muted }}>{joinInline(notes)}</span>
-        <span style={{ textAlign: 'right', fontSize: 16, fontWeight: addsWeight, color: addsColor, whiteSpace: 'nowrap' }}>
-          {addsPhrase(hour)}
-        </span>
-      </button>
-    );
-  }
-
-  const subParts = [];
-  if (hour.technicianName) subParts.push(<span key="tech">{hour.technicianName}</span>);
-  notes.forEach((n) => subParts.push(n));
-
-  return (
-    <button
-      {...common}
-      style={{
-        ...rowBaseStyle({ current, isBest, takeable }),
-        display: 'flex', flexDirection: 'column', gap: 2,
-      }}
-    >
-      <span style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'baseline', gap: 12, width: '100%' }}>
-        <span style={{ fontSize: 16, fontWeight: 700, whiteSpace: 'nowrap' }}>
-          {focusDate ? fmtHour(hour.start) : `${fmtDay(hour.date)} · ${fmtHour(hour.start)}`}
-        </span>
-        <span style={{ fontSize: 16, fontWeight: addsWeight, color: addsColor, textAlign: 'right', whiteSpace: 'nowrap' }}>
-          {addsPhrase(hour)}
-        </span>
-      </span>
-      {subParts.length > 0 && (
-        <span style={{ fontSize: 14, color: muted }}>{joinInline(subParts)}</span>
-      )}
-    </button>
-  );
-}
-
-function useIsWideBox(ref) {
-  const [isWide, setIsWide] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    const sync = (w) => setIsWide(w >= WIDE_BREAKPOINT);
-    sync(el.getBoundingClientRect?.().width || 0);
-    const observer = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect?.width;
-      if (Number.isFinite(w)) sync(w);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [ref]);
-  return isWide;
-}
-
-function OpenTimesControls({ mode, setMode, band, setBand, isWide, showTech, techs, activeTech, setTechId, focusDate, focusAlreadyLate, onAllDates }) {
+function DayTags({ late, mow }) {
+  const mowTag = mowTagFor(mow);
   return (
     <>
-      <div role="group" aria-label="Order" style={segWrap}>
-        <button type="button" aria-pressed={mode === 'best'} style={segBtn(mode === 'best')} onClick={() => setMode('best')}>Best</button>
-        <button type="button" aria-pressed={mode === 'soonest'} style={segBtn(mode === 'soonest')} onClick={() => setMode('soonest')}>Soonest</button>
-      </div>
-      <div role="group" aria-label="Part of the day" data-layout={isWide ? '4-col' : '2x2'} style={bandWrapStyle(isWide)}>
-        {BANDS.map(([key, label]) => (
-          <button key={key} type="button" aria-pressed={band === key} style={segBtn(band === key)} onClick={() => setBand(key)}>{label}</button>
-        ))}
-      </div>
-      {showTech && (
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: TEXT_SECONDARY }}>
-          Tech
-          <select
-            aria-label="Tech"
-            value={activeTech}
-            onChange={(e) => setTechId(e.target.value)}
-            style={{ flex: 1, minHeight: 44, fontFamily: 'inherit', fontSize: 16, color: TEXT_PRIMARY, border: `1px solid ${BORDER_STRONG}`, borderRadius: 10, background: SURFACE_PRIMARY, padding: '0 10px' }}
-          >
-            <option value="">Any tech</option>
-            {techs.map((tech) => <option key={tech.id} value={tech.id}>{tech.name}</option>)}
-          </select>
-        </label>
-      )}
-      {focusDate && (
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-          <b style={{ fontSize: 16, fontWeight: 700, color: TEXT_PRIMARY }}>
-            {fmtDay(focusDate)}
-            {focusAlreadyLate ? (
-              <span data-testid="already-late-tag" style={{ marginLeft: 8, fontSize: 14, fontWeight: 700, color: ALERT }}>
-                {ALREADY_LATE_TAG}
-              </span>
-            ) : null}
-          </b>
-          <button type="button" style={ghostBtn} onClick={onAllDates}>All dates</button>
-        </div>
-      )}
+      {late ? <span data-testid="already-late-tag" style={{ color: ALERT, fontWeight: 700 }}>{` · ${ALREADY_LATE_TAG}`}</span> : null}
+      {mowTag ? <span data-testid="mow-day-tag" style={{ ...muted, fontWeight: 600 }}>{` · ${mowTag}`}</span> : null}
     </>
   );
 }
 
-function computeOpenTimesView({ availability, mode, band, techId, focusDate, showAll, techPick }) {
+// One time as a full-width row: the time and what it adds. No technician name
+// (owner 2026-12-22): the Tech select and the form say who.
+function TimeRow({ testId, label, hour, current, onTake }) {
+  return (
+    <div role="listitem">
+      <button
+        type="button" data-testid={testId} aria-pressed={current} disabled={!onTake || current} onClick={() => onTake(hour)}
+        style={{ ...tapStyle(current, onTake && !current), width: '100%', textAlign: 'left', padding: '8px 12px' }}
+      >
+        <span style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 16 }}>
+          <strong style={{ fontWeight: 700 }}>{label}</strong>
+          <span style={{ whiteSpace: 'nowrap' }}>{addedDrive(hour)}</span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
+// The same hour open on two routes is one row: the one in the fields, else the better one.
+const onePerStart = (hours, isCurrent) => hours.filter((hour, i) => isCurrent(hour)
+  || !hours.some((other, j) => sameStart(other.start, hour.start) && (j < i || isCurrent(other))));
+
+function Suggestions({ hours, isCurrent, onTake }) {
+  return (
+    <>
+      <h3 style={heading}>Best for the route</h3>
+      <div role="list" aria-label="Best for the route" style={gridOf(1, 8)}>
+        {hours.map((hour) => (
+          <TimeRow
+            key={`${hour.date}-${hour.technicianId || ''}`} testId="open-time-row"
+            label={<>{`${fmtDay(hour.date)}, ${fmtHour(hour.start)}`}<DayTags late={hour.dayAlreadyLate} mow={hour.mow} /></>}
+            hour={hour} current={isCurrent(hour)} onTake={onTake}
+          />
+        ))}
+      </div>
+    </>
+  );
+}
+
+function CalendarDay({ date, day, techId, shown, onShow }) {
+  const best = day && bestHour(day, techId);
+  const unchecked = NOT_CHECKED.has(day?.status);
+  const number = Number(date.slice(8));
+  if (!best && !unchecked) {
+    return <span aria-label={`${fmtDay(date)}, no open times`} role="img" style={{ ...muted, display: 'grid', placeItems: 'center', minHeight: 44 }}>{number}</span>;
+  }
+  const minutes = best?.detourMinutes == null ? '?' : `+${addedMinutes(best)}`;
+  return (
+    <button
+      type="button" data-testid="open-day" aria-pressed={shown} onClick={() => onShow(date)}
+      aria-label={`${fmtDay(date)}, ${best ? addedDrive(best) : 'could not check'}`}
+      style={{ ...tapStyle(shown, true), padding: 0, lineHeight: 1.25 }}
+    >
+      <span style={{ display: 'block', fontSize: 16, fontWeight: 700 }}>{number}</span>
+      <span style={{ display: 'block', fontSize: 14, color: OCEAN }}>{minutes}</span>
+    </button>
+  );
+}
+
+function Calendar({ range, days, techId, shownDate, onShow }) {
+  const byDate = new Map(days.map((day) => [day.date, day]));
+  return (
+    <>
+      <h3 style={heading}>Or pick a day</h3>
+      <div role="group" aria-label="Open days" style={{ ...gridOf(7, 4), textAlign: 'center' }}>
+        {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((letter, i) => <span key={`head-${i}`} aria-hidden="true" style={muted}>{letter}</span>)}
+        {calendarDates(range).map((date, i) => (date
+          ? <CalendarDay key={date} date={date} day={byDate.get(date)} techId={techId} shown={date === shownDate} onShow={onShow} />
+          : <span key={`pad-${i}`} />))}
+      </div>
+    </>
+  );
+}
+
+function DayTimes({ date, day, hours, empty, isCurrent, onTake }) {
+  const [showAll, setShowAll] = useState(false);
+  // The time in the fields stays in view even when it is not one of the best.
+  const times = onePerStart(hours, isCurrent);
+  const shown = showAll ? times : times.filter((hour, i) => i < DAY_TIMES || isCurrent(hour));
+  return (
+    <>
+      <h3 style={heading}>{fmtDay(date)}<DayTags late={day?.alreadyLate} mow={day?.mow} /></h3>
+      {hours.length ? (
+        <div role="list" aria-label={`Open times ${fmtDay(date)}`} style={gridOf(1, 8)}>
+          {shown.map((hour) => (
+            <TimeRow
+              key={`${hour.start}-${hour.technicianId || ''}`} testId="open-hour" label={fmtHour(hour.start)}
+              hour={hour} current={isCurrent(hour)} onTake={onTake}
+            />
+          ))}
+        </div>
+      ) : <div style={panel}>{empty}</div>}
+      {shown.length < times.length ? (
+        <button
+          type="button" onClick={() => setShowAll(true)}
+          style={{ minHeight: 44, border: 0, background: 'transparent', color: OCEAN, fontFamily: 'inherit', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}
+        >
+          Show more times
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+function TechSelect({ techs, value, onChange }) {
+  return (
+    <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: TEXT_SECONDARY }}>
+      Tech
+      <select
+        aria-label="Tech" value={value} onChange={(e) => onChange(e.target.value)}
+        style={{ flex: 1, minHeight: 44, fontFamily: 'inherit', fontSize: 16, color: TEXT_PRIMARY, border: `1px solid ${BORDER_STRONG}`, borderRadius: 10, background: SURFACE_PRIMARY, padding: '0 10px' }}
+      >
+        <option value="">Any tech</option>
+        {techs.map((tech) => <option key={tech.id} value={tech.id}>{tech.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
+// The visit's own time beside the one in the fields, once they differ.
+function MoveSummary({ visit, date, start }) {
+  const was = String(visit?.scheduledDate || '').slice(0, 10);
+  if (!was || !visit.windowStart || !date || !start) return null;
+  if (was === date && sameStart(visit.windowStart, start)) return null;
+  return (
+    <div data-testid="move-summary" aria-live="polite" style={panel}>
+      <div style={muted}>{`Now: ${fmtDay(was)}, ${fmtHour(visit.windowStart)}`}</div>
+      <strong style={{ fontSize: 16, fontWeight: 700 }}>{`New: ${fmtDay(date)}, ${fmtHour(start)}`}</strong>
+    </div>
+  );
+}
+
+// "Every open time adds N+ min" when the nearest option is still a far one.
+function farNote(days, techId) {
+  const added = days.flatMap((day) => openHours(day, techId)).map((hour) => hour.detourMinutes);
+  if (!added.length || !added.every((min) => Number.isFinite(min) && min > FAR_MINUTES)) return null;
+  return `every open time adds ${Math.round(Math.min(...added))}+ min.`;
+}
+
+function computeView({ availability, techPick, techId, focusDate, currentDate }) {
   const days = availability.days || [];
   const techs = techsOf(days);
   const showTech = techPick && techs.length > 1;
   const activeTech = showTech && techs.some((tech) => String(tech.id) === String(techId)) ? techId : '';
-  const { rows, empty } = openTimesRows(days, { mode, band, techId: activeTech, focusDate });
-  const visibleRows = focusDate || showAll ? rows : rows.slice(0, INITIAL_VISIBLE);
-  const hiddenCount = focusDate ? 0 : Math.max(0, rows.length - INITIAL_VISIBLE);
-  const allFar = rows.length > 0 && rows.every((h) => Number.isFinite(h.detourMinutes) && h.detourMinutes > FAR_MINUTES);
-  const minFarAdd = allFar ? Math.max(0, Math.round(Math.min(...rows.map((h) => h.detourMinutes)))) : 0;
-  const focusAlreadyLate = Boolean(focusDate && days.find((d) => d.date === focusDate)?.alreadyLate);
-  const emptyText = availability.stale && focusDate && !days.some((d) => d.date === focusDate) ? 'Finding open times…' : empty;
-  return { techs, showTech, activeTech, visibleRows, hiddenCount, allFar, minFarAdd, focusAlreadyLate, emptyText };
-}
-
-function matchesCurrentSlot(hour, { currentDate, currentStart, currentTechnicianId }) {
-  return hour.date === currentDate
-    && sameStart(hour.start, currentStart)
-    && (!hour.technicianId || String(hour.technicianId) === String(currentTechnicianId ?? ''));
+  const suggestions = suggestedTimes(days, activeTech);
+  const opening = dayHours(days, currentDate, activeTech).hours.length ? currentDate : suggestions[0]?.date;
+  const shownDate = focusDate || opening || currentDate;
+  const day = days.find((d) => d.date === shownDate);
+  const { hours, empty } = dayHours(days, shownDate, activeTech);
+  return {
+    days, techs, showTech, activeTech, suggestions, shownDate, day, hours,
+    empty: availability.stale && !day ? 'Finding open times…' : empty,
+    far: farNote(days, activeTech),
+    limitNote: [...suggestions, ...hours].some(isEstimate) ? availability.roadLimit : null,
+  };
 }
 
 export default function OpenTimesBox({
-  availability, currentDate, currentStart, currentTechnicianId, onPick, techPick = false, style,
+  availability, currentDate, currentStart, currentTechnicianId, onPick, techPick = false, visit = null, style,
 }) {
-  const [mode, setMode] = useState('best');
-  const [band, setBand] = useState('any');
   const [techId, setTechId] = useState('');
   const [focusDate, setFocusDate] = useState(null);
-  const [showAll, setShowAll] = useState(false);
-  const boxRef = useRef(null);
-  const isWide = useIsWideBox(boxRef);
-  const shownDate = useRef(currentDate);
+  const lastDate = useRef(currentDate);
+  // The Date field searches: a new date shows that day.
   useEffect(() => {
-    if (currentDate && currentDate !== shownDate.current) setFocusDate(currentDate);
-    shownDate.current = currentDate;
+    if (currentDate && currentDate !== lastDate.current) setFocusDate(currentDate);
+    lastDate.current = currentDate;
   }, [currentDate]);
 
   if (availability.openTimes?.pending) {
-    return (
-      <div ref={boxRef} data-testid="open-times-box" role="status" style={{ ...card, color: TEXT_SECONDARY, fontSize: 14, ...style }}>
-        Finding open times…
-      </div>
-    );
+    return <div data-testid="open-times-box" role="status" style={{ ...card, color: TEXT_SECONDARY, ...style }}>Finding open times…</div>;
   }
-  const view = computeOpenTimesView({ availability, mode, band, techId, focusDate, showAll, techPick });
-  const pick = availability.stale ? undefined : onPick;
-  const take = (hour) => {
-    if (!pick) return;
+  const view = computeView({ availability, techPick, techId, focusDate, currentDate });
+  const isCurrent = (hour) => hour.date === currentDate && sameStart(hour.start, currentStart)
+    && (!hour.technicianId || String(hour.technicianId) === String(currentTechnicianId ?? ''));
+  const take = onPick && !availability.stale ? (hour) => {
     setFocusDate(hour.date);
-    pick({ ...hour, pickTech: techPick });
-  };
+    onPick({ ...hour, pickTech: techPick });
+  } : null;
 
   return (
-    <div ref={boxRef} data-testid="open-times-box" style={{ ...card, fontSize: 14, opacity: availability.stale ? 0.6 : 1, ...style }}>
-      <OpenTimesControls
-        mode={mode} setMode={setMode} band={band} setBand={setBand} isWide={isWide}
-        showTech={view.showTech} techs={view.techs} activeTech={view.activeTech} setTechId={setTechId}
-        focusDate={focusDate} focusAlreadyLate={view.focusAlreadyLate} onAllDates={() => setFocusDate(null)}
-      />
-      {view.allFar && (
-        <div data-testid="far-stop-note" style={noteBanner}>
-          <strong>Far stop:</strong>{' '}
-          {`every open time shown adds ${view.minFarAdd}+ min. Blue marks the shortest route.`}
-        </div>
+    <div data-testid="open-times-box" style={{ ...card, opacity: availability.stale ? 0.6 : 1, ...style }}>
+      <MoveSummary visit={visit} date={currentDate} start={currentStart} />
+      {view.showTech && <TechSelect techs={view.techs} value={view.activeTech} onChange={setTechId} />}
+      {view.far && <div data-testid="far-stop-note" style={panel}><strong>Far stop:</strong>{` ${view.far}`}</div>}
+      {view.suggestions.length
+        ? <Suggestions hours={view.suggestions} isCurrent={isCurrent} onTake={take} />
+        : <div style={panel}>No open times</div>}
+      <Calendar range={availability.openTimes} days={view.days} techId={view.activeTech} shownDate={view.shownDate} onShow={setFocusDate} />
+      {view.shownDate && (
+        <DayTimes
+          key={`${view.shownDate}-${view.activeTech}`}
+          date={view.shownDate} day={view.day} hours={view.hours} empty={view.empty}
+          isCurrent={isCurrent} onTake={take}
+        />
       )}
-      <div role="list" aria-label={focusDate ? `Open times ${fmtDay(focusDate)}` : 'Open dates'} style={listStyle}>
-        {view.visibleRows.length ? view.visibleRows.map((hour, idx) => {
-          const current = matchesCurrentSlot(hour, { currentDate, currentStart, currentTechnicianId });
-          const far = Number.isFinite(hour.detourMinutes) && hour.detourMinutes > FAR_MINUTES;
-          const isBest = !focusDate && mode === 'best' && idx === 0 && !current;
-          return (
-            <div role="listitem" key={`${hour.date}-${hour.start}-${hour.technicianId || ''}`}>
-              <OpenTimeRow
-                hour={hour}
-                focusDate={focusDate}
-                isWide={isWide}
-                isBest={isBest}
-                band={band}
-                current={current}
-                far={far}
-                takeable={!!pick && !current}
-                onTake={take}
-              />
-            </div>
-          );
-        }) : (
-          <div role="listitem" style={{ minHeight: 48, display: 'flex', alignItems: 'center', padding: '0 14px', borderRadius: 10, background: SURFACE_HOVER, color: TEXT_SECONDARY }}>
-            {view.emptyText}
-          </div>
-        )}
-      </div>
-      {view.hiddenCount > 0 && (
-        <button
-          type="button"
-          data-testid="open-times-toggle-more"
-          style={{ ...ghostBtn, width: '100%' }}
-          onClick={() => setShowAll((prev) => !prev)}
-        >
-          {showAll ? 'Show fewer dates' : `Show ${view.hiddenCount} more dates`}
-        </button>
-      )}
-      {view.visibleRows.some(isEstimate) ? <EstimateLegend roadLimit={availability.roadLimit} /> : null}
+      {view.limitNote ? <div data-testid="road-limit-note" style={muted}>{view.limitNote}</div> : null}
     </div>
   );
 }

@@ -1,12 +1,14 @@
 // admin-ui-standard: v1
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
+import { ChevronDown } from 'lucide-react';
 import { useAdminPortalShellClass, useFieldPortalClass } from '../tech/fieldPortal';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import ProtocolMixTable from './ProtocolMixTable';
 import TreeShrubFieldGuide from './TreeShrubFieldGuide';
 import { splitProtocolStepProduct } from '../../lib/approved-product-generics';
+import { isOnJobTab } from '../../lib/visit-product-rates';
 
 function StepText({ text, mutedColor }) {
   const split = splitProtocolStepProduct(text);
@@ -14,27 +16,56 @@ function StepText({ text, mutedColor }) {
   return <>{split.product}<span style={{ color: mutedColor }}>{split.genericTag}</span>{split.rest}</>;
 }
 
-function ProcedureText({ procedure, D, full = false, products = null }) {
+// "Treat the band (1 ft up + 1 ft out)": the action reads first, its measurement or condition on a quieter line below.
+const STEP_DETAIL_RE = /^([^()]+?)\s*\(([^()]+)\)$/;
+function Step({ text, mutedColor }) {
+  const [, action, detail] = splitProtocolStepProduct(text) ? [] : text.match(STEP_DETAIL_RE) || [];
+  if (!action) return <StepText text={text} mutedColor={mutedColor} />;
+  return <>{action}<span style={{ display: 'block', color: mutedColor }}>{detail.charAt(0).toUpperCase() + detail.slice(1)}</span></>;
+}
+
+const headingStyle = { fontSize: 16, fontWeight: 600, margin: '20px 0 4px' };
+
+function StepList({ steps, D }) {
+  return <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+    {steps.map((step, i) => <li key={i} style={{ display: 'grid', gridTemplateColumns: '24px minmax(0, 1fr)', gap: 8, padding: '10px 0', borderTop: i ? `1px solid ${D.border}` : 'none' }}>
+      <span aria-hidden="true" style={{ fontWeight: 600, color: D.muted }}>{i + 1}</span>
+      <div><Step text={step} mutedColor={D.muted} /></div>
+    </li>)}
+  </ol>;
+}
+
+function IfNeeded({ steps, D }) {
+  return <ul style={{ margin: 0, paddingLeft: 20 }}>{steps.map((step, i) => <li key={i} style={{ marginBottom: 8 }}><Step text={step} mutedColor={D.muted} /></li>)}</ul>;
+}
+
+// The card shows what to do on this stop, in one order: notes for the visit, the steps, safety, amounts, then the
+// "if needed" work behind a tap. Safety is never folded. The source, program name and goal are in the SOP (`full`);
+// amounts are on the Job tab. Only a product the Job tab does not have keeps its amount and warnings here (`mixRates`).
+function ProcedureText({ procedure, D, full = false, products = null, mixRates = [] }) {
   return <>
-    <p style={{ color: D.muted, margin: '0 0 4px' }}>{procedure.source}</p>
-    <h3 style={{ fontSize: 18, fontWeight: 500, margin: '0 0 12px' }}>{procedure.name}</h3>
-    <p>{procedure.title}</p>
-    {procedure.objective && <p style={{ padding: 12, background: D.bg }}>{procedure.objective}</p>}
-    {procedure.visitNotes.map((note, i) => <p key={i} style={{ padding: 12, background: D.bg }}>{note}</p>)}
-    {!full && procedure.mixRates?.length > 0 && <ProtocolMixTable mixRates={procedure.mixRates} products={products} />}
-    <ol style={{ paddingLeft: 24 }}>
-      {procedure.steps.map((step, i) => <li key={i} style={{ padding: '8px 0 8px 4px' }}><StepText text={step} mutedColor={D.muted} /></li>)}
-    </ol>
+    {full && <><p style={{ color: D.muted, margin: '0 0 4px' }}>{procedure.source}</p>
+    <h3 style={{ fontSize: 18, fontWeight: 500, margin: '0 0 12px' }}>{procedure.name}</h3></>}
+    <p style={full ? undefined : { fontSize: 18, fontWeight: 600, margin: '0 0 4px' }}>{procedure.title}</p>
+    {full && procedure.objective && <p style={{ padding: 12, background: D.bg }}>{procedure.objective}</p>}
+    {procedure.visitNotes.map((note, i) => <p key={i} style={{ padding: 12, margin: '8px 0', borderRadius: 10, background: D.bg }}>{note}</p>)}
+    <StepList steps={procedure.steps} D={D} />
     {procedure.safety?.length > 0 && <>
-      <h4 style={{ fontSize: 14, fontWeight: 500 }}>Safety</h4>
-      <ul style={{ paddingLeft: 24 }}>{procedure.safety.map((rule, i) => <li key={i} style={{ marginBottom: 8 }}>{rule}</li>)}</ul>
+      <h4 style={headingStyle}>Safety</h4>
+      <ul style={{ margin: 0, paddingLeft: 20 }}>{procedure.safety.map((rule, i) => <li key={i} style={{ marginBottom: 8 }}>{rule}</li>)}</ul>
     </>}
-    {procedure.conditional.length > 0 && <>
-      <h4 style={{ fontSize: 14, fontWeight: 500 }}>If needed</h4>
-      <ul style={{ paddingLeft: 24 }}>{procedure.conditional.map((step, i) => <li key={i} style={{ marginBottom: 8 }}><StepText text={step} mutedColor={D.muted} /></li>)}</ul>
-    </>}
+    {mixRates.length > 0 && <div style={{ marginTop: 16 }}><ProtocolMixTable mixRates={mixRates} products={products} stacked /></div>}
+    {procedure.conditional.length > 0 && (full ? <>
+      <h4 style={headingStyle}>If needed</h4>
+      <IfNeeded steps={procedure.conditional} D={D} />
+    </> : <details className="group" style={{ marginTop: 12, borderTop: `1px solid ${D.border}` }}>
+      <summary className="u-focus-ring" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, fontWeight: 600, cursor: 'pointer' }}>
+        If needed<ChevronDown size={18} aria-hidden="true" className="group-open:rotate-180" />
+      </summary>
+      <IfNeeded steps={procedure.conditional} D={D} />
+    </details>)}
     {full && procedure.notes.length > 0 && <>
-      <h4 style={{ fontSize: 14, fontWeight: 500 }}>Protocol notes</h4>
+      <h4 style={headingStyle}>Protocol notes</h4>
       {procedure.notes.map((note, i) => <p key={i}>{note}</p>)}
     </>}
   </>;
@@ -107,14 +138,12 @@ export function protocolCardHref(
   return `${inToday ? '/admin/today/reference' : '/admin/dispatch'}?${params.toString()}`;
 }
 
-export default function VisitProtocol({ card, D, onJobCard }) {
+export default function VisitProtocol({ card, D }) {
   const [sheet, setSheet] = useState(null);
   const lines = [{ name: card.strip?.program || 'Booked service', procedure: card.protocol.procedure, serviceKey: card.protocol.serviceKey, note: card.lineNote }, ...card.protocol.addons];
-  const hideProductChecksButton = Boolean(card.hideTank && card.hideSprayCheck && !(Array.isArray(card.products) && card.products.length > 0));
-  return <div style={{ fontSize: 14, lineHeight: 1.6, color: D.heading, overflowWrap: 'anywhere' }}>
-    {!hideProductChecksButton && (
-      <button type="button" onClick={onJobCard} style={{ ...D.action, width: '100%' }}>View product checks and mixing amounts</button>
-    )}
+  const products = Array.isArray(card.products) ? card.products : [];
+  const onJobTab = (row) => isOnJobTab(card, row);
+  return <div style={{ fontSize: 16, lineHeight: 1.6, color: D.heading, overflowWrap: 'anywhere' }}>
     {card.planBlocks.length > 0 && <div role="alert" style={{ color: D.red, padding: '12px 0' }}>
       <p>Check these warnings before application.</p>
       {card.planBlocks.map((block, i) => <p key={i}>{block.message}</p>)}
@@ -125,8 +154,8 @@ export default function VisitProtocol({ card, D, onJobCard }) {
         <p style={{ color: D.muted }}>{line.name}</p>
         {line.procedure ? <>
           {line.procedure.fieldGuide
-            ? <TreeShrubFieldGuide guide={line.procedure.fieldGuide} mode="tech" safetyRules={line.procedure.safetyRules} products={Array.isArray(card.products) ? card.products : []} />
-            : <ProcedureText procedure={line.procedure} D={D} products={Array.isArray(card.products) ? card.products : []} />}
+            ? <TreeShrubFieldGuide guide={{ ...line.procedure.fieldGuide, mixRates: (line.procedure.fieldGuide.mixRates || []).map((row) => ({ ...row, onJobTab: onJobTab(row) })) }} mode="tech" safetyRules={line.procedure.safetyRules} products={products} />
+            : <ProcedureText procedure={line.procedure} D={D} products={products} mixRates={(line.procedure.mixRates || []).filter((row) => !onJobTab(row))} />}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
             {cardHref && (
               <a href={cardHref} style={{ ...D.action, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 1, textAlign: 'center', textDecoration: 'none' }}>

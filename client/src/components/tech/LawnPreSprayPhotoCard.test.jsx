@@ -110,7 +110,7 @@ describe('LawnPreSprayPhotoCard', () => {
     expect(screen.getByTestId('lawn-prespray-signal-overwatering').textContent).toContain('Purple valve box lid');
 
     // Retake opens uploader, Cancel returns to existing brief cleanly.
-    fireEvent.click(screen.getByRole('button', { name: 'Retake photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
     expect(screen.getByTestId('lawn-prespray-photo-uploader')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByTestId('lawn-prespray-photo-brief')).toBeTruthy();
@@ -159,7 +159,7 @@ describe('LawnPreSprayPhotoCard', () => {
     expect(unavail.textContent).toContain('Photo AI unavailable');
     expect(unavail.textContent).toContain('Photos saved for closeout');
     expect(screen.queryByTestId('lawn-prespray-photo-brief')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Retry photo check' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
 
     const body = JSON.parse(request.mock.calls[0][1].body);
     expect(body.photos[0].zone).toBe('close_up');

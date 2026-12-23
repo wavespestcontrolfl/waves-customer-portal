@@ -3,6 +3,7 @@ const {
   _private: {
     callableCallerKey,
     currentETMonthWindow,
+    displayEvidence,
     leadLinkage,
     leadMatchesOwner,
     relatedLeadId,
@@ -150,28 +151,44 @@ describe('call-log analytics', () => {
       .toEqual(expect.objectContaining({ kind: 'unknown', label: 'Source unknown' }));
   });
 
-  test('monthly source groups preserve every call and combine identical evidence', () => {
-    const window = currentETMonthWindow(new Date('2026-11-18T17:00:00.000Z'));
-    const result = shapeCurrentMonthRows([
-      { to_phone: '+19412691697', _source_name: 'Google Ads — Pest', _source_type: 'google_ads', count: '3' },
-      { to_phone: '+19412691697', _source_name: 'Google Ads — Pest', _source_type: 'google_ads', count: 2 },
-      { to_phone: '+19413521572', _source_name: 'GBP — Bradenton', _source_type: 'gbp', count: '4' },
-      { to_phone: '+19412975749', _source_name: 'Waves Main Line', _source_type: 'main_site', count: '5' },
-      { to_phone: '+19412975749', _source_name: 'Waves Main Line', _source_type: 'main_site', _google_ads_call_confirmed: true, count: '2' },
-    ], window);
+  test('a Local Services match proves the call on the shared Bradenton line', () => {
+    expect(sourceEvidence({ to_phone: '+19413187612', _lsa_matched: true })).toMatchObject({ kind: 'google_ads', label: 'Google LSA' });
+    expect(sourceEvidence({ to_phone: '+19413187612', _lsa_matched: false }).kind).toBe('unknown');
+  });
 
-    expect(result).toMatchObject({
-      timezone: 'America/New_York',
-      start: '2026-11-01',
-      end_exclusive: '2026-12-01',
-      total: 16,
+  test('an unproven call says who called, not that its source is unknown; a proven call keeps its source', () => {
+    expect(displayEvidence({ to_phone: '+19412975749', _source_name: 'Main line', _caller_type: 'existing_customer' })).toMatchObject({
+      kind: 'unknown', caller_type: 'existing_customer', label: 'Existing customer', detail: null,
     });
-    expect(result.sources.map((row) => row.count).reduce((sum, count) => sum + count, 0)).toBe(result.total);
+    const proven = displayEvidence({ to_phone: '+19413521572', _source_type: 'gbp', _source_name: 'GBP — Bradenton', _caller_type: 'existing_customer' });
+    expect(proven).toMatchObject({ kind: 'google_business', label: 'Google Business Profile' });
+    expect(proven).not.toHaveProperty('caller_type');
+  });
+
+  test('the month keeps every call: new leads by source, the rest by who called', () => {
+    const window = currentETMonthWindow(new Date('2026-11-18T17:00:00.000Z'));
+    const gbp = { to_phone: '+19413521572', _source_name: 'GBP — Bradenton', _source_type: 'gbp' };
+    const main = { to_phone: '+19412975749', _source_name: 'Main line', _source_type: 'main_site' };
+    const origins = new Map([[5, { kind: 'google_business', label: 'Google Business Profile', detail: 'Maps listing · Venice', basis: 'x' }]]);
+    const result = shapeCurrentMonthRows([
+      { id: 1, ...gbp, _caller_type: 'new_lead' },
+      { id: 2, ...gbp, _caller_type: 'existing_customer' },
+      { id: 3, ...main, _caller_type: 'existing_customer' },
+      { id: 4, ...main, to_phone: '+19412972817', _source_name: 'Sarasota', _caller_type: 'existing_customer' },
+      { id: 5, ...main, _caller_type: 'new_lead' },
+      { id: 6, ...main, _caller_type: 'new_lead' },
+      { id: 7, ...main, _caller_type: 'short_call' },
+    ], window, origins);
+    expect(result).toMatchObject({ timezone: 'America/New_York', start: '2026-11-01', end_exclusive: '2026-12-01', total: 7 });
+    expect(result.sources.reduce((sum, row) => sum + row.count, 0)).toBe(7);
+    expect(result.sources).toHaveLength(6);
     expect(result.sources).toEqual(expect.arrayContaining([
-      { kind: 'google_ads', label: 'Google Ads', detail: 'Google Ads — Pest', count: 5 },
-      { kind: 'google_business', label: 'Google Business Profile', detail: 'Maps listing · Bradenton', count: 4 },
-      expect.objectContaining({ kind: 'unknown', label: 'Source unknown', count: 5 }),
-      { kind: 'google_ads', label: 'Google Ads', detail: 'Matched call report', count: 2 },
+      { segment: 'new_lead', kind: 'google_business', label: 'Google Business Profile', detail: 'Maps listing · Bradenton', count: 1 },
+      { segment: 'new_lead', kind: 'google_business', label: 'Google Business Profile', detail: 'Originally · Maps listing · Venice', count: 1 },
+      { segment: 'new_lead', kind: 'unknown', label: 'Source unknown', detail: 'Dialed line · Main line', count: 1 },
+      { segment: 'other', kind: 'google_business', label: 'Google Business Profile', detail: 'Maps listing · Bradenton', count: 1 },
+      { segment: 'other', kind: 'unknown', caller_type: 'existing_customer', label: 'Existing customer', detail: '', count: 2 },
+      { segment: 'other', kind: 'unknown', caller_type: 'short_call', label: 'Short call, no details', detail: '', count: 1 },
     ]));
   });
 
@@ -321,12 +338,10 @@ function fakeAnalyticsDb({ firstCalls, stampedLeads, sidLeads }) {
       return builder;
     }
     if (table === 'leads') {
-      let key = null;
       const builder = {
-        whereIn(column) { key = column; return builder; },
-        whereNull() { return builder; },
-        async select() { return key === 'id' ? stampedLeads : sidLeads; },
+        async whereIn(column) { return column === 'leads.id' ? stampedLeads : sidLeads; },
       };
+      for (const method of ['leftJoin', 'joinRaw', 'whereNull', 'select']) builder[method] = () => builder;
       return builder;
     }
     throw new Error(`Unexpected table ${table}`);

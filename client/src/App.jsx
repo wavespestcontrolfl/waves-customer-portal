@@ -113,6 +113,13 @@ export class PageErrorBoundary extends Component {
   static getDerivedStateFromError(error) {
     return { error, missingStaffCode: isChunkError(error) && staffTab() };
   }
+  // The admin frame keeps one boundary across pages: a move clears a crash
+  // that was already on screen, as a new key does for the other routes.
+  componentDidUpdate(prevProps, prevState) {
+    if (prevState.error && prevProps.pathname !== this.props.pathname) {
+      this.setState({ error: null, missingStaffCode: false });
+    }
+  }
   componentDidCatch(error, info) {
     // A stale-chunk reload is already under way: the swallowed import made
     // React.lazy throw, and the page is about to reload into the new build.
@@ -327,7 +334,7 @@ import BiometricGate from './components/BiometricGate';
 import PublicFunnelTracking from './components/analytics/PublicFunnelTracking';
 import useAdminBookmarkMeta from './hooks/useAdminBookmarkMeta';
 import useAdminViewport from './hooks/useAdminViewport';
-import { isAdminPath, isFieldPath, routerPath } from './lib/adminBookmarkMeta';
+import { isAdminPath, isAdminShellPath, isFieldPath, routerPath } from './lib/adminBookmarkMeta';
 import AdminTabRedirect from './components/admin/AdminTabRedirect';
 import AdminDetailRedirect from './components/admin/AdminDetailRedirect';
 import AdminFieldViewEntry from './components/AdminFieldViewEntry';
@@ -504,6 +511,7 @@ const AdminCommunicationsPage = lazyWithRetry(() => import('./pages/admin/Commun
 const AdminCustomersPage = lazyWithRetry(() => import('./pages/admin/CustomersPageV2'));
 const AdminReferralsPage = lazyWithRetry(() => import('./pages/admin/ReferralsPageV2'));
 const AdminDashboardPage = lazyWithRetry(() => import('./pages/admin/DashboardPageV2'));
+const AdminTruckPage = lazyWithRetry(() => import('./pages/admin/TruckPage'));
 const AdminAlertsPage = lazyWithRetry(() => import('./pages/admin/AdminAlertsPage'));
 const AdminPipelinePage = lazyWithRetry(() => import('./pages/admin/EstimatesPageV2'));
 const AdminAgentEstimatePage = lazyWithRetry(() => import('./pages/admin/AgentEstimatePage'));
@@ -513,7 +521,6 @@ const TechProtocolsPage = lazyWithRetry(() => import('./pages/tech/TechProtocols
 const LawnReportViewPage = lazyWithRetry(() => import('./pages/LawnReportViewPage'));
 const PestReportViewPage = lazyWithRetry(() => import('./pages/PestReportViewPage'));
 const AdminAssessmentsHubPage = lazyWithRetry(() => import('./pages/admin/AssessmentsHubPage'));
-const AdminRecruitingPage = lazyWithRetry(() => import('./pages/admin/RecruitingPage'));
 const TechLawnDiagnosticPage = lazyWithRetry(() => import('./pages/tech/TechLawnDiagnosticPage'));
 const TechSocialPostPage = lazyWithRetry(() => import('./pages/tech/TechSocialPostPage'));
 const TechTruckCheckPage = lazyWithRetry(() => import('./pages/tech/TechTruckCheckPage'));
@@ -535,7 +542,6 @@ const AdminSocialMediaPage = lazyWithRetry(() => import('./pages/admin/SocialMed
 const AdminTaxPage = lazyWithRetry(() => import('./pages/admin/TaxPage'));
 const AdminAccountingPage = lazyWithRetry(() => import('./pages/admin/AccountingPage'));
 const AdminToolHealthPage = lazyWithRetry(() => import('./pages/admin/ToolHealthPage'));
-const AdminPriceMatchPage = lazyWithRetry(() => import('./pages/admin/PriceMatchPage'));
 const AdminDuplicateCustomersPage = lazyWithRetry(() => import('./pages/admin/DuplicateCustomersPage'));
 const AdminBidsPage = lazyWithRetry(() => import('./pages/admin/BidsPage'));
 const AdminEquipmentPage = lazyWithRetry(() => import('./pages/admin/EquipmentPage'));
@@ -577,10 +583,22 @@ const NewsletterArchivePage = lazyWithRetry(() => import('./pages/NewsletterArch
 // Route-tree error boundary: keyed on pathname so navigating away from a
 // crashed page automatically clears the fallback. Customer routes previously
 // had NO boundary — any render crash blanked the whole app.
-function RoutesErrorBoundary({ children }) {
-  const location = useLocation();
-  const customerGlass = !/^\/(admin|tech)(\/|$)/.test(location.pathname);
-  return <PageErrorBoundary key={location.pathname} customerGlass={customerGlass}>{children}</PageErrorBoundary>;
+// The staff pages inside the admin frame share one key, so the frame (menu, top
+// bar, bell) stays mounted across them. AdminPageBoundary starts each page fresh.
+export function RoutesErrorBoundary({ children }) {
+  const { pathname } = useLocation();
+  const customerGlass = !/^\/(admin|tech)(\/|$)/.test(pathname);
+  return (
+    <PageErrorBoundary key={isAdminShellPath(pathname) ? 'admin-shell' : pathname} pathname={pathname} customerGlass={customerGlass}>
+      {children}
+    </PageErrorBoundary>
+  );
+}
+
+// The page area of the admin frame: a new pathname mounts a new page, and a
+// crashed page shows its error here, with the menu still in reach.
+export function AdminPageBoundary({ children }) {
+  return <PageErrorBoundary key={useLocation().pathname}>{children}</PageErrorBoundary>;
 }
 
 // A profile-only link (every push minted before the composers carry the
@@ -834,9 +852,10 @@ export default function App() {
               /admin/today. Installed PWAs, push notifications and bookmarks still
               open /tech/*, so every such URL redirects there permanently. */}
           <Route path="/tech/*" element={<TechPortalRedirect />} />
-          <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <PageErrorBoundary><Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout /></AdminFieldViewEntry></Suspense></PageErrorBoundary>}>
+          <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout pageBoundary={AdminPageBoundary} /></AdminFieldViewEntry></Suspense>}>
             <Route index element={<AdminIndexRedirect />} />
             <Route path="dashboard" element={<Suspense fallback={<RouteFallback label="Loading dashboard..." />}><AdminDashboardPage /></Suspense>} />
+            <Route path="truck" element={<Suspense fallback={<RouteFallback label="Loading truck..." />}><AdminTruckPage /></Suspense>} />
             <Route path="alerts" element={<Suspense fallback={<RouteFallback label="Loading alerts..." />}><AdminAlertsPage /></Suspense>} />
             <Route path="customers" element={<Suspense fallback={<RouteFallback label="Loading customers..." />}><AdminCustomersPage /></Suspense>} />
             <Route path="customers/new" element={<Suspense fallback={<RouteFallback label="Loading customer form..." />}><AdminCustomersPage /></Suspense>} />
@@ -888,7 +907,7 @@ export default function App() {
                 bookmarks and internal links keep working. */}
             <Route path="lawn-assessment" element={<LawnAssessmentRedirect />} />
             <Route path="lawn-assessments" element={<Suspense fallback={<RouteFallback label="Loading assessments..." />}><AdminAssessmentsHubPage /></Suspense>} />
-            <Route path="recruiting" element={<Suspense fallback={<RouteFallback label="Loading recruiting..." />}><AdminRecruitingPage /></Suspense>} />
+            <Route path="recruiting" element={<AdminTabRedirect to="/admin/timetracking" tab="recruiting" remapQuery={{ from: 'tab', to: 'stage' }} />} />
             <Route
               path="lawn-protocol"
               element={(
@@ -907,19 +926,7 @@ export default function App() {
             <Route path="turf-height" element={<Navigate to="/admin/schedule" replace />} />
             <Route path="equipment-calibration" element={<AdminTabRedirect to="/admin/equipment" tab="calibrations" />} />
             <Route path="equipment" element={<Suspense fallback={<RouteFallback label="Loading equipment..." />}><AdminEquipmentPage /></Suspense>} />
-            <Route
-              path="kb"
-              element={(
-                <AdminTabRedirect
-                  to="/admin/knowledge"
-                  remapQuery={{
-                    from: "tab",
-                    to: "kbTab",
-                    preserveValues: ["browse", "create", "field", "audit", "tokens", "company-facts"],
-                  }}
-                />
-              )}
-            />
+            <Route path="kb" element={<AdminTabRedirect to="/admin/knowledge" remapQuery={{ from: 'tab', to: 'kbTab', preserveValues: ['browse', 'create', 'field', 'audit', 'tokens', 'company-facts'] }} />} />
             <Route path="invoices" element={<Suspense fallback={<RouteFallback label="Loading invoices..." />}><AdminInvoicesPage /></Suspense>} />
             <Route path="invoices/:id" element={<AdminDetailRedirect to="/admin/invoices" queryKey="invoice" />} />
             <Route path="billing-recovery" element={<Suspense fallback={<RouteFallback label="Loading billing recovery..." />}><BillingRecoveryPage /></Suspense>} />
@@ -948,7 +955,7 @@ export default function App() {
             <Route path="pricing-reality-check" element={<Navigate to="/admin/pricing-logic" replace />} />
             <Route path="tool-health" element={<Suspense fallback={<RouteFallback label="Loading tool health..." />}><AdminToolHealthPage /></Suspense>} />
             <Route path="auto-dispatch" element={<AdminTabRedirect to="/admin/agents" tab="dispatch" />} />
-            <Route path="price-match" element={<Suspense fallback={<RouteFallback label="Loading price match..." />}><AdminPriceMatchPage /></Suspense>} />
+            <Route path="price-match" element={<AdminTabRedirect to="/admin/inventory" tab="price-match" />} />
             <Route path="price-change" element={<AdminTabRedirect to="/admin/pricing-logic" queryKey="area" tab="notices" />} />
             {/* The rate-review ops email links ?area=rate-review&batch=<key>; the alias keeps the batch param. */}
             <Route path="rate-review" element={<AdminTabRedirect to="/admin/pricing-logic" queryKey="area" tab="rate-review" />} />

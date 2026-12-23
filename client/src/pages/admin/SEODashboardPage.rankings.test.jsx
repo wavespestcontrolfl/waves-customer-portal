@@ -66,7 +66,7 @@ it("lists a keyword that moved from #10 to #3 under Biggest Gains, not Drops", a
   expect(within(drops).queryByText("gain keyword")).not.toBeInTheDocument();
   const row = screen.getAllByText("gain keyword").find((el) => el.closest("tr"))?.closest("tr");
   const polyline = row.querySelector("polyline");
-  expect(polyline).toHaveAttribute("stroke", "#15803D");
+  expect(polyline).toHaveAttribute("stroke", "var(--waves-ring-quality)");
   const [, yStart, , yEnd] = polyline.getAttribute("points").split(/[ ,]+/).map(Number);
   expect(yEnd).toBeLessThan(yStart); // rank #10 -> #3 rises upward
 });
@@ -87,7 +87,7 @@ it("lists a keyword that moved from #3 to #10 under Biggest Drops", async () => 
   expect(within(gains).queryByText("drop keyword")).not.toBeInTheDocument();
   const row = screen.getAllByText("drop keyword").find((el) => el.closest("tr"))?.closest("tr");
   const polyline = row.querySelector("polyline");
-  expect(polyline).toHaveAttribute("stroke", "#991B1B");
+  expect(polyline).toHaveAttribute("stroke", "var(--waves-ring-alert)");
   const [, yStart, , yEnd] = polyline.getAttribute("points").split(/[ ,]+/).map(Number);
   expect(yEnd).toBeGreaterThan(yStart); // rank #3 -> #10 falls downward
 });
@@ -111,4 +111,15 @@ it("filters by the stored service category and labels the pills", async () => {
   fireEvent.click(screen.getAllByRole("button", { name: "All" })[1]);
   expect(screen.getByText("ants near me")).toBeInTheDocument();
   expect(screen.getByText("St Augustine fertilizer")).toBeInTheDocument();
+});
+
+it("says which keywords Google's AI answer cites us for", async () => {
+  await renderRankings([
+    { keyword: "cited keyword", currentPosition: 3, delta: 0, aiOverviewCited: true, history: [] },
+    { keyword: "uncited keyword", currentPosition: 5, delta: 0, aiOverviewCited: false, history: [] },
+  ]);
+  const cited = (keyword) => screen.getAllByText(keyword).find((el) => el.closest("tr")).closest("tr").querySelector('[data-label="AI cited"]');
+  expect(screen.getByRole("columnheader", { name: "AI cited" })).toBeInTheDocument();
+  expect(cited("cited keyword")).toHaveTextContent("Yes");
+  expect(cited("uncited keyword")).toHaveTextContent("—");
 });

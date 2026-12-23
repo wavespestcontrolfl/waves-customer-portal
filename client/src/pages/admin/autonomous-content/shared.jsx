@@ -236,6 +236,9 @@ export function scorePercent(value) {
   return `${Math.round(n * 100)}% relevance`;
 }
 
+// "patch_candidate" reads "patch candidate".
+export const codeWords = (value) => String(value || "").replace(/_/g, " ");
+
 export function yesNo(value) {
   if (value === true) return "yes";
   if (value === false) return "no";

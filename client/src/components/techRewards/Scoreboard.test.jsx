@@ -113,7 +113,7 @@ async function showBoard(board) {
 }
 
 const press = name => fireEvent.click(screen.getByRole('button', { name }));
-const reveal = () => press('Show my amounts');
+const reveal = () => press('Amounts');
 
 describe('Personal scoreboard', () => {
   it('separates private earnings from coaching even if obsolete award projections are in the response', async () => {
@@ -122,7 +122,7 @@ describe('Personal scoreboard', () => {
     expect(screen.getByRole('img', { name: /Monthly score 92\.5 out of 100, Gold/i })).toBeInTheDocument();
     expect(screen.getByText('2 straight Gold months')).toBeInTheDocument();
     expect(screen.getByText(/Best closed score.*93/)).toBeInTheDocument();
-    press('See my scores');
+    press('Scores');
     const table = screen.getByRole('table', { name: 'Score parts' });
     expect(within(table).getAllByRole('row')).toHaveLength(5);
     for (const text of ['Return visits', 'Arrival on time', 'Product use in line', 'Visit closed in 2 hours', 'Full points for now']) {
@@ -210,7 +210,7 @@ describe('Personal scoreboard', () => {
     adminFetch.mockImplementation(() => reply({ scoreboard: { ...past, leanV3: { fieldPaused: true, dailyRings: null } } }));
     fireEvent(window, new Event('waves:time-clock-changed'));
     await screen.findByText(/Scoreboard paused/);
-    expect(screen.queryByRole('button', { name: 'Show my amounts' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Amounts' })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/\$|Gold/);
   });
 
@@ -248,8 +248,8 @@ describe('Personal scoreboard', () => {
       .mockImplementationOnce(() => reply({ scoreboard: { ...BOARD_V2, leanV3: { fieldPaused: true } } }))
       .mockImplementationOnce(() => reply({ scoreboard: BOARD_V2 }));
     render(<Scoreboard />);
-    fireEvent.click(await screen.findByText('Try again'));
-    fireEvent.click(await screen.findByText('Check again'));
+    fireEvent.click(await screen.findByText('Retry'));
+    fireEvent.click(await screen.findByText('Retry'));
     await screen.findByRole('button', { name: 'Earnings' });
     expect(document.body.textContent).not.toMatch(/\$/);
   });
@@ -346,5 +346,27 @@ describe('Admin Scoreboard v2 preview and Waiting-on-you panel', () => {
     expect(within(select).getAllByRole('option').map(o => o.textContent)).toEqual([
       'Choose a technician', 'Sample Alpha', 'Sample Former (no longer active)',
     ]);
+  });
+
+  it('sends a perk and still shows one Perks card after the board reloads', async () => {
+    const perks = [];
+    const game = {
+      points: 0, level: 1, intoLevel: 0, levelPoints: 1000, minMeasured: 5, weekEnd: '2027-07-25', suggested: null, lastWeek: null,
+      pointValues: { goal: 100, stretch: 150, review: 50, plan: 100 }, challenge: null, options: [],
+    };
+    adminFetch.mockImplementation((path, options) => {
+      if (path === '/admin/tech-rewards-scoreboard') return reply({ technicians: [{ id: 'tech-1', name: 'Sample Alpha' }] });
+      if (path.endsWith('/waiting-on-you')) return reply({ waitingOnYou: EMPTY_WAITING });
+      if (path.endsWith('/tech-1/perks')) { perks.push({ id: 'p1', title: options.body.title, seenAt: null }); return reply({ perk: perks[0] }); }
+      return reply({ scoreboard: { ...BOARD_V2, game: { ...game, perks: [...perks] } } });
+    });
+    render(<ScoreboardPreview />);
+    await screen.findByRole('option', { name: 'Sample Alpha' });
+    fireEvent.change(screen.getByLabelText('Technician'), { target: { value: 'tech-1' } });
+    fireEvent.change(await screen.findByLabelText('Perk'), { target: { value: 'New boots' } });
+    press('Send');
+    expect(await screen.findByText('New boots')).toBeInTheDocument();
+    expect(screen.getByText('Perk sent.')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { name: 'Perks' })).toHaveLength(1);
   });
 });

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * The offer card on an application's detail: where the offer stands, a
  * timeline of what happened (times in Eastern) and the owner's actions.
@@ -14,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../../ui";
+import ActionSlider from "../ActionSlider";
 import SafeMarkdown from "../../SafeMarkdown";
 import { FieldDocumentBody, FieldFooter, FieldMasthead, FieldTitle } from "../../FieldDocument";
 import { isNativeApp } from "../../../native/nativeFile";
@@ -100,7 +102,7 @@ export function SignedCopyView({ copy, onClose }) {
             Print / Save PDF
           </Button>
         )}
-        <Button size="sm" onClick={onClose}>
+        <Button size="sm" variant="ghost" onClick={onClose}>
           Close
         </Button>
       </DialogFooter>
@@ -172,7 +174,7 @@ function DateRequestNote({ offer, busy, canAct, onUpdate, onDayCame }) {
   const day = offer.requestedStartDate;
   const ahead = () => day > todayET();
   return (
-    <div className="border-hairline border border-zinc-200 rounded p-3 mb-3">
+    <div className="rounded-[14px] border border-solid border-zinc-200 p-3 mb-3">
       <div className="text-14 text-zinc-800 mb-1">{asked}</div>
       {canAct && ahead() && (
         <Button size="sm" onClick={() => (ahead() ? onUpdate(day) : onDayCame(day))} disabled={busy}>
@@ -198,7 +200,7 @@ export function History({ history, busy = false, onViewSigned }) {
       </summary>
       <div className="flex flex-col gap-3 mt-1">
         {history.map((h) => (
-          <div key={h.id} className="border-hairline border border-zinc-200 rounded p-3">
+          <div key={h.id} className="rounded-[14px] border border-solid border-zinc-200 p-3">
             <div className="flex flex-wrap items-center gap-2 mb-1">
               <Badge>{STATUS_LABEL[h.status] || h.status}</Badge>
               <span className="text-14 text-zinc-500">{formatTimelineTime(h.sentAt || h.createdAt)}</span>
@@ -219,55 +221,36 @@ export function History({ history, busy = false, onViewSigned }) {
 
 function DraftBlock({ draft, busy, canAct, onOpen, onDiscard }) {
   return (
-    <div className="border-hairline border border-zinc-200 rounded p-3 mb-3">
+    <div className="rounded-[14px] border border-solid border-zinc-200 p-3 mb-3">
       <div className="flex flex-wrap items-center gap-2 mb-1">
         <span className="text-14 font-medium text-zinc-900">Updated draft</span>
         <Badge>Not sent</Badge>
       </div>
       <Terms offer={draft} />
-      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-        <Button size="sm" onClick={onOpen} disabled={busy}>
-          Open the updated draft
-        </Button>
-        {canAct && (
-          <Button size="sm" variant="ghost" onClick={onDiscard} disabled={busy}>
-            Discard this draft — the offer you sent is unchanged
-          </Button>
-        )}
-      </div>
+      <ActionSlider
+        label="Updated draft actions"
+        actions={[
+          { key: "open", label: "Open draft", onClick: onOpen, disabled: busy },
+          canAct && { key: "discard", label: "Discard", quiet: true, onClick: onDiscard, disabled: busy },
+        ]}
+      />
     </div>
   );
 }
 
 function OfferActions({ offer, draft, busy, stale, canAct, canMakeOffer, onMakeOffer, onEdit, onViewSigned, onRevise, onClose }) {
+  const canClose = canAct && CAN_WITHDRAW.includes(offer.status);
   return (
-    <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-      {canMakeOffer && (
-        <Button size="sm" onClick={onMakeOffer} disabled={busy || stale}>
-          Make an offer
-        </Button>
-      )}
-      {offer.status === "draft" && (
-        <Button size="sm" onClick={onEdit} disabled={busy || stale}>
-          Open the draft
-        </Button>
-      )}
-      {offer.signedAt && (
-        <Button size="sm" onClick={onViewSigned} disabled={busy}>
-          View signed copy
-        </Button>
-      )}
-      {canAct && CAN_REVISE.includes(offer.status) && !draft && (
-        <Button size="sm" onClick={onRevise} disabled={busy}>
-          Revise
-        </Button>
-      )}
-      {canAct && CAN_WITHDRAW.includes(offer.status) && (
-        <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>
-          {offer.status === "draft" ? "Discard this draft" : "Withdraw offer"}
-        </Button>
-      )}
-    </div>
+    <ActionSlider
+      label="Offer actions"
+      actions={[
+        canMakeOffer && { key: "make", label: "Make an offer", onClick: onMakeOffer, disabled: busy || stale },
+        offer.status === "draft" && { key: "edit", label: "Open the draft", onClick: onEdit, disabled: busy || stale },
+        offer.signedAt && { key: "signed", label: "View signed copy", onClick: onViewSigned, disabled: busy },
+        canAct && CAN_REVISE.includes(offer.status) && !draft && { key: "revise", label: "Revise", onClick: onRevise, disabled: busy },
+        canClose && { key: "close", label: offer.status === "draft" ? "Discard this draft" : "Withdraw offer", quiet: true, onClick: onClose, disabled: busy },
+      ]}
+    />
   );
 }
 
@@ -362,7 +345,7 @@ export default function OfferTimeline({ applicationId, firstName, offer, draft, 
     });
 
   return (
-    <div className="border-hairline border border-zinc-200 rounded p-3 mb-4" data-testid="offer-card">
+    <div className="rounded-[14px] border border-solid border-zinc-200 p-3 mb-4" data-testid="offer-card">
       <div className="flex flex-wrap items-center gap-2 mb-2">
         <span className="text-14 font-medium text-zinc-900">Offer</span>
         <Badge>{STATUS_LABEL[offer.status] || offer.status}</Badge>

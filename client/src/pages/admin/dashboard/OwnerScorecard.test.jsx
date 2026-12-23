@@ -14,6 +14,7 @@ const capAlloc = { headline: { blendedLtv: 1417, blendedCac: 166, blendedLtvCac:
 const feeds = {
   recurringPlansBridge: {
     summary: { monthly: 12340, customers: 142 },
+    kept: { pct: 88.4 },
     months: [
       month(10, { monthly: 11000, added: { count: 6 }, lost: { count: 2 } }),
       month(11, { monthly: 11800, added: { count: 4 }, lost: { count: 5 } }),
@@ -31,7 +32,6 @@ const feeds = {
       month(12, { recurringSharePct: 61, grossMarginPct: 47, ownerProfitPct: 14 }),
     ],
   },
-  kpis: { periodLabel: "Month to Date", retention: { pct: 97.2, lost: 4 } },
   capAlloc,
   opsMetrics: {
     errors: {},
@@ -59,12 +59,13 @@ describe("buildOwnerScorecard", () => {
   it("keeps each row to a number and a few words", () => {
     const { rows, failed } = buildOwnerScorecard(feeds);
     const row = byId(rows);
-    expect(Object.keys(row)).toEqual(["routeFill", "netCustomers", "retention", "recurringShare", "grossMargin", "ownerProfit", "routeDay"]);
+    expect(Object.keys(row)).toEqual(["routeFill", "netCustomers", "retention", "planHousehold", "recurringShare", "grossMargin", "ownerProfit", "routeDay"]);
     expect(row.routeFill).toMatchObject({ value: "180 of 240", sub: "next 4 weeks, 75% full" });
     expect(row.netCustomers).toMatchObject({ value: "+4", sub: "this month" });
     expect(row.netCustomers.series.map((p) => p.value)).toEqual([4, -1, 4]);
-    expect(row.retention).toMatchObject({ value: "97.2%", sub: "month to date" });
-    expect(row.recurringShare).toMatchObject({ value: "61%", sub: "of revenue" });
+    expect(row.retention).toMatchObject({ label: "Plan revenue kept", value: "88.4%", sub: "last 12 months" });
+    expect(row.planHousehold).toMatchObject({ value: "$1,043", sub: "a year" });
+    expect(row.recurringShare).toMatchObject({ value: "61%", sub: "of revenue · industry 74%" });
     expect(row.grossMargin.sub).toBe("5 of 12 months");
     expect(row.ownerProfit).toMatchObject({ value: "14%", sub: "of revenue" });
     expect(row.routeDay).toMatchObject({ value: "$812", sub: "last 12 months" });
@@ -119,7 +120,7 @@ describe("lifetimeValuePair", () => {
 });
 
 describe("OwnerScorecard", () => {
-  it("shows the big number, the pair and seven rows as plain numbers, with nothing to open", () => {
+  it("shows the big number, the pair and eight rows as plain numbers, with nothing to open", () => {
     render(<OwnerScorecard feeds={feeds} />);
     expect(screen.getByText("$12,340")).toBeInTheDocument();
     expect(screen.getByText("up 12% since Oct ’26")).toBeInTheDocument();
@@ -128,7 +129,7 @@ describe("OwnerScorecard", () => {
     expect(within(pair).getByText("first year")).toBeInTheDocument();
     expect(within(pair).getByText("last 90 days")).toBeInTheDocument();
     const items = within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem");
-    expect(items).toHaveLength(7);
+    expect(items).toHaveLength(8);
     expect(within(items[0]).getByText("180 of 240")).toBeInTheDocument();
     expect(within(items[0]).getByText("next 4 weeks, 75% full")).toBeInTheDocument();
     // Owner 2026-12-21, "make it clean": no tap-to-open panels and no explanation sentences.
@@ -140,7 +141,7 @@ describe("OwnerScorecard", () => {
     const onRetry = vi.fn();
     render(<OwnerScorecard feeds={{ ...feeds, capAlloc: null }} errors={{ capAlloc: new Error("x") }} onRetry={onRetry} />);
     expect(screen.getByText("Some scorecard numbers could not be loaded.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Retry$/ }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
@@ -148,7 +149,7 @@ describe("OwnerScorecard", () => {
     const onRetry = vi.fn();
     render(<OwnerScorecard feeds={{ ...feeds, opsMetrics: routeFillFailed }} onRetry={onRetry} />);
     expect(screen.getByText("Some scorecard numbers could not be loaded.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Retry$/ }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

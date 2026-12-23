@@ -7,14 +7,15 @@
 // the portal or app" (summary.lastSeenAt, the foreground beacons) is a separate
 // informational line: presence, not engagement.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, Globe, Link2, Mail, MessageSquare, Phone, Smartphone } from "lucide-react";
+import { Bell, Link2, MessageSquare, Phone, Smartphone } from "lucide-react";
 import { Badge, Button, Card } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
+import { GmailMark, WavesMark } from "./brandMarks";
 
 const CHANNELS = {
   sms: { label: "Text", Icon: MessageSquare },
-  email: { label: "Email", Icon: Mail },
-  page: { label: "Page", Icon: Globe },
+  email: { label: "Email", Icon: GmailMark },
+  page: { label: "Page", Icon: WavesMark },
   call: { label: "Call", Icon: Phone },
   portal: { label: "Portal", Icon: Smartphone },
   push: { label: "Push", Icon: Bell },
@@ -165,7 +166,7 @@ export default function CustomerEngagementTimeline({ customerId, adminOnly = tru
               <span className="text-14 text-ink-secondary" role="alert">Could not load older events.</span>
             )}
             <Button variant="primary" className="w-full sm:w-auto" onClick={() => load(state.nextCursor)} disabled={loading}>
-              {loading ? "Loading…" : pageError ? "Retry" : "Load older"}
+              {loading ? "Loading…" : pageError ? "Retry" : "Load"}
             </Button>
           </div>
         )}

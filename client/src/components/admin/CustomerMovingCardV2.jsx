@@ -12,6 +12,7 @@
 // change, and only the office's confirm applies it (new home primary, old
 // house's plans stopped after move-out with no customer text and no fee).
 import { useCallback, useEffect, useRef, useState } from "react";
+import AdminLink from "./AdminLink";
 import { Button, Input, buttonStyles, useUiDensity } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 
@@ -48,7 +49,7 @@ function parseAddress(value) {
 
 // One plain sentence for the newest move.
 export function moveStatusText(move) {
-  if (!move) return "No move yet";
+  if (!move) return "";
   if (move.status === "closed" && move.closed_reason === "applied") {
     return `Move applied${move.applied_at ? ` ${shortDate(move.applied_at)}` : ""}`;
   }
@@ -149,7 +150,7 @@ function NewHomeAction({ move, customerId }) {
   if (action === "open" && estimateId) {
     return (
       <div className="mt-2" data-testid="new-home-action">
-        <a className={buttonStyles({ variant: "primary", density, className: "no-underline w-full sm:w-auto" })} href={`/admin/estimates?editEstimateId=${encodeURIComponent(estimateId)}`}>Open new-home estimate</a>
+        <AdminLink className={buttonStyles({ variant: "primary", density, className: "no-underline w-full sm:w-auto" })} href={`/admin/estimates?editEstimateId=${encodeURIComponent(estimateId)}`}>Open new-home estimate</AdminLink>
       </div>
     );
   }
@@ -378,20 +379,20 @@ export default function CustomerMovingCardV2({ customerId, onChanged }) {
   return (
     <div className="mt-6" data-testid="customer-moving-card">
       <div className="text-16 font-semibold text-ink-primary mb-2">Moving</div>
-      <div className="border-hairline border-zinc-200 rounded-sm px-3 py-2 text-14">
-        <div className="text-zinc-900" data-testid="moving-status">{moveStatusText(moves[0])}</div>
+      <div className="text-14">
+        {moves[0] && <div className="text-zinc-900" data-testid="moving-status">{moveStatusText(moves[0])}</div>}
         {movePauseText(moves[0]) && <div className="text-14 text-ink-secondary mt-1" data-testid="moving-pause">{movePauseText(moves[0])}</div>}
-        <div className="flex gap-2 mt-2 u-mobile-slider u-action-row">
-          <Button variant="primary" className="shrink-0" onClick={emailLink} disabled={!!busy}>
-            {busy === "email" ? "Sending" : "Email link"}
+        <div className="grid grid-cols-3 gap-2 mt-2 sm:flex">
+          <Button variant="primary" className="shrink-0" aria-label={busy ? undefined : "Email link"} onClick={emailLink} disabled={!!busy}>
+            {busy === "email" ? "Sending" : "Email"}
           </Button>
           <Button variant="primary" className="shrink-0" onClick={copyLink} disabled={!!busy}>
-            {busy === "copy" ? "Making link" : "Copy link"}
+            {busy === "copy" ? "Making link" : "Copy"}
           </Button>
           {textLink ? (
-            <a className={buttonStyles({ variant: "primary", density, className: "no-underline shrink-0" })} href={textLink}>Text link</a>
+            <a className={buttonStyles({ variant: "primary", density, className: "no-underline shrink-0" })} aria-label="Text link" href={textLink}>Text</a>
           ) : (
-            <Button variant="primary" className="shrink-0" disabled title="No phone on file">Text link</Button>
+            <Button variant="primary" className="shrink-0" aria-label="Text link" disabled title="No phone on file">Text</Button>
           )}
         </div>
         {newHomeMoves.map((move) => (

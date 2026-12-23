@@ -769,7 +769,7 @@ async function getBacklinkOverview(input) {
 
   // Recent strategy reports
   const reports = await db('backlink_strategy_reports').orderBy('created_at', 'desc').limit(3)
-    .select('id', 'report_type', 'status', 'summary', 'created_at');
+    .select('id', 'summary', 'created_at');
 
   // Agent queue
   let queueCount = 0;
@@ -804,9 +804,7 @@ async function getBacklinkOverview(input) {
     recently_lost: recentlyLost,
     new_competitor_gaps_7d: newGaps7d,
     new_high_value_gaps_7d: newHighValueGaps7d,
-    recent_reports: reports.map(r => ({
-      id: r.id, type: r.report_type, status: r.status, summary: r.summary, date: r.created_at,
-    })),
+    recent_reports: reports.map(r => ({ id: r.id, summary: r.summary, date: r.created_at })),
     agent_queue_pending: queueCount,
   };
 }

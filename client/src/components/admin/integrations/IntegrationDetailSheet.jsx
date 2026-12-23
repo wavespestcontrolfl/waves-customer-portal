@@ -9,7 +9,7 @@ import {
   SheetBody,
   SheetHeader,
 } from "../../ui";
-import { IntegrationLogoTile } from "./IntegrationCard";
+import { BrandLogo } from "../BrandLogo";
 import { formatRelativeCheck } from "./integrationsHubCatalog";
 
 function resolveConnectAction(signin, part, oauth) {
@@ -106,10 +106,8 @@ function ConnectionSection({ item, oauth }) {
 }
 
 function UsedByAndFeatures({ item }) {
-  const hasFeatures = item.tags.length > 0 || item.gates.length > 0;
-  const featureText = item.gates.length > 0
-    ? item.gates.map((g) => `${g.label}: ${g.enabled ? "On" : "Off"}`).join(" · ")
-    : item.tags.join(" · ");
+  // Only a gate has an on/off state. Tags say what the service is for.
+  const gateText = item.gates.map((g) => `${g.label}: ${g.enabled ? "On" : "Off"}`).join(" · ");
 
   return (
     <>
@@ -125,10 +123,16 @@ function UsedByAndFeatures({ item }) {
           <p className="text-ui-body text-[var(--waves-ocean)]">{item.usedBy.join(" · ")}</p>
         </section>
       )}
-      {hasFeatures && (
+      {!gateText && item.tags.length > 0 && (
+        <section>
+          <h3 className="mb-1 text-14 font-medium text-ink-primary">Used for</h3>
+          <p className="text-ui-body text-ink-secondary">{item.tags.join(" · ")}</p>
+        </section>
+      )}
+      {gateText && (
         <section>
           <h3 className="mb-1 text-14 font-medium text-ink-primary">What is on</h3>
-          <p className="text-ui-body text-ink-secondary">{featureText}</p>
+          <p className="text-ui-body text-ink-secondary">{gateText}</p>
           <p className="mt-1 text-ui-caption text-ink-tertiary">
             Change switches under Advanced &gt; Features.
           </p>
@@ -172,7 +176,7 @@ function HealthCheckSection({ item, checking, checkError, healthLoadError, onRet
     : isSync ? "No sync yet" : "No check yet";
   const helpLine = item.syncOnly
     ? (item.id === "google_lsa"
-      ? "Last sync status only. Local Services Ads has no live key check."
+      ? "Last sync status only. Google LSA has no live key check."
       : "Last run status only. No live ping runs on check.")
     : isSync
       ? "Status reflects the latest scheduled sync."
@@ -222,7 +226,7 @@ export default function IntegrationDetailSheet({
         <>
           <SheetHeader className="gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <IntegrationLogoTile logo={item.logo} name={item.name} />
+              <BrandLogo logo={item.logo} name={item.name} />
               <div className="min-w-0">
                 <h2 className="truncate text-16 font-medium text-ink-primary">{item.name}</h2>
                 <p className="truncate text-ui-caption text-ink-tertiary">{item.categoryLabel}</p>
