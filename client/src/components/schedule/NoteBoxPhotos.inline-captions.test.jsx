@@ -201,7 +201,7 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
 
     resolvePatch({ photo: { caption: 'Rub mark at soffit' } });
     await waitFor(() => expect(input1.disabled).toBe(false));
-    expect(onHold).toHaveBeenLastCalledWith('');
+    await waitFor(() => expect(onHold).toHaveBeenLastCalledWith('')); // can land just after the field unlocks
   });
 
   test('TechServicePhotosModal uploads staged batches on open visits and blocks multi-select on completed visits', async () => {

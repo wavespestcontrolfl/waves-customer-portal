@@ -70,7 +70,7 @@ describe("Communications tabs by role", () => {
       vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).includes("/communications/log") ? Promise.resolve(Response.json({ messages: waiting })) : base(url, init))));
       mount("technician", undefined, office);
       expect(await screen.findByRole("group", { name: /^Actions for/ })).toBeInTheDocument();
-      expect(sections()).toEqual(["Needs you", "Texts", "Calls", "Voicemail", "Promises"]);
+      expect(sections()).toEqual(["Needs you", "Texts", "Calls", "Promises"]);
       cleanup();
       mount("technician", TEXTS, office);
       await screen.findByText("Synthetic customer text");
@@ -81,7 +81,7 @@ describe("Communications tabs by role", () => {
       expect(screen.queryByRole("button", { name: /^Mark .* done$/ })).not.toBeInTheDocument();
     });
 
-    it("opens the call list with Call, and asks for no routing, pipeline or processing", async () => {
+    it("opens the call list with Call and Text, and asks for no routing, pipeline or processing", async () => {
       const call = { id: "c1", direction: "inbound", from_phone: "+15557654321", to_phone: line, answered_by: "human", duration_seconds: 60, twilio_call_sid: "CA1",
         processing_status: "processed", created_at: "2024-01-01T12:00:00Z" };
       // What the server leaves out for a technician (tech-messages-postgres.test.js).
@@ -90,16 +90,15 @@ describe("Communications tabs by role", () => {
       const base = fetch;
       vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).includes("/ai/admin/calls") ? Promise.resolve(Response.json({ calls: [shown] })) : base(url, init))));
       mount("technician", "/admin/communications#tab=calls", office);
-      // One on the number box, one on the call itself.
-      await waitFor(() => expect(screen.getAllByRole("button", { name: "Call" })).toHaveLength(2));
-      for (const name of ["Create Lead", "Process", "Reprocess"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      expect(within(await screen.findByRole("group", { name: /^Actions for/ })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Call", "Text"]);
+      for (const name of ["Lead", "Process", "Reprocess"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
       expect(screen.queryByText("Call analytics & pipeline")).not.toBeInTheDocument();
       expect(asked().some((url) => /route-calibration|call-recordings\/stats/.test(url))).toBe(false);
       cleanup();
       shown = call;
       mount("admin", "/admin/communications#tab=calls");
       expect(await screen.findByRole("button", { name: "Reprocess" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Create Lead" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Lead" })).toBeInTheDocument();
     });
 
     it("sends a closed tab's link, and the old Queue's, to Needs you", async () => {
@@ -160,7 +159,7 @@ describe("Communications tabs by role", () => {
   it("gives the office every section as one direct tab, with no More menu and no Triage", async () => {
     mount("admin");
     expect(await screen.findByRole("button", { name: "Needs you", current: "page" })).toBeInTheDocument();
-    expect(sections()).toEqual(["Needs you", "Texts", "Calls", "Voicemail", "Promises", "Email", "Templates", "Routing"]);
+    expect(sections()).toEqual(["Needs you", "Texts", "Calls", "Promises", "Email", "Templates", "Routing"]);
     expect(screen.queryByRole("button", { name: /^More/ })).not.toBeInTheDocument();
   });
 });

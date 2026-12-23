@@ -9,24 +9,15 @@ export function defaultDesktopOpen() {
   return window.matchMedia("(min-width: 768px)").matches;
 }
 
-export function CallLogFilterBars({
-  callFilter, setCallFilter, missed, unavailable,
-}) {
-  const toggle = (key) => setCallFilter((prev) => (key === "all" || prev === key ? "all" : key));
-  const pills = [
-    { key: "all", label: "All" },
-    { key: "missed", label: "Missed", count: unavailable ? "—" : missed },
-    { key: "answered", label: "Answered" },
-  ];
+const CALL_FILTERS = [["all", "All"], ["missed", "Missed"], ["answered", "Answered"], ["voicemail", "Voicemail"]];
+
+export function CallLogFilterBars({ view, callFilter, onChange, missed, unavailable }) {
+  const value = view === "voicemail" ? view : callFilter;
   return (
-    <div
-      className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap"
-      role="group"
-      aria-label="Filter recent calls"
-    >
-      {pills.map((pill) => (
-        <Button key={pill.key} aria-pressed={callFilter === pill.key} onClick={() => toggle(pill.key)}>
-          {pill.label}{pill.count != null && <span className="ml-1.5 font-mono u-nums">{pill.count}</span>}
+    <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Filter calls">
+      {CALL_FILTERS.map(([key, label]) => (
+        <Button key={key} aria-pressed={value === key} onClick={() => onChange(key)}>
+          {label}{key === "missed" && <span className="ml-1.5 font-mono u-nums">{unavailable ? "—" : missed}</span>}
         </Button>
       ))}
     </div>
@@ -58,7 +49,7 @@ export function PhoneSectionDisclosure({ title, meta, mobileActionTarget, childr
           aria-controls={panelId}
           onClick={() => setOpen((prev) => !prev)}
         >
-          {title}
+          {open ? "Close" : title}
         </Button>,
         mobileActionTarget,
       )}

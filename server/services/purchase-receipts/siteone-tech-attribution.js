@@ -269,4 +269,5 @@ module.exports = {
   resolveSiteOneTechnician,
   extractStoreNumbersFromText,
   normalizeBranchPhrase,
+  branchPhrasesMatch,
 };
