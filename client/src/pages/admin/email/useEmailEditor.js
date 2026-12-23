@@ -211,6 +211,78 @@ const replyStarted = (session, id) => Boolean((session.drafts.replies[id] || "")
 // draft stays, or the file would land on whatever is written there next.
 const newerFile = (session, replyId) => uploadsIn(session, replyId ? `reply:${replyId}` : "compose").some((entry) => !entry.error);
 
+// Send with its wait for Undo. A send outlives the screen it started on.
+function emailSender(draftSession, setSendFeedback) {
+  const sendEmail = async (kind, payload, snapshot, replyId, onSuccess) => {
+    const key = slotOf(replyId);
+    if (!setEmailSending(draftSession, key, true)) return;
+    setSendFeedback(feedbackFor(replyId));
+    const attempt = { id: crypto.randomUUID(), status: "running", startedAt: new Date().toISOString(), snapshot, copies: filledCopies(payload), replyId };
+    if (!updateEmailSendAttempt(draftSession, key, attempt)) {
+      setEmailSending(draftSession, key, false);
+      setSendFeedback(feedbackFor(replyId, "Send was not started because its recovery record could not be saved.", true));
+      return;
+    }
+    let accepted = false;
+    try {
+      const body = JSON.stringify({ ...payload, body: encodeEmailBody(payload.body), idempotencyKey: attempt.id });
+      const response = await adminFetch("/api/admin/email/send", {
+        method: "POST",
+        headers: { "X-Idempotency-Key": attempt.id },
+        body,
+        // Finishes even if the page closes. Browsers refuse it above 64 KB.
+        keepalive: body.length < 20000,
+      });
+      // Router-level authentication/authorization answers before the send
+      // handler runs: the email definitively never reached Gmail, so release
+      // the guard instead of locking the composer behind reconciliation.
+      if (response.status === 401 || response.status === 403) {
+        updateEmailSendAttempt(draftSession, key, null, attempt.id);
+        setSendFeedback(feedbackFor(replyId, SEND_ERRORS[kind] + "Your session is not authorized to send email. Sign in again and retry.", true));
+        return;
+      }
+      const result = await response.json();
+      if (result.status === "failed") {
+        updateEmailSendAttempt(draftSession, key, null, attempt.id);
+        setSendFeedback(rejectedEmail(replyId, result.error, "The email was not accepted.", SEND_ERRORS[kind]));
+        return;
+      }
+      if (!response.ok || !result.success || !result.messageId) throw new Error("Email outcome unknown");
+      accepted = true;
+      updateEmailSendAttempt(draftSession, key, { ...attempt, status: "provider_accepted", messageId: result.messageId }, attempt.id);
+      // onSuccess reports whether the submitted snapshot was still the draft;
+      // edits made while the send was pending stay behind, unsent, and the
+      // banner must say so instead of labelling that newer text as sent.
+      const submittedCurrent = await onSuccess(result.messageId);
+      const sent = kind === "reply" ? "Reply sent." : "Email sent.";
+      setSendFeedback(feedbackFor(replyId, submittedCurrent ? sent : `${sent} Your newer edits are still here.`));
+      if (draftSession.saved) updateEmailSendAttempt(draftSession, key, null, attempt.id);
+    } catch {
+      if (accepted) {
+        setSendFeedback(feedbackFor(replyId, "Gmail accepted the email. The inbox could not refresh; do not resend it.", true));
+      } else {
+        updateEmailSendAttempt(draftSession, key, { ...attempt, status: "outcome_unknown" }, attempt.id);
+        setSendFeedback(feedbackFor(replyId, UNCONFIRMED_SEND[kind], true));
+      }
+    } finally {
+      setEmailSending(draftSession, key, false);
+    }
+  };
+
+  // Send waits for Undo first; sendEmail then sends what was in the draft at the tap.
+  const holdSend = (...args) => {
+    const slot = slotOf(args[3]);
+    if (draftSession.attempts[slot] || beingSent(draftSession, slot)) return;
+    setSendFeedback(feedbackFor(args[3]));
+    holdEmail(draftSession, slot, () => sendEmail(...args));
+  };
+  const undoSend = () => {
+    const held = undoHeldEmail(draftSession);
+    if (held) setSendFeedback(feedbackFor(held.slot.split(":")[1], "Not sent. Your draft is still here."));
+  };
+  return { holdSend, undoSend };
+}
+
 export default function useEmailEditor(userId) {
   const [draftSession] = useState(() => loadEmailDrafts(userId));
   const [editor, setEditor] = useState(() => draftSnapshot(draftSession));
@@ -384,74 +456,7 @@ export default function useEmailEditor(userId) {
     ? "Draft recovery is unavailable. Your text stays while navigating here; copy it before reloading or closing this tab."
     : "Drafts are saved in this browser tab until you send, discard, or sign out.";
 
-  const sendEmail = async (kind, payload, snapshot, replyId, onSuccess) => {
-    const key = slotOf(replyId);
-    if (!setEmailSending(draftSession, key, true)) return;
-    setSendFeedback(feedbackFor(replyId));
-    const attempt = { id: crypto.randomUUID(), status: "running", startedAt: new Date().toISOString(), snapshot, copies: filledCopies(payload), replyId };
-    if (!updateEmailSendAttempt(draftSession, key, attempt)) {
-      setEmailSending(draftSession, key, false);
-      setSendFeedback(feedbackFor(replyId, "Send was not started because its recovery record could not be saved.", true));
-      return;
-    }
-    let accepted = false;
-    try {
-      const body = JSON.stringify({ ...payload, body: encodeEmailBody(payload.body), idempotencyKey: attempt.id });
-      const response = await adminFetch("/api/admin/email/send", {
-        method: "POST",
-        headers: { "X-Idempotency-Key": attempt.id },
-        body,
-        // Finishes even if the page closes. Browsers refuse it above 64 KB.
-        keepalive: body.length < 20000,
-      });
-      // Router-level authentication/authorization answers before the send
-      // handler runs: the email definitively never reached Gmail, so release
-      // the guard instead of locking the composer behind reconciliation.
-      if (response.status === 401 || response.status === 403) {
-        updateEmailSendAttempt(draftSession, key, null, attempt.id);
-        setSendFeedback(feedbackFor(replyId, SEND_ERRORS[kind] + "Your session is not authorized to send email. Sign in again and retry.", true));
-        return;
-      }
-      const result = await response.json();
-      if (result.status === "failed") {
-        updateEmailSendAttempt(draftSession, key, null, attempt.id);
-        setSendFeedback(rejectedEmail(replyId, result.error, "The email was not accepted.", SEND_ERRORS[kind]));
-        return;
-      }
-      if (!response.ok || !result.success || !result.messageId) throw new Error("Email outcome unknown");
-      accepted = true;
-      updateEmailSendAttempt(draftSession, key, { ...attempt, status: "provider_accepted", messageId: result.messageId }, attempt.id);
-      // onSuccess reports whether the submitted snapshot was still the draft;
-      // edits made while the send was pending stay behind, unsent, and the
-      // banner must say so instead of labelling that newer text as sent.
-      const submittedCurrent = await onSuccess(result.messageId);
-      const sent = kind === "reply" ? "Reply sent." : "Email sent.";
-      setSendFeedback(feedbackFor(replyId, submittedCurrent ? sent : `${sent} Your newer edits are still here.`));
-      if (draftSession.saved) updateEmailSendAttempt(draftSession, key, null, attempt.id);
-    } catch {
-      if (accepted) {
-        setSendFeedback(feedbackFor(replyId, "Gmail accepted the email. The inbox could not refresh; do not resend it.", true));
-      } else {
-        updateEmailSendAttempt(draftSession, key, { ...attempt, status: "outcome_unknown" }, attempt.id);
-        setSendFeedback(feedbackFor(replyId, UNCONFIRMED_SEND[kind], true));
-      }
-    } finally {
-      setEmailSending(draftSession, key, false);
-    }
-  };
-
-  // Send waits for Undo first; sendEmail then sends what was in the draft at the tap.
-  const holdSend = (...args) => {
-    const slot = slotOf(args[3]);
-    if (draftSession.attempts[slot] || beingSent(draftSession, slot)) return;
-    setSendFeedback(feedbackFor(args[3]));
-    holdEmail(draftSession, slot, () => sendEmail(...args));
-  };
-  const undoSend = () => {
-    const held = undoHeldEmail(draftSession);
-    if (held) setSendFeedback(feedbackFor(held.slot.split(":")[1], "Not sent. Your draft is still here."));
-  };
-
+  const { holdSend, undoSend } = emailSender(draftSession, setSendFeedback);
   const replyBusy = (id) => beingSent(draftSession, slotOf(id)) || shared.scheduling === "reply";
   const handleReply = (email, onSent) => {
     const text = drafts.replies[email?.id] || "";

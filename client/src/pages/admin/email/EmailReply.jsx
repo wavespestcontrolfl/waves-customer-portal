@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
@@ -116,9 +116,8 @@ export default function EmailReply({ active, sender, mailbox, editor }) {
   // conversation. With words still in the box there is more to do, so it stays.
   // While it is being sent the screen is only out of the way: Undo or a refusal brings it back.
   const feedback = editor.sendFeedback.reply, hasDraft = Boolean(editor.drafts.replies[email.id]);
-  const done = Boolean(feedback && !feedback.error && !hasDraft), sending = editor.replySending(email.id);
-  const shown = open && !sending && !done;
-  useEffect(() => { if (done) setOpen(false); }, [done]);
+  const sending = editor.replySending(email.id), shown = open && !sending;
+  useLayoutEffect(() => { if (feedback && !feedback.error && !hasDraft) setOpen(false); }, [feedback, hasDraft]);
   // The text must not change while it is being sent or scheduled.
   const busy = sending || editor.scheduling === "reply";
   const recipient = replyAddress(email);
@@ -128,8 +127,8 @@ export default function EmailReply({ active, sender, mailbox, editor }) {
   // An open reply keeps the screen until it is closed, whichever way the phone is held.
   if (phone || open) return <>
     {!shown && <section aria-label="Email reply" className="pb-32"><ReplyStatus email={email} editor={editor} /></section>}
-    {active && !shown && !sending && <div className="admin-sticky-action-bar fixed bottom-[140px] right-9 z-[80]">
-      <Button className="px-6" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>
+    {active && !shown && <div className="admin-sticky-action-bar fixed bottom-[140px] right-9 z-[80]">
+      <Button className="px-6" disabled={sending} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>
         {hasDraft ? "Resume reply" : "Reply"}
       </Button>
     </div>}

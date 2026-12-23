@@ -168,7 +168,7 @@ it("puts the reply away for ten seconds, and Undo brings it back unsent", async 
   try {
     fireEvent.click(dialog.getByRole("button", { name: "Send reply" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Reply|Resume/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume reply" })).toBeDisabled();
     act(() => vi.advanceTimersByTime(9900));
     expect(sends).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));

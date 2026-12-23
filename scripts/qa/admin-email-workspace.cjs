@@ -508,7 +508,7 @@ async function main() {
           await dialog.getByText('Attached: Patio notes.pdf', { exact: true }).waitFor();
           assert.equal(state.sends.length, 0);
           await send.click(); await skipUndo(page);
-          await page.getByText('Email sent.', { exact: true }).waitFor();
+          await page.getByText('Email sent.', { exact: true }).first().waitFor();
           assert.equal(state.sends[0].forwardEmailId, a.id);
           await page.close();
         });
