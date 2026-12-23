@@ -228,7 +228,7 @@ function buildLawnInsightCards({ categories = [], water = {}, mowing = null, gra
 
   // ── Coverage / color recovery ──────────────────────────────────────────────────
   // The report no longer lists the category rows, so this card is where the customer reads these sentences.
-  const weakGrowth = (categories || []).filter((c) => ['coverage', 'color_vigor'].includes(c.key) && ['watch', 'needs_attention'].includes(c.status));
+  const weakGrowth = categories.filter((c) => ['coverage', 'color_vigor'].includes(c.key) && ['watch', 'needs_attention'].includes(c.status));
   if (weakGrowth.length) {
     cards.push({
       category: 'coverage', status: 'watch', confidence: 'ai_supported',
