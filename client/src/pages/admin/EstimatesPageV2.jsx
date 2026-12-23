@@ -4630,7 +4630,7 @@ function EstimatesWorkspace() {
         ))}
       {activeTab === "new" && (
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading estimator…</div>}>
-          <EstimateToolViewV2
+          <EstimateSendProvider onSent={() => selectTab("leads")}><EstimateToolViewV2
             initialLeadId={prefill.leadId}
             initialCustomerId={prefill.customerId}
             initialAddress={prefill.address}
@@ -4650,11 +4650,9 @@ function EstimatesWorkspace() {
               PREFILL_PARAM_KEYS.forEach((key) => next.delete(key));
               next.set("tab", "new");
               next.set("editEstimateId", id);
-              setSearchParams(next, {
-                replace: true,
-              });
+              setSearchParams(next, { replace: true });
             }}
-          />
+          /></EstimateSendProvider>
         </Suspense>
       )}
     </MobileActionScope></UiSurface>
