@@ -4480,6 +4480,13 @@ Draft:
 ${body}`;
 }
 
+// With no customer to go by, a technician may rewrite only for the on-site contact of a visit in their scope.
+async function technicianMayNotRewrite(req) {
+  if (!ownRouteOnly(req)) return false;
+  const contact = await require('../services/tech-line-texts').visitTarget(req, req.body?.onSiteVisitId, 'onsite');
+  return Boolean(contact.error);
+}
+
 // POST /api/admin/communications/rewrite-sms — polish an operator-written SMS
 // into Waves' customer-facing tone without changing facts or commitments.
 router.post('/rewrite-sms', async (req, res) => {
@@ -4540,8 +4547,7 @@ router.post('/rewrite-sms', async (req, res) => {
     // phone means no paid model call. Admins keep the context-free path
     // (codex #5568 r13 P1). The on-site contact of a visit in their scope
     // counts too: no customer goes into the prompt.
-    const onSite = !customer && req.body?.onSiteVisitId ? await require('../services/tech-line-texts').visitTarget(req, req.body.onSiteVisitId, 'onsite') : null;
-    if (ownRouteOnly(req) && !customer && !(onSite && !onSite.error)) {
+    if (!customer && await technicianMayNotRewrite(req)) {
       return res.status(404).json({ error: 'Customer not found' });
     }
 

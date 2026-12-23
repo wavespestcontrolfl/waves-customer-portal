@@ -79,7 +79,7 @@ describe('codex #5568 r13', () => {
   test('a technician rewrite needs a resolved, authorized customer or visit contact before the model chain', () => {
     const src = read('routes/admin-communications.js');
     const handler = src.slice(src.indexOf("router.post('/rewrite-sms'"));
-    const guardAt = handler.indexOf("if (ownRouteOnly(req) && !customer && !(onSite && !onSite.error)) {");
+    const guardAt = handler.indexOf("if (!customer && await technicianMayNotRewrite(req)) {");
     expect(guardAt).toBeGreaterThan(-1);
     expect(guardAt).toBeLessThan(handler.indexOf('buildSmsRewritePrompt('));
   });
