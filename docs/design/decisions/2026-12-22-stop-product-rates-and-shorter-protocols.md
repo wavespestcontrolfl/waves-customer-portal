@@ -1,0 +1,5 @@
+# 2026-12-22 — Every product on a stop shows its rate, and protocol cards are shorter
+
+**Decision** Each product on a stop's Job tab shows its rate, read from the visit's own published protocol rows. A short form with no number in it ("Dose by plant size") is not a rate; the full dose shows instead. A product the lawn plan has sized keeps only that amount. The open card goes with each Waves AI question. Protocol cards show amounts, steps, warnings and safety; placement notes, limits, the palm chart and palm types are one tap away, and source and objective are in Read SOP.
+**Why** The owner, on a tree & shrub stop: "Nothing rendered for it in terms of the rate for each solution", and protocols "need to be much cleaner, more concise, less content". The Job tab only read lawn-plan amounts, and Waves AI could not see the card, so it asked whether to look the products up. Warnings and safety never fold: shorter must not mean less safe.
+**Revisit if** Techs miss a limit that sits under "Notes and limits".

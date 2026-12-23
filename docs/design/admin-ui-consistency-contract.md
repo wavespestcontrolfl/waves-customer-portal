@@ -52,13 +52,13 @@ Place the active create action before navigation, then show sections, search and
 
 - Use the shared search control for lists and pickers. On a legacy inline-style screen use `InlineSearchInput`, which draws the Waves face and the same tapped "Search", with an accessible name. Keep meaningful disabled or loading feedback. Preserve the user's input while opening, closing or clearing filters.
 - Use `MobileListFilters` when criteria remain. Expose the expanded state and active count. Clear filters without clearing search or changing sort. Omit the trigger when sections and search cover every criterion. Keep the list's existing query scope and paging.
-- Use `DictationButton` or the existing `button.ui-mic` with `MicGlyph` for staff talk-to-text. Use a yellow button with a navy mic in both themes and light blue while recording. Keep the accessible name and recording state. Keep compact in-field controls clear of typed text.
+- Use `DictationButton` or the existing `button.ui-mic` with `MicGlyph` for staff talk-to-text. Use a yellow button with a navy mic in both themes and light blue while recording. Keep the accessible name and recording state. Keep compact in-field controls clear of typed text. Put a box's own mic and AI button inside it with `BoxWithTools`. Never pin a mic to the window and move it from a scroll listener; place it with `lib/rideWithBox.js` so it scrolls with its box (owner 2026-12-22).
 
 ## Explicitly promoted admin scopes
 
 The following scopes use the full shared admin component foundation rather than the older redesign spec's token-only treatment. These entries are additive to previously accepted migrations; they are not an exhaustive route inventory:
 
-- `/admin/service-library`: one searchable catalog list and one service form at every width, Mixing, Mix safety, Truck cards, and Discounts.
+- `/admin/service-library`: one searchable catalog list and one service form at every width, Mixing (Calculator, Safety and Cards), and Discounts.
 - `/admin/agents`: Overview, Runs and Models, plus the direct-link tabs Drafts, Shadow (including voice profiles, sealed exams and pathology review) and Dispatch.
 - `/admin/referrals`: Overview, Queue, Promoters, Payouts and Settings, with the Submit, Enroll and Convert dialogs.
 - `/admin/lawn-assessments?tab=field`: the assessment hub's field panel, photo/scoring review and turf-profile editor.
@@ -161,7 +161,7 @@ Keep labels short, specific and in sentence case. Omit decorative icons, emojis,
 
 - Desktop, mobile tabs, and mobile Menu navigation must derive from one registry.
 - Every destination has one canonical ID, label, route, group, icon, role policy, and search keywords. Surface-specific overrides must be explicit.
-- The [desktop sidebar](../admin-sidebar-navigation.md#desktop) keeps Daily open. Under Manage, use Money, Field, Growth and Team & System. Follow the [phone directory](../admin-sidebar-navigation.md#phone) for grouping outside the five tabs.
+- The [desktop sidebar](../admin-sidebar-navigation.md#desktop) keeps Daily open. Under Manage, use Money, Field, Growth and Company. Follow the [phone directory](../admin-sidebar-navigation.md#phone) for grouping outside the five tabs.
 - Owner phones open on the last active `/admin/*` screen (4-hour TTL) or `/admin/schedule`, with five primary bottom tabs: Schedule, Messages, Quotes, Customers, and Menu (`/admin/more`, compact grouped list). Technician logins, and an admin in Field view, open on Schedule with Schedule, Messages, Customers, Inventory and Menu. Mobile `/admin/settings` opens directly rather than redirecting back to `/admin/more`.
 - A destination cannot be removed from either surface until usage and replacement-route checks are documented. Retired URLs must redirect during their deprecation window.
 - Active navigation uses both a visible state and `aria-current="page"`.

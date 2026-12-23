@@ -269,7 +269,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     expect(await screen.findByText(/Residential Pest & Mosquito Revenue/)).toBeTruthy();
 
     // Switching immediately while Balance Sheet request is still pending must NOT pass P&L shape to the balance sheet.
-    fireEvent.click(screen.getByRole("button", { name: "Balance sheet" }));
+    fireEvent.click(screen.getByRole("button", { name: "Balance" }));
     expect(await screen.findByText("Loading statement...")).toBeTruthy();
 
     resolveBalanceSheet({
@@ -312,13 +312,13 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
   it("keeps sections and statements in the address so Back returns to them", async () => {
     global.fetch = vi.fn((url) => jsonResponse(String(url).endsWith("/status") ? { enabled: true } : { error: "No data" }, String(url).endsWith("/status") ? 200 : 503));
     render(<BrowserRouter><AccountingPage /></BrowserRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: "Sales tax" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Tax" }));
     expect(window.location.search).toBe("?tab=reports&report=sales-tax");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(window.location.search).toBe("?tab=close");
-    expect(screen.queryByRole("button", { name: "Sales tax" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tax" })).toBeNull();
     window.history.back();
-    expect(await screen.findByRole("button", { name: "Sales tax", current: "page" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Tax", current: "page" })).toBeTruthy();
   });
 
   it("raises an alert when the books do not balance", async () => {
@@ -369,10 +369,10 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     expect(screen.getByText("Florida sales tax owed at the end")).toBeTruthy();
 
     // Moving around keeps the linked month in the address, so a refresh or a shared link opens the same month.
-    expect(screen.queryByRole("button", { name: "Trial balance" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Trial" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Statements" }));
     expect(screen.queryByRole("button", { name: "Close packet" })).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "Trial balance" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Trial" }));
     await waitFor(() => expect(window.location.search).toBe("?tab=reports&report=trial-balance&month=2026-11"));
     fireEvent.click(screen.getByRole("button", { name: "Journal" }));
     await waitFor(() => expect(window.location.search).toBe("?tab=journal&month=2026-11"));
@@ -532,5 +532,22 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     expect(await screen.findByRole("button", { name: "Mark Plaid (1)" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Mark Plaid (1)" }));
     await waitFor(() => expect(patchCalls).toEqual([{ lineIds: ["l-plaid"], cleared: true }]));
+  });
+
+  it("opens the Tax basis its link names, keeps it across statements, and drops it for Accrual", async () => {
+    global.fetch = vi.fn((url) => {
+      if (url.endsWith("/status")) return jsonResponse({ enabled: true });
+      if (url.endsWith("/overview")) return jsonResponse({ as_of: "2026-12-19", trial_balance_ok: true, balance_sheet_ok: true });
+      return jsonResponse({ error: "Not needed here" }, 503);
+    });
+    window.history.pushState({}, "", "/admin/accounting?tab=reports&report=pnl&basis=tax");
+    render(<BrowserRouter><AccountingPage /></BrowserRouter>);
+    expect((await screen.findByLabelText("Basis")).value).toBe("tax");
+    expect(global.fetch.mock.calls.some(([url]) => /\/admin\/tax\/pnl\?period=custom&start_date=\d{4}-\d\d-01&end_date=/.test(String(url)))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Balance" }));
+    expect(window.location.search).toBe("?tab=reports&report=balance-sheet&basis=tax");
+    fireEvent.click(screen.getByRole("button", { name: "Income" }));
+    fireEvent.change(await screen.findByLabelText("Basis"), { target: { value: "accrual" } });
+    expect(window.location.search).toBe("?tab=reports&report=pnl");
   });
 });

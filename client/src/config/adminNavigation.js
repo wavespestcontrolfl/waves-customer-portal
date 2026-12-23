@@ -107,7 +107,7 @@ export const ADMIN_NAV_ITEMS = {
     id: "staff",
     path: "/admin/timetracking",
     label: "Staff",
-    keywords: ["time tracking", "timesheets", "team"],
+    keywords: ["time tracking", "timesheets", "team", "recruiting", "hiring", "careers"],
     icon: Clock,
   },
   services: {
@@ -206,6 +206,7 @@ export const ADMIN_NAV_ITEMS = {
     morePath: "/admin/lawn-assessments?tab=field",
     workspacePath: "/admin/lawn-assessments?tab=field",
   },
+  // A Staff section since 2026-12-22; metadata stays for usage history.
   recruiting: {
     id: "recruiting",
     path: "/admin/recruiting",
@@ -213,6 +214,7 @@ export const ADMIN_NAV_ITEMS = {
     keywords: ["team", "hiring", "careers"],
     icon: UserPlus,
     adminOnly: true,
+    hiddenFromMenu: true,
   },
   agents: {
     id: "agents",
@@ -259,11 +261,12 @@ export const ADMIN_NAV_ITEMS = {
     id: "inventory",
     path: "/admin/inventory",
     label: "Inventory",
-    keywords: ["operations", "products", "stock"],
+    keywords: ["operations", "products", "stock", "matching", "price match"],
     icon: Package,
     // Technicians get stock and the Order list one tap away, where the office has Quotes.
     technicianTab: true,
   },
+  // An Inventory section since 2026-12-22; metadata stays for usage history.
   priceMatch: {
     id: "priceMatch",
     keywords: ["price match", "sales"],
@@ -271,6 +274,7 @@ export const ADMIN_NAV_ITEMS = {
     label: "Matching",
     icon: Tags,
     adminOnly: true,
+    hiddenFromMenu: true,
   },
   compliance: {
     id: "compliance",
@@ -317,14 +321,6 @@ export const ADMIN_NAV_ITEMS = {
     label: "Banking",
     keywords: ["accounting", "payouts", "payments"],
     icon: Landmark,
-    adminOnly: true,
-  },
-  books: {
-    id: "books",
-    path: "/admin/accounting",
-    label: "Ledger",
-    keywords: ["accounting", "general ledger", "books", "chart of accounts", "balance sheet", "reconcile", "quickbooks"],
-    icon: BookOpen,
     adminOnly: true,
   },
   taxes: {
@@ -383,10 +379,10 @@ const FIELD_OPS_ITEM_IDS = [
 
 const NAV_SECTION_DEFINITIONS = [
   { section: "Daily", itemIds: ["alerts", "today", "schedule", "communications", "pipeline", "customers", "dashboard"] },
-  { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes", "books"] },
+  { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
   { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
-  { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids", "priceMatch"] },
-  { section: "Team & System", itemIds: ["staff", "recruiting", "contracts", "agents", "settings"] },
+  { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
+  { section: "Company", itemIds: ["staff", "contracts", "agents", "settings"] },
 ];
 
 // Order on the mobile bottom bar:
@@ -465,7 +461,7 @@ export const ADMIN_WORKSPACE_DESTINATIONS = Object.values(ADMIN_NAV_ITEMS)
   }));
 
 // 5 flat desktop sidebar groups (owner 2026-12-01): Daily stays expanded as
-// one-click rows at top; Money, Field, Growth, and Team & System collapse.
+// one-click rows at top; Money, Field, Growth, and Company collapse.
 const WORKSPACE_GROUPS = [
   {
     id: "daily",
@@ -479,7 +475,7 @@ const WORKSPACE_GROUPS = [
     id: "money",
     label: "Money",
     icon: Landmark,
-    itemIds: ["invoices", "recovery", "payers", "banking", "taxes", "books"],
+    itemIds: ["invoices", "recovery", "payers", "banking", "taxes"],
     section: "Manage",
   },
   {
@@ -493,14 +489,14 @@ const WORKSPACE_GROUPS = [
     id: "growth",
     label: "Growth",
     icon: Megaphone,
-    itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids", "priceMatch"],
+    itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"],
     section: "Manage",
   },
   {
     id: "teamSystem",
-    label: "Team & System",
+    label: "Company",
     icon: Users,
-    itemIds: ["staff", "recruiting", "contracts", "agents", "settings"],
+    itemIds: ["staff", "contracts", "agents", "settings"],
     section: "Manage",
   },
 ];
@@ -508,11 +504,11 @@ const WORKSPACE_GROUPS = [
 // Phone Menu (/admin/more) keeps every non-tab destination inside 5
 // collapsible business groups (no Quick access block).
 const MOBILE_BUSINESS_GROUPS = [
-  { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes", "books"] },
+  { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes"] },
   { id: "fieldOps", label: "Field", icon: Wrench, itemIds: ["today", ...FIELD_OPS_ITEM_IDS] },
-  { id: "salesExtras", label: "Sales", icon: ClipboardList, itemIds: ["pipeline", "bids", "priceMatch", "contracts"] },
+  { id: "salesExtras", label: "Sales", icon: ClipboardList, itemIds: ["pipeline", "bids", "contracts"] },
   { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals"] },
-  { id: "team", label: "Team", icon: Users, itemIds: ["staff", "recruiting"] },
+  { id: "team", label: "Team", icon: Users, itemIds: ["staff"] },
 ];
 // Sections of Schedule a technician's phone Menu also lists, so they are findable there.
 const TECH_SCHEDULE_LINKS = [
