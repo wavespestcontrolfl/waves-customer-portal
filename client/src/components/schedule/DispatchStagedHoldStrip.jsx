@@ -26,6 +26,8 @@ export function parseCompleteServiceDeepLink(searchParams) {
     id,
     targetDate,
     asComplete: searchParams.get("completeSheet") === "1",
+    // From "Finish Dana P.?": the truck's minutes at the stop, filled in as the time on site.
+    onSiteMinutes: /^\d{1,3}$/.test(searchParams.get("onSiteMinutes") || "") ? searchParams.get("onSiteMinutes") : undefined,
   };
 }
 
@@ -76,7 +78,7 @@ export function shouldMarkCompletionStatusDone(response) {
 
 const TERMINAL_COMPLETE_STATUSES = new Set(["completed", "cancelled", "skipped", "no_show"]);
 
-function openResolvedCompleteService(svc, asComplete, handleComplete, completedVisitOwesCompletion) {
+function openResolvedCompleteService(svc, { asComplete, onSiteMinutes }, handleComplete, completedVisitOwesCompletion) {
   if (!svc) {
     showScheduleSaveNotice("That appointment isn't on this dispatch date — find it on the schedule to complete it.");
     return;
@@ -85,7 +87,7 @@ function openResolvedCompleteService(svc, asComplete, handleComplete, completedV
     showScheduleSaveNotice(`That visit is already ${svc.status} — nothing to complete.`);
     return;
   }
-  handleComplete(svc, { fullForm: !asComplete });
+  handleComplete(onSiteMinutes ? { ...svc, onSiteMinutes } : svc, { fullForm: !asComplete });
 }
 
 function isCompleteDeepLinkDataReady(parsed, loading, data) {
@@ -111,9 +113,10 @@ export function useCompleteServiceDeepLink({
     const next = new URLSearchParams(searchParams);
     next.delete("completeService");
     next.delete("completeSheet");
+    next.delete("onSiteMinutes");
     setSearchParams(next, { replace: true });
     const svc = (data.services || []).find((s) => String(s.id) === String(parsed.id));
-    openResolvedCompleteService(svc, parsed.asComplete, cbRef.current.handleComplete, cbRef.current.completedVisitOwesCompletion);
+    openResolvedCompleteService(svc, parsed, cbRef.current.handleComplete, cbRef.current.completedVisitOwesCompletion);
   }, [searchParams, setSearchParams, date, viewMode, data, loading]);
 }
 

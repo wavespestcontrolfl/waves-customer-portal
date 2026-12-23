@@ -220,7 +220,7 @@ function sourceEvidence(row) {
 
 /**
  * What the Calls list shows. A proven source stands as it is. An unproven call
- * says who called, and keeps the unknown source in its detail.
+ * says who called; why its source is unproven stays in the basis.
  */
 function displayEvidence(row) {
   const evidence = sourceEvidence(row);
@@ -230,7 +230,7 @@ function displayEvidence(row) {
     ...evidence,
     caller_type: caller.key,
     label: caller.label,
-    detail: 'This call: source unknown',
+    detail: null,
     basis: `${caller.basis} ${evidence.basis}`,
   };
 }

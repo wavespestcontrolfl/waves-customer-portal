@@ -113,7 +113,7 @@ async function showBoard(board) {
 }
 
 const press = name => fireEvent.click(screen.getByRole('button', { name }));
-const reveal = () => press('Show my amounts');
+const reveal = () => press('Amounts');
 
 describe('Personal scoreboard', () => {
   it('separates private earnings from coaching even if obsolete award projections are in the response', async () => {
@@ -122,7 +122,7 @@ describe('Personal scoreboard', () => {
     expect(screen.getByRole('img', { name: /Monthly score 92\.5 out of 100, Gold/i })).toBeInTheDocument();
     expect(screen.getByText('2 straight Gold months')).toBeInTheDocument();
     expect(screen.getByText(/Best closed score.*93/)).toBeInTheDocument();
-    press('See my scores');
+    press('Scores');
     const table = screen.getByRole('table', { name: 'Score parts' });
     expect(within(table).getAllByRole('row')).toHaveLength(5);
     for (const text of ['Return visits', 'Arrival on time', 'Product use in line', 'Visit closed in 2 hours', 'Full points for now']) {
@@ -210,7 +210,7 @@ describe('Personal scoreboard', () => {
     adminFetch.mockImplementation(() => reply({ scoreboard: { ...past, leanV3: { fieldPaused: true, dailyRings: null } } }));
     fireEvent(window, new Event('waves:time-clock-changed'));
     await screen.findByText(/Scoreboard paused/);
-    expect(screen.queryByRole('button', { name: 'Show my amounts' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Amounts' })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/\$|Gold/);
   });
 
@@ -249,7 +249,7 @@ describe('Personal scoreboard', () => {
       .mockImplementationOnce(() => reply({ scoreboard: BOARD_V2 }));
     render(<Scoreboard />);
     fireEvent.click(await screen.findByText('Retry'));
-    fireEvent.click(await screen.findByText('Check again'));
+    fireEvent.click(await screen.findByText('Retry'));
     await screen.findByRole('button', { name: 'Earnings' });
     expect(document.body.textContent).not.toMatch(/\$/);
   });

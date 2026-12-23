@@ -212,6 +212,7 @@ describe("Call row actions", () => {
       ? new Promise((resolve) => { finish = () => resolve({ ok: true, status: 200, json: async () => ({}) }); })
       : answerNow(url, options)));
     show();
+    (await screen.findAllByRole("button", { name: "Call intelligence" })).forEach((panel) => fireEvent.click(panel));
     const right = await screen.findAllByRole("button", { name: "Right" });
     fireEvent.click(right[0]);
     await waitFor(() => expect(right[1]).toBeDisabled());

@@ -134,7 +134,7 @@ it('opening a visit (?visit= only) scrolls the admin main back to the top (Codex
 });
 
 it.each([
-  ['the chat, once it is known to be on', (read) => read.resolve({ enabled: true, messages: [] }), 'Message office'],
+  ['the chat, once it is known to be on', (read) => read.resolve({ enabled: true, messages: [] }), 'Office'],
   ['SOS, once it is known to be off', (read) => read.resolve({ enabled: false }), 'Emergency'],
   ['SOS when that cannot be read', (read) => read.reject(new TypeError('Load failed')), 'Emergency'],
   ['SOS when no answer comes in time', () => vi.advanceTimersByTime(4000), 'Emergency'],

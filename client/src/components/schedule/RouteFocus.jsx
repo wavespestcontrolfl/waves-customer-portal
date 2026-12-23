@@ -298,7 +298,7 @@ function PhoneStopFacts({ stop, visitsById, onLate, onProtocol }) {
   const rain = stop.rainAtStop;
   return (
     <>
-      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null }} /></div>
+      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null, ...(stop.prepaidYearEnds && { prepaidAmount: null, checkoutPrepaidCredit: null }) }} /></div>
       <div className="route-focus-facts">
         <DriveLine service={stop} visitsById={visitsById} onMessage={onLate} />
         {Number.isFinite(rain) && rain >= 40 && <span className="route-focus-rain">{rain}% rain<RainCloud rain={rain} /></span>}
@@ -315,6 +315,7 @@ function StopCard({ focus, ...props }) {
   const rawName = String(stop.customerName || '').trim();
   const types = [...new Set(members.map((s) => String(s.serviceTypeDisplay || s.serviceType || '').trim()))];
   const subtitle = [stopCity(stop), ...types].filter(Boolean).join(' · ');
+  const yearEnds = members.find((s) => s.prepaidYearEnds)?.prepaidYearEnds;
   const statusMeta = stopStatusMeta(kind, stop);
   // Today holds the signed-in person's own stops only.
   const ownStop = String(stop.technicianId ?? '') === staffId;
@@ -330,8 +331,10 @@ function StopCard({ focus, ...props }) {
         </div>
         <h2 className="route-focus-address">{streetOf(stop)}</h2>
         {subtitle && <div className="route-focus-sub">{subtitle}</div>}
-        {isMobile && <PhoneStopFacts stop={stop} visitsById={visitsById} onLate={lateVisit && (() => props.onMessageLate(lateVisit, stop))} onProtocol={onProtocol} />}
-        {!isMobile && <FocusAccess stop={stop} />}
+        {yearEnds && <div className="route-focus-sub">Prepaid year ends {formatETDateOnly(yearEnds, { month: 'short', day: 'numeric' })}. Ask about next year.</div>}
+        {isMobile
+          ? <PhoneStopFacts stop={stop} visitsById={visitsById} onLate={lateVisit && (() => props.onMessageLate(lateVisit, stop))} onProtocol={onProtocol} />
+          : <FocusAccess stop={stop} />}
       </div>
       {isMobile
         ? <PhoneStopActions {...props} onMessage={lateVisit === stop ? undefined : props.onMessage} stop={stop} rawName={rawName} isAdmin={isAdmin} />

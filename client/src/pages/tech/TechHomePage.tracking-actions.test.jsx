@@ -164,8 +164,8 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     expect(mocks.bridgeEnRoute).toHaveBeenCalledWith('svc-1');
 
     // Quick Move pre-selects running_late (no ?reasonCode=weather_rain on initial fetch) and skips the 09:00 same-start slot.
-    await waitFor(() => expect(within(card).getByRole('button', { name: 'Quick Move' })).toBeEnabled());
-    fireEvent.click(within(card).getByRole('button', { name: 'Quick Move' }));
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'Move' })).toBeEnabled());
+    fireEvent.click(within(card).getByRole('button', { name: 'Move' }));
     await screen.findByText(/Today, 1:00 PM-3:00 PM/);
     const optionsCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('/rain-out-options'));
     expect(optionsCalls).toHaveLength(1);

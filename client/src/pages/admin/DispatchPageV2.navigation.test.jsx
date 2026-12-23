@@ -50,7 +50,7 @@ vi.mock('../../components/schedule/MobileAppointmentDetailSheet', () => ({ defau
   onClick={() => onCompleteService(service)}
 >Complete details {service.linkedProject?.id || 'unlinked'}</button> }));
 vi.mock('../../hooks/useFeatureFlag', () => ({ useFeatureFlag: () => false, useFeatureFlagReady: () => ({ enabled: false, ready: true, known: true }) }));
-vi.mock('../../components/admin/VisitCloseoutSheet', () => ({ default: ({ visitId }) => <div>Visit closeout {visitId}</div> }));
+vi.mock('../../components/admin/VisitCloseoutSheet', () => ({ default: ({ visitId, openedFrom }) => <div data-minutes={openedFrom?.onSiteMinutes}>Visit closeout {visitId}</div> }));
 beforeEach(() => {
   projectModalState.props = null;
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -184,6 +184,12 @@ it.each([
   fireEvent.click((await screen.findAllByRole('button', { name: mode, exact: true }))[0]);
   fireEvent.click(await screen.findByRole('button', { name: entryName }));
   expect(await screen.findByText('Visit closeout visit-one')).toBeInTheDocument();
+});
+
+it("carries the truck's minutes from the closeout link into a combined visit", async () => {
+  vi.mocked(adminFetch).mockResolvedValue({ services: [enabledVisit], technicians: [], products: [], types: [] });
+  render(<MemoryRouter initialEntries={[`/admin/dispatch?tab=schedule&date=2026-09-12&completeService=${enabledVisit.id}&completeSheet=1&onSiteMinutes=34`]}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  expect(await screen.findByText('Visit closeout visit-one')).toHaveAttribute('data-minutes', '34');
 });
 
 it('keeps a standalone row in the normal editor when the legacy gate marks every row enabled', async () => {

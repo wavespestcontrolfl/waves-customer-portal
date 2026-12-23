@@ -165,7 +165,7 @@ export default function AdminDispatchPage() {
     const next = new URLSearchParams(searchParams);
     // Only the original Schedule link can launch a visit or booking action.
     for (const key of ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId",
-      "appointment", "moveVisit", "completeService", "completeSheet", "neighborhood"]) next.delete(key);
+      "appointment", "moveVisit", "completeService", "completeSheet", "onSiteMinutes", "neighborhood"]) next.delete(key);
     next.set(TAB_KEY, nextTab);
     setSearchParams(next, { replace: true });
   };
