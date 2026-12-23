@@ -143,4 +143,16 @@ describe('a cart that did not load', () => {
     expect(await screen.findByRole('button', { name: /^Cart 1/ })).toBeTruthy();
     expect(screen.queryByText('The cart did not load.')).toBeNull();
   });
+
+  it('a technician starts on their own branch and can pick another; a store without a choice shows none', async () => {
+    tech([line('a', 'Synthetic spray'), line('b', 'Synthetic dust', { store: SOUTH, why: 'store_by_hand' })]);
+    answers['tech-cart'].pickup = { storeId: line('a', '').store.id, usual: '9', branches: [{ id: '238', name: 'Lakewood Ranch' }, { id: '9', name: 'Sarasota' }] };
+    mount(false);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 2' }));
+    const pick = screen.getByLabelText('Pick up at'); // one, though there are two stores
+    expect(pick.value).toBe('9');
+    fireEvent.change(pick, { target: { value: '238' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Order from North Supply' }));
+    await waitFor(() => expect(posts()).toEqual([['/admin/inventory/tech-cart/order', { requestIds: ['r-a'], branchId: '238' }]]));
+  });
 });

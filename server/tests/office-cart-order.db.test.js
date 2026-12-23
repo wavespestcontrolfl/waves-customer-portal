@@ -221,4 +221,44 @@ const SKIP = !process.env.DATABASE_URL;
     await mac(id);
     expect(await sent(id)).toMatchObject({ state: 'ordered', store: { id: siteOne.id }, url: null });
   });
+
+  describe('with two SiteOne branches', () => {
+    const { branchEnvs } = require('../services/procurement/siteone-branches');
+    const branched = { ...env, SITEONE_APPROVED_STORE_ID: '238', SITEONE_CDP_URL: 'http://127.0.0.1:9222', SITEONE_BRANCHES: '238|Lakewood Ranch;9|Sarasota|Sarasota,9|http://127.0.0.1:9223' };
+    beforeEach(() => { process.env.SITEONE_BRANCHES = branched.SITEONE_BRANCHES; });
+    afterEach(() => { delete process.env.SITEONE_BRANCHES; });
+    const pass = (id, using) => {
+      const place = jest.fn(async ({ beforeSubmit }) => { await beforeSubmit(21400); return { externalOrderNumber: 'TEST-1', amountCents: 21400, evidence: {} }; });
+      const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } };
+      return dispatchRestockOrder(id, { conn: mockTrx, adapters, env: using, notify, now: new Date(), onlyAdapters: ['siteone'] }).then((result) => result.skipped || result.status);
+    };
+
+    test('an order is bought only at the branch that was picked, and the cart says which', async () => {
+      const [far, near] = [await put(), await put()];
+      expect((await techCart.readOfficeOrders({ lines: (await buildOrderCart()).lines })).pickup).toEqual({ storeId: siteOne.id, usual: '238', branches: [{ id: '238', name: 'Lakewood Ranch' }, { id: '9', name: 'Sarasota' }] });
+      await techCart.orderOfficeCart({ requestIds: [far], shownCents: 20000, adminId: admin, branchId: '9' });
+      await techCart.orderOfficeCart({ requestIds: [near], shownCents: 20000, adminId: admin, branchId: '238' });
+      expect(await sent(far)).toMatchObject({ state: 'ordering', branch: 'Sarasota' });
+      const [own, other] = branchEnvs(branched);
+      expect([await pass(far, own), await pass(near, other)]).toEqual(['out_of_scope', 'out_of_scope']);
+      expect([await pass(far, other), await pass(near, own)]).toEqual(['placed', 'placed']);
+    });
+
+    test('no branch, or one that is gone, is refused and stays in the cart', async () => {
+      const id = await put();
+      await expect(order([id])).rejects.toMatchObject({ code: 'branch_unknown' });
+      await expect(techCart.orderOfficeCart({ requestIds: [id], shownCents: 20000, adminId: admin, branchId: '1037' })).rejects.toMatchObject({ code: 'branch_unknown' });
+      expect((await row(id)).source).toBe('admin_order_screen');
+    });
+
+    test("a technician starts on their own branch, and the office's Approve keeps what they picked", async () => {
+      await mockTrx('technicians').where({ id: admin }).update({ supply_store: 'SiteOne Sarasota' });
+      const id = await put(600, { source: 'tech_cart' });
+      expect((await techCart.readTechCart({ techId: admin })).pickup).toMatchObject({ usual: '9' });
+      expect(await techCart.orderCart({ requestIds: [id], techId: admin, techName: 'Sam Example', branchId: '9' })).toMatchObject({ state: 'asked', why: 'over_limit' });
+      expect((await techCart.readOfficeApprovals()).asked.find((line) => line.requestId === id)).toMatchObject({ branch: 'Sarasota' });
+      await techCart.decideCart({ requestIds: [id], approve: true, adminId: admin });
+      expect(await row(id)).toMatchObject({ source: 'cart_order', metadata: { branchStoreId: '9' } });
+    });
+  });
 });

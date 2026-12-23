@@ -7,7 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles } from '../ui';
 import { useUiDensity } from '../ui/UiSurface';
 import { adminFetch } from '../../utils/admin-fetch';
-import { CartBar, CartLine, CartRow, ReadFailed, StoreHead, byStore, titled, totalText, useCart } from './CartParts';
+import { BranchPick, CartBar, CartLine, CartRow, branchFor, ReadFailed, StoreHead, byStore, titled, totalText, useCart } from './CartParts';
 import TechApprovals from './TechApprovals';
 import SentOrders from './SentOrders';
 import TechCart from './TechCart';
@@ -17,7 +17,8 @@ import './OrderCart.css';
 // Said before the tap, because it changes when the order goes out.
 const MAC_TROUBLE = { offline: 'The Mac is not running. Orders wait until it is.', failing: 'The Mac could not order. Check Chrome on it.' };
 
-function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, buying }) {
+function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, pickup, buying }) {
+  const [picked, setPicked] = useState(null);
   const { store, lines } = group;
   const density = useUiDensity();
   const name = store?.name || 'No store set';
@@ -27,11 +28,13 @@ function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, buying }) {
   const priced = lines.filter((line) => line.costCents != null && !line.plusShipping);
   const saving = priced.some((line) => stockOrders.stateOf({ ...line, ordersReadAt: readAt }).busy);
   const byPortal = Boolean(onOrder) && priced.length > 0;
+  const branchId = branchFor(pickup, store, picked);
   return (
     <section aria-label={name} className="order-cart-store">
       <StoreHead store={store} right={totalText(lines)} />
       <ul className="m-0 list-none p-0">{lines.map((line) => <CartLine key={line.requestId} line={line} readAt={readAt} stockOrders={stockOrders} locked={Boolean(buying)} />)}</ul>
-      {byPortal && <Button variant="primary" className="mb-2 w-full" loading={buying === `order:${group.key}`} disabled={Boolean(buying) || saving} aria-label={`Order from ${name}, ${totalText(priced)}`} onClick={() => onOrder(group, priced)}>{titled('Order', totalText(priced))}</Button>}
+      {byPortal && <BranchPick pickup={pickup} branchId={branchId} disabled={Boolean(buying)} onPick={setPicked} />}
+      {byPortal && <Button variant="primary" className="mb-2 w-full" loading={buying === `order:${group.key}`} disabled={Boolean(buying) || saving} aria-label={`Order from ${name}, ${totalText(priced)}`} onClick={() => onOrder(group, priced, branchId)}>{titled('Order', totalText(priced))}</Button>}
       {/* Open is on the right, where Add was: a second tap that lands late opens the store and never marks anything bought. */}
       <div className="flex gap-2">
         <Button variant="primary" className="flex-1" loading={buying === lines[0].requestId} disabled={Boolean(buying)} aria-label={`Bought from ${name}`} onClick={() => onBought(lines)}>Bought</Button>
@@ -100,8 +103,8 @@ function CartDialog({ cart, stockOrders, onClose }) {
     }
   });
   // The total on the button goes along: a price that moved since is refused, never bought.
-  const order = (group, priced) => send(`order:${group.key}`, () => adminFetch('/admin/inventory/order-cart/order', {
-    method: 'POST', body: JSON.stringify({ requestIds: priced.map((line) => line.requestId), shownCents: priced.reduce((sum, line) => sum + line.costCents, 0) }),
+  const order = (group, priced, branchId) => send(`order:${group.key}`, () => adminFetch('/admin/inventory/order-cart/order', {
+    method: 'POST', body: JSON.stringify({ requestIds: priced.map((line) => line.requestId), shownCents: priced.reduce((sum, line) => sum + line.costCents, 0), branchId }),
   }));
   const orders = (group) => (cart.data.orderStores?.includes(group.store?.id) ? order : null);
   return (
@@ -115,7 +118,7 @@ function CartDialog({ cart, stockOrders, onClose }) {
         {cart.error && <ReadFailed error={cart.error} onRetry={cart.reload} />}
         {cart.data?.techs && <TechApprovals techs={cart.data.techs} onDone={() => { cart.reload(); stockOrders.reread(); }} />}
         {MAC_TROUBLE[cart.data?.mac] && (cart.data.orderStores.length > 0 || cart.data.sent.some((line) => line.state === 'ordering')) && <ActionFeedback>{MAC_TROUBLE[cart.data.mac]}</ActionFeedback>}
-        {byStore(lines).map((group) => <StoreGroup key={group.key} group={group} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} buying={buying} />)}
+        {byStore(lines).map((group) => <StoreGroup key={group.key} group={group} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} pickup={cart.data.pickup} buying={buying} />)}
         {cart.data?.sent && <SentOrders sent={cart.data.sent} busy={buying} onAct={act} />}
         {cart.data && <LowGroup alone={!lines.length} stockOrders={stockOrders} />}
       </DialogBody>

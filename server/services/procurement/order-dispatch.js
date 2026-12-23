@@ -1051,8 +1051,12 @@ function autoInventoryVendorSkip({ request, adapterKey, registry, env, now }) {
 const heldForBlackout = (request, product, now) => request.source !== SOURCE_CART_ORDER
   && require('./fertilizer-blackout').fertilizerBlackoutHold(product, now);
 
+// The Mac's run takes its own vendor's requests, one SiteOne branch at a time (siteone-branches.js).
+const outOfScope = ({ request, adapterKey, onlyAdapters, env }) => Boolean(onlyAdapters)
+  && (!onlyAdapters.includes(adapterKey) || require('./siteone-branches').isOtherBranch(meta(request.metadata).branchStoreId, env));
+
 function claimVendorSkip({ request, vendor, adapterKey, registry, deadAdapters, onlyAdapters, env, now }) {
-  if (onlyAdapters && !onlyAdapters.includes(adapterKey)) return 'out_of_scope';
+  if (outOfScope({ request, adapterKey, onlyAdapters, env })) return 'out_of_scope';
   const autoSkip = autoInventoryVendorSkip({ request, adapterKey, registry, env, now });
   if (autoSkip) return autoSkip;
   if (!vendor || vendor.active === false || !adapterKey || !registry[adapterKey]) return 'no_adapter';
