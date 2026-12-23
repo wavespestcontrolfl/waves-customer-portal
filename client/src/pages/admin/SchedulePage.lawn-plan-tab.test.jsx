@@ -74,6 +74,7 @@ const cardFor = (url) => {
       ...STEP_IDS.map((id) => optionCard(id, `Fixture ${id}`, { bermudaStep: true })),
       // A product with its own dose turns the cards into one-line rows.
       ...(dosed ? [optionCard("cert", "Certainty Turf Herbicide", { precautions: "Wear gloves.", labelUrl: "https://example.com/label", onHand: 0,
+        labelFacts: ["Wind up to 10 mph", "EPA 1-2"], yearUse: { text: "1 of 2 used this year", alert: null, details: ["At least 28 days between treatments"] },
         lawnDose: { dry: false, sqft: null, waterGal: null, rate: { ratePer1000: 0.028, unit: "oz", galPer1000: 2 }, reason: "Weeds", required: [], notes: [], skip: null } })] : []),
     ],
   };
@@ -168,6 +169,7 @@ describe("a lawn stop's one screen", () => {
     fireEvent.click(name);
     const sheet = within(screen.getByRole("dialog", { name: "Certainty Turf Herbicide" }));
     expect(sheet.getByText("Wear gloves.")).toBeInTheDocument();
+    for (const text of ["1 of 2 used this year", "At least 28 days between treatments", "Label: Wind up to 10 mph · EPA 1-2"]) expect(sheet.getByText(text)).toBeInTheDocument();
     expect(sheet.getByRole("link", { name: "Label" })).toHaveAttribute("href", "https://example.com/label");
     fireEvent.click(sheet.getByLabelText("Use Certainty Turf Herbicide"));
     await waitFor(() => expect(lastCardIds()).toEqual(["cert"]));

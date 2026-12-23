@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { UiSurface } from "../ui";
 import { amountText, coversText, forThisGrass, isForGrass, spotMixes, spotText } from "../../lib/lawn-doses";
 import ProductName from "./ProductName";
+import YearUse from "./YearUse";
 import { IfSeenRow, Line, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 
 // A lawn stop as orders, like the tree & shrub and pest ones: what goes on this lawn, then the rates for spots. A
@@ -9,6 +10,7 @@ import { IfSeenRow, Line, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsF
 
 const RIG_GAL = 110;
 const SPOT_TANKS = [1, 4];
+const Used = ({ product }) => <YearUse yearUse={product.yearUse} red="var(--mix-red)" muted="var(--mix-muted)" />;
 
 function Notes({ products }) {
   const shown = (pick) => [...new Set(products.flatMap(pick).filter(Boolean))];
@@ -73,7 +75,12 @@ function SpotRow({ mix, gallons }) {
     <Row>
       {reason && <div style={{ fontWeight: 500 }}>{reason}</div>}
       {byTank && <div>{mix.length > 1 ? "One mix" : "Amount"} in {gallons} gal</div>}
-      {mix.map((product) => <Line key={product.id} product={product} value={spotText(product.lawnDose, gallons, { bare: true }) || "No rate on file"} />)}
+      {mix.map((product) => (
+        <React.Fragment key={product.id}>
+          <Line product={product} value={spotText(product.lawnDose, gallons, { bare: true }) || "No rate on file"} />
+          <Used product={product} />
+        </React.Fragment>
+      ))}
       {covers.map((text) => <div key={text}>{text}</div>)}
       <Notes products={mix} />
     </Row>
@@ -129,7 +136,7 @@ export default function LawnMixSheet({ card, colors, lawn, children }) {
           )}
           {skip.length > 0 && (
             <Section title="Skip today">
-              {skip.map((product) => <Row key={product.id}><ProductName product={product} /><div style={MUTED}>{product.lawnDose.skip}</div></Row>)}
+              {skip.map((product) => <Row key={product.id}><ProductName product={product} /><Used product={product} /><div style={MUTED}>{product.lawnDose.skip}</div></Row>)}
             </Section>
           )}
           {added.length + sold.length > 0 && (
