@@ -320,6 +320,9 @@ const CUSTOMER_FIELD_LABELS = {
   palm_species: 'What we treated',
   palm_count: 'Palms treated',
   linear_feet_or_stations: 'Linear feet / stations',
+  foundation_type: 'Foundation',
+  treatment_depth_ft: 'Treatment depth (ft)',
+  trench_size: 'Trench dug',
   gallons_or_amount: 'Amount applied',
   // Termite Phase-3 compliance fields (owner signoff 2026-07-13):
   // FS 482.226 report content + FAC 5E-14 application detail.
@@ -1097,11 +1100,14 @@ function validateRodentTrappingSetup(values, errors) {
 }
 
 // What a termite treatment's method makes required: the strength for a liquid
-// dilution, the feet for work with a length (owner 2026-12-23).
+// dilution, the feet for work with a length, the foundation and treatment depth
+// for soil treated along it (owner 2026-12-23).
 function termiteMethodMissing(values, method) {
   const needs = {
     percent_solution: TERMITE_LIQUID_DILUTION_METHODS.includes(method),
     linear_feet_or_stations: !!method && !TERMITE_NO_LENGTH_METHODS.includes(method),
+    foundation_type: TERMITE_PERIMETER_METHODS.includes(method),
+    treatment_depth_ft: TERMITE_PERIMETER_METHODS.includes(method),
   };
   return Object.keys(needs).filter((key) => needs[key] && String(values[key] ?? '').trim() === '');
 }
