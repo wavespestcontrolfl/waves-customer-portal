@@ -2,7 +2,8 @@
 // score never reads as a low one (null < 60 is true in JavaScript). Synthetic ids.
 jest.mock('../models/db', () => jest.fn((table) => {
   const q = {};
-  ['where', 'whereNot', 'orderBy', 'limit', 'distinct', 'select'].forEach((m) => { q[m] = jest.fn(() => q); });
+  q.where = jest.fn((filter) => { if (table === 'lawn_assessments') global.__lawnWhere = filter; return q; });
+  ['whereNot', 'orderBy', 'limit', 'distinct', 'select'].forEach((m) => { q[m] = jest.fn(() => q); });
   q.first = jest.fn(async () => (table === 'customers' ? { id: 'cust-1', waveguard_tier: 'Gold' } : null));
   q.then = (resolve, reject) => Promise.resolve(table === 'lawn_assessments' ? global.__lawnRows : []).then(resolve, reject);
   return q;
@@ -18,7 +19,10 @@ const visit = (date, value) => ({
 
 test('lawn health gives dates and notes, no score', async () => {
   global.__lawnRows = [visit('2026-06-01', 60), visit('2026-12-23', null)];
-  expect(await executeToolCall('get_lawn_health', {}, 'cust-1')).toEqual({
+  const answer = await executeToolCall('get_lawn_health', {}, 'cust-1');
+  // Draft reads the technician has not confirmed never reach a customer.
+  expect(global.__lawnWhere).toEqual({ customer_id: 'cust-1', confirmed_by_tech: true });
+  expect(answer).toEqual({
     has_assessments: true, total_assessments: 2,
     initial: { date: '2026-06-01', notes: 'Checked 2026-06-01' }, latest: { date: '2026-12-23', notes: 'Checked 2026-12-23' },
   });
