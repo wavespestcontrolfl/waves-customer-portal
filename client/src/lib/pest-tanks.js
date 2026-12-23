@@ -65,3 +65,6 @@ export function gallonsText(gallons) {
   const whole = Math.floor(gallons);
   return `${whole || ''}${FRACTIONS[gallons - whole] || ''} gal`;
 }
+
+// The feet a technician picked, by stop: the Job tab sets it and the close-out opens on it. A reload puts both back on the home's own.
+export const pickedFeetByStop = new Map();

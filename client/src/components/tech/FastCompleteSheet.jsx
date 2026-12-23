@@ -71,6 +71,7 @@ import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorTrapsSet';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
+import { pickedFeetByStop } from '../../lib/pest-tanks';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
@@ -527,12 +528,12 @@ const isNoChemicalTypedVisit = (typedType) => isMechanicalTrappingVisit(typedTyp
 
 function initialSheetRows({
   houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
-  propertySizedAutofill = false, dosageHints = null, topchoiceYearly = null,
+  propertySizedAutofill = false, dosageHints = null, topchoiceYearly = null, serviceId = null,
 }) {
   if (houseMix) {
     const baseRows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
       .map(({ product, totalAmount }) => productRow(product, { serviceType, totalAmount }));
-    return propertySizedAutofill ? applyPropertySizedPestRows(baseRows, dosageHints) : baseRows;
+    return applyPropertySizedPestRows(baseRows, { pickedFeet: pickedFeetByStop.get(serviceId), propertySizedAutofill, dosageHints });
   }
   if (!shouldApplyProtocolCompletionDefaults(cardDefaults)) return [];
   const rowLane = typedType ? (typedType === 'mosquito_event' ? 'mosquito' : 'typed') : laneKey;
@@ -608,7 +609,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
   const autofill = autofillContextFrom(data);
   const initialRows = isNoChemicalTypedVisit(typedType)
     ? []
-    : initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType, ...autofill });
+    : initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType, serviceId: visit.id, ...autofill });
   return {
     loading: false,
     loadError: '',

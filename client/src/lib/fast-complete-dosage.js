@@ -264,9 +264,11 @@ export function pestFeetInUse(rows, homeFeet) {
   }) ?? null;
 }
 
-export function applyPropertySizedPestRows(rows, dosageHints) {
-  if (!Array.isArray(rows) || !rows.length) return rows;
-  const patches = pestTankPatches(rows, pestHomeSize(dosageHints).feet);
+// The feet picked on the Job tab, else (with property sizing on) the home's own; with neither the rows stay as they are.
+export function applyPropertySizedPestRows(rows, { pickedFeet = null, propertySizedAutofill = false, dosageHints = null } = {}) {
+  const feet = pickedFeet || (propertySizedAutofill && pestHomeSize(dosageHints).feet);
+  if (!feet || !Array.isArray(rows)) return rows;
+  const patches = pestTankPatches(rows, feet);
   return rows.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));
 }
 

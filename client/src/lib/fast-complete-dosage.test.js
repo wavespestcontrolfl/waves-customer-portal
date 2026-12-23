@@ -96,7 +96,7 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
 
   it('gives Taurus and Crosscheck their own tanks, sized by the feet around the home', () => {
     const hints = { homeSqft: 2500, linearFtPerimeter: 265 };
-    const sized = applyPropertySizedPestRows(mix, hints);
+    const sized = applyPropertySizedPestRows(mix, { propertySizedAutofill: true, dosageHints: hints });
     expect(sized[0]).toMatchObject({ totalAmount: '0.292', rateInput: '0.4', rateUnitOverride: 'fl_oz/gal' });
     expect(sized[1]).toMatchObject({ totalAmount: '1.4', amountUnit: 'fl_oz', rateInput: '0.625', rateUnitOverride: 'fl_oz/gal', rateAutoSized: true });
     expect(productSizingBadge({ houseMix: true, rows: sized, dosageHints: hints })).toEqual({
@@ -108,7 +108,7 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
   });
 
   it('keeps the per-gallon strengths when the home size is unknown (never the lawn 0.5 rate)', () => {
-    const unknown = applyPropertySizedPestRows(mix, { homeSqft: null });
+    const unknown = applyPropertySizedPestRows(mix, { propertySizedAutofill: true, dosageHints: { homeSqft: null } });
     expect(unknown[1]).toMatchObject({ totalAmount: '1.25', rateInput: '0.625', rateUnitOverride: 'fl_oz/gal', rateAutoSized: true });
     expect(productSizingBadge({ houseMix: true, rows: unknown, dosageHints: { homeSqft: null } })).toEqual({ text: 'Default · size unknown', unknown: true });
   });

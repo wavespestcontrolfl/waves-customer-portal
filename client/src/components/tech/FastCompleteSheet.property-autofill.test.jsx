@@ -11,6 +11,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
 
+import { pickedFeetByStop } from '../../lib/pest-tanks';
 import FastCompleteSheet from './FastCompleteSheet';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -74,6 +75,21 @@ function mockSheetRequest({
 }
 
 describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => {
+  test.each([[true], [false]])('opens on the size picked on the Job tab, with property sizing on (%s) or off', async (propertySizedAutofill) => {
+    pickedFeetByStop.set('svc-picked', 400);
+    try {
+      const svc = { id: 'svc-picked', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest', reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed' };
+      const request = mockSheetRequest({ service: svc, propertySizedAutofill, dosageHints: { homeSqft: 3200, homeSqftSource: 'lookup' } });
+      render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+      expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('2.15');
+      expect(screen.getByRole('button', { name: '400 ft' }).getAttribute('aria-pressed')).toBe('true');
+    } finally {
+      pickedFeetByStop.clear();
+    }
+  });
+
   test('General Pest 3,200 sq ft home opens on its own Taurus and Crosscheck tanks with Taurus stamped 0.4 fl oz/gal (no false over-limit warning on 4th 0.03% visit) and manual edit clears auto rate', async () => {
     const svc = {
       id: 'svc-gp6', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest',

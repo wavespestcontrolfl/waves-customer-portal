@@ -2,11 +2,10 @@ import React, { useState } from "react";
 import { Button, UiSurface } from "../ui";
 import { visitProductRates } from "../../lib/visit-product-rates";
 import { fillAmounts, pestTankPlan } from "../../lib/pest-tank-plan";
-import { gallonsText, pickerFeet, tankFills } from "../../lib/pest-tanks";
+import { gallonsText, pickedFeetByStop, pickerFeet, tankFills } from "../../lib/pest-tanks";
 import { IfSeenRow, Line, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 
-// A general pest stop as orders, like the tree & shrub one: the Taurus tank, then the Crosscheck
-// tank, and what goes in each. The full product cards (`children`) stay one tap below.
+// A general pest stop as orders, like the tree & shrub one. The full product cards (`children`) stay one tap below.
 
 const SPOT_TANKS = [1, 4];
 
@@ -44,10 +43,10 @@ function sortProducts(card, plan) {
   return { sold: card.products.filter((product) => product.governed), added: rest.filter(isAdded), ifSeen: rest.filter((product) => !isAdded(product)) };
 }
 
-// The feet around the home chosen in place of its own. The panel holds it, so Waves AI hears it too; another stop starts clean.
+// Read by the panel, so Waves AI hears the pick too.
 export function usePickedHomeFeet(service) {
-  const [pick, setPick] = useState({});
-  return { picked: pick.serviceId === service?.id ? pick.feet : null, onPick: (feet) => setPick({ serviceId: service?.id, feet }) };
+  const [, redraw] = useState();
+  return { picked: pickedFeetByStop.get(service?.id) ?? null, onPick: (feet) => redraw(pickedFeetByStop.set(service?.id, feet) && {}) };
 }
 
 function TankStep({ title, tank, card, aside, above }) {

@@ -3,11 +3,8 @@ import { taurusLeftOutLine } from "./taurus-yearly-limit";
 import { formatMeasuredRange } from "./mix-amount";
 import { amountInTank, pestHomeSize, pestTanks, tankFills } from "./pest-tanks";
 
-// The outside spray for a general pest stop, in order: the Taurus tank, then the Crosscheck tank, each with its own gallons
-// and amounts from the visit's own published per-gallon rates (client/src/lib/pest-tanks.js has the sizes).
-
-// Null unless the visit's own card is the house mix: the other pest cards (ant, tick, fire ant) use these products at other rates.
-// `picked`: feet around the home chosen on the Job tab in place of its own.
+// The outside spray for a general pest stop, in order, at the visit's own published per-gallon rates; `picked` feet replace the
+// home's own. Null unless the card is the house mix: the ant, tick and fire ant cards use these products at other rates.
 export function pestTankPlan(card, picked = null) {
   if (card?.serviceLine !== "pest") return null;
   const mix = (card.protocol?.procedure?.mixRates || []).filter((row) => row.perGallon?.amount > 0 && houseMixKey(row.product));
