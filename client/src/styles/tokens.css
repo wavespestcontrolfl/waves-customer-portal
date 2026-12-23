@@ -132,6 +132,12 @@
   }
 }
 
+/* A phone row that fits is centered; one that overflows starts at the left edge (owner 2026-12-23). :where() lets
+   a row's own justify class win. */
+@media (max-width: 767px) {
+  :where(.u-scroll-strip, .u-mobile-slider) { justify-content: safe center; }
+}
+
 /* Plain end or center alignment pushes the first button of an overflowing row
    out of reach; safe alignment falls back to the start. */
 .u-mobile-slider.justify-end { justify-content: flex-start; justify-content: safe flex-end; }
