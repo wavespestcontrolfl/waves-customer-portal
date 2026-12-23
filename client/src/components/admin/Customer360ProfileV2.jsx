@@ -5201,7 +5201,6 @@ function CustomerProfileOverview({
   accountProperties,
   onSelectCustomer,
   addressNeighbors,
-  reloadCustomer,
   addressReview,
 }) {
   return (
@@ -5227,8 +5226,6 @@ function CustomerProfileOverview({
       {/* GET/PATCH /admin/requests are owner-only: a technician would only
           see a 403 here. */}
       {isAdmin && <CustomerRequestsPanel customerId={customerId} />}
-      {/* GET /admin/customers/:id/moves is requireAdmin: the card renders nothing until that read succeeds. */}
-      {isAdmin && <CustomerMovingCardV2 customerId={customerId} onChanged={reloadCustomer} />}
       {accountProperties.length > 0 && (
         <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
           {" "}
@@ -5814,7 +5811,7 @@ function accessPrefsSavePayload(draft, keys) {
 // technician on service day, and a technician's Customer 360 scope isn't
 // limited to that day — the tech app shows them on the visit itself.
 const ACCESS_PREFS_SENSITIVE_ROWS = [
-  ["Property/Yard Gate", "property_gate_code"],
+  ["Yard gate", "property_gate_code"],
   ["Neighborhood Gate", "neighborhood_gate_code"],
   ["Garage Code", "garage_code"],
   ["Lockbox Code", "lockbox_code"],
@@ -5854,25 +5851,30 @@ function accessPrefsFormatPetsStructured(petsStructured) {
 // Renders one key/value row; empty/missing important values read as a
 // muted "Not set" instead of the row disappearing, so staff can see what's
 // missing at a glance rather than assume it was never asked.
+// What is not on file is left out: Edit shows every field.
+const accessPrefOnFile = (value) =>
+  !(value === null || value === undefined || value === false || value === "" || value === "Not set" || (Array.isArray(value) && value.length === 0));
+
 function AccessPrefRow({ label, value, maker = false }) {
-  const isEmpty =
-    value === null ||
-    value === undefined ||
-    value === "" ||
-    (Array.isArray(value) && value.length === 0);
+  if (!accessPrefOnFile(value)) return null;
   return (
     <div className="flex justify-between py-1 text-14 border-b border-hairline border-zinc-200 gap-2">
-      {" "}
-      <span className="text-ink-secondary flex-shrink-0">{label}</span>{" "}
-      <span
-        className={cn(
-          "text-right max-w-[220px] break-words",
-          isEmpty ? "text-ink-secondary" : "text-ink-primary",
-        )}
-      >
-        {isEmpty ? "Not set" : <MakerName of={maker ? value : ""}>{Array.isArray(value) ? value.join(", ") : value}</MakerName>}
-      </span>{" "}
+      <span className="text-ink-secondary flex-shrink-0">{label}</span>
+      <span className="text-right max-w-[220px] break-words text-ink-primary">
+        <MakerName of={maker ? value : ""}>{Array.isArray(value) ? value.join(", ") : value}</MakerName>
+      </span>
     </div>
+  );
+}
+
+// Rows under one title, or nothing at all.
+function AccessPrefGroup({ title, rows }) {
+  if (!rows.some(([, value]) => accessPrefOnFile(value))) return null;
+  return (
+    <>
+      <AccessPrefsSubheading>{title}</AccessPrefsSubheading>
+      {rows.map(([label, value, maker]) => <AccessPrefRow key={label} label={label} value={value} maker={maker} />)}
+    </>
   );
 }
 
@@ -6064,22 +6066,20 @@ function AccessPrefsSodReadBlock({ p, sodInfo }) {
 function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hideNewSod = false }) {
   const code = (value) =>
     isAdmin || !value ? value : "Shown in the tech app on service day";
-  const hasHoa = ACCESS_PREFS_HOA_ROWS.some(([, key]) => p[key]);
+  const dates = (from, to) => (from || to) && `${dateInputValue(from) || "?"} – ${dateInputValue(to) || "?"}`;
   return (
     <div>
       {" "}
-      <SectionTitle>Access &amp; Preferences</SectionTitle>
+      <div className="mb-2 flex items-center justify-between gap-3"><SectionTitle className="!mb-0">Access</SectionTitle>
       {isAdmin && (
-        <Button className="mb-3 w-full sm:w-auto" onClick={onEdit} aria-label="Edit Access &amp; Preferences">Edit</Button>
-      )}
-      <AccessPrefsSubheading>Access</AccessPrefsSubheading>
+        <Button onClick={onEdit} aria-label="Edit Access &amp; Preferences">Edit</Button>
+      )}</div>
       {ACCESS_PREFS_SENSITIVE_ROWS.map(([label, key]) => (
         <AccessPrefRow key={key} label={label} value={code(p[key])} />
       ))}
 
-      <AccessPrefsSubheading>Pets</AccessPrefsSubheading>
       <AccessPrefRow label="Pet Count" value={p.pet_count ?? null} />
-      <AccessPrefRow label="Pet Details" value={p.pet_details} />
+      <AccessPrefRow label="Pets" value={p.pet_details} />
       <AccessPrefRow label="Pets Secured Plan" value={p.pets_secured_plan} />
       {accessPrefsFormatPetsStructured(p.pets_structured).map((line, i) => (
         <AccessPrefRow
@@ -6089,79 +6089,44 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hi
         />
       ))}
 
-      <AccessPrefsSubheading>Scheduling</AccessPrefsSubheading>
-      <AccessPrefRow
-        label="Preferred Day"
-        value={accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_DAY_OPTIONS, p.preferred_day)}
-      />
-      <AccessPrefRow
-        label="Preferred Time"
-        value={accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_TIME_OPTIONS, p.preferred_time)}
-      />
-      <AccessPrefRow
-        label="Contact Preference"
-        value={accessPrefsOptionLabel(ACCESS_PREFS_CONTACT_OPTIONS, p.contact_preference)}
-      />
-      {(p.blackout_start || p.blackout_end) && (
-        <AccessPrefRow
-          label="Blackout Dates"
-          value={`${dateInputValue(p.blackout_start) || "?"} – ${dateInputValue(p.blackout_end) || "?"}`}
-        />
-      )}
-      {awayWatchEnabled && (
-        <AccessPrefRow
-          label="Away Watch"
-          value={p.away_watch_from && p.away_watch_until ? `${dateInputValue(p.away_watch_from)} – ${dateInputValue(p.away_watch_until)}` : null}
-        />
-      )}
+      <AccessPrefGroup title="Scheduling" rows={[
+        ["Preferred Day", accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_DAY_OPTIONS, p.preferred_day)],
+        ["Preferred Time", accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_TIME_OPTIONS, p.preferred_time)],
+        ["Contact Preference", accessPrefsOptionLabel(ACCESS_PREFS_CONTACT_OPTIONS, p.contact_preference)],
+        ["Blackout Dates", dates(p.blackout_start, p.blackout_end)],
+        ["Away Watch", awayWatchEnabled && p.away_watch_from && p.away_watch_until && dates(p.away_watch_from, p.away_watch_until)],
+      ]} />
 
-      <AccessPrefsSubheading>Lawn &amp; Irrigation</AccessPrefsSubheading>
-      <AccessPrefRow
-        label="Irrigation System Type"
-        value={[].concat(p.irrigation_system_type ?? [])}
-      />
-      <AccessPrefRow label="Inches / Week" value={p.irrigation_inches_per_week} />
-      <AccessPrefRow label="Run Minutes / Zone" value={p.irrigation_run_minutes} />
-      <AccessPrefRow label="Watering Days" value={p.watering_days} />
-      <AccessPrefRow label="Controller Location" value={p.irrigation_controller_location} />
-      <AccessPrefRow label="Timer Brand" value={CONTROLLER_BRANDS[p.irrigation_controller_brand]} maker />
-      {p.irrigation_controller_brand === "hunter" && (
-        <AccessPrefRow label="Timer Model" value={CONTROLLER_MODELS[p.irrigation_controller_model]} />
-      )}
-      {controllerAsksAboutApp(p.irrigation_controller_brand, p.irrigation_controller_model) && (
-        <AccessPrefRow label="Runs From Phone App" value={CONTROLLER_APP_ANSWERS[p.irrigation_controller_app]} />
-      )}
-      <AccessPrefRow label="Zones" value={p.irrigation_zones} />
-      <AccessPrefRow label="Rain Sensor" value={p.rain_sensor ? "Yes" : "No"} />
-      <AccessPrefRow label="Irrigation Notes" value={p.irrigation_schedule_notes} />
-      <AccessPrefRow label="Irrigation Issues" value={p.irrigation_issues} />
-      <AccessPrefRow label="Mowing Days" value={p.mowing_days} />
-      <AccessPrefRow
-        label="Mowing Time"
-        value={accessPrefsOptionLabel(ACCESS_PREFS_MOWING_TIME_OPTIONS, p.mowing_time_of_day)}
-      />
-      <AccessPrefRow label="Mowing Notes" value={p.mowing_notes} />
+      <AccessPrefGroup title="Lawn & Irrigation" rows={[
+        ["Irrigation System Type", [].concat(p.irrigation_system_type ?? [])],
+        ["Inches / Week", p.irrigation_inches_per_week],
+        ["Run Minutes / Zone", p.irrigation_run_minutes],
+        ["Watering Days", p.watering_days],
+        ["Controller Location", p.irrigation_controller_location],
+        ["Timer Brand", CONTROLLER_BRANDS[p.irrigation_controller_brand], true],
+        ["Timer Model", p.irrigation_controller_brand === "hunter" && CONTROLLER_MODELS[p.irrigation_controller_model]],
+        ["Runs From Phone App", controllerAsksAboutApp(p.irrigation_controller_brand, p.irrigation_controller_model) && CONTROLLER_APP_ANSWERS[p.irrigation_controller_app]],
+        ["Zones", p.irrigation_zones],
+        ["Rain Sensor", p.rain_sensor && "Yes"],
+        ["Irrigation Notes", p.irrigation_schedule_notes],
+        ["Irrigation Issues", p.irrigation_issues],
+        ["Mowing Days", p.mowing_days],
+        ["Mowing Time", accessPrefsOptionLabel(ACCESS_PREFS_MOWING_TIME_OPTIONS, p.mowing_time_of_day)],
+        ["Mowing Notes", p.mowing_notes],
+      ]} />
 
       {isAdmin && !hideNewSod && <AccessPrefsSodReadBlock p={p} sodInfo={sodInfo} />}
 
-      {hasHoa && (
-        <>
-          <AccessPrefsSubheading>HOA</AccessPrefsSubheading>
-          {ACCESS_PREFS_HOA_ROWS.map(([label, key]) => (
-            <AccessPrefRow key={key} label={label} value={p[key]} />
-          ))}
-        </>
-      )}
+      <AccessPrefGroup title="HOA" rows={ACCESS_PREFS_HOA_ROWS.map(([label, key]) => [label, p[key]])} />
 
-      <AccessPrefsSubheading>Health &amp; Safety</AccessPrefsSubheading>
       <AccessPrefRow
-        label="Chemical Sensitivities"
+        label="Chemical sensitivity"
         value={p.chemical_sensitivities ? "Yes" : "No"}
       />
       {p.chemical_sensitivities && (
         <AccessPrefRow label="Sensitivity Details" value={p.chemical_sensitivity_details} />
       )}
-      <AccessPrefRow label="Special Instructions" value={p.special_instructions} />
+      <AccessPrefRow label="Instructions" value={p.special_instructions} />
     </div>
   );
 }
@@ -6744,8 +6709,8 @@ export function CustomerAccessCodesBlock({ customerId, onChanged }) {
   if (!codes) return null;
   return (
     <div className="mt-3" data-testid="access-codes-block">
-      <AccessPrefsSubheading>Access codes</AccessPrefsSubheading>
-      {!adding && <Button className="mb-3 w-full sm:w-auto" onClick={() => setAdding(true)}>Add a code</Button>}
+      <div className="mb-2 flex items-center justify-between gap-3"><SectionTitle className="!mb-0">Codes</SectionTitle>
+      {!adding && <Button aria-label="Add a code" onClick={() => setAdding(true)}>Add</Button>}</div>
       {adding && (
         <div className="mb-2">
           <AddCodeForm
@@ -6756,10 +6721,7 @@ export function CustomerAccessCodesBlock({ customerId, onChanged }) {
           />
         </div>
       )}
-      <div className="text-14 font-medium text-ink-secondary mb-1">Active</div>
-      {codes.active.length === 0 ? (
-        <div className="text-14 text-ink-secondary">No access codes on file.</div>
-      ) : (
+      {codes.active.length === 0 ? null : (
         <div className="grid gap-2">
           {codes.active.map((row) => (
             <ActiveCodeRow homes={codes?.properties || []} key={row.id} row={row} onRetire={(r) => post(`/${r.id}/retire`)} />
@@ -7131,11 +7093,49 @@ function CustomerProfileProperty({
     onCustomerMutation?.({ customerId, action: "update" });
     await reloadCustomer();
   };
+  const sqft = (value) => value && `${parseInt(value).toLocaleString()} sqft`;
+  const propertyFacts = [
+    ["Type", c.property?.type],
+    ["Lawn Type", c.property?.lawnType],
+    ["Property Sqft", sqft(c.property?.sqft)],
+    ["Lot Sqft", sqft(c.property?.lotSqft)],
+    ["Palm Count", c.property?.palmCount],
+    ["Pool", prefs.has_pool && "Yes"],
+    ["Irrigation", prefs.has_irrigation && "Yes"],
+  ].filter(([, value]) => value);
   return (
     <div className="c360-details-content">
+      <div className="c360-property-grid grid grid-cols-2 gap-5">
+        {" "}
+        <div>
+          {" "}
+          {propertyFacts.length > 0 && <SectionTitle>Property Details</SectionTitle>}
+          {propertyFacts.map(([label, val]) => (
+            <div key={label} className="flex justify-between py-1 text-14 border-b border-hairline border-zinc-200">
+              <span className="text-ink-secondary">{label}</span>
+              <span className="text-zinc-900 u-nums">{val}</span>
+            </div>
+          ))}
+        </div>{" "}
+        <div>
+          {" "}
+          <AccessPreferencesSection
+            customerId={customerId}
+            isAdmin={isAdmin}
+            prefs={prefs}
+            awayWatchEnabled={awayWatchEnabled}
+            properties={loadedProperties}
+            onSaved={handlePropertyChanged}
+          />
+          {/* Outside the Access & Preferences read/edit switch, so opening or closing that editor keeps a note draft. */}
+          {isAdmin && <HomeNoteSection request={adminFetch} path={`/admin/customers/${customerId}/home-note`} />}
+        </div>{" "}
+      </div>{" "}
+      {/* GET /admin/customers/:id/moves is requireAdmin: the card renders nothing until that read succeeds. */}
+      {isAdmin && <CustomerMovingCardV2 customerId={customerId} onChanged={reloadCustomer} />}
       {isAdmin && (
         <details className="c360-service-records c360-fold">
-          <summary>Property service tools & historical maps<ChevronDown size={16} aria-hidden="true" /></summary>
+          <summary>Maps and tools<ChevronDown size={16} aria-hidden="true" /></summary>
           <AdminPropertyTools customerId={customerId} />
         </details>
       )}
@@ -7157,57 +7157,6 @@ function CustomerProfileProperty({
           canEdit
         />
       )}
-      <div className="c360-property-grid grid grid-cols-2 gap-5">
-        {" "}
-        <div>
-          {" "}
-          <SectionTitle>Property Details</SectionTitle>
-          {[
-            ["Type", c.property?.type],
-            ["Lawn Type", c.property?.lawnType],
-            [
-              "Property Sqft",
-              c.property?.sqft
-                ? `${parseInt(c.property.sqft).toLocaleString()} sqft`
-                : null,
-            ],
-            [
-              "Lot Sqft",
-              c.property?.lotSqft
-                ? `${parseInt(c.property.lotSqft).toLocaleString()} sqft`
-                : null,
-            ],
-            ["Palm Count", c.property?.palmCount],
-            ["Pool", prefs.has_pool ? "Yes" : null],
-            ["Irrigation", prefs.has_irrigation ? "Yes" : null],
-          ].map(
-            ([label, val]) =>
-              val ? (
-                <div
-                  key={label}
-                  className="flex justify-between py-1 text-14 border-b border-hairline border-zinc-200"
-                >
-                  {" "}
-                  <span className="text-ink-secondary">{label}</span>{" "}
-                  <span className="text-zinc-900 u-nums">{val}</span>{" "}
-                </div>
-              ) : null,
-          )}
-        </div>{" "}
-        <div>
-          {" "}
-          <AccessPreferencesSection
-            customerId={customerId}
-            isAdmin={isAdmin}
-            prefs={prefs}
-            awayWatchEnabled={awayWatchEnabled}
-            properties={loadedProperties}
-            onSaved={handlePropertyChanged}
-          />
-          {/* Outside the Access & Preferences read/edit switch, so opening or closing that editor keeps a note draft. */}
-          {isAdmin && <HomeNoteSection request={adminFetch} path={`/admin/customers/${customerId}/home-note`} />}
-        </div>{" "}
-      </div>{" "}
     </div>
   );
 }
@@ -7219,9 +7168,10 @@ function CustomerProfileCompliance({
   nutrientLedger,
   nutrientRows,
 }) {
+  // A lawn with nothing recorded would read as rows of zeros.
+  if (!compliance.length && !nutrientRows.length) return null;
   return (
     <div>
-      {" "}
       {showLawnData && (
         <>
           <SectionTitle>Nutrient Ledger YTD</SectionTitle>{" "}
@@ -10051,7 +10001,6 @@ export default function Customer360ProfileV2({
         accountProperties={accountProperties}
         onSelectCustomer={guardedSelectCustomer}
         addressNeighbors={addressNeighbors}
-        reloadCustomer={reloadCustomer}
         addressReview={isAdmin ? (
           <CustomerGeocodeReviewPanel
             key={customerId}

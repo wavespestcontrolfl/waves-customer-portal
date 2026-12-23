@@ -117,55 +117,6 @@ describe('WaterIntakeBar irrigation honesty (owner 2026-08-04)', () => {
   });
 });
 
-describe('LawnTrends first-visit baseline (owner 2026-08-04)', () => {
-  it('no chartable series + a real score → baseline card, not silence', () => {
-    render(<LawnTrends trends={{}} baselineScore={74} hasNextVisit />);
-    expect(screen.getByText('Progress Tracking')).toBeInTheDocument();
-    expect(screen.getByText(/baseline at 74\/100/)).toBeInTheDocument();
-    expect(screen.getByText(/Starting with your next visit/)).toBeInTheDocument();
-  });
-
-  it('no scheduled next visit → the copy never promises one (codex P2 r3)', () => {
-    render(<LawnTrends trends={{}} baselineScore={74} />);
-    expect(screen.getByText('Progress Tracking')).toBeInTheDocument();
-    expect(screen.queryByText(/Starting with your next visit/)).not.toBeInTheDocument();
-    expect(screen.getByText(/When your lawn is next assessed/)).toBeInTheDocument();
-  });
-
-  it('no score → still renders nothing (an unscored visit makes no baseline claim)', () => {
-    const { container } = render(<LawnTrends trends={{}} />);
-    expect(container).toBeEmptyDOMElement();
-    // Empty string coerces to a finite 0 — must read as missing, never as
-    // "baseline at 0/100" (codex P2 r5).
-    const { container: empty } = render(<LawnTrends trends={{}} baselineScore="" />);
-    expect(empty).toBeEmptyDOMElement();
-  });
-
-  it('real trends render charts, never the baseline card', () => {
-    const overall = [
-      { date: '2026-06-01', label: 'Jun 1', value: 62 },
-      { date: '2026-07-01', label: 'Jul 1', value: 70 },
-    ];
-    render(<LawnTrends trends={{ overall }} baselineScore={70} />);
-    expect(screen.getByText('Lawn Health Trend')).toBeInTheDocument();
-    expect(screen.queryByText('Progress Tracking')).not.toBeInTheDocument();
-  });
-
-  it('a payload with the color series left out (photos in different light) draws no Color & Vigor chart and keeps the others', () => {
-    const points = [
-      { date: '2026-06-01', label: 'Jun 1', value: 62 },
-      { date: '2026-07-01', label: 'Jul 1', value: 70 },
-    ];
-    const { unmount } = render(<LawnTrends trends={{ overall: points, weed: points }} baselineScore={70} />);
-    expect(screen.queryByText('Color & Vigor')).not.toBeInTheDocument();
-    expect(screen.getByText('Weed control')).toBeInTheDocument();
-    expect(screen.getByText('Lawn Health Trend')).toBeInTheDocument();
-    unmount();
-    render(<LawnTrends trends={{ overall: points, color: points }} baselineScore={70} />);
-    expect(screen.getByText('Color & Vigor')).toBeInTheDocument();
-  });
-});
-
 describe('LawnTrends mowing band honesty', () => {
   const mowing = [
     { date: '2026-05-26', value: 3.2 },
@@ -311,16 +262,13 @@ describe('WaterIntakeBar week-plan aftercare credit (codex gh-r14)', () => {
 });
 
 describe('Stacked lawn trends', () => {
-  it('explains each score and keeps metric cards in one column', () => {
-    const points = [{ label: 'Jul 10', value: 81 }, { label: 'Sep 5', value: 83 }];
-    const { container } = render(<LawnTrends trends={{ overall: points, weed: points, coverage: points, color: points, stress: points }} />);
-    expect(screen.getAllByText('What this means')).toHaveLength(5);
-    expect(screen.queryByText('higher is better')).toBeNull();
-    expect(screen.queryByText('Your overall lawn score across recent visits.')).toBeNull();
-    expect(screen.getAllByText('Latest reading: 83. Previous reading: 81.')).toHaveLength(5);
-    const grid = [...container.querySelectorAll('div')].find((node) => node.style.display === 'grid' && node.style.gridTemplateColumns === 'minmax(0, 1fr)');
-    expect(grid).toBeTruthy();
-    expect(grid.children).toHaveLength(4);
+  it('explains each measured history, keeps the cards in one column, and draws no score series', () => {
+    const points = [{ label: 'Jul 10', value: 3.5 }, { label: 'Sep 5', value: 4 }];
+    const { container } = render(<LawnTrends trends={{ waterGap: points, mowing: points, overall: points, weed: points, coverage: points, color: points, stress: points }} />);
+    expect(screen.getAllByText('What this means')).toHaveLength(2);
+    expect(screen.getAllByText('Latest reading: 4". Previous reading: 3.5".')).toHaveLength(2);
+    expect(container.textContent).not.toMatch(/score|Weed|Color|Coverage|Stress|Health/);
+    expect(container.querySelector('.lawn-trend-grid').children).toHaveLength(2);
   });
 });
 

@@ -2504,41 +2504,8 @@
 .lawn-assessment-layout-no-trend {
   grid-template-columns: 1fr;
 }
-.lawn-overall-score {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--wash);
-}
-.lawn-overall-score > span {
-  color: var(--text);
-  font-size: 34px;
-  line-height: 1;
-  font-weight: 700;
-}
-.lawn-overall-score strong,
-.lawn-overall-score em {
-  display: block;
-  font-style: normal;
-}
-.lawn-overall-score strong {
-  color: var(--text);
-  font-size: 14px;
-  line-height: 1.2;
-}
-.lawn-overall-score em {
-  margin-top: 2px;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.2;
-}
 .lawn-profile-line,
-.lawn-water-line,
-.lawn-before-after-line {
+.lawn-water-line {
   margin-top: 12px;
   color: var(--muted);
   font-size: 14px;
@@ -2564,47 +2531,6 @@
 .lawn-mowing-height[data-mowing-status="below"] {
   border-color: var(--red);
   color: var(--red);
-}
-.lawn-trend-chart {
-  width: 100%;
-  max-width: 420px;
-  justify-self: end;
-}
-.lawn-health-line {
-  stroke: var(--sr-tok-glass-navy);
-  stroke-width: 1.6;
-}
-.lawn-health-point {
-  fill: #fff;
-  stroke: var(--sr-tok-glass-navy);
-  stroke-width: 1.5;
-}
-.pressure-point-hit:hover .lawn-health-point,
-.pressure-point-hit:focus .lawn-health-point {
-  fill: var(--wash);
-  stroke-width: 2.4;
-}
-.lawn-score-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 1px;
-  margin-top: 16px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--line);
-}
-.lawn-score-cell {
-  min-height: 82px;
-  background: #fff;
-  padding: 12px;
-}
-.lawn-score-value {
-  margin-top: 8px;
-  color: var(--text);
-  font-size: 20px;
-  line-height: 1.1;
-  font-weight: 700;
 }
 .lawn-photo-strip {
   display: grid;
@@ -2894,7 +2820,6 @@
 .executive-status-grid,
 .defense-status-grid,
 .receipt-grid,
-.lawn-score-grid,
 .hero-condition-row,
 .hero-reentry-status .reentry-target-grid {
   border-radius: 10px;
@@ -2917,7 +2842,6 @@
 .applied-product-card,
 .when-to-text,
 .one-thing-detail > div,
-.lawn-overall-score,
 .lawn-photo-strip figure,
 .review-request-card .review-cta,
 .cross-sell-card .cross-sell-cta {
@@ -3021,8 +2945,7 @@
   .readiness-card-header { flex-direction: column; }
   .sr-pressure { justify-self: stretch; }
   .sr-band { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sr-grid-2, .sr-grid-3, .sr-advisory, .service-status-grid, .readiness-facts, .supporting-detail-grid, .executive-status-grid, .defense-status-grid, .receipt-grid, .one-thing-detail, .lawn-score-grid, .lawn-program-facts, .lawn-assessment-layout { grid-template-columns: 1fr; }
-  .lawn-trend-chart { justify-self: stretch; max-width: none; }
+  .sr-grid-2, .sr-grid-3, .sr-advisory, .service-status-grid, .readiness-facts, .supporting-detail-grid, .executive-status-grid, .defense-status-grid, .receipt-grid, .one-thing-detail, .lawn-program-facts, .lawn-assessment-layout { grid-template-columns: 1fr; }
   .lawn-photo-strip { grid-template-columns: 1fr; }
   .premium-section-header { flex-direction: column; }
   .sr-row { grid-template-columns: 1fr; }

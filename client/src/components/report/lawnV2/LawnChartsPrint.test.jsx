@@ -20,7 +20,7 @@ describe('Lawn charts animate on scroll-in via IntersectionObserver', () => {
         <>
           <WaterIntakeBar water={{ rainInches: 0.75, irrigationInches: 0.5, targetInches: 1.0, status: 'good' }} />
           <RainLast7DaysChart days={[{ d: 'Mon', in: 0.5 }, { d: 'Tue', in: 0.25 }]} />
-          <LawnTrendChart title="Score" points={[{ label: 'Aug', value: 70 }, { label: 'Sep', value: 84 }]} />
+          <LawnTrendChart title="Mowing Height" points={[{ label: 'Aug', value: 70 }, { label: 'Sep', value: 84 }]} />
         </>,
       );
       const rainBar = container.querySelector('[title="Rain"]');
@@ -49,7 +49,7 @@ describe('Lawn charts animate on scroll-in via IntersectionObserver', () => {
         <>
           <WaterIntakeBar water={{ rainInches: 0.75, irrigationInches: 0.5, targetInches: 1.0, status: 'good' }} />
           <RainLast7DaysChart days={[{ d: 'Mon', in: 0.5 }, { d: 'Tue', in: 0.25 }]} />
-          <LawnTrendChart title="Score" points={[{ label: 'Aug', value: 70 }, { label: 'Sep', value: 84 }]} />
+          <LawnTrendChart title="Mowing Height" points={[{ label: 'Aug', value: 70 }, { label: 'Sep', value: 84 }]} />
         </>,
       );
       const rainBar = container.querySelector('[title="Rain"]');

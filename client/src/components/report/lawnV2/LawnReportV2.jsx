@@ -7,7 +7,7 @@
 //
 // Honest-copy rules baked in here are presentation-side guards only — the real
 // guards live server-side (rain-unknown gating, no over-diagnosis, "we don't mow"):
-//   - A null/undefined score renders as "Tracking", never 0.
+//   - No score, rating or grade of any kind (owner 2026-12-22).
 //   - Charts hide themselves when their inputs are missing, rather than drawing empty.
 
 import { useRef, useState, useEffect, useContext } from 'react';
@@ -38,8 +38,7 @@ const CARD = COLORS.white;
 const TAN = '#F2EEE0';
 
 // ── Status system ─────────────────────────────────────────────────────────────
-// One vocabulary shared by the overall score, the diagnosis cards, water, and
-// mowing. Customer-safe words only — never "diseased", "infestation", etc.
+// One vocabulary shared by the finding cards, water, and mowing. Customer-safe words only — never "diseased", "infestation", etc.
 export const STATUS = {
   strong: { label: 'Strong', color: COLORS.glassNavy },
   healthy: { label: 'Healthy', color: COLORS.glassNavy },
@@ -66,24 +65,12 @@ export function statusMeta(key) {
   return STATUS[key] || STATUS.tracking;
 }
 
-// Coerce a score to a finite number, treating null / undefined / '' as UNKNOWN
-// (NaN) rather than 0. Guards the Number(null) === 0 trap: a DB NULL / unassessed
-// category must read "Tracking", never a red 0. (Same lesson as V1 lawnScoreValue.)
-export function toScore(value) {
+// Coerce a reading to a finite number, treating null / undefined / '' as UNKNOWN
+// (NaN) rather than 0 (the Number(null) === 0 trap).
+function toReading(value) {
   if (value === null || value === undefined || value === '') return NaN;
   const n = Number(value);
   return Number.isFinite(n) ? n : NaN;
-}
-
-// Score (0-100) → status band. Matches the existing lawnScoreLabel thresholds
-// (85 / 70 / 55) so V1 and V2 never disagree. Null/NaN → "tracking".
-export function scoreStatus(value) {
-  const n = toScore(value);
-  if (!Number.isFinite(n)) return 'tracking';
-  if (n >= 85) return 'strong';
-  if (n >= 70) return 'healthy';
-  if (n >= 55) return 'watch';
-  return 'needs_attention';
 }
 
 const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
@@ -131,64 +118,6 @@ function useInViewOnce(threshold = 0.35) {
     return () => obs.disconnect();
   }, [reduce, inView, threshold]);
   return [ref, reduce || inView];
-}
-
-// Counts the displayed number up in step with the ring draw-in; snaps straight
-// to the final value for print / reduced motion.
-function useCountUp(target, run, duration = 900) {
-  const reduce = useSettled();
-  const [shown, setShown] = useState(reduce ? target : 0);
-  useEffect(() => {
-    if (!Number.isFinite(target)) return undefined;
-    if (reduce || !run) { setShown(reduce ? target : 0); return undefined; }
-    let raf;
-    const t0 = performance.now();
-    const tick = (t) => {
-      const p = Math.min(1, (t - t0) / duration);
-      setShown(target * (1 - Math.pow(1 - p, 3)));
-      if (p < 1) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [target, run, reduce, duration]);
-  // Settled reads the target directly: the print flush commits synchronously
-  // and must not wait on the effect above to copy it into state.
-  return reduce ? target : shown;
-}
-
-// Circular score ring. value null → renders a muted "—" with the tracking color.
-// The arc fills on mount (animated strokeDashoffset).
-export function ScoreRing({ value, size = 120, stroke = 10, status }) {
-  const [ringRef, ringInView] = useInViewOnce(0.4);
-  const printing = usePrintRequested();
-  const n = toScore(value);
-  const known = Number.isFinite(n);
-  const shown = useCountUp(known ? Math.round(n) : 0, known && ringInView);
-  const meta = statusMeta(status || (known ? scoreStatus(n) : 'tracking'));
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
-  const pct = known ? clamp(n) / 100 : 0;
-  const offset = c * (1 - pct);
-  return (
-    <svg ref={ringRef} width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img"
-         aria-label={known ? `Score ${Math.round(n)} of 100` : 'Not yet scored'}>
-      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={BORDER} strokeWidth={stroke} />
-      {known && (
-        <circle
-          cx={size / 2} cy={size / 2} r={r} fill="none"
-          stroke={meta.color} strokeWidth={stroke} strokeLinecap="round"
-          strokeDasharray={c} strokeDashoffset={ringInView ? offset : c}
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
-          style={{ transition: printing ? 'none' : 'stroke-dashoffset 0.9s cubic-bezier(0.4,0,0.2,1)' }}
-        />
-      )}
-      <text x="50%" y="50%" dominantBaseline="central" textAnchor="middle"
-            style={{ fontFamily: FONTS.heading, fontWeight: 700, fill: known ? TEXT : MUTED }}
-            fontSize={size * 0.3}>
-        {known ? Math.round(shown) : '—'}
-      </text>
-    </svg>
-  );
 }
 
 // Watch / Attention / Urgent pills pulse their dot (owner 2026-07-21) so the
@@ -263,37 +192,35 @@ export function nextVisitSentence(nextVisit) {
     : null;
 }
 
+// The snapshot's title: what the visit found, or a plain title when no finding leads.
+function SnapshotTitle({ headline, children }) {
+  return (
+    <div style={{ minWidth: 0 }}>
+      {headline ? (
+        <div data-gt="eyebrow" style={{ fontSize: 14, textTransform: 'uppercase', letterSpacing: '0.08em', color: MUTED, fontWeight: 700, marginBottom: 4 }}>
+          What we found today
+        </div>
+      ) : null}
+      <h2 className="sr-v2-hero-title" style={{ fontFamily: FONTS.serif, fontSize: 20, fontWeight: 500, lineHeight: 1.2, color: TEXT, margin: '0 0 8px' }}>
+        {headline || 'What we found today'}
+      </h2>
+      {children}
+    </div>
+  );
+}
+
 export function LawnSnapshotHero({ snapshot = {}, children }) {
-  const { overallScore, statusHeadline, scoreExplanation, rootCause, seasonalNote, todaysFocus = [], watching = [], wavesNext, customerAction, noActionNeeded, nextVisit } = snapshot;
-  const status = snapshot.status || scoreStatus(overallScore);
+  const { statusHeadline, rootCause, seasonalNote, todaysFocus = [], watching = [], wavesNext, customerAction, noActionNeeded, nextVisit } = snapshot;
   const nextVisitText = nextVisitSentence(nextVisit);
   return (
     <Card style={{ background: TAN }}>
-      <div className="report-template-column" style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
-        <div style={{ flex: 'none' }}>
-          <ScoreRing value={overallScore} status={status} size={116} />
-        </div>
-        {/* flex-basis 220 (not min-width 220) keeps the "wrap under the ring
-            below ~220px of room" behavior while letting the column shrink once
-            it HAS wrapped — a hard 220px floor overflowed the card on a 320px
-            phone. */}
-        <div style={{ flex: '1 1 220px', minWidth: 0 }}>
-          <div data-gt="eyebrow" style={{ fontSize: 14, textTransform: 'uppercase', letterSpacing: '0.08em', color: MUTED, fontWeight: 700, marginBottom: 4 }}>
-            Overall Lawn Status
+      <SnapshotTitle headline={statusHeadline}>
+        {todaysFocus.length ? (
+          <div style={{ fontSize: 14, color: MUTED, lineHeight: 1.5 }}>
+            <strong style={{ color: BODY }}>Today&apos;s focus:</strong> {todaysFocus.join(' · ')}
           </div>
-          <h2 className="sr-v2-hero-title" style={{ fontFamily: FONTS.serif, fontSize: 20, fontWeight: 500, lineHeight: 1.2, color: TEXT, margin: '0 0 8px' }}>
-            {statusHeadline || statusMeta(status).label}
-          </h2>
-          {scoreExplanation ? (
-            <p style={{ fontSize: 14, color: BODY, lineHeight: 1.5, margin: '0 0 6px' }}>{scoreExplanation}</p>
-          ) : null}
-          {todaysFocus.length ? (
-            <div style={{ fontSize: 14, color: MUTED, lineHeight: 1.5 }}>
-              <strong style={{ color: BODY }}>Today&apos;s focus:</strong> {todaysFocus.join(' · ')}
-            </div>
-          ) : null}
-        </div>
-      </div>
+        ) : null}
+      </SnapshotTitle>
 
       {/* Root cause — the connected "what's driving it" read. */}
       {rootCause ? (
@@ -356,7 +283,7 @@ export function sinceLastLabel(sinceLast) {
 
 // ── 1b. Lead ────────────────────────────────────────────
 // The above-the-fold block when the payload carries reportV2.lead (server:
-// lawn-report-lead.js). One owner per fact: the score ring + headline, why, an
+// lawn-report-lead.js). One owner per fact: the headline, why, an
 // what we applied, the homeowner's part, and ONE next
 // visit line (date + the lead's reason). It replaces the hero AND the follow-up
 // card, so there is no Today's focus, "What's driving it" box, watching list,
@@ -367,7 +294,6 @@ export function sinceLastLabel(sinceLast) {
 // lead.techParagraph (GATE_LAWN_TECH_PARAGRAPH) is "From your technician": a
 // frozen paragraph printed as given, right under what was applied today.
 export function LawnLeadCard({ lead = {}, snapshot = {}, style = null }) {
-  const status = snapshot.status || scoreStatus(snapshot.overallScore);
   const yourPart = Array.isArray(lead.yourPart) ? lead.yourPart.filter(Boolean) : [];
   const visitDate = nextVisitSentence(snapshot.nextVisit);
   const nextVisit = [visitDate, lead.next].filter(Boolean).join(' — ');
@@ -375,20 +301,9 @@ export function LawnLeadCard({ lead = {}, snapshot = {}, style = null }) {
   return (
     <div data-testid="lawn-lead-region">
       <Card style={{ background: TAN, ...(style || {}) }}>
-        <div className="report-template-column" style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ flex: 'none' }}>
-            <ScoreRing value={snapshot.overallScore} status={status} size={116} />
-          </div>
-          <div style={{ flex: '1 1 220px', minWidth: 0 }}>
-            <div data-gt="eyebrow" style={{ fontSize: 14, textTransform: 'uppercase', letterSpacing: '0.08em', color: MUTED, fontWeight: 700, marginBottom: 4 }}>
-              Overall Lawn Status
-            </div>
-            <h2 className="sr-v2-hero-title" style={{ fontFamily: FONTS.serif, fontSize: 20, fontWeight: 500, lineHeight: 1.2, color: TEXT, margin: '0 0 8px' }}>
-              {lead.headline || statusMeta(status).label}
-            </h2>
-            {lead.why ? <p style={{ fontSize: 16, color: BODY, lineHeight: 1.5, margin: '0 0 6px' }}>{lead.why}</p> : null}
-          </div>
-        </div>
+        <SnapshotTitle headline={lead.headline}>
+          {lead.why ? <p style={{ fontSize: 16, color: BODY, lineHeight: 1.5, margin: '0 0 6px' }}>{lead.why}</p> : null}
+        </SnapshotTitle>
 
         {sinceLastLines.length ? (
           <div data-testid="lawn-since-last" className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
@@ -519,7 +434,7 @@ export function KeyLine({ label, value, dot, valueSize = 14.5 }) {
   );
 }
 
-// ── 2. Photo diagnosis cards ────────────────────────────────────────────────────
+// ── 2. Photos ────────────────────────────────────────────────────
 // Field photos as a horizontal strip + ONE consolidated analysis across all photos
 // (never the per-photo vision blurbs). Renders above the Photo Diagnosis scores.
 function SliderArrow({ dir, onClick, disabled }) {
@@ -694,113 +609,6 @@ export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, 
   );
 }
 
-// Plain-English definition of each category — shown in an expandable "What this means".
-// Damage Signals explicitly states it's PATTERNS to watch, never a confirmed diagnosis.
-// Richer per-category detail for the dropdown: what it measures + what drives it.
-// The plain-language per-visit read (c.explanation) is shown above these.
-const CATEGORY_DETAIL = {
-  coverage: {
-    measures: 'How full and evenly covered the lawn is — thick turf with few bare or thinning spots scores high.',
-    affects: 'Thinning usually traces back to shade, foot traffic, mowing too short, or pests. Even coverage is the foundation the rest of the lawn builds on.',
-  },
-  color_vigor: {
-    measures: 'How healthy and consistent the lawn’s color looks. Yellowing, browning, or patchy color lowers it.',
-    affects: 'Color responds to nitrogen, iron, water, and temperature — and naturally fades in the cooler months, so we read it against the season before flagging anything.',
-  },
-  weed_pressure: {
-    measures: 'How clear the lawn is of weeds — fewer weeds competing with the turf scores higher.',
-    affects: 'Weeds move in wherever turf is thin or stressed, so weed pressure and coverage tend to move together. Thick, healthy turf is the best long-term weed control.',
-  },
-  water_moisture_stress: {
-    measures: 'Whether the lawn looks too wet or too dry — read from visible moisture signs (mushrooms, algae, damp or dry patches) alongside the week’s rain-plus-irrigation balance.',
-    affects: 'Both extremes hurt: too much water invites fungus and weeds, too little browns the turf. Uneven sprinkler coverage often shows as dry spots even when the weekly total looks fine.',
-  },
-  damage_disease_signals: {
-    measures: 'Visual stress patterns worth keeping an eye on — irregular dead or thinning patches, fungus-like rings, or insect-type damage.',
-    affects: 'These are early signals to monitor, not a confirmed problem. Your technician confirms the cause on site before any treatment, so we never diagnose from a photo alone.',
-  },
-};
-
-export function VisualDiagnosisCards({ categories = [], lead = false, scoreExplanation = null }) {
-  const print = usePrint();
-  const [barsRef, mounted] = useInViewOnce(0.25);
-  const cats = categories.filter(Boolean);
-  if (!cats.length) return null;
-  return (
-    <Card>
-      <CardTitle sub={lead ? (scoreExplanation || 'Scored from today’s photos. Tap a row for details.') : 'Five diagnostic categories scored from today’s field photos with AI-assisted image analysis and verified by your technician. Tap a row for details.'}>Turf Health Analysis</CardTitle>
-      {/* Visual-primary rows: the score ring + bar + status carry the read at a glance;
-          the plain-language detail lives in the dropdown. */}
-      {/* minmax(0, 1fr), not the implicit auto track: an auto track is sized to
-          its items' MIN-CONTENT width, and the header row's floor (ring + the
-          label's longest word + the nowrap status pill) is ~255px — wider than
-          the ~229px a phone-width card offers. The track won the sizing, so the
-          rows overflowed the card's right padding and the whole block read as
-          shoved right (owner iPhone report 2026-08-02). */}
-      <div ref={barsRef} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8 }}>
-        {cats.map((c, i) => {
-          const status = c.status || scoreStatus(c.score);
-          const meta = statusMeta(status);
-          const known = Number.isFinite(toScore(c.score));
-          const pct = known ? Math.max(4, Math.min(100, toScore(c.score))) : 0;
-          const detail = CATEGORY_DETAIL[c.key];
-          const sawValue = c.explanation || (known ? null : 'Not clearly visible in today’s photos.');
-          // Header row — the visual read: ring + label + status pill + score bar.
-          // alignItems flex-start + flex:none on the pill so a two-line label
-          // ("Stress / Damage Signals" at phone widths) doesn't shove the pill
-          // out of alignment (owner iPhone report 2026-07-28).
-          const headerRow = (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '12px 14px' }}>
-              <div style={{ flex: 'none' }}>
-                <ScoreRing value={c.score} status={status} size={54} stroke={6} />
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                  <div style={{ flex: '1 1 auto', minWidth: 0, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16, color: TEXT, lineHeight: 1.15 }}>{c.label}</div>
-                  <div style={{ flex: 'none' }}><StatusPill status={status} small /></div>
-                </div>
-                {/* score bar — the primary visual read of where this sits 0–100 */}
-                <div style={{ marginTop: 10, height: 7, borderRadius: 999, background: '#F1EEE6', overflow: 'hidden' }}>
-                  {known ? <div style={{ width: mounted ? `${pct}%` : '0%', height: '100%', background: meta.color, borderRadius: 999, transition: `width 0.8s cubic-bezier(0.34,1.56,0.64,1) ${0.15 + i * 0.09}s` }} /> : null}
-                </div>
-              </div>
-            </div>
-          );
-          if (!detail) {
-            return (
-              <div key={c.key} className="lawn-glass-inner lawn-glass-accent-left" style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD }}>
-                {headerRow}
-              </div>
-            );
-          }
-          // The whole row is the toggle: the card title says "Tap a row for
-          // details", but only the small "What this means" line used to be
-          // tappable — on a phone the row read as broken (owner iPhone report
-          // 2026-07-28). The summary now wraps the full header.
-          return (
-            <details key={c.key} open={print} className="lawn-glass-inner lawn-glass-accent-left" style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD }}>
-              <summary style={{ cursor: 'pointer', listStyle: 'none', WebkitTapHighlightColor: 'transparent' }}>
-                {headerRow}
-                <div style={{ borderTop: `1px solid ${BORDER}`, padding: '9px 14px', fontSize: 14, fontWeight: 700, color: MUTED }}>
-                  What this means
-                  {/* listStyle:none removes the native disclosure triangle —
-                      keep a visible expand affordance in its place. */}
-                  <span aria-hidden="true" style={{ marginLeft: 6, fontSize: 14 }}>▾</span>
-                </div>
-              </summary>
-              <div style={{ display: 'grid', gap: 8, padding: '2px 14px 12px' }}>
-                {sawValue ? <InsightLine label="What we saw" value={sawValue} strong /> : null}
-                <InsightLine label="What this measures" value={detail.measures} />
-                <InsightLine label="What affects it" value={detail.affects} />
-              </div>
-            </details>
-          );
-        })}
-      </div>
-    </Card>
-  );
-}
-
 // ── 2b. Top insights (cause → effect → action) ──────────────────────────────────
 const INSIGHT_CONFIDENCE = {
   measured: 'Measured on site',
@@ -818,15 +626,16 @@ const sameText = (a, b) => {
   return Boolean(x && y && (x === y || x.includes(y) || y.includes(x)));
 };
 
-export function LawnInsightCards({ insights = [], limit = 3, lead = null }) {
+// Every finding prints: no other part of the report lists the ones past the third (owner 2026-12-22).
+// `intro` is the root-cause sentence, for a page with no lead card to print it.
+export function LawnInsightCards({ insights = [], intro = null, lead = null }) {
   const print = usePrint();
   // The browser print pass (Report Tools "Print", Cmd+P) over the live page
   // opens the expanders too, not only ?mode=pdf/static (codex P1 #5517 r1).
   const printRequested = usePrintRequested();
   const printOpen = print || printRequested;
   const top = [...insights.filter(Boolean)]
-    .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99))
-    .slice(0, limit);
+    .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99));
   if (!top.length) return null;
   // Lead mode: a healthy report's only card is the 'overall' reassurance, which
   // the lead's headline already says, so the whole card is left out.
@@ -834,6 +643,7 @@ export function LawnInsightCards({ insights = [], limit = 3, lead = null }) {
   return (
     <Card>
       <CardTitle sub={lead ? null : 'Your technician’s key findings from today’s inspection, ranked by priority — what we found, why it matters, and the treatment plan for each.'}>{lead ? 'Priority findings' : 'Priority Findings & Action Plan'}</CardTitle>
+      {intro ? <p className="sr-v2-body" style={{ margin: '0 0 12px', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{intro}</p> : null}
       {/* minmax(0, 1fr) for the same reason as the diagnosis rows: an auto track
           sized to the headline's longest word + the status pill blew past the
           card on a 320px phone. */}
@@ -1670,14 +1480,14 @@ export function LawnVisitTimeline({ timeline = {} }) {
 }
 
 // ── 6. Trends across visits ──────────────────────────────────────────────────────
-// Reusable line chart. points = [{ label, value }]. Needs 2+ scored points to draw
+// Reusable line chart. points = [{ label, value }]. Needs 2+ readings to draw
 // (a single visit has no trend — matches V1, which hides the trend until 2+ visits).
 export function LawnTrendChart({ title, sub, points = [], domain, unit = '', accent = COLORS.glassNavy, zeroLine = false, band = null, compact = false, footnote = null, explanation = null }) {
   const { print, instant } = useChartPrintState();
   const [chartRef, mounted] = useInViewOnce(0.25);
   const [active, setActive] = useState(null);
   const gidRef = useRef(`lg-${Math.random().toString(36).slice(2)}`);
-  const pts = (points || []).map((p) => ({ label: p.label, value: toScore(p.value) }))
+  const pts = (points || []).map((p) => ({ label: p.label, value: toReading(p.value) }))
     .filter((p) => Number.isFinite(p.value));
   if (pts.length < 2) return null;
 
@@ -1773,13 +1583,13 @@ export function LawnTrendChart({ title, sub, points = [], domain, unit = '', acc
 }
 
 // Picks an accent color for a trend's latest point so the line reads at a glance.
-function scoreAccent(v) { return statusMeta(scoreStatus(v)).color; }
 function bandAccent(v, lo, hi) { return v >= lo && v <= hi ? COLORS.glassNavy : COLORS.glassNavy; }
 function gapAccent(v) { return Math.abs(Number(v)) <= 0.25 ? COLORS.glassNavy : COLORS.glassNavy; }
-const lastVal = (pts = []) => { const f = [...pts].reverse().find((p) => Number.isFinite(toScore(p.value))); return f ? toScore(f.value) : NaN; };
+const lastVal = (pts = []) => { const f = [...pts].reverse().find((p) => Number.isFinite(toReading(p.value))); return f ? toReading(f.value) : NaN; };
 
-export function LawnTrends({ trends = {}, baselineScore = null, hasNextVisit = false }) {
-  const { overall, waterGap, mowing, weed, stress, coverage, color, seasonalNote } = trends;
+// The measured histories only: water against the target, and mowing height.
+export function LawnTrends({ trends = {} }) {
+  const { waterGap, mowing } = trends;
   // The server emits [null, null] when no ideal band is known for the grass —
   // a destructure default only covers undefined, so [null, null] used to ride
   // through bandAccent (v >= null && v <= null → false) and paint a false
@@ -1790,7 +1600,6 @@ export function LawnTrends({ trends = {}, baselineScore = null, hasNextVisit = f
   // that produced the false accent in the first place
   const mowingBand = (rawBand[0] != null && rawBand[1] != null
     && Number.isFinite(Number(rawBand[0])) && Number.isFinite(Number(rawBand[1]))) ? rawBand : null;
-  const hasOverall = (overall || []).filter((p) => Number.isFinite(toScore(p.value))).length >= 2;
   const minis = [
     waterGap && { key: 'water', title: 'Water Gap', explanation: 'This compares recorded water with the weekly target. Zero is on target; negative values indicate a shortfall and positive values indicate a surplus.', sub: 'vs. weekly target', points: waterGap, unit: '"', zeroLine: true, accent: gapAccent(lastVal(waterGap)) },
     mowing && {
@@ -1805,52 +1614,16 @@ export function LawnTrends({ trends = {}, baselineScore = null, hasNextVisit = f
       // takes the neutral slate used for 'tracking' states
       accent: mowingBand ? bandAccent(lastVal(mowing), mowingBand[0], mowingBand[1]) : COLORS.grayMid,
     },
-    weed && { key: 'weed', title: 'Weed control', explanation: 'This score tracks how clear the lawn is of weeds. A rising score means less visible weed coverage.', points: weed, domain: [0, 100], accent: scoreAccent(lastVal(weed)) },
-    coverage && { key: 'cov', title: 'Turf Coverage', explanation: 'This score tracks how full and evenly covered the lawn is. A rising score means fewer bare or thin areas.', points: coverage, domain: [0, 100], accent: scoreAccent(lastVal(coverage)) },
-    color && { key: 'color', title: 'Color & Vigor', explanation: 'This score tracks the lawn’s color and visible vigor. A drop can reflect seasonal changes or stress; color alone does not identify the cause.', points: color, domain: [0, 100], accent: scoreAccent(lastVal(color)) },
-    stress && { key: 'stress', title: 'Stress / Damage', explanation: 'This is a condition score: a rising score means fewer visible stress or damage signs. It does not confirm a disease or insect diagnosis.', points: stress, domain: [0, 100], accent: scoreAccent(lastVal(stress)) },
-  ].filter(Boolean).filter((m) => (m.points || []).filter((p) => Number.isFinite(toScore(p.value))).length >= 2);
+  ].filter(Boolean).filter((m) => (m.points || []).filter((p) => Number.isFinite(toReading(p.value))).length >= 2);
 
-  // First scored visit: nothing charts yet (every series needs 2+ visits — a
-  // single point is not a trend), but silence read as "the charts went away"
-  // (owner 2026-08-04). Tell the customer the baseline is set and trends
-  // start next visit. Only with a real score — an unscored visit stays silent.
-  if (!hasOverall && !minis.length) {
-    // null-check BEFORE Number(): Number(null) === 0 is finite — the same
-    // trap the mowing band guard above documents.
-    if (baselineScore == null || baselineScore === '' || !Number.isFinite(Number(baselineScore))) return null;
-    // "Starting with your next visit" only when the payload backs a real
-    // next visit (the server omits snapshot.nextVisit when it can't) — a
-    // one-time visit must not promise a visit that isn't scheduled
-    // (codex P2 r3).
-    return (
-      <Card>
-        <CardTitle sub="Visit-to-visit progress for your lawn.">Progress Tracking</CardTitle>
-        <p style={{ margin: 0, fontSize: 14, color: BODY, lineHeight: 1.55 }}>
-          Today’s visit sets your lawn’s baseline at {Math.round(Number(baselineScore))}/100.
-          {hasNextVisit
-            ? ' Starting with your next visit, this section will chart how your overall score, color, coverage, weeds, and stress signals move over time.'
-            : ' When your lawn is next assessed, this section will chart how your overall score, color, coverage, weeds, and stress signals move over time.'}
-        </p>
-      </Card>
-    );
-  }
+  if (!minis.length) return null;
+  /* Keep one metric per row at every viewport width. */
   return (
-    <>
-      {hasOverall ? (
-        <LawnTrendChart title="Lawn Health Trend" explanation="This combines the recorded lawn-condition scores into an overall score out of 100. Compare changes over time alongside the individual categories below."
-          points={overall} domain={[0, 100]} accent={scoreAccent(lastVal(overall))}
-          footnote={seasonalNote} />
-      ) : null}
-      {minis.length ? (
-        /* Keep one metric per row at every viewport width. */
-        <div className="lawn-trend-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 16, marginBottom: 16 }}>
-          {minis.map((m) => (
-            <LawnTrendChart key={m.key} title={m.title} sub={m.sub} explanation={m.explanation} points={m.points}
-              domain={m.domain} unit={m.unit} zeroLine={m.zeroLine} band={m.band} accent={m.accent} />
-          ))}
-        </div>
-      ) : null}
-    </>
+    <div className="lawn-trend-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 16, marginBottom: 16 }}>
+      {minis.map((m) => (
+        <LawnTrendChart key={m.key} title={m.title} sub={m.sub} explanation={m.explanation} points={m.points}
+          unit={m.unit} zeroLine={m.zeroLine} band={m.band} accent={m.accent} />
+      ))}
+    </div>
   );
 }

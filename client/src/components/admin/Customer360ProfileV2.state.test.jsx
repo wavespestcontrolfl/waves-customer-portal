@@ -878,7 +878,7 @@ describe('Customer360ProfileV2 profile state', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     expect(await screen.findByRole('heading', { name: 'Avery Customer' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Property' }));
-    await screen.findByText('Property Details');
+    await screen.findByText('Access');
     expect(screen.queryByTestId('customer-properties-panel')).not.toBeInTheDocument();
     expect(techFetch.mock.calls.some(([u]) => String(u).endsWith('/properties'))).toBe(false);
     cleanup();
