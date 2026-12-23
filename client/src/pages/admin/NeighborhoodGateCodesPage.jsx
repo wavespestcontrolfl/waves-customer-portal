@@ -343,7 +343,7 @@ function MergeIntoPanel({ neighborhood, initialTarget = null, busy, error, onSea
         </>
       )}
       {(localError || error) && <ActionFeedback error>{localError || error}</ActionFeedback>}
-      <div className="flex flex-wrap gap-2">
+      <div className="u-mobile-slider flex flex-wrap gap-2">
         {picked && <Button disabled={busy || !preview} onClick={() => onMerge(picked)}>Merge</Button>}
         {picked && <Button variant="ghost" disabled={busy} onClick={unpick}>Pick another</Button>}
         <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
@@ -526,12 +526,12 @@ function gateCodeSections({ onlyNeighborhood, unplaced, unplacedFailed, tab, fou
   return [
     { key: "neighborhoods", label: "Neighborhoods" },
     ...(!onlyNeighborhood ? [
-      { key: "needs_confirm", label: "Needs confirm" },
-      { key: "missing_codes", label: "Missing codes" },
+      { key: "needs_confirm", label: "Review" },
+      { key: "missing_codes", label: "Missing" },
     ] : []),
-    ...(showUnplacedTab ? [{ key: "unplaced", label: unplaced.length ? `Homes not placed (${unplaced.length})` : "Homes not placed" }] : []),
-    { key: "gates", label: "Entrances & exits" },
-    ...(found.available ? [{ key: "found", label: `Found in messages (${found.total})` }] : []),
+    ...(showUnplacedTab ? [{ key: "unplaced", label: unplaced.length ? `Unplaced (${unplaced.length})` : "Unplaced" }] : []),
+    { key: "gates", label: "Entrances" },
+    ...(found.available ? [{ key: "found", label: `Found (${found.total})` }] : []),
   ];
 }
 

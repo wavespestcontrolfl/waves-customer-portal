@@ -137,35 +137,28 @@ test('the rig is never a readiness issue; only a missing carrier from BOTH sourc
   expect(summary({ ...dilution, planMix: { ratePer1000: 2 } }, { calibrated: true, source: 'protocol_default' }).issues.some(issue => issue.kind === 'carrier')).toBe(false);
 });
 
-// Owner 2026-12-22: the phone card shows one bar and one Order button per product.
-describe('the stock list behind the phone card slides', () => {
-  const item = (name, change = {}, extra = {}) => ({ selected: true, planMix: null, product: { ...product, id: name, name, inventory_on_hand: 0, ...change }, ...extra });
-  const stock = (...lines) => dispatchReadiness({ ...base, lines }).stock;
+describe('the phone row gets each low product by itself (owner 2026-12-22)', () => {
+  const jug = (name, onHand, change = {}) => ({ selected: true, planMix: null, product: { ...product, id: name, name, inventory_on_hand: onHand, inventory_unit: 'fl_oz', low_stock_threshold: 128 }, ...change });
+  const tiles = (...lines) => dispatchReadiness({ ...base, lines }).stock.map((tile) => [tile.name, tile.status, tile.note]);
 
-  test('every product is listed, out first, then short, low and "if needed"', () => {
-    const rows = stock(
-      item('Optional', {}, { selected: false }),
-      item('Low', { inventory_on_hand: 1, low_stock_threshold: 1 }),
-      item('Short', { inventory_on_hand: 1 }, { planMix: { amount: 256, amountUnit: 'fl_oz' } }),
-      item('Out'),
-    );
-    expect(rows).toEqual([
-      { productId: 'Out', name: 'Out', share: 0, detail: 'Out of stock' },
-      { productId: 'Short', name: 'Short', share: 0.5, detail: '1 gal left, needs 2' },
-      { productId: 'Low', name: 'Low', share: 0.25, detail: 'Low stock, 1 gal left' },
-      { productId: 'Optional', name: 'Optional', share: 0, detail: 'If needed: Out of stock' },
+  test('out and short come first and red, low says what is left, and enough is left out', () => {
+    expect(tiles(jug('Crosscheck', 128), jug('Celsius', 10, { planMix: { amount: 25.25, amountUnit: 'fl_oz' } }), jug('Taurus', 0), jug('Plenty', 900))).toEqual([
+      ['Celsius', 'hold', '10 fl oz left, needs 25.25'], ['Taurus', 'hold', 'Out of stock'], ['Crosscheck', 'low', 'Low stock, 128 fl oz left'],
     ]);
   });
 
-  test('what the next 7 days take fills the bar', () => {
-    const outlook = { unit: 'gal', onHand: 1, onOrder: 0, need: 4, lowAt: null };
-    expect(stock(item('Busy', { inventory_on_hand: 1 }, { outlook }))).toEqual([
-      { productId: 'Busy', name: 'Busy', share: 0.25, detail: '1 gal left, next 7 days need 4' },
-    ]);
+  test('the bar is what is left against what is needed, else against four times the low mark', () => {
+    const shares = (...lines) => dispatchReadiness({ ...base, lines }).stock.map((tile) => tile.share);
+    expect(shares(jug('Taurus', 0))).toEqual([0]);
+    expect(shares(jug('Celsius', 10, { planMix: { amount: 40, amountUnit: 'fl_oz' } }))).toEqual([0.25]);
+    expect(shares(jug('Crosscheck', 128))).toEqual([0.25]);
+    expect(shares(jug('Busy', 200, { outlook: { unit: 'fl_oz', onHand: 200, onOrder: 0, need: 400, lowAt: 64 } }))).toEqual([0.5]);
+    expect(shares(jug('Blindside', 64, { selected: false }))).toEqual([0.125]);
   });
 
-  test('a product used twice is one slide, and enough or uncounted stock is none', () => {
-    expect(stock(item('Snapshot'), { ...item('Snapshot'), hosted: true, addOnKey: 'area_addon_bed' })).toHaveLength(1);
-    expect(stock(item('Plenty', { inventory_on_hand: 9 }), item('Uncounted', { inventory_on_hand: null }))).toEqual([]);
+  test('an "if needed" product is never red, and one the visit also plans is said once', () => {
+    expect(tiles(jug('Blindside', 0, { selected: false }))).toEqual([['Blindside', 'low', 'If needed: out of stock']]);
+    expect(tiles(jug('Snapshot', 20), jug('Snapshot', 20, { hosted: true, addOnKey: 'area_addon_bed', selected: false }))).toEqual([['Snapshot', 'low', 'Low stock, 20 fl oz left']]);
+    expect(tiles(jug('Snapshot', 0), jug('Snapshot', 0, { hosted: true, addOnKey: 'area_addon_bed' }))).toEqual([['Snapshot', 'hold', 'Out of stock']]);
   });
 });

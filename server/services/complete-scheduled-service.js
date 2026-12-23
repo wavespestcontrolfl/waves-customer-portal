@@ -702,6 +702,14 @@ function advisorySafeMessage(text) {
     .trim();
 }
 
+// Tree & Shrub answers the tech is no longer asked for (owner 2026-12-22): kept
+// on the visit record, left off the list the tech reads after completing.
+const TREE_SHRUB_UNASKED_CODES = new Set([
+  'tree_shrub_pollinator_status_required',
+  'tree_shrub_irac_frac_required',
+  'tree_shrub_preventive_reason_required',
+]);
+
 // Advisory messages recorded on a completion, flattened for the closeout
 // success view — the operator must see a recorded overrun/exception at
 // completion time, not only later in Customer 360.
@@ -713,6 +721,7 @@ function completionAdvisoryMessages({ blackout, nLimit, manager, calibration, in
       .map((block) => block && block.message)
       .filter(Boolean),
     ...(Array.isArray(treeShrub) ? treeShrub : [])
+      .filter((w) => !TREE_SHRUB_UNASKED_CODES.has(w?.code))
       .map((w) => (typeof w === 'string' ? w : w?.message))
       .filter(Boolean),
     ...deductionAdvisoryMessages(deductions, { shortfalls }),

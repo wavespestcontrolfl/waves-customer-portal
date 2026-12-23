@@ -180,10 +180,29 @@ describe("FocusedBoxMic", () => {
       const mic = await screen.findByRole("button", { name: MIC });
       return parseFloat(mic.style.left) + 28;
     };
-    // The faked input spans 40 to 300.
-    expect(await right("shared search")).toBeLessThan(300);
-    expect(await right("legacy search")).toBeLessThan(300);
-    expect(await right("subject")).toBeGreaterThan(300);
+    // The mic is placed inside the box's own area, where the faked input spans 0 to 260.
+    expect(await right("shared search")).toBeLessThan(260);
+    expect(await right("legacy search")).toBeLessThan(260);
+    expect(await right("subject")).toBeGreaterThan(260);
+  });
+
+  // Owner 2026-12-22: "I see the microphone, it kind of jumps." A mic pinned to the window hops while a phone scrolls.
+  it("scrolls with its box: placed in the box's own area, not pinned to the window", async () => {
+    stubServer({ available: true });
+    await mount(<div data-testid="area"><textarea aria-label="notes" /><button type="button">Other</button></div>);
+    await focusBox();
+    const mic = await screen.findByRole("button", { name: MIC });
+    expect(mic).toHaveClass("absolute");
+    expect(mic).not.toHaveClass("fixed");
+    const area = screen.getByTestId("area");
+    expect(area).toHaveAttribute("data-box-area", "true");
+    expect(area).toContainElement(mic);
+    await act(async () => { fireEvent.click(mic); });
+    const bar = (await screen.findByRole("button", { name: "Finish dictation" })).closest(".absolute, .fixed");
+    expect(bar).toHaveClass("absolute");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" })); });
+    await act(async () => { screen.getByLabelText("notes").blur(); });
+    expect(area).not.toHaveAttribute("data-box-area");
   });
 
   it("sits inside a search bar even with free space beside it, unlike a plain input", async () => {

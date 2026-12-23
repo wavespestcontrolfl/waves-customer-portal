@@ -238,6 +238,16 @@ button.ui-mic:disabled { opacity: 0.5; cursor: not-allowed; }
 input[type="search"]:has(+ :where([data-focused-box-mic-anchor])) { padding-right: 44px !important; }
 /* Words in a multi-line box wrap before the shared mic in its corner. */
 textarea:has(+ :where([data-focused-box-mic-anchor])) { padding-right: 68px !important; }
+/* The area a box's mic sits in so both scroll as one (lib/rideWithBox.js). */
+[data-box-area] { position: relative; }
+
+/* A text box with its round buttons inside it (BoxWithTools.jsx), as in Waves AI. */
+.box-tools { position: relative; }
+.box-tools textarea { padding-right: 108px !important; }
+.box-tools__row { position: absolute; right: 9px; bottom: 9px; display: none; align-items: center; gap: 6px; }
+.box-tools:focus-within > .box-tools__row, .box-tools[data-keep] > .box-tools__row { display: flex; }
+/* A mouse needs the box's resize corner. */
+@media (pointer: fine) { .box-tools__row { right: 20px; } }
 /* The mic sits at a search bar's right edge, so a screen's own clear button goes just left of it. */
 .ui-search + button.absolute { right: 36px !important; }
 .ui-search:has(+ button.absolute) input { padding-right: 80px !important; }
@@ -338,27 +348,34 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 @keyframes ui-talk-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ui-talk-bar__spin { animation: none; } .ui-talk-bar__bar { transition: none; } }
 
-/* Ask Waves: the box at the top of every admin page (GlobalCommandPalette.jsx). */
+/* Waves AI: the box at the top of every admin page (GlobalCommandPalette.jsx). The Schedule search is the same box
+   (ScheduleClientSearch.jsx). At rest each shows only the Waves face. */
 .ask-bar {
   box-sizing: border-box; width: 100%; max-width: 1300px; margin: 0 auto 14px;
   border: 1px solid var(--waves-border-strong, var(--border-strong, #bfd2e2)); border-radius: 16px;
   background-color: var(--surface-primary, #ffffff); color: var(--text-primary, #1b2c5b);
 }
 .ask-bar--active { border-color: var(--waves-ocean, #065a8c); }
-.ask-bar__line { display: flex; flex-wrap: wrap; align-items: flex-start; }
-.ask-bar__pick { display: flex; flex: 1 0 100%; gap: 4px; padding: 0 6px; }
-.ask-bar__input {
-  flex: 1 1 0; min-width: 0; min-height: 56px !important; padding: 16px 8px 16px 16px !important; box-sizing: border-box;
+.ask-bar__line { position: relative; display: flex; align-items: flex-start; }
+.ask-bar__face, .ask-bar__search > [data-icon="waves-face"] {
+  position: absolute; left: 14px; top: 16px; transform: none; color: var(--text-tertiary, #64748b); pointer-events: none;
+}
+.ask-bar__search { flex: 1 1 0; }
+.ask-bar .ask-bar__search input { height: 56px !important; }
+.ask-bar__input, .ask-bar .ask-bar__search input {
+  flex: 1 1 0; min-width: 0; min-height: 56px !important; padding: 16px 8px 16px 48px !important; box-sizing: border-box;
   border: 0 !important; background: transparent !important; box-shadow: none !important; outline: none !important;
   color: inherit; font: 16px/24px Roboto, Arial, sans-serif !important; resize: none;
 }
-.ask-bar__input::placeholder { color: var(--text-secondary, #52637a); opacity: 1; }
+.ask-bar__search input::-webkit-search-cancel-button { display: none; }
+.ask-bar__clear { align-self: center; color: var(--text-secondary, #52637a); }
+.ask-bar__input::placeholder, .ask-bar .ask-bar__search input::placeholder { color: var(--text-secondary, #52637a); opacity: 1; }
 .ask-bar__tools { display: flex; align-self: flex-end; align-items: center; gap: 6px; padding: 9px 9px 9px 0; }
 .ask-bar__mic { display: flex; }
-.ask-bar [hidden] { display: none; }
-.ask-bar button.ui-mic { position: relative; border-radius: 50% !important; }
+.ask-bar [hidden], .ask-bar__tools [hidden] { display: none; }
+:is(.ask-bar__tools, .box-tools__row) button.ui-mic { position: relative; border-radius: 50% !important; }
 /* 38px circles with a 44px press area. */
-.ask-bar button.ui-mic::after { content: ""; position: absolute; inset: -4px; }
+:is(.ask-bar__tools, .box-tools__row) button.ui-mic::after { content: ""; position: absolute; inset: -4px; }
 .ask-bar__note { padding: 0 16px 10px; font-size: 14px; }
 .ask-bar__waiting { padding: 0 16px; }
 .ask-bar__panel { padding: 10px 16px 14px; border-top: 1px solid var(--border-default, #d7e4ef); overflow-wrap: anywhere; }

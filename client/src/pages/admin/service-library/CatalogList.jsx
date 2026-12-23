@@ -1,29 +1,9 @@
 // admin-ui-standard: v1
 import { useEffect, useMemo } from "react";
 import { ChevronRight } from "lucide-react";
-import MobileListFilters from "../../../components/admin/MobileListFilters";
-import { Badge, Card, Field, Select } from "../../../components/ui";
-import { SERVICE_CATEGORIES } from "../../../constants/serviceCategories";
+import { Badge, Card, SearchInput } from "../../../components/ui";
 import { categoryLabel, cleanName, serviceSummary } from "./catalogLabels";
 import { categoryOf, groupCatalog, searchCatalog, serviceStatus } from "./catalogSearch";
-
-// Only the categories in use, each with its count.
-function CategoryFilter({ services, value, onChange }) {
-  const counts = {};
-  for (const service of services) counts[categoryOf(service)] = (counts[categoryOf(service)] || 0) + 1;
-  return (
-    <Field label="Category">
-      <Select value={value} onChange={(event) => onChange(event.target.value)}>
-        <option value="">All Categories ({services.length})</option>
-        {SERVICE_CATEGORIES.filter(({ value: key }) => counts[key]).map(({ value: key, label }) => (
-          <option key={key} value={key}>
-            {label} ({counts[key]})
-          </option>
-        ))}
-      </Select>
-    </Field>
-  );
-}
 
 function CatalogRow({ service, onOpen }) {
   // A switched-off or archived service is listed apart from its category, so its row names it.
@@ -50,13 +30,8 @@ function CatalogRow({ service, onOpen }) {
   );
 }
 
-export default function CatalogList({ services, loading, failed, search, onSearch, category, onCategory, onOpen, returnTo }) {
-  // A category no service has is no filter, so the list always matches the dropdown.
-  const chosen = services.some((service) => categoryOf(service) === category) ? category : "";
-  const groups = useMemo(
-    () => groupCatalog(searchCatalog(services, search).filter((service) => !chosen || categoryOf(service) === chosen)),
-    [services, search, chosen],
-  );
+export default function CatalogList({ services, loading, failed, search, onSearch, onOpen, returnTo }) {
+  const groups = useMemo(() => groupCatalog(searchCatalog(services, search)), [services, search]);
   // Back from a service: the list shows the same row again, not its top.
   useEffect(() => {
     const row = document.getElementById(`service-${returnTo}`);
@@ -65,15 +40,7 @@ export default function CatalogList({ services, loading, failed, search, onSearc
   }, []);
   return (
     <div className="grid gap-4">
-      <MobileListFilters
-        search={search}
-        onSearchChange={onSearch}
-        searchLabel="Search"
-        activeFilterCount={chosen ? 1 : 0}
-        onClearFilters={() => onCategory("")}
-      >
-        <CategoryFilter services={services} value={chosen} onChange={onCategory} />
-      </MobileListFilters>
+      <SearchInput aria-label="Search" value={search} onChange={(event) => onSearch(event.target.value)} />
       {!failed && !groups.length && (
         <p className="m-0 py-8 text-center text-14 text-ink-secondary" role="status">
           {loading ? "Loading services…" : "No services found"}

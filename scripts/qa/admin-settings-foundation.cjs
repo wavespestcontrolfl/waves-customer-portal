@@ -153,7 +153,7 @@ async function main() {
   }
 
   const leaves = [
-    ['general', 'Company info'], ['integrations', 'Synthetic provider'], ['gates', 'Feature gates'],
+    ['general', 'Signed in as'], ['integrations', 'Synthetic provider'], ['gates', 'Feature gates'],
     ['link-library', 'Link library'], ['service-reports', 'Service coverage'], ['blackout-days', 'Blackout days'],
     ['kpi-targets', 'KPI targets'], ['operating-costs', 'Operating costs'], ['system', 'System info'], ['usage', 'Portal usage'],
   ];
@@ -173,7 +173,7 @@ async function main() {
         if (tab === 'usage') await shot(desktop, 'settings-usage-desktop-1440');
       }
       await desktop.goto(`${server.baseUrl}/admin/settings?tab=general`);
-      await desktop.getByText('Company info', { exact: true }).waitFor();
+      await desktop.getByText('Signed in as', { exact: true }).waitFor();
       await shot(desktop, 'settings-general-desktop-1440');
     });
 

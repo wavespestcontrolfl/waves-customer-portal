@@ -5,8 +5,8 @@
 // list or as the previous week's cards.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TimeTrackingPage from "./TimeTrackingPage";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
@@ -16,7 +16,6 @@ import { TimesheetTab } from "./staff/TimesheetTab";
 vi.mock("../../hooks/useStaffDocumentsAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/usePayrollAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/useTechPayStubs", () => ({ default: () => ({ status: "off" }) }));
-vi.mock("../../hooks/useTechScoreboardAvailability", () => ({ default: () => ({ status: "off" }) }));
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -35,6 +34,45 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   localStorage.clear();
+});
+
+it("sends an old scoreboard link to the scoreboard on Schedule", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({})));
+  const Schedule = () => <p>{useLocation().pathname + useLocation().search}</p>;
+  render(
+    <MemoryRouter initialEntries={["/admin/timetracking?tab=scoreboard"]}>
+      <Routes>
+        <Route path="/admin/timetracking" element={<TimeTrackingPage />} />
+        <Route path="/admin/dispatch" element={<Schedule />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("/admin/dispatch?tab=scoreboard")).toBeInTheDocument();
+});
+
+it("opens the current week on Timesheets from an old Timesheet link, with every technician listed by day", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-10-28T15:00:00Z"));
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    const u = new URL(String(url), "http://localhost");
+    if (u.pathname.endsWith("/pending")) {
+      return json({ techs: [{ technician_id: "tech-1", tech_name: "Field Tech", status: "pending", total_shift_minutes: 480 }] });
+    }
+    if (u.pathname.endsWith("/daily")) {
+      return json([{ technician_id: "tech-1", tech_name: "Field Tech", work_date: "2026-10-26", total_shift_minutes: 480 }]);
+    }
+    return json({ allTechs: [TECH, { id: "tech-2", name: "Idle Tech" }] });
+  }));
+  const Where = () => <output>{useLocation().search}</output>;
+  render(
+    <MemoryRouter initialEntries={["/admin/timetracking?tab=timesheet"]}>
+      <Where /><TimeTrackingPage />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("?tab=approvals&weekStart=2026-10-26")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Approve" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Field Tech, Mon 2026-10-26: 8.0 hours" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Idle Tech, Mon 2026-10-26: no time" })).toBeInTheDocument();
 });
 
 describe("timesheet day entries", () => {
@@ -71,7 +109,7 @@ describe("timesheet day entries", () => {
       monday: () => mondayResponse,
       tuesday: () => json({ entries: [entry("e-tue", "Tuesday customer")] }),
     });
-    render(<TimesheetTab showToast={() => {}} onOpenApprovals={() => {}} />);
+    render(<TimesheetTab weekStart="2026-10-26" showToast={() => {}} />);
 
     fireEvent.click(await screen.findByText("8.0"));
     expect(await screen.findByText("Entries for Mon, Oct 26")).toBeInTheDocument();
@@ -94,7 +132,7 @@ describe("timesheet day entries", () => {
         : json({ entries: [entry("e-mon", "Monday customer")] })),
       tuesday: () => json({ entries: [] }),
     });
-    render(<TimesheetTab showToast={() => {}} onOpenApprovals={() => {}} />);
+    render(<TimesheetTab weekStart="2026-10-26" showToast={() => {}} />);
 
     fireEvent.click(await screen.findByText("8.0"));
     expect(await screen.findByText("Could not load this day's entries.")).toBeInTheDocument();
@@ -123,11 +161,11 @@ describe("timesheet week switch", () => {
       if (u.pathname.endsWith("/entries")) return json({ entries: [] });
       return json({ allTechs: [TECH] });
     }));
-    render(<TimesheetTab showToast={() => {}} onOpenApprovals={() => {}} />);
+    const view = render(<TimesheetTab weekStart="2026-10-26" showToast={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "Field Tech, Mon 2026-10-26: 8.0 hours" }));
     expect(await screen.findByText("Entries for Mon, Oct 26")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Next/ }));
+    view.rerender(<TimesheetTab weekStart="2026-11-02" showToast={() => {}} />);
     expect(await screen.findByText("Could not load the timesheet for Nov 2 to Nov 8, 2026.")).toBeInTheDocument();
     expect(screen.queryByText("Field Tech")).not.toBeInTheDocument();
     expect(screen.queryByText(/^Entries for /)).not.toBeInTheDocument();
@@ -157,6 +195,7 @@ describe("approvals week switch", () => {
     let failNextWeek = true;
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const u = new URL(String(url), "http://localhost");
+      if (u.pathname.endsWith("/daily")) return json([]);
       if (u.searchParams.get("weekStart") === "2026-10-19") {
         return json({ techs: [week("Previous week technician", "previous-week-token")] });
       }
@@ -194,6 +233,7 @@ describe("approvals week switch", () => {
     const oldDetail = new Promise((resolve) => { finishOldDetail = resolve; });
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const u = new URL(String(url), "http://localhost");
+      if (u.pathname.endsWith("/daily")) return json([]);
       if (u.pathname.endsWith("/week-detail")) {
         return u.searchParams.get("weekStart") === "2026-10-19"
           ? oldDetail
@@ -231,6 +271,7 @@ describe("approvals week switch", () => {
     ];
     vi.stubGlobal("fetch", vi.fn(async (url, opts) => {
       const u = new URL(String(url), "http://localhost");
+      if (u.pathname.endsWith("/daily")) return json([]);
       if (u.pathname.endsWith("/approve") && opts?.method === "POST") {
         return new Promise((resolve) => { finishApprove = resolve; });
       }
@@ -254,15 +295,15 @@ describe("approvals week switch", () => {
     // Start approving Tech Alpha, then expand Tech Beta before approval resolves.
     fireEvent.click(screen.getAllByRole("button", { name: "Approve" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
-    expect(await screen.findByText("Tue, Oct 20")).toBeInTheDocument();
+    expect(await within(await screen.findByRole("table", { name: "Daily breakdown" })).findByText("Tue, Oct 20")).toBeInTheDocument();
     expect(detailCalls).toEqual(["tech-a", "tech-b"]);
 
     await act(async () => {
       finishApprove(json({ ok: true }));
     });
     // Tech Beta stays open and Tech Alpha's detail is NOT re-fetched.
-    expect(screen.getByText("Tue, Oct 20")).toBeInTheDocument();
-    expect(screen.queryByText("Mon, Oct 19")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Daily breakdown" })).getByText("Tue, Oct 20")).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Daily breakdown" })).queryByText("Mon, Oct 19")).not.toBeInTheDocument();
     expect(detailCalls).toEqual(["tech-a", "tech-b"]);
   });
 
@@ -271,11 +312,12 @@ describe("approvals week switch", () => {
     const asked = [];
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const u = new URL(String(url), "http://localhost");
+      if (u.pathname.endsWith("/daily")) return json([]);
       if (u.pathname.endsWith("/pending")) {
         asked.push(u.searchParams.get("weekStart"));
         return json({ techs: [week("Field Tech", `token-${u.searchParams.get("weekStart")}`)] });
       }
-      return json({ technicians: [TECH], allTechs: [TECH] });
+      return json({ technicians: [TECH], allTechs: [] });
     }));
     return asked;
   }

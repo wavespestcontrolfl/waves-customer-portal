@@ -23,8 +23,21 @@ describe("InlineSearchInput", () => {
     expect(icon).toBeInTheDocument();
     expect(icon).toHaveAttribute("aria-hidden", "true");
 
+    fireEvent.focus(input);
+    expect(input).toHaveAttribute("placeholder", "Search");
+    fireEvent.blur(input);
+    expect(input).not.toHaveAttribute("placeholder");
+
     fireEvent.change(input, { target: { value: "bifen" } });
     expect(onChange).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a caller's own loading words at rest and while tapped", () => {
+    render(<InlineSearchInput aria-label="Search tips" placeholder="Loading…" value="" onChange={() => {}} />);
+    const input = screen.getByRole("textbox", { name: "Search tips" });
+    expect(input).toHaveAttribute("placeholder", "Loading…");
+    fireEvent.focus(input);
+    expect(input).toHaveAttribute("placeholder", "Loading…");
   });
 
   it("drops the face and left padding when icon is false", () => {

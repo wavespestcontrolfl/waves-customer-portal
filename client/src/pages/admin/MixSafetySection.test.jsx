@@ -67,7 +67,7 @@ const GROUP_ROW = /^Celsius WG \+ Group: Fertilizer/;
 const openRow = async (name) => fireEvent.click(await screen.findByRole("button", { name }));
 const openTank = async () => {
   await screen.findByRole("button", { name: PAIR_ROW });
-  fireEvent.click(screen.getByRole("tab", { name: "Tank check" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Check" }));
 };
 const fillNewRule = () => {
   fireEvent.change(screen.getByLabelText("Product"), { target: { value: CELSIUS.id } });
@@ -86,7 +86,7 @@ describe("MixSafetySection", () => {
     renderScreen();
     const rules = await screen.findByRole("region", { name: "Mix safety rules" });
     expect(within(rules).queryByRole("table")).not.toBeInTheDocument();
-    const group = within(rules).getByRole("button", { name: GROUP_ROW });
+    const group = await within(rules).findByRole("button", { name: GROUP_ROW });
     expect(within(group).getByText("Never")).toBeInTheDocument();
     expect(within(group).getByText("Catalog")).toHaveAttribute("title", "Catalog row Celsius WG");
     const pair = within(rules).getByRole("button", { name: PAIR_ROW });
@@ -406,7 +406,7 @@ describe("MixSafetySection", () => {
       await screen.findByRole("list", { name: "Tank check result" });
       fireEvent.click(screen.getByRole("tab", { name: "Rules" }));
       expect(screen.queryByRole("list", { name: "Tank check result" })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole("tab", { name: "Tank check" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Check" }));
       expect(inTank()).toEqual(["Celsius WG", "Certainty Turf Herbicide"]);
       expect(screen.getByRole("list", { name: "Tank check result" })).toBeInTheDocument();
     });

@@ -20,8 +20,8 @@ import { Badge, buttonStyles } from '../ui';
 import { serviceColor } from '../../lib/service-colors';
 import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib/timezone';
 import InlineTechPicker from './InlineTechPicker';
-import StopReadiness from './StopReadiness';
 import DriveLine, { lateMessageVisit } from './DriveLine';
+import StockOrderRow from './StockOrderRow';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import VisitNotes from './VisitNotes';
 import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
@@ -504,10 +504,10 @@ function VisitFactTags({ service, done, owesCompletion }) {
   );
 }
 
-// The tappable stop: its details, the readiness checks and the action row.
+// The tappable stop: its details, the readiness strip and the action row.
 // `heading` sits inside the tap target; `press` carries the long-press.
 function StopBody({ heading, tags, press, padding, ...props }) {
-  const { service, inlineVisit, dayCard, onEdit, onProtocol, canAssign } = props;
+  const { service, inlineVisit, dayCard, onEdit, onProtocol } = props;
   return (
     <div style={{ padding }}>
       <button
@@ -523,7 +523,7 @@ function StopBody({ heading, tags, press, padding, ...props }) {
         {heading}
         <VisitDetails service={service} compact={dayCard} inlineVisit={inlineVisit} tags={tags} />
       </button>
-      <StopReadiness readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} canAuthor={canAssign} />
+      <StockOrderRow readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} />
       <StopActionSlider {...props} />
     </div>
   );

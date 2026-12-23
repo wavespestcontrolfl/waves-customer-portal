@@ -221,7 +221,7 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
   .tf-primary { width: auto; }
 }
 
-/* Field Tech Hub persistent Mix + SOS strip and drawers (owner 2026-11-28) */
+/* Field Tech Hub persistent Mix + SOS strip and the Mix drawer (owner 2026-11-28) */
 .tf-top-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; max-width: 1200px; margin: 0 auto; padding-bottom: 10px; border-bottom: 1px solid var(--tf-line); }
 .tf-top-strip .tf-tabs { margin: 0; border-bottom: 0; flex: 0 0 auto; }
 .tf-quick-pills { display: flex; align-items: center; gap: 6px; padding: 0; flex-shrink: 0; }
@@ -262,24 +262,6 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-mix-tabs::-webkit-scrollbar { display: none; }
 .tf-mix-tab { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
 .tf-mix-drawer .tf-card-main, .tf-mix-drawer .tf-bullet-list, .tf-mix-drawer .tf-step-list { color: var(--tf-body); }
-/* EmergencyContactsView is also used in Messages. Keep these changes local. */
-.tech-field .tf-sos-drawer .rounded-md.border { border: 1px solid var(--tf-line); border-radius: 14px; }
-.tf-sos-drawer .tf-drawer-body { overflow-wrap: anywhere; background: var(--tfx-bg); }
-.tech-field .tf-sos-drawer :is(h2, h3, strong, p, li) { color: var(--tf-body); }
-.tech-field .tf-sos-drawer :is(.text-zinc-500, .text-zinc-600) { color: var(--tf-muted); }
-.tech-field .tf-sos-drawer .flex.items-baseline.justify-between,
-.tech-field .tf-sos-drawer .py-2\.5.flex { flex-wrap: wrap; }
-.tech-field .tf-sos-drawer .tf-drawer-body :is(a, button) { min-height: 48px; white-space: normal; text-align: center; }
-.tf-sos-drawer .tf-drawer-body input { min-height: 48px; font-size: 16px; }
-.tf-sos-drawer .whitespace-nowrap { max-width: 100%; white-space: normal; }
-.tf-sos-drawer .tf-drawer-body a[href^="tel:"].flex-1 { flex-basis: 142px; }
-.tf-sos-drawer .tf-drawer-body .flex-wrap > a { flex-grow: 1; }
-.tf-sos-drawer .tf-drawer-body .shrink-0 { max-width: 100%; }
-/* The dark selector is needed: without it the dark primary-button rule makes Call 911 48 px, shorter than the others. */
-html.admin-app[data-admin-theme="dark"] .tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a[href^="tel:"],
-.tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a[href^="tel:"] { min-height: 68px; border-radius: 10px; font-size: 16px; font-weight: 700; }
-.tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a.bg-zinc-900 { background: var(--tf-ocean); border-color: var(--tf-ocean); color: var(--tf-on-ocean); }
-.tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a:not(.bg-zinc-900) { background: var(--tf-ice); border-color: var(--tf-ice-border); color: var(--tf-ocean); }
 /* When the strip contains only its header, keep Add Reminder beside it.
    The form, alerts and populated lists retain their normal layout. */
 .tech-field section[aria-label="Reminders and Drive-Bys"]:has(> div:only-child) { border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); padding: 10px 12px; }

@@ -676,8 +676,8 @@ means the field is legal on a primary OR a companion submission.
 | fact | label | type | applicability | when missing | also read by name in |
 |---|---|---|---|---|---|
 | `areas_treated` | Areas treated | multi_select | both | hidden | Areas treated (TYPED_AREA_FIELD_KEYS) (report-data.js) |
-| `plant_groups` | Plant groups serviced | multi_select | both | required | Today's Result tree & shrub story (buildTodaysResult) (activity-indicators.js) |
-| `landscape_condition` | Overall landscape condition | select | both | required | Today's Result tree & shrub story (buildTodaysResult) (activity-indicators.js) |
+| `plant_groups` | Plant groups serviced | multi_select | both | hidden (companion: required) | Today's Result tree & shrub story (buildTodaysResult) (activity-indicators.js) |
+| `landscape_condition` | Overall landscape condition | select | both | hidden (companion: required) | Today's Result tree & shrub story (buildTodaysResult) (activity-indicators.js) |
 | `observed_conditions` | Observed plant conditions | multi_select | companion | hidden | — |
 | `treatments_completed` | Treatment completed | multi_select | both | hidden (companion: required) | — |
 | `palms_serviced` | Palms serviced | count | companion | hidden | — |

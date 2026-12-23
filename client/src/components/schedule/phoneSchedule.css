@@ -2,17 +2,9 @@
 .phone-day-tools {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: 2px;
-  font-size: 14px;
-  margin: -6px 0 5px;
-  background: var(--surface-primary);
-  box-shadow: var(--waves-shadow-panel);
-  border-radius: 12px;
   color: var(--waves-ocean);
 }
-.phone-day-tools > span { flex: 1 1 3rem; line-height: 1.2; font-weight: 700; color: var(--waves-navy); }
 .phone-day-tools button {
   display: inline-flex;
   align-items: center;
@@ -65,22 +57,21 @@
 .phone-gauge > [data-segment="filled"] { background: var(--waves-ocean); border-color: var(--waves-ocean); }
 .phone-gauge > [data-segment="past"] { background: var(--waves-gold); border-color: var(--waves-gold-border); }
 .phone-gauge-title { font-size: 16px; font-weight: 700; line-height: 1.35; color: var(--text-primary); }
-/* Products to order: one per slide. With more than one, the next one's edge shows that the row swipes. */
+/* Low products: one per slide. With more than one, the next one's edge shows that the row swipes. */
 .phone-stock {
   display: flex;
   gap: 16px;
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
+  margin-top: 8px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
 }
 .phone-stock::-webkit-scrollbar { display: none; }
-.phone-stock-item { display: flex; flex: 0 0 100%; align-items: center; gap: 14px; min-width: 0; font-size: 14px; scroll-snap-align: start; }
-.phone-stock-item:not(:only-child) { flex-basis: min(88%, 420px); }
-.phone-stock-info { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; color: inherit; font: inherit; text-align: left; background: transparent; }
+.phone-stock-slide { display: flex; flex: 0 0 100%; align-items: center; gap: 14px; min-width: 0; font-size: 14px; scroll-snap-align: start; }
+.phone-stock-slide:not(:only-child) { flex-basis: min(88%, 420px); }
+/* Relative, so the hidden "Open Job Card" of a slide off to the side stays inside the row and never widens the page. */
+.phone-stock-info { position: relative; flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; color: inherit; font: inherit; text-align: left; background: transparent; }
 .phone-stock-info:focus-visible { outline-offset: -2px; }
 .phone-drive-late { gap: 14px; padding: 6px 14px; background: var(--surface-page, #fafafa); }
 [data-compact-day="true"] .phone-drive-late { background: transparent; }
@@ -172,10 +163,7 @@
 }
 @media (max-width: 359px) {
   .admin-phone-days { margin-inline: -12px; }
-  .phone-day-tools { flex-wrap: nowrap; }
   [data-compact-day="true"] .open-hour-row { padding-inline: 6px !important; gap: 6px !important; }
-  .phone-day-tools > span { flex-basis: 0; }
-  .phone-day-tools button { padding-inline: 0; }
   .phone-stop-actions { gap: 6px; }
   :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] { flex: 0 0 44px; min-width: 44px; width: 44px; padding: 0; }
 }

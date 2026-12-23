@@ -5,7 +5,6 @@ import { ChevronRight } from "lucide-react";
 import { Button, Card } from "../../components/ui";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import StaffDocumentLibrary from "../../components/staffDocuments/Library";
-import TechEmergencySosDrawer from "../../components/tech/TechEmergencySosDrawer";
 import TechInstantAnswers from "../../components/tech/TechInstantAnswers";
 import TechSnapId, { snapFetch } from "../../components/tech/TechSnapId";
 import TechMixCalcDrawer from "../../components/tech/TechMixCalcDrawer";
@@ -19,17 +18,14 @@ const LINKS = [
 ];
 
 // Schedule > Resources: what the field Tools and More pages held, in one tab (owner 2026-12-21).
+// Emergency numbers are in Quick Links for the office and technicians alike (owner 2026-12-22).
 export default function FieldResourcesPanel() {
   const { user } = useOutletContext() || {};
   const documentsAvailable = useStaffDocumentsAvailable(true);
-  const [drawer, setDrawer] = useState("");
-  const close = () => setDrawer("");
+  const [mixOpen, setMixOpen] = useState(false);
   return (
     <div className="space-y-4 text-14">
-      <div className="grid grid-cols-2 gap-2">
-        <Button variant="primary" density="comfortable" className="min-h-12" onClick={() => setDrawer("sos")}>SOS</Button>
-        <Button variant="primary" density="comfortable" className="min-h-12" onClick={() => setDrawer("mix")}>Mix</Button>
-      </div>
+      <Button variant="primary" density="comfortable" className="min-h-12 w-full" onClick={() => setMixOpen(true)}>Mix</Button>
       <TechInstantAnswers techFetch={snapFetch} expanded shellCommands={false} />
       <Card className="overflow-hidden">
         {LINKS.map(([to, label]) => (
@@ -41,8 +37,7 @@ export default function FieldResourcesPanel() {
       <Card className="pt-3 empty:hidden"><TechSnapId /></Card>
       {documentsAvailable && <div className="tech-field"><StaffDocumentLibrary /></div>}
       <div className="tech-field">
-        <TechEmergencySosDrawer open={drawer === "sos"} onClose={close} reporterId={user?.id || null} />
-        <TechMixCalcDrawer open={drawer === "mix"} onClose={close} reporterId={user?.id || null} />
+        <TechMixCalcDrawer open={mixOpen} onClose={() => setMixOpen(false)} reporterId={user?.id || null} />
       </div>
     </div>
   );

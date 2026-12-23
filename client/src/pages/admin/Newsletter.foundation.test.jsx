@@ -44,10 +44,10 @@ it('renders no Compose, Calendar, New Campaign, Draft, Edit or Correct copy cont
  const banned=/compose|calendar|new campaign|draft newsletter|^edit$|correct copy|open composer/i;
  const view=render(<MemoryRouter initialEntries={['/admin/newsletter']}><NewsletterPage/></MemoryRouter>);
  const bannedButtons=()=>screen.queryAllByRole('button').filter(b=>banned.test(`${b.textContent} ${b.getAttribute('aria-label')||''} ${b.getAttribute('title')||''}`.trim()));
- await screen.findByText('Synthetic event');
+ await screen.findByText('Synthetic draft issue');
  expect(bannedButtons()).toEqual([]);
  const nav=within(screen.getByRole('navigation',{name:'Newsletter section'}));
- expect(nav.getAllByRole('button').map(b=>b.textContent.replace(/\s*\(\d+\)$/,''))).toEqual(['Dashboard','History','Automation','Audience']);
+ expect(nav.getAllByRole('button').map(b=>b.textContent.replace(/\s*\(\d+\)$/,''))).toEqual(['History','Automation','Audience']);
  fireEvent.click(nav.getByRole('button',{name:/^History/}));
  await screen.findByText('Synthetic draft issue');
  expect(bannedButtons()).toEqual([]);
@@ -55,7 +55,7 @@ it('renders no Compose, Calendar, New Campaign, Draft, Edit or Correct copy cont
  expect(screen.getByRole('button',{name:'Resume'})).toBeInTheDocument();
  fireEvent.click(nav.getByRole('button',{name:'Automation'}));
  fireEvent.click(await screen.findByRole('button',{name:'Events'}));
- await screen.findByText('Synthetic event');
+ expect((await screen.findAllByText('Synthetic event')).length).toBeGreaterThan(0);
  expect(bannedButtons()).toEqual([]);
  expect(view.container).not.toHaveTextContent(/Open composer|Compose manually/i);
  expect(removedRequests()).toEqual([]);
@@ -117,7 +117,7 @@ it('ignores the first StrictMode events response after the second setup has load
   }
   return original(url,options);
  });
- render(<StrictMode><MemoryRouter><NewsletterPage/></MemoryRouter></StrictMode>);
+ render(<StrictMode><MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage/></MemoryRouter></StrictMode>);
  await screen.findByText('Current event');
  expect(eventReads).toBe(2);
  await act(async()=>{finishFirst(response({events:[{id:'old-event',title:'Stale event'}]}));});

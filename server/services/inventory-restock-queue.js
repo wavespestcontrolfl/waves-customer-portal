@@ -206,15 +206,44 @@ function onListLabel(requests, { isAdmin, actorId }) {
   return `Asked by ${String(request.created_by_name || '').trim().split(/\s+/)[0] || 'a tech'}`;
 }
 
-async function decorateOrderProducts(products, viewer) {
+// The request the office can change from the schedule: open, the product's only one, in whole containers of today's size,
+// and not automatic ordering's. The change itself is judged again by changeRestockCount.
+function changeableRequest(requests, orderSize, { isAdmin }) {
+  const [request] = requests;
+  const { DISPATCHABLE_SOURCES } = require('./procurement/order-dispatch');
+  if (!isAdmin || requests.length !== 1 || request.status !== 'open' || DISPATCHABLE_SOURCES.includes(request.source) || request.unit !== orderSize?.unit) return null;
+  const quantity = Number(request.requested_quantity);
+  const count = quantity / orderSize.amountPerUnit;
+  return count >= 1 && Math.abs(count - Math.round(count)) < 0.001 ? { id: request.id, quantity, count: Math.round(count) } : null;
+}
+
+// Ordering state for the schedule's low-stock tiles, by product id. A product this viewer may not order is left out.
+async function orderStateFor(productIds, viewer) {
+  if (!productIds.length) return new Map();
+  const products = await withRequests(await orderProducts(viewer.isAdmin).whereIn('pc.id', productIds));
+  return new Map(products.map(({ product, orderSize, requests }) => [
+    String(product.id), { orderSize, onList: onListLabel(requests, viewer), request: changeableRequest(requests, orderSize, viewer) },
+  ]));
+}
+
+// Each product with its size and its live requests.
+async function withRequests(products) {
   if (!products.length) return [];
   const ids = products.map((product) => product.id);
   const [packSizes, live] = await Promise.all([
     loadVerifiedPackSizes(db, ids),
     db('product_restock_requests').whereIn('product_id', ids).whereIn('status', LIVE_RESTOCK_STATUSES).orderBy('created_at', 'asc')
-      .select('product_id', 'status', 'source', 'created_by', 'created_by_name'),
+      .select('product_id', 'status', 'source', 'created_by', 'created_by_name', 'id', 'requested_quantity', 'unit'),
   ]);
-  return products.map((product) => {
+  return products.map((product) => ({
+    product,
+    orderSize: buildOrderSize(product, packSizes[product.id] || null),
+    requests: live.filter((row) => row.product_id === product.id),
+  }));
+}
+
+async function decorateOrderProducts(products, viewer) {
+  return (await withRequests(products)).map(({ product, orderSize, requests }) => {
     const onHand = product.inventory_on_hand != null ? Number(product.inventory_on_hand) : null;
     return {
       id: product.id,
@@ -222,20 +251,10 @@ async function decorateOrderProducts(products, viewer) {
       inventoryOnHand: onHand,
       inventoryUnit: product.inventory_unit || null,
       low: onHand != null && product.low_stock_threshold != null && onHand <= Number(product.low_stock_threshold),
-      orderSize: buildOrderSize(product, packSizes[product.id] || null),
-      onList: onListLabel(live.filter((row) => row.product_id === product.id), viewer),
+      orderSize,
+      onList: onListLabel(requests, viewer),
     };
   });
-}
-
-// Marks the products of the schedule's stock lists (job-card stockProducts) that are on the Order list already.
-async function stampOnList(visits, viewer) {
-  const products = visits.flatMap((visit) => visit.stock || []);
-  if (!products.length) return;
-  const live = await db('product_restock_requests').whereIn('product_id', [...new Set(products.map((product) => product.productId))])
-    .whereIn('status', LIVE_RESTOCK_STATUSES).orderBy('created_at', 'asc')
-    .select('product_id', 'status', 'source', 'created_by', 'created_by_name');
-  for (const product of products) product.onList = onListLabel(live.filter((row) => row.product_id === product.productId), viewer);
 }
 
 // The products people usually need, most bought first: bought at least twice in 120 days, or low and used on a visit
@@ -251,11 +270,6 @@ async function listUsualForOrder({ isAdmin = false, actorId = null } = {}) {
   const usual = await decorateOrderProducts(products, { isAdmin, actorId });
   // The office has the list itself right above; a technician must also see that someone else already asked.
   return isAdmin ? usual.filter((product) => !product.onList) : usual;
-}
-
-// One product by id, for the Order button on a schedule card.
-async function productForOrder({ productId, isAdmin = false, actorId = null }) {
-  return { products: await decorateOrderProducts(await orderProducts(isAdmin).where('pc.id', productId), { isAdmin, actorId }) };
 }
 
 // The Order screen's search box: every word must match the product's name, category or active ingredient.
@@ -277,7 +291,6 @@ module.exports = {
   listRestockRequests,
   listUsualForOrder,
   searchProductsForOrder,
-  productForOrder,
-  stampOnList,
+  orderStateFor,
   restockMeta,
 };

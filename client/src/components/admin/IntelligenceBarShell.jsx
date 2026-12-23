@@ -3,8 +3,10 @@
  * Intelligence Bar Shell — shared V2 UI consumed by every per-page IB wrapper.
  * client/src/components/admin/IntelligenceBarShell.jsx
  *
- * Single source of truth for: command input, Ask button, quick-action chips,
- * loading skeleton, markdown response render, follow-up input, Clear, recents.
+ * Single source of truth for: the ask box (its plus, mic and send buttons are the
+ * Ask Waves ones, AskBarTools), quick-action chips, loading skeleton, markdown
+ * response render, Clear, recents. The answer grows with the page: it has no
+ * scroll area of its own.
  * State/API/keyboard lives in `useIntelligenceBar` hook — this file is chrome.
  *
  * Props:
@@ -13,12 +15,11 @@
  *   fallbackActions      — quick-actions fallback if API fails
  *   onAfterSubmit        — (responseData) =>void, runs on every success
  *   placeholder          — main input placeholder
- *   followupPlaceholder  — follow-up input placeholder
- *   askLabel             — main button label (default 'Ask ↵')
+ *   followupPlaceholder  — placeholder while an answer is on screen
+ *   dictationContext     — { customerId, … } the mic spells names with
  *   loadingLabel         — loading indicator text (default 'analyzing…')
  *   headerSlot           — ReactNode | (state) =>ReactNode — right of input
  *   responseSlot         — (structuredData) =>ReactNode, rendered under response
- *   responseMaxHeight    — CSS max-height for response pane (default '520px')
  *   promotions           — {actionId: {reason}} — surfaces chips as suggested
  *   skeletonBars         — widths array for loading skeleton bars
  *   bodyClassName        — extra classes on outer container
@@ -28,6 +29,12 @@
  */
 
 import { useRef } from "react";
+import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
+import useDictationPending from "../../hooks/dictationPending";
+import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
+import DictationButton from "../tech/DictationButton";
+import AskBarTools from "./AskBarTools";
+import { WavesFace } from "../WavesIcons";
 import { Button, cn } from "../ui";
 import { useAdminPortalShellClass, useFieldPortalClass } from "../tech/fieldPortal";
 import { useIntelligenceBar } from "../../hooks/useIntelligenceBar";
@@ -105,26 +112,6 @@ export function renderMarkdown(text) {
   return elements;
 }
 
-export function AttachIcon() {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="3" y="3" width="18" height="18" rx="2" />
-      <circle cx="8.5" cy="8.5" r="1.5" />
-      <path d="M21 15l-5-5L5 21" />
-    </svg>
-  );
-}
-
 export function QuickChip({ label, onClick, title, promoted = false }) {
   return (
     <Button variant="primary" density="comfortable"
@@ -153,6 +140,9 @@ function groupActions(actions) {
   return groups;
 }
 
+const COMPOSER_MAX_HEIGHT = 148;
+const PROMPT_TAKES_WORDS = () => true;
+
 export default function IntelligenceBarShell({
   context,
   buildPageData,
@@ -160,11 +150,10 @@ export default function IntelligenceBarShell({
   onAfterSubmit,
   placeholder = "Questions? Ask Waves AI…",
   followupPlaceholder = "Follow up…",
-  askLabel = "Ask ↵",
+  dictationContext,
   loadingLabel = "analyzing…",
   headerSlot = null,
   responseSlot = null,
-  responseMaxHeight = "520px",
   skeletonBars = [92, 75, 88, 60],
   bodyClassName = "",
   promotions = null,
@@ -172,6 +161,7 @@ export default function IntelligenceBarShell({
   const {
     prompt,
     setPrompt,
+    appendTranscript,
     loading,
     response,
     structuredData,
@@ -208,7 +198,11 @@ export default function IntelligenceBarShell({
   const adminShell = useAdminPortalShellClass();
   const fieldPortal = useFieldPortalClass();
   const inputRef = useRef(null);
-  const fileInputRef = useRef(null);
+  useAutoGrowTextarea(inputRef, prompt, COMPOSER_MAX_HEIGHT);
+  const waiting = [useDictationPending(), loading, attachmentsLoading].some(Boolean);
+  const sendSpoken = useSendWhenSpoken(() => submit(), waiting);
+  const answered = Boolean(response || activeTask || pendingActions.length > 0);
+  const inUse = expanded || Boolean(prompt.trim()) || attachments.length > 0 || attachmentsLoading;
   const isError = response && response.startsWith("Error:");
   const resolvedHeader =
     typeof headerSlot === "function"
@@ -219,64 +213,40 @@ export default function IntelligenceBarShell({
     <div
       className={cn(
         adminShell, fieldPortal, fieldPortal && "tech-field",
-        "bg-white border-hairline border-zinc-200 rounded-xl mb-4 overflow-hidden",
+        "ask-bar", inUse && "ask-bar--active",
         bodyClassName,
       )}
     >
-      {/* Command bar */}
-      <div className="flex flex-wrap items-center gap-2 px-3 py-3">
-        <input
+      <div className="ask-bar__line">
+        <WavesFace className="ask-bar__face" />
+        <textarea
+          data-own-mic="true"
           ref={inputRef}
+          rows={1}
           aria-label="Ask Waves AI"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={handleKeyDown}
           onFocus={() => setExpanded(true)}
-          placeholder={placeholder}
-          className="min-w-0 basis-full sm:flex-1 sm:min-w-[200px] h-12 px-3 bg-white border-hairline border-zinc-200 rounded-lg text-16 text-ink-primary placeholder-ink-tertiary u-focus-ring"
+          placeholder={answered ? followupPlaceholder : placeholder}
+          enterKeyHint="send"
+          className="ask-bar__input"
         />
-        {loading ? (
-          <span className="text-14 text-ink-secondary px-2 animate-pulse">{loadingLabel}</span>
-        ) : (
-          <Button
-            variant="primary"
-            density="comfortable"
-            className="flex-1 sm:flex-none"
-            onClick={() => submit()}
-            disabled={!prompt.trim() || attachmentsLoading}
-          >
-            {askLabel}
-          </Button>
-        )}
-        <Button
-          variant="primary"
-          density="comfortable"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={loading || attachmentsLoading}
-          title="Attach a photo"
-          aria-label="Attach a photo"
-          className="min-w-12 !px-3"
-        >
-          <AttachIcon />
-        </Button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          multiple
-          className="hidden"
-          onChange={(e) => {
-            addAttachments(e.target.files);
-            e.target.value = "";
-          }}
-        />
-        {resolvedHeader}
-        {(response || activeTask || pendingActions.length > 0 || conversationHistory.length > 0) && (
-          <Button variant="ghost" density="touch" className="!px-2" onClick={clear}>
-            Clear
-          </Button>
+        {!loading && (
+          <AskBarTools shown={inUse} hasText={Boolean(prompt.trim())} busy={waiting} attaching={attachmentsLoading}
+            addAttachments={addAttachments} onSend={() => submit()}>
+            <DictationButton onAppend={appendTranscript} onDone={sendSpoken} title="Tap to talk" size={38}
+              dictationContext={dictationContext} resendWanted={PROMPT_TAKES_WORDS} />
+          </AskBarTools>
         )}
       </div>
+      {loading && <div className="ask-bar__note animate-pulse">{loadingLabel}</div>}
+      {resolvedHeader}
+      {(answered || conversationHistory.length > 0) && (
+        <div className="ask-bar__links">
+          <button type="button" className="ask-bar__quiet u-focus-ring" onClick={clear}>Clear</button>
+        </div>
+      )}
       {attachmentsLoading && (
         <div role="status" className="px-4 pb-3 text-14 text-ink-secondary">
           Attaching photo…
@@ -449,10 +419,9 @@ export default function IntelligenceBarShell({
       )}
 
       {/* Response */}
-      {(response || activeTask || pendingActions.length > 0) && !loading && (
+      {answered && !loading && (
         <div
-          className="px-4 pb-4 pt-1 border-t border-hairline border-zinc-200 overflow-y-auto"
-          style={{ maxHeight: responseMaxHeight }}
+          className="ask-bar__panel"
           aria-live="polite"
         >
           {" "}
@@ -471,26 +440,6 @@ export default function IntelligenceBarShell({
             onResolved={onActionResolved} />
             : <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />}
           {responseSlot && responseSlot(structuredData)}
-          {/* Follow-up */}
-          <div className="mt-3 flex gap-2">
-            {" "}
-            <input
-              aria-label="Follow-up question"
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder={followupPlaceholder}
-              className="min-w-0 flex-1 h-12 px-3 bg-white border-hairline border-zinc-200 rounded-lg text-16 text-ink-primary placeholder-ink-tertiary u-focus-ring"
-            />{" "}
-            <Button
-              variant="primary"
-              density="comfortable"
-              onClick={() => submit()}
-              disabled={!prompt.trim() || loading}
-            >
-              Send
-            </Button>{" "}
-          </div>{" "}
         </div>
       )}
     </div>

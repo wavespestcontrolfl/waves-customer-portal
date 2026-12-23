@@ -130,7 +130,7 @@ afterEach(() => {
 
 describe("Settings new UI foundation", () => {
   it.each([
-    ["general", "Company info"],
+    ["general", "Signed in as"],
     ["integrations", "Synthetic provider"],
     ["gates", "Feature gates"],
     ["link-library", "Link library"],
@@ -162,7 +162,7 @@ describe("Settings new UI foundation", () => {
     expect(screen.queryByText("Operating costs", { exact: true })).not.toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => String(url).includes("/admin/revenue/settings"))).toBe(false);
     // The deep link resolves to General, not an empty content area (codex #5683 r1).
-    expect(await screen.findByText("Company info")).toBeInTheDocument();
+    expect(await screen.findByText("Signed in as")).toBeInTheDocument();
   });
 
   it("preserves the operating-cost save endpoint and numeric payload", async () => {
@@ -364,7 +364,7 @@ describe("Settings audit fixes", () => {
   ])("a technician deep link to %s shows General and requests no owner endpoint", async (tab) => {
     override({ "/admin/auth/me": technician });
     mount(tab);
-    expect(await screen.findByText("Company info")).toBeInTheDocument();
+    expect(await screen.findByText("Signed in as")).toBeInTheDocument();
     await settle();
     expect(screen.queryByRole("link", { name: "Tool Health" })).not.toBeInTheDocument();
     expect(requestedPaths().filter((p) => p !== "/health" && p !== "/admin/auth/me")).toEqual([]);
@@ -375,7 +375,7 @@ describe("Settings audit fixes", () => {
     override({ "/admin/auth/me": () => (fail ? response({ error: "Profile unavailable" }, 500) : undefined) });
     mount("kpi-targets");
     expect(await screen.findByText("Could not load your account, so owner settings are hidden.")).toBeInTheDocument();
-    expect(screen.getByText("Company info")).toBeInTheDocument();
+    expect(screen.getByText("Signed in as")).toBeInTheDocument();
     await settle();
     expect(requestedPaths().some((p) => p.startsWith("/admin/kpi-targets"))).toBe(false);
     fail = false;
@@ -933,7 +933,7 @@ describe("Feature gates flip switch", () => {
 });
 
 describe("Settings hardening (Track 3)", () => {
-  it("displays current main office phone (941) 297-5749 and hides Change password for Google-only hires", async () => {
+  it("hides Change password for Google-only hires", async () => {
     const adminFixture = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, options = {}) => (
       String(url).replace(/^\/api/, "") === "/admin/auth/me"
@@ -944,10 +944,8 @@ describe("Settings hardening (Track 3)", () => {
         : adminFixture(url, options)
     ));
     mount("general");
-    expect(await screen.findByText("(941) 297-5749")).toBeInTheDocument();
-    expect(screen.queryByText("(941) 318-7612")).not.toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: /Two-step sign-in: Off/ })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Change password/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Two-step sign-in: Off/ })).toBeInTheDocument();
   });
 
   it("blocks tab switch when Operating Costs has unsaved changes and user cancels confirmation", async () => {
@@ -959,7 +957,7 @@ describe("Settings hardening (Track 3)", () => {
     expect(screen.getByLabelText("Office payroll")).toHaveValue(1999);
     fireEvent.click(screen.getByRole("button", { name: "General" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
-    expect(await screen.findByText("Company info")).toBeInTheDocument();
+    expect(await screen.findByText("Signed in as")).toBeInTheDocument();
   });
 
   it("shows GBP OAuth error banner and strips OAuth query params via history.replaceState", async () => {

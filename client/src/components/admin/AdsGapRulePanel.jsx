@@ -131,35 +131,28 @@ function CampaignHold({ campaign, onChanged, releaseOnly = false }) {
       </div>
       <div className="flex flex-wrap items-end [gap:8px]">
         {!releaseOnly && (
-          <>
-            <Field label="Hold until" className="[min-width:160px]">
-              <Input
-                type="date"
-                value={until}
-                min={today}
-                onChange={(e) => setUntil(e.target.value)}
-                disabled={busy}
-              />
-            </Field>
-            <Button
-              disabled={busy || !until}
-              onClick={() => setPending({ mode: "base", until })}
-            >
-              Keep ads on until this date
-            </Button>
-            <Button
-              disabled={busy || !until}
-              onClick={() => setPending({ mode: "stop", until })}
-            >
-              Keep ads off until this date
-            </Button>
-          </>
+          <Field label="Hold until" className="[min-width:160px]">
+            <Input
+              type="date"
+              value={until}
+              min={today}
+              onChange={(e) => setUntil(e.target.value)}
+              disabled={busy}
+            />
+          </Field>
         )}
-        {campaign.hold && (
-          <Button variant="ghost" disabled={busy} onClick={clearHold}>
-            Back to automatic
-          </Button>
-        )}
+        <div role="group" aria-label="Hold actions" className="u-mobile-slider flex flex-wrap [gap:8px]">
+          {!releaseOnly && [["base", "on"], ["stop", "off"]].map(([mode, word]) => (
+            <Button key={mode} disabled={busy || !until} onClick={() => setPending({ mode, until })}>
+              {`Keep ads ${word} until this date`}
+            </Button>
+          ))}
+          {campaign.hold && (
+            <Button variant="ghost" disabled={busy} onClick={clearHold}>
+              Back to automatic
+            </Button>
+          )}
+        </div>
       </div>
       {pending && (
         <div

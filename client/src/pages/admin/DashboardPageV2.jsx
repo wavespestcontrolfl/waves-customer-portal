@@ -19,7 +19,7 @@ const ProfitSection = lazyPanel(() => import("./dashboard/sections/ProfitSection
 const RetentionSection = lazyPanel(() => import("./dashboard/sections/RetentionSection"));
 const CashSection = lazyPanel(() => import("./dashboard/sections/CashSection"));
 
-const VIEWS = [{ key: "key", label: "Key numbers" }, { key: "reports", label: "All reports" }];
+const VIEWS = [{ key: "key", label: "Overview" }, { key: "reports", label: "Reports" }];
 // The report sections, in page order. On desktop the tabs scroll to them; a phone shows one at a time (?tab=).
 const SECTIONS = [
   { id: "today", label: "Today" },

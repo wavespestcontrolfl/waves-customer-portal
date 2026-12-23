@@ -2037,9 +2037,9 @@ function stockForLine(line) {
 const lowWhy = (line, inventory) => lowReason(line.outlook, inventory?.onHand, inventory?.unit) || (inventory?.status === 'low' ? 'level' : null);
 const stockItem = (line) => {
   const stock = stockForLine(line);
-  const why = lowWhy(line, stock.inventory);
   const outlookLow = lowReason(line.outlook, stock.inventory?.onHand, stock.inventory?.unit);
-  return { name: line.product.name, weekNeed: line.outlook?.need, lowWhy: why, lowAt: Number(outlookLow ? line.outlook.lowAt : line.product.low_stock_threshold), ...stock };
+  const lowAt = Number(outlookLow ? line.outlook.lowAt : line.product.low_stock_threshold);
+  return { productId: String(line.product.id), name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), lowAt, ...stock };
 };
 
 // The identity of a card: the product AND, for a chemical area add-on riding a host visit, the add-on. It is the identity the
@@ -2049,7 +2049,7 @@ const stockItem = (line) => {
 const lineRowId = (line) => (line.hosted && line.addOnKey ? `${line.product.id}::${line.addOnKey}` : String(line.product.id));
 // What a card says about its identity: `rowId` (lineRowId) keys the React list, the DOM ids and every client lookup of a card;
 // `addOnKey` is the add-on whose governed text it carries (hosted or the visit itself), `source` the name of a hosted add-on.
-const cardIdentity = (line) => ({ rowId: lineRowId(line), addOnKey: line.addOnKey || null, source: line.hosted ? line.source || null : null });
+const cardIdentity = (line) => ({ rowId: lineRowId(line), addOnKey: line.addOnKey || null, source: line.hosted ? line.source || null : null, service: line.source || null });
 // What a merged card keeps from either line: the add-on's governed text, its sold scope and its key.
 const SHARED_LINE_FIELDS = ['governed', 'scope', 'addOnKey'];
 
@@ -2175,6 +2175,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       verdictReason: verdict.reason,
       // Step 2: the Warning level and the one action, only when the check sets them.
       ...(verdict.level ? { verdictLevel: verdict.level } : {}),
+      forecastGap: verdict.forecastGap,
       ...(verdict.action ? { verdictAction: verdict.action } : {}),
       planned,
       // A chemical area add-on's label text (rate, area, limit, safety).
@@ -2326,31 +2327,35 @@ function stockIssues(lines) {
   return stock.some((item) => item.inventory?.onHand == null) ? [issue('unknown', 'Stock unverified')] : [];
 }
 
-// Every product the visit is out of, short of or low on, most urgent first: the phone card shows one bar and one Order button
-// each (owner 2026-12-22). `share` is how full the bar is: what is left against what the visit or the next 7 days take, else
-// against four times the low mark, so a product at its mark fills a quarter.
-function stockShortfall(item, optional) {
-  const onHand = item.inventory?.onHand;
-  const of = (full) => Math.min(1, Math.max(0, onHand / full));
-  if (item.inventory?.status === 'depleted') return { rank: 0, share: 0, detail: 'Out of stock' };
-  if (item.short && !optional) return { rank: 1, share: of(item.need), detail: `${amountLeft(item)}, needs ${stockAmount(item.need)}` };
-  if (item.lowWhy === 'upcoming') return { rank: 2, share: of(item.weekNeed), detail: lowDetail(item) };
-  return item.lowWhy ? { rank: 2, share: of(4 * item.lowAt), detail: `Low stock, ${amountLeft(item)}` } : null;
+// One entry per product that is out, short or low, worst first: the phone's swipe row (owner 2026-12-22). The same reading
+// as the labels above, which the desktop strip keeps. An "if needed" product is never red.
+function stockTile(item, optional) {
+  const left = stockLeft(item, optional);
+  if (!left) return null;
+  const { hold, share, note } = left;
+  const identity = { productId: item.productId, name: item.name, share };
+  if (optional) return { ...identity, status: 'low', note: `If needed: ${note[0].toLowerCase()}${note.slice(1)}` };
+  return { ...identity, status: hold ? 'hold' : 'low', note };
 }
 
-function stockProducts(lines) {
-  const planned = new Set(lines.filter((line) => line.selected !== false).map((line) => String(line.product.id)));
-  const rows = lines.flatMap((line) => {
-    const productId = String(line.product.id);
-    const optional = line.selected === false;
-    // The plan already judges a product it uses; "if needed" is not said again for it.
-    const shortfall = optional && planned.has(productId) ? null : stockShortfall(stockItem(line), optional);
-    if (!shortfall) return [];
-    const { rank, share, detail } = shortfall;
-    return [{ rank: optional ? rank + 3 : rank, product: { productId, name: line.product.name, share, detail: optional ? `If needed: ${detail}` : detail } }];
-  }).sort((a, b) => a.rank - b.rank).map((row) => row.product);
-  // An add-on can use the host visit's own product: one slide, the more urgent one.
-  return rows.filter((row, index) => rows.findIndex((other) => other.productId === row.productId) === index);
+// What is wrong with a product's stock, in words and as `share`, how full its bar is (0 to 1): what is left against what the
+// visit or the next 7 days take, else against four times the low mark, so a product right at its mark fills a quarter.
+function stockLeft(item, optional) {
+  const share = (full) => Math.min(1, Math.max(0, item.inventory.onHand / full));
+  if (item.inventory?.status === 'depleted') return { hold: true, share: 0, note: 'Out of stock' };
+  if (item.short && !optional) return { hold: true, share: share(item.need), note: `${amountLeft(item)}, needs ${stockAmount(item.need)}` };
+  if (item.lowWhy === 'upcoming') return { hold: false, share: share(item.weekNeed), note: lowDetail(item) };
+  return item.lowWhy ? { hold: false, share: share(4 * item.lowAt), note: `Low stock, ${lowDetail(item)}` } : null;
+}
+
+function stockTiles(merged) {
+  const planned = merged.filter((line) => line.selected !== false);
+  const plannedIds = new Set(planned.map((line) => String(line.product.id)));
+  const optional = merged.filter((line) => line.selected === false && !plannedIds.has(String(line.product.id)));
+  const tiles = [...planned.map((line) => stockTile(stockItem(line), false)), ...optional.map((line) => stockTile(stockItem(line), true))]
+    .filter(Boolean).sort((a, b) => (b.status === 'hold') - (a.status === 'hold'));
+  // A product on two cards of one visit is one tile, its worst.
+  return tiles.filter((tile, index) => tiles.findIndex((other) => other.productId === tile.productId) === index);
 }
 
 // The plan's stock blocks repeat what a red stock issue already names.
@@ -2386,7 +2391,7 @@ function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = nu
   });
   if (!tank.calibrated && needsCarrier) issues.push({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
   issues.push(...planIssues({ blocks, lawnGrass, planReason, stockHeld: stock.some((issue) => issue.status === 'hold') }));
-  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockProducts(merged) };
+  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockTiles(merged) };
 }
 
 // The warnings beside a month-reference mix (owner 2026-11-26: warned, never blocked), every check that used to withhold it
@@ -2537,6 +2542,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     sprayCheck: { ...sprayCheck, coordsSource: facts.coords.source, window: isToday ? 'today' : 'not_today', heatSafety: heatSafetyAt({ hourly, now: serviceInstant, isToday }) },
     tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId }) },
     products: cards,
+    ...(await require('./tree-shrub-dose-plan').dosePlanForCard(facts, cards, dbh)),
     mixingOrder: mixingOrderForCards(mixingOrder, cards),
     bermudaMixingOrder: bermudaMixOrderForCards(bermudaMixingOrder, cards),
     mixRequired,

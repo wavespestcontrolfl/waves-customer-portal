@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
@@ -132,7 +133,7 @@ function BillsTable({ bills, categories, busy, onChange, onDelete }) {
       <TBody>
         {bills.map((b) => (
           <TR key={b.id}>
-            <TD className="font-medium [overflow-wrap:anywhere]">{b.label}</TD>
+            <TD className="font-medium [overflow-wrap:anywhere]"><PayeeName of={b.label} /></TD>
             <TD data-label="Bank text" className="[overflow-wrap:anywhere]">{b.pattern}</TD>
             <TD data-label="Business %">{Number(b.business_pct)}%</TD>
             <TD data-label="Category">
@@ -374,7 +375,7 @@ function HomeOfficeBox({ ask }) {
           <div className="text-sm" data-testid="home-office-deduction">
             Deduction for {year}: <strong>{money(previewDeduction(form))}</strong>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="u-mobile-slider flex flex-wrap items-center gap-2">
             <Button type="submit" variant="primary" disabled={busy || loading}>Save home office</Button>
             {saved && <Button variant="ghost" disabled={busy || loading} onClick={remove}>Remove {year}</Button>}
             {loading && error && <Button onClick={load}>Try again</Button>}

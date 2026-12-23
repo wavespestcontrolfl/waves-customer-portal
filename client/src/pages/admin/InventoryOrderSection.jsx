@@ -36,10 +36,9 @@ function CountStepper({ value, onChange, disabled }) {
   );
 }
 
-// The first tap opens the count at one container; the second puts the product on the list. With `onCancel` (the schedule's
-// Order dialog) that first tap was already made, so the count starts open.
-export function OrderProductRow({ product, canAuthor, onAdded, showToast, onCancel }) {
-  const [count, setCount] = useState(onCancel ? "1" : null); // null = closed
+// The first tap opens the count at one container; the second puts the product on the list.
+function OrderProductRow({ product, canAuthor, onAdded, showToast }) {
+  const [count, setCount] = useState(null); // null = closed
   const [newSize, setNewSize] = useState(null); // the size on file now, when a refusal said it changed
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -68,7 +67,7 @@ export function OrderProductRow({ product, canAuthor, onAdded, showToast, onCanc
   let action = <Button variant="primary" aria-label={`${verb} ${product.name}`} onClick={() => setCount("1")}>{verb}</Button>;
   if (product.onList) action = <span className="text-ink-secondary">{product.onList}</span>;
   else if (!size) action = <span className="text-ink-secondary">{canAuthor ? "No stock unit" : "Tell the office"}</span>;
-  else if (count !== null) action = <Button variant="ghost" disabled={sending} onClick={onCancel || (() => { setCount(null); setError(""); })}>Cancel</Button>;
+  else if (count !== null) action = <Button variant="ghost" disabled={sending} onClick={() => { setCount(null); setError(""); }}>Cancel</Button>;
   return (
     <li className="inv-line items-center" data-testid={`order-product-${product.id}`}>
       <div className="min-w-0">

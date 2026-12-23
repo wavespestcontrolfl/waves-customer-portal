@@ -96,7 +96,7 @@ export function ViewModeSelectorV2({ viewMode, onViewModeChange, allowed }) {
     : ALL_MODES;
 
   return (
-    <div className="inline-flex flex-wrap gap-1.5">
+    <div className="u-mobile-slider inline-flex flex-wrap gap-1.5">
       {modes.map((m) => (
         <button
           key={m.id}

@@ -39,7 +39,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-describe('Protocol audit tab', () => {
+describe('Audit tab', () => {
   it('loads this ET month and shows each sampled visit with products, targets, counts and photos', async () => {
     render(<ProtocolAudit />);
     const tech = await screen.findByRole('region', { name: 'Audit for Sample Alpha' });
@@ -88,7 +88,7 @@ describe('Protocol audit tab', () => {
   });
 });
 
-describe('Protocol audit tab, a visit with no recorded protocol', () => {
+describe('Audit tab, a visit with no recorded protocol', () => {
   it('says not recorded', async () => {
     adminFetch.mockImplementation(() => reply(BOARD([VISIT({ protocol: null })])));
     render(<ProtocolAudit />);
@@ -96,7 +96,7 @@ describe('Protocol audit tab, a visit with no recorded protocol', () => {
   });
 });
 
-describe('Protocol audit tab, a stale mark', () => {
+describe('Audit tab, a stale mark', () => {
   it('shows Needs re-check on a visit whose old mark no longer counts', async () => {
     adminFetch.mockImplementation(() => reply(BOARD([VISIT({ needsRecheck: true })])));
     render(<ProtocolAudit />);
@@ -105,7 +105,7 @@ describe('Protocol audit tab, a stale mark', () => {
   });
 });
 
-describe('Protocol audit tab, re-marking a stale visit', () => {
+describe('Audit tab, re-marking a stale visit', () => {
   it('clears Needs re-check once the mark is saved', async () => {
     adminFetch.mockImplementation((path, options = {}) => (options.method === 'PUT'
       ? reply({ mark: { scheduledServiceId: 'visit-1', result: 'match', note: null, auditedAt: '2026-04-20T15:00:00Z' } })
@@ -121,7 +121,7 @@ describe('Protocol audit tab, re-marking a stale visit', () => {
   });
 });
 
-describe('Protocol audit tab, a save that returns after the month changed', () => {
+describe('Audit tab, a save that returns after the month changed', () => {
   it('is dropped and does not break the board', async () => {
     let finishSave;
     adminFetch.mockImplementation((path, options = {}) => {

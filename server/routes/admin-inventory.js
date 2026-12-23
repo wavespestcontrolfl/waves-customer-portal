@@ -3184,15 +3184,13 @@ router.get('/restock-requests/:id/order-evidence', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /order-catalog — the Order screen's product search, or one product by id (no prices, vendor names or SKUs, for either role).
+// GET /order-catalog — the Order screen's product search (no prices, vendor names or SKUs, for either role).
 router.get('/order-catalog', async (req, res, next) => {
   try {
-    const queue = require('../services/inventory-restock-queue');
-    const viewer = { isAdmin: req.techRole === 'admin', actorId: req.technicianId || null };
-    const { productId } = req.query;
-    if (productId === undefined) return res.json(await queue.searchProductsForOrder({ search: req.query.search, ...viewer }));
-    if (!UUID_RE.test(productId)) return res.status(400).json({ error: 'Invalid product id' });
-    res.json(await queue.productForOrder({ productId, ...viewer }));
+    res.json(await require('../services/inventory-restock-queue').searchProductsForOrder({
+      search: req.query.search,
+      isAdmin: req.techRole === 'admin', actorId: req.technicianId || null,
+    }));
   } catch (err) { next(err); }
 });
 
@@ -3234,7 +3232,7 @@ router.post('/restock-requests/:id/action', requireAdmin, async (req, res, next)
     const body = req.body || {};
     const action = String(body.action || '').toLowerCase();
     const result = await inventoryOperations.updateRestockRequest(req.params.id, {
-      action, note: body.note,
+      action, note: body.note, expectedQuantity: body.expectedQuantity,
       ...(action === 'receive' ? { quantity: body.quantity ?? undefined, unit: body.unit ?? undefined, confirm: body.confirm === true } : {}),
       ...(['receive', 'close_counted'].includes(action) && typeof body.confirmFingerprint === 'string' ? { confirmFingerprint: body.confirmFingerprint } : {}),
     }, { actorId: req.technicianId, source: 'restock_request_receive' });
