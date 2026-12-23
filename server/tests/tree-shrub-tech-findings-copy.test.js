@@ -186,25 +186,24 @@ describe('gate off: customer output is byte-identical to before', () => {
 
   test('the review grounding and the vision prompt carry nothing new', () => {
     gateOff();
-    const scores = { foliageFullness: 50, leafColorVigor: 70, pestActivity: 80, diseaseLeafSpot: 90, waterHeatStress: 80, overallScore: 74 };
+    const signs = { foliageFullness: 'moderate', leafColorVigor: 'minor', pestActivity: 'minor', diseaseLeafSpot: 'none', waterHeatStress: 'minor' };
     const photosHash = treeShrubPhotosHash(['data:image/jpeg;base64,YQ==']);
     const review = {
-      scores, photosHash, observations: 'Sparse foliage.', photoCount: 1, scoredCount: 1, confirmed: true,
+      signs, photosHash, observations: 'Sparse foliage.', photoCount: 1, scoredCount: 1, confirmed: true,
       decisions: [{ key: 'pest_activity', action: 'edit', detail: 'Scale on the ixora.' }],
     };
-    review.signature = treeShrubReviewSignature(scores, 1, 's1', photosHash, review.observations);
+    review.signature = treeShrubReviewSignature(signs, 1, 's1', photosHash, review.observations);
     const off = validateTreeShrubReviewForReport(review, { serviceId: 's1' });
     expect(off.ok).toBe(true);
     expect(off.grounding.techFindings).toBeUndefined();
-    expect(off.grounding.scores.pestActivity).toBe(80);
+    expect(off.grounding.signs.pestActivity).toBe('minor');
     gateOn();
     const on = validateTreeShrubReviewForReport(review, { serviceId: 's1' });
     expect(on.grounding.techFindings).toEqual([
       { key: 'pest_activity', action: 'edit', detail: 'Scale on the ixora.', label: 'Pest-pressure signals' },
     ]);
     // The edited category's photo read and the prose written from it are withheld from the writer.
-    expect(on.grounding.scores.pestActivity).toBeUndefined();
-    expect(on.grounding.scores.overallScore).toBeUndefined();
+    expect(on.grounding.signs.pestActivity).toBeUndefined();
     expect(on.grounding.observations).toBe('');
   });
 });
@@ -212,7 +211,7 @@ describe('gate off: customer output is byte-identical to before', () => {
 describe('report-writer prompt', () => {
   const grounding = (techFindings) => ({
     source: 'reviewed_photo_signals',
-    scores: { foliageFullness: 50 },
+    signs: { foliageFullness: 'moderate' },
     scoredCount: 1,
     photoCount: 1,
     observations: 'Sparse foliage is visible.',
@@ -315,24 +314,24 @@ describe('a hidden or replaced finding does not survive in photo captions', () =
 describe('every category edited or hidden: the writer grounding stays valid', () => {
   const ALL = ['foliage_fullness', 'leaf_color_vigor', 'pest_activity', 'disease_leaf_spot', 'water_heat_mechanical_stress'];
   const reviewWith = (decisions) => {
-    const scores = { foliageFullness: 50, leafColorVigor: 70, pestActivity: 80, diseaseLeafSpot: 90, waterHeatStress: 80, overallScore: 74 };
+    const signs = { foliageFullness: 'moderate', leafColorVigor: 'minor', pestActivity: 'minor', diseaseLeafSpot: 'none', waterHeatStress: 'minor' };
     const photosHash = treeShrubPhotosHash(['data:image/jpeg;base64,YQ==']);
-    const review = { scores, photosHash, observations: 'Sparse foliage.', photoCount: 1, scoredCount: 1, confirmed: true, decisions };
-    review.signature = treeShrubReviewSignature(scores, 1, 's1', photosHash, review.observations);
+    const review = { signs, photosHash, observations: 'Sparse foliage.', photoCount: 1, scoredCount: 1, confirmed: true, decisions };
+    review.signature = treeShrubReviewSignature(signs, 1, 's1', photosHash, review.observations);
     return review;
   };
   const ctx = (g) => buildReportCopyContext({
     customerId: null, treeShrubReviewGrounding: g, serviceType: 'Tree and Shrub Care', serviceLine: 'tree_shrub',
   });
 
-  test('all edited: no scores, an explicit no-photo-scores marker, and the technician\'s text still grounds the writer', async () => {
+  test('all edited: no signs, an explicit no-photo-signs marker, and the technician\'s text still grounds the writer', async () => {
     gateOn();
     const v = validateTreeShrubReviewForReport(reviewWith(ALL.map((key) => ({ key, action: 'edit', detail: `Tech note for ${key}.` }))), { serviceId: 's1' });
     expect(v.ok).toBe(true);
-    expect(v.grounding.scores).toEqual({});
+    expect(v.grounding.signs).toEqual({});
     expect(hasTechFindingLines(v.grounding.techFindings)).toBe(true);
     const result = await ctx(v.grounding);
-    expect(result.contextText).toContain('TECHNICIAN-REVIEWED PHOTOS (source: reviewed_photo_signals; no photo scores)');
+    expect(result.contextText).toContain('TECHNICIAN-REVIEWED PHOTOS (source: reviewed_photo_signals; no photo signs)');
     expect(result.contextText).toContain('Tech note for pest_activity.');
     expect(result.contextText).not.toMatch(/\/100/);
     expect(result.signals.hasTreeShrubReviewedPhotoSignals).toBe(true);
@@ -341,17 +340,17 @@ describe('every category edited or hidden: the writer grounding stays valid', ()
   test('all hidden: nothing to say, so nothing is claimed grounded (the route keeps its existing not-enough-detail path)', async () => {
     gateOn();
     const v = validateTreeShrubReviewForReport(reviewWith(ALL.map((key) => ({ key, action: 'hidden' }))), { serviceId: 's1' });
-    expect(v.grounding.scores).toEqual({});
+    expect(v.grounding.signs).toEqual({});
     expect(hasTechFindingLines(v.grounding.techFindings)).toBe(false);
     const result = await ctx(v.grounding);
-    expect(result.contextText).not.toContain('no photo scores');
+    expect(result.contextText).not.toContain('no photo signs');
     expect(result.signals.hasTreeShrubReviewedPhotoSignals).toBe(false);
   });
 
   test('the route treats the technician\'s findings as report input and 503s if their grounding fails to load', () => {
     const src = fs.readFileSync(path.join(__dirname, '../routes/admin-schedule.js'), 'utf8');
     expect(src).toContain('const treeShrubTechFindingsGrounded = hasTechFindingLines(treeShrubReviewGrounding?.techFindings);');
-    expect(src).toContain('|| treeShrubTechFindingsGrounded\n      || Object.keys(treeShrubReviewGrounding?.scores || {}).length > 0');
+    expect(src).toContain('|| treeShrubTechFindingsGrounded\n      || Object.keys(treeShrubReviewGrounding?.signs || {}).length > 0');
     expect(src).toContain('if (treeShrubTechFindingsGrounded && !contextSignals.hasTreeShrubReviewedPhotoSignals)');
   });
 });
@@ -565,22 +564,21 @@ describe('Codex r2 on #5587', () => {
 });
 
 describe('writer grounding applies normalized hides (pre-push P1 on cfd376f364)', () => {
-  test('an edit with nothing printable left withholds its score, the overall and the prose', () => {
+  test('an edit with nothing printable left withholds its sign and the prose', () => {
     gateOn();
-    const scores = { foliageFullness: 50, leafColorVigor: 70, pestActivity: 80, diseaseLeafSpot: 90, waterHeatStress: 80, overallScore: 74 };
+    const signs = { foliageFullness: 'moderate', leafColorVigor: 'minor', pestActivity: 'minor', diseaseLeafSpot: 'none', waterHeatStress: 'minor' };
     const photosHash = treeShrubPhotosHash(['data:image/jpeg;base64,YQ==']);
     const review = {
-      scores, photosHash, observations: 'Sparse foliage.', photoCount: 1, scoredCount: 1, confirmed: true,
+      signs, photosHash, observations: 'Sparse foliage.', photoCount: 1, scoredCount: 1, confirmed: true,
       decisions: [{ key: 'leaf_color_vigor', action: 'edit', detail: 'Applied a pet-safe, EPA-approved treatment.' }],
     };
-    review.signature = treeShrubReviewSignature(scores, 1, 's1', photosHash, review.observations);
+    review.signature = treeShrubReviewSignature(signs, 1, 's1', photosHash, review.observations);
     const on = validateTreeShrubReviewForReport(review, { serviceId: 's1' });
     expect(on.grounding.techFindings[0].action).toBe('hidden');
-    expect(on.grounding.scores.leafColorVigor).toBeUndefined();
-    expect(on.grounding.scores.overallScore).toBeUndefined();
+    expect(on.grounding.signs.leafColorVigor).toBeUndefined();
     expect(on.grounding.observations).toBe('');
     expect(on.grounding.hasHidden).toBe(true);
-    expect(on.grounding.scores.pestActivity).toBe(80);
+    expect(on.grounding.signs.pestActivity).toBe('minor');
   });
 });
 

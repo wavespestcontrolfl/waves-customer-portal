@@ -13956,10 +13956,10 @@ export function CompletionPanel({
   const areasTreatedFieldHidden = areasTreatedHidden || isRegularPestVisit;
 
   // Auto-run the AI photo review once enough closeout photos are captured. The
-  // dual-vision scoring lives server-side (no persistence); the result rides the
+  // photo read lives server-side (no persistence); the result rides the
   // submit body silently. Keyed by a photo FINGERPRINT (not just count) so swapping
   // a photo for another at the same count still re-runs. Fully guarded — on failure
-  // the server's auto-score at completion still backstops.
+  // the server's own read at completion still backstops.
   useEffect(() => {
     if (!treeShrubCloseoutOn) return undefined;
     const photos = (servicePhotos || []).filter((p) => p && p.data);
@@ -13970,8 +13970,8 @@ export function CompletionPanel({
     treeShrubScoredKeyRef.current = fingerprint;
     let cancelled = false;
     // Clear the previous review BEFORE re-scoring: if the new request is still pending
-    // or fails, completing must NOT submit the stale scores (the server's count check
-    // could otherwise persist them against the new photos). Null → server auto-scores.
+    // or fails, completing must NOT submit the stale read (the server's count check
+    // could otherwise persist them against the new photos). Null → the server reads them.
     setTreeShrubReview(null);
     // adminFetch resolves to the parsed JSON (and throws on non-2xx) — consume it
     // directly; do NOT treat the result as a Response.
@@ -13981,7 +13981,7 @@ export function CompletionPanel({
     })
       .then((result) => {
         if (cancelled) return;
-        if (result && result.scores) {
+        if (result && result.signs) {
           setTreeShrubReview({ ...result, _fingerprint: fingerprint });
         }
       })
@@ -19000,19 +19000,19 @@ export function CompletionPanel({
         recommendations: reportRecommendations,
         lawnAssessmentId,
         // Tree & Shrub AI photo assessment. When the background review ran,
-        // carry the signed scores so the server persists them without a second
+        // carry the signed read so the server persists them without a second
         // vision pass. There is no tech review step (owner 2026-07-23) — every
         // finding rides as its default "monitor" action, which keeps the
-        // report's signals-only language. Absent → server auto-scores.
+        // report's signals-only language. Absent → the server reads the photos.
         treeShrubReview:
-          treeShrubCloseoutOn && treeShrubReview && treeShrubReview.scores
+          treeShrubCloseoutOn && treeShrubReview && treeShrubReview.signs
             ? {
-                scores: treeShrubReview.scores,
+                signs: treeShrubReview.signs,
                 observations: treeShrubReview.observations || "",
                 // How many photos the preview actually scored — lets the server detect a
                 // preview that skipped a photo (vision failure) and re-score instead.
                 scoredCount: treeShrubReview.scoredCount,
-                // Server HMAC proving these scores came from /assess-preview (anti-tamper).
+                // Server HMAC proving this read came from /assess-preview (anti-tamper).
                 signature: treeShrubReview.signature,
                 // GATE_TS_LIGHTING: the signed light read, echoed back as received (absent while dark).
                 ...(treeShrubReview.photoLights && treeShrubReview.lightSignature

@@ -738,26 +738,25 @@ async function buildReportCopyContext({
   }
 
   if (line === 'tree_shrub' && treeShrubReviewGrounding?.source === 'reviewed_photo_signals') {
-    const scoreLabels = {
-      foliageFullness: 'foliage fullness',
-      leafColorVigor: 'leaf color and vigor',
+    const signLabels = {
+      foliageFullness: 'thin or sparse foliage',
+      leafColorVigor: 'off-color foliage',
       pestActivity: 'pest-pressure appearance',
       diseaseLeafSpot: 'leaf-spot / disease-like appearance',
       waterHeatStress: 'water / heat / mechanical-stress appearance',
-      overallScore: 'overall visual health',
     };
-    const scoreLine = Object.entries(treeShrubReviewGrounding.scores || {})
-      .filter(([key, value]) => scoreLabels[key] && typeof value === 'number' && Number.isFinite(value))
-      .map(([key, value]) => `${scoreLabels[key]} ${value}/100`)
+    const signLine = Object.entries(treeShrubReviewGrounding.signs || {})
+      .filter(([key, value]) => signLabels[key] && value)
+      .map(([key, value]) => `${signLabels[key]}: ${value}`)
       .join(', ');
-    if (scoreLine) {
+    if (signLine) {
       const observation = cleanText(treeShrubReviewGrounding.observations);
       sections.push(
         'TREE & SHRUB REVIEWED PHOTO SIGNALS '
-        + `(source: reviewed_photo_signals; ${treeShrubReviewGrounding.photoCount} photo${treeShrubReviewGrounding.photoCount === 1 ? '' : 's'}; 0–100, higher means healthier appearance or fewer visible signals): `
-        + `${scoreLine}.`
+        + `(source: reviewed_photo_signals; ${treeShrubReviewGrounding.photoCount} photo${treeShrubReviewGrounding.photoCount === 1 ? '' : 's'}; how visible each sign is: none, minor, moderate or severe): `
+        + `${signLine}.`
         + (observation ? ` Reviewed photo-model visual summary: ${observation}` : '')
-        + ' These are reviewed photo signals, never a confirmed pest, disease, deficiency, cause, or diagnosis, and never proof of completed work. Do not infer or repeat a cause from these signals unless a separate technician-recorded finding names it. Hidden signals and any aggregate observation affected by a hidden signal are omitted.',
+        + ' These are reviewed photo signals, never a confirmed pest, disease, deficiency, cause, or diagnosis, and never proof of completed work. Never turn them into a score, grade or overall rating. Do not infer or repeat a cause from these signals unless a separate technician-recorded finding names it. Hidden signals and any aggregate observation affected by a hidden signal are omitted.',
       );
     }
     // GATE_TS_TECH_FINDINGS_COPY: the technician's own confirmed / edited
@@ -765,11 +764,11 @@ async function buildReportCopyContext({
     // only while the gate is on).
     if (Array.isArray(treeShrubReviewGrounding.techFindings)) {
       const techLines = techFindingsPromptLines(treeShrubReviewGrounding.techFindings);
-      // Every category replaced or hidden: no photo score is left to cite. Say
+      // Every category replaced or hidden: no photo sign is left to cite. Say
       // so explicitly rather than let the writer infer plant condition from photos.
-      if (!scoreLine && techLines) {
+      if (!signLine && techLines) {
         sections.push(
-          'TREE & SHRUB TECHNICIAN-REVIEWED PHOTOS (source: reviewed_photo_signals; no photo scores): the technician reviewed this visit\'s photos and replaced or hid every photo-read finding, so no photo-model score or summary is available. Describe plant condition only from the technician findings below.',
+          'TREE & SHRUB TECHNICIAN-REVIEWED PHOTOS (source: reviewed_photo_signals; no photo signs): the technician reviewed this visit\'s photos and replaced or hid every photo-read finding, so no photo-model sign or summary is available. Describe plant condition only from the technician findings below.',
         );
       }
       sections.push(
@@ -925,7 +924,7 @@ async function buildReportCopyContext({
     hasCurrentLawnAssessment: !!lawnAssessments?.today,
     hasTreeShrubReviewedPhotoSignals: line === 'tree_shrub'
       && treeShrubReviewGrounding?.source === 'reviewed_photo_signals'
-      && (Object.keys(treeShrubReviewGrounding.scores || {}).length > 0
+      && (Object.keys(treeShrubReviewGrounding.signs || {}).length > 0
         || hasTechFindingLines(treeShrubReviewGrounding.techFindings)),
     // The technician's marked promises reached the writer's PROMISES record.
     hasVisitPromises: writerPromiseCount > 0,

@@ -30002,7 +30002,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
       || primaryTypedConfirmed
       || hasValidLawnAssessment
       || treeShrubTechFindingsGrounded
-      || Object.keys(treeShrubReviewGrounding?.scores || {}).length > 0
+      || Object.keys(treeShrubReviewGrounding?.signs || {}).length > 0
       || promptPhotoCaptions.length > 0;
     // The technician's promise marks, resolved against this customer's open
     // promises (owner "ok yes add these" 2026-10-01): with the writer rules
@@ -30077,7 +30077,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
       });
     }
 
-    if (Object.keys(treeShrubReviewGrounding?.scores || {}).length > 0
+    if (Object.keys(treeShrubReviewGrounding?.signs || {}).length > 0
       && !contextSignals.hasTreeShrubReviewedPhotoSignals) {
       return res.status(503).json({
         error: 'Tree & shrub photo review grounding is unavailable right now — try Generate again in a moment.',

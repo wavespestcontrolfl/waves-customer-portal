@@ -53,6 +53,8 @@ afterEach(() => {
 });
 const gateOn = () => { process.env.GATE_TS_LIGHTING = 'true'; };
 
+const SIGNS = { foliageFullness: 'none', leafColorVigor: 'none', pestActivity: 'moderate', diseaseLeafSpot: 'none', waterHeatStress: 'none' };
+
 describe('tsLightingLive', () => {
   test('strict opt-in, read at call time', () => {
     expect(gates.tsLightingLive()).toBe(false);
@@ -88,7 +90,7 @@ describe('gate off: nothing changes', () => {
     expect(preview).not.toHaveProperty('photoLights');
   });
 
-  test('a signed light is not stored and the stored object is {ai, reviewed} only', async () => {
+  test('a signed light is not stored and the stored object is {signs, reviewed} only', async () => {
     const review = { photoLights: [{ lighting: 'full_sun', hard_shadows: false }], lightSignature: lighting.lightSignature([{ lighting: 'full_sun', hard_shadows: false }], 's1', 'h') };
     expect(lighting.verifiedLightFromReview(review, 's1', 'h')).toBeNull();
     const inserts = [];
@@ -96,8 +98,8 @@ describe('gate off: nothing changes', () => {
       where() { return { first: () => Promise.resolve(null), catch: () => Promise.resolve(null) }; },
       insert(row) { if (table === 'tree_shrub_assessments') inserts.push(row); return { returning: () => Promise.resolve([{ id: 'a1' }]), catch: () => Promise.resolve([{ id: 'a1' }]) }; },
     });
-    await storeTreeShrubAssessmentFromReview({ service: { id: 'r1', customer_id: 'c1' }, scores: { pestActivity: 50 }, decisions: [], photos: [], knex });
-    expect(inserts[0].composite_scores).toBe(JSON.stringify({ ai: { pestActivity: 50 }, reviewed: [] }));
+    await storeTreeShrubAssessmentFromReview({ service: { id: 'r1', customer_id: 'c1' }, read: SIGNS, decisions: [], photos: [], knex });
+    expect(inserts[0].composite_scores).toBe(JSON.stringify({ signs: SIGNS, reviewed: [] }));
   });
 });
 
@@ -219,11 +221,11 @@ describe('gate on: storage (existing composite_scores jsonb, no migration)', () 
 
     const { knex, inserts } = captureKnex();
     await storeTreeShrubAssessmentFromReview({
-      service: { id: 'r1', customer_id: 'c1' }, scores: { pestActivity: 50 }, decisions: [], photos: [], knex,
+      service: { id: 'r1', customer_id: 'c1' }, read: SIGNS, decisions: [], photos: [], knex,
       light: lighting.verifiedLightFromReview(review, 's1', 'hash'),
     });
     expect(JSON.parse(inserts.tree_shrub_assessments[0].composite_scores)).toEqual({
-      ai: { pestActivity: 50 }, reviewed: [], light: 'overcast', photo_lights: preview.photoLights,
+      signs: SIGNS, reviewed: [], light: 'overcast', photo_lights: preview.photoLights,
     });
   });
 });
