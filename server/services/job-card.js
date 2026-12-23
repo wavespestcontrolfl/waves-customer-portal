@@ -30,6 +30,7 @@ const {
 } = require('../config/lawn-fungicide-equivalents');
 const RESCHEDULE_RULES = require('../config/reschedule-rules');
 const { treeShrubFieldGuide } = require('./tree-shrub-field-guide');
+const { asInstruction } = require('../config/protocol-step-instructions');
 const { resolveCatalogProductForName } = require('./completion-product-defaults');
 const { reviewedWeather, checkReviewedWeatherSources } = require('./product-label-weather');
 const { getHourlyRainOutlook } = require('./weather-forecast');
@@ -1718,8 +1719,8 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
     title: visit.visit_type || `Visit ${visit.visit}${visit.month && visit.month !== 'Any' ? ` · ${visit.month}` : ''}`,
     objective: procedureLines(visit.main_goal).join(' ') || null,
     visitNotes: procedureLines(visit.notes),
-    steps: procedureLines(visit.primary),
-    conditional: procedureLines(visit.secondary),
+    steps: procedureLines(visit.primary).map(asInstruction),
+    conditional: procedureLines(visit.secondary).map(asInstruction),
     notes: procedureLines((program.notes || []).join('\n')),
   } };
 }
