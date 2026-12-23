@@ -5,21 +5,19 @@
  *
  * Aggregates the EXISTING per-domain engines — nothing here computes a new
  * judgment about a property:
- *   - Lawn: latest tech-confirmed `lawn_assessments` row via the same
- *     `lawnOverall()` math the Lawn Health surface displays.
  *   - Pest: the pest-pressure engine's stored score (0–5, lower is better),
  *     shown in its native scale; for the composite it is linearly rescaled
  *     (0→100, 5→0) — a unit change, not a new score. All customer-visibility
  *     gates of `buildPestPressureCustomerView` are honored.
  *   - Termite / Mosquito: protection PRESENCE only (bond, stations, program)
  *     — never folded into the composite number as an invented value.
- *   - Trees & Shrubs: latest tech-confirmed `tree_shrub_assessments`
- *     overall (already 0–100).
+ *   - Lawn and Trees & Shrubs are not scored (owner 2026-12-22), so they are
+ *     not on this card; the visit reports show their photos and findings.
  *   - Irrigation: latest `lawn_water_intake_snapshots` status — surfaced as
  *     a status chip with the snapshot's own interpretation, never a number.
  *
  * The composite `overall` is the plain mean of the CONDITION components that
- * actually have a score (lawn, pest, tree & shrub) — equal weights, no
+ * actually have a score (today only pest) — equal weights, no
  * invented weighting. `delta` compares only components that have BOTH a
  * current and a previous value, so movement always reflects real data.
  *
@@ -28,7 +26,6 @@
  */
 
 const db = require('../models/db');
-const { lawnOverall } = require('./lawn-health-shared');
 const {
   loadActiveConfig,
   loadHistoryForCustomer,
@@ -37,19 +34,11 @@ const { buildPestPressureCustomerView } = require('./pest-pressure/customer-view
 const { isOneTimePressureExcludedRecord } = require('./pest-pressure/one-time-exclusion');
 const { isComparable } = require('./pest-pressure/score-scale');
 const { loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
-// Best-effort: the tree/shrub module also carries vision plumbing — a load
-// failure degrades that component to raw overall_score, never the endpoint.
-let formatAssessmentScores = null;
-try { ({ formatAssessmentScores } = require('./tree-shrub-assessment')); } catch { formatAssessmentScores = null; }
 const { getAreaRainfall } = require('./lawn-water-area');
 const { dateOnlyString } = require('../utils/date-only');
 // ET calendar discipline: elapsed-millisecond day math drifts across DST
 // seams, so windows come from the shared ET helpers.
 const { etDateString, addETDays } = require('../utils/datetime-et');
-
-function roundOrNull(value) {
-  return value == null || !Number.isFinite(Number(value)) ? null : Math.round(Number(value));
-}
 
 // Pest pressure (0–5, lower is better) → 0–100 health orientation for the
 // composite. Pure linear rescale of the engine's own output.
@@ -75,8 +64,6 @@ function movementReason(delta) {
 // fails closed there) degrades to "no programs claimed".
 const OWNERSHIP_KEY_TO_LINE = {
   pest_control: 'pest',
-  lawn_care: 'lawn',
-  tree_shrub: 'tree_shrub',
   mosquito: 'mosquito',
   termite_bait: 'termite',
   // foam_recurring rows classify as termite_foam in the ownership
@@ -92,43 +79,6 @@ async function loadActiveLineSet(customerId, knex) {
     if (line) lines.add(line);
   }
   return lines;
-}
-
-async function lawnComponent(customerId, knex, activeLines) {
-  const base = { key: 'lawn', label: 'Lawn' };
-  // created_at tie-break: same-day confirmed assessments are allowed and
-  // UUID ids carry no chronology.
-  const propertyHistoryEnabled = require('../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY');
-  const rows = propertyHistoryEnabled
-    ? (await require('./lawn-assessment-history').latestForCustomer(customerId, { limit: 2 }, knex).catch(() => [])).reverse()
-    : await knex('lawn_assessments')
-    .where({ customer_id: customerId, confirmed_by_tech: true })
-    .orderBy('service_date', 'desc')
-    .orderBy('created_at', 'desc')
-    .limit(2)
-    .catch(() => []);
-  if (rows.length) {
-    const score = roundOrNull(lawnOverall(rows[0]));
-    const previousScore = rows[1] ? roundOrNull(lawnOverall(rows[1])) : null;
-    const delta = score != null && previousScore != null ? score - previousScore : null;
-    return {
-      ...base,
-      status: 'scored',
-      score,
-      previousScore,
-      delta,
-      reason: movementReason(delta),
-      asOf: dateOnlyString(rows[0].visit_date || rows[0].service_date),
-    };
-  }
-  // Pending only on ACTIVE recurring lawn coverage — hasCustomerLawnCare
-  // treats any waveguard_tier as lawn evidence, which promises pest-only
-  // WaveGuard customers a lawn score that will never come.
-  const monitored = activeLines.has('lawn');
-  if (monitored) {
-    return { ...base, status: 'pending', reason: 'Your lawn score appears after the first confirmed lawn assessment.' };
-  }
-  return { ...base, status: 'not_monitored', reason: 'No lawn care program on this property.' };
 }
 
 async function pestComponent(customerId, knex, activeLines) {
@@ -283,65 +233,6 @@ async function termiteComponent(customerId, knex, activeLines) {
   return { ...base, status: 'not_monitored', reason: 'No termite protection on file.' };
 }
 
-async function treeShrubComponent(customerId, knex, activeLines) {
-  const base = { key: 'tree_shrub', label: 'Trees & Shrubs' };
-  // service_date first — a late-entered older visit must not become the
-  // current assessment (created_at is only the tie-breaker, matching the
-  // established tree/shrub trend ordering).
-  const tsFindings = require('./service-report/tree-shrub-tech-findings');
-  // GATE_TS_TECH_FINDINGS_COPY: a visit with a hidden finding has no overall, so
-  // a few more rows are read to find the two newest scored ones (gate off: the
-  // two newest, as before).
-  const rows = await knex('tree_shrub_assessments')
-    .where({ customer_id: customerId, confirmed_by_tech: true })
-    .orderBy('service_date', 'desc')
-    .orderBy('created_at', 'desc')
-    .limit(tsFindings.techFindingsCopyLive() ? 12 : 2)
-    .catch(() => []);
-  // formatAssessmentScores computes the category-fallback overall for legacy
-  // rows whose overall_score is null — the same formatter the tree/shrub
-  // report surface uses.
-  // GATE_TS_TECH_FINDINGS_COPY: a visit's frozen hide decisions (kept only on its
-  // service record when the preview was rejected) withhold its overall here too,
-  // the same chokepoint the report history uses. Gate off = no extra read.
-  const frozenByRecord = tsFindings.techFindingsCopyLive()
-    ? await tsFindings.loadFrozenTechFindingsByRecord(rows, knex)
-    : null;
-  // A failed read (null, not an empty Map) means the hides are unknown: no
-  // overall is trusted, so the component is simply not scored.
-  const decisionsUnavailable = tsFindings.techFindingsCopyLive() && frozenByRecord === null;
-  const overallOf = (r) => {
-    if (decisionsUnavailable) return null;
-    const formatted = formatAssessmentScores ? formatAssessmentScores(r) : null;
-    if (!formatted) return r?.overall_score ?? null;
-    return (frozenByRecord
-      ? tsFindings.hideFrozenFindingsInScores(formatted, frozenByRecord.get(String(r.service_record_id)))
-      : formatted)?.overallScore;
-  };
-  const scored = rows
-    .map((r) => ({ row: r, overall: overallOf(r) }))
-    .filter((x) => x.overall != null);
-  if (scored.length) {
-    const score = roundOrNull(scored[0].overall);
-    const previousScore = scored[1] ? roundOrNull(scored[1].overall) : null;
-    const delta = score != null && previousScore != null ? score - previousScore : null;
-    return {
-      ...base,
-      status: 'scored',
-      score,
-      previousScore,
-      delta,
-      reason: movementReason(delta),
-      asOf: dateOnlyString(scored[0].row.service_date),
-    };
-  }
-  const monitored = activeLines.has('tree_shrub');
-  if (monitored) {
-    return { ...base, status: 'pending', reason: 'Your tree & shrub score appears after the first confirmed assessment.' };
-  }
-  return { ...base, status: 'not_monitored', reason: 'No tree & shrub program on this property.' };
-}
-
 async function mosquitoComponent(customerId, knex, activeLines) {
   const base = { key: 'mosquito', label: 'Mosquito' };
   const monitored = activeLines.has('mosquito');
@@ -454,17 +345,15 @@ function composeOverall(components) {
 async function buildPropertyScore(customerId, knex = db) {
   const settle = (promise, fallback) => promise.catch(() => fallback);
   const activeLines = await loadActiveLineSet(customerId, knex);
-  const [lawn, pest, termite, treeShrub, mosquito, irrigation, rain] = await Promise.all([
-    settle(lawnComponent(customerId, knex, activeLines), { key: 'lawn', label: 'Lawn', status: 'not_monitored', reason: null }),
+  const [pest, termite, mosquito, irrigation, rain] = await Promise.all([
     settle(pestComponent(customerId, knex, activeLines), { key: 'pest', label: 'Pest Pressure', status: 'not_monitored', reason: null }),
     settle(termiteComponent(customerId, knex, activeLines), { key: 'termite', label: 'Termite', status: 'not_monitored', reason: null }),
-    settle(treeShrubComponent(customerId, knex, activeLines), { key: 'tree_shrub', label: 'Trees & Shrubs', status: 'not_monitored', reason: null }),
     settle(mosquitoComponent(customerId, knex, activeLines), { key: 'mosquito', label: 'Mosquito', status: 'not_monitored', reason: null }),
     settle(irrigationComponent(customerId, knex), { key: 'irrigation', label: 'Irrigation', status: 'not_monitored', reason: null }),
     settle(rainSummary(customerId, knex), null),
   ]);
 
-  const components = [lawn, pest, termite, treeShrub, mosquito, irrigation];
+  const components = [pest, termite, mosquito, irrigation];
   return {
     overall: composeOverall(components),
     components,
@@ -476,5 +365,5 @@ async function buildPropertyScore(customerId, knex = db) {
 module.exports = {
   buildPropertyScore,
   // exported for tests
-  _test: { composeOverall, pressureToHealth, movementReason, loadActiveLineSet, pestComponent, treeShrubComponent },
+  _test: { composeOverall, pressureToHealth, movementReason, loadActiveLineSet, pestComponent },
 };

@@ -754,7 +754,9 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
   const YEARLY = [{ type: 'annual_max_apps', message: 'limit' }];
   const saved = {};
   const context = (tables) => buildLawnFastContext(VISIT, { knex: fakeKnex(tables) });
-  const guide = (tables, assessmentId = CONFIRMED) => buildLawnTreatmentGuide({ serviceId: VISIT, assessmentId, knex: fakeKnex(tables) });
+  const guide = (tables, assessmentId = CONFIRMED, namedWeeds = []) => buildLawnTreatmentGuide({ serviceId: VISIT, assessmentId, namedWeeds, knex: fakeKnex(tables) });
+  // The same read for a visit whose note names a weed (owner 2026-12-22: the weed card follows the note).
+  const guideNaming = (tables) => guide(tables, CONFIRMED, ['dollarweed']);
   const live = () => { for (const name of GATES) process.env[name] = 'true'; };
 
   beforeEach(() => {
@@ -1116,7 +1118,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
           ...addOns(), row(uuid(44), 'Test Blind Herbicide', { trigger: 'celsius_annual_cap_reached' }),
         ]));
         cappedAt(P_LEAD, 'front');
-        const result = await guide(tablesFor({ lawn_assessments: assessmentRow({ weed_suppression: 50 }) }));
+        const result = await guideNaming(tablesFor({ lawn_assessments: assessmentRow() }));
         const weeds = result.cards.find((card) => card.kind === 'weeds');
         expect(weeds.byPlace.front.productIds).toEqual([uuid(44)]);
         expect(weeds.byPlace.back.productIds).toEqual([P_LEAD, P_CERT]);
@@ -1172,7 +1174,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       const result = await guide(tablesFor({
         scheduled_services: visit({ scheduled_date: '2026-07-14' }),
         lawn_assessment_runs: run({ insect_damage: { level: 'severe' }, fungal_activity: { level: 'severe' } }),
-        lawn_assessments: assessmentRow({ weed_suppression: 50 }),
+        lawn_assessments: assessmentRow(),
       }));
       expect(result).toMatchObject({ ok: true, cards: [], weedMix: null, chinch: null });
       expect(v13VisitLimits).not.toHaveBeenCalled();
@@ -1211,7 +1213,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
 
     test('unreadableProductIds, per governed kind: a limit read that FAILED forbids nothing', async () => {
       live();
-      const tables = tablesFor({ lawn_assessments: assessmentRow({ weed_suppression: 50 }), lawn_assessment_runs: run({ fungal_activity: { level: 'severe' }, insect_damage: { level: 'severe' } }) });
+      const tables = tablesFor({ lawn_assessments: assessmentRow(), lawn_assessment_runs: run({ fungal_activity: { level: 'severe' }, insect_damage: { level: 'severe' } }) });
       // The whole read fails: every pick, every rung and the weed group are unreadable; none is blocked.
       v13VisitLimits.mockRejectedValue(new Error('db down'));
       const failed = await guide(tables);
@@ -1295,7 +1297,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
     test('the fresh weed decision and the weed card agree: a cap reached after the sheet opened', async () => {
       live();
       capsFor({ [P_LEAD]: YEARLY });
-      const result = await guide(tablesFor({ lawn_assessments: assessmentRow({ weed_suppression: 50 }) }));
+      const result = await guideNaming(tablesFor({ lawn_assessments: assessmentRow() }));
       // The lead is capped and the month's data holds no replacement row: no card, and the mix says so.
       expect(result.cards).toEqual([]);
       expect(result.weedMix).toMatchObject({ mode: 'none', productIds: [] });
@@ -1303,7 +1305,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
 
     test('the weed card carries the fresh offer\'s own add-ons, so the tap adds exactly those', async () => {
       live();
-      const result = await guide(tablesFor({ lawn_assessments: assessmentRow({ weed_suppression: 50 }) }));
+      const result = await guideNaming(tablesFor({ lawn_assessments: assessmentRow() }));
       const weeds = result.cards.find((c) => c.kind === 'weeds');
       expect(weeds.items.map((i) => i.productId)).toEqual(weeds.productIds);
       expect(result.weedMix.productIds).toEqual(weeds.productIds);
@@ -1314,7 +1316,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
     test('(a) no weed group, only a lone weed herbicide add-on: no weeds card, no weed decision', async () => {
       live();
       buildPlanForService.mockResolvedValue(plan([row(P_LEAD, 'Test Lead WG', { annualCounter: 'x' }, { raw: 'Test Lead WG — weed spots' }), row(P_ART, 'Test Artavia', {})]));
-      const result = await guide(tablesFor({ lawn_assessments: assessmentRow({ weed_suppression: 50 }) }));
+      const result = await guideNaming(tablesFor({ lawn_assessments: assessmentRow() }));
       expect(kinds(result)).not.toContain('weeds');
       expect(result.weedMix).toBeNull();
     });
@@ -1322,7 +1324,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
     test('(b) the lead at its cap and no replacement row this month: no weeds card, the mix says the yearly limit is reached', async () => {
       live();
       capsFor({ [P_LEAD]: YEARLY });
-      const result = await guide(tablesFor({ lawn_assessments: assessmentRow({ weed_suppression: 50 }) }));
+      const result = await guideNaming(tablesFor({ lawn_assessments: assessmentRow() }));
       expect(kinds(result)).not.toContain('weeds');
       expect(result.weedMix).toMatchObject({ mode: 'none', productIds: [], replacementProductId: null, note: 'The yearly weed-spray limit is reached for this lawn.' });
     });
@@ -1343,13 +1345,13 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
 
     test('every finding at once, in July: all five cards, each with the plan\'s own add-on', async () => {
       live();
-      const result = await guide(tablesFor({
-        lawn_assessments: assessmentRow({ weed_suppression: 70, composite_scores: { drought_stress: 'moderate' } }),
+      const result = await guideNaming(tablesFor({
+        lawn_assessments: assessmentRow({ composite_scores: { drought_stress: 'moderate' } }),
         lawn_assessment_runs: run({ fungal_activity: { level: 'minor' }, insect_damage: { level: 'moderate' } }),
       }));
       expect(kinds(result)).toEqual(['weeds', 'fungus', 'chinch', 'caterpillars', 'dry_spots']);
       const byKind = Object.fromEntries(result.cards.map((card) => [card.kind, card]));
-      expect(byKind.weeds).toMatchObject({ finding: 'Photos show weeds on about 30% of the lawn.', productIds: [P_LEAD, P_CERT], detail: 'Test Lead WG, Test Cert Herbicide' });
+      expect(byKind.weeds).toMatchObject({ finding: 'Your note names dollarweed.', productIds: [P_LEAD, P_CERT], detail: 'Test Lead WG, Test Cert Herbicide' });
       expect(byKind.fungus).toMatchObject({ productIds: [P_ART], detail: 'Test Artavia — mapped large patch', items: [expect.objectContaining({ productId: P_ART })] });
       expect(byKind.chinch).toMatchObject({ productIds: [P_ARENA], check: 'Check first: at the sunny edge of the damaged patch, push a bottomless can 3 in into the soil at 4 spots, fill with water and count for 5 minutes. Do not count big-eyed bugs (wide head, bulging eyes). Write the count in the notes.', actionLabel: 'Found at the edge. Add it' });
       expect(byKind.caterpillars).toMatchObject({ productIds: [P_ACE] });
@@ -1501,8 +1503,8 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
     test('a failed limit read leaves the products off the cards, never on them', async () => {
       live();
       v13VisitLimits.mockRejectedValue(new Error('db down'));
-      const result = await guide(tablesFor({
-        lawn_assessments: assessmentRow({ weed_suppression: 50 }),
+      const result = await guideNaming(tablesFor({
+        lawn_assessments: assessmentRow(),
         lawn_assessment_runs: run({ fungal_activity: { level: 'severe' }, insect_damage: { level: 'severe' } }),
       }));
       expect(result.cards).toEqual([]);
@@ -1510,10 +1512,10 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
 
     test('the weed card follows the Weed spots entry: at both caps there is no card', async () => {
       live();
-      const tables = tablesFor({ lawn_assessments: assessmentRow({ weed_suppression: 50 }) });
-      expect(kinds(await guide(tables))).toEqual(['weeds']);
+      const tables = tablesFor({ lawn_assessments: assessmentRow() });
+      expect(kinds(await guideNaming(tables))).toEqual(['weeds']);
       capsFor({ [P_LEAD]: YEARLY });
-      expect(kinds(await guide(tables))).toEqual([]);
+      expect(kinds(await guideNaming(tables))).toEqual([]);
     });
 
     // A read that THROWS must fail the request (the sheet then follows the context's decisions), never

@@ -5,6 +5,7 @@ import { ActionFeedback, Badge, Button, buttonStyles, Card, CardBody, Textarea, 
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { uuid } from "../../utils/ibSession";
 import { formatETDateTime } from "../../lib/timezone";
+import { useIsTechnicianLogin } from "../../hooks/useStaffCallAccess";
 import CallBridgeLink from "../../components/admin/CallBridgeLink";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 
@@ -365,7 +366,7 @@ function InboxRow({ item, busy, error, replies, answerByText, onHandled, onReply
         {item.kind === "booking" && item.estimateId && (
           <Link className={buttonStyles({ density: "comfortable", className: "no-underline" })} to={`/admin/estimates?estimateId=${encodeURIComponent(item.estimateId)}`}>Open the estimate</Link>
         )}
-        <Button type="button" density="comfortable" variant="primary" disabled={!hasCustomer} onClick={() => onOpenCustomer(item)}>
+        <Button type="button" density="comfortable" variant="primary" disabled={!hasCustomer || item.customer.profileClosed} onClick={() => onOpenCustomer(item)}>
           Open customer
         </Button>
       </div>
@@ -379,6 +380,8 @@ const olderTotal = (older) => older.chats + older.requests + (older.bookings || 
 const OLDER_FIELD = { chat: "chats", request: "requests", booking: "bookings", message: "messages" };
 
 function OlderLine({ older, cutoff, onClosed, children }) {
+  // Closing everything at once stays with an admin.
+  const isAdmin = !useIsTechnicianLogin();
   const total = olderTotal(older);
   const [confirm, confirmDialog] = useConfirmDialog();
   const [closing, setClosing] = useState(false);
@@ -417,9 +420,9 @@ function OlderLine({ older, cutoff, onClosed, children }) {
               {older.bookings > 0 && <>{" "}and {plural(older.bookings, "booking not finished", "bookings not finished")}</>}
               {older.messages > 0 && <>{" "}and {plural(older.messages, "portal message", "portal messages")}</>}
             </span>
-            <Button type="button" density="comfortable" variant="ghost" className="w-full sm:w-auto" disabled={closing} onClick={closeThem}>
+            {isAdmin && <Button type="button" density="comfortable" variant="ghost" className="w-full sm:w-auto" disabled={closing} onClick={closeThem}>
               {closing ? "Closing…" : "Close all older"}
-            </Button>
+            </Button>}
           </div>
           {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
           {children}
