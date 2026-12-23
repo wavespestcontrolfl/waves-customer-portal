@@ -1292,6 +1292,8 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
   );
 }
 
+const lineTextTo = (service, phone) => ({ customerId: service.customerId || service.customer_id, phone });
+
 const setTextBtnStyle = {
   minHeight: 48, padding: '8px 12px', borderRadius: 4, border: `1px solid ${DARK.border}`,
   background: 'transparent', color: DARK.text, fontSize: 14,
@@ -1572,8 +1574,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
       {line && callState.error && <p role="alert" style={{ ...factMutedStyle, color: DARK.red, marginTop: 6 }}>{callState.error}</p>}
       {line && composeOpen && (
         <LineTextBox
-          heading={`Text from your line ${line.line.formatted}`}
-          to={{ customerId: service.customerId || service.customer_id, phone }}
+          heading={`Text from your line ${line.line.formatted}`} to={lineTextTo(service, phone)}
           onSend={(text) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, ...text }) })}
           onClose={() => setComposeOpen(false)}
           onBusyChange={setTextBusy}
