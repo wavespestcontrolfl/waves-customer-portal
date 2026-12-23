@@ -77,6 +77,11 @@ describe("the lawn mix sheet", () => {
     expect(screen.queryByText("Gravex 20 EW")).toBeNull();
     expect(screen.getByText("Velista")).toBeInTheDocument();
     cleanup();
+    const otherUses = { ...ARENA.lawnDose, conditions: ["Water in within 4 hours", "Rust on zoysia, 0.3 oz per 1,000 sq ft"] };
+    show([{ ...ARENA, lawnDose: otherUses }], { lawnGrass: { grassType: "st_augustine" } });
+    expect(screen.getByText("Water in within 4 hours")).toBeInTheDocument();
+    expect(screen.queryByText(/Rust on zoysia/)).toBeNull();
+    cleanup();
     show([rust], { lawnGrass: { grassType: "mixed" } });
     expect(screen.getByText("Gravex 20 EW")).toBeInTheDocument();
   });

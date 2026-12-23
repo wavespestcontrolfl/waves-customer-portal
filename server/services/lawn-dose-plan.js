@@ -6,19 +6,24 @@
 // Notes that only repeat the rate.
 const RATE_NOTES = new Set(['concentration', 'rateRange', 'paleTurfRate']);
 
-// "Arena 50 WDG — chinch bugs found at the edge (count first), 0.147 oz per ..." is for "Chinch bugs found at the edge (count first)".
-// Its other clauses count only when they set a condition ("under 85°F", "never ...", "no more than 3 in a row").
-const CONDITION = /\b(never|not|no|only|alone|under \d+|max(imum)?|at most|at least|skip|hold)\b/i;
-// A chemistry group or an EPA number is on the full card; a rate is on the row already.
-const CODES = /\s*\((?=[^)]*\b(?:Group|EPA|IRAC|FRAC)\b)[^)]*\)/g;
-const LEADING_RATE = /^[\d.]+(?: to [\d.]+)? (?:fl oz|oz|lb) per 1,000 sq ft(?: of treated area)?\s+/;
+// "Arena 50 WDG — chinch bugs found at the edge (count first), 0.147 oz per 1,000 sq ft in 4 gal into the thatch, recheck at
+// 5 days; a second application no sooner than 8 weeks later" is for "Chinch bugs found at the edge (count first)". Everything
+// after that stays, watering in and waiting times included: only what the row already says is taken out (its rate, the tool,
+// chemistry group and EPA numbers, a price). Past the first semicolon the text is another use or rule, kept word for word.
+const CODES = /\s*\((?=[^)]*\b(?:Group|EPA|IRAC|FRAC)\b)[^;,)]*(?:,[^)]*)?\)/g;
+const RATE = /^(?:[\d.]+(?: to [\d.]+)? (?:fl oz|oz|lb) per 1,000 sq ft(?: of treated area)?|[\d.]+% of the spray volume)(?:\s+\([^)]*\))?\s*/;
+const ON_THE_ROW = /^(?:|hose|spreader|in the (?:Celsius )?weed mix)$/i;
 const sentence = (text) => text[0].toUpperCase() + text.slice(1);
+const partsOf = (text) => (text.match(/(?:\([^)]*\)|\d,\d{3}|[^,(])+/g) || []).map((part) => part.trim());
 function clausesOf(raw) {
-  const text = String(raw || '').split(' \u2014 ').slice(1).join(', ').replace(CODES, '');
-  if (/\$/.test(text)) return { reason: null, conditions: [] };
-  const clauses = (text.match(/(?:\([^)]*\)|\d,\d{3}|[^,;(])+/g) || []).map((part) => part.trim()).filter(Boolean);
-  const reason = clauses[0] && !/^\d/.test(clauses[0]) ? sentence(clauses[0]) : null;
-  return { reason, conditions: clauses.slice(reason ? 1 : 0).map((part) => part.replace(LEADING_RATE, '')).filter((part) => CONDITION.test(part) && !/^not both$/i.test(part)).map(sentence) };
+  const [first = '', ...rest] = String(raw || '').split(' \u2014 ').slice(1).join(', ').split(/;\s*(?![^(]*\))/);
+  const parts = partsOf(first.replace(CODES, ''));
+  const hasReason = Boolean(parts[0]) && !/^\d/.test(parts[0]);
+  const kept = [...parts.slice(hasReason ? 1 : 0).map((part) => part.replace(RATE, '')).filter((part) => !ON_THE_ROW.test(part)), ...rest];
+  return {
+    reason: hasReason && !/\$/.test(parts[0]) ? sentence(parts[0]) : null,
+    conditions: kept.map((part) => part.trim()).filter((part) => part && !/\$/.test(part)).map(sentence),
+  };
 }
 
 function rateOf({ planMix, planSpot }) {

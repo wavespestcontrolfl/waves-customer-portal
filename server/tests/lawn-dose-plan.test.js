@@ -31,7 +31,25 @@ describe('the lawn dose on a visit card', () => {
 
   test('keeps a condition written in the line itself, whole numbers included', () => {
     expect(dose({ raw: lineFor('Mar', 'Dismiss') })).toMatchObject({ reason: 'Green kyllinga and sedge spots', conditions: ['Under 85°F', 'No rain or irrigation for 24 hours'] });
-    expect(dose({ raw: lineFor('Jun', 'Celsius WG') }).conditions).toEqual(['Alone: no Certainty and no surfactant (summer)', 'Watered turf only']);
+    expect(dose({ raw: lineFor('Jun', 'Celsius WG') }).conditions).toEqual(['Alone: no Certainty and no surfactant (summer)', 'Mornings', 'Watered turf only']);
+  });
+
+  test('keeps watering in and waiting times, and takes out only what the row already says', () => {
+    expect(dose({ raw: lineFor('Apr', 'Suprado') })).toMatchObject({
+      reason: 'Resistant chinch bug nymphs hot-spot breaker',
+      conditions: ['Backpack spot only', 'In 4 gal of water into the thatch', expect.stringMatching(/^Water in same day within 4 hours with 0\.25 to 0\.5 in of irrigation .*30-day minimum interval, max 6\.76 fl oz/)],
+    });
+    expect(dose({ raw: lineFor('Apr', 'LESCO 24-0-11') }).conditions).toEqual([]);
+    // Every rule after the first semicolon of a spot line, in every grass program, reaches the row.
+    const spare = /^(hose|spreader|in the (celsius )?weed mix|.*\bper 1,000 sq ft( \([^)]*\))?|.*\bN\)|.*% of the spray volume.*|.*\$.*)$/i;
+    for (const grass of Object.values(require('../config/lawn-protocol-v13.json'))) {
+      for (const raw of (grass?.visits || []).flatMap((visit) => `${visit.secondary || ''}`.split('\n')).filter((line) => line.includes(' \u2014 '))) {
+        const { reason, conditions } = dose({ raw });
+        const shown = [reason, ...conditions].join(' ').toLowerCase();
+        const written = raw.split(' \u2014 ').slice(1).join(', ').split(';').slice(1).map((part) => part.trim()).filter((part) => !spare.test(part));
+        expect(written.filter((part) => !shown.includes(part.toLowerCase()))).toEqual([]);
+      }
+    }
   });
 
   test('says why a held line is off, never carries a price, and leaves other services alone', () => {

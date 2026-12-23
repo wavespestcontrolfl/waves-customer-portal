@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Button, UiSurface } from "../ui";
-import { amountText, isForGrass, spotMixes, spotText } from "../../lib/lawn-doses";
+import { amountText, forThisGrass, isForGrass, spotMixes, spotText } from "../../lib/lawn-doses";
 import { IfSeenRow, Line, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 
 // A lawn stop as orders, like the tree & shrub and pest ones: what goes on this lawn, then the rates for spots. The full
@@ -87,7 +87,7 @@ function SpotSection({ title, mixes, others = [], protocol }) {
 }
 
 function sortProducts({ products, lawnGrass }) {
-  const own = products.filter((product) => product.lawnDose);
+  const own = products.filter((product) => product.lawnDose).map((product) => forThisGrass(product, lawnGrass?.grassType));
   const others = products.filter((product) => !product.lawnDose);
   const skip = own.filter(({ lawnDose }) => lawnDose.skip);
   const live = own.filter((product) => !skip.includes(product));
