@@ -72,7 +72,7 @@ describe('TimeGridDay bulk reconciliation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Unassign all' }));
 
     await waitFor(() => expect(showScheduleSaveNotice).toHaveBeenCalledWith(
-      'Bulk unassign partially completed: 1 unassigned, 1 failed. The schedule has been refreshed.',
+      '1 unassigned, 1 failed.',
     ));
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -203,6 +203,20 @@ describe('TimeGridDay bulk move (date-only)', () => {
     expect(byId['svc-anytime']).toMatchObject({ newDate: '2026-07-20', newWindow: null });
     expect(byId['svc-1']).toMatchObject({ newDate: '2026-07-20', newWindow: '08:00-09:00' });
     expect(showScheduleSaveNotice).not.toHaveBeenCalled();
+  });
+
+  it("shows the server's own warnings, each once, and never calls a route or day-off warning an overlap", async () => {
+    const ROUTE = 'Route on Jul 20, 2026: Stop 2 (10 AM–12 PM) would arrive 12:20 PM, 20 min late.';
+    const replies = [{ warnings: [ROUTE] }, { warnings: [ROUTE, 'Alex Tech is off that day.'] }];
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => replies.shift() }));
+    render(<TimeGridDay date="2026-07-15" services={SERVICES} technicians={[{ id: 'tech-1', name: 'Alex Tech' }]} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByTitle(/First Customer/), { shiftKey: true });
+    fireEvent.click(screen.getByTitle(/Second Customer/), { shiftKey: true });
+    fireEvent.change(screen.getByLabelText(/Move to/), { target: { value: '2026-07-20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+
+    await waitFor(() => expect(showScheduleSaveNotice).toHaveBeenCalledTimes(1));
+    expect(showScheduleSaveNotice).toHaveBeenCalledWith(`Moved. 2 visits have warnings:\n\n${ROUTE}\n\nAlex Tech is off that day.`);
   });
 });
 
