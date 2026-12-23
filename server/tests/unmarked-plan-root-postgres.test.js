@@ -41,6 +41,7 @@ const dateOnly = (v) => (v instanceof Date ? etCalendarDayOf(v) : String(v).slic
 postgres('a plan whose first visit carries no plan marks', () => {
   const db = require('../models/db');
   const rebooker = require('../services/rebooker');
+  const { isBlackoutDate } = require('../services/scheduling/blackout-dates');
   const { membershipDuesCoverVisit } = require('../services/billing-lane');
   const { sendNewRecurringWelcome } = require('../services/new-recurring-welcome-sms');
   const { _private: { ensureCoverageRowsForTerm } } = require('../services/annual-prepay-renewals');
@@ -109,7 +110,10 @@ postgres('a plan whose first visit carries no plan marks', () => {
   const datesOf = async (rows) => Promise.all(rows.map(async (r) => dateOnly((await read(r.id)).scheduled_date)));
 
   test('the public Confirm moves the first child and shifts all 3 alike, first visit unmarked or marked', async () => {
-    const target = day(10);
+    // The first open day: a customer cannot confirm a weekend or another day Waves is closed.
+    let offset = 10;
+    while (await isBlackoutDate(day(offset), trx)) offset += 1;
+    const target = day(offset);
     const landed = [];
     for (const marks of [{}, MARKS]) {
       const f = await plan(marks);

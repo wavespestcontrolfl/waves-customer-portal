@@ -38,7 +38,7 @@ import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
 import OnSiteContactFields, { onSiteContactPayload, optionalOnSiteField, savedServiceContactsOf } from './OnSiteContactFields';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
-import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
+import { useIsTechnicianLogin } from '../../hooks/useStaffCallAccess';
 import SlotConflictNotice from './SlotConflictNotice';
 import CallBookingConflictNotice from './CallBookingConflictNotice';
 import CancelCallNotice from './CancelCallNotice';
@@ -2173,7 +2173,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // The address ask is derived from a call and read from /admin/triage, an
   // owner-only route (technician allow-list, 2026-10-02): a technician login
   // neither looks it up nor re-checks it at submit.
-  const canReadAddressAsk = useCanAccessCalls();
+  const canReadAddressAsk = !useIsTechnicianLogin();
   const { addressAsk, addressAskPending, setAddressAsk } = useAddressAskLookup(canReadAddressAsk ? selectedCustomer?.id : null);
   const addressAskNoticeRef = useRef(null);
   const propertyPickerActive = bookingPropertyState === 'ready';

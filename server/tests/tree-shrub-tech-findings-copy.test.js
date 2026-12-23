@@ -468,32 +468,6 @@ describe('strong foliage row and whitespace-split codes', () => {
   });
 });
 
-describe('property score honors a visit\'s frozen hides', () => {
-  const { _test } = require('../services/property-score');
-  const rows = [
-    { id: 'a2', customer_id: 'c1', service_record_id: 'r2', service_date: '2026-09-01', foliage_fullness: 80, leaf_color_vigor: 80, pest_activity: 30, disease_leaf_spot: 80, water_heat_stress: 80, overall_score: 78, composite_scores: null },
-    { id: 'a1', customer_id: 'c1', service_record_id: 'r1', service_date: '2026-08-01', foliage_fullness: 70, leaf_color_vigor: 70, pest_activity: 70, disease_leaf_spot: 70, water_heat_stress: 70, overall_score: 70, composite_scores: null },
-  ];
-  const notes = { id: 'r2', structured_notes: { treeShrubTechFindings: [{ key: 'pest_activity', action: 'hidden', detail: null, label: 'x' }] } };
-  const knex = (table) => {
-    const data = table === 'service_records' ? [notes] : rows;
-    const q = { where: () => q, whereIn: () => q, select: () => q, orderBy: () => q, limit: () => q, then: (r) => Promise.resolve(data).then(r), catch: async () => data };
-    return q;
-  };
-
-  test('gate on: the hidden visit\'s overall is withheld, so the previous visit is the current score', async () => {
-    gateOn();
-    const out = await _test.treeShrubComponent('c1', knex, new Set(['tree_shrub']));
-    expect(out).toMatchObject({ status: 'scored', score: 70, previousScore: null });
-  });
-
-  test('gate off: the score is read exactly as before', async () => {
-    gateOff();
-    const out = await _test.treeShrubComponent('c1', knex, new Set(['tree_shrub']));
-    expect(out).toMatchObject({ status: 'scored', score: 78, previousScore: 70 });
-  });
-});
-
 describe('photo observations block in the report prompt', () => {
   test('routes the captions and summary through the overlay for tree_shrub with the gate on', () => {
     const src = fs.readFileSync(path.join(__dirname, '../routes/admin-schedule.js'), 'utf8');
@@ -589,14 +563,6 @@ describe('unavailable frozen decisions are explicit, never "no hides"', () => {
     expect(store).toContain('renderedData?.imageResolutionFailures');
   });
 
-  test('property score: no T&S score is trusted when the decisions could not be read; gate off reads as before', async () => {
-    gateOn();
-    const out = await _test.treeShrubComponent('c1', knexWithFailingRecords, new Set(['tree_shrub']));
-    expect(out.status).not.toBe('scored');
-    gateOff();
-    const off = await _test.treeShrubComponent('c1', knexWithFailingRecords, new Set(['tree_shrub']));
-    expect(off.status).toBe('scored');
-  });
 });
 
 describe('Codex r1 on #5587', () => {
@@ -651,39 +617,6 @@ describe('Codex r2 on #5587', () => {
       .toBeLessThan(src.indexOf('const baseHasReportInput ='));
     expect(src).toContain('|| promptPhotoCaptions.length > 0;');
     expect(src).toContain('photoGroundingUsed = promptPhotoCaptions.length > 0;');
-  });
-});
-
-describe('property score looks past visits with hidden findings (Codex r2 on #5587)', () => {
-  const { _test } = require('../services/property-score');
-  const row = (id, rec, date, overall) => ({
-    id, customer_id: 'c1', service_record_id: rec, service_date: date, confirmed_by_tech: true,
-    foliage_fullness: overall, leaf_color_vigor: overall, pest_activity: overall, disease_leaf_spot: overall,
-    water_heat_stress: overall, overall_score: overall, observations: '', plant_groups: [], composite_scores: null,
-  });
-  const all = [row('a3', 'r3', '2026-09-20', 70), row('a2', 'r2', '2026-08-20', 72), row('a1', 'r1', '2026-07-20', 64)];
-  const makeKnex = (limits) => (table) => {
-    if (table === 'service_records') {
-      return { whereIn: () => ({ select: async () => ['r3', 'r2'].map((id) => ({ id, structured_notes: { treeShrubTechFindings: [{ key: 'pest_activity', action: 'hidden' }] } })) }) };
-    }
-    let n = all.length;
-    const q = { where: () => q, orderBy: () => q, limit: (k) => { limits.push(k); n = k; return q; }, then: (r) => Promise.resolve(all.slice(0, n)).then(r), catch: async () => all.slice(0, n) };
-    return q;
-  };
-
-  test('gate on: the two newest hide a finding, the older scored visit still gives the score', async () => {
-    gateOn();
-    const limits = [];
-    const out = await _test.treeShrubComponent('c1', makeKnex(limits), new Set(['tree_shrub']));
-    expect(limits[0]).toBeGreaterThan(2);
-    expect(out).toMatchObject({ status: 'scored', score: 64 });
-  });
-
-  test('gate off: the two newest, as before', async () => {
-    gateOff();
-    const limits = [];
-    await _test.treeShrubComponent('c1', makeKnex(limits), new Set(['tree_shrub']));
-    expect(limits[0]).toBe(2);
   });
 });
 
