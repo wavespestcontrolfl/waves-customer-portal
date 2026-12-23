@@ -31,7 +31,7 @@ const {
   hideFrozenFindingsInScores, loadFrozenTechFindingsByRecord,
 } = require('./service-report/tree-shrub-tech-findings');
 const tsLighting = require('./tree-shrub-lighting');
-const { withoutScoreText } = require('./service-report/report-without-scores');
+const { withoutScoreText, statesARating } = require('./service-report/report-without-scores');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const {
   validMonth: validWatchMonth, normalizeWatchSignals, watchListPromptBlock,
@@ -924,8 +924,8 @@ function applyReviewDecisions(scores = {}, decisions = []) {
   return { scores: s, hasHidden };
 }
 
-// The read's paragraph prints on the report, so it is kept only when it passes the customer copy screen.
-const printableObservations = (text) => (customerCopyViolations(text).length ? '' : text || '');
+// The read's paragraph prints on the report, so it is kept only when it passes the customer copy screen and rates nothing.
+const printableObservations = (text) => (customerCopyViolations(text).length || statesARating(String(text || '')) ? '' : text || '');
 
 // What a visit's row keeps of its read: the signs in words and the tech's decisions.
 // GATE_TS_LIGHTING: `light` carries the visit's light and each photo's (the signed preview's

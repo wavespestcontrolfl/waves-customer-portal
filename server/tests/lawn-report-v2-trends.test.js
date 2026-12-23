@@ -1,5 +1,4 @@
-// Trends wiring for the Lawn Report V2 grid (Lawn Health Trend / Water Gap /
-// Mowing Height / Weed Cleanliness). Regression coverage for the two series
+// Trends wiring for the Lawn Report V2 grid (Water Gap / Mowing Height). Regression coverage for the two series
 // that used to never render on real reports: waterGap (was never emitted) and
 // the mowing history on a visit with no gauge reading (fallback context).
 
@@ -25,11 +24,8 @@ function assessment(overrides = {}) {
 }
 
 describe('Lawn Report V2 — trends grid wiring', () => {
-  test('assessment history drives overall + weed cleanliness series', () => {
-    const { trends } = buildLawnReportV2({ lawnAssessment: assessment() });
-    expect(trends.overall).toHaveLength(2);
-    expect(trends.overall.map((p) => p.value)).toEqual([60, 68]);
-    expect(trends.weed.map((p) => p.value)).toEqual([70, 81]);
+  test('no score series: the assessment history draws nothing', () => {
+    expect(buildLawnReportV2({ lawnAssessment: assessment() }).trends).toBeNull();
   });
 
   test('waterGap series comes from the per-visit snapshot history, sign preserved', () => {
@@ -49,13 +45,7 @@ describe('Lawn Report V2 — trends grid wiring', () => {
       lawnAssessment: assessment(),
       waterGapHistory: [{ serviceDate: '2026-06-18', waterGapInches: 0.2 }],
     });
-    expect(trends.waterGap).toBeUndefined();
-  });
-
-  test('no waterGapHistory (snapshots table absent) leaves other series intact', () => {
-    const { trends } = buildLawnReportV2({ lawnAssessment: assessment() });
-    expect(trends.waterGap).toBeUndefined();
-    expect(trends.overall).toBeDefined();
+    expect(trends).toBeNull();
   });
 
   test('mowing series renders from the fallback history when THIS visit has no gauge reading', () => {

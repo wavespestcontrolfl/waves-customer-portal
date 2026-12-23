@@ -1,5 +1,4 @@
 const { calculateLawnOverallScore, lawnScoreValue } = require('../../shared/lawn-scores.cjs');
-const { lawnScoreDelta } = require('../services/service-report/report-data');
 const { answerServiceReportQuestion } = require('../services/service-report/report-assistant');
 
 describe('lawn score — null categories are excluded, not coerced to 0', () => {
@@ -43,21 +42,6 @@ describe('lawn score — null categories are excluded, not coerced to 0', () => 
     // trusted as four-category (audit 2026-07-16 P3). lawnScoreValue maps ''
     // to null, forcing the recompute over the displayed bars.
     expect(calculateLawnOverallScore({ overall_score: 88, stress_damage: '', turf_density: 10 })).toBe(10);
-  });
-
-  test('a delta is null unless BOTH visits scored that category (no fabricated improvement)', () => {
-    expect(lawnScoreDelta(85, 60)).toBe(25);
-    expect(lawnScoreDelta(60, 85)).toBe(-25);
-    expect(lawnScoreDelta(85, null)).toBeNull(); // would have been a fake +85
-    expect(lawnScoreDelta(null, 60)).toBeNull();
-    expect(lawnScoreDelta(null, null)).toBeNull();
-  });
-
-  test('end-to-end: a DB NULL initial category yields a null delta, not a fabricated +85', () => {
-    // The real before/after path is lawnScoreDelta(lawnScoreValue(after), lawnScoreValue(before)).
-    expect(lawnScoreDelta(lawnScoreValue(85), lawnScoreValue(null))).toBeNull();
-    expect(lawnScoreDelta(lawnScoreValue(85), lawnScoreValue(''))).toBeNull();
-    expect(lawnScoreDelta(lawnScoreValue(85), lawnScoreValue(60))).toBe(25);
   });
 });
 

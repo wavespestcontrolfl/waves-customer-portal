@@ -404,8 +404,11 @@ describe("a visit's read on the report", () => {
     },
   );
 
-  it('a paragraph the customer copy screen refuses is not kept, and a saved one does not print', async () => {
-    const claim = 'The hedge looks full and the treatment is safe for pets right away.';
+  it.each([
+    'The hedge looks full and the treatment is safe for pets right away.',
+    'The hedge earns a B+ for foliage fullness.',
+    'The shrubs look like four out of five stars overall.',
+  ])('a paragraph that fails the customer copy screen or rates the plants is not kept, and a saved one does not print: %s', async (claim) => {
     const { knex, row } = capture();
     await storeTreeShrubAssessmentFromReview({ service: { id: 'sr1', customer_id: 'c1' }, read: { pestActivity: 'none' }, observations: claim, knex });
     expect(row()).toMatchObject({ observations: '', ai_summary: '' });

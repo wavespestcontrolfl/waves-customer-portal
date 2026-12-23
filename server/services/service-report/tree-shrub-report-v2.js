@@ -20,6 +20,7 @@
 const { buildTreeShrubVisualCategories, scoreStatus } = require('./tree-shrub-visual-categories');
 const { buildTreatmentSummary } = require('./treatment-summary');
 const { customerCopyViolations } = require('./technician-report-copy');
+const { statesARating } = require('./report-without-scores');
 const { buildTreeShrubInsightCards } = require('./tree-shrub-report-insights');
 const {
   applyTechFindingsToAssessment, diagnosisOverride,
@@ -70,7 +71,7 @@ const BANNED_CONFIRMED = /\b(infestation|infested|infection|infected|diseased|co
 function scrubObservations(value) {
   const t = String(value || '').trim();
   if (!t) return null;
-  return BANNED_CONFIRMED.test(t) || customerCopyViolations(t).length ? null : t;
+  return BANNED_CONFIRMED.test(t) || customerCopyViolations(t).length || statesARating(t) ? null : t;
 }
 
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
