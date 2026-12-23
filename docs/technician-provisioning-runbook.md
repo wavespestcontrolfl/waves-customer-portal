@@ -260,7 +260,15 @@ job-card restock request. With **Can handle billing** ticked on the Team tab
 (and `GATE_TECH_BILLING` on) they may also switch a customer on their route to
 annual prepay, record a cash or check payment, void an invoice and refund a payment
 (customer profile, Billing tab); the admins
-get a Billing bell each time. Vendor prices, job costs, other invoice work, pricing, revenue, marketing, settings and the
+get a Billing bell each time. With **Can use office messages** ticked (no gate;
+off for everyone until an admin ticks it) they work Messages like the office:
+texts with every customer and unknown number, calls, recordings and calling back
+from the Waves line, voicemail, the Portal tab, the Queue and every promise.
+Texts and portal items about bills or payments, job applicants, company email,
+templates, call routing, scheduled sends, blocking a number and exports stay
+admin-only. Such a technician hears whole recordings, and a call can include
+billing talk. Calling back rings their own cell, so the **Phone** on their Team
+row must be filled in. Vendor prices, job costs, other invoice work, pricing, revenue, marketing, settings and the
 estimates pipeline are admin-only. The allow-list is enforced when
 `GATE_STAFF_DEFAULT_DENY` is on (a technician gets a 403 off the list); with
 it off the same list only drives a "would-deny" log. The full rendered list
