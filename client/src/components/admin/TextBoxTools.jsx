@@ -9,6 +9,7 @@ import { appendStaticLinkClause, bodyHasLink, combineAppendedDraft, libraryLinkC
 import { LINK_SHEET_GROUP_CAPTIONS, describeCustomerLink, quickLinkRows } from "../../lib/customerComposerLinks";
 import { OWN_ROUTES, customerLinkForCode } from "../../lib/quickLinkCodes";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
+import AnalyzePhotosAction from "./AnalyzePhotos";
 import InsertLinkSheet from "./InsertLinkSheet";
 import PartnerHeadsUpBar, { usePartnerReferralHeadsUp } from "./PartnerHeadsUpBar";
 import { QuickLinksButton, RewriteButton } from "./TextBoxButtons";
@@ -147,10 +148,11 @@ function useRewrite({ audience, phone, customerId, onSiteVisitId, messages = [],
 /**
  * audience: "customer", "lead", "onsite" or "line" (a customer, from the technician's own line). getBody / setBody: the draft now, and
  * replacing it. links / setLinks: the made links of the draft by kind, kept by the
- * box. report(null | { ok, text }): the box's result line. messages: oldest first.
+ * box. report(null | { ok, text }): the box's result line. messages: oldest first;
+ * onAnalyzed(type, id): the office ran an assessment on photos from them.
  * Returns `buttons` for SmsTalkComposer's `extra`, and `below` to draw under the box.
  */
-export default function useTextBoxTools({ joinConsultation, disabled = false, layer, ...box }) {
+export default function useTextBoxTools({ joinConsultation, disabled = false, layer, onAnalyzed, ...box }) {
   const { audience, phone, customerId, isAdmin, getBody, setBody } = box;
   const [open, setOpen] = useState(false);
   const library = useLinkLibrary(open);
@@ -174,6 +176,7 @@ export default function useTextBoxTools({ joinConsultation, disabled = false, la
     buttons: <>
       <RewriteButton onClick={rewrite} busy={rewriting} disabled={disabled || working || !getBody().trim()} />
       <QuickLinksButton open={open} onOpen={() => setOpen(true)} busy={busyKey !== null} disabled={disabled || working} />
+      <AnalyzePhotosAction isAdmin={isAdmin} messages={box.messages} customer={customerId && { id: customerId, name: box.customerName }} layer={layer} onCreated={onAnalyzed} />
     </>,
     below: <>
       <InsertLinkSheet

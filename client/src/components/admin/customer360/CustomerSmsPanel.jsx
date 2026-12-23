@@ -15,7 +15,7 @@
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { captureDialogSession, showAdminDialog } from "../showAdminDialog";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { X } from "lucide-react";
 import { Button } from "../../ui";
 import { cn } from "../../ui/cn";
@@ -792,7 +792,9 @@ export default function CustomerSmsPanel({
     if (sentNote) setSentNote("");
   };
 
+  const navigate = useNavigate();
   const box = useSmsTextBox({
+    customerName: name, onAnalyzed: (type, id) => { onClose?.(); navigate(`/admin/lawn-assessments?open=${type}:${id}`); },
     identity, open, phone, customerId, leadId, onSiteVisitId, messages, reviewAsk, sending, joinConsultation, onDraftChange,
     isAdmin: useAdminComms, draft, draftRef, setSendError, setSentNote,
   });
