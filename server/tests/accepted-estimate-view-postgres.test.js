@@ -51,7 +51,7 @@ postgres('acceptedEstimateView (PostgreSQL)', () => {
     const sold = await sale();
     await visit(sold);
     const view = await read(sold);
-    expect(view.accepted).toMatchObject({ via: 'staff', record: null });
+    expect(view.accepted).toMatchObject({ via: 'staff' });
     expect(view.agreed.lines).toEqual([{ label: 'Pest Control', amount: 94, unit: 'per_application', visitsPerYear: 4 }]);
     expect(view.billed.visits).toEqual([expect.objectContaining({ date: inDays(5), kind: 'invoice', amount: 94, agreedAmount: 94, differs: false })]);
   });

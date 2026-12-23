@@ -1,5 +1,6 @@
 /**
- * What a customer agreed to on an accepted estimate, beside what they are billed now (staff only, read-only).
+ * What a customer agreed to on an accepted estimate, beside what they are billed now (staff only, read-only). The signed
+ * terms and the device they were accepted on print in the staff PDF, not here.
  *
  * Nothing here computes a price. The agreed lines are the ones the staff PDF prints (normalizeProposal in the caller's
  * billing options) and the bill for a visit is the close-out's own answer (loadCloseoutInputs + deriveBillingExpectation).
@@ -158,7 +159,6 @@ async function billedNow(estimate, lines, knex) {
  * @param pdfOptions the billing options the staff PDF renders this row with
  */
 async function acceptedEstimateView(estimate, pdfOptions, { knex = db } = {}) {
-  const { acceptanceRecordForEstimate } = require('./estimate-acceptance-record');
   const { normalizeManualDiscountSummary } = require('../routes/estimate-public');
   const { recurringMode, livePricing = null, setupFeeDisplay = null } = pdfOptions;
   const proposal = withoutDuplicateWaveGuardSetupRow(
@@ -168,11 +168,7 @@ async function acceptedEstimateView(estimate, pdfOptions, { knex = db } = {}) {
   const data = typeof estimate.estimate_data === 'string' ? JSON.parse(estimate.estimate_data) : estimate.estimate_data;
   const discount = normalizeManualDiscountSummary(data || {});
   return {
-    accepted: {
-      at: estimate.accepted_at,
-      via: acceptedVia(estimate),
-      record: await acceptanceRecordForEstimate(estimate, { strict: true }),
-    },
+    accepted: { at: estimate.accepted_at, via: acceptedVia(estimate) },
     agreed: {
       lines: lines.map(({ label, amount, unit, visitsPerYear }) => ({ label, amount, unit, visitsPerYear })),
       monthlyAverage: amountOrNull(estimate.monthly_total),
