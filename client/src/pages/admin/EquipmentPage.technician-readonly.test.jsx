@@ -59,17 +59,19 @@ function mountPage(query, role) {
 }
 
 describe('equipment assets', () => {
-  it('shows a technician the asset list without Add Equipment or Edit', async () => {
+  it('shows a technician the asset list without Add or Edit', async () => {
     mountPage('tab=assets', 'technician');
-    await screen.findByText(ASSET.name);
-    expect(screen.queryByRole('button', { name: /Add Equipment/ })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByText(ASSET.name));
+    expect(screen.getByText('Status')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
   });
 
-  it('shows an admin Add Equipment and Edit', async () => {
+  it('shows an admin Add and Edit', async () => {
     mountPage('tab=assets', 'admin');
-    await screen.findByText(ASSET.name);
-    expect(screen.getByRole('button', { name: /Add Equipment/ })).toBeInTheDocument();
+    fireEvent.click(await screen.findByText(ASSET.name));
+    expect(screen.getByText('Status')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
   });
 });
