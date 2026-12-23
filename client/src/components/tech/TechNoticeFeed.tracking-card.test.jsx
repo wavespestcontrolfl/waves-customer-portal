@@ -55,6 +55,17 @@ describe('TechNoticeFeed — missing-tracking cards', () => {
     vi.useRealTimers();
   });
 
+  it('says to leave now while the window is still open', async () => {
+    vi.setSystemTime(new Date('2026-09-10T14:25:00.000Z')); // 35 minutes before the window ends
+    stubFeed([{ ...STAGE1, created_at: '2026-09-10T14:25:00.000Z' }]);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    await act(async () => { await Promise.resolve(); });
+
+    const card = await screen.findByTestId('tracking-notice');
+    expect(card).toHaveTextContent('Leave now');
+    expect(card).not.toHaveTextContent('Arrival window passed');
+  });
+
   it('renders a stage-1 tracking card with the server message, service subline, and an X', async () => {
     stubFeed([STAGE1]);
     render(<TechNoticeFeed />, { wrapper: MemoryRouter });

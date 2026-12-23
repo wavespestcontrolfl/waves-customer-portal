@@ -388,6 +388,24 @@ describe('notifyTechVisitChange', () => {
     }
   });
 
+  test('before the window ends the tracking push says to leave, and names the customer only on a verified staff phone', async () => {
+    const end = new Date(Date.now() + 35 * 60000);
+    const promisedWindow = { start_at: new Date(end.getTime() - 120 * 60000).toISOString(), end_at: end.toISOString() };
+    const mocks = { technicianId: 'tech-1', visitId: 'visit-1', stage: 1, promisedWindow, pushTitle: 'Leave now for your visit', url: '/admin/today?alertVisit=visit-1', cardId: null };
+    await notices.pushTrackingNotice(mocks);
+    const named = mockSendToAdminUser.mock.calls[0][1];
+    expect(named.title).toBe('Leave now for Ana Ruiz');
+    expect(named.body).toMatch(/^Pest Control · /);
+    mockSendToAdminUser.mockClear();
+    mockStaffAppRows = [];
+    try {
+      await notices.pushTrackingNotice(mocks);
+      expect(mockSendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({ title: 'Leave now for your visit', body: '' }));
+    } finally {
+      mockStaffAppRows = null;
+    }
+  });
+
   test('unassigned names who has it now; rescheduled carries the previous slot; cancelled names the actor', async () => {
     // Each card is prepared against the row the change COMMITTED.
     prime({ visit: { ...VISIT, technician_id: ADAM_ID } });
@@ -1944,6 +1962,9 @@ describe('recordTrackingNotice (dedupe_key revival for an auto-superseded row)',
     const stage1 = await recordTrackingNotice(fakeTrx({ insertRows: [{ id: 'row-2' }] }).trx, { ...fullArgs, stage: 1 });
     expect(stage1.pushTitle).toBe('Arrival window passed');
     expect(stage1.stage).toBe(1);
+    const open = { start_at: new Date(Date.now() - 85 * 60000).toISOString(), end_at: new Date(Date.now() + 35 * 60000).toISOString() };
+    const early = await recordTrackingNotice(fakeTrx({ insertRows: [{ id: 'row-3' }] }).trx, { ...fullArgs, stage: 1, payload: { ...fullArgs.payload, promised_window: open } });
+    expect(early.pushTitle).toBe('Leave now for your visit');
     // The identifying detail is still written to the row the tech feed renders.
     expect(mocks.insert.mock.calls[0][0].payload).toEqual(fullArgs.payload);
   });
