@@ -286,6 +286,10 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     const lead = await add('leads', { first_name: 'Lead', last_name: RUN, phone: phone() });
     const dismiss = (as, bucket) => hit(as, 'POST', '/leads/followup-queue/dismiss', { leadId: lead.id, bucket });
     expect([(await dismiss('off', 'quiet_caller')).status, (await dismiss('on', 'winback')).status, (await dismiss('on', 'quiet_caller')).status]).toEqual([403, 400, 200]);
+    const { followUpsForLogin } = require('../services/tech-messages');
+    const leads = [at.mine, at.other].map((customer) => ({ customerId: customer.id, email: 'x', quotedAmount: 9 }));
+    const shown = await followUpsForLogin({ technicianId: at.tech.id, techRole: 'technician', technician: { can_use_office_messages: true } }, { hotClicks: leads });
+    expect(shown.hotClicks).toEqual([{ customerId: at.mine.id }, { customerId: at.other.id, profileClosed: true }]);
     expect(await db('lead_followup_dismissals').where({ lead_id: lead.id }).pluck('bucket')).toEqual(['quiet_caller']);
     await db('lead_followup_dismissals').where({ lead_id: lead.id }).del();
     const waiting = (await hit('on', 'GET', '/ai/admin/calls?waiting=1&limit=500')).body.calls.map((c) => c.id);

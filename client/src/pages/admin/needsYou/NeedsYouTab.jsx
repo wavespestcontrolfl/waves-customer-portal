@@ -11,7 +11,7 @@ import { ActionFeedback, Button, Card, cn } from "../../../components/ui";
 import { useIsTechnicianLogin } from "../../../hooks/useStaffCallAccess";
 import { formatWaitTime } from "../../../lib/sms-inbox-order";
 import { adminFetch } from "../../../utils/admin-fetch";
-import { PortalReply, noticeLine } from "../PortalInboxTabV2";
+import { DETAILS, PortalReply, noticeLine } from "../PortalInboxTabV2";
 import { FEEDS, isLate } from "./needsYouFeeds";
 
 const POLL_MS = 60_000;
@@ -98,10 +98,12 @@ function useRowActions({ done, busyKey, open, setOpen }) {
     };
     return ORDER[row.type].filter((key) => all[key]).map((key) => ({ key, ...all[key] }));
   };
-  return { actionsFor, text };
+  return { actionsFor, text, toggle };
 }
 
-function WaitingRow({ row, actions, onOpen, panel, onSent, onCancel }) {
+function WaitingRow({ row, actions, onOpen, onRead, panel, onSent, onCancel }) {
+  const Details = DETAILS[row.item?.kind];
+  const whole = panel === "read" || panel === "reply";
   return (
     <li className="px-3 py-3 md:px-4">
       <div className="flex items-center justify-between gap-3">
@@ -111,10 +113,20 @@ function WaitingRow({ row, actions, onOpen, panel, onSent, onCancel }) {
         </span>
       </div>
       {row.kind && <div className="text-14 text-ink-secondary">{row.kind}</div>}
-      <div className="mb-2 line-clamp-3 break-words text-16 text-ink-primary md:text-14">{row.text}</div>
+      {/* The words are cut at three lines; a tap opens them whole, and a portal request with its thread. */}
+      {whole && Details ? (
+        <div className="mb-3">
+          <Details item={row.item} />
+          {panel === "read" && <Button density="comfortable" variant="ghost" className="mt-2" onClick={onRead}>Less</Button>}
+        </div>
+      ) : (
+        <button type="button" aria-expanded={whole} onClick={onRead} className="mb-2 block min-h-11 w-full border-0 bg-transparent p-0 text-left text-16 text-ink-primary u-focus-ring md:text-14">
+          <span className={cn("break-words", whole ? "whitespace-pre-wrap" : "line-clamp-3")}>{row.text}</span>
+        </button>
+      )}
       <ActionSlider label={`Actions for ${row.name}`} actions={actions} />
       {panel === "listen" && <AuthenticatedCallAudio recordingId={row.recordingId} aria-label={`Voicemail from ${row.name}`} playOnLoad className="mt-2 w-full" />}
-      {panel === "reply" && <PortalReply item={row.reply.item} answerByText={row.reply.answerByText} onSent={onSent} onCancel={onCancel} />}
+      {panel === "reply" && <PortalReply item={row.item} answerByText={row.reply.answerByText} onSent={onSent} onCancel={onCancel} />}
     </li>
   );
 }
@@ -123,7 +135,7 @@ export default function NeedsYouTab({ active = true, onOpenTab }) {
   const { feeds, load, seq } = useWaiting(active);
   const [open, setOpen] = useState(null);
   const { done, undo, isGone, leave, busyKey, notice, setNotice } = useDone({ load, seq });
-  const { actionsFor, text } = useRowActions({ done, busyKey, open, setOpen });
+  const { actionsFor, text, toggle } = useRowActions({ done, busyKey, open, setOpen });
   const rows = useMemo(() => Object.values(feeds).flatMap((feed) => feed.rows || []).sort((a, b) => a.at - b.at), [feeds]);
   const waiting = rows.filter((row) => !isGone(row));
   const errors = Object.values(feeds).map((feed) => feed.error).filter(Boolean);
@@ -146,7 +158,7 @@ export default function NeedsYouTab({ active = true, onOpenTab }) {
       <Card className="overflow-hidden">
         <ul className="m-0 list-none divide-y divide-zinc-200 p-0">
           {waiting.map((row) => (
-            <WaitingRow key={row.key} row={row} actions={actionsFor(row)} onOpen={() => text(row)} panel={open?.key === row.key ? open.panel : null}
+            <WaitingRow key={row.key} row={row} actions={actionsFor(row)} onOpen={() => text(row)} onRead={() => toggle(row, "read")} panel={open?.key === row.key ? open.panel : null}
               onSent={(_item, res) => sent(row, res)} onCancel={() => setOpen(null)} />
           ))}
           {!waiting.length && (loading || !errors.length) && <li className="px-4 py-6 text-16 text-ink-secondary">{loading ? "Loading…" : "Nothing is waiting."}</li>}

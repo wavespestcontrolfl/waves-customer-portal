@@ -200,3 +200,32 @@ test("a call Done here and opened again elsewhere comes back on the next load", 
     await screen.findByRole("group", { name: "Actions for (555) 555-0113" });
   } finally { vi.useRealTimers(); }
 });
+
+test("a tap opens the whole words, and a portal message with its thread, before and while it is answered", async () => {
+  data["/ai/admin/calls"].calls[0].transcription = "Wasps by the door. ".repeat(40).trim();
+  data["/admin/portal-inbox"].items.push({ kind: "message", id: "m1", createdAt: ago(70), customerMessage: "Can you skip the side yard?", lastAnswer: "See you Friday", customer: { id: "k4", firstName: "Lee", lastName: "Stand-in", phone: "+15555550117" } });
+  data["/admin/portal-inbox/messages/m1"] = { messages: [{ id: "p1", direction: "inbound", body: "The dog is out back", createdAt: ago(80) }], hasMore: false };
+  await show();
+  const voicemail = screen.getByRole("button", { name: /^Wasps by the door/ });
+  expect(voicemail.getAttribute("aria-expanded")).toBe("false");
+  expect(voicemail.firstChild.className).toContain("line-clamp-3");
+  fireEvent.click(voicemail);
+  expect(voicemail.getAttribute("aria-expanded")).toBe("true");
+  expect(voicemail.firstChild.className).not.toContain("line-clamp-3");
+  fireEvent.click(screen.getByRole("button", { name: "Can you skip the side yard?" }));
+  expect(screen.getByText("See you Friday")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show whole thread" }));
+  await screen.findByText("The dog is out back");
+  fireEvent.click(screen.getByRole("button", { name: "Less" }));
+  expect(screen.queryByText("See you Friday")).toBeNull();
+  press("Lee Stand-in", "Reply");
+  expect(screen.getByText("See you Friday")).toBeTruthy();
+  expect(screen.getByTestId("portal-reply-message-m1")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Less" })).toBeNull(); // it would drop the answer being typed
+});
+
+test("a lead whose profile this login cannot open has no Book", async () => {
+  data["/admin/leads/followup-queue"].hotClicks[0].profileClosed = true;
+  await show();
+  expect(within(row("Sam Testcase")).queryByRole("button", { name: "Book" })).toBeNull();
+});

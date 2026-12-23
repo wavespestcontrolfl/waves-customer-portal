@@ -63,8 +63,8 @@ const portalText = (item) => {
 function portalRows(data) {
   return list(data?.items).map((item) => ({
     key: `portal:${item.kind}:${item.id}`, type: isPhoneAsk(item) ? "missed" : "portal", kind: "Portal request", name: customerName(item.customer),
-    phone: item.customer?.phone, customerId: item.customer?.id, closed: item.customer?.profileClosed, at: Date.parse(item.createdAt), text: portalText(item),
-    reply: data.replies === true && Boolean(item.customer?.id) && !isPhoneAsk(item) && REPLY_KINDS.includes(item.kind) ? { item, answerByText: data.answerByText === true } : null,
+    phone: item.customer?.phone, customerId: item.customer?.id, closed: item.customer?.profileClosed, at: Date.parse(item.createdAt), text: portalText(item), item,
+    reply: data.replies === true && Boolean(item.customer?.id) && !isPhoneAsk(item) && REPLY_KINDS.includes(item.kind) ? { answerByText: data.answerByText === true } : null,
     done: async () => {
       if (!DONE_STATUSES[item.kind].includes(handledStatus(item, await markHandled(item)))) throw new Error("This changed, so it is still open.");
     },
@@ -80,7 +80,7 @@ function leadRows(data) {
   return [...byLead].map(([leadId, [lead, ...rest]]) => ({
     leadId, quoteId: [lead, ...rest].find((item) => item.bucket === "stale_draft")?.estimateId || null,
     key: `lead:${leadId}`, type: "text", kind: "Lead", name: lead.name || formatPhone(lead.phone) || "Lead", phone: lead.phone,
-    customerId: lead.customerId, at: Math.min(...[lead, ...rest].map((item) => Date.parse(item.sortAt))), text: [lead.serviceLabel, LEAD_TEXT[lead.bucket]].filter(Boolean).join(". "),
+    customerId: lead.customerId, closed: [lead, ...rest].some((item) => item.profileClosed), at: Math.min(...[lead, ...rest].map((item) => Date.parse(item.sortAt))), text: [lead.serviceLabel, LEAD_TEXT[lead.bucket]].filter(Boolean).join(". "),
     done: () => Promise.all([lead, ...rest].map(({ bucket }) => post("/admin/leads/followup-queue/dismiss", { leadId, bucket, reason: "handled" }))),
   }));
 }

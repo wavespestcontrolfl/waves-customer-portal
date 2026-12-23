@@ -249,7 +249,7 @@ router.use(adminAuthenticate);
 router.get('/followup-queue', officeMessagesAccess, async (req, res, next) => {
   try {
     const { getFollowUpQueue } = require('../services/lead-followup-queue');
-    res.json(followUpsForLogin(req, await getFollowUpQueue({ includeWinback: false })));
+    res.json(await followUpsForLogin(req, await getFollowUpQueue({ includeWinback: false })));
   } catch (err) { next(err); }
 });
 

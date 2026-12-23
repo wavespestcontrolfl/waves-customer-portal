@@ -328,7 +328,7 @@ export function PortalReply({ item, answerByText, onSent, onCancel }) {
   );
 }
 
-const DETAILS = { chat: ChatDetails, request: RequestDetails, booking: BookingDetails, message: MessageDetails };
+export const DETAILS = { chat: ChatDetails, request: RequestDetails, booking: BookingDetails, message: MessageDetails };
 
 function InboxRow({ item, busy, error, replies, answerByText, onHandled, onReply, onOpenCustomer, onSent }) {
   const Details = DETAILS[item.kind];
