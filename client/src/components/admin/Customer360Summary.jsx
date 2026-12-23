@@ -47,10 +47,9 @@ function waitingExcerpt({ comms, loading, error }) {
   return waiting ? waiting.aiSummary || waiting.body || "Attachment" : "Open the conversation to read it.";
 }
 
-// What someone has to act on. The office always has the balance here, under its own name when nothing waits.
-function NeedsAttention({ isAdmin, customer, balance, unread, alerts, comms, loading, error, onMessage, onTab }) {
-  const billing = isAdmin ? billingItems({ customer, balance, alerts }) : [];
-  if (!billing.length && !(unread > 0)) return null;
+// What someone has to act on. The balance is always here, under its own name when nothing waits.
+function NeedsAttention({ customer, balance, unread, alerts, comms, loading, error, onMessage, onTab }) {
+  const billing = billingItems({ customer, balance, alerts });
   const waits = unread > 0 || billing.length > 1 || billing[0].alert;
   return <section className="c360-summary-needs"><h2>{waits ? "Needs attention" : "Balance"}</h2>
     {unread > 0 && <Item title={unread > 1 ? `${unread} waiting for a reply` : "Waiting for a reply"} action={<Button aria-haspopup="dialog" onClick={openFrom(onMessage)}>Reply</Button>}>
@@ -122,7 +121,7 @@ function AccessNotes({ isAdmin, customer, alerts }) {
 
 export default function Customer360Summary({ isAdmin, customer, upcoming, services, comms, commsLoading, commsError, balance, unread, alerts, onMessage, onTab, onViewServices, discounts, referral }) {
   return <div className="c360-operational-summary">
-    <NeedsAttention isAdmin={isAdmin} customer={customer} balance={balance} unread={unread} alerts={alerts} comms={comms} loading={commsLoading} error={commsError} onMessage={onMessage} onTab={onTab} />
+    <NeedsAttention customer={customer} balance={balance} unread={unread} alerts={alerts} comms={comms} loading={commsLoading} error={commsError} onMessage={onMessage} onTab={onTab} />
     <NextVisit isAdmin={isAdmin} upcoming={upcoming} onViewServices={onViewServices} />
     <AccessNotes isAdmin={isAdmin} customer={customer} alerts={alerts} />
     <LastMessage latest={comms[0]} loading={commsLoading} error={commsError} unread={unread} customer={customer} onMessage={onMessage} />

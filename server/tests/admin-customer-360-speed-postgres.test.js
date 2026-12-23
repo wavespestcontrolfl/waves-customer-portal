@@ -91,7 +91,7 @@ postgres('Customer 360 speed loader golden parity and query reduction (PostgreSQ
     return { statusCode, payload };
   }
 
-  test('tech response is byte-identical to techSafe360Payload(adminResponse) with zero admin-only queries, and admin deduplicates ledger/hasTable reads', async () => {
+  test('tech response is techSafe360Payload(adminResponse) plus picked billing fields, with zero office-only queries, and admin deduplicates ledger/hasTable reads', async () => {
     const currentYear = Number(etDateString().slice(0, 4));
     const techA = randomUUID();
     const techB = randomUUID();
@@ -152,7 +152,13 @@ postgres('Customer 360 speed loader golden parity and query reduction (PostgreSQ
     await trx('invoices').insert({
       id: randomUUID(), customer_id: customerId, invoice_number: `INV-C360-${customerId.slice(0, 6)}`,
       token: randomUUID(), status: 'sent', subtotal: 129, total: 129, amount_paid: 0, credit_applied: 0,
-      due_date: '2040-03-01',
+      due_date: '2040-03-01', notes: 'Office invoice note',
+      line_items: JSON.stringify([{ description: 'Quarterly Pest Control', quantity: 1, unit_price: 129, amount: 129, property_address: '1 Other Home Rd' }]),
+    });
+    const [payer] = await trx('payers').insert({ display_name: 'Synthetic Manager' }).returning('id');
+    await trx('invoices').insert({
+      id: randomUUID(), customer_id: customerId, invoice_number: `INV-PAYER-${customerId.slice(0, 6)}`, payer_id: payer.id,
+      token: randomUUID(), status: 'sent', subtotal: 77, total: 77, amount_paid: 0, credit_applied: 0, due_date: '2040-03-01',
     });
     await trx('payments').insert({
       id: randomUUID(), customer_id: customerId, amount: 129, status: 'paid',
@@ -207,33 +213,42 @@ postgres('Customer 360 speed loader golden parity and query reduction (PostgreSQ
     expect(adminRes.payload.tags).toEqual(['vip']);
     expect(adminRes.payload.accountProperties).toHaveLength(1);
     expect(adminRes.payload.addressNeighbors).toHaveLength(1);
-    expect(adminRes.payload.invoices).toHaveLength(1);
+    expect(adminRes.payload.invoices).toHaveLength(2);
     expect(adminRes.payload.billingSummary.openBalance).toBe(129);
     expect(adminRes.payload.nutrientLedger.rows).toHaveLength(2);
     expect(adminRes.payload.nutrientLedger.summary.entries).toBe(2);
     expect(adminRes.payload.photos).toHaveLength(1);
     expect(adminRes.payload.photos[0].url).toBe('https://signed.example/service-photos/fixture-c360.jpg');
 
-    // 2. Technician read: zero admin-only queries AND byte-identical to techSafe360Payload(adminPayload).
+    // 2. Technician read: zero office-only queries, and techSafe360Payload(adminPayload) plus the billing they may read.
     resetHits();
     const techRes = await invokeGet360(customerId, { techRole: 'technician', technicianId: techA });
     expect(techRes.statusCode).toBe(200);
     expect(queryHits.tables.property_nutrient_ledger).toBe(1);
-    expect(queryHits.hasTable).toEqual([]);
     for (const forbidden of [
-      'customer_tags', 'customer_interactions', 'estimates', 'payments', 'sms_log',
-      'invoices', 'payment_methods', 'payment_method_consents', 'customer_contracts',
-      'notification_prefs', 'referral_promoters', 'customer_discounts', 'annual_prepay_terms',
+      'customer_tags', 'customer_interactions', 'estimates', 'sms_log', 'payment_method_consents', 'customer_contracts',
+      'notification_prefs', 'referral_promoters', 'customer_discounts',
       'customer_health_scores',
     ]) {
       expect(queryHits.tables[forbidden] || 0).toBe(0);
     }
 
     const expectedTech = techSafe360Payload(adminRes.payload, { technicianId: techA });
-    expect(techRes.payload).toEqual(expectedTech);
-    for (const key of TECH_360_STRIPPED_KEYS) {
-      expect(techRes.payload).not.toHaveProperty(key);
-    }
+    const { invoices, payments, billingSummary, annualPrepayTerms, prepaidPlans, ...rest } = techRes.payload;
+    expect(rest).toEqual(expectedTech);
+    for (const key of TECH_360_STRIPPED_KEYS) expect(rest).not.toHaveProperty(key);
+    expect(rest.customer).toMatchObject({ monthlyRate: 129, billingMode: 'monthly_membership' });
+    expect(billingSummary).toEqual(adminRes.payload.billingSummary);
+    // The customer's own invoice, line by line; not the third party's, and no pay token, office note or other home.
+    expect(invoices).toHaveLength(1);
+    expect(invoices[0]).toMatchObject({ status: 'sent', amount_due: 129, line_items: [{ description: 'Quarterly Pest Control', quantity: 1, unit_price: 129, amount: 129 }] });
+    expect(Object.keys(invoices[0]).sort()).toEqual(['amount_due', 'amount_paid', 'created_at', 'credit_applied', 'due_date', 'id', 'invoice_number', 'line_items', 'status', 'subtotal', 'tax_amount', 'total']);
+    expect(JSON.stringify(invoices)).not.toMatch(/Other Home|Office invoice note/);
+    // No saved card for a technician who does not handle billing.
+    expect(payments).toHaveLength(1);
+    expect(payments[0]).toMatchObject({ status: 'paid', description: 'Synthetic payment' });
+    for (const key of ['card_brand', 'last_four', 'stripe_payment_intent_id', 'metadata']) expect(payments[0]).not.toHaveProperty(key);
+    expect({ annualPrepayTerms, prepaidPlans }).toEqual({ annualPrepayTerms: [], prepaidPlans: [] });
     expect(techRes.payload.upcomingScheduled).toHaveLength(1);
     expect(techRes.payload.upcomingScheduled[0].technician_id).toBe(techA);
     expect(techRes.payload.preferences.property_gate_code).toBeUndefined();
