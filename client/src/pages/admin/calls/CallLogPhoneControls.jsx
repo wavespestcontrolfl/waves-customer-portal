@@ -9,30 +9,6 @@ export function defaultDesktopOpen() {
   return window.matchMedia("(min-width: 768px)").matches;
 }
 
-export function CallLogFilterBars({
-  callFilter, setCallFilter, missed, unavailable,
-}) {
-  const toggle = (key) => setCallFilter((prev) => (key === "all" || prev === key ? "all" : key));
-  const pills = [
-    { key: "all", label: "All" },
-    { key: "missed", label: "Missed", count: unavailable ? "—" : missed },
-    { key: "answered", label: "Answered" },
-  ];
-  return (
-    <div
-      className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap"
-      role="group"
-      aria-label="Filter recent calls"
-    >
-      {pills.map((pill) => (
-        <Button key={pill.key} aria-pressed={callFilter === pill.key} onClick={() => toggle(pill.key)}>
-          {pill.label}{pill.count != null && <span className="ml-1.5 font-mono u-nums">{pill.count}</span>}
-        </Button>
-      ))}
-    </div>
-  );
-}
-
 export function PhoneSectionDisclosure({ title, meta, mobileActionTarget, children }) {
   const [open, setOpen] = useState(defaultDesktopOpen);
   const panelId = useId();

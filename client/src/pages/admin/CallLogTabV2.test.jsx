@@ -40,7 +40,7 @@ describe("call source history", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sort by source, ascending" }));
     expect(await screen.findByText("Earlier caller")).toBeInTheDocument();
     showDetails("Earlier caller");
-    fireEvent.click(screen.getByText(source.basis).closest("details").querySelector("summary"));
+    expect(screen.getByText(source.basis)).toBeInTheDocument();
     expect(await screen.findByRole("link", { name: "Invoice · paid" })).toHaveAttribute("href", "/admin/invoices?invoice=invoice-1");
     expect(screen.getByRole("link", { name: /May 10 visit · completed/ })).toHaveAttribute("href", "/admin/dispatch?tab=schedule&date=2022-05-10&appointment=visit-1");
     expect(screen.getByRole("link", { name: "Open linked lead · won" })).toHaveAttribute("href", "/admin/leads?lead=lead-1");

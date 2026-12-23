@@ -36,7 +36,7 @@ import {
 import { Suspense, useState, useEffect, useMemo, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { lazyPanel } from "../../components/LazyPanel";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import {
   ActionFeedback,
   Badge,
@@ -154,45 +154,28 @@ function CallSortHeading({ field, label, sort, onChange }) {
   );
 }
 
-function CallSourceDetails({ call, technician }) {
-  const [open, setOpen] = useState(false);
+// The call's own source, then how the caller first came to Waves, kept apart.
+function CallSource({ call, technician }) {
+  const origin = call.original_source;
   return (
-    <details className="group min-w-0 text-14" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-sm py-1 u-focus-ring [&::-webkit-details-marker]:hidden">
-        <LeadSourceCell evidence={call.source_evidence} />
-        <ChevronDown size={14} aria-hidden="true" className="shrink-0 text-zinc-500 group-open:rotate-180" />
-      </summary>
-      <div className="mt-1 space-y-2 border-0 border-l-2 border-solid border-zinc-200 pl-3 leading-snug text-ink-secondary">
-        <p className="m-0">{call.source_evidence?.basis || "No acquisition evidence was recorded for this call."}</p>
-        {call.to_phone && <p className="m-0">Dialed line · {NUMBER_LABEL_MAP[call.to_phone] || formatPhone(call.to_phone)}</p>}
-        {call.related_lead?.id && (
-          <Link to={`/admin/leads?lead=${encodeURIComponent(call.related_lead.id)}`} className="flex min-h-11 w-fit items-center font-medium text-zinc-900 underline u-focus-ring">
-            Open linked lead{call.related_lead.status ? ` · ${call.related_lead.status.replace(/_/g, " ")}` : ""}
-          </Link>
-        )}
-        {open && !technician && <SourceVisitLinks kind="call" id={call.id} read={adminFetch} />}
-      </div>
-    </details>
+    <div className="space-y-2 leading-snug text-ink-secondary">
+      <LeadSourceCell evidence={call.source_evidence} />
+      {origin && <p className="m-0">Originally came from {origin.label}{origin.detail ? ` · ${origin.detail}` : ""}</p>}
+      {call.source_evidence?.basis && <p className="m-0">{call.source_evidence.basis}</p>}
+      {call.to_phone && <p className="m-0">Dialed line · {NUMBER_LABEL_MAP[call.to_phone] || formatPhone(call.to_phone)}</p>}
+      {call.related_lead?.id && (
+        <Link to={`/admin/leads?lead=${encodeURIComponent(call.related_lead.id)}`} className="flex min-h-11 w-fit items-center font-medium text-zinc-900 underline u-focus-ring">
+          Open linked lead{call.related_lead.status ? ` · ${call.related_lead.status.replace(/_/g, " ")}` : ""}
+        </Link>
+      )}
+      {!technician && <SourceVisitLinks kind="call" id={call.id} read={adminFetch} />}
+    </div>
   );
 }
 
 // A caller nobody knows can become a lead, from an admin login.
 const canCreateLead = (call, technician) => !technician && !call.first_name && !call.customer_id && Boolean(getCallBackTarget(call));
 
-// The call's own source, then how the caller first came to Waves, kept apart.
-function CallSource({ call, technician }) {
-  const origin = call.original_source;
-  return (
-    <>
-      <CallSourceDetails call={call} technician={technician} />
-      {origin && (
-        <p className="mb-1 mt-0 text-14 leading-snug text-ink-secondary">
-          Originally came from {origin.label}{origin.detail ? ` · ${origin.detail}` : ""}
-        </p>
-      )}
-    </>
-  );
-}
 // 'blocked' is amber, not alert red: nothing broke, but nothing ran either —
 // the operator has to hit Reprocess. alert-fg stays reserved for a genuine
 // failure.
