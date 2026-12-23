@@ -106,7 +106,7 @@ async function main() {
       (await hrefs(daily.getByRole('link'))).join(',') === '/admin/alerts,/admin/today,/admin/schedule,/admin/communications,/admin/pipeline?tab=leads,/admin/customers,/admin/dashboard'
       && await daily.getByRole('link', { name: 'Customers', exact: true }).getAttribute('aria-current') === 'page');
     check('Desktop Manage lists 4 collapsed groups',
-      (await manage.getByRole('button').allTextContents()).join('|') === 'Money|Field|Growth|Team & System'
+      (await manage.getByRole('button').allTextContents()).join('|') === 'Money|Field|Growth|Company'
       && await manage.locator('button[aria-expanded="false"]').count() === 4);
     check('Quotes replaces Sales in desktop navigation',
       await daily.getByRole('link', { name: 'Quotes', exact: true }).getAttribute('href') === '/admin/pipeline?tab=leads'
@@ -405,7 +405,7 @@ async function main() {
     await shot(techDesktop, 'technician-desktop-1440');
     check('Technician desktop gets only permitted Daily links and Manage groups',
       (await hrefs(techNav.getByRole('group', { name: 'Daily', exact: true }).getByRole('link'))).join(',') === '/admin/today,/admin/schedule,/admin/communications,/admin/customers'
-      && (await techNav.getByRole('group', { name: 'Manage', exact: true }).getByRole('button').allTextContents()).join('|') === 'Field|Team & System'
+      && (await techNav.getByRole('group', { name: 'Manage', exact: true }).getByRole('button').allTextContents()).join('|') === 'Field|Company'
       && await techDesktop.getByRole('navigation', { name: 'Admin sections' }).count() === 0);
 
     assert.deepEqual([...new Set(report.unmatched)], [], 'Unmatched synthetic API calls');

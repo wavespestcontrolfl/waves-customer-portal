@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
 import { Badge, Button, Card, Checkbox, UiSurface } from "../../../components/ui";
+import { TimesheetTab } from "./TimesheetTab";
 import { ApprovalsWeekDetail } from "./ApprovalsWeekDetail";
 import { API_BASE, STATUS_TONE, StatList, adminFetch, errMessage, fmt, fmtPct, sentenceCase, weekWords } from "./staffShared";
 
@@ -11,7 +12,7 @@ import { API_BASE, STATUS_TONE, StatList, adminFetch, errMessage, fmt, fmtPct, s
 const hours = (minutes) => (parseFloat(minutes) || 0) / 60;
 
 // ===========================================================================
-// ApprovalsTab — weekly timesheet approval workflow
+// ApprovalsTab — Staff > Timesheets: approve each tech's week, then the week by day
 // ===========================================================================
 // The weekStart a bell link carries: used only when it is a real YYYY-MM-DD Monday.
 function mondayFromParam(value) {
@@ -40,7 +41,7 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const loadRequestRef = useRef(0);
   const detailRequestRef = useRef(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(new Set());
   const [expanded, setExpanded] = useState(null);
   const expandedRef = useRef(expanded);
@@ -305,9 +306,10 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
             <ChevronRight aria-hidden size={18} />
           </Button>
         </div>
-        {/* Two actions on one row: it swipes sideways only when it is too narrow. */}
+        {/* The actions share one row: it swipes sideways only when it is too narrow. */}
         <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
           <Button variant="ghost" onClick={() => setWeekStart(lastMonday)}>Last week</Button>
+          <Button variant="ghost" onClick={() => setWeekStart(addDays(lastMonday, 7))}>This week</Button>
           <Button onClick={exportCsv}>Export CSV</Button>
         </div>
       </div>
@@ -361,6 +363,8 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
           />
         </TechWeekCard>
       ))}
+      {/* After the read above, which refreshes the daily totals; every change reads both again. */}
+      {!loading && current && <TimesheetTab weekStart={weekStart} showToast={showToast} />}
     </UiSurface>
   );
 }

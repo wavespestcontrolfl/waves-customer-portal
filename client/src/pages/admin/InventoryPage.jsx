@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useCallback, useRef } from "react";
+import { Suspense, useState, useEffect, useCallback, useRef } from "react";
 import {
   useLocation,
   useNavigate,
@@ -28,6 +28,7 @@ import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { OrderAddCard } from "./InventoryOrderSection";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
 import "./inventoryCompact.css";
+import { lazyPanel } from "../../components/LazyPanel";
 import {
   ConfirmDeleteDialog,
   CountTab,
@@ -128,7 +129,7 @@ const TAB_GROUPS = [
     key: "vendors",
     label: "Sourcing",
     Icon: Store,
-    tabs: ["price-sync", "approvals", "vendors"],
+    tabs: ["price-sync", "approvals", "vendors", "price-match"],
   },
   {
     key: "planning",
@@ -144,7 +145,7 @@ const TAB_GROUPS = [
   },
   {
     key: "protocols",
-    label: "Product usage",
+    label: "Usage",
     Icon: FileText,
     tabs: ["protocols"],
   },
@@ -164,6 +165,10 @@ const LEAF_META = {
   },
   vendors: {
     label: "Vendors",
+    Icon: Store,
+  },
+  "price-match": {
+    label: "Matching",
     Icon: Store,
   },
   forecast: {
@@ -200,7 +205,7 @@ const LEAF_META = {
     Icon: FileText,
   },
   protocols: {
-    label: "Product usage",
+    label: "Usage",
     Icon: FileText,
   },
 };
@@ -215,6 +220,8 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   "price-sync",
   "approvals",
   "vendors",
+  // Emails to the SiteOne rep (admin-price-match.js is requireAdmin).
+  "price-match",
   // Content authoring (product registry copy, lawn facts/content modules)
   // is owner-only too — its PATCH/PUT surface 403s the technician role.
   "registry",
@@ -252,6 +259,8 @@ function inventoryBookmarkGroup(tab) {
   };
 }
 
+const PriceMatchPage = lazyPanel(() => import("./PriceMatchPage"));
+
 // Sections that take only the toast and the header-count refresh.
 const PLAIN_TABS = {
   lawnFacts: LawnFactsTab,
@@ -259,6 +268,7 @@ const PLAIN_TABS = {
   "price-sync": PriceSyncTab,
   registry: RegistryTab,
   vendors: VendorsTab,
+  "price-match": PriceMatchPage,
   approvals: ApprovalsTab,
   limits: ReorderLimitsTab,
   "unit-review": UnitReviewTab,
@@ -384,7 +394,11 @@ export default function InventoryPage() {
           canAuthor={isAdminRole}
         />
       )}
-      {PlainTab && <PlainTab showToast={showToast} onUpdate={loadStats} />}
+      {PlainTab && (
+        <Suspense fallback={<p role="status" className="m-0 text-ink-secondary">Loading…</p>}>
+          <PlainTab showToast={showToast} onUpdate={loadStats} />
+        </Suspense>
+      )}
       {tab === "protocols" && (
         <ProtocolsTab
           showToast={showToast}
@@ -3082,7 +3096,7 @@ const REGISTRY_VIEWS = [
   ["public", "Public", (p) => p.customerVisibility === "public"],
   ["portal", "Portal", (p) => p.customerVisibility === "portal_only"],
   ["draft", "Drafts", (p) => p.contentStatus === "draft"],
-  ["needs_content", "Needs content", (p) => p.customerVisibility !== "internal_only" && !p.publicSummary],
+  ["needs_content", "Incomplete", (p) => p.customerVisibility !== "internal_only" && !p.publicSummary],
 ];
 
 function RegistryTab({ showToast }) {

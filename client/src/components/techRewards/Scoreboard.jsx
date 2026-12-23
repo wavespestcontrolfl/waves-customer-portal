@@ -354,7 +354,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
   </Card>;
 }
 
-// Staff page, Team > Scoreboard preview (admin only, works with the gate off).
+// Staff page, Pay > Rewards (admin only, works with the gate off).
 export function ScoreboardPreview() {
   const [technicians, setTechnicians] = useState(null);
   const [waiting, setWaiting] = useState(null);
@@ -422,7 +422,7 @@ export function ScoreboardPreview() {
       onResolveTruckCheck={handleResolveTruckCheck}
       onSavePrizeChoice={handleSavePrizeChoice}
     />
-    <Card className="grid gap-4 p-4" aria-label="Scoreboard preview">
+    <Card className="grid gap-4 p-4" aria-label="Rewards">
       <Field label="Technician">
         <Select value={technicianId} onChange={event => { setTechnicianId(event.target.value); setSelectedMonth(''); }} disabled={!technicians}>
           <option value="">Choose a technician</option>
