@@ -54,6 +54,21 @@ describe("the lawn mix sheet", () => {
     expect(spread.getByRole("alert")).toHaveTextContent("tropical storm");
   });
 
+  it("says under a spot product how much of its year is used, in red once a warning comes with it", () => {
+    const yearUse = (text, alert = null) => ({ text, alert, details: [] });
+    show([MICROS, { ...ARENA, yearUse: yearUse("1 of 2 used this year") }, { ...ARENA, id: "c", name: "Certainty", yearUse: yearUse("2 of 2 used", "Yearly limit reached.") }]);
+    const spots = section("Only if you see it");
+    expect(spots.getByText("1 of 2 used this year")).not.toHaveAttribute("role");
+    expect(spots.getByRole("alert")).toHaveTextContent("2 of 2 used. Yearly limit reached.");
+    // A warning, never a block: the amount stays.
+    expect(amountBeside(spots, "Certainty")).toHaveTextContent(/oz|g/);
+  });
+
+  it("says a limit that could not be read, and nothing for a product with no yearly limit", () => {
+    show([MICROS, { ...ARENA, yearUse: { text: null, alert: "Yearly limit could not be checked.", details: [] } }, { ...ARENA, id: "n", name: "No limit" }]);
+    expect(screen.getAllByRole("alert").map((el) => el.textContent)).toEqual(["Yearly limit could not be checked."]);
+  });
+
   it("gives a spot product its rate for the picked backpack", () => {
     show([MICROS, ARENA]);
     const spots = section("Only if you see it");

@@ -105,6 +105,7 @@ import { shownTanks } from "../../lib/pest-tanks";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
+import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
 import { OpenProductContext, stockWord } from "../../components/admin/ProductName";
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
@@ -7422,6 +7423,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
           <div style={{ color: p.verdict === "hold" ? D.red : D.muted }}>Spray check: {p.verdictReason}</div>
         )}
         {p.verdictAction && <div style={{ fontSize: 14, color: D.text }}>{p.verdictAction}</div>}
+        <ProductFacts product={p} D={D} />
         {p.precautions && <div>{p.precautions}</div>}
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
         {!pending && p.onHand != null && (

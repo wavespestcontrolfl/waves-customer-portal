@@ -2277,6 +2277,7 @@ async function lawnProhibitedForVisit(knex, service, product) {
 async function v13Limits(knex, service, serviceDate, items, { strict = false, rows = new Map(), targets = {}, place = null } = {}) {
   const limits = require('./application-limits');
   const capped = new Map();
+  const uses = new Map();
   const warnings = [];
   const checked = new Set();
   for (const item of items.filter((candidate) => candidate.selected && candidate.product)) {
@@ -2304,6 +2305,7 @@ async function v13Limits(knex, service, serviceDate, items, { strict = false, ro
         if (strict) throw err;
         return { blocks: [{ message: `${item.product.name}: application limits could not be read.` }], warnings: [] };
       });
+    uses.set(id, result.uses);
     // GATE_LAWN_TROUBLE_AREAS: a place's read keeps only what /complete would refuse there (and a read that failed); a lawn-wide limit (the
     // shared active-ingredient cap) is advisory after the fact, so it closes no place (lawn-trouble-areas blocksAtPlace).
     const blocks = place ? require('./lawn-trouble-areas').blocksAtPlace(result.blocks) : result.blocks;
@@ -2312,7 +2314,7 @@ async function v13Limits(knex, service, serviceDate, items, { strict = false, ro
       code: 'lawn_v13_limit_warning', severity: 'warning', limitType: warning.type || null, productId: id, productName: item.product.name, message: warning.message,
     })));
   }
-  return { capped, warnings };
+  return { capped, warnings, uses };
 }
 
 // The spring pre-emergent catch-up (lawn-rounds-catchup.js), settled once the limits were read: a line that cannot be applied (a yearly cap
@@ -2428,7 +2430,7 @@ function v13NorthPortReferenceWarnings(items) {
 // v13Limits for a reader that has a booked visit (the tank sheet), plus the plan's own
 // block notices for what it capped. Gate off or no visit (no customer): nothing is checked.
 async function v13VisitLimits(knex, service, items, rows, targets = {}, { place = null, strict = false } = {}) {
-  if (!service || featureGates.lawnV13Live?.() !== true) return { capped: new Map(), warnings: [], blocks: [] };
+  if (!service || featureGates.lawnV13Live?.() !== true) return { capped: new Map(), uses: new Map(), warnings: [], blocks: [] };
   const found = await v13Limits(knex, service, toServiceDate(service.scheduled_date), items, { rows, targets, place, strict });
   return { ...found, blocks: v13LineNotices([], found.capped, new Set()).blocks };
 }

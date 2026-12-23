@@ -68,7 +68,7 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     const product = { id: 'p-dim', name: 'Dimension 2EW', epa_reg_number: '62719-542', category: 'herbicide', moa_group: null };
     const queries = mockCheckDb({ product });
     const res = await applicationLimits.checkLimits('cust-1', product.id, new Date('2026-08-15T16:00:00Z'), db);
-    expect(res).toEqual({ allowed: true, warnings: [], blocks: [] });
+    expect(res).toEqual({ allowed: true, warnings: [], blocks: [], uses: [] });
     expect(queries).not.toContain('property_application_history as pah');
   });
 
@@ -148,7 +148,7 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
         serviceType: 'General Pest Control (Quarterly)',
         serviceCategory: 'pest_control',
       });
-      expect(res).toEqual({ allowed: true, warnings: [], blocks: [] });
+      expect(res).toEqual({ allowed: true, warnings: [], blocks: [], uses: [] });
       expect(queries).not.toContain('property_application_history as pah');
       expect(isNonTurfCheckContext({ serviceType: 'Monthly Lawn Care' })).toBe(false);
       expect(isNonTurfCheckContext({ serviceKey: 'lawn_care_6wk' })).toBe(false);
