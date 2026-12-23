@@ -45,6 +45,7 @@ postgres('a plan whose first visit carries no plan marks', () => {
   const { sendNewRecurringWelcome } = require('../services/new-recurring-welcome-sms');
   const { _private: { ensureCoverageRowsForTerm } } = require('../services/annual-prepay-renewals');
   const { _private: { checkUnmarkedPlanRoots } } = require('../services/morning-ops-audit-checks');
+  const { isBlackoutDate } = require('../services/scheduling/blackout-dates');
   const SERVICE = 'Quarterly Pest Control Service';
   const MARKS = { is_recurring: true, recurring_pattern: 'quarterly' };
   let server;
@@ -109,7 +110,10 @@ postgres('a plan whose first visit carries no plan marks', () => {
   const datesOf = async (rows) => Promise.all(rows.map(async (r) => dateOnly((await read(r.id)).scheduled_date)));
 
   test('the public Confirm moves the first child and shifts all 3 alike, first visit unmarked or marked', async () => {
-    const target = day(10);
+    // The first open day from day 10: a customer cannot move onto a closed one (a weekend or a holiday).
+    let ahead = 10;
+    while (await isBlackoutDate(day(ahead))) ahead += 1;
+    const target = day(ahead);
     const landed = [];
     for (const marks of [{}, MARKS]) {
       const f = await plan(marks);
