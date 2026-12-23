@@ -5069,10 +5069,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             typedScoreSource = activityScoreSource === 'derived' && derived?.score === activityScore
               ? 'derived'
               : 'technician';
-          } else if (derived) {
-            typedActivityScore = derived.score;
-            typedScoreSource = 'derived';
-          } else {
+          } else if (!ActivityIndicators.ACTIVITY_SCORE_OPTIONAL_TYPES.includes(typedFindingsType)) {
             // Tech-set-only gauge (no findings field to derive from — the
             // derive-mapped case is handled above) — still required on a
             // completed visit.

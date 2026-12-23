@@ -127,6 +127,7 @@ import {
   shouldReopenCompletionAfterPayment,
   TERMINAL_VISIT_STATUSES,
 } from "../../lib/dispatchCompletionRouting";
+import RoutedFastSheet from "../../components/tech/RoutedFastSheet";
 import { shortAddress } from "../tech/visitBrief";
 import { serviceWindowLabel } from "../tech/routeStops";
 import { lawnSheetService } from "../tech/lawnSheetService";
@@ -210,6 +211,10 @@ const FastCompleteAssessmentSheet = lazyPanel(
 const FastCompleteLawnReserviceSheet = lazyPanel(
   () => import("../../components/tech/FastCompleteLawnReserviceSheet"),
   { dialog: "Complete lawn reservice" },
+);
+const FastCompleteTermiteTreatmentSheet = lazyPanel(
+  () => import("../../components/tech/FastCompleteTermiteTreatmentSheet"),
+  { dialog: "Complete termite treatment" },
 );
 const FastCompleteSheet = lazyPanel(
   () => import("../../components/tech/FastCompleteSheet"),
@@ -357,7 +362,7 @@ const NO_SCHEDULE_ACTIONS = new URLSearchParams();
 // Tech Home scopes them (staffIdForDevice), so either page finds them: the
 // profile AdminLayout verified, the stored copy only as a fallback (a failed
 // cache write can leave it missing; GitHub Codex P2 on #6001).
-// What the lawn re-service sheet reads from the schedule row: its labels, and
+// What the lawn re-service and termite treatment sheets read from the schedule row: its labels, and
 // the visit the user opened, checked against the live context (the same fields
 // TechHomePage routes the sheet with).
 function onSiteAtOf(row) {
@@ -779,6 +784,7 @@ export default function DispatchPageV2({
   const [assessmentFastService, setAssessmentFastService] = useState(null);
   // The lawn re-service's own sheet (owner 2026-10-08), as the technician home opens it.
   const [lawnReserviceFastService, setLawnReserviceFastService] = useState(null);
+  const [termiteFastService, setTermiteFastService] = useState(null);
   // Pest Fast Complete (GATE_FAST_COMPLETE_REPORT, owner 2026-10-05): the
   // one-screen report-flow sheet a regular pest visit opens here, as it does
   // on the technician home page.
@@ -931,6 +937,7 @@ export default function DispatchPageV2({
     lawnFastService,
     assessmentFastService,
     lawnReserviceFastService,
+    termiteFastService,
     pestFastService,
     checkoutService,
     paymentData,
@@ -1014,7 +1021,7 @@ export default function DispatchPageV2({
   };
   const [auditContext, setAuditContext] = useState(null);
   const { selectedScheduleService, setSelectedScheduleService, openScheduleCustomer, openListCustomer } = useScheduleCustomer(isAdminRole);
-  const ibSelectedService = detailService || selectedScheduleService || editingService || rescheduleService || completingService || treeShrubFastService || lawnReserviceFastService || lawnFastService || pestFastService || continueProjectService;
+  const ibSelectedService = [detailService, selectedScheduleService, editingService, rescheduleService, completingService, treeShrubFastService, lawnReserviceFastService, termiteFastService, lawnFastService, pestFastService, continueProjectService].find(Boolean);
   usePublishIntelligenceBarPageData({
     viewed_date: date,
     appointment_id: ibSelectedService?.id,
@@ -1356,11 +1363,12 @@ export default function DispatchPageV2({
   // visit or leaves for another screen (move, cancel, billing, edit, checkout,
   // treatment plan, book next) closes it too, so it never completes a stale row.
   const fastSheetBehindDetails = !!(detailService && (pestFastService || treeShrubFastService
-    || lawnReserviceFastService || lawnFastService || assessmentFastService));
+    || lawnReserviceFastService || termiteFastService || lawnFastService || assessmentFastService));
   const closeFastSheetsBehindDetails = () => {
     setPestFastService(null);
     setTreeShrubFastService(null);
     setLawnReserviceFastService(null);
+    setTermiteFastService(null);
     setLawnFastService(null);
     setAssessmentFastService(null);
   };
@@ -1375,6 +1383,19 @@ export default function DispatchPageV2({
     setSheetService(null);
     if (options?.refresh) setScheduleRefreshKey((k) => k + 1);
     void fetchSchedule(date, { silent: true });
+  };
+  // Flip the row to completed, invalidate the mobile week cache, stage the payment
+  // handoff for an unpaid invoice, refetch.
+  const finishRoutedSheet = (service, response) => {
+    applyCompletionResult(service.id, response, null, service);
+    void fetchSchedule(date, { silent: true });
+  };
+  const routedSheetProps = {
+    sheetService: lawnReserviceSheetService,
+    request: adminFetch,
+    operatorId: fastCompleteOperatorId,
+    onFullForm: (service) => handleComplete(service, { fullForm: true }),
+    suspended: !!detailService,
   };
   // The props a Fast Complete sheet is opened with, for a schedule row: one builder per sheet
   // (the lawn sheet's, lawnSheetService, is shared with the Today page).
@@ -1447,6 +1468,7 @@ export default function DispatchPageV2({
     const openSheet = fullForm ? null : {
       lawn_reservice: setLawnReserviceFastService,
       tree_shrub: setTreeShrubFastService,
+      termite_treatment: setTermiteFastService,
       lawn: setLawnFastService,
       assessment: setAssessmentFastService,
       pest: setPestFastService,
@@ -2157,64 +2179,35 @@ export default function DispatchPageV2({
           suspended={!!detailService}
         />
       )}
-      {lawnReserviceFastService && (
-        <FastCompleteLawnReserviceSheet
-          key={lawnReserviceFastService.id}
-          service={lawnReserviceSheetService(lawnReserviceFastService)}
-          request={adminFetch}
-          operatorId={fastCompleteOperatorId}
-          voiceFillEnabled={lawnReserviceFastService.fastCompleteVoiceFillEnabled === true}
-          onClose={closeFastSheet(setLawnReserviceFastService)}
-          onCompleted={(response) => {
-            // As the lawn sheet below: flip the row to completed, invalidate
-            // the mobile week cache, stage the payment handoff for an unpaid
-            // invoice, refetch.
-            const service = lawnReserviceFastService;
-            setLawnReserviceFastService(null);
-            applyCompletionResult(service.id, invoicedSheetResponse(service, response), null, service);
-            void fetchSchedule(date, { silent: true });
-          }}
-          // The sheet's "Full form" button: the long form for this visit.
-          onFullForm={() => {
-            const service = lawnReserviceFastService;
-            setLawnReserviceFastService(null);
-            handleComplete(service, { fullForm: true });
-          }}
-          // Details opens the appointment details sheet over this visit; the fast
-          // sheet stays mounted (suspended) so its entries survive, and comes back
-          // when Details closes (owner 2026-10-09).
-          onViewDetails={() => setDetailService(lawnReserviceFastService)}
-          suspended={!!detailService}
-        />
-      )}
-      {lawnFastService && (
-        <FastCompleteLawnSheet
-          key={lawnFastService.id}
-          service={lawnSheetService(lawnFastService)}
-          request={adminFetch}
-          operatorId={fastCompleteOperatorId}
-          onClose={closeFastSheet(setLawnFastService)}
-          onCompleted={(response) => {
-            // Same bookkeeping a CompletionPanel completion runs: flip the
-            // row to completed, invalidate the mobile week cache, stage the
-            // payment handoff for an unpaid invoice, refetch.
-            const service = lawnFastService;
-            setLawnFastService(null);
-            applyCompletionResult(service.id, response, null, service);
-            void fetchSchedule(date, { silent: true });
-          }}
-          onFullForm={() => {
-            const service = lawnFastService;
-            setLawnFastService(null);
-            handleComplete(service, { fullForm: true });
-          }}
-          // Details opens the appointment details sheet over this visit; the fast
-          // sheet stays mounted (suspended) so its entries survive, and comes back
-          // when Details closes (owner 2026-10-09).
-          onViewDetails={() => setDetailService(lawnFastService)}
-          suspended={!!detailService}
-        />
-      )}
+      <RoutedFastSheet
+        sheet={FastCompleteLawnReserviceSheet}
+        row={lawnReserviceFastService}
+        setRow={setLawnReserviceFastService}
+        onClose={closeFastSheet(setLawnReserviceFastService)}
+        onViewDetails={() => setDetailService(lawnReserviceFastService)}
+        onCompleted={(service, response) => finishRoutedSheet(service, invoicedSheetResponse(service, response))}
+        {...routedSheetProps}
+      />
+      {/* An unpaid invoice opens the payment step, as on tree & shrub. */}
+      <RoutedFastSheet
+        sheet={FastCompleteTermiteTreatmentSheet}
+        row={termiteFastService}
+        setRow={setTermiteFastService}
+        onClose={closeFastSheet(setTermiteFastService)}
+        onViewDetails={() => setDetailService(termiteFastService)}
+        onCompleted={finishRoutedSheet}
+        {...routedSheetProps}
+      />
+      <RoutedFastSheet
+        {...routedSheetProps}
+        sheet={FastCompleteLawnSheet}
+        sheetService={lawnSheetService}
+        row={lawnFastService}
+        setRow={setLawnFastService}
+        onClose={closeFastSheet(setLawnFastService)}
+        onViewDetails={() => setDetailService(lawnFastService)}
+        onCompleted={finishRoutedSheet}
+      />
       {assessmentFastService && (
         <FastCompleteAssessmentSheet
           key={assessmentFastService.id}
