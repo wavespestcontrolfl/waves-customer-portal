@@ -2,13 +2,13 @@ jest.mock('../models/db', () => jest.fn());
 const visit = require('../services/lawn-visit-result');
 const { answer, finding, sev, sig } = require('./helpers/lawn-visit-fixtures');
 
-test('normalizes server IDs, evidence, zones, quality, grass and bounded scores', () => {
+test('normalizes server IDs, evidence, zones, quality, and grass', () => {
   const result = visit.normalizeAssessment(answer({ findings: [finding({ finding_id: 'T1' }), finding({ finding_id: 'T1', name: 'Chinch bug damage', confidence: 'low', photo_refs: [2], zone: 'back' })] }), 3, ['front', null, null]);
   expect(result.findings.map((f) => f.finding_id)).toEqual(['F1', 'F2']);
   expect(result.findings[0]).toMatchObject({ model_finding_id: 'T1', photo_refs: [1, 2], zone: 'front', source: 'model', can_determine: true });
   expect(result.findings[1]).toMatchObject({ confidence: 'unknown', label: 'general lawn stress', zone: 'unknown' });
   expect(result.severities.insect_damage).toEqual({ level: 'unknown', evidence: '', confidence: 'unknown' });
-  expect(result.scores).toEqual({ turf_density: 72, weed_coverage: 15, color_health: null });
+  expect(result).not.toHaveProperty('scores');
   expect(result.photoQuality).toEqual([
     { photo: 1, quality: 'adequate', issue: '' }, { photo: 2, quality: 'poor', issue: 'blurred' },
     { photo: 3, quality: 'unrated', issue: 'not rated by the model' },
@@ -27,17 +27,16 @@ test('finding zones follow the cited photos\' technician labels only', () => {
 test('the chain validator rejects a malformed, finding-less or partly-rated answer so the fallback leg runs', () => {
     expect(visit.validateAssessmentJson({ json: answer() }, 2)).toBeNull();
     expect(visit.validateAssessmentJson({ json: answer({ findings: [] }) }, 2)).toBe('empty_findings');
-    expect(visit.validateAssessmentJson({ json: { findings: 'x', severities: {}, scores: {} } }, 2)).toBe('malformed_assessment');
-    expect(visit.validateAssessmentJson({ json: { findings: [], scores: {} } }, 2)).toBe('malformed_assessment');
+    expect(visit.validateAssessmentJson({ json: { findings: 'x', severities: {} } }, 2)).toBe('malformed_assessment');
+    expect(visit.validateAssessmentJson({ json: { findings: [] } }, 2)).toBe('malformed_assessment');
     expect(visit.validateAssessmentJson({ json: null }, 2)).toBe('malformed_assessment');
     // Nested containers are checked before the leg is accepted (Ajv, the
-    // schema's own nesting): a null / scalar finding, photo rating or score
-    // object fails the leg instead of throwing from normalization after the
+    // schema's own nesting): a null / scalar finding or photo rating
+    // fails the leg instead of throwing from normalization after the
     // chain has settled. Scalar leaves stay lenient — the normalizers coerce them.
     expect(visit.validateAssessmentJson({ json: answer({ findings: [null] }) }, 2)).toBe('malformed_assessment');
     expect(visit.validateAssessmentJson({ json: answer({ findings: ['thinning turf'] }) }, 2)).toBe('malformed_assessment');
     expect(visit.validateAssessmentJson({ json: answer({ photo_quality: [null, ...answer().photo_quality] }) }, 2)).toBe('malformed_assessment');
-    expect(visit.validateAssessmentJson({ json: answer({ scores: { ...answer().scores, turf_density: 72 } }) }, 2)).toBe('malformed_assessment');
     expect(visit.validateAssessmentJson({ json: answer({ findings: [{ ...answer().findings[0], photo_refs: ['1'], severity: 'high' }] }) }, 2)).toBeNull();
     // Every photo needs a valid quality read: none, a missing photo, an out-of-range or invalid entry all fail.
     expect(visit.validateAssessmentJson({ json: answer({ photo_quality: [] }) }, 2)).toBe('incomplete_photo_quality');
@@ -108,15 +107,6 @@ test('a determinable finding that cites no photo of this visit is undeterminable
     expect(own.cannot_determine_reason).toBe('too far');
   });
 
-test('a score is known only as the schema states it: determinable literally true and a finite number — never a coerced 0', () => {
-    const scoresOf = (turf_density) => visit.normalizeAssessment(answer({ scores: { ...answer().scores, turf_density } }), 2).scores.turf_density;
-    expect(scoresOf({ determinable: true, value: 72 })).toBe(72);
-    expect(scoresOf({ determinable: true, value: 140 })).toBe(100); // clamped, not rejected
-    for (const malformed of [{ determinable: true, value: null }, { determinable: 'false', value: 0 }, { determinable: true, value: '72' }, { determinable: true, value: NaN }, { determinable: 1, value: 50 }, { value: 50 }]) {
-      expect(scoresOf(malformed)).toBeNull();
-    }
-  });
-
 test('the photo-storage inputs: poor and unrated photos fail the customer gate; only rated usable photos can be the best photo', () => {
     const { qualityResults, resultByPhotoIndex } = visit.photoRowInputs({ photoQuality: [
       { photo: 1, quality: 'adequate', issue: '' }, { photo: 2, quality: 'poor', issue: 'blurred' }, { photo: 3, quality: 'limited', issue: 'glare' }, { photo: 4, quality: 'unrated', issue: 'not rated by the model' },
@@ -137,8 +127,8 @@ test('a complete answer that rates every photo poor is all-poor — the legacy r
   });
 
 test('the composite the route reads carries the grass read and the signal levels', () => {
-    const composite = visit.compositeFor({ grassType: 'zoysia', scores: { turf_density: 70, weed_coverage: 10, color_health: 7 }, severities: sev({ fungal_activity: 'minor', overwatering_signal: 'no' }), observations: 'o' });
-    expect(composite).toMatchObject({ grass_type: 'zoysia', turf_density: 70, fungal_activity: 'minor', overwatering_signal: false, insect_damage: null });
+    const composite = visit.compositeFor({ grassType: 'zoysia', severities: sev({ fungal_activity: 'minor', overwatering_signal: 'no' }), observations: 'o' });
+    expect(composite).toMatchObject({ grass_type: 'zoysia', fungal_activity: 'minor', overwatering_signal: false, insect_damage: null });
     expect(visit.compositeFor(null)).toEqual({ grass_type: null });
   });
 
@@ -170,11 +160,10 @@ test('unknown confidence cannot turn a signal into a known severity', () => {
   expect(result.severities.drought_stress).toMatchObject({ level: 'moderate', confidence: 'moderate' });
 });
 
-test('an unavailable answer has only unknown scores and unrated photos', () => {
+test('an unavailable answer has no severities and unrated photos', () => {
   const result = visit.emptyAnalysis(2);
   expect(result.findings).toEqual([]);
   expect(result.severities).toBeNull();
-  expect(result.scores).toEqual({ turf_density: null, weed_coverage: null, color_health: null });
   expect(result.observations).toBe('Visual analysis unavailable');
   expect(result.photoQuality.map((q) => q.quality)).toEqual(['unrated', 'unrated']);
   expect(visit.photoRowInputs(result).qualityResults.map((q) => q.passed)).toEqual([false, false]);

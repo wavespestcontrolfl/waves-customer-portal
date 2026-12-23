@@ -221,7 +221,7 @@ This visit was captured under the shot list, so each photo label names its shot 
 ${shots.map((shot) => `- ${shot.key} (${shot.label}; ${kind(shot)}): ${shot.guide}`).join('\n')}
 
 How to use them:
-- Area scores (turf_density, weed_coverage, color_health) come from the overview shots (${joinList(overview, 'and')}). ${joinList(half, 'and')} count at half weight. Detail shots (${joinList(detail, 'and')}) never raise or lower an area score on their own.
+- Judge whole-lawn conditions (density, weeds, color) from the overview shots (${joinList(overview, 'and')}). ${joinList(half, 'and')} count at half weight. Detail shots (${joinList(detail, 'and')}) never decide a whole-lawn condition on their own.
 - Stress and damage signals (severities): the worst level across all photos.
 - A finding whose only supporting photos are detail shots is LOCALIZED: say "in one area" in estimated_area_affected, never lawn-wide.
 - Name no specific cause (a disease, insect or weed identity) above low confidence unless a ${joinList(cause, 'or')} photo is among its photo_refs; without one, name the symptom.

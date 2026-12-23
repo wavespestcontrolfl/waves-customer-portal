@@ -6,13 +6,15 @@ test('failed billed legs contribute tokens even when neither provider returns an
   expect(billedUsage({ failures: [], usage: null })).toEqual({ input_tokens: null, output_tokens: null, reasoning_tokens: null });
 });
 
-test('unavailable runs discard score/raw/provider placeholders and missing context stays unknown', () => {
+test('unavailable runs discard raw/provider placeholders and missing context stays unknown', () => {
   const row = runRowFor({
     assessment: { id: 'a', customer_id: 'c' },
     analysis: { status: 'unavailable', reason: 'all_providers_failed', provider: 'gemini', model: 'placeholder', fallbackUsed: true,
-      scores: { turf_density: null }, severities: {}, findings: [{ finding_id: 'F1' }], raw: { invalid: true } },
+      severities: {}, findings: [{ finding_id: 'F1' }], raw: { invalid: true } },
   });
-  expect(row).toMatchObject({ provider: null, requested_model: null, fallback_used: false, raw_response: null, scores_raw: null, severities: null, vision_context: null });
+  expect(row).toMatchObject({ provider: null, requested_model: null, fallback_used: false, raw_response: null, severities: null, vision_context: null });
+  expect(row).not.toHaveProperty('scores_raw');
+  expect(row).not.toHaveProperty('scores_adjusted');
   expect(JSON.parse(row.findings)).toEqual([]);
   expect(replayContextForRun(row)).toMatchObject({ exactInputEligible: false, omitted: [{ field: 'visionContext', reason: 'analysis_time_context_unavailable' }] });
 });

@@ -106,18 +106,13 @@ jest.mock('../services/service-report/application-conditions', () => ({ fetchRec
   });
 
   test('a read stores no score on the row, only its signals; score scale 2 still stamps the row and scale 1 leaves the stamp NULL', async () => {
-    const visitAssessment = require('../services/lawn-visit-assessment');
-    const real = visitAssessment.analyzeVisit;
-    const rating = (value) => ({ determinable: true, value });
     const legacy = await request({ customerId: await customer(), photos });
     expect((await mockKnex('lawn_assessments').where({ id: legacy.body.assessment.id }).first()).score_scale).toBeNull();
-    // GATE_LAWN_SCORE_SCALE_V2 needs GATE_LAWN_PROPERTY_HISTORY, which this suite keeps off: the read is forced to scale 2.
-    const spy = jest.spyOn(visitAssessment, 'analyzeVisit').mockImplementation((args) => real({ ...args, scale2: true }));
-    // A live read carries each photo's light (the visit assessment is on), so scale 2 runs under the lighting variant.
+    const gate = jest.spyOn(require('../config/feature-gates'), 'lawnScoreScaleV2Live').mockReturnValue(true);
+    // A live read carries each photo's light (the visit assessment is on), so it runs under the lighting variant.
     dispatch.mockResolvedValue({
       ok: true, provider: 'gemini', model: 'fixture-model', usage: {}, failures: [],
       json: complete({
-        scores: { turf_density: rating(82), weed_control: rating(78), color_health: rating(85), condition: rating(90) },
         photo_quality: [
           { photo: 1, quality: 'adequate', issue: '', lighting: 'full_sun', hard_shadows: 'no' },
           { photo: 2, quality: 'poor', issue: 'blurred', lighting: 'overcast', hard_shadows: 'unknown' },
@@ -137,7 +132,7 @@ jest.mock('../services/service-report/application-conditions', () => ({ fetchRec
       // The screen's Last visit row on this read's scale comes back with the read (none here).
       expect(body).toHaveProperty('lastVisit', null);
       const run = await runs.loadRun(body.assessment.id, mockKnex);
-      expect(run.prompt_version).toBe('lawn-visit-v1-lighting-scale2');
+      expect(run.prompt_version).toBe('lawn-visit-v2-lighting');
       // The run keeps each photo's light for the report's color comparison; the technician's answer leaves it out.
       const storedQuality = typeof run.photo_quality === 'string' ? JSON.parse(run.photo_quality) : run.photo_quality;
       expect(storedQuality.map((row) => [row.photo, row.quality, row.lighting, row.hard_shadows])).toEqual([
@@ -150,7 +145,7 @@ jest.mock('../services/service-report/application-conditions', () => ({ fetchRec
       expect(missed.body.aiAvailable).toBe(false);
       expect((await mockKnex('lawn_assessments').where({ id: missed.body.assessment.id }).first()).score_scale).toBe(2);
     } finally {
-      spy.mockRestore();
+      gate.mockRestore();
     }
   });
 
