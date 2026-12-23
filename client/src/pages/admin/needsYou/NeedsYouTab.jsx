@@ -28,8 +28,10 @@ function useWaiting(active) {
   const seq = useRef(0);
   const load = useCallback(() => {
     const mine = ++seq.current;
-    Object.entries(FEEDS).forEach(async ([key, { path, rows, older, failed }]) => {
-      const next = await adminFetch(path).then((data) => ({ rows: rows(data), older: older?.(data), error: "" })).catch(() => ({ error: failed }));
+    Object.entries(FEEDS).forEach(async ([key, { path, rows, load: read = adminFetch, more, failed }]) => {
+      const next = await read(path)
+        .then((data) => ({ rows: rows(data).map((row) => ({ ...row, loaded: mine })), more: more?.(data), error: "" }))
+        .catch(() => ({ error: failed }));
       if (mine === seq.current) setFeeds((prev) => ({ ...prev, [key]: { ...prev[key], ...next } }));
     });
   }, []);
@@ -39,11 +41,11 @@ function useWaiting(active) {
     const timer = setInterval(() => { if (document.visibilityState !== "hidden") load(); }, POLL_MS);
     return () => { clearInterval(timer); seq.current += 1; };
   }, [active, load]);
-  return { feeds, load };
+  return { feeds, load, seq };
 }
 
 // Done takes a row off at once. A row that fails, or one the caller undoes, comes back with its reason.
-function useDone(load) {
+function useDone({ load, seq }) {
   const [gone, setGone] = useState(() => new Map());
   const [busyKey, setBusyKey] = useState("");
   const [notice, setNotice] = useState(null);
@@ -60,14 +62,15 @@ function useDone(load) {
       setBusyKey("");
     }
   };
-  const leave = (row) => setGone((prev) => new Map(prev).set(row.key, row.newestAt || row.at));
+  // Hidden only until the next good load, which says whether it still waits: someone wrote again, or another person
+  // opened the call back up.
+  const leave = (row) => { const next = seq.current + 1; setGone((prev) => new Map(prev).set(row.key, next)); };
   const done = (row) => run(row, row.done, () => { leave(row); setNotice({ text: `${row.name} is done.`, undo: row.undo && row }); });
   const undo = (row) => run(row, row.undo, () => {
     setGone((prev) => { const next = new Map(prev); next.delete(row.key); return next; });
     setNotice(null);
   });
-  // Someone who writes again after Done is waiting again.
-  const isGone = (row) => gone.has(row.key) && (row.newestAt || row.at) <= gone.get(row.key);
+  const isGone = (row) => gone.has(row.key) && row.loaded < gone.get(row.key);
   return { done, undo, isGone, leave, busyKey, notice, setNotice };
 }
 
@@ -75,9 +78,10 @@ function useRowActions({ done, busyKey, open, setOpen }) {
   const navigate = useNavigate();
   const isAdmin = !useIsTechnicianLogin();
   const openMessages = useCustomerSms();
+  // An admin's text to a lead goes out as that lead's, so it counts as their first answer.
   const text = (row) => {
     const [firstName = "", ...last] = row.customerId ? row.name.split(" ") : [];
-    openMessages?.({ id: row.customerId || null, firstName, lastName: last.join(" "), phone: row.phone }, { layout: "sheet", ...(row.line ? { fromNumber: row.line } : {}) });
+    openMessages?.({ id: row.customerId || null, firstName, lastName: last.join(" "), phone: row.phone }, { layout: "sheet", ...(isAdmin && row.leadId ? { leadId: row.leadId } : {}), ...(row.line ? { fromNumber: row.line } : {}) });
   };
   const toggle = (row, panel) => setOpen(open?.key === row.key && open.panel === panel ? null : { key: row.key, panel });
   const actionsFor = (row) => {
@@ -115,10 +119,10 @@ function WaitingRow({ row, actions, onOpen, panel, onSent, onCancel }) {
   );
 }
 
-export default function NeedsYouTab({ active = true, onOpenOlder }) {
-  const { feeds, load } = useWaiting(active);
+export default function NeedsYouTab({ active = true, onOpenTab }) {
+  const { feeds, load, seq } = useWaiting(active);
   const [open, setOpen] = useState(null);
-  const { done, undo, isGone, leave, busyKey, notice, setNotice } = useDone(load);
+  const { done, undo, isGone, leave, busyKey, notice, setNotice } = useDone({ load, seq });
   const { actionsFor, text } = useRowActions({ done, busyKey, open, setOpen });
   const rows = useMemo(() => Object.values(feeds).flatMap((feed) => feed.rows || []).sort((a, b) => a.at - b.at), [feeds]);
   const waiting = rows.filter((row) => !isGone(row));
@@ -148,7 +152,9 @@ export default function NeedsYouTab({ active = true, onOpenOlder }) {
           {!waiting.length && (loading || !errors.length) && <li className="px-4 py-6 text-16 text-ink-secondary">{loading ? "Loading…" : "Nothing is waiting."}</li>}
         </ul>
       </Card>
-      {feeds.portal?.older > 0 && <Button className="w-full md:w-auto" onClick={onOpenOlder}>Older portal requests</Button>}
+      {Object.entries(feeds).map(([key, { more }]) => more && (
+        <Button key={key} className="w-full md:w-auto" onClick={() => onOpenTab(FEEDS[key].tab)}>{more}</Button>
+      ))}
     </div>
   );
 }

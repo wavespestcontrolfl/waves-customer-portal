@@ -78,19 +78,35 @@ function leadRows(data) {
     byLead.set(lead.leadId, [...(byLead.get(lead.leadId) || []), lead]);
   });
   return [...byLead].map(([leadId, [lead, ...rest]]) => ({
-    quoteId: [lead, ...rest].find((item) => item.bucket === "stale_draft")?.estimateId || null,
+    leadId, quoteId: [lead, ...rest].find((item) => item.bucket === "stale_draft")?.estimateId || null,
     key: `lead:${leadId}`, type: "text", kind: "Lead", name: lead.name || formatPhone(lead.phone) || "Lead", phone: lead.phone,
-    customerId: lead.customerId, at: Date.parse(lead.sortAt), text: [lead.serviceLabel, LEAD_TEXT[lead.bucket]].filter(Boolean).join(". "),
+    customerId: lead.customerId, at: Math.min(...[lead, ...rest].map((item) => Date.parse(item.sortAt))), text: [lead.serviceLabel, LEAD_TEXT[lead.bucket]].filter(Boolean).join(". "),
     done: () => Promise.all([lead, ...rest].map(({ bucket }) => post("/admin/leads/followup-queue/dismiss", { leadId, bucket, reason: "handled" }))),
   }));
 }
 
+// Texts come newest first, so every page is read: the longest wait is on the last one.
+const TEXT_PAGES = 5;
+async function loadTexts(path) {
+  const byId = new Map();
+  let page = 1;
+  let data;
+  do {
+    data = await adminFetch(`${path}&page=${page}`);
+    list(data?.messages).forEach((m) => byId.set(m.id, m));
+    page += 1;
+  } while (data.hasMore && page <= TEXT_PAGES);
+  return { ...data, messages: [...byId.values()] };
+}
+
+const CALL_LIMIT = 500;
 // Portal items past 14 days are not in this list; the Portal screen has them one by one.
 const olderPortal = (data) => Object.values(data?.older || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
 
+// `more`: some are waiting that this list does not hold, and `tab` is where they are.
 export const FEEDS = {
-  texts: { path: "/admin/communications/log?needsResponse=true&excludeHandled=true&limit=200", rows: textRows, failed: "Could not load texts." },
-  calls: { path: "/ai/admin/calls?waiting=1&days=30&limit=500", rows: callRows, failed: "Could not load calls and voicemail." },
-  portal: { path: "/admin/portal-inbox", rows: portalRows, older: olderPortal, failed: "Could not load portal requests." },
+  texts: { path: "/admin/communications/log?needsResponse=true&excludeHandled=true&limit=200", load: loadTexts, tab: "sms", more: (data) => data.hasMore === true && "More texts", rows: textRows, failed: "Could not load texts." },
+  calls: { path: `/ai/admin/calls?waiting=1&days=30&limit=${CALL_LIMIT}`, tab: "calls", more: (data) => data.calls.length >= CALL_LIMIT && "More calls", rows: callRows, failed: "Could not load calls and voicemail." },
+  portal: { path: "/admin/portal-inbox", tab: "portal", more: (data) => (data.total > data.items.length ? "More portal requests" : olderPortal(data) > 0 && "Older portal requests"), rows: portalRows, failed: "Could not load portal requests." },
   leads: { path: "/admin/leads/followup-queue", rows: leadRows, failed: "Could not load leads." },
 };

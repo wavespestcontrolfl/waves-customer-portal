@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -19,10 +19,19 @@ const call = (id, from, minutes, extra = {}) => ({ id, direction: "inbound", fro
 let data;
 let fail;
 let writes;
+let doneCalls;
+// What the server no longer lists after each kind of Done.
+function saved(method, key, body) {
+  const callId = key.match(/voicemail\/(.+)\/done$/)?.[1];
+  if (callId) doneCalls[method === "POST" ? "add" : "delete"](callId);
+  const texts = data["/admin/communications/log"];
+  if (key.endsWith("/triage")) texts.messages = texts.messages.filter((m) => !body.messageIds.includes(m.id));
+}
 
 beforeEach(() => {
   fail = {};
   staff.technician = false;
+  doneCalls = new Set();
   writes = [];
   data = {
     "/admin/communications/log": { messages: [
@@ -42,8 +51,15 @@ beforeEach(() => {
   adminFetch.mockReset().mockImplementation(async (path, options = {}) => {
     const key = path.split("?")[0];
     if (fail[key]) throw new Error(fail[key]);
-    if (options.method) { writes.push([options.method, key, options.body && JSON.parse(options.body)]); return { success: true, request: { status: "resolved" } }; }
-    return data[key];
+    if (key === "/admin/communications/log" && data.textPages) return data.textPages[Number(new URLSearchParams(path.split("?")[1]).get("page")) - 1];
+    if (options.method) {
+      const body = options.body && JSON.parse(options.body);
+      writes.push([options.method, key, body]);
+      saved(options.method, key, body);
+      return { success: true, request: { status: "resolved" } };
+    }
+    const calls = data["/ai/admin/calls"].calls.filter((c) => !doneCalls.has(c.id));
+    return key === "/ai/admin/calls" ? { calls } : data[key];
   });
   callViaBridge.mockReset();
   openMessages.mockReset();
@@ -77,10 +93,11 @@ test("one list, longest wait first, each row starting with its own answer and th
 
 test("Done tells each source in its own way, and a call can be undone", async () => {
   await show();
+  const newest = data["/admin/communications/log"].messages[1].createdAt;
   press("Riley Example", "Done");
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0]).toEqual(["POST", "/admin/communications/conversations/triage",
-    expect.objectContaining({ action: "done", contactPhone: "+15555550111", messageIds: ["t2", "t1"], conversationIds: ["c-t2", "c-t1"], readBefore: data["/admin/communications/log"].messages[1].createdAt })]);
+    expect.objectContaining({ action: "done", contactPhone: "+15555550111", messageIds: ["t2", "t1"], conversationIds: ["c-t2", "c-t1"], readBefore: newest })]);
   await waitFor(() => expect(screen.queryByRole("group", { name: "Actions for Riley Example" })).toBeNull());
   press("Sam Testcase", "Done");
   await waitFor(() => expect(writes.slice(1).map((w) => w[2].bucket)).toEqual(["hot_click", "stale_draft"]));
@@ -135,8 +152,51 @@ test("a quote nobody sent opens from its lead, for the office only", async () =>
 });
 
 test("older portal requests open on their own screen", async () => {
-  const onOpenOlder = vi.fn();
-  await show({ onOpenOlder });
+  const onOpenTab = vi.fn();
+  await show({ onOpenTab });
   fireEvent.click(screen.getByRole("button", { name: "Older portal requests" }));
-  expect(onOpenOlder).toHaveBeenCalled();
+  expect(onOpenTab).toHaveBeenCalledWith("portal");
+  for (const more of ["More texts", "More calls", "More portal requests"]) expect(screen.queryByRole("button", { name: more })).toBeNull();
+});
+
+test("the oldest text is read past the first page, and what still does not fit is named and opens", async () => {
+  const page = (id, minutes, hasMore) => ({ messages: [text(id, `+1555555020${id.slice(1)}`, minutes, { customerName: `Person ${id}` })], hasMore });
+  data.textPages = [page("p1", 10, true), page("p2", 9000, false)];
+  await show();
+  expect(screen.getAllByRole("group")[0].getAttribute("aria-label")).toBe("Actions for Person p2");
+  expect(screen.queryByRole("button", { name: "More texts" })).toBeNull();
+  cleanup();
+  data.textPages = [1, 2, 3, 4, 5, 6].map((n) => page(`p${n}`, n, true));
+  data["/ai/admin/calls"].calls.push(...Array.from({ length: 497 }, (_, n) => call(`n${n}`, "+15555550130", 8 * 24 * 60)));
+  data["/admin/portal-inbox"].total = 9;
+  const onOpenTab = vi.fn();
+  await show({ onOpenTab });
+  expect(screen.queryByText("Person p6")).toBeNull();
+  for (const more of ["More texts", "More calls", "More portal requests"]) fireEvent.click(screen.getByRole("button", { name: more }));
+  expect(onOpenTab.mock.calls).toEqual([["sms"], ["calls"], ["portal"]]);
+});
+
+test("a lead waits from its oldest reason, and an admin's text goes out as that lead's", async () => {
+  data["/admin/leads/followup-queue"].staleDrafts[0].sortAt = ago(5 * 24 * 60);
+  await show();
+  expect(screen.getAllByRole("group")[0].getAttribute("aria-label")).toBe("Actions for Sam Testcase");
+  press("Sam Testcase", "Text");
+  expect(openMessages.mock.calls[0]).toEqual([expect.objectContaining({ phone: "+15555550116" }), { layout: "sheet", leadId: "l1" }]);
+  cleanup();
+  staff.technician = true;
+  await show();
+  press("Sam Testcase", "Text");
+  expect(openMessages.mock.calls[1][1]).toEqual({ layout: "sheet" });
+});
+
+test("a call Done here and opened again elsewhere comes back on the next load", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    await show();
+    press("(555) 555-0113", "Done");
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Actions for (555) 555-0113" })).toBeNull());
+    doneCalls.clear();
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    await screen.findByRole("group", { name: "Actions for (555) 555-0113" });
+  } finally { vi.useRealTimers(); }
 });

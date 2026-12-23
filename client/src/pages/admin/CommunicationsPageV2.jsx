@@ -4776,7 +4776,7 @@ export default function CommunicationsPageV2() {
         {activeTab === "events" && <NotificationEventsTabV2 />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
         <CallsPanelMount open={usesOfficeMessages(staffUser)} isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onVoicemailChange={refreshInboxCounts} />
-        {activeTab === "need" && <NeedsYouTab onOpenOlder={() => selectTab("portal")} />}
+        {activeTab === "need" && <NeedsYouTab onOpenTab={selectTab} />}
         {SimpleTab && <SimpleTab navigation={navigation} onMutate={refreshInboxCounts} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {activeTab === "templates" && <SmsTemplatesScreen navigation={navigation} />}
