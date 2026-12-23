@@ -15,13 +15,14 @@ import EmailBody from "./EmailBody";
 import EmailSendOutcome from "./EmailSendOutcome";
 import EmailSignature from "./EmailSignature";
 import MessageEditor from "./MessageEditor";
-import { everyoneElse, replyAddress } from "./replyAddress";
+import { draftNote, everyoneElse, replyAddress } from "./replyAddress";
 import ScheduleSendMenu from "./ScheduleSendMenu";
 import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 
 // What the AI wrote replaces the text in the box, so words typed before it can come back.
-function DraftLoaded({ draft: { check, replyId, typed }, editor, disabled }) {
+function DraftLoaded({ draft: { check, replyId, typed, files_in_gmail: files }, editor, disabled }) {
   return <>
+    {files?.length > 0 && <ActionFeedback error className="mt-2">Only in the Gmail draft, not in this reply: {files.join(", ")}. Attach it here, or send the draft from Gmail.</ActionFeedback>}
     <ActionFeedback className="mt-2">
       AI draft loaded. {check?.length > 0 ? `Check before sending, not in this conversation or our records: ${check.join(", ")}.` : "Review and edit it before sending."}
     </ActionFeedback>
@@ -31,11 +32,13 @@ function DraftLoaded({ draft: { check, replyId, typed }, editor, disabled }) {
 
 function ReplyStatus({ email, editor, busy, wordsPending }) {
   const attemptKey = `reply:${email.id}`, feedback = editor.sendFeedback.reply;
+  const draftWaits = draftNote(email, editor.drafts.replies) === "Draft ready" && !feedback && !busy;
   return <>
     {!editor.replySending(email.id) && <EmailSendOutcome attempt={editor.sendAttempts[attemptKey]} onResolve={outcome => editor.reconcileSend(attemptKey, outcome)} />}
     {feedback?.messageId === email.id && <ActionFeedback error={feedback.error} className="mt-2">{feedback.message}</ActionFeedback>}
     <ScheduleUnconfirmed editor={editor} replyId={email.id} className="mt-2" />
     {editor.draftError?.messageId === email.id && <ActionFeedback error className="mt-2">Could not create an AI draft. Your text is still here.</ActionFeedback>}
+    {draftWaits && <ActionFeedback className="mt-2">Draft ready. Tap AI draft to put it in your reply.</ActionFeedback>}
     {editor.draftResult && <DraftLoaded draft={editor.draftResult} editor={editor} disabled={busy || wordsPending} />}
   </>;
 }
@@ -49,7 +52,7 @@ function ReplySend({ email, mailbox, editor, busy, wordsPending, opensDown }) {
       Send
     </Button>
     {editor.scheduleEnabled && <ScheduleSendMenu label="Schedule reply options" opensDown={opensDown} disabled={busy || blocked}
-      onSchedule={(sendAt) => editor.handleReplySchedule(email, sendAt, editor.onScheduled)} />}
+      onSchedule={(sendAt) => editor.handleReplySchedule(email, sendAt, () => Promise.all([editor.onScheduled(), mailbox.refreshEmail(email.id)]))} />}
   </div>;
 }
 
