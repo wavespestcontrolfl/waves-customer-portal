@@ -262,6 +262,8 @@ monthly rate, to read (owner 2026-12-23). With **Can handle billing** ticked on 
 (and `GATE_TECH_BILLING` on) they may also switch a customer on their route to
 annual prepay, record a cash or check payment, void an invoice and refund a payment
 (customer profile, Billing tab); the admins
+get a Billing bell each time. With `GATE_TECH_PRICE_CHANGES` on they may change the
+price of an open visit on their own route, with a reason (Edit on the visit); the admins
 get a Billing bell each time. With **Can use office messages** ticked (no gate;
 off for everyone until an admin ticks it) they work Messages like the office:
 texts with every customer and unknown number, calls, recordings and calling back

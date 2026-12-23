@@ -281,6 +281,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/schedule/:id/prepay-switch` | admin-schedule |
 | GET | `/api/admin/schedule/:id/prepay-switch/status` | admin-schedule |
 | POST | `/api/admin/schedule/:id/prepay-switch/undo` | admin-schedule |
+| PUT | `/api/admin/schedule/:id/price` | admin-schedule |
 | GET | `/api/admin/schedule/:id/series-summary` | admin-schedule |
 | PUT | `/api/admin/schedule/:id/status` | admin-schedule |
 | GET | `/api/admin/schedule/:id/visit-brief` | admin-schedule |

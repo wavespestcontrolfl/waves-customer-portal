@@ -226,7 +226,7 @@ function CustomerMessageAction({ service, onMessage, adminActions, savingNote, o
   );
 }
 
-function VisitSheetHeader({ adminActions, onEdit, onClose, savingNote, openAfterSave }) {
+function VisitSheetHeader({ canEdit, onEdit, onClose, savingNote, openAfterSave }) {
   return (
     <div
       className="sticky top-0 z-[1] bg-[var(--surface-primary,white)] flex items-center justify-between gap-2 px-3 border-b border-hairline border-[var(--border-default,#d7e4ef)]"
@@ -242,7 +242,7 @@ function VisitSheetHeader({ adminActions, onEdit, onClose, savingNote, openAfter
       >
         Close
       </button>
-      {adminActions && (
+      {canEdit && (
         <button
           type="button"
           onClick={() => openAfterSave(onEdit)}
@@ -355,6 +355,8 @@ export default function MobileAppointmentDetailSheet({
   // /rain-out, POST /card-request, PUT /update-details and POST
   // /admin/schedule answer with 403 for a non-admin.
   adminActions = true,
+  // GATE_TECH_PRICE_CHANGES: Edit opens the price for a technician.
+  canEditPrice = false,
   // GATE_NEW_CALLER_BOOKING (the day view's newCallerBooking): a visit booked by
   // address offers Link customer; onCustomerLinked refetches the day.
   newCallerBooking = false,
@@ -840,7 +842,7 @@ export default function MobileAppointmentDetailSheet({
     >
       {dialog}
       <VisitSheetHeader
-        adminActions={adminActions} onEdit={onEdit} onClose={saveAndClose} savingNote={savingNote}
+        canEdit={[adminActions, canEditPrice].includes(true)} onEdit={onEdit} onClose={saveAndClose} savingNote={savingNote}
         openAfterSave={(action) => withSavedNote(() => action?.(serviceWithNote()))}
       />
 

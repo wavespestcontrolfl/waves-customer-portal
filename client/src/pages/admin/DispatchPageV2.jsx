@@ -1702,6 +1702,9 @@ export default function DispatchPageV2({
   if (!data && !isReferencePanel) return null;
 
   const safeData = data || {};
+  // GATE_TECH_PRICE_CHANGES: a technician's Edit is the visit's price; the office's is the whole appointment.
+  const priceOnly = verifiedRole !== "admin";
+  const canEditPrice = [priceOnly, safeData.techPriceChanges].every((is) => is === true);
   const services = dayServices;
   const compactDay = phoneDay && dayReady && !offlineSnapshotAt;
   const scoped = stopScopeOf({ scope: stopScope, compactDay, isAdminRole, services, staffId: fastCompleteOperatorId });
@@ -2566,7 +2569,8 @@ export default function DispatchPageV2({
           onClose={() => setDetailService(null)}
           onMessage={(svc) => { closeFastSheetsBehindDetails(); openCustomerMessages(svc); }}
           onMessageOnSite={(svc, contact) => { closeFastSheetsBehindDetails(); openOnSiteMessages(svc, contact); }}
-          onEdit={leaveVisitDetails(setEditingService)}
+          canEditPrice={canEditPrice}
+          onEdit={leaveVisitDetails(priceOnly ? setEditingLineService : setEditingService)}
           onTreatmentPlan={leaveVisitDetails(openTreatmentPlan)}
           onReviewCheckout={leaveVisitDetails(setCheckoutService)}
           onCompleteService={(svc) => {
@@ -2694,6 +2698,7 @@ export default function DispatchPageV2({
           key={checkoutService.id}
           service={checkoutService}
           isAdmin={verifiedRole === "admin"}
+          canEditPrice={canEditPrice}
           desktopVisible
           onClose={() => setCheckoutService(null)}
           onChargeSuccess={({
@@ -2731,6 +2736,7 @@ export default function DispatchPageV2({
       )}
       {editingLineService && (
         <MobileServiceEditModal
+          priceOnly={priceOnly}
           desktopVisible
           service={editingLineService}
           technicians={technicians}
@@ -2744,12 +2750,12 @@ export default function DispatchPageV2({
             // reopening checkout from a stale week row would hand the
             // pre-edit totals right back.
             setScheduleRefreshKey((k) => k + 1);
-            // Re-seat the checkout sheet on the updated service record so
-            // the new totals render immediately without the tech having
-            // to close + reopen the sheet.
+            // Re-seat the sheet the edit came from (checkout, or a
+            // technician's visit details) on the updated service record so
+            // the new totals render immediately.
             const updated = fresh?.services?.find((s) => s.id === svcId);
             if (updated) {
-              setCheckoutService(updated);
+              (checkoutService ? setCheckoutService : setDetailService)(updated);
               return;
             }
             // The line edit saved, but the refresh failed or the visit
@@ -2758,7 +2764,7 @@ export default function DispatchPageV2({
             // reopening re-derives fresh state.
             setCheckoutService(null);
             showScheduleSaveNotice(
-              "Line saved, but the schedule refresh didn't return this visit — reopen checkout to continue with updated totals.",
+              "Saved, but the schedule refresh didn't return this visit. Open it again to continue with the updated totals.",
             );
           }}
         />

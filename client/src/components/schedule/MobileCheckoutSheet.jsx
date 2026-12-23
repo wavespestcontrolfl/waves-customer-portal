@@ -78,15 +78,15 @@ function parseErrorResponse(raw, fallbackStatus) {
   }
 }
 
-function CheckoutPrimaryServiceRow({ isAdmin, onEditServiceLine, service, baseServiceLabel, billingSubtitle, timeSubtitle, baseServicePrice }) {
+function CheckoutPrimaryServiceRow({ canEdit, onEditServiceLine, service, baseServiceLabel, billingSubtitle, timeSubtitle, baseServicePrice }) {
   const content = (
     <>
       <div className="flex-1 min-w-0 pr-2">
         <div className="flex items-center gap-1.5">
-          <span className={`font-medium break-words ${isAdmin && onEditServiceLine ? 'visit-sheet-link' : 'text-inherit'}`} style={{ fontSize: 15 }}>
+          <span className={`font-medium break-words ${canEdit && onEditServiceLine ? 'visit-sheet-link' : 'text-inherit'}`} style={{ fontSize: 15 }}>
             {baseServiceLabel}
           </span>
-          {isAdmin && onEditServiceLine && <Tag size={14} className="visit-sheet-muted shrink-0" strokeWidth={1.5} />}
+          {canEdit && onEditServiceLine && <Tag size={14} className="visit-sheet-muted shrink-0" strokeWidth={1.5} />}
         </div>
         <div className="visit-sheet-muted break-words" style={{ fontSize: 14, marginTop: 2 }}>
           {billingSubtitle}
@@ -102,7 +102,7 @@ function CheckoutPrimaryServiceRow({ isAdmin, onEditServiceLine, service, baseSe
       </div>
     </>
   );
-  if (isAdmin && onEditServiceLine) {
+  if (canEdit && onEditServiceLine) {
     return (
       <button
         type="button"
@@ -268,6 +268,8 @@ export default function MobileCheckoutSheet({
   onEditServiceLine,
   desktopVisible = false,
   isAdmin: isAdminProp,
+  // GATE_TECH_PRICE_CHANGES: a technician may change the visit's price.
+  canEditPrice = false,
 }) {
   const [minting, setMinting] = useState(false);
   const mintingRef = useRef(false);
@@ -285,8 +287,8 @@ export default function MobileCheckoutSheet({
     setExtras([]);
     setShowItemPicker(false);
   }, [service?.id]);
-  // Owner ruling 2026-11-27: technicians cannot add services, custom
-  // discounts, or edit visit prices — fail closed unless admin.
+  // Owner ruling 2026-11-27: technicians cannot add services or custom
+  // discounts — fail closed unless admin.
   const isAdmin = isAdminProp !== undefined ? !!isAdminProp : getAdminUser()?.role === 'admin';
   // Saved payment methods — shown under the Charge button so the tech knows
   // whether a card is on file before picking a tender. null = unknown
@@ -1002,9 +1004,9 @@ export default function MobileCheckoutSheet({
             </>
           ) : (
           <>
-          {/* Base appointment service — editable by office admins only */}
+          {/* Base appointment service: the office edits it, a technician its price */}
           <CheckoutPrimaryServiceRow
-            isAdmin={isAdmin}
+            canEdit={isAdmin || canEditPrice}
             onEditServiceLine={onEditServiceLine}
             service={service}
             baseServiceLabel={baseServiceLabel}

@@ -8162,6 +8162,8 @@ router.get('/', async (req, res, next) => {
       newCallerBooking: isEnabled('newCallerBooking'),
       // GATE_VISIT_HOLD: both apps show the hold action only when this is true.
       visitHold: visitHoldService.visitHoldLive(),
+      // GATE_TECH_PRICE_CHANGES: a technician's Edit opens the visit's price only when this is true.
+      techPriceChanges: require('../config/feature-gates').techPriceChangesLive(),
       // GATE_RAINOUT_BATCH_MOVER: Dispatch shows 1-tap Post-Rain Route Mover to admins only when true.
       rainoutBatchMover: rainoutBatchMoverEnabledFor(req.techRole),
       techSummary: Object.values(byTech),
@@ -15436,6 +15438,13 @@ async function maybeBroadcastOnSiteContactOnly({ changed, alreadyBroadcast, jobI
 }
 
 router.put('/:id/update-details', requireAdmin, scheduleUpdateDetailsHandler);
+// GATE_TECH_PRICE_CHANGES: a technician's own visit, its price alone, with a reason (services/tech-price-changes.js).
+router.put('/:id/price', async (req, res, next) => {
+  try {
+    const { status, json } = await require('../services/tech-price-changes').changeVisitPrice(req, updateVisitDetails);
+    res.status(status).json(json);
+  } catch (err) { next(err); }
+});
 async function scheduleUpdateDetailsHandler(req, res, next) {
   try {
     // First statement, before any read: see negativePricePosted.
