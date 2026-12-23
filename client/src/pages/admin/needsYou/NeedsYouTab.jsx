@@ -16,7 +16,7 @@ import { FEEDS, isLate } from "./needsYouFeeds";
 
 const POLL_MS = 60_000;
 const ORDER = {
-  text: ["text", "done", "call", "quote", "book"],
+  text: ["text", "open", "done", "call", "quote", "book"],
   missed: ["call", "done", "text", "book"],
   voicemail: ["call", "done", "text", "listen", "book"],
   portal: ["reply", "done", "text", "call", "book"],
@@ -74,7 +74,7 @@ function useDone({ load, seq }) {
   return { done, undo, isGone, leave, busyKey, notice, setNotice };
 }
 
-function useRowActions({ done, busyKey, open, setOpen }) {
+function useRowActions({ done, busyKey, open, setOpen, sending }) {
   const navigate = useNavigate();
   const isAdmin = !useIsTechnicianLogin();
   const openMessages = useCustomerSms();
@@ -83,14 +83,17 @@ function useRowActions({ done, busyKey, open, setOpen }) {
     const [firstName = "", ...last] = row.customerId ? row.name.split(" ") : [];
     openMessages?.({ id: row.customerId || null, firstName, lastName: last.join(" "), phone: row.phone }, { layout: "sheet", ...(isAdmin && row.leadId ? { leadId: row.leadId } : {}), ...(row.line ? { fromNumber: row.line } : {}) });
   };
-  const toggle = (row, panel) => setOpen(open?.key === row.key && open.panel === panel ? null : { key: row.key, panel });
+  // A portal answer on its way keeps its box: opening another row, or this one again, waits for it.
+  const toggle = (row, panel) => { if (!sending) setOpen(open?.key === row.key && open.panel === panel ? null : { key: row.key, panel }); };
   const actionsFor = (row) => {
     const all = {
       text: row.phone && { label: "Text", onClick: () => text(row) },
       call: row.phone && { label: "Call", onClick: () => { void callViaBridge(row.phone, row.name, row.line, row.customerId, undefined, undefined, row.callId); } },
-      done: { label: "Done", disabled: busyKey === row.key, onClick: () => done(row) },
-      reply: row.reply && { label: "Reply", onClick: () => toggle(row, "reply") },
-      listen: row.recordingId && { label: "Listen", onClick: () => toggle(row, "listen") },
+      done: { label: "Done", disabled: busyKey === row.key || (sending && open?.key === row.key), onClick: () => done(row) },
+      reply: row.reply && { label: "Reply", disabled: sending, onClick: () => toggle(row, "reply") },
+      listen: row.recordingId && { label: "Listen", disabled: sending, onClick: () => toggle(row, "listen") },
+      // A lead with no phone number is answered from its own page.
+      open: isAdmin && row.leadId && !row.phone && { label: "Open", onClick: () => navigate(`/admin/pipeline?tab=leads&lead=${encodeURIComponent(row.leadId)}`) },
       // A draft nobody sent. The Quotes screens are the office's.
       quote: isAdmin && row.quoteId && { label: "Quote", onClick: () => navigate(`/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(row.quoteId)}`) },
       // Schedule opens with the person filled in; someone with no profile starts a blank visit.
@@ -101,7 +104,7 @@ function useRowActions({ done, busyKey, open, setOpen }) {
   return { actionsFor, text, toggle };
 }
 
-function WaitingRow({ row, actions, onOpen, onRead, panel, onSent, onCancel }) {
+function WaitingRow({ row, actions, onOpen, onRead, panel, onSent, onCancel, onSending }) {
   const Details = DETAILS[row.item?.kind];
   const whole = panel === "read" || panel === "reply";
   return (
@@ -126,7 +129,7 @@ function WaitingRow({ row, actions, onOpen, onRead, panel, onSent, onCancel }) {
       )}
       <ActionSlider label={`Actions for ${row.name}`} actions={actions} />
       {panel === "listen" && <AuthenticatedCallAudio recordingId={row.recordingId} aria-label={`Voicemail from ${row.name}`} playOnLoad className="mt-2 w-full" />}
-      {panel === "reply" && <PortalReply item={row.item} answerByText={row.reply.answerByText} onSent={onSent} onCancel={onCancel} />}
+      {panel === "reply" && <PortalReply item={row.item} answerByText={row.reply.answerByText} onSent={onSent} onCancel={onCancel} onSending={onSending} />}
     </li>
   );
 }
@@ -134,8 +137,9 @@ function WaitingRow({ row, actions, onOpen, onRead, panel, onSent, onCancel }) {
 export default function NeedsYouTab({ active = true, onOpenTab }) {
   const { feeds, load, seq } = useWaiting(active);
   const [open, setOpen] = useState(null);
+  const [sending, setSending] = useState(false);
   const { done, undo, isGone, leave, busyKey, notice, setNotice } = useDone({ load, seq });
-  const { actionsFor, text, toggle } = useRowActions({ done, busyKey, open, setOpen });
+  const { actionsFor, text, toggle } = useRowActions({ done, busyKey, open, setOpen, sending });
   const rows = useMemo(() => Object.values(feeds).flatMap((feed) => feed.rows || []).sort((a, b) => a.at - b.at), [feeds]);
   const waiting = rows.filter((row) => !isGone(row));
   const errors = Object.values(feeds).map((feed) => feed.error).filter(Boolean);
@@ -159,7 +163,7 @@ export default function NeedsYouTab({ active = true, onOpenTab }) {
         <ul className="m-0 list-none divide-y divide-zinc-200 p-0">
           {waiting.map((row) => (
             <WaitingRow key={row.key} row={row} actions={actionsFor(row)} onOpen={() => text(row)} onRead={() => toggle(row, "read")} panel={open?.key === row.key ? open.panel : null}
-              onSent={(_item, res) => sent(row, res)} onCancel={() => setOpen(null)} />
+              onSent={(_item, res) => sent(row, res)} onCancel={() => setOpen(null)} onSending={setSending} />
           ))}
           {!waiting.length && (loading || !errors.length) && <li className="px-4 py-6 text-16 text-ink-secondary">{loading ? "Loading…" : "Nothing is waiting."}</li>}
         </ul>

@@ -229,3 +229,26 @@ test("a lead whose profile this login cannot open has no Book", async () => {
   await show();
   expect(within(row("Sam Testcase")).queryByRole("button", { name: "Book" })).toBeNull();
 });
+
+test("an answer on its way keeps its box, so it cannot go twice", async () => {
+  await show();
+  press("Mia Placeholder", "Reply");
+  let answer;
+  const answered = adminFetch.getMockImplementation();
+  adminFetch.mockImplementation((path, options) => (path === "/admin/portal-inbox/reply" ? new Promise((_resolve, reject) => { answer = reject; }) : answered(path, options)));
+  fireEvent.change(screen.getByRole("textbox", { name: "Answer in the portal" }), { target: { value: "On our way" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send in portal" }));
+  for (const name of ["Reply", "Done"]) expect(within(row("Mia Placeholder")).getByRole("button", { name }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Wasps by the door" }));
+  expect(screen.getByRole("textbox", { name: "Answer in the portal" }).value).toBe("On our way");
+  await act(async () => { answer(new Error("offline")); });
+  expect(screen.getByText("Could not send. Try again.")).toBeTruthy();
+  expect(within(row("Mia Placeholder")).getByRole("button", { name: "Reply" }).disabled).toBe(false);
+});
+
+test("a lead with no phone number opens its own page, for an admin", async () => {
+  Object.values(data["/admin/leads/followup-queue"]).flat().forEach((lead) => { lead.phone = ""; });
+  await show();
+  press("Sam Testcase", "Open");
+  expect(screen.getByText("/admin/pipeline?tab=leads&lead=l1")).toBeTruthy();
+});

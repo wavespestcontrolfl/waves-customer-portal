@@ -265,7 +265,8 @@ export function noticeLine(name, notice) {
 // made for: Send again after a failure, with the same text, is one answer (the
 // server replays it); changed text gets a new id. The box is read-only while it
 // sends.
-export function PortalReply({ item, answerByText, onSent, onCancel }) {
+// `onSending` tells the screen around it to leave this box open: its request id is what stops a second answer.
+export function PortalReply({ item, answerByText, onSent, onCancel, onSending }) {
   const [draft, setDraft] = useState("");
   // GATE_PORTAL_ANSWER_TEXT: the way this form shows, sent with the answer only when it is the text way (none = the
   // push way, so a server without the field still takes the answer). The server refuses a new answer whose way
@@ -275,6 +276,10 @@ export function PortalReply({ item, answerByText, onSent, onCancel }) {
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   const requestRef = useRef(null);
+  useEffect(() => {
+    onSending?.(sending);
+    return () => onSending?.(false);
+  }, [sending, onSending]);
 
   const send = async () => {
     const text = draft.trim();

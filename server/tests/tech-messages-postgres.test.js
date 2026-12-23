@@ -29,7 +29,8 @@ jest.mock('../services/call-bridge', () => ({ ...jest.requireActual('../services
 afterAll(async () => { if (!SKIP) await require('../models/db').destroy(); });
 
 maybeDescribe('a technician in Messages (live Postgres)', () => {
-  const RUN = randomUUID().slice(0, 8);
+  // A letter first: eight digits alone read as a card or bank number, and a technician is not shown such a text.
+  const RUN = `r${randomUUID().slice(0, 8)}`;
   const made = []; // [table, id], removed newest first
   const at = {};
   let db;
@@ -297,6 +298,24 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     const promises = async (as) => (await hit(as, 'GET', '/recordings/commitments/open')).body.commitments.find((c) => c.id === at.promise.id);
     expect(await promises('off')).toBeUndefined();
     expect(await promises('on')).toMatchObject({ profile_closed: true, evidence: [{ quote: 'please call me' }] });
+  });
+
+  test('a lead marked Done makes room for an older one still waiting', async () => {
+    const { getFollowUpQueue } = require('../services/lead-followup-queue');
+    const ago = (days) => new Date(Date.now() - days * 86400000);
+    const lead = (days) => ({ first_name: 'Lead', last_name: RUN, phone: phone(), status: 'new', created_at: ago(days) });
+    const rows = await db('leads').insert([...Array.from({ length: 500 }, () => lead(5)), lead(6)]).returning('id');
+    const ids = rows.map((row) => row.id);
+    const oldest = ids.at(-1);
+    try {
+      const shown = async () => (await getFollowUpQueue({ includeWinback: false })).quietCallers.map((row) => row.leadId);
+      expect(await shown()).not.toContain(oldest);
+      await db('lead_followup_dismissals').insert(ids.slice(0, -1).map((lead_id) => ({ lead_id, bucket: 'quiet_caller', dismissed_by: 'test', reason: 'handled' })));
+      expect(await shown()).toContain(oldest);
+    } finally {
+      await db('lead_followup_dismissals').whereIn('lead_id', ids).del();
+      await db('leads').whereIn('id', ids).del();
+    }
   });
 
   test('Portal: listed without billing, and a billing item named by id is unknown', async () => {

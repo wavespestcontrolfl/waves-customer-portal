@@ -100,6 +100,7 @@ function rankTech2First(items, dateField = 'sortAt') {
   });
 }
 
+const QUEUE_READ_LIMIT = 500;
 async function loadDismissedSet(conn, bucket) {
   if (!(await conn.schema.hasTable('lead_followup_dismissals'))) return new Set();
   const rows = await conn('lead_followup_dismissals').where({ bucket }).select('lead_id');
@@ -217,7 +218,6 @@ async function loadHotClicksBucket(conn, now) {
 async function loadStaleDraftsBucket(conn, now) {
   const olderThan = new Date(now.getTime() - STALE_DRAFT_MIN_HOURS * 3600 * 1000);
   const newerThan = new Date(now.getTime() - STALE_DRAFT_MAX_DAYS * 24 * 3600 * 1000);
-  const dismissed = await loadDismissedSet(conn, 'stale_draft');
   const rows = await conn('leads as l')
     .join('estimates as e', function joinDraft() {
       this.on('e.id', '=', 'l.estimate_id')
@@ -250,8 +250,9 @@ async function loadStaleDraftsBucket(conn, now) {
     .whereNotExists(function noExistingCustomer() {
       this.select(1).from('customers as c').whereRaw('c.id = l.customer_id').whereIn('c.pipeline_stage', CUSTOMER_STAGES);
     })
+    .whereNotIn('l.id', [...await loadDismissedSet(conn, 'stale_draft')]) // before the limit, so each Done makes room for the next one
     .orderBy('e.created_at', 'desc')
-    .limit(60)
+    .limit(QUEUE_READ_LIMIT)
     .select(
       'l.id as lead_id',
       'l.customer_id',
@@ -273,7 +274,7 @@ async function loadStaleDraftsBucket(conn, now) {
   const items = [];
   for (const row of rows) {
     const lid = String(row.lead_id);
-    if (seenLead.has(lid) || dismissed.has(lid)) continue;
+    if (seenLead.has(lid)) continue;
     seenLead.add(lid);
     const track = classifyTrack(row);
     const quotedAmount = Number(row.annual_total || 0) > 0
@@ -307,7 +308,6 @@ async function loadStaleDraftsBucket(conn, now) {
 async function loadQuietCallersBucket(conn, now) {
   const olderThan = new Date(now.getTime() - QUIET_CALLER_MIN_DAYS * 24 * 3600 * 1000);
   const newerThan = new Date(now.getTime() - QUIET_CALLER_MAX_DAYS * 24 * 3600 * 1000);
-  const dismissed = await loadDismissedSet(conn, 'quiet_caller');
   const rows = await conn('leads as l')
     .whereNull('l.deleted_at')
     .whereNull('l.converted_at')
@@ -334,8 +334,9 @@ async function loadQuietCallersBucket(conn, now) {
     .whereNotExists(function noExistingCustomer() {
       this.select(1).from('customers as c').whereRaw('c.id = l.customer_id').whereIn('c.pipeline_stage', CUSTOMER_STAGES);
     })
+    .whereNotIn('l.id', [...await loadDismissedSet(conn, 'quiet_caller')])
     .orderBy('l.created_at', 'desc')
-    .limit(80)
+    .limit(QUEUE_READ_LIMIT)
     .select(
       'l.id as lead_id',
       'l.customer_id',
@@ -353,7 +354,6 @@ async function loadQuietCallersBucket(conn, now) {
 
   const items = [];
   for (const row of rows) {
-    if (dismissed.has(String(row.lead_id))) continue;
     const track = classifyTrack(row);
     if (track === 'termite_wdo') continue;
     const phoneOnly = !String(row.email || '').trim();
