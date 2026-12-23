@@ -27,6 +27,7 @@ function whereActiveRestock(query, hasOrders) {
 }
 
 const { buildOrderSize, loadVerifiedPackSizes, orderAmountText } = require('./inventory-order-sizes');
+const { loadVendorListings, orderLinkFields } = require('./vendor-order-links');
 const { LIVE_RESTOCK_STATUSES } = require('./procurement/live-restock-request');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
@@ -57,6 +58,18 @@ function applyRestockQueueFilters(query, { status, hasOrders, requestId, product
     next = next.where('prr.created_by', UUID_RE.test(String(createdBy || '')) ? createdBy : ZERO_UUID);
   }
   return next;
+}
+
+const shownVendor = (row) => row.vendor || row.best_vendor || null;
+const NO_ORDER_LINKS = { vendorSku: null, vendorProductUrl: null, vendorSearchUrl: null };
+
+// The office's part number and link for each listed line, always the shown vendor's own.
+async function officeOrderLinks(rows) {
+  const listingFor = await loadVendorListings(rows.map((row) => ({ productId: row.product_id, vendor: shownVendor(row) })));
+  return (row) => orderLinkFields({
+    vendor: shownVendor(row), name: row.product_name, saved: restockMeta(row.metadata),
+    listing: listingFor({ productId: row.product_id, vendor: shownVendor(row) }),
+  });
 }
 
 async function listRestockRequests({ status = 'active', limit = 100, showSpend = false, officeDetail = true, requestId, productId, createdBy } = {}) {
@@ -98,6 +111,7 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
       .limit(Math.max(1, Math.min(200, Number(limit) || 100)));
     query = applyRestockQueueFilters(query, { status, hasOrders, requestId, productId, createdBy });
     const rows = await query;
+    const linksFor = officeDetail ? await officeOrderLinks(rows) : () => NO_ORDER_LINKS;
     // Technicians see the order outcome (placed / needs review), never the
     // spend: a single-product order total IS the unit cost — owner-only,
     // like every other cost field on this router (Codex r1 P2).
@@ -120,11 +134,9 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
         liveStock: row.inventory_on_hand != null ? Number(row.inventory_on_hand) : null,
         inventoryUnit: row.inventory_unit,
         targetStock: row.target_stock != null ? Number(row.target_stock) : null,
-        vendor: officeDetail ? (row.vendor || row.best_vendor || null) : null,
-        // Auto-reorder requests carry the vendor SKU + product URL in
-        // metadata; the tab renders them as the order link (Codex r3 P2).
-        vendorSku: officeDetail ? (restockMeta(row.metadata).vendorSku || null) : null,
-        vendorProductUrl: officeDetail ? (restockMeta(row.metadata).vendorProductUrl || null) : null,
+        vendor: officeDetail ? shownVendor(row) : null,
+        // vendorSku, vendorProductUrl, and vendorSearchUrl when no product page is saved (vendor-order-links.js).
+        ...linksFor(row),
         // Automatic order outcome (null = never dispatched): placing | placed
         // | failed | needs_review, with the vendor number, total and the
         // parked reason so the tab explains why a request still needs a hand.
