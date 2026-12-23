@@ -146,7 +146,6 @@ jest.mock('../config/feature-gates', () => ({
   lawnPhotoLabelPickLive: jest.fn(() => false),
   lawnPhotoLightMatchLive: jest.fn(() => false),
   lawnScoreScaleV2Live: jest.fn(() => mockGates.GATE_LAWN_SCORE_SCALE_V2 === true),
-  lawnNoSeasonBoostLive: jest.fn(() => true),
 }));
 jest.mock('../middleware/admin-auth', () => {
   const actual = jest.requireActual('../middleware/admin-auth');
