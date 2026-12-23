@@ -2618,6 +2618,7 @@ const CARD_REQUEST_SKIP_REASONS = {
   existing_customer: 'Card requests are for first-time customers only — this customer has completed history',
   existing_recurring_customer: 'Card requests are for first-time customers only — this customer is already on a plan',
   existing_plan_member: 'Card requests are for first-time customers only — this customer is already on a plan',
+  saved_card_on_file: 'This customer already has a saved card. The office can secure this appointment with it.',
   request_exists: 'A card request for this appointment was already completed',
   rodent_setup_staff_review: 'This rodent setup needs staff review before a card request',
   commercial_rodent_setup_staff_review: 'Commercial rodent setups are billed by staff — no card request',
@@ -2639,11 +2640,12 @@ function cardRequestSkipReason(reason) {
  * that one entry point; nothing is texted. The inserted copy is the
  * reviewed secure_appointment_card SMS template rendered with the real
  * link (same rule as Auto Pay: never a second hand-written copy).
+ * options.skipAutoSecure: a saved card is left alone, and no link is made.
  */
-async function buildCardRequestLink(visit) {
+async function buildCardRequestLink(visit, options) {
   if (!visit) return { url: null, line: '', reason: NO_UPCOMING_VISIT };
   const card = require('./appointment-card-request');
-  const result = await card.requestCardForAppointment({ scheduledServiceId: visit.id, trigger: 'admin', delivery: 'inline' });
+  const result = await card.requestCardForAppointment({ scheduledServiceId: visit.id, trigger: 'admin', delivery: 'inline', ...options });
   if (result?.action === 'auto_secured') return { url: null, line: '', autoSecured: true };
   if (result?.action !== 'link_created' || !result.secureUrl) {
     return { url: null, line: '', reason: cardRequestSkipReason(result?.reason) };

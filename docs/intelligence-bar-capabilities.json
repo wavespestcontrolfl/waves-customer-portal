@@ -15518,7 +15518,7 @@
       "tools": [
         "create_customer_link"
       ],
-      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS, pages with prices are refused). The IB executor refuses technician tokens.",
+      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS). The IB executor refuses technician tokens.",
       "approval": "Portal inserts on tap (no send). IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
       "inputsAndEffects": "Customer UUID and kind; the executor supplies the customer's own phone. Effects are the per-kind builder's (a tracked short link, a referral code, a card request row, a prepared contract link); no messages or money movement.",
       "authoritativeOperation": "server/routes/admin-communications.js customerLinkHandler (exported as customerLinkInsert)",
@@ -15586,7 +15586,7 @@
       "tools": [
         "create_customer_link"
       ],
-      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS, pages with prices are refused). The IB executor refuses technician tokens.",
+      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS). The IB executor refuses technician tokens.",
       "approval": "Portal: a tap mints the link into the message sheet draft; nothing is sent until the person presses Send (email review requests were turned off by owner ruling 2026-12-21, so review_request is 1-tap SMS only). IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
       "inputsAndEffects": "The stop customer UUID and phone, the kind (pay_balance, review_request, service_report or prep_guide), channel sms for review_request, and the tapped visit serviceId. The route refuses a visit that is not that customer (409) and a prep guide for another visit, before any token write. Effects are the per-kind builder, as in Communications: review_request mints or reuses the inline review row for SMS only.",
       "authoritativeOperation": "server/routes/admin-communications.js customerLinkHandler (exported as customerLinkInsert)",

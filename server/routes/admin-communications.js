@@ -3889,7 +3889,7 @@ function composerLinkBuilders(body = {}, { linkOnly = false } = {}) {
     // The builder delegates to autopay-setup-link's single entry point —
     // gate, payer exemption, dedup and the saved-card auto-secure all
     // live there; a link_created outcome is the ONLY thing inserted.
-    // linkOnly (a technician, or a code to show): the tap never turns Auto Pay on from a saved card.
+    // linkOnly (a technician, or a code to show): the tap never turns Auto Pay on, or secures a visit, from a saved card.
     autopay_setup: (ids, primaryId) => (linkOnly
       ? builders.buildAutopaySetupLink(primaryId, { allowAutoSecure: false })
       : builders.buildAutopaySetupLink(primaryId)),
@@ -3923,6 +3923,7 @@ function composerLinkBuilders(body = {}, { linkOnly = false } = {}) {
     // (GH Codex #3851 r5 P2) — the funnel would mint for the missed visit.
     card_request: async (ids, primaryId) => builders.buildCardRequestLink(
       await soonestUpcomingVisit([primaryId], { statuses: require('../services/appointment-card-request').LIVE_VISIT_STATUSES, skip: isElapsedSameDayVisit }),
+      ...(linkOnly ? [{ skipAutoSecure: true }] : []),
     ),
     contract: (ids, primaryId) => builders.buildContractSigningLink([primaryId]),
     // Handled by statementLinkInsert before any customer resolution (the
