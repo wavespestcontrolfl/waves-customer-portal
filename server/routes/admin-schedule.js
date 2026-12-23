@@ -26414,7 +26414,7 @@ router.get('/:id/estimate-source', async (req, res, next) => {
     // Fail-soft: a bad estimate_data shape must not hide the money facts.
     let lines = [];
     try {
-      const { indexServicesForSchedule, scheduleLinesFromEstimate } = require('./admin-customers')._private;
+      const { indexServicesForSchedule, scheduleLinesFromEstimate, priceLikeOnlineAccept } = require('./admin-customers')._private;
       const serviceRows = await db('services')
         .where({ is_active: true })
         .select(
@@ -26423,7 +26423,7 @@ router.get('/:id/estimate-source', async (req, res, next) => {
           'base_price', 'price_range_min', 'price_range_max',
         )
         .catch(() => []);
-      lines = scheduleLinesFromEstimate(est, indexServicesForSchedule(serviceRows));
+      lines = await priceLikeOnlineAccept(est, scheduleLinesFromEstimate(est, indexServicesForSchedule(serviceRows)));
     } catch { lines = []; }
     const fullPayload = {
       linked: true,

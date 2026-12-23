@@ -22334,6 +22334,13 @@ function retiredLawnRequoteNeeded(estData = null) {
   return recurringKeys.includes('lawn_care');
 }
 
+// An office 4x quote is current only while 4x is its one program and its saved shrub row
+// says 4x on every key. A 4x choice beside 6x or 9x was never sold: requote.
+function officeFourVisitQuoteInconsistent(estData, tierKeys) {
+  const shrubs = (acceptanceServiceLists(estData).recurringSvcList || []).filter((svc) => recurringServiceKey(svc) === 'tree_shrub');
+  return tierKeys.length > 1 || !shrubs.every(isOfficeFourVisitTreeShrubRow);
+}
+
 // Tree & Shrub twin of retiredLawnRequoteNeeded (codex P1 r4): the retired
 // 4x Light / 12x Premium T&S condition must be part of the SHARED quote
 // requirement, not only the accept-time 409 — /data (canAccept),
@@ -22352,8 +22359,7 @@ function retiredTreeShrubRequoteNeeded(estData = null) {
   const tierKeys = rows
     .map((row) => treeShrubTierKey(row))
     .filter((key) => ['light', 'standard', 'enhanced', 'premium', 'four_x'].includes(key));
-  // An office 4x quote is current only while its saved shrub row says so on every key.
-  if (tierKeys.includes('four_x')) return recurringTreeShrubRowAtRetiredCadence(estData);
+  if (tierKeys.includes('four_x')) return officeFourVisitQuoteInconsistent(estData, tierKeys);
   if (tierKeys.length) {
     // enhanced (9x) is a live tier again as of 2026-07-23 (owner upsell
     // directive); a ladder with a current standard/enhanced tier keeps
@@ -22480,7 +22486,7 @@ function isOfficeFourVisitTreeShrubRow(svc = {}) {
   const tiers = present(TREE_SHRUB_TIER_FIELD_KEYS);
   const visits = present(TREE_SHRUB_VISIT_COUNT_ALIAS_KEYS);
   if (!tiers.length || !visits.length || recurringServiceKey(svc) !== 'tree_shrub') return false;
-  const numericCadences = present(['frequency', 'cadence']).map(Number).filter(Number.isFinite);
+  const numericCadences = present(TREE_SHRUB_CADENCE_FIELD_KEYS).map(Number).filter(Number.isFinite);
   return tiers.every(isOfficeOnlyTreeShrubTier)
     && [...visits, ...numericCadences].every((value) => Number(value) === 4)
     && present(['serviceKey', 'service_key']).every((key) => key === 'tree_shrub_quarterly')
@@ -31203,14 +31209,19 @@ function publicInitialServiceModeField(estimate, defaultServiceMode, estData, pr
 // One visit of each recurring service as an online accept of this quote bills it, for the
 // cadences the quote was saved with. The accept's own row amounts and discount slices, so
 // staff booking an office 4x quote (admin-customers.js) cannot land on another price.
-async function acceptedVisitPrices(estimate) {
+// Reads the whole row: a caller's partial one has no updated_at, and would share a
+// cached price from before an edit.
+async function acceptedVisitPrices(estimateId) {
+  const estimate = await db('estimates').where({ id: estimateId }).first();
   const { frequencies } = await buildPricingBundle(estimate);
-  const services = acceptanceServiceLists(parseEstimateDataSafe(estimate)).recurringSvcList || [];
+  const estData = parseEstimateDataSafe(estimate);
+  const services = acceptanceServiceLists(estData).recurringSvcList || [];
+  const opts = { services, preferences: normalizePrefs(estData.preferences) };
   const soldVisits = new Map(services.map((svc) => [recurringServiceKey(svc), Number(svc.visitsPerYear)]));
   for (const frequency of frequencies || []) {
-    const rows = sameDayVisitRowAmounts(frequency, { services }) || [];
+    const rows = sameDayVisitRowAmounts(frequency, opts) || [];
     if (!rows.length || !rows.every(({ row }) => treatmentVisitsForPricingRow(row) === soldVisits.get(recurringServiceKey(row)))) continue;
-    const slices = (services.length > 1 && planCreditFirstVisitSlice(frequency, { services })?.rowSlices) || [];
+    const slices = (services.length > 1 && planCreditFirstVisitSlice(frequency, opts)?.rowSlices) || [];
     return new Map(rows.map(({ row, amount }, index) => [recurringServiceKey(row), roundMonthly(amount - (slices[index] || 0))]));
   }
   return new Map();

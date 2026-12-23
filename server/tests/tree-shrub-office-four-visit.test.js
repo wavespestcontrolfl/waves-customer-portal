@@ -105,7 +105,12 @@ describe('everything else is unchanged', () => {
     expect(gate({ tier: 'four_x', name: 'Quarterly Tree & Shrub Care Service' })).toBe(true);
     expect(gate({ tier: 'four_x', visitsPerYear: 4, frequency: 5 })).toBe(true);
     expect(gate({ tier: 'four_x', visitsPerYear: 4, serviceKey: 'tree_shrub_program' })).toBe(true);
-    // The page asks for a new quote too when the saved row disagrees with its 4x program.
+    expect(gate({ tier: 'four_x', visitsPerYear: 4, frequencyKey: 5 })).toBe(true);
+    // The page asks for a new quote too when the saved row disagrees with its 4x program, or 4x sits beside 6x.
+    const beside = staffQuote('standard');
+    beside.result.results.ts.push(staffQuote('four_x').result.results.ts[0]);
+    expect(retiredTreeShrubRequoteNeeded(beside)).toBe(true);
+    expect(retiredTreeShrubRequoteNeeded(staffQuote('standard'))).toBe(false);
     const mixed = staffQuote('four_x');
     shrubRow(mixed).selectedTier = 'light';
     expect(retiredTreeShrubRequoteNeeded(mixed)).toBe(true);

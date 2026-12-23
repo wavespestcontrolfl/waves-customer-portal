@@ -1145,9 +1145,12 @@ function bookingLinesFromEstimate(estimate, serviceIndex, options = {}) {
 async function priceLikeOnlineAccept(estimate, lines) {
   if (!lines.some((line) => line.officeFourVisit)) return lines;
   const { acceptedVisitPrices, recurringServiceKey } = require('./estimate-public');
-  const prices = await acceptedVisitPrices(estimate).catch(() => new Map());
+  const prices = await acceptedVisitPrices(estimate.id).catch(() => new Map());
   const keyOf = (line) => recurringServiceKey({ service: line.serviceKey, name: line.estimateLabel });
-  return lines.map((line) => (line.source === 'recurring' ? { ...line, price: prices.get(keyOf(line)) ?? line.price } : line));
+  return lines.map((line) => {
+    const price = line.source === 'recurring' ? prices.get(keyOf(line)) : undefined;
+    return price === undefined ? line : { ...line, price, perApplicationPrice: price };
+  });
 }
 
 function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines = false } = {}) {
