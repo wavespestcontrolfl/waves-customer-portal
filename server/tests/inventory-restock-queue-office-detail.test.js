@@ -13,7 +13,7 @@ const ROW = {
 
 jest.mock('../models/db', () => {
   const chain = {};
-  ['select', 'orderByRaw', 'orderBy', 'limit', 'where', 'whereIn', 'orWhereRaw'].forEach((m) => { chain[m] = jest.fn(() => chain); });
+  ['select', 'orderByRaw', 'orderBy', 'limit', 'where', 'whereIn', 'whereRaw', 'orWhereRaw'].forEach((m) => { chain[m] = jest.fn(() => chain); });
   chain.leftJoin = jest.fn(() => chain);
   chain.modify = jest.fn((fn) => { fn(chain); return chain; });
   chain.then = (resolve, reject) => Promise.resolve([global.__restockRow]).then(resolve, reject);
