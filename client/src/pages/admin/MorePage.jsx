@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { reloadAdmin } from "../../lib/fieldViewRole";
 import { useId, useState, useSyncExternalStore } from "react";
-import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../../lib/adminAuth";
+import { clearStaffDeviceData, notifyServerLogout, releaseWebPushOnSignOut } from "../../lib/adminAuth";
 import { fieldViewReadiness, subscribeFieldViewReadiness } from "../../lib/fieldView";
 import { Link, Navigate, useNavigate, useOutletContext } from "react-router-dom";
 import {
@@ -134,15 +134,13 @@ export default function MorePage() {
   const handleLogout = async () => {
     const emailSent = settleHeldEmail();
     if (emailSent && !(await emailSent)) { navigate("/admin/email"); return; }
-    const token = getAdminAuthToken();
-    void notifyServerLogout(token);
-    void releaseWebPushOnSignOut(token);
+    void notifyServerLogout();
+    void releaseWebPushOnSignOut();
     clearStaffDeviceData();
     clearEmailDrafts();
     clearLastAdminRoutes();
     clearScheduleSaveNotices();
-    localStorage.removeItem("waves_admin_token");
-    localStorage.removeItem("waves_admin_user");
+    ["waves_admin_token", "waves_admin_user"].forEach((key) => localStorage.removeItem(key));
     Promise.resolve(refetchFlags()).catch(() => {});
     navigate("/admin/login", { replace: true });
   };

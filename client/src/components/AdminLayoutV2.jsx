@@ -1,7 +1,7 @@
 import FieldViewStrip, { FIELD_VIEW_STRIP_HEIGHT } from "./admin/FieldViewStrip";
 import { forgetPhoneLists, switchPhoneTab } from "../hooks/usePhoneListReturn";
 import { beginTabTiming, useTabTimingSession } from "../hooks/useMobileTabTiming";
-import { clearStaffDeviceData, getAdminAuthToken, getStaffDeviceDataEpoch, isSameStaffSessionRenewal, notifyServerLogout, releaseWebPushOnSignOut, subscribeAdminTokenRefresh } from "../lib/adminAuth";
+import { clearStaffDeviceData, getStaffDeviceDataEpoch, isSameStaffSessionRenewal, notifyServerLogout, releaseWebPushOnSignOut, subscribeAdminTokenRefresh } from "../lib/adminAuth";
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/ScheduleSaveNotice';
 /*
@@ -436,16 +436,14 @@ export default function AdminLayoutV2({ pageBoundary }) {
     // Server logout (clears HttpOnly MFA device cookie + disconnects live
     // sockets), browser Web Push unsubscribe, and iOS push release all need
     // the bearer token BEFORE localStorage is cleared.
-    const token = getAdminAuthToken();
-    void notifyServerLogout(token);
-    void releaseWebPushOnSignOut(token);
+    void notifyServerLogout();
+    void releaseWebPushOnSignOut();
     clearStaffDeviceData();
     clearEmailDrafts();
     clearLastAdminRoutes();
     forgetPhoneLists();
     clearScheduleSaveNotices();
-    localStorage.removeItem("waves_admin_token");
-    localStorage.removeItem("waves_admin_user");
+    ["waves_admin_token", "waves_admin_user"].forEach((key) => localStorage.removeItem(key));
     Promise.resolve(refetchFlags()).catch(() => {});
     navigate("/admin/login", { replace: true });
   };

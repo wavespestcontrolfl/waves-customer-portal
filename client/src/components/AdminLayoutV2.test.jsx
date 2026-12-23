@@ -532,7 +532,8 @@ describe("AdminLayoutV2", () => {
 
   it("sign-out waits for a held email, and opens Email instead when it was not sent", async () => {
     localStorage.setItem("waves_admin_token", "desktop-jwt");
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) })));
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
     let settle;
     try {
       render(
@@ -551,7 +552,7 @@ describe("AdminLayoutV2", () => {
       settle(false);
       expect(await screen.findByText("Email page")).toBeInTheDocument();
       expect(localStorage.getItem("waves_admin_token")).toBe("desktop-jwt");
-      expect(fetch.mock.calls.filter(([url]) => url.endsWith("/auth/logout"))).toEqual([]);
+      expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/auth/logout"))).toEqual([]);
     } finally { clearEmailDrafts(); vi.unstubAllGlobals(); }
   });
 
