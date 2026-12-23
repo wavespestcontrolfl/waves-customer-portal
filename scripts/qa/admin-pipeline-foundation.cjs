@@ -519,10 +519,10 @@ async function main() {
         ),
         `Leads overflow at ${width}`,
       );
-      const followUp = tabs.getByRole("button", { name: "Follow-Up", exact: true });
+      const followUp = tabs.getByRole("button", { name: "Followup", exact: true });
       await followUp.click();
       await page.getByText("No unanswered hot clicks right now.", { exact: true }).waitFor();
-      await assertCurrentTab(followUp, "Follow-Up");
+      await assertCurrentTab(followUp, "Followup");
       assert.deepEqual(await page.getByTestId("lead-followup-panel").evaluate(visibleTypography), []);
       if (leadsOnly) {
         report.scenarios.push({
