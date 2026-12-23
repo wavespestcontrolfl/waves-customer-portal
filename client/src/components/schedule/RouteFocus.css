@@ -93,6 +93,10 @@ button.route-focus-team-row { cursor: pointer; }
     color: #ffffff;
   }
 }
+/* On a phone the artwork stays at the top corner, clear of the buttons and the brief. */
+@media (max-width: 767px) {
+  .route-focus-art { height: 240px; -webkit-mask-image: linear-gradient(#000 45%, transparent); mask-image: linear-gradient(#000 45%, transparent); }
+}
 @media (max-width: 359px) {
   .route-focus { padding: 12px 14px 14px; }
 }
