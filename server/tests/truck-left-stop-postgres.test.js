@@ -61,8 +61,8 @@ describeDb('the truck left a stop still marked On site', () => {
     event_type: 'trip-data', vehicle_imei: imei, received_at: ago(minutesAgo), dedupe_key: randomUUID(),
     payload: JSON.stringify({ transactionId: 'trip', data: [{ timestamp: ago(minutesAgo).toISOString(), gps: { lat: north(meters).lat, lon: STOP.lng } }] }),
   });
-  const drive = (tech, jobId, meters, { status = 'on_site', minutesAgo = 0, ...point } = {}) => noteTruckPosition({
-    tech, techStatus: { tech_id: tech.id, current_job_id: jobId, status }, point: { ...north(meters), reported_at: ago(minutesAgo).toISOString(), ...point }, now,
+  const drive = (tech, jobId, meters, { status = 'on_site', minutesAgo = 0, stored = minutesAgo, ...point } = {}) => noteTruckPosition({
+    tech, techStatus: { tech_id: tech.id, current_job_id: jobId, status, location_updated_at: ago(stored) }, point: { ...north(meters), reported_at: ago(minutesAgo).toISOString(), ...point }, now,
   });
   const cards = (id) => db('tech_notifications').where({ technician_id: id });
   // Parked until 6 minutes ago, then gone.
@@ -105,6 +105,7 @@ describeDb('the truck left a stop still marked On site', () => {
     ['the visit is from an earlier day', { scheduled_date: etDateString(addETDays(new Date(now), -1)) }, {}, [900]],
     ['the technician is not on site by status', {}, {}, [900, { status: 'en_route' }]],
     ['the position is old', {}, {}, [900, { minutesAgo: 11 }]],
+    ['the position came late and a newer one is stored', {}, {}, [900, { minutesAgo: 5, stored: 1 }]],
     ['the position is the parked truck\'s borrowed one', {}, {}, [900, { position_source: 'last_location' }]],
     ['the technician no longer works in the field', {}, { field_dispatchable: false }, [900]],
   ])('asks nothing when %s', async (_, visit, tech, [meters, opts]) => {
@@ -112,6 +113,13 @@ describeDb('the truck left a stop still marked On site', () => {
     await drive(t, id, meters, opts);
     expect(await cards(t.id)).toEqual([]);
     expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
+  });
+
+  test('counts only the minutes up to the position that says it left', async () => {
+    const [tech, visit] = await leftScene();
+    await truckAt(tech.bouncie_imei, 20, 1);
+    await drive(tech, visit, 900, { minutesAgo: 4 });
+    expect((await cards(tech.id))[0].payload.minutes).toBe(34);
   });
 
   test('asks nothing about a stop the truck was never seen at, or another technician\'s stop', async () => {
