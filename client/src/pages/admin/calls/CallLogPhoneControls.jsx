@@ -35,7 +35,7 @@ export function CallLogFilterBars({
   );
 }
 
-export function PhoneSectionDisclosure({ title, meta, currentMonth, mobileActionTarget, children }) {
+export function PhoneSectionDisclosure({ title, meta, currentMonth, mobileActionTarget, hidden, children }) {
   const [open, setOpen] = useState(defaultDesktopOpen);
   const panelId = useId();
   useEffect(() => {
@@ -48,6 +48,7 @@ export function PhoneSectionDisclosure({ title, meta, currentMonth, mobileAction
     }
     return undefined;
   }, []);
+  if (hidden) return null;
   const closedLabel = meta || (currentMonth ? `${currentMonth.total} this mo` : "Show");
   const hasTarget = Boolean(mobileActionTarget);
   return (

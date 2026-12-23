@@ -287,4 +287,22 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect(await promises('off')).toBeUndefined();
     expect(await promises('on')).toMatchObject({ profile_closed: true, evidence: [{ quote: 'please call me' }] });
   });
+
+  test('Portal: listed without billing, and a billing item named by id is unknown', async () => {
+    expect((await hit('off', 'GET', '/portal')).status).toBe(403);
+    const list = await hit('on', 'GET', '/portal');
+    const ids = list.body.items.map((i) => i.id);
+    expect(ids).toContain(at.request.id);
+    expect(ids).not.toContain(at.billRequest.id);
+    expect(list.body.items.find((i) => i.id === at.request.id).customer.profileClosed).toBe(true);
+    expect((await hit('admin', 'GET', '/portal')).body.items.map((i) => i.id)).toContain(at.billRequest.id);
+    expect((await hit('on', 'GET', '/portal/summary')).body.count).toBe(list.body.items.length);
+    expect((await hit('on', 'POST', '/portal/close-older', { cutoff: new Date().toISOString() })).status).toBe(403);
+    expect((await hit('on', 'GET', '/requests')).status).toBe(403);
+    expect((await hit('on', 'PATCH', `/requests/${at.request.id}`, { status: 'closed' })).status).toBe(403);
+    expect((await hit('on', 'PATCH', `/requests/${at.request.id}`, { status: 'resolved', quiet: true, admin_notes: 'x' })).status).toBe(403);
+    expect((await hit('on', 'PATCH', `/requests/${at.billRequest.id}`, { status: 'resolved', quiet: true })).status).toBe(404);
+    expect((await hit('on', 'PATCH', `/requests/${at.request.id}`, { status: 'resolved', quiet: true })).status).toBe(200);
+    expect((await db('service_requests').where({ id: at.request.id }).first('status')).status).toBe('resolved');
+  });
 });

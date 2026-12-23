@@ -302,16 +302,57 @@ function messageItem(row) {
   };
 }
 
-async function listMessages(cutoff, op) {
-  const rows = await openMessages()
+// Every word a chat, request or message row would put on the screen, before the item cuts it to a preview.
+const ROW_WORDS = {
+  chat: (r) => [r.customer_message, r.summary, r.reason, r.assistant_reply],
+  request: (r) => [r.category, r.subject, r.description, r.requested_service],
+  message: (r) => [r.unanswered, r.last_answer, r.ai_reply?.body],
+};
+// Bills and payments stay with the office (owner 2026-12-22), by the one rule texts use.
+const isBillingRow = (kind, row) => require('./tech-visit-texts').isBillingBody(ROW_WORDS[kind](row).filter(Boolean).join('\n').replace(/_/g, ' '));
+const withoutBilling = (kind, rows, hideBilling) => (hideBilling ? rows.filter((row) => !isBillingRow(kind, row)) : rows);
+
+// The open rows of one kind with every column their item needs. The caller adds which ones and how many.
+function messageRows() {
+  return openMessages()
     .leftJoin('customers as c', 'c.id', 'cv.customer_id')
-    .where('cv.last_inbound_at', op, cutoff)
-    .orderBy('cv.last_inbound_at', 'desc')
-    .limit(LIST_CAP)
     .select('cv.id', 'cv.last_inbound_at as created_at', 'cv.customer_id', 'c.first_name', 'c.last_name', 'c.phone',
       db.raw(HAS_TEXTS_SQL), db.raw(`${UNANSWERED_SQL} AS unanswered`), db.raw(`${LAST_ANSWER_SQL} AS last_answer`),
       db.raw(`${AI_REPLY_SQL} AS ai_reply`), db.raw(`${THROUGH_SQL} AS through_id`));
-  return rows.map(messageItem);
+}
+
+function chatRows() {
+  return openChats()
+    .leftJoin('customers as c', 'c.id', 'e.customer_id')
+    .select('e.id', 'e.created_at', 'e.customer_id', 'e.customer_message', 'e.summary', 'e.reason',
+      'c.first_name', 'c.last_name', 'c.phone', db.raw(HAS_TEXTS_SQL), db.raw(`${REPLY_SQL} AS assistant_reply`));
+}
+
+function requestRows() {
+  return openRequests()
+    .leftJoin('customers as c', 'c.id', 'r.customer_id')
+    .select('r.id', 'r.created_at', 'r.customer_id', 'r.category', 'r.subject', 'r.description',
+      'r.requested_service', 'r.source', 'r.urgency', 'r.status', 'r.metadata', 'c.first_name', 'c.last_name', 'c.phone', db.raw(HAS_TEXTS_SQL));
+}
+
+// Is this open item one a technician does not see? An answer lands in the customer's portal thread and closes what
+// is open there, so answering a chat or a request also looks at that thread (`answering`).
+async function isOfficeOnly(kind, id, { answering = false } = {}) {
+  const [rows, column] = { chat: [chatRows, 'e.id'], request: [requestRows, 'r.id'], message: [messageRows, 'cv.id'] }[kind];
+  const row = await rows().where(column, id).first();
+  if (!row) return false;
+  if (isBillingRow(kind, row)) return true;
+  if (!answering || kind === 'message' || !row.customer_id || !messagesLive()) return false;
+  const thread = await messageRows().where('cv.customer_id', row.customer_id);
+  return thread.some((message) => isBillingRow('message', message));
+}
+
+async function listMessages(cutoff, op, hideBilling) {
+  const rows = await messageRows()
+    .where('cv.last_inbound_at', op, cutoff)
+    .orderBy('cv.last_inbound_at', 'desc')
+    .limit(LIST_CAP);
+  return withoutBilling('message', rows, hideBilling).map(messageItem);
 }
 
 // The bell's content version (notification-service NOTIFICATION_VERSION_SQL), read on the `n` alias: the
@@ -333,26 +374,31 @@ async function listBookings(cutoff, op) {
 
 // Open items on one side of the cutoff, newest first, at most LIST_CAP of each
 // kind: `recent` is strictly after it, otherwise at or before it.
-async function listOpen(cutoff, recent) {
+async function listOpen(cutoff, recent, hideBilling) {
   const op = recent ? '>' : '<=';
-  const chatRows = await openChats()
-    .leftJoin('customers as c', 'c.id', 'e.customer_id')
-    .where('e.created_at', op, cutoff)
-    .orderBy('e.created_at', 'desc')
-    .limit(LIST_CAP)
-    .select('e.id', 'e.created_at', 'e.customer_id', 'e.customer_message', 'e.summary', 'e.reason',
-      'c.first_name', 'c.last_name', 'c.phone', db.raw(HAS_TEXTS_SQL), db.raw(`${REPLY_SQL} AS assistant_reply`));
-  const requestRows = await openRequests()
-    .leftJoin('customers as c', 'c.id', 'r.customer_id')
-    .where('r.created_at', op, cutoff)
-    .orderBy('r.created_at', 'desc')
-    .limit(LIST_CAP)
-    .select('r.id', 'r.created_at', 'r.customer_id', 'r.category', 'r.subject', 'r.description',
-      'r.requested_service', 'r.source', 'r.urgency', 'r.status', 'r.metadata', 'c.first_name', 'c.last_name', 'c.phone', db.raw(HAS_TEXTS_SQL));
+  const chats = await chatRows().where('e.created_at', op, cutoff).orderBy('e.created_at', 'desc').limit(LIST_CAP);
+  const requests = await requestRows().where('r.created_at', op, cutoff).orderBy('r.created_at', 'desc').limit(LIST_CAP);
   const bookingItems = await listBookings(cutoff, op);
-  const messageItems = messagesLive() ? await listMessages(cutoff, op) : [];
-  return [...chatRows.map(chatItem), ...requestRows.map(requestItem), ...bookingItems, ...messageItems]
+  const messageItems = messagesLive() ? await listMessages(cutoff, op, hideBilling) : [];
+  return [
+    ...withoutBilling('chat', chats, hideBilling).map(chatItem),
+    ...withoutBilling('request', requests, hideBilling).map(requestItem),
+    ...bookingItems, ...messageItems,
+  ]
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+}
+
+// A technician's list (tech-messages.js): no item about a bill or a payment, no estimate record (an admin's), and
+// totals of what the list shows.
+async function listForTechnician(now = new Date()) {
+  const cutoff = windowCutoff(now);
+  const lists = await Promise.all([listOpen(cutoff, true, true), listOpen(cutoff, false, true)]);
+  const [items, olderItems] = lists.map((list) => list.map(({ estimateId, ...item }) => item));
+  const count = (kind) => olderItems.filter((item) => item.kind === kind).length;
+  return {
+    cutoff: cutoff.toISOString(), items, olderItems, total: items.length,
+    older: { chats: count('chat'), requests: count('request'), bookings: count('booking'), messages: count('message') },
+  };
 }
 
 // `total` is every open item in the window; `items` holds at most LIST_CAP of
@@ -659,6 +705,8 @@ module.exports = {
   windowCutoff,
   summary,
   list,
+  listForTechnician,
+  isOfficeOnly,
   closeOlder,
   closeAlerts,
   closeAlertsWhenHandled,
