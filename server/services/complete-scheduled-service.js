@@ -272,8 +272,8 @@ function inferServiceReportApplicationMethod(product = {}, productInput = {}, se
   // A granular product is never stored with a broadcast spray method, whatever the sheet sent.
   if (explicit) return correctedGranularMethod(explicit, product);
   const category = String(product.category || product.product_category || '').toLowerCase();
-  if (category.includes('bait') || category.includes('gel') || category.includes('glue')) return 'bait_placement';
-  if (category.includes('fert') || category.includes('granular')) return 'granular_broadcast';
+  if (/bait|gel|glue/.test(category)) return 'bait_placement';
+  if (/fert|granular/.test(category)) return 'granular_broadcast';
   if (serviceLine === 'mosquito') return 'fog_ulv';
   // The lawn fallback is corrected too, so the stored method and the report label agree.
   if (serviceLine === 'lawn') return category.includes('herb') ? 'spot_treatment' : correctedGranularMethod('broadcast_spray', product);
