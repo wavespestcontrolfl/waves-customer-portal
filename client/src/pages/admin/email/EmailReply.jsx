@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
@@ -22,7 +22,7 @@ import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 function ReplyStatus({ email, editor }) {
   const attemptKey = `reply:${email.id}`, feedback = editor.sendFeedback.reply;
   return <>
-    {!editor.sending && <EmailSendOutcome attempt={editor.sendAttempts[attemptKey]} onResolve={outcome => editor.reconcileSend(attemptKey, outcome)} />}
+    {!editor.replySending(email.id) && <EmailSendOutcome attempt={editor.sendAttempts[attemptKey]} onResolve={outcome => editor.reconcileSend(attemptKey, outcome)} />}
     {feedback?.messageId === email.id && <ActionFeedback error={feedback.error} className="mt-2">{feedback.message}</ActionFeedback>}
     <ScheduleUnconfirmed editor={editor} replyId={email.id} className="mt-2" />
     {editor.draftError?.messageId === email.id && <ActionFeedback error className="mt-2">Could not create an AI draft. Your text is still here.</ActionFeedback>}
@@ -38,7 +38,7 @@ function ReplySend({ email, mailbox, editor, busy, wordsPending, opensDown }) {
     <Button onClick={() => editor.handleReply(email, mailbox.loadThread)} loading={busy} disabled={blocked || editor.scheduleUnconfirmed(email.id)} className="min-w-0 flex-1">
       Send
     </Button>
-    {editor.scheduleEnabled && <ScheduleSendMenu label="Schedule reply options" opensDown={opensDown} disabled={editor.sending || blocked}
+    {editor.scheduleEnabled && <ScheduleSendMenu label="Schedule reply options" opensDown={opensDown} disabled={busy || blocked}
       onSchedule={(sendAt) => editor.handleReplySchedule(email, sendAt, editor.onScheduled)} />}
   </div>;
 }
@@ -114,23 +114,25 @@ export default function EmailReply({ active, sender, mailbox, editor }) {
   const [open, setOpen] = useState(false);
   // A reply that went out or was queued closes the phone screen; its result shows on the
   // conversation. With words still in the box there is more to do, so it stays.
+  // While it is being sent the screen is only out of the way: Undo or a refusal brings it back.
   const feedback = editor.sendFeedback.reply, hasDraft = Boolean(editor.drafts.replies[email.id]);
-  useEffect(() => { if (feedback && !feedback.error && !hasDraft) setOpen(false); }, [feedback, hasDraft]);
+  const sending = editor.replySending(email.id), shown = open && !sending;
+  useLayoutEffect(() => { if (feedback && !feedback.error && !hasDraft) setOpen(false); }, [feedback, hasDraft]);
   // The text must not change while it is being sent or scheduled.
-  const busy = editor.sending || editor.scheduling === "reply";
+  const busy = sending || editor.scheduling === "reply";
   const recipient = replyAddress(email);
   const relayed = recipient === email.reply_to ? ` (via ${sender})` : "";
   const label = recipient === email.from_address ? `Reply to ${sender}` : `Reply to ${recipient}${relayed}`;
   const shared = { email, mailbox, editor, busy, wordsPending };
   // An open reply keeps the screen until it is closed, whichever way the phone is held.
   if (phone || open) return <>
-    {!open && <section aria-label="Email reply" className="pb-32"><ReplyStatus email={email} editor={editor} /></section>}
-    {active && !open && <div className="admin-sticky-action-bar fixed bottom-[140px] right-9 z-[80]">
-      <Button className="px-6" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>
+    {!shown && <section aria-label="Email reply" className="pb-32"><ReplyStatus email={email} editor={editor} /></section>}
+    {active && !shown && <div className="admin-sticky-action-bar fixed bottom-[140px] right-9 z-[80]">
+      <Button className="px-6" disabled={sending} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>
         {hasDraft ? "Resume reply" : "Reply"}
       </Button>
     </div>}
-    {active && open && <PhoneReply label={label} onClose={() => setOpen(false)} shared={shared} />}
+    {active && shown && <PhoneReply label={label} onClose={() => setOpen(false)} shared={shared} />}
   </>;
   return <section aria-label="Email reply" className="space-y-3 rounded-md border-hairline border-zinc-200 bg-white p-4">
     <p className="m-0 break-words font-medium">{label}</p>

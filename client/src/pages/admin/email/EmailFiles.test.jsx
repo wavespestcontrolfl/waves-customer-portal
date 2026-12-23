@@ -18,6 +18,9 @@ import { EMPTY_COMPOSE, clearEmailDrafts, loadEmailDrafts } from "../../../lib/e
 import { AttachButton, FileList } from "./EmailFiles";
 import useEmailEditor from "./useEmailEditor";
 
+// Leaving the page sends a held email at once, as at the end of the undo wait.
+const skipUndo = () => window.dispatchEvent(new Event("pagehide"));
+
 const email = { id: "e1", gmail_thread_id: "t1", from_address: "pat@example.com", subject: "Quote" };
 const stored = { id: "f1", name: "plan.pdf", size: 2048 };
 const reply = (status, body) => ({ ok: status < 300, status, json: () => Promise.resolve(body) });
@@ -49,7 +52,7 @@ it("a picked file uploads, shows its size, goes with the reply, and shows in the
   expect(screen.getByText("(2 KB)")).toBeTruthy();
   let shown;
   await edit(() => editor.setReplyDraft("e1", "Here it is."));
-  await edit(() => editor.handleReply(email, async (_, row) => { shown = row; }));
+  await edit(() => skipUndo(editor.handleReply(email, async (_, row) => { shown = row; })));
   expect(sent("send")).toMatchObject({ body: "Here it is.", fileIds: ["f1"] });
   expect(shown.attachments).toEqual([{ id: "f1", filename: "plan.pdf", size_bytes: 2048 }]);
   expect(screen.queryByRole("list")).toBeNull();
@@ -181,7 +184,7 @@ it("a file added after an unconfirmed reply stays when that reply is marked as s
   render(<Screen replyId="e1" />);
   await edit(() => editor.setReplyDraft("e1", "Yes."));
   adminFetch.mockImplementationOnce(() => Promise.reject(new Error("offline")));
-  await edit(() => editor.handleReply(email, async () => {}));
+  await edit(() => skipUndo(editor.handleReply(email, async () => {})));
   await pick(file());
   await finish(0, reply(201, { file: stored }));
   await edit(() => editor.reconcileSend("reply:e1", "sent"));
@@ -191,9 +194,9 @@ it("a file added after an unconfirmed reply stays when that reply is marked as s
 
 const lost = () => Promise.reject(new Error("offline"));
 const answers = {
-  "sent normally": { path: "/send", go: (id) => (id ? editor.handleReply(email, async () => {}) : editor.handleComposeSend(async () => {})), answer: { success: true, messageId: "m1" } },
+  "sent normally": { path: "/send", go: (id) => (id ? skipUndo(editor.handleReply(email, async () => {})) : skipUndo(editor.handleComposeSend(async () => {}))), answer: { success: true, messageId: "m1" } },
   scheduled: { path: "/schedule", go: (id) => (id ? editor.handleReplySchedule(email, "2027-01-05T09:00") : editor.handleComposeSchedule("2027-01-05T09:00")), answer: { success: true, scheduled: { status: "scheduled" } } },
-  "marked as sent": { path: "/send", go: (id) => (id ? editor.handleReply(email, async () => {}) : editor.handleComposeSend(async () => {})), then: (id) => editor.reconcileSend(id ? "reply:e1" : "compose", "sent") },
+  "marked as sent": { path: "/send", go: (id) => (id ? skipUndo(editor.handleReply(email, async () => {})) : skipUndo(editor.handleComposeSend(async () => {}))), then: (id) => editor.reconcileSend(id ? "reply:e1" : "compose", "sent") },
   "found under Scheduled": { path: "/schedule", go: (id) => (id ? editor.handleReplySchedule(email, "2027-01-05T09:00") : editor.handleComposeSchedule("2027-01-05T09:00")), then: (id) => editor.confirmScheduleChecked(id), check: { success: true, scheduled: { status: "sent", to: "sam@example.com", subject: "Plan", draftText: "Here" } } },
   "found in Sent": { go: (id) => editor.restoreScheduledDraft({ id: "s1", mayHaveSent: true, replyEmailId: id, to: "sam@example.com", subject: "Plan", draftText: "Here" }), then: (id) => editor.resolveSentCheck(id, true), check: { success: true } },
 };

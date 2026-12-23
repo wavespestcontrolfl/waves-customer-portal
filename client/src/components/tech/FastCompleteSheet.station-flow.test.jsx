@@ -7,14 +7,17 @@
 // each exception is a chip the tech taps to correct, and the completion posts
 // `termiteStations` and the typed station counts exactly as the full form does
 // (client/src/lib/station-checks.js is the one copy of the count rule).
-// Adding, moving or retiring a station, a station with no pin and a registry
-// that failed to load stay on the full form.
+// Adding, moving, placing or retiring a station is FastCompleteStationMap.test.jsx.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
+
+vi.mock('../../pages/admin/SchedulePage', () => ({
+  StationMarkingStep: ({ onAddStation }) => <button type="button" onClick={() => onAddStation({ cx: 0.2, cy: 0.3 })}>tap ground</button>,
+}));
 
 import FastCompleteSheet from './FastCompleteSheet';
 import { stationAutoCounts, stationCheckEntry } from '../../lib/station-checks';
@@ -214,7 +217,33 @@ describe('a termite bait station visit with the station map on', () => {
   }, 20000);
 });
 
-describe('what the sheet hands to the full form', () => {
+describe('the map edited after the report is written', () => {
+  test('the sheet waits while it is open; a saved new station needs the report again and is checked in the completion', async () => {
+    let stations = TERMITE_REGISTRY.stations;
+    const request = makeRequest({ typedFacts: { ...TERMITE_READ, stationExceptions: [] } });
+    const inner = request.getMockImplementation();
+    request.mockImplementation(async (path, options) => {
+      if (path.endsWith('/property-map')) return { ...TERMITE_REGISTRY, stations, image: { url: 'x.png' }, nextStationNumberByProgram: { termite: 5 } };
+      if (options?.method === 'PUT') { stations = [...stations, station(5)]; return { ok: true }; }
+      return inner(path, options);
+    });
+    await openSheet(request);
+    await generate('Checked every station.');
+    fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Edit map' }));
+    expect(screen.getByRole('button', { name: 'Back' }).disabled).toBe(true);
+    expect(sendButton().disabled).toBe(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'tap ground' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save map' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Write it again' }));
+    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
+    const body = await send(request);
+    expect(body.termiteStations.map((entry) => entry.id)).toContain('st-termite-5');
+    expect(body.stationRosterSeen).toHaveLength(5);
+    expect(body.structuredFindings.values.total_stations).toBe('5');
+  }, 30000);
+});
+
+describe('what holds the report until the stations are put right', () => {
   // Generate is held too, so the first report is never written without the
   // station read; the footer says why and the header offers the Full form.
   const heldWith = async (registry, message, request = makeRequest({ registry })) => {
@@ -230,19 +259,19 @@ describe('what the sheet hands to the full form', () => {
 
   test('a station with no pin (hidden by drift)', async () => {
     const registry = { ...TERMITE_REGISTRY, stations: [station(1), station(2), station(3, 'termite', { geometryImage: null, staleMark: true })] };
-    await heldWith(registry, 'Station 3 has no pin on the map. Use the Full form.');
+    await heldWith(registry, 'Station 3 has no pin on the map. Edit the map to place it.');
   }, 20000);
 
   test('a registry that failed to load, or a map that is not available', async () => {
-    await heldWith(new Error('network'), 'Couldn’t load this property’s stations. Use the Full form.');
+    await heldWith(new Error('network'), 'Couldn’t load this property’s stations. Load them again.');
     cleanup();
-    await heldWith({ available: true, stationsLoaded: false, stations: [] }, 'Couldn’t load this property’s stations. Use the Full form.');
+    await heldWith({ available: true, stationsLoaded: false, stations: [] }, 'Couldn’t load this property’s stations. Load them again.');
     cleanup();
-    await heldWith({ available: false, reason: 'missing_coordinates' }, 'Couldn’t load this property’s stations. Use the Full form.');
+    await heldWith({ available: false, reason: 'missing_coordinates' }, 'Couldn’t load this property’s stations. Load them again.');
   }, 40000);
 
   test('a property with no station on record', async () => {
-    await heldWith({ available: true, stationsLoaded: true, stations: [] }, 'No stations are on record for this property. Use the Full form.');
+    await heldWith({ available: true, stationsLoaded: true, stations: [] }, 'No stations on the map yet. Add them to the map.');
   }, 20000);
 
   test('only the visit\'s own program counts: a rodent station beside a termite visit is not on the sheet', async () => {

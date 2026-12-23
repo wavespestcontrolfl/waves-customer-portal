@@ -6,7 +6,7 @@ Use the [navigation registry](../client/src/config/adminNavigation.js) for desti
 
 [AdminWorkspaceNavigation](../client/src/components/admin/AdminWorkspaceNavigation.jsx) keeps Daily open. It lists Alerts, Today, Schedule, Messages, Quotes, Customers and Dashboard as access permits. Manage contains four collapsible groups, Money, Field, Growth and Company. Omit empty groups.
 
-- Quotes opens the leads view at `/admin/pipeline?tab=leads`. Show Leads, Followup, Estimates and Sources in one section row. Keep Quotes selected for `?tab=estimates` and preserve the `leadsTab` links for the other lead views.
+- Quotes opens the leads view at `/admin/pipeline?tab=leads`. Show Leads and Estimates in one section row. Keep Quotes selected for `?tab=estimates`. Old `leadsTab` links open Leads, on the lead they name when they name one.
 - Forms lives under Field at `/admin/projects`. Search still finds it under “State Forms” and “Reports”. Preserve `projectId` when opening an individual record.
 - Show the current link with `aria-current="page"`. Expand its group on navigation without saving that automatic expansion. Remember manual changes per verified account on this browser.
 

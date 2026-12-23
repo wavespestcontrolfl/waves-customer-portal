@@ -3232,7 +3232,7 @@ router.post('/restock-requests/:id/action', requireAdmin, async (req, res, next)
     const body = req.body || {};
     const action = String(body.action || '').toLowerCase();
     const result = await inventoryOperations.updateRestockRequest(req.params.id, {
-      action, note: body.note,
+      action, note: body.note, expectedQuantity: body.expectedQuantity,
       ...(action === 'receive' ? { quantity: body.quantity ?? undefined, unit: body.unit ?? undefined, confirm: body.confirm === true } : {}),
       ...(['receive', 'close_counted'].includes(action) && typeof body.confirmFingerprint === 'string' ? { confirmFingerprint: body.confirmFingerprint } : {}),
     }, { actorId: req.technicianId, source: 'restock_request_receive' });

@@ -55,9 +55,12 @@ jest.setTimeout(60000);
     return { isAdmin: true, technicianId: id };
   }
 
+  // A pending suggestion is found by phone number alone, in a database other suites share: no two customers here share a
+  // number, and no other suite uses this area code.
+  let nextPhone = 1000;
   async function customer(over = {}) {
     const id = randomUUID();
-    const phone = over.phone || `+1202555${String(Math.floor(1000 + Math.random() * 8999))}`;
+    const phone = over.phone || `+1907555${nextPhone += 1}`;
     await db('customers').insert({ id, first_name: 'Fixture', last_name: 'Scheduled', phone, email: `${id}@example.invalid`, property_type: 'residential', ...over });
     created.customers.push(id);
     return { id, phone };

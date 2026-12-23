@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EmailPage from "./EmailPage";
 import { clearEmailDrafts } from "../../lib/emailDrafts";
 
+// Leaving the page sends a held email at once, as at the end of the undo wait.
+const skipUndo = () => fireEvent(window, new Event("pagehide"));
+
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
 const a = { id: "mail-a", gmail_thread_id: "thread-a", from_address: "a@example.invalid", subject: "First fixture", body_text: "First fixture body", is_read: true, received_at: new Date().toISOString() };
 const b = { ...a, id: "mail-b", gmail_thread_id: "thread-b", from_address: "b@example.invalid", subject: "Second fixture", body_text: "Second fixture body" };
@@ -262,6 +265,7 @@ describe("Email workspace feedback and request ownership", () => {
       await screen.findByText(a.body_text);
       fireEvent.change(reply, { target: { value: "Reply to the first email" } });
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
+      skipUndo();
     }
     await open(b);
     await screen.findByText("Loading conversation…");
@@ -351,6 +355,7 @@ describe("Email workspace feedback and request ownership", () => {
     fireEvent.change(within(dialog).getByLabelText("To *"), { target: { value: "recipient@example.invalid" } });
     fireEvent.change(within(dialog).getByLabelText("Message *"), { target: { value: "Unconfirmed fixture email" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
+    skipUndo();
     await within(dialog).findByText("Email send was not confirmed. Your draft is still here.");
     expect(within(dialog).getByLabelText("Message *")).toHaveValue("Unconfirmed fixture email");
     expect(within(dialog).getByRole("button", { name: "Send", exact: true })).toBeDisabled();
@@ -358,6 +363,7 @@ describe("Email workspace feedback and request ownership", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "I checked Sent: it was not sent" }));
     overrides.delete("/api/admin/email/send");
     fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
+    skipUndo();
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Email sent."));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "New email" }));
@@ -375,7 +381,8 @@ describe("Email workspace feedback and request ownership", () => {
       } else await open();
       const field = kind === "compose" ? screen.getByLabelText("Message *") : screen.getByRole("textbox", { name: "Reply", exact: true });
       fireEvent.change(field, { target: { value: "Recovery fixture" } });
-      fireEvent.click(screen.getByRole("button", { name: kind === "compose" ? "Send" : "Send", exact: true }));
+      fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+      skipUndo();
       const feedback = `${kind === "compose" ? "Email" : "Reply"} send was not confirmed. Your draft is still here.`;
       await screen.findByText(feedback);
       fireEvent.click(screen.getByRole("button", { name: `I checked Sent: it was ${outcome === "sent" ? "sent" : "not sent"}`, exact: true }));
@@ -389,6 +396,7 @@ describe("Email workspace feedback and request ownership", () => {
     overrides.set("/api/admin/email/send", () => new Promise((resolve) => { finish = resolve; }));
     mount(); fireEvent.change(await open(a), { target: { value: "Pending first reply" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    skipUndo();
     await open(b);
     await act(async () => finish(await response({}, 503)));
     expect(screen.queryByText("Reply send was not confirmed. Your draft is still here.")).not.toBeInTheDocument();
@@ -457,13 +465,13 @@ describe("Email workspace feedback and request ownership", () => {
     fireEvent.change(message, { target: { value: "First draft" } });
     const send = within(dialog).getByRole("button", { name: "Send", exact: true });
     const failure = "Email send was not confirmed. Your draft is still here.";
-    fireEvent.click(send); await within(dialog).findByText(failure);
+    fireEvent.click(send); skipUndo(); await within(dialog).findByText(failure);
     fireEvent.change(message, { target: { value: "Revised draft" } });
     expect(screen.queryByText(failure)).not.toBeInTheDocument();
     expect(send).toBeDisabled();
     expect(calls("/send")).toHaveLength(1);
     fireEvent.click(within(dialog).getByRole("button", { name: "I checked Sent: it was not sent" }));
-    fireEvent.click(send); await within(dialog).findByText(failure);
+    fireEvent.click(send); skipUndo(); await within(dialog).findByText(failure);
     fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
     expect(screen.queryByText(failure)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "New email" }));
@@ -493,6 +501,7 @@ describe("Email workspace feedback and request ownership", () => {
     mount(); const reply = await open(a);
     fireEvent.change(reply, { target: { value: "Submitted snapshot" } });
     fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+    skipUndo();
     fireEvent.change(reply, { target: { value: "Newer unsent edit" } });
     await act(async () => finish(await response({ success: true, messageId: "fixture-sent" })));
     expect(await screen.findByText("Reply sent. Your newer edits are still here.")).toBeInTheDocument();
@@ -507,6 +516,7 @@ describe("Email workspace feedback and request ownership", () => {
     mount(); const reply = await open(a);
     fireEvent.change(reply, { target: { value: "Submitted snapshot" } });
     fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+    skipUndo();
     await waitFor(() => expect(finishRefresh).toBeDefined());
     expect(reply).toHaveValue("");
     fireEvent.change(reply, { target: { value: "Typed during refresh" } });
@@ -519,6 +529,7 @@ describe("Email workspace feedback and request ownership", () => {
     mount(); const reply = await open(a);
     fireEvent.change(reply, { target: { value: "First reply" } });
     fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+    skipUndo();
     await screen.findByText("Reply sent.");
     expect(reply).toHaveValue("");
     fireEvent.change(reply, { target: { value: "Second reply" } });
@@ -533,6 +544,7 @@ describe("Email workspace feedback and request ownership", () => {
     fireEvent.change(within(dialog).getByLabelText("To *"), { target: { value: "recipient@example.invalid" } });
     fireEvent.change(within(dialog).getByLabelText("Message *"), { target: { value: "Submitted compose" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
+    skipUndo();
     fireEvent.change(within(dialog).getByLabelText("Message *"), { target: { value: "Newer compose edit" } });
     await act(async () => finish(await response({ success: true, messageId: "fixture-sent" })));
     expect(await within(dialog).findByText("Email sent. Your newer edits are still here.")).toBeInTheDocument();

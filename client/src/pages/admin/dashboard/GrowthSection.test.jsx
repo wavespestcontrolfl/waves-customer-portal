@@ -17,6 +17,7 @@ const props = {
   callsBySource: { sources: [] },
   leadsBySource: { sources: [] },
   leadFunnel: { sources: [] },
+  leadReports: { lostReasons: { reasons: [] }, quotePaths: { rows: [] }, consultations: { booked: 0 } },
   kpis: { sales: { conversion: 50, booked: 1, leads: 2 }, membershipsSold: 3 },
   salesCapture: { captured: 100, missed: 100, captureRate: 50, wonCount: 1, lostCount: 1 },
 };
@@ -84,4 +85,13 @@ it('shows this month\'s revenue once, on the revenue card, and leaves monthly du
   cleanup();
   mount({ data });
   expect(screen.getByText('$123 · vs same days last month')).toBeInTheDocument();
+});
+
+it('puts Log cost with the report that counts logged costs', () => {
+  mount({ data });
+  const page = document.body.textContent;
+  const at = (text) => page.indexOf(text);
+  expect(at('Log cost')).toBeGreaterThan(at('Marketing attribution'));
+  expect(at('Log cost')).toBeLessThan(at('Lead funnel'));
+  expect(at('Marketing attribution')).toBeGreaterThan(at('Lead sources'));
 });

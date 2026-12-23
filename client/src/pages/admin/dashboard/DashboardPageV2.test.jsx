@@ -288,6 +288,9 @@ const FIXTURES = {
   "/admin/dashboard/calls-by-source": { sources: [], period: { label: "Month to Date" } },
   "/admin/dashboard/leads-by-source": { sources: [], period: {} },
   "/admin/dashboard/channel-mix": { channels: [] },
+  "/admin/leads/analytics/lost": { reasons: [] },
+  "/admin/leads/analytics/quote-paths": { rows: [] },
+  "/admin/consultations/stats": { booked: 0 },
   "/admin/dashboard/lead-funnel": {
     period: { label: "Month to Date" },
     sources: [
