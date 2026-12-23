@@ -6,8 +6,9 @@ import { visitProductRates } from "../../lib/visit-product-rates";
 // works out every amount (tree-shrub-dose-plan.js); the full product cards (`children`) stay one tap below.
 
 const SCOOP_MAX_LB = 10; // past this the bag is quicker
-const MUTED = { fontSize: 14, color: "var(--text-secondary)" };
-const RED = { fontSize: 14, color: "var(--waves-ring-alert)", marginTop: 4 };
+// Today opens this panel outside the admin shell, where the shell's colors do not exist: each has a backup, as in PROTOCOL_THEME.
+const MUTED = { fontSize: 14, color: "var(--text-secondary, #43546a)" };
+const RED = { fontSize: 14, color: "var(--waves-ring-alert, var(--status-red, #c8312f))", marginTop: 4 };
 const BIG = { fontSize: 20, fontWeight: 700, whiteSpace: "nowrap" };
 
 const countText = (n) => `${Math.floor(n) || ""}${n % 1 ? "½" : ""}`;
@@ -31,12 +32,12 @@ function Section({ title, aside, above, children }) {
         {aside && <span style={MUTED}>{aside}</span>}
       </div>
       {above}
-      <div style={{ border: "1px solid var(--border-default)", borderRadius: 14, overflow: "hidden", display: "grid", gap: 1, background: "var(--border-subtle)" }}>{children}</div>
+      <div style={{ border: "1px solid var(--border-default, #dce5ef)", borderRadius: 14, overflow: "hidden", display: "grid", gap: 1, background: "var(--border-subtle, #e6eff6)" }}>{children}</div>
     </section>
   );
 }
 
-const Row = ({ children }) => <div style={{ padding: "12px 14px", background: "var(--surface-primary)" }}>{children}</div>;
+const Row = ({ children }) => <div style={{ padding: "12px 14px", background: "var(--surface-primary, #fff)" }}>{children}</div>;
 
 const amountText = (dose) => (inScoops(dose) ? scoopText(dose.scoops) : `${dose.lb} lb`);
 const poundsBeside = (dose) => (inScoops(dose) ? `${dose.lb} lb` : null);
@@ -152,8 +153,8 @@ function PropertySizes({ plan, serviceId, request, onSaved }) {
   );
 }
 
-const TANK = { flex: 1, minHeight: 48, borderRadius: 8, fontSize: 16, fontWeight: 500, cursor: "pointer", border: "1px solid var(--border-strong)", background: "var(--surface-primary)", color: "var(--text-primary)" };
-const PICKED = { border: "2px solid var(--waves-ocean)", background: "var(--waves-ice)", color: "var(--waves-ocean)" };
+const TANK = { flex: 1, minHeight: 48, borderRadius: 8, fontSize: 16, fontWeight: 500, cursor: "pointer", border: "1px solid var(--border-strong)", background: "var(--surface-primary, #fff)", color: "var(--text-primary, #1b2c5b)" };
+const PICKED = { border: "2px solid var(--waves-ocean, var(--text-primary, #1b2c5b))", background: "var(--waves-ice, var(--surface-hover, #edf5fb))", color: "var(--waves-ocean, var(--text-primary, #1b2c5b))" };
 function TankPicker({ gallons, onPick }) {
   return (
     <div role="group" aria-label="Tank size" style={{ display: "flex", gap: 8, marginBottom: 8 }}>
@@ -198,7 +199,7 @@ export default function TreeShrubMixSheet({ card, request, onSaved, children }) 
   const { putDown, sold, skip, added, ifSeen } = sortProducts(card);
   const mixes = ifSeen.some(({ product }) => visitProductRates(card.protocol, product).some((rate) => rate.tank));
   return (
-    <UiSurface density="touch" style={{ fontSize: 16, color: "var(--text-primary)", marginTop: 14 }}>
+    <UiSurface density="touch" style={{ fontSize: 16, color: "var(--text-primary, #1b2c5b)", marginTop: 14 }}>
       {putDown.length + sold.length > 0 && (
         <Section title="Put down" aside="Scoop: fill to its 1 lb line">
           {putDown.map(({ product, dose }) => <PutDownRow key={product.id} product={product} dose={dose} plan={plan} />)}
