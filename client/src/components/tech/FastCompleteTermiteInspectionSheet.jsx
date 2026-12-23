@@ -9,11 +9,12 @@
 // /admin/dispatch/:id/complete, so every server rule still runs. The state's
 // report must say what was found, what could not be inspected and why, and that
 // the notice was posted (FS 482.226), so those are always taps, never read from
-// the note. The areas inspected are read from the note and can be tapped off. How
-// far it spread and what the tech recommends stay in the note. No product section:
-// an inspection applies nothing.
+// the note. The areas inspected are read from the note, and its sentences about what
+// was found and what the tech recommends are quoted on the report (which never shows
+// the note itself); each can be tapped off. No product section: an inspection
+// applies nothing.
 import React, { useId, useState } from 'react';
-import { INSPECTION_RESULTS, INSPECTION_TERMITES, TERMITE_INSPECTION_TYPE, foundTermites, inspectionFindings, readInspectionNote } from '../../lib/termite-short-form';
+import { INSPECTION_RESULTS, INSPECTION_TERMITES, TERMITE_INSPECTION_TYPE, foundTermites, inspectionFindings, quotedLines, readInspectionNote } from '../../lib/termite-short-form';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { InspectionCreditToggle } from './FastCompleteReport';
 import { Input } from '../ui';
@@ -53,7 +54,7 @@ function InspectionForm(props) {
   const [offerCredit, setOfferCredit] = useState(true);
   const record = () => ({
     products: [],
-    structuredFindings: { type: TERMITE_INSPECTION_TYPE, values: inspectionFindings({ ...form, areas: heard.areas }) },
+    structuredFindings: { type: TERMITE_INSPECTION_TYPE, values: inspectionFindings({ ...form, heard }) },
     ...(creditShown ? { offerInspectionCredit: offerCredit } : {}),
   });
 
@@ -65,6 +66,7 @@ function InspectionForm(props) {
       slots={PHOTO_SLOTS}
       state={state}
       heardNames={said.areas}
+      reportLines={quotedLines(form.result, said)}
       missing={missingAnswer(form)}
       record={record}
       summary="Termite inspection"

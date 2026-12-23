@@ -268,21 +268,51 @@ const INSPECTED_AREAS = [
   ['Eaves / soffits', /\beaves?\b|\bsoffits?\b/i],
 ];
 
-/** Where the note plainly says the tech looked. `off` holds what the tech tapped off. */
+// The customer's report never shows the note itself, so the sentences that say what
+// was found and what the tech recommends are quoted, word for word, into the fields
+// the report does show. Dictation often runs them together: "tubes on the wall
+// recommend treating it" is split where the advice starts.
+const ADVICE_START = /(?=\b(?:(?:and|so|then|i|we)(?:['’]d)?\s+)*(?:recommend|suggest|advise)(?:ing)?\b)/i;
+const ADVICE = /\b(?:recommend\w*|suggest\w*|advis\w*|should)\b/i;
+const SEEN = /\b(?:termites?|swarmers?|wings|tubes?|tubing|frass|pellets|damaged?|activity|galler(?:y|ies))\b/i;
+// Never quoted: what people said, how to get in, and claims the server refuses on a report.
+const NOT_FOR_REPORT = /\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|said|says|told|asked|codes?|gate|lock\s?box|keypad|combo|combination|pin|pass(?:word|code|phrase)|keys?|alarm|eliminated|eradicated|exterminated|guarantee[ds]?|clear(?:ed)?|resolved|gone|proof|safe|epa|minutes?|hours?)\b|\d{4,}|\$/i;
+const QUOTE_LIMIT = 600;
+
+const asSentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}.`;
+function reportLines(note) {
+  const parts = sentencesOf(note).flatMap((sentence) => sentence.split(ADVICE_START))
+    .map((part) => part.trim().replace(/^(?:(?:and|so|then)\s+)+|[\s,]+(?:and|so|then|i|we)?$/gi, '').trim())
+    .filter((part) => part && !NOT_FOR_REPORT.test(part));
+  const quote = (matches) => [...new Set(parts.filter(matches).map(asSentence))];
+  return { found: quote((part) => SEEN.test(part) && !ADVICE.test(part)), advice: quote((part) => ADVICE.test(part)) };
+}
+const quoted = (lines) => lines.join(' ').slice(0, QUOTE_LIMIT);
+
+/** What the note plainly says: where the tech looked, and the lines the report quotes. `off` holds what the tech tapped off. */
 export function readInspectionNote(note, off = new Set()) {
   const parts = placeClauses(note, { did: INSPECTED, areas: INSPECTED_AREAS });
   // The verb is spent on naming the part, so "looked in the garage" is a place, not a search for something.
   const clauses = parts.map((part) => part.replace(INSPECTED, ' '));
-  return { areas: namesStated(clauses, INSPECTED_AREAS).filter((name) => !off.has(name)) };
+  const kept = (names) => names.filter((name) => !off.has(name));
+  const { found, advice } = reportLines(note);
+  return { areas: kept(namesStated(clauses, INSPECTED_AREAS)), found: kept(found), advice: kept(advice) };
 }
 
-/** The typed termite_inspection record. The note covers how far it spread and what the tech recommends. */
-export function inspectionFindings({ result, termite, checkedAll, notChecked, notice, areas }) {
+/** The lines the report will quote for this result: what was found only counts when something was. */
+export const quotedLines = (result, { found, advice }) => [...(foundTermites(result) ? found : []), ...advice];
+
+/** The typed termite_inspection record. `heard` is readInspectionNote's. */
+export function inspectionFindings({ result, termite, checkedAll, notChecked, notice, heard }) {
+  const { areas, advice } = heard;
+  const extent = foundTermites(result) ? quoted(heard.found) : '';
   return {
     ...(areas.length ? { areas_inspected: areas.join(', ') } : {}),
     areas_not_inspected: checkedAll === 'Yes' ? 'None' : notChecked.trim(),
     termite_type: foundTermites(result) ? termite : 'None observed',
     activity_status: result,
+    ...(extent ? { infestation_extent: extent } : {}),
+    ...(advice.length ? { treatment_recommendation: quoted(advice) } : {}),
     inspection_notice_affixed: notice,
   };
 }

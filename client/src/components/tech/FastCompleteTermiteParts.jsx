@@ -237,11 +237,11 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
 /**
  * The form both sheets show, with the sheet's own questions as `children` between
  * the photos and the customer. `state` is useTermiteForm's, `heardNames` the chips
- * read from the note, `missing` the sheet's own hold ('' when none), `reminder` a
+ * read from the note, `reportLines` the sentences the report quotes from it, `missing` the sheet's own hold ('' when none), `reminder` a
  * line that never holds, `record()` its /complete fields and `picker` its product
  * search, if any.
  */
-export function TermiteVisitForm({ work, placeholder, state, heardNames, reminder, picker = null, children, ...props }) {
+export function TermiteVisitForm({ work, placeholder, state, heardNames, reportLines, reminder, picker = null, children, ...props }) {
   const { service, request, ctx, submission, locked, dictationPending, slots } = props;
   const phase1 = ctx.fastCompletePhase1 === true;
   const { form, setField, off, toggleHeard } = state;
@@ -257,7 +257,8 @@ export function TermiteVisitForm({ work, placeholder, state, heardNames, reminde
           <HandoffAndMessages enabled={phase1} ctx={ctx} />
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={state.appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside placeholder={placeholder} />
-          <HeardSection names={heardNames} off={off} locked={locked} onToggle={toggleHeard} />
+          <HeardSection title="From your note" names={heardNames} off={off} locked={locked} onToggle={toggleHeard} />
+          <HeardSection title="The report will say" columns={1} names={reportLines} off={off} locked={locked} onToggle={toggleHeard} />
           <VisitPhotoReview visit={service} locked={locked} />
           <PhotosSection slots={slots} photos={photos} locked={locked || dictationPending} />
           {needsPhotos && (
@@ -314,10 +315,10 @@ export function ChoiceChips({ title, columns, choices, value, locked, onPick }) 
 }
 
 // What the record will say from the note, so a wrong read can be tapped off.
-function HeardSection({ names, off, locked, onToggle }) {
+function HeardSection({ title, columns, names = [], off, locked, onToggle }) {
   if (!names.length) return null;
   return (
-    <ChoiceSection title="From your note">
+    <ChoiceSection title={title} columns={columns}>
       {names.map((name) => <Chip key={name} label={name} disabled={locked} pressed={!off.has(name)} onClick={() => onToggle(name)} />)}
     </ChoiceSection>
   );

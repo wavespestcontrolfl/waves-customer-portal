@@ -80,8 +80,8 @@ describe('termite inspection short form', () => {
 
   test('each unanswered question holds in turn; the answers are never read from the note', async () => {
     const { body } = await open();
-    note('Active drywood termites in the attic. Posted the notice. Checked everywhere.');
-    expect(document.querySelectorAll('.tech-visit-choice-section [aria-pressed="true"]')).toHaveLength(1); // Customer only
+    note('Active drywood termites in the attic. Posted the notice. Checked everywhere. Recommend treating the attic.');
+    expect(document.querySelectorAll('.tech-visit-choice-section [aria-pressed="true"]')).toHaveLength(2); // Customer, and the quoted advice
     const holds = (text) => { expect(footer().disabled).toBe(true); expect(document.querySelector('.tech-visit-form-area').textContent).toContain(text); };
     answer('What did you find?', 'Active');
     holds('Which termites did you find?');
@@ -98,7 +98,8 @@ describe('termite inspection short form', () => {
     fireEvent.click(footer());
     await screen.findByText('Termite inspection complete');
     const { values } = body().structuredFindings;
-    expect(values).toMatchObject({ termite_type: 'Unknown', activity_status: 'Active infestation', areas_not_inspected: 'Attic past the decking' });
+    expect(values).toMatchObject({ termite_type: 'Unknown', activity_status: 'Active infestation', areas_not_inspected: 'Attic past the decking',
+      infestation_extent: 'Active drywood termites in the attic.', treatment_recommendation: 'Recommend treating the attic.' });
     expect(accepted(values)).toEqual({ ok: true, errors: [], missing: [] });
   });
 

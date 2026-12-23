@@ -175,13 +175,29 @@ describe('termite inspection note and record', () => {
     expect(readInspectionNote('Checked the garage and attic.', new Set(['Attic'])).areas).toEqual(['Garage']);
   });
 
+  test('what was found and what is recommended are quoted for the report, run together or not', () => {
+    const lines = { found: ['Live tubes on the back garage wall.'], advice: ['Recommend a liquid treatment.'] };
+    expect(readInspectionNote('Checked the garage. Live tubes on the back garage wall. Recommend a liquid treatment.')).toMatchObject(lines);
+    expect(readInspectionNote('live tubes on the back garage wall and I recommend a liquid treatment')).toMatchObject({ ...lines, advice: ['I recommend a liquid treatment.'] });
+    expect(readInspectionNote('Annual inspections recommended. Mulch should be pulled back.').advice).toEqual(['Annual inspections recommended.', 'Mulch should be pulled back.']);
+    expect(readInspectionNote('Live tubes on the wall. Recommend treating.', new Set(['Recommend treating.']))).toMatchObject({ found: ['Live tubes on the wall.'], advice: [] });
+    const record = (result) => inspectionFindings({ result, termite: 'Drywood', checkedAll: 'Yes', notChecked: '', notice: 'Yes', heard: { areas: [], ...lines } });
+    expect(record('Active infestation')).toMatchObject({ infestation_extent: lines.found[0], treatment_recommendation: lines.advice[0] });
+    expect(record('No activity')).not.toHaveProperty('infestation_extent');
+    expect(record('No activity')).toHaveProperty('treatment_recommendation');
+  });
+
+  test.each([
+    'Customer told me about termites last year.', 'Gate code 4545, tubes by the gate.', 'Recommend using the lockbox next time.', 'Termites are gone.', 'Recommend calling 9415550100.',
+  ])('never quoted on the report: %j', (note) => { expect(readInspectionNote(note)).toMatchObject({ found: [], advice: [] }); });
+
   test('every result and termite type is one the typed form accepts', () => {
     const accepted = (values) => validateTypedFindings({ type: 'termite_inspection', values, expectedType: 'termite_inspection', enforceRequired: true });
     for (const { value: result } of INSPECTION_RESULTS) for (const { value: termite } of INSPECTION_TERMITES) {
-      expect(accepted(inspectionFindings({ result, termite, checkedAll: 'No', notChecked: 'Attic, decked over', notice: 'Yes', areas: ['Garage'] }))).toEqual({ ok: true, errors: [], missing: [] });
+      expect(accepted(inspectionFindings({ result, termite, checkedAll: 'No', notChecked: 'Attic, decked over', notice: 'Yes', heard: { areas: ['Garage'], found: [], advice: [] } }))).toEqual({ ok: true, errors: [], missing: [] });
     }
     // A type tapped before the result changed to Nothing is dropped, and so is a stale reason.
-    expect(inspectionFindings({ result: 'No activity', termite: 'Drywood', checkedAll: 'Yes', notChecked: 'Attic', notice: 'Yes', areas: [] })).toEqual({
+    expect(inspectionFindings({ result: 'No activity', termite: 'Drywood', checkedAll: 'Yes', notChecked: 'Attic', notice: 'Yes', heard: { areas: [], found: ['Old tubes.'], advice: [] } })).toEqual({
       areas_not_inspected: 'None', termite_type: 'None observed', activity_status: 'No activity', inspection_notice_affixed: 'Yes',
     });
   });
