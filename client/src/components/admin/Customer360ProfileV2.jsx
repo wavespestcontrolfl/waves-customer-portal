@@ -5409,6 +5409,8 @@ function CustomerPaymentHistory({ payments, setRefundPayment }) {
 function InvoiceRow({ inv, customerId }) {
   const paid = inv.status === "paid";
   const alert = invoiceStatusTone(inv) === "alert";
+  // Payments and account credit both lower what is owed.
+  const partLeft = !paid && Number(inv.amount_due) > 0 && Number(inv.amount_due) !== Number(inv.total ?? inv.amount_due);
   return (
     <AdminLink className="c360-invoice-row u-focus-ring flex min-h-[56px] items-center justify-between gap-3 py-2 !no-underline" href={`/admin/invoices?customerId=${encodeURIComponent(customerId)}&invoice=${encodeURIComponent(inv.id)}`}>
       <span className="min-w-0">
@@ -5418,7 +5420,7 @@ function InvoiceRow({ inv, customerId }) {
       <span className="text-right">
         <span className="block text-16 u-nums text-ink-primary">{fmtCurrency(inv.total ?? inv.amount_due)}</span>
         {!paid && <span className={cn("block text-14", alert ? "text-alert-fg" : "text-ink-secondary")}>{statusLabel(inv.status)}</span>}
-        {!paid && Number(inv.amount_paid) > 0 && <span className="block text-14 u-nums text-ink-secondary">{fmtCurrency(inv.amount_due)} left</span>}
+        {partLeft && <span className="block text-14 u-nums text-ink-secondary">{fmtCurrency(inv.amount_due)} left</span>}
       </span>
     </AdminLink>
   );

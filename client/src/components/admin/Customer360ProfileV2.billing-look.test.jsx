@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The Billing tab: a balance that could not be verified never reads as zero, an invoice says only what is unusual
-// about it, and discounts and the referral code close the tab.
+// about it, and lifetime revenue closes the tab.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
@@ -44,7 +44,8 @@ it('calls an unverified balance Unverified, not $0.00', async () => {
 it('names the overdue part of the balance, and only what is unusual about an invoice', async () => {
   const balance = await openBilling({
     billingSummary: { complete: true, openBalance: 160, overdueBalance: 60, overdueCount: 1 },
-    invoices: [invoice('1'), invoice('2', { status: 'overdue', amount_paid: 40, amount_due: 60 })],
+    invoices: [invoice('1'), invoice('2', { status: 'overdue', amount_paid: 40, amount_due: 60 }),
+      invoice('3', { status: 'sent', amount_paid: 0, credit_applied: 25, amount_due: 75 }), invoice('4', { status: 'sent', amount_paid: 0, amount_due: 100 })],
   });
   expect(balance).toHaveTextContent('$160.00');
   expect(balance).toHaveTextContent('$60.00 overdue');
@@ -53,6 +54,8 @@ it('names the overdue part of the balance, and only what is unusual about an inv
   expect(within(partPaid).getByText('Overdue')).toBeInTheDocument();
   expect(partPaid).toHaveTextContent('$100.00');
   expect(partPaid).toHaveTextContent('$60.00 left');
+  expect(screen.getByRole('link', { name: /INV-3/ })).toHaveTextContent('$75.00 left'); // account credit, no payment
+  expect(screen.getByRole('link', { name: /INV-4/ })).not.toHaveTextContent('left');
 });
 
 it('ends with lifetime revenue, and leaves discounts and the referral code to Summary', async () => {
