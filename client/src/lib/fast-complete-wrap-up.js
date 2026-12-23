@@ -319,21 +319,3 @@ export function wrapUpFooterStatus(wrapUp) {
     notes: footerNotesOf(wrapUp.view),
   };
 }
-
-// What the closed Extras row must not hide: who pays, the card, and a time on site already filled in.
-function extrasFactsOf({ choice = {}, payerBanner, activeCardHold, canSkipCardCharge }, isAdmin) {
-  const facts = [];
-  if (payerBanner) facts.push('Billed to someone else');
-  else if (activeCardHold) facts.push('Card hold');
-  else if (canSkipCardCharge) facts.push(normalizeSkipCardCharge(choice.skipCardCharge, { isAdmin }) ? 'Saved card not charged' : 'Charges the saved card');
-  if (isAdmin && String(choice.adjusted || '').trim()) facts.push(`${choice.adjusted} min on site`);
-  return facts;
-}
-
-// The Extras row: how many things need an answer, and its one line of words. `openPromises` are the promises not marked yet.
-export function closeoutExtrasStatus(wrapUp, openPromises = 0) {
-  const view = (wrapUp?.enabled && wrapUp.view) || {};
-  const needs = openPromises + (view.notice ? 1 : 0) + (view.visit1TrappingPrompt ? 1 : 0);
-  if (needs) return { needs, line: needs === 1 ? '1 needs an answer' : `${needs} need an answer` };
-  return { needs, line: extrasFactsOf(view, wrapUp?.isAdmin === true).join(' · ') || 'Nothing needs an answer' };
-}
