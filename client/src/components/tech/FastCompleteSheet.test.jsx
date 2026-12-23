@@ -66,7 +66,7 @@ describe('FastCompleteSheet', () => {
     // A liquid's bare "oz" is a fluid ounce, and a dose under 1 fl oz reads in
     // measuring spoons (0.125 fl oz = ¾ tsp) — never in mL.
     expect(screen.getByRole('button', { name: /LESCO Crosscheck Plus — 2 gal · 1.25 fl oz/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant — ¾ tsp/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant — 2 gal · ¾ tsp/ })).toBeTruthy();
   });
 
   test('tapping a prefilled tile strikes it through (off) instead of removing it; tapping again restores it', async () => {
