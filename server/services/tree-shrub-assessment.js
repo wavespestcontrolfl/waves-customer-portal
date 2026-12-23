@@ -28,9 +28,10 @@ const { dispatchWithFallback } = require('./llm/call');
 const { fastFlashRetryOptions } = require('./lawn-visit-assessment');
 const {
   TECH_FINDING_LABELS, PALM_CROWN_PROMPT_RULE, techFindingsCopyLive, normalizeTechFindings, editText,
-  hideFrozenFindingsInScores, loadFrozenTechFindingsByRecord, withholdScores,
+  hideFrozenFindingsInScores, loadFrozenTechFindingsByRecord,
 } = require('./service-report/tree-shrub-tech-findings');
 const tsLighting = require('./tree-shrub-lighting');
+const { withoutScoreText } = require('./service-report/report-without-scores');
 const {
   validMonth: validWatchMonth, normalizeWatchSignals, watchListPromptBlock,
 } = require('../config/tree-shrub-watch-list');
@@ -1089,14 +1090,6 @@ async function buildTreeShrubAssessmentReportData(service, serviceLine, knex = d
   const assessment = await loadLinkedTreeShrubAssessment(service, knex);
   if (!assessment) return null;
 
-  // Trend: all confirmed assessments up to and including this one.
-  const allRows = await knex('tree_shrub_assessments')
-    .where({ customer_id: service.customer_id, confirmed_by_tech: true })
-    .orderBy('service_date', 'asc').orderBy('created_at', 'asc')
-    .catch(() => []);
-  const idx = allRows.findIndex((r) => String(r.id) === String(assessment.id));
-  const historyRows = idx >= 0 ? allRows.slice(0, idx + 1) : allRows;
-
   const photoRows = await knex('tree_shrub_assessment_photos')
     .where({ assessment_id: assessment.id, customer_visible: true })
     .orderBy('is_best_photo', 'desc').orderBy('quality_score', 'desc').orderBy('photo_order', 'asc')
@@ -1118,37 +1111,15 @@ async function buildTreeShrubAssessmentReportData(service, serviceLine, knex = d
   const visiblePhotos = photos.filter((p) => p.url);
 
   // GATE_TS_TECH_FINDINGS_COPY: a visit whose preview was rejected and re-scored
-  // keeps its hide decisions only in the service record's frozen findings, so
-  // history applies each visit's own (one read, current visit included).
+  // keeps its hide decisions only in the service record's frozen findings.
   const gateOn = techFindingsCopyLive();
-  const frozenByRecord = gateOn ? await loadFrozenTechFindingsByRecord(historyRows, knex) : null;
-  // The read FAILED (not "no decisions"): an earlier visit's hides are unknown,
-  // so its scores are withheld rather than republished, and the artifact is
-  // flagged so no PDF caches it. The current visit's own decisions are in the
-  // service record the report builder already holds.
+  const frozenByRecord = gateOn ? await loadFrozenTechFindingsByRecord([assessment], knex) : null;
+  // The read FAILED (not "no decisions"): the artifact is flagged so no PDF caches it.
   const techFindingsUnavailable = gateOn && frozenByRecord === null;
-  const withFrozenHides = (row, formatted) => {
-    if (!gateOn) return formatted;
-    if (techFindingsUnavailable) return String(row.id) === String(assessment.id) ? formatted : withholdScores(formatted);
-    return hideFrozenFindingsInScores(formatted, frozenByRecord.get(String(row.service_record_id)));
-  };
-  const scores = withFrozenHides(assessment, formatAssessmentScores(assessment));
-  // GATE_TS_LIGHTING (read at call time): each history point also carries the
-  // light its visit was read in, and the payload says the color trend must be
-  // judged against it (buildTrends). Gate off: the points and payload are as before.
-  const lightAware = tsLighting.lightingLive();
-  const trend = historyRows.map((r) => {
-    const s = withFrozenHides(r, formatAssessmentScores(r));
-    return {
-      date: r.service_date,
-      overallScore: s.overallScore,
-      foliageFullness: s.foliageFullness,
-      leafColorVigor: s.leafColorVigor,
-      pestActivity: s.pestActivity,
-      waterHeatStress: s.waterHeatStress,
-      ...(lightAware ? { light: tsLighting.storedVisitLight(r.composite_scores) } : {}),
-    };
-  });
+  const formatted = formatAssessmentScores(assessment);
+  const scores = frozenByRecord
+    ? hideFrozenFindingsInScores(formatted, frozenByRecord.get(String(assessment.service_record_id)))
+    : formatted;
 
   let plantGroups = [];
   try {
@@ -1161,14 +1132,12 @@ async function buildTreeShrubAssessmentReportData(service, serviceLine, knex = d
     assessmentId: assessment.id,
     assessmentDate: assessment.service_date,
     scores,
-    observations: assessment.observations || '',
-    aiSummary: assessment.ai_summary || null,
+    observations: withoutScoreText(assessment.observations || ''),
+    aiSummary: withoutScoreText(assessment.ai_summary) || null,
     photos: visiblePhotos,
     droppedPhotoCount,
     ...(techFindingsUnavailable ? { techFindingsUnavailable: true } : {}),
     plantGroups,
-    trend,
-    ...(lightAware ? { colorTrendLightAware: true } : {}),
     techConfirmedPest: !!assessment.tech_confirmed_pest,
     techConfirmedDisease: !!assessment.tech_confirmed_disease,
   };

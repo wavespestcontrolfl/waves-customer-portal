@@ -18,6 +18,8 @@ describe('sentences that quote a score', () => {
     'Your lawn rating is good.',
     'That’s a 10-point improvement since last visit.',
     'Your lawn earned 85 points.',
+    'Your lawn climbed 8 points on our scale.',
+    'A 10\u2011point improvement.',
     'Condition is at 85%.',
     'Color health is 8/10.',
     'Lawn health is 85 percent.',

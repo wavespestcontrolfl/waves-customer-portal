@@ -16,7 +16,7 @@ const { customerCopyViolations } = require('./technician-report-copy');
 const SCORE_TALK = new RegExp([
   '\\bscor(?:e|es|ed|ing)\\b|\\bratings?\\b|\\brated\\b',
   '\\b\\d{1,3}\\s?(?:/|out of)\\s?100?\\b',
-  '\\d[\\s-]?(?:points?|pts?)\\b(?!\\s+(?:of|along|around|near|by|on|at)\\b)',
+  '\\d[\\s\\u2010-\\u2013-]?(?:points?|pts?)\\b(?!\\s+(?:of entry|along|around|near)\\b)',
   '\\b(?:up|down) \\d{1,3} (?:from|since)\\b',
 ].join('|'), 'i');
 // A sentence about one of the things we scored may keep a number only when it is a plain quantity: a time, a size, a

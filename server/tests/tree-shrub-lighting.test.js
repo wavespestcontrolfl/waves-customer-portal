@@ -20,10 +20,9 @@ const gates = require('../config/feature-gates');
 const {
   VISION_PROMPT, visionPromptText, analyzePhoto, previewTreeShrubAssessment, isValidTreeShrubScores,
   normalizeTreeShrubScores, averageScores, mergePhotoComposites, scoreAndStoreTreeShrubAssessment,
-  storeTreeShrubAssessmentFromReview, buildTreeShrubAssessmentReportData,
+  storeTreeShrubAssessmentFromReview,
 } = require('../services/tree-shrub-assessment');
 const lighting = require('../services/tree-shrub-lighting');
-const { buildTreeShrubReportV2 } = require('../services/service-report/tree-shrub-report-v2');
 const { PALM_CROWN_PROMPT_RULE } = require('../services/service-report/tree-shrub-tech-findings');
 
 const SCORES = {
@@ -229,72 +228,7 @@ describe('gate on: storage (existing composite_scores jsonb, no migration)', () 
   });
 });
 
-describe('the Leaf Color & Vigor trend', () => {
-  // Three visits, color moving 60 -> 70 -> 80; `lights` are the stored composite_scores.light of each.
-  function loaderKnex(lights) {
-    const rows = lights.map((light, n) => ({
-      id: `a${n + 1}`, customer_id: 'c1', service_date: `2026-0${n + 3}-10`, confirmed_by_tech: true,
-      foliage_fullness: 70 + n, leaf_color_vigor: 60 + 10 * n, pest_activity: 75, disease_leaf_spot: 90, water_heat_stress: 75, overall_score: 72 + n,
-      composite_scores: light === undefined ? null : JSON.stringify({ light, photo_lights: [] }),
-    }));
-    const latest = rows[rows.length - 1];
-    return (table) => {
-      const data = table === 'tree_shrub_assessment_photos' ? [] : rows;
-      const b = {
-        where: () => b, orderBy: () => b, limit: () => b,
-        first: () => Promise.resolve(table === 'tree_shrub_assessments' ? latest : null),
-        then: (res) => Promise.resolve(data).then(res),
-        catch: () => Promise.resolve(data),
-      };
-      return b;
-    };
-  }
-  async function trendsFor(lights) {
-    const data = await buildTreeShrubAssessmentReportData({ id: 'r3', customer_id: 'c1', service_date: '2026-05-10' }, 'tree_shrub', loaderKnex(lights));
-    return { data, trends: buildTreeShrubReportV2({ treeShrubAssessment: data }).trends };
-  }
-
-  test('gate off: the color trend stays whatever the light, and the payload has no light key', async () => {
-    const { data, trends } = await trendsFor(['full_sun', 'overcast', 'unknown']);
-    expect(trends.color).toHaveLength(3);
-    expect(data).not.toHaveProperty('colorTrendLightAware');
-    expect(data.trend.every((p) => !('light' in p))).toBe(true);
-    expect((await trendsFor([undefined, undefined, undefined])).trends.color).toHaveLength(3);
-  });
-
-  test('gate on: compatible light keeps the series (sun with sun-and-shadow, overcast with open shade)', async () => {
-    gateOn();
-    expect((await trendsFor(['full_sun', 'full_sun', 'mixed_sun_shade'])).trends.color).toHaveLength(3);
-    expect((await trendsFor(['overcast', 'overcast', 'open_shade'])).trends.color).toHaveLength(3);
-  });
-
-  test('gate on: sun against overcast, unknown, no read and mixed light drop the series, nothing else', async () => {
-    gateOn();
-    for (const lights of [
-      ['full_sun', 'full_sun', 'overcast'],
-      ['overcast', 'overcast', 'full_sun'],
-      ['full_sun', 'full_sun', 'unknown'],
-      ['full_sun', 'full_sun', undefined], // newest visit has no read
-      ['full_sun', undefined, 'full_sun'], // the visit before it has no read
-      ['full_sun', 'full_sun', 'mixed_light'], // the visit's own photos disagree
-      ['mixed_light', 'mixed_light', 'mixed_light'], // mixed light is compared with nothing
-      ['full_sun', 'full_sun', 'low_light'],
-    ]) {
-      const { data, trends } = await trendsFor(lights);
-      expect(data.colorTrendLightAware).toBe(true);
-      expect(trends).not.toHaveProperty('color');
-      expect(trends.overall).toHaveLength(3);
-      expect(trends.foliage).toHaveLength(3);
-      expect(trends.pest).toHaveLength(3);
-      expect(trends.water).toHaveLength(3);
-    }
-  });
-
-  test('gate on: only the latest two visits decide, older mismatches do not', async () => {
-    gateOn();
-    expect((await trendsFor(['overcast', 'full_sun', 'full_sun'])).trends.color).toHaveLength(3);
-  });
-
+describe('the stored visit light', () => {
   test('a non-numeric stored light word is unknown', () => {
     expect(lighting.storedVisitLight(JSON.stringify({ light: 'sunny' }))).toBe('unknown');
     expect(lighting.storedVisitLight('not json')).toBe('unknown');
