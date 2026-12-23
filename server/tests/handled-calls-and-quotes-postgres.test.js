@@ -56,11 +56,11 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
     });
     return id;
   }
-  async function call(customerId, scheduling) {
+  async function call(customerId, scheduling, category) {
     await mockTrx('call_log').insert({
       id: randomUUID(), customer_id: customerId, direction: 'inbound', from_phone: '+12025550123', to_phone: '+12025550100',
       created_at: now, processing_status: 'processed', v2_extraction_status: 'valid',
-      ai_extraction_enriched: JSON.stringify({ caller: { name_full: 'Fixture Caller' }, scheduling }),
+      ai_extraction_enriched: JSON.stringify({ caller: { name_full: 'Fixture Caller' }, scheduling, ...(category ? { service_request: { primary_service_category: category } } : {}) }),
     });
   }
   const asksForToday = { status: 'requested', requested_date_range_start: day, requested_date_range_end: day };
@@ -93,6 +93,24 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
     await visit(id, { source_estimate_id: won, scheduled_date: etDateString(hours(-900)), status: 'completed' });
     await call(id, asksForToday);
     expect(await listHeldVisits(day, { now })).toHaveLength(1);
+  });
+
+  test('a quote for another service leaves the card; one for the service asked about clears it', async () => {
+    const id = await customer();
+    await quote(id, { service_interest: 'Lawn Care' });
+    await call(id, asksForToday, 'pest_general');
+    expect(await listHeldVisits(day, { now })).toHaveLength(1);
+    await quote(id, { service_interest: 'Pest Control' });
+    expect(await listHeldVisits(day, { now })).toHaveLength(0);
+  });
+
+  test('a quote owned through the customer\'s lead clears the card', async () => {
+    const id = await customer();
+    const quoteId = await quote(null);
+    await mockTrx('leads').insert({ id: randomUUID(), customer_id: id, estimate_id: quoteId, first_name: 'Fixture', phone: '+12025550123' });
+    await call(id, asksForToday);
+    expect(await listHeldVisits(day, { now })).toHaveLength(0);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('quote read failed'));
   });
 
   test('another customer\'s quote and a call with no customer clear nothing', async () => {

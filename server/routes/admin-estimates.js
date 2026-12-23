@@ -5144,6 +5144,13 @@ async function acceptanceRecordIdSet(estimates) {
   }
 }
 
+// A list enricher that could not be read: log it and carry on with no rows. Never err.message: a Knex error carries
+// the SQL with its bindings (customer phones).
+const noneOnFailedRead = (what) => (err) => {
+  logger.warn(`[estimates] ${what} read failed (${err?.code || 'no code'})`);
+  return new Map();
+};
+
 // GET /api/admin/estimates — list
 router.get('/', async (req, res, next) => {
   try {
@@ -5234,24 +5241,14 @@ router.get('/', async (req, res, next) => {
       })(),
       acceptanceRecordIdSet(estimates),
       loadSoldByForList(db, estimates),
-      lastCalledAtByEstimateId(db, estimates).catch((err) => {
-        // Never err.message: a Knex error carries the SQL with its bindings (customer phones).
-        logger.warn(`[estimates] call-list lastCalledAt read failed (${err?.code || 'no code'})`);
-        return new Map();
-      }),
+      lastCalledAtByEstimateId(db, estimates).catch(noneOnFailedRead('call-list lastCalledAt')),
       lastCallOutcomeByEstimateId(db, ids).catch((err) => {
         logger.warn(`[estimates] call-list call outcome read failed (${err?.code || 'no code'})`);
         return null;
       }),
-      stillDecidingByEstimateId(db, ids).catch((err) => {
-        logger.warn(`[estimates] call-list still-deciding read failed (${err?.code || 'no code'})`);
-        return new Map();
-      }),
-      handledByEstimateId(db, estimates).catch((err) => {
-        // Nothing reads as handled, so every row and its Follow up stay.
-        logger.warn(`[estimates] handled read failed (${err?.code || 'no code'})`);
-        return new Map();
-      }),
+      stillDecidingByEstimateId(db, ids).catch(noneOnFailedRead('call-list still-deciding')),
+      // On a failed read nothing reads as handled, so every row and its Follow up stay.
+      handledByEstimateId(db, estimates).catch(noneOnFailedRead('handled')),
     ]);
 
     res.json({

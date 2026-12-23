@@ -54,7 +54,8 @@
  *   - the office closed the call's triage cards;
  *   - the office pressed Dismiss on the row (owner 2026-11-01): dismissHeldVisit stamps
  *     call_log.metadata.held_visit_dismissed, and the call never shows again on any day.
- *   - for a day_only row only (owner 2026-12-23): the call's linked customer has the quote to book from.
+ *   - for a day_only row only (owner 2026-12-23): the call's linked customer has the quote to book from,
+ *     for the service the call asked about when both are known (a lawn quote never hides a pest call).
  *     That is a quote that really reached them and is still open, sent before or after the call, or one
  *     they accepted after the call or that still waits for its visit (Quotes chases those). A confirmed
  *     row never clears on a quote: the caller expects that visit.
@@ -343,19 +344,22 @@ async function callsWithAQuote(candidates, now) {
   const calls = candidates.filter((c) => c.kind === 'day_only' && c.call.customer_id).map((c) => c.call);
   if (!calls.length) return new Set();
   try {
-    const { LATEST_HANDOFF_SQL } = require('./call-commitments');
-    const quotes = await db('estimates')
-      .whereIn('customer_id', [...new Set(calls.map((call) => call.customer_id))])
+    const { LATEST_HANDOFF_SQL, ESTIMATE_OWNER_SQL, whereEstimateOwnedByAny } = require('./call-commitments');
+    const { askedServiceLinesRequired, estimatesCoverAskedLines } = require('./call-estimate-service-match');
+    const quotes = await whereEstimateOwnedByAny(db('estimates'), calls.map((call) => call.customer_id))
       .whereIn('status', ['sent', 'viewed', 'accepted'])
       .whereNull('archived_at')
-      .select('estimates.*', db.raw(`${LATEST_HANDOFF_SQL} AS handed_off_at`));
+      .select('estimates.*', db.raw(`${LATEST_HANDOFF_SQL} AS handed_off_at`), db.raw(`${ESTIMATE_OWNER_SQL} AS owner_customer_id`));
     const waiting = await require('./accepted-unscheduled-estimates').findAcceptedUnscheduledIds(db, quotes);
     const answers = (quote, call) => {
       if (quote.status === 'accepted') return new Date(quote.accepted_at) > new Date(call.created_at) || waiting.has(String(quote.id));
       return !!quote.handed_off_at && (!quote.expires_at || new Date(quote.expires_at) > now);
     };
     return new Set(calls
-      .filter((call) => quotes.some((quote) => quote.customer_id === call.customer_id && answers(quote, call)))
+      .filter((call) => estimatesCoverAskedLines(
+        askedServiceLinesRequired(call.ai_extraction_enriched),
+        quotes.filter((quote) => quote.owner_customer_id === call.customer_id && answers(quote, call)),
+      ))
       .map((call) => call.id));
   } catch (err) {
     // Never err.message: a Knex error carries the SQL with its bindings.

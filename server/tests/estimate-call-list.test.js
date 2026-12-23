@@ -645,7 +645,9 @@ describe('what would help a still-deciding customer', () => {
       const src = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
       expect(src).toContain('stillDecidingByEstimateId(db, ');
       expect(src).toContain('stillDeciding: ');
-      expect(src).toContain('still-deciding read failed (${err?.code || \'no code\'})');
+      // The failure is caught and logged by its code only: err.message carries the SQL's bindings.
+      expect(src).toMatch(/stillDecidingByEstimateId\(db, \w+\)\.catch\(/);
+      expect(src).toMatch(/read failed \(\$\{err\?\.code \|\| 'no code'\}\)/);
     }
   });
 });
