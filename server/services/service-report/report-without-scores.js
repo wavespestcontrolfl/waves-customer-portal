@@ -9,13 +9,22 @@
  * "weed suppression is the lowest score at 58%").
  */
 
+const { customerCopyViolations } = require('./technician-report-copy');
+
 const METRIC = '(?:density|weed (?:suppression|control)|colou?r(?: health)?|fungus control|thatch(?: level)?|stress(?:\\s?(?:/|and|&)\\s?damage)?|turf health|lawn health|plant health)';
+const MOVED = '(?:up|down|gain(?:s|ed)?|los(?:es|t)|improved|rose|fell|dropped|climbed|increased|decreased)';
+const POINTS = '\\d{1,3}\\s?(?:points?|pts?)\\b';
 const QUOTES_A_SCORE = new RegExp([
   '\\bscor(?:e|es|ed|ing)\\b',
   '\\b\\d{1,3}\\s?(?:/|out of)\\s?100\\b',
   // A metric beside its percent, in either order. "50% shade" and "20% off" are not scores.
   `\\b${METRIC}\\b[^.!?]{0,40}\\b\\d{1,3}\\s?%`,
   `\\b\\d{1,3}\\s?%[^.!?]{0,12}\\b${METRIC}\\b`,
+  // A change in points ("up 17 points since your first assessment") or a rating. "5 points of entry" is neither.
+  `\\b${MOVED}(?:\\s+(?:by|about|another|roughly))*\\s+[+-]?${POINTS}`,
+  `(?<!\\d)[+-]${POINTS}`,
+  `\\b${POINTS}\\s+(?:higher|lower|better|worse|gain|drop|increase|decrease|improvement|since|from (?:last|your|the) )`,
+  '\\bratings?\\b|\\brated\\b',
 ].join('|'), 'i');
 
 // "St. Augustine" is one sentence, not two.
@@ -23,7 +32,10 @@ const SENTENCE_BREAK = /(?<=[.!?])(?<!\bSt\.)\s+/;
 
 function withoutScoreSentences(text) {
   if (typeof text !== 'string' || !QUOTES_A_SCORE.test(text)) return text;
-  return text.split(SENTENCE_BREAK).filter((sentence) => !QUOTES_A_SCORE.test(sentence)).join(' ').trim();
+  const kept = text.split(SENTENCE_BREAK).filter((sentence) => !QUOTES_A_SCORE.test(sentence)).join(' ').trim();
+  // A sentence taken out can have qualified the one before it ("safe once dry"): what is left passes the customer
+  // copy screen on its own, or none of it shows.
+  return customerCopyViolations(kept).length ? '' : kept;
 }
 
 // The same over a saved JSON value (recommendations): strings are cleaned, emptied list

@@ -24,6 +24,7 @@ const { etDateString } = require('../utils/datetime-et');
 const { renderRequiredSmsTemplate } = require('./sms-template-renderer');
 const visitRuns = require('./lawn-visit-runs');
 const { resolvePropertyCoordinates } = require('./property-coordinates');
+const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const { withoutScoreSentences } = require('./service-report/report-without-scores');
 
 // Structured-output contract for the photo-quality gate (llm/call.js
@@ -275,11 +276,13 @@ async function runBeforeSend(beforeSend) {
   if (beforeSend) return beforeSend();
 }
 
-// The saved between-visit tip, without any sentence that quotes a score.
+// The saved between-visit tip, without any sentence that quotes a score. A tip that fails the customer copy screen is
+// left out.
 function customerTipOf(assessment) {
   let recs = assessment.recommendations;
   try { recs = typeof recs === 'string' ? JSON.parse(recs) : recs; } catch { return ''; }
-  return recs?.customerTip ? withoutScoreSentences(String(recs.customerTip)).trim() : '';
+  const tip = recs?.customerTip ? String(recs.customerTip).trim() : '';
+  return customerCopyViolations(tip).length ? '' : withoutScoreSentences(tip);
 }
 
 const LawnIntelligence = {
