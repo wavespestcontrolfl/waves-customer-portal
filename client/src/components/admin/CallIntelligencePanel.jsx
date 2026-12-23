@@ -149,7 +149,8 @@ export function commitmentStatusTone(c) {
 // different processing state (a Reprocess, the sweep finishing): an OPEN
 // panel reloads with it, so its summary, commitments and next action never
 // lag the transcript beside them (Codex r9 P1).
-export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged, refreshKey = null, defaultOpen = false }) {
+// `children` are the call row's own controls, shown first once the panel is open.
+export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged, refreshKey = null, defaultOpen = false, children = null }) {
   const [open, setOpen] = useState(defaultOpen);
   // A deep link that lands on an already-mounted list (the hash changed to
   // another call) must still open this panel; useState only reads the prop
@@ -225,6 +226,8 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
         <span className="text-14 text-ink-tertiary font-medium">Call intelligence</span>
         <span aria-hidden className="text-14 text-ink-tertiary">{open ? "▾" : "▸"}</span>
       </button>
+
+      {open && <div className="px-2 pb-2 space-y-2 empty:hidden">{children}</div>}
 
       {open && state.status === "loading" && (
         <div className="px-2 pb-2 text-14 text-ink-tertiary" role="status" aria-live="polite">Loading…</div>

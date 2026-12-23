@@ -34,7 +34,8 @@ describe("call source history", () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
     expect(await screen.findByText("Returning caller")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sort by source, ascending" }));
-    expect(await screen.findByText("First call on file")).toBeInTheDocument();
+    expect(await screen.findByText("Earlier caller")).toBeInTheDocument();
+    expect(screen.queryByText(/first call on file|returning caller/i)).not.toBeInTheDocument();
     const detail = screen.getByText(source.basis).closest("details");
     fireEvent.click(detail.querySelector("summary"));
     expect(await screen.findByRole("link", { name: "Invoice · paid" })).toHaveAttribute("href", "/admin/invoices?invoice=invoice-1");
@@ -57,13 +58,63 @@ describe("CallLogTabV2 call sources", () => {
   it("shows an earlier source apart from this call", async () => {
     const calls = [
       { id: "lead", first_name: "Lead", direction: "inbound", answered_by: "human", created_at: "2026-12-02T15:00:00Z",
-        source_evidence: { kind: "unknown", caller_type: "new_lead", label: "New lead", detail: "This call: source unknown", basis: "Unproven." },
+        source_evidence: { kind: "unknown", caller_type: "new_lead", label: "New lead", detail: null, basis: "Unproven." },
         original_source: { kind: "google_business", label: "Google Business Profile", detail: "Maps listing · Venice", basis: "Proven." } },
     ];
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ calls }) })));
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
     expect(await screen.findByText("Originally came from Google Business Profile · Maps listing · Venice")).toBeVisible();
     expect(screen.getByText("New lead")).toBeInTheDocument();
+  });
+});
+
+describe("CallLogTabV2 call row", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  async function showCall(extra, processAnswer = { success: true }) {
+    const processed = [];
+    const call = {
+      id: "call-1", direction: "inbound", from_phone: "+19415550123", answered_by: "human", twilio_call_sid: "CA1",
+      created_at: "2026-12-02T15:00:00Z", recording_available: true, transcription: "Hi, I have ants.", processing_status: "processed", ...extra,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (String(url).includes("/process/")) { processed.push(String(url)); return { ok: true, status: 200, json: async () => processAnswer }; }
+      return { ok: true, status: 200, json: async () => (String(url).includes("/ai/admin/calls") ? { calls: [call] } : {}) };
+    }));
+    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    await screen.findByText("(941) 555-0123");
+    return processed;
+  }
+
+  it("keeps the AI route and Reprocess of a finished call inside the opened call", async () => {
+    const processed = await showCall({ routeDecision: { id: "r1", finalAction: "auto_route", revision: "1" } }, { success: true, skipped: true, reason: "spam" });
+    expect(screen.queryByText(/AI route/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reprocess" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Call intelligence" }));
+    expect(screen.getByText("AI route: auto route")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Right" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reprocess" }));
+    expect(await screen.findAllByText("Processed — classified as spam.")).toHaveLength(1);
+    expect(processed).toEqual([expect.stringContaining("/process/CA1?force=true&operator=true")]);
+  });
+
+  it.each([
+    ["Reprocess", "a failed call", { processing_status: "extraction_failed" }, "/process/CA1?operator=true"],
+    ["Process", "a recording with no transcript", { transcription: null, processing_status: "no_transcription" }, "/process/CA1?operator=true"],
+    ["Reprocess", "a finished call with no transcript or recording", { transcription: null, recording_available: false }, "/process/CA1?force=true&operator=true"],
+  ])("shows %s in the row for %s", async (name, _call, extra, path) => {
+    const processed = await showCall(extra);
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(processed).toEqual([expect.stringContaining(path)]));
+  });
+
+  it("offers no processing button to a login that gets no recording id", async () => {
+    await showCall({ twilio_call_sid: undefined });
+    fireEvent.click(screen.getByRole("button", { name: "Call intelligence" }));
+    expect(screen.queryByRole("button", { name: /process/i })).not.toBeInTheDocument();
   });
 });
 
@@ -179,6 +230,7 @@ describe("CallLogTabV2 route review on a stale decision", () => {
 
   it("sends the displayed decision's id and revision, then reloads the calls on STALE_ROUTE_DECISION", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Call intelligence" }));
     const rightButton = await screen.findByRole("button", { name: /Right/ });
     const loadsBeforeClick = listLoads;
     fireEvent.click(rightButton);
