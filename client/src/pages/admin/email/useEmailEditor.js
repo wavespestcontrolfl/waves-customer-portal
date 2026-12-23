@@ -11,7 +11,7 @@ import {
   updateEmailDrafts,
   updateEmailSendAttempt,
 } from "../../../lib/emailDrafts";
-import { getAdminAuthToken, isSameStaffSessionRenewal } from "../../../lib/adminAuth";
+import { getAdminAuthToken, isStillSignedInWith } from "../../../lib/adminAuth";
 import { composePayload, composeReady, copiesPrint, filledCopies, forwardDraft, restoredCopies, sameCopies, withReply } from "./copies";
 import { adminFetch } from "./emailApi";
 import emailFiles, { dropUploads, uploadsIn } from "./fileUploads";
@@ -280,8 +280,7 @@ function emailSender(draftSession, setSendFeedback) {
     const login = getAdminAuthToken();
     holdEmail(draftSession, slot, () => {
       // Another window can change who is signed in during the wait.
-      const now = getAdminAuthToken();
-      if (now === login || isSameStaffSessionRenewal(login, now)) return sendEmail(...args);
+      if (isStillSignedInWith(login)) return sendEmail(...args);
       setSendFeedback(feedbackFor(args[3], "Not sent, because the sign-in changed. Your draft is still here.", true));
       return false;
     });

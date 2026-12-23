@@ -109,6 +109,17 @@ it.each([["accepted", { success: true, messageId: "m1" }, true], ["refused", { s
   expect(settleHeldEmail()).toBeNull();
 });
 
+it.each([["other", false], ["owner", true]])("sign-out does not go on for a login that changed while it waited (now %s)", async (now, settled) => {
+  localStorage.setItem("waves_admin_token", token("owner", 8e9));
+  let finish;
+  adminFetch.mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ ok: true, status: 200, json: async () => ({ success: true, messageId: "m1" }) }); }));
+  reply(a, "Before I go");
+  const result = settleHeldEmail();
+  localStorage.setItem("waves_admin_token", token(now, 9e9));
+  finish();
+  await expect(result).resolves.toBe(settled);
+});
+
 it("a send that never answers holds sign-out for 15 seconds at most", async () => {
   adminFetch.mockImplementation(() => new Promise(() => {}));
   reply(a, "Slow");

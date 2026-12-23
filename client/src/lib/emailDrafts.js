@@ -1,5 +1,6 @@
 // Local editor recovery only. Gmail drafts and the server's SMS approval queue
 // have different owners and send semantics; neither stores unsent portal edits.
+import { getAdminAuthToken, isStillSignedInWith } from "./adminAuth";
 import { registerReloadHold } from "./reloadHolds";
 
 const STORAGE_KEY = "waves_admin_email_drafts_v1";
@@ -146,13 +147,16 @@ export function sendHeldEmail(session) {
 }
 
 // Sign-out ends the login a held email is sent with, and clears its draft, so it waits for this:
-// null when no email is on its way, else whether it is safe to go (false: not sent, or unclear).
+// null when no email is on its way, else whether it is safe to go (false: not sent, unclear, or someone
+// else signed in meanwhile, whom sign-out must leave alone).
 // The server has long had the request after SETTLE_MS, so a slow Gmail does not hold sign-out.
 const SETTLE_MS = 15000;
 export function settleHeldEmail() {
   sendHeldEmail(activeSession);
   if (!activeSession?.settling) return null;
-  return Promise.race([activeSession.settling, new Promise((resolve) => { setTimeout(resolve, SETTLE_MS, true); })]);
+  const login = getAdminAuthToken();
+  return Promise.race([activeSession.settling, new Promise((resolve) => { setTimeout(resolve, SETTLE_MS, true); })])
+    .then((sent) => sent && isStillSignedInWith(login));
 }
 
 export function undoHeldEmail(session) {
