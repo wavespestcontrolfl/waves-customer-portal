@@ -110,7 +110,9 @@ export const REVIEW_TIME_MISSING_MESSAGE = 'Choose a review request time.';
 
 // Will the completion invoice, and who pays: the schedule row's own facts. A confirmed third-party
 // payer gets the banner and no pay-link row.
-export function wrapUpBilling(service) {
+// `notBilled`: an inspection only, for which the server mints no invoice and charges no card.
+export function wrapUpBilling(service, notBilled) {
+  if (notBilled) return { willInvoice: false, reviewAwaitsPayment: false, payerBanner: null };
   const { willInvoice, reviewAwaitsPayment } = completionInvoicePrediction({ service: service || {}, visitPrice: service?.estimatedPrice });
   const payer = service?.billedToPayer;
   const payerBanner = payer
