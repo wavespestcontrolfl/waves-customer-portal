@@ -1,0 +1,55 @@
+// The bait station map on a visit's Complete service sheet: add, move or retire a
+// station, or place one that has no pin. It opens in the page, as the spray tracer
+// does (owner 2026-10-22), and saves at once (hooks/useStationMapEdits.js). It draws
+// with the full form's own map tool, positions only: a station's status is set on
+// its chip.
+import React, { Suspense } from 'react';
+import { ActionFeedback, Button } from '../ui';
+import { lazyPanel } from '../LazyPanel';
+
+const StationMarkingStep = lazyPanel(() => import('../../pages/admin/SchedulePage').then((module) => ({ default: module.StationMarkingStep })));
+
+const isDark = () => document.documentElement.dataset.adminTheme === 'dark';
+
+function RetireQuestion({ station, onAnswer }) {
+  return (
+    <div role="group" className="tech-station-map-question" aria-label={`Retire station ${station.number}`}>
+      <p className="tech-lane-value">{`Retire station ${station.number}? Techs will stop checking it.`}</p>
+      <div className="tech-station-map-actions">
+        <Button type="button" variant="ghost" className="tech-visit-action" onClick={() => onAnswer(false)}>Keep it</Button>
+        <Button type="button" className="tech-visit-action" onClick={() => onAnswer(true)}>Retire</Button>
+      </div>
+    </div>
+  );
+}
+
+export default function StationMapEditor({ map, locked = false }) {
+  const busy = locked || map.saving;
+  return (
+    <div className="tech-station-map">
+      <Suspense fallback={<p className="tech-visit-muted">Loading the map…</p>}>
+        <StationMarkingStep
+          map={{ available: true, image: map.image }}
+          stations={map.stations}
+          statuses={{}}
+          showStatuses={false}
+          program={map.program}
+          maxStations={map.cap}
+          dark={isDark()}
+          disabled={busy || !!map.retiring}
+          onAddStation={map.add}
+          onMoveStation={map.move}
+          onSetStatus={() => {}}
+          onRemoveStation={map.remove}
+        />
+      </Suspense>
+      {map.error && <ActionFeedback error className="tech-visit-feedback">{map.error}</ActionFeedback>}
+      {map.retiring ? <RetireQuestion station={map.retiring} onAnswer={map.answerRetire} /> : (
+        <div className="tech-station-map-actions">
+          <Button type="button" variant="ghost" className="tech-visit-action" disabled={busy} onClick={map.cancel}>Cancel</Button>
+          <Button type="button" className="tech-visit-action" loading={map.saving} disabled={busy || !map.count} onClick={map.save}>Save map</Button>
+        </div>
+      )}
+    </div>
+  );
+}

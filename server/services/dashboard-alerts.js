@@ -845,9 +845,10 @@ async function collectEstimateDraftsUnsentAlert(alerts, failures) {
   //     since August nothing but the Estimates page showed them. Owner ruling
   //     2026-09-30: unsent drafts are an Action Inbox count, not a bell.
   //     Only drafts that can still be sent count: not archived, not past
-  //     expires_at (the engine stamps 7 days). Other sources stay out: their
-  //     open drafts are mostly months-old intake shells (lead_webhook,
-  //     quote_wizard) that would bury the count.
+  //     expires_at (the engine stamps 7 days). Drafts from other sources
+  //     count when an open lead has waited on one for a day (owner 2026-12-22,
+  //     replacing the Quotes Follow-Up tab); the rest are mostly months-old
+  //     intake shells (lead_webhook, quote_wizard) that would bury the count.
   try {
     const draftQuery = db('estimates as d')
       .leftJoin('customers as c', 'd.customer_id', 'c.id')
@@ -868,21 +869,50 @@ async function collectEstimateDraftsUnsentAlert(alerts, failures) {
     const draftRows = (await draftQuery
       .orderBy('d.expires_at', 'asc')
       .select('d.id')) || [];
-    const count = draftRows.length;
+    const { loadStaleDraftsBucket } = require('./lead-followup-queue');
+    const waiting = withoutInternalTests(await loadStaleDraftsBucket(db, new Date()));
+    const draftIds = [...new Set([...draftRows.map((r) => r.id), ...waiting.map((r) => r.estimateId)])];
+    const count = draftIds.length;
     if (count > 0) {
       alerts.push({
         id: 'estimate_drafts_unsent',
         kind: 'action',
         severity: 'warn',
         count,
-        members: queueMembers(draftRows.map((r) => r.id)),
+        members: queueMembers(draftIds),
         label: `${count} estimate draft${count === 1 ? '' : 's'} waiting to be sent`,
         href: count === 1
-          ? `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(draftRows[0].id)}`
+          ? `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(draftIds[0])}`
           : '/admin/estimates?filter=drafts',
       });
     }
   } catch (err) { failures.push({ id: 'estimate_drafts_unsent' }); logger.error(`[dashboard-alerts] estimate_drafts_unsent: ${err.message}`); }
+}
+
+const withoutInternalTests = (rows) => rows.filter((r) => !INTERNAL_TEST_CUSTOMERS.includes(r.name.toLowerCase()));
+
+async function collectQuietCallersAlert(alerts, failures) {
+  // 9c. Callers from the last 2 to 14 days with no quote and no visit (owner
+  //     2026-12-22: a count here, in place of the Quotes Follow-Up tab). The
+  //     Messages work queue lists them by name.
+  try {
+    const { loadQuietCallersBucket } = require('./lead-followup-queue');
+    const callers = withoutInternalTests(await loadQuietCallersBucket(db, new Date()));
+    const count = callers.length;
+    if (count > 0) {
+      alerts.push({
+        id: 'quiet_callers',
+        kind: 'action',
+        severity: 'warn',
+        count,
+        members: queueMembers(callers.map((r) => r.leadId)),
+        label: `${count} quiet caller${count === 1 ? '' : 's'} with no quote yet`,
+        href: count === 1
+          ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(callers[0].leadId)}`
+          : '/admin/communications#tab=queue',
+      });
+    }
+  } catch (err) { failures.push({ id: 'quiet_callers' }); logger.error(`[dashboard-alerts] quiet_callers: ${err.message}`); }
 }
 
 async function collectAtRiskMrrAlert(alerts, failures) {
@@ -1072,6 +1102,7 @@ async function computeDashboardAlertsUncached({ fresh = false } = {}) {
     { run: (a, f) => collectLeadsAwaitingContactAlert(a, f) },
     { run: (a, f) => collectEstimatesExpiringAlert(a, f) },
     { run: (a, f) => collectEstimateDraftsUnsentAlert(a, f) },
+    { run: (a, f) => collectQuietCallersAlert(a, f) },
     { run: (a, f) => collectAtRiskMrrAlert(a, f) },
     { run: (a, f) => collectAutopayCoverageLowAlert(a, f) },
     { run: (a, f) => collectLeadsUnattributedAlert(a, f) },

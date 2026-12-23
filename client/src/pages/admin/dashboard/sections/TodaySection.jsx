@@ -22,6 +22,7 @@ const CHECK_NAMES = new Map([
   ["leads_awaiting_contact", "people waiting for first contact"],
   ["estimates_expiring", "estimates expiring within 3 days"],
   ["estimate_drafts_unsent", "estimate drafts waiting to be sent"],
+  ["quiet_callers", "quiet callers with no quote yet"],
 ]);
 
 function failedChecksMessage(failures) {

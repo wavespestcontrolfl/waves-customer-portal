@@ -1,0 +1,3 @@
+[
+  {"id":"4240f7fe841a16cc7d8d456f","module":"shared admin","ui":{"file":"client/src/hooks/useStationMapEdits.js","line":80,"handler":"save"},"operation":{"method":"PUT","endpoint":"/admin/dispatch/:param/stations","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"FOXYQHzUMaG_0xUbP4_fo4AZP2bpyvCmPziig7gVsrE","exception":{"review":"Save map on the Complete service sheet: a visit's bait station pins (add, move, retire).","reason":"A person places each pin by tapping the satellite picture where the station is. The Intelligence Bar cannot see or tap that picture, and has no tool for it."}}
+]
