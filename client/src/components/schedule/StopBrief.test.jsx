@@ -2,7 +2,7 @@
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const adminFetch = vi.hoisted(() => vi.fn());
@@ -13,20 +13,46 @@ const VISIT = { id: 'v1', customerId: 'c1', propertyId: 'home-1', address: '12 P
 const brief = (item) => ({ facts: { customer_asked: { items: [{ kind: 'portal_message', at: '2026-12-20T15:00:00Z', ...item }] } } });
 const show = (service) => <MemoryRouter><StopBrief services={[service]} onOpenDetails={vi.fn()} /></MemoryRouter>;
 
+const showMore = () => fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+
 afterEach(() => { cleanup(); adminFetch.mockReset(); });
 
-it.each([[true, 'May be about another home: Skip the back yard'], [undefined, 'Skip the back yard']])(
-  'says on the short row when a request may be for another home (%s)', async (accountWide, text) => {
-    adminFetch.mockResolvedValue(brief({ text: 'Skip the back yard', accountWide }));
-    render(show(VISIT));
-    expect(await screen.findByText(text)).toBeVisible();
-  });
+it('starts closed with only the safety warnings showing, and one tap opens and closes the rest', async () => {
+  adminFetch.mockResolvedValue(brief({ text: 'Skip the back yard', accountWide: true }));
+  render(show({
+    ...VISIT, lastLineServiceDate: '2026-10-28', lastLineServiceNotes: 'Treated lanai', billingLane: { openBalance: 45 },
+    propertyAlerts: [
+      { type: 'gate', text: 'Gate: #4812' }, { type: 'access', text: 'Side gate sticks' }, { type: 'pet', text: 'Dog in backyard' },
+      { type: 'chemical', text: 'Asthma in the home' }, { type: 'service_pref', text: 'Exterior only' }, { type: 'special', text: 'Do not spray: herb bed' },
+    ],
+  }));
+  await act(async () => {});
+  const rest = ['Side gate sticks', 'Dog in backyard', 'Skip the back yard', /Treated lanai/, /#4812/, /\$45/];
+  const warnings = ['Asthma in the home', 'Exterior only', 'herb bed'];
+  const expectClosed = () => {
+    warnings.forEach((text) => expect(screen.getByText(text)).toBeVisible());
+    rest.forEach((text) => expect(screen.queryByText(text)).toBeNull());
+  };
+  expectClosed();
+  showMore();
+  [...warnings, ...rest, /may be about another home/].forEach((text) => expect(screen.getByText(text)).toBeVisible());
+  fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
+  expectClosed();
+});
+
+it('is only the Show more bar on a stop with no safety warning', async () => {
+  adminFetch.mockResolvedValue(brief({ text: 'Skip the back yard' }));
+  render(show({ ...VISIT, propertyAlerts: [{ type: 'access', text: 'Side gate sticks' }] }));
+  await act(async () => {});
+  expect(screen.getByTestId('stop-brief')).toHaveTextContent(/^Show more$/);
+});
 
 it.each([['property', { propertyId: 'home-2' }], ['address', { address: '9 Elm St, Parrish, FL' }]])(
   "drops the old home's request when the visit's %s changes, a late answer included", async (_, moved) => {
     const answers = [];
     adminFetch.mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }));
     const { rerender } = render(show(VISIT));
+    showMore();
     await act(async () => answers[0](brief({ text: 'Old home words' })));
     expect(screen.getByText('Old home words')).toBeVisible();
     rerender(show({ ...VISIT, ...moved }));
@@ -41,6 +67,7 @@ it.each([['property', { propertyId: 'home-2' }], ['address', { address: '9 Elm S
 it('shows a request sent since on the way back to the app, and keeps it when a later read fails', async () => {
   adminFetch.mockResolvedValueOnce(brief({ text: 'Skip the back yard' })).mockResolvedValueOnce(brief({ text: 'Wasps by the garage' }));
   render(show(VISIT));
+  showMore();
   expect(await screen.findByText('Skip the back yard')).toBeVisible();
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   expect(screen.getByText('Wasps by the garage')).toBeVisible();

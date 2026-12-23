@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
-// What a tech needs before the door, on the phone's current stop (owner 2026-12-22): how to get in, the home's notes,
-// what the customer asked for, the last visit and what to collect. The rest of the brief sits behind one tap.
+// The visit's brief on the phone's current stop: how to get in, the home's notes, what to collect, what the customer
+// asked for and past visits. It starts closed behind Show more; only the safety warnings always show (owner 2026-12-23).
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
@@ -9,7 +9,7 @@ import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { formatETDateOnly } from '../../lib/timezone';
-import CustomerAskedSection, { mergedItems } from '../../pages/tech/CustomerAskedSection';
+import CustomerAskedSection from '../../pages/tech/CustomerAskedSection';
 import PastVisitsSection from '../../pages/tech/PastVisitsSection';
 import VisitTextsSection from '../../pages/tech/VisitTextsSection';
 import { fmtMoney, stopCollectSummary, visitMoneySummary } from '../../pages/tech/visitBrief';
@@ -57,9 +57,11 @@ function accessRow(service) {
 }
 
 function lastVisitRow(service, memberBits) {
-  const past = memberBits.map((m) => m.facts?.past_visits).find(Array.isArray);
-  if (past && !past.length) return { key: 'last', label: 'Last visit', text: 'None yet' };
-  const last = past?.[0] || { date: service.lastLineServiceDate, notes: service.lastLineServiceNotes, type: service.lastLineServiceType };
+  const past = memberBits.map((m) => m.facts?.past_visits).filter(Array.isArray);
+  // The visit history below already leads with the last visit.
+  if (past.some((visits) => visits.length)) return null;
+  if (past.length) return { key: 'last', label: 'Last visit', text: 'None yet' };
+  const last = { date: service.lastLineServiceDate, notes: service.lastLineServiceNotes, type: service.lastLineServiceType };
   if (!last.date) return null;
   const day = formatETDateOnly(String(last.date).slice(0, 10), { month: 'short', day: 'numeric' });
   return { key: 'last', label: 'Last visit', text: [day, last.notes || last.type].filter(Boolean).join('. '), clamp: true };
@@ -76,11 +78,9 @@ function moneyRow(services) {
 
 function briefRows(services, memberBits) {
   const primary = services[0];
-  const asked = mergedItems(memberBits)[0];
   return [
     accessRow(primary),
     ...visitNoteRows(primary),
-    asked && { key: 'asked', label: 'Asked', text: asked.accountWide ? `May be about another home: ${asked.text}` : asked.text, clamp: true },
     lastVisitRow(primary, memberBits),
     moneyRow(services),
   ].filter(Boolean);
@@ -106,25 +106,25 @@ function MoreBrief({ services, memberBits, byService, failed, fullBriefHref, onO
 export default function StopBrief({ services, fullBriefHref, onOpenDetails }) {
   const [open, setOpen] = useState(false);
   const { byService, failed } = useStopBriefs(services);
-  // Opened, the full request and visit history below take the place of their short rows.
-  const shownInFull = (key) => open && (key === 'asked' || (key === 'last' && memberBits.some((m) => m.facts?.past_visits?.length)));
   const memberBits = services.map((service) => ({ service, facts: byService[service.id]?.brief?.facts }));
+  // Closed, only a sensitivity, a service instruction or "Do not spray" shows.
+  const rows = open ? briefRows(services, memberBits) : visitNoteRows(services[0]).filter((row) => row.warn);
   return (
     <div className="stop-brief" data-testid="stop-brief">
-      <dl>
-        {briefRows(services, memberBits).filter((row) => !shownInFull(row.key)).map(({ key, label, text, warn, clamp }) => (
+      {rows.length > 0 && <dl>
+        {rows.map(({ key, label, text, warn, clamp }) => (
           <div key={key} className={warn ? 'stop-brief-row stop-brief-row--warn' : 'stop-brief-row'}>
             <dt>{label}</dt>
             <dd className={clamp ? 'stop-brief-clamp' : undefined}>{text}</dd>
           </div>
         ))}
-      </dl>
+      </dl>}
       {open && (
         <MoreBrief services={services} memberBits={memberBits} byService={byService} failed={failed}
           fullBriefHref={fullBriefHref} onOpenDetails={onOpenDetails} />
       )}
       <button type="button" className="stop-brief-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'Show less' : 'Everything else'}
+        {open ? 'Show less' : 'Show more'}
         <ChevronDown size={18} aria-hidden="true" style={open ? { transform: 'rotate(180deg)' } : undefined} />
       </button>
     </div>
