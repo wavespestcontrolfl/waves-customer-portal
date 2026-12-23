@@ -201,7 +201,7 @@ function buildLawnInsightCards({ categories = [], water = {}, mowing = null, gra
   if (weed && (weed.status === 'watch' || weed.status === 'needs_attention')) {
     cards.push({
       category: 'weeds', status: weed.status, confidence: 'ai_supported',
-      headline: weed.status === 'needs_attention' ? 'Weed pressure is climbing' : 'A little weed activity to keep ahead of',
+      headline: weed.status === 'needs_attention' ? 'Noticeable weeds in the lawn' : 'A little weed activity to keep ahead of',
       whatWeSaw: 'Weeds competing with the turf in places.',
       whyItMatters: 'Weeds spread fastest when the turf is thin or stressed.',
       wavesAction: has('pre_emergent')

@@ -179,7 +179,7 @@ describe('admin report preview: the builder issues no write', () => {
     const data = await buildReportV1Data(previewService(), null, knex, { ...OPTS, preview: true });
     expect(writes).toEqual([]);
     expect(data.reportV2.copyV6).toBeTruthy();
-    expect(data.reportV2.copyV6.headline).toBe(data.reportV2.snapshot.statusHeadline);
+    expect(data.reportV2.copyV6).toHaveProperty('whatWeDid');
     expect(data.lawnAssessment.weekWeatherUncacheable).not.toBe(true);
   });
 

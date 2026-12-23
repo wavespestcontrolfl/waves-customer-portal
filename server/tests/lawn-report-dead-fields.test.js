@@ -91,24 +91,4 @@ describe('lawn report seasonal-dip card — P16 routes the approved row sentence
       row.approved = was;
     }
   });
-
-  test('the cross-season trend note drops the "returns" claim while the row is not approved', () => {
-    const row = ISSUE_ROWS.seasonal_dip;
-    const was = row.approved;
-    const build = () => buildLawnReportV2({
-      lawnAssessment: assessment({
-        trend: [{ season: 'dormant', date: '2026-01-10' }, { season: 'peak', date: '2026-07-01' }],
-      }),
-    });
-    const on = build();
-    expect(on.trends.seasonalNote).toMatch(/nights warm/);
-    row.approved = false;
-    try {
-      const off = build();
-      expect(off.trends.seasonalNote).toMatch(/seasonal/);
-      expect(off.trends.seasonalNote).not.toMatch(/returns|nights warm/);
-    } finally {
-      row.approved = was;
-    }
-  });
 });

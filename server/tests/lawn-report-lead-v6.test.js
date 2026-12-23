@@ -1,5 +1,5 @@
 // The v6 copy writer's fields (P14, the lawn v6 copy) on the lawn LEAD:
-// headline replaces the lead's headline when present and whatWeDid is the ONLY
+// its headline is never read (it was a verdict from the score), whatWeDid is the ONLY
 // applied source, whatToExpect and watching are new lead fields, every field keeps
 // the lead's own caps and watering-wording rule, the word budget has a drop
 // order for them, and the carrier (reportV2.copyV6) never reaches the payload.
@@ -68,10 +68,10 @@ describe('deriveLawnLead with the v6 writer fields', () => {
     for (const junk of [null, undefined, [], 'x', 0]) expect(Object.keys(deriveLawnLead(reportOf(), { copyV6: junk }))).toEqual(Object.keys(lead));
   });
 
-  test('headline and whatWeDid replace the lead sources; whatToExpect and watching are new lead fields', () => {
+  test('whatWeDid replaces its lead source and the headline does not; whatToExpect and watching are new lead fields', () => {
     const lead = deriveLawnLead(reportOf(), { copyV6: V6 });
     expect(lead).toEqual({
-      headline: V6.headline,
+      headline: 'Stable — watching weeds',
       why: null,
       applied: V6.whatWeDid,
       yourPart: ['Raise your mower to 4 inches this week.'],
@@ -178,7 +178,7 @@ describe('the hand-off never reaches the payload', () => {
 
   test('the lead carries the fields, and no copyV6 key ever appears in the payload', () => {
     const out = applyLawnReportReconciliation(payload(V6), dynamic());
-    expect(out.reportV2.lead).toMatchObject({ headline: V6.headline, applied: V6.whatWeDid, whatToExpect: V6.whatToExpect, watching: V6.watching });
+    expect(out.reportV2.lead).toMatchObject({ headline: 'Stable — watching weeds', applied: V6.whatWeDid, whatToExpect: V6.whatToExpect, watching: V6.watching });
     expect(Object.prototype.hasOwnProperty.call(out.reportV2, 'copyV6')).toBe(false);
     expect(JSON.stringify(out)).not.toContain('copyV6');
   });
