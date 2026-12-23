@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fieldLabel, labelsIn, percentProblem, rowCount, settingTitle, sizeLabel, toStored, toTyped, unitOf, valueText } from "./pricingWords";
+import { fieldLabel, labelsIn, percentProblem, rowCount, settingFacts, settingTitle, sharedColumns, sizeLabel, toStored, toTyped, unitOf, valueText } from "./pricingWords";
 
 const ranges = (key, limits, name) => limits.map((limit, index) => sizeLabel(key, limits.map((value) => ({ [name]: value })), index, name));
 
@@ -63,4 +63,19 @@ describe("percents", () => {
   it.each([[0, 0.2, true], [1, 0.2, true], [2.9, 0.2, true], [99.9, 0.2, true], [0.2, 0.2, false], [0.2, 0, false], [100, 0.2, false], [-5, 0.2, false], [0.5, 0.004, true]])("%s over a stored %s is a percent: %s", (typed, stored, fine) => {
     expect(percentProblem(typed, stored) === "").toBe(fine);
   });
+});
+
+it("sums up a closed setting by its first two prices, with percents and no bare counts", () => {
+  const facts = (config_key, data) => settingFacts({ config_key, data });
+  expect(facts("pest_base", { base: 112, floor: 89, note: "x" })).toBe("Starting price $112 · Lowest price $89");
+  expect(facts("global_margin_floor", { value: 0.35, unit: "ratio" })).toBe("Share of the price 35%");
+  expect(facts("termite_annual_plan", { bracket_floor: 10 })).toBe("");
+  expect([facts("lawn_st_augustine", [[0, 35]]), facts("new_fee", null)]).toEqual(["", ""]);
+});
+
+it("lines up groups that hold the same one or two numbers, and no others", () => {
+  expect(sharedColumns([{ seasonal9: 77, monthly12: 69 }, { seasonal9: 80, monthly12: 72 }])).toEqual(["seasonal9", "monthly12"]);
+  expect(sharedColumns([{ a: 1 }, { b: 1 }])).toBeNull();
+  expect(sharedColumns([{ a: 1, b: 2, c: 3 }, { a: 1, b: 2, c: 3 }])).toBeNull();
+  expect(sharedColumns([{ a: 1 }])).toBeNull();
 });

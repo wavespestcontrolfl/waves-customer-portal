@@ -120,7 +120,7 @@ describe("a price box", () => {
     await unlocked();
   });
 
-  it("is a switch for yes or no, and a dash where nothing is stored", async () => {
+  it("is a switch for yes or no, and leaves out what is not stored", async () => {
     await open("Labor & fees", "Trip");
     const rows = within(screen.getByRole("table")).getAllByRole("row");
     expect(within(rows[2]).getAllByRole("cell")[0]).toHaveTextContent("Over 1,000 sq ft");
@@ -130,8 +130,8 @@ describe("a price box", () => {
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0].data.ladder[1]).toEqual({ sqft: null, price: 12, custom: false });
     cleanup();
-    await open("WaveGuard", "lawn care");
-    expect(screen.getByRole("row", { name: /lawn care/ })).toHaveTextContent("—"); // no flat credit stored
+    await open("WaveGuard", "Lawn care");
+    expect(screen.queryByText("Credit")).not.toBeInTheDocument(); // no flat credit stored, so no row for it
   });
 
   it("comes without a one-tap row delete or a row of zeros", async () => {
@@ -157,7 +157,7 @@ describe("a percent box", () => {
   });
 
   it("saves nothing for the old way to type it, says what to type, and takes the percent after that", async () => {
-    await open("WaveGuard", "Service discount rules");
+    await open("WaveGuard", "Discounts by service");
     type(screen.getByTitle("Click to edit"), "0.2");
     expect(screen.getByRole("alert")).toHaveTextContent("Type a percent, such as 20 for 20%");
     expect(screen.getByRole("spinbutton")).toHaveValue(0.2);
@@ -328,6 +328,55 @@ describe("a save and the rest of the tab", () => {
   });
 });
 
+describe("a closed row", () => {
+  const twoFees = () => {
+    const lists = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => String(url).endsWith("/pricing-config")
+      ? reply({ configs: [{ config_key: "test_fees", name: "Test fees", category: "global", data: stored.setting }, { config_key: "other_fees", name: "Other fees", category: "global", data: { fee: 7 } }] })
+      : lists(url, options)));
+  };
+  const row = (name) => screen.getByRole("button", { name: new RegExp(`^${name}`) });
+
+  it("saves the price that was being typed when its row closes, also when the tap does not move the focus", async () => {
+    twoFees();
+    show();
+    await openFees();
+    await waitFor(() => expect(screen.queryAllByTitle("Click to edit")).toHaveLength(0)); // a list starts closed
+    fireEvent.click(row("Test fees"));
+    await unlocked();
+    type(cell("Trip"), "55", "a");
+    fireEvent.click(row("Other fees"));
+    await waitFor(() => expect(saves.map(({ data }) => data.trip)).toEqual([55]));
+    expect(row("Test fees")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("says that it holds a text edit that is not saved", async () => {
+    twoFees();
+    show();
+    await openFees();
+    fireEvent.click(row("Test fees"));
+    await unlocked();
+    tap("Edit as text");
+    fireEvent.change(screen.getByLabelText("Setting as text"), { target: { value: '{"trip":51}' } });
+    fireEvent.click(row("Other fees"));
+    expect(row("Test fees")).toHaveTextContent("Text edit not saved");
+    fireEvent.click(row("Test fees"));
+    expect(screen.getByLabelText("Setting as text")).toHaveValue('{"trip":51}');
+  });
+
+  it.each([
+    [{}, "Up to 15% off · Counts toward tier"],
+    [{ max_discount_pct: null }, "Full tier discount · Counts toward tier"],
+    [{ exclude_from_pct_discount: true, tier_qualifier: false, flat_credit: "10.00", flat_credit_min_tier: "gold" }, "No percent off · $10 credit, Gold and up"],
+  ])("names what a discount does: %j", async (change, facts) => {
+    stored.rule = { ...stored.rule, ...change };
+    show();
+    openService("WaveGuard");
+    fireEvent.click(await screen.findByRole("button", { name: "Lawn care" })); // the only rule starts open
+    expect(screen.getByText(facts)).toBeInTheDocument();
+  });
+});
+
 describe("a save seen from another list", () => {
   it("shows one policy in the rules and in the setting that the server keeps equal, whichever was saved", async () => {
     stored.setting = { tier_qualifier: true };
@@ -340,7 +389,8 @@ describe("a save seen from another list", () => {
     show();
     search("tier qualifier");
     await screen.findByRole("button", { name: "Test fees", expanded: true });
-    const rule = () => screen.getByRole("switch", { name: "lawn care counts toward tier" });
+    expect(screen.getByRole("button", { name: "Lawn care", expanded: true })).toBeInTheDocument();
+    const rule = () => screen.getByRole("switch", { name: "Lawn care: Counts toward tier" });
     const setting = () => screen.getByRole("switch", { name: "Tier qualifier" });
     const policies = () => [rule(), setting()].map((box) => box.getAttribute("aria-checked"));
     await waitFor(() => expect(rule()).toBeEnabled());
@@ -362,7 +412,7 @@ describe("a save seen from another list", () => {
     openService("Price history");
     await act(async () => {}); // a read that does not wait for the save ends here, without it
     await act(async () => held[0]());
-    expect(await screen.findByText("test fees")).toBeInTheDocument();
+    expect(await screen.findByText("Test fees")).toBeInTheDocument();
   });
 });
 
@@ -376,7 +426,7 @@ describe("lawn prices and discount rules", () => {
     type(prices()[0], "75");
     await waitFor(() => expect(saves).toHaveLength(1));
     await unlocked();
-    expect(prices().map((button) => button.textContent)).toEqual(["75", "90"]);
+    expect(prices().map((button) => button.textContent)).toEqual(["$75", "$90"]);
     search("75");
     expect(prices()).toHaveLength(2);
     search("70");
@@ -392,7 +442,7 @@ describe("lawn prices and discount rules", () => {
     stored.lawn = [{ ...stored.lawn[0], monthly_price: "51.00" }, { ...stored.lawn[1], monthly_price: "95.00" }];
     await act(async () => held[0]());
     await waitFor(() => expect(prices()).toHaveLength(2));
-    expect(prices().map((button) => button.textContent)).toEqual(["51", "95"]);
+    expect(prices().map((button) => button.textContent)).toEqual(["$51", "$95"]);
     expect(saves).toHaveLength(1);
   });
 
@@ -400,8 +450,8 @@ describe("lawn prices and discount rules", () => {
     const held = heldAnswers();
     await open("Lawn", "Monthly lawn prices");
     type(prices()[0], "55");
-    tap("Bermuda");
-    expect(prices().map((button) => button.textContent)).toEqual(["64"]);
+    fireEvent.click(screen.getByRole("tab", { name: "Bermuda" }));
+    expect(prices().map((button) => button.textContent)).toEqual(["$64"]);
     await act(async () => held[0]());
     expect(saves).toEqual([{ path: "/lawn-brackets/st_augustine", brackets: [{ sqft_bracket: 5000, tier: "standard", monthly_price: 55 }] }]);
   });
@@ -415,14 +465,14 @@ describe("lawn prices and discount rules", () => {
   });
 
   it("shows the discount the database kept, and a refused one not at all", async () => {
-    await open("WaveGuard", "Service discount rules");
+    await open("WaveGuard", "Discounts by service");
     answer = () => { stored.rule = { ...stored.rule, max_discount_pct: "0.13" }; return reply({ success: true }); };
     type(screen.getByTitle("Click to edit"), "12.5");
     await waitFor(() => expect(screen.getByTitle("Click to edit")).toHaveTextContent("13%"));
 
     answer = () => reply({ error: "tier_qualifier must be a boolean" }, 400);
-    fireEvent.click(screen.getByRole("switch", { name: "lawn care counts toward tier" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Lawn care: Counts toward tier" }));
     expect(await screen.findByText("Save failed: Discount rules. tier_qualifier must be a boolean")).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "lawn care counts toward tier" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Lawn care: Counts toward tier" })).toBeChecked();
   });
 });
