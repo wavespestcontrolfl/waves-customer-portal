@@ -49,7 +49,9 @@ jobs:
       - name: Tests related to this push
         run: node scripts/run-related-tests.js --strict --base origin/main --head HEAD
       # Rules about the whole repo. No changed file leads to them, so the step above misses them, and `tests` finds them
-      # only after the review: 14 of the 65 failed runs on 2026-12-22. Side by side, and each failure prints.
+      # only after the review: 17 of the 65 failed runs on 2026-12-22. Side by side, and each failure prints.
+      # The server's are found by what they do, list source folders, so a new one needs no line here. Seven slow ones are
+      # left to `tests`: this step takes 139 seconds without them and took 194 with them.
       - name: Rules about the whole repo
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
@@ -63,7 +65,10 @@ jobs:
           rule . npm run -s check:ib-coverage
           rule . node scripts/build-ib-admin-read-catalog.js --check
           rule . node scripts/check-changed-complexity.js --base origin/main --head HEAD --strict
-          rule server npx jest --ci --silent --maxWorkers=2 -- -ratchet ci-db-suites-reached source-guard suppression-key-guard
+          rule server bash -c 'set -o pipefail
+            files=$( (ls tests/*ratchet*.test.js && grep -lE "readdirSync\(|git (ls-files|grep)" tests/*.test.js) |
+              grep -vE "booking-insert-contract|write-gate-contract|lawn-expectations|lead-writer-registry|insider-heroes|pre-push-round-log|public-contract-names" | sort -u) &&
+            npx jest --ci --silent --maxWorkers=3 --runTestsByPath $files'
           rule client npx vitest run admin-ui-standard-guard LazyPanel.guard file-names
           failed=0
           for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
