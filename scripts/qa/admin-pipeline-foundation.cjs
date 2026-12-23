@@ -476,8 +476,7 @@ async function main() {
         /opacity-50/,
         `active source row rendered opacity-50 at ${width}`,
       );
-      const analytics = tabs.getByRole("button", { name: "Analytics", exact: true });
-      await analytics.click();
+      const sources = tabs.getByRole("button", { name: "Sources", exact: true });
       await page.getByText("Channel comparison").waitFor();
       await page.getByText("Organic", { exact: true }).waitFor();
       // A long wait reads as days, and a lost reason in words, never as a stored code.
@@ -500,7 +499,7 @@ async function main() {
           `Selected ${label} tab at ${width}`,
         );
       }
-      await assertCurrentTab(analytics, "Analytics");
+      await assertCurrentTab(sources, "Sources");
       const analyticsShot = path.join(output, `leads-analytics-${width}.png`);
       await page.screenshot({ path: analyticsShot, fullPage: true });
       report.screenshots.push(analyticsShot);
@@ -520,10 +519,10 @@ async function main() {
         ),
         `Leads overflow at ${width}`,
       );
-      const followUp = tabs.getByRole("button", { name: "Follow-Up", exact: true });
+      const followUp = tabs.getByRole("button", { name: "Followup", exact: true });
       await followUp.click();
       await page.getByText("No unanswered hot clicks right now.", { exact: true }).waitFor();
-      await assertCurrentTab(followUp, "Follow-Up");
+      await assertCurrentTab(followUp, "Followup");
       assert.deepEqual(await page.getByTestId("lead-followup-panel").evaluate(visibleTypography), []);
       if (leadsOnly) {
         report.scenarios.push({

@@ -1102,13 +1102,12 @@ function fmtDateTime(value) {
   }
 }
 
-// The page's one tab row. Follow-Up, Sources and Analytics are parts of Leads (`leadsTab` in the address).
+// The page's one tab row. Followup and Sources are parts of Leads (`leadsTab` in the address).
 const PIPELINE_SECTIONS = [
   { key: "leads", label: "Leads" },
-  { key: "followup", label: "Follow-Up" },
+  { key: "followup", label: "Followup" },
   { key: "estimates", label: "Estimates" },
   { key: "sources", label: "Sources" },
-  { key: "analytics", label: "Analytics" },
 ];
 function PipelineCommandHeader({
   activeTab,
@@ -4795,7 +4794,7 @@ function EstimatesWorkspace() {
     setActiveTab(tab);
     const next = new URLSearchParams(searchParams);
     [...PREFILL_PARAM_KEYS, "leadsTab", "followup"].forEach((k) => next.delete(k));
-    // A bell link to Follow-Up also names its lead. The Leads tab then opens on the whole list, not on that one lead.
+    // A bell link to Followup also names its lead. The Leads tab then opens on the whole list, not on that one lead.
     if (leadsPartFromParams(searchParams)) next.delete("lead");
     if (key === "leads") next.delete("tab");
     else next.set("tab", tab);
