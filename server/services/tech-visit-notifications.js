@@ -655,6 +655,7 @@ async function pushCard(notice, { checkCurrent = null, liveBody = null, failClos
       url: notice.url || '/tech',
       tag: `visit-${notice.visitId}`,
       priority: 'high',
+      alertRef: require('./shown-alerts').alertRef('card', notice.cardId || []),
     };
     let verified = new Map();
     const beforeHandoff = async () => {
@@ -986,6 +987,7 @@ async function flushHeldAutoDispatchPushes({ runId = null, tag }) {
         url: '/admin/today',
         tag,
         priority: 'high',
+        alertRef: require('./shown-alerts').alertRef('card', ids),
       }));
     } catch (err) {
       logger.warn(`[tech-visit-notifications] auto-dispatch summary push failed for tech ${technicianId}: ${err.message}`);
@@ -1236,9 +1238,9 @@ async function stillAssignable(technicianId, conn) {
 async function sendBundle(technicianId, rows, token, { pastLongestWait }) {
   const plan = await bundlePlan(technicianId, rows, db);
   if (!plan.length) return false;
-  const push = bundlePush(plan);
-  const copy = pushCopy(plan);
   const ids = rows.map((row) => row.id);
+  const push = { ...bundlePush(plan), alertRef: require('./shown-alerts').alertRef('card', ids) };
+  const copy = pushCopy(plan);
   let delivered = 0;
   let changed = false;
   let lost = false;

@@ -5766,7 +5766,8 @@ a rate-review notice not stamped delivered (a draft, a send in flight,
 or a send whose outcome is uncertain) is a generic 404, never counted
 or flipped to viewed),
 `/api/public/products` (read-only export; returns only active +
-customer_visibility=public + content_status=approved_for_public products;
+customer_visibility=public + content_status=approved_for_public products,
+never a restricted_use one;
 excludes pricing, vendor, SKU, dilution, MOA, inventory fields),
 `/api/service-outlines/:token` (approved/sent/viewed packets only,
 43-char base64url token format gate, 60 req/min read limit, 120 req/min
@@ -11743,3 +11744,7 @@ Bait station map edited on a visit's Complete service sheet (owner 2026-12-23; `
 Office messages for a technician (`technicians.can_use_office_messages`, off for everyone, set on the Team tab, owner 2026-12-22, migration `20261222191000_technicians_can_use_office_messages.js`; `server/services/tech-messages.js`, `server/middleware/technician-scope.js`, `server/routes/ai-assistant.js`): staff routes only, no public `/:token` route, body or token changes. With it off a technician gets the same `403` as before. With it on:
 - `GET /api/ai/admin/calls` answers a technician without job applicant calls, the month's totals by lead source, or the call's provider and lead ids. An admin's answer is unchanged.
 - `PUT /api/ai/admin/escalations/:id` lets a technician send `status: "resolved"` only; any other change answers `403`, and a chat about a bill or payment answers `404`.
+
+Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown-alerts.js`): not a public route, listed because its router also serves the public VAPID key.
+- Staff-only `POST /api/admin/push/handled-alerts` (staff sign-in, technician or admin). Body `{ keys }`: the `alertKey` ids a Waves Admin iPhone still shows, 500 at most. Answers `{ handled }`: those of the signed-in person's own phones whose alert is read, done, dismissed or out of the feed. Unknown keys and another person's keys are left out, with no error.
+- `POST /api/admin/push/native-subscribe` also takes the optional `clearsAlerts: true` (Waves Admin 1.13 and later).

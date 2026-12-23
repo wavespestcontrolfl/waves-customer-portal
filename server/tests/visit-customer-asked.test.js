@@ -997,3 +997,41 @@ describe('customerAskedFacts: failures and caps', () => {
     expect([...times].sort((a, b) => b - a)).toEqual(times);
   });
 });
+
+describe('customerAskedFacts: only what was said since the last completed service', () => {
+  const VISIT = { ...SVC, scheduled_date: '2026-11-27' };
+  const rows = [
+    formRow({ description: 'Wasps on the porch', created_at: '2026-11-24T15:00:00.000Z' }),
+    formRow({ description: 'Ants last month', created_at: '2026-10-02T15:00:00.000Z' }),
+    { subject: 'Reschedule', source: 'customer_portal_reschedule', created_at: '2026-10-01T15:00:00.000Z', description: 'Appointment svc-1: Pest on 2026-11-20\nCustomer notes: Mornings are better' },
+  ];
+  const messages = [
+    // 11:30 PM Eastern on Nov 22, the day before the service, though Nov 23 in UTC; then the morning of the service day.
+    { body: 'Please skip the shed', created_at: '2026-11-23T04:30:00.000Z' },
+    { body: 'Dog will be inside', created_at: '2026-11-23T14:00:00.000Z' },
+  ];
+  let lastDay;
+  beforeEach(() => {
+    process.env.GATE_PORTAL_MESSAGES = 'true';
+    lastDay = jest.spyOn(require('../services/tech-visit-texts'), 'lastServiceDay');
+  });
+  afterEach(() => { lastDay.mockRestore(); delete process.env.GATE_PORTAL_MESSAGES; });
+  const texts = async (svc = VISIT) => (await customerAskedFacts(svc, fakeDbh({ rows, messages }))).items.map((i) => i.text);
+
+  test('older portal requests and messages are left out by Eastern day; this appointment\'s own reschedule note stays', async () => {
+    lastDay.mockResolvedValue('2026-11-23');
+    expect(await texts()).toEqual(['Pest issue: Wasps on the porch', 'Dog will be inside', 'Mornings are better']);
+  });
+
+  test('the booking note and the re-service words stay whatever their age', async () => {
+    lastDay.mockResolvedValue('2026-11-26');
+    mockGather.mockResolvedValue(asks([askItem({ id: 'booking:svc-1', source: 'request_form', text: 'Ants in the kitchen.' }), askItem({ text: 'Worse today.' })]));
+    expect(await texts({ ...VISIT, self_booking_id: 'sb-1', notes: 'Self-booked. Notes: Please text first' }))
+      .toEqual(expect.arrayContaining(['Ants in the kitchen.', 'Worse today.', 'Please text first', 'Mornings are better']));
+  });
+
+  test('with no known last service nothing is left out', async () => {
+    lastDay.mockResolvedValue(null);
+    expect(await texts()).toHaveLength(5);
+  });
+});

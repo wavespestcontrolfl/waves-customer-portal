@@ -1850,6 +1850,8 @@ function UnitReviewTab({ showToast }) {
 // PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
 const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", low_stock: "&stock=low" };
+const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
+  "inventoryOnHand", "inventoryUnit", "lowStockThreshold"];
 const NEW_PRODUCT = {
   name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "oz",
   inventoryOnHand: "", inventoryUnit: "", lowStockThreshold: "",
@@ -2005,18 +2007,7 @@ export function ProductsTab({
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
-    const form = {
-      name: p.name || "",
-      category: p.category || "",
-      activeIngredient: p.activeIngredient || "",
-      moaGroup: p.moaGroup || "",
-      containerSize: p.containerSize || "",
-      formulation: p.formulation || "",
-      sku: p.sku || "",
-      inventoryOnHand: p.inventoryOnHand ?? "",
-      inventoryUnit: p.inventoryUnit || "",
-      lowStockThreshold: p.lowStockThreshold ?? "",
-    };
+    const form = Object.fromEntries(EDIT_FIELDS.map((field) => [field, p[field] ?? ""]));
     editStart.current = form;
     setEditing(p.id);
     setEditForm(form);
@@ -2142,7 +2133,7 @@ export function ProductsTab({
                     <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
                   </TD>
                   <TD className="inv-cell-category" data-label="Category">
-                    <Badge tone="neutral">{p.category}</Badge>
+                    <Badge tone="neutral">{p.categoryGroup || p.category}</Badge>
                   </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
                     {p.activeIngredient || "—"}
@@ -2992,6 +2983,7 @@ function VendorPriceRow({ vp }) {
 function ProductFacts({ product }) {
   const unit = unitText(product.inventoryUnit);
   const facts = [
+    ["Full name", product.displayName && product.name],
     ["Formulation", product.formulation],
     ["Size (oz)", product.unitSizeOz],
     ["SKU", product.sku],

@@ -514,6 +514,7 @@ async function cardNudge(tech, visits, etDate, carryovers = null, dedupePrefix =
       body: 'Tap to close them out.',
       url: '/tech',
       tag: `${NOTIFICATION_TYPE}-${etDate}`,
+      alertRef: await require('./shown-alerts').cardRefByKey(dedupeKeyFor(tech.id, etDate, dedupePrefix)),
     });
   } catch (err) {
     logger.warn(`[tech-open-visit-nudge] push failed for ${tech.id} (card already written): ${errTag(err)}`);

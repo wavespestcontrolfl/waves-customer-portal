@@ -2260,7 +2260,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
               // pushTitle: a push-only title (customer_missed_call); the bell row keeps title.
               title: shown.pushTitle || shown.title,
               body: shown.body,
-              url: shown.link || '/admin',
+              url: shown.link || '/admin', alertRef: bellAlertRef(payload.alertRowId, bellRowId),
               // promise_chaser: the push tag IS the bell's own dedupeKey
               // (already 'waves-promise_chaser-<commitment>-<ET day>') so a
               // same-day repeat callback on the same open promise collapses
@@ -2482,6 +2482,9 @@ async function recordInFlightLeaseReceipt(leaseResult, entry) {
   if (!leaseResult?.inFlight) return;
   await recordAdminPushReceipt({ ...entry, status: 'push_in_flight', inFlight: true });
 }
+
+// The bell row a push speaks for: the one it was sent for, or the one this emission wrote.
+const bellAlertRef = (alertRowId, bellRowId) => require('./shown-alerts').alertRef('bell', alertRowId || bellRowId || []);
 
 async function recordAdminPushReceipt({ bellRowId = null, alertRowId = null, ...rest }) {
   try {

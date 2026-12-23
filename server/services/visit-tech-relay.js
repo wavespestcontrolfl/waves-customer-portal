@@ -155,8 +155,10 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messag
   const snippet = text || mediaText || '(empty message)';
   let sent = 0;
   for (const tech of techs) {
+    const cardId = require('node:crypto').randomUUID();
     try {
       await conn('tech_notifications').insert({
+        id: cardId,
         technician_id: tech.id,
         type: TEXT_CARD_TYPE,
         message: `Text from ${senderName}: ${snippet.slice(0, PUSH_SNIPPET_CHARS)}`,
@@ -182,6 +184,7 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messag
         url: '/tech',
         // The tag of the general banner for the same text (notification-triggers.js sms_reply): one text is one banner.
         tag: `waves-sms_reply-${messageSid}`,
+        alertRef: require('./shown-alerts').alertRef('card', cardId),
         priority: 'high',
       });
     } catch (pushErr) {

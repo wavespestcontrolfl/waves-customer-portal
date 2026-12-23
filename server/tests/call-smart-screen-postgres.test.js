@@ -243,8 +243,12 @@ jest.setTimeout(30000);
     await expect(evaluateSmartScreen({ from: freshLookupNum, to: LINE_A, voipLookupOn: true }))
       .resolves.toEqual({ bypassed: false, hit: true, reason: 'live_voip' });
     expect(lookupSpy).toHaveBeenCalledTimes(1);
-    await new Promise((r) => setTimeout(r, 30));
-    const cachedRow = await database('phone_line_types').where({ phone: freshLookupNum }).first();
+    // The screen does not wait for this write, so wait for the row itself.
+    let cachedRow;
+    for (let i = 0; i < 200 && !cachedRow; i += 1) {
+      await new Promise((r) => setTimeout(r, 25));
+      cachedRow = await database('phone_line_types').where({ phone: freshLookupNum }).first();
+    }
     expect(cachedRow?.line_type).toBe('nonFixedVoip');
 
     lookupSpy.mockClear();

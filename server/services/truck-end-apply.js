@@ -445,6 +445,7 @@ async function sendBestEffortPush(technicianId, { dedupeKey, headline }) {
       body: 'Open Today for details.',
       url: '/admin/today',
       tag: dedupeKey,
+      alertRef: await require('./shown-alerts').cardRefByKey(dedupeKey),
     });
   } catch (pushErr) {
     logger.warn(`[truck-end] push failed for ${technicianId}: ${errTag(pushErr)}`);

@@ -40,6 +40,12 @@ test.each([
   ['Blue Planet Nutrients Liquid Seaweed .3-.2-1', 'blue-planet-liquid-seaweed'], ['Gravex 20 EW', 'gravex-20-ew'],
   ['General Hydroponics AzaMax (azadirachtin 1.2%)', 'azamax'], ['SUPERthrive Foliage-Pro 9-3-6', 'superthrive-foliage-pro-9-3-6'],
   ['The Andersons 17-0-3 Fertilizer with Grubout Plus', 'andersons-17-0-3-grubout-plus'],
+  ['LESCO Chelated Iron Plus', 'lesco-chelated-iron-plus'], ['LESCO Spar-TECH 13-0-0', 'lesco-spar-tech-13-0-0'],
+  ['LESCO High Manganese Combo AM 1% Mg 5.75% S 3% Fe 4% Mn Chelated Micronutrient Liquid Fertilizer', 'lesco-high-manganese-combo'],
+  ['LESCO 90/10 Nonionic Surfactant', 'lesco-90-10-nonionic-surfactant'], ['LESCO Spar-TECH Micro Mix', 'lesco-spar-tech-micro-mix'],
+  ['LESCO Stonewall 4FL Prodiamine 40.7% Pre-Emergent Liquid Herbicide', 'lesco-stonewall-4fl'],
+  ['LESCO 8-2-12 100% Poly Plus OPTI Kieserite 4% Mg 9.26% S 0.15% B Palm & Tropical Ornamental Granular Fertilizer',
+    'lesco-8-2-12-100-poly-plus-opti-kieserite'],
 ])('%s shows its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
 // Sister products: another formulation, analysis or brand that must stay blank until it has its own picture.
@@ -49,8 +55,8 @@ test.each([
   'Snapshot DG', 'Talstar EZ', 'Thuricide', 'Tomcat All-Weather Bait Chunx', 'Crossfire Aerosol', 'Mini T-Rex Mouse Trap', 'Trapper T-Rex iQ',
   'The Andersons 17-0-3 Fertilizer', 'LESCO 24-0-11 with PolyPlus OPTI', 'LESCO 24-2-11 50% NOS Plus BIO 6% Fe',
   'LESCO 0-0-62 AM MOP Turfgrass Soluble Fertilize', 'LESCO 20-0-0 60% CRN Plus Micros Turfgrass Liquid Fertilizer', 'LESCO Crosscheck PL',
-  'LESCO Tracker Max Blue', 'LESCO T-Storm Fungicide', 'LESCO Stonewall 4FL Prodiamine 40.7% Pre-Emergent Liquid Herbicide',
-  'LESCO 90/10 Nonionic Surfactant', 'SUPERthrive Original', 'Bloom City Cal-Mag', 'Blue Planet Nutrients Easy Weed',
+  'LESCO Tracker Max Blue', 'LESCO T-Storm Fungicide', 'LESCO Stonewall 4L Prodiamine 40.7%', 'LESCO Stonewall 0-0-7',
+  'LESCO 8-2-12 90% PolyPlus OPTI45', 'LESCO Chelated AM + Micros', 'LESCO Spar-TECH 5-0-20', 'SUPERthrive Original', 'Bloom City Cal-Mag', 'Blue Planet Nutrients Easy Weed',
   'Espoma Organic Kelp Meal', 'Gravex G',
 ])('%s stays without a picture', (name) => { expect(productThumb(name)).toBeNull(); });
 

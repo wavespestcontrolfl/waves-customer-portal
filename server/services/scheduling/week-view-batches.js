@@ -120,7 +120,7 @@ function emptyWeekBatches(absentTechs) {
 }
 
 async function loadWeekViewBatches(opts) {
-  const { db, services, forTech, traceGateOn, dateFrom, dateTo, weekDates, now = new Date() } = opts;
+  const { db, services, traceGateOn, dateFrom, dateTo, weekDates, now = new Date() } = opts;
   const allServices = Array.isArray(services) ? services : [];
   if (!allServices.length) {
     return emptyWeekBatches(settledOr(await settledCall(() => opts.absentTechDays(db, { dateFrom, dateTo })), null));
@@ -131,7 +131,7 @@ async function loadWeekViewBatches(opts) {
   const duesMonthKeys = duesMonthKeysForDates(now, weekDates || [dateFrom, dateTo]);
   const cap = effectivePoolConcurrency(db, WEEK_POOL_CONCURRENCY);
   const [addonsResult, deferredPrepayResult, checkoutInvoicesResult, paymentMethodsResult, openCandidatesResult, absentResult] = await runBoundedPool(cap, [
-    () => settledCall(() => opts.loadAddonsByServiceId(allServiceIds, { forTech })),
+    () => settledCall(() => opts.loadAddonsByServiceId(allServiceIds)),
     () => settledCall(() => opts.deferredPrepayHoldCustomerIds(db, uniqueCustomerIds)),
     () => settledCall(() => opts.loadBatchCheckoutInvoices(allServiceIds)),
     () => settledCall(() => loadBatchStripePaymentMethods(db, uniqueCustomerIds)),

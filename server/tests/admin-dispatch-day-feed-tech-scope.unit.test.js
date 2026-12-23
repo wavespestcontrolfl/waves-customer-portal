@@ -183,7 +183,7 @@ describe('AUDIT r1-authz-4 — GET /api/admin/dispatch/:date? technician scoping
     expect(techScoped).toBe(true);
   });
 
-  test('a technician token never receives another technician\'s visit, nor account pricing', async () => {
+  test('a technician token never receives another technician\'s visit, and sees the prices of their own', async () => {
     const whereCalls = [];
     mockDbCurrent = scriptedDb({ whereCalls });
     const res = await invoke({ date: DATE }, { techRole: 'technician', technicianId: 'tech-7' });
@@ -194,15 +194,8 @@ describe('AUDIT r1-authz-4 — GET /api/admin/dispatch/:date? technician scoping
     // EXPECTED: no cross-tech row with contact/billing context leaks.
     const leaked = res.body.services.find((s) => s.id === 'svc-other');
     expect(leaked).toBeUndefined();
-    // EXPECTED: owner-only billing fields are stripped from the tech's own row too.
-    const own = res.body.services[0];
-    expect(own.monthlyRate).toBeUndefined();
-    expect(own.estimatedPrice).toBeUndefined();
-    expect(own.autopayActive).toBeUndefined();
-    expect(own.autopayEnabled).toBeUndefined();
-    expect(own.prepaidAmount).toBeUndefined();
-    expect(own.checkoutInvoiceId).toBeUndefined();
-    expect(own.checkoutInvoiceTotal).toBeUndefined();
+    // Their own visit carries its prices (owner 2026-12-23).
+    expect(res.body.services[0]).toMatchObject({ monthlyRate: 45, estimatedPrice: 120 });
   });
 
   test('an admin token stays unscoped (control — should pass on current code)', async () => {
