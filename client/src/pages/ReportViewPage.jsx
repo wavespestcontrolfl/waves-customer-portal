@@ -833,14 +833,14 @@ function visitSummaryCopy(data = {}, { skipPromotedBody = false } = {}) {
   // repeating the paragraph (codex r69 #3420).
   const cleaned = skipPromotedBody ? '' : printedVisitSummary(data);
   if (cleaned) return cleaned;
-  // V2 reports carry full diagnostics below — the summary line should frame
+  // V2 reports carry the full findings below — the summary line should frame
   // the professional record, not shrug (owner 2026-07-21). Treatment wording
   // only when products were actually applied: an inspection-only visit must
   // not claim treatment above a snapshot saying otherwise (codex P2).
   if (data.reportV2) {
     return (data.applications || []).length
       ? 'Today’s inspection and treatment are complete. The diagnostics, findings, and treatment record below document the condition of your property and the work performed on this visit.'
-      : 'Today’s inspection is complete. The diagnostics and findings below document the condition of your property and what we observed on this visit.';
+      : 'Today’s inspection is complete. The findings below show what we saw at your property on this visit.';
   }
   // The dedup path (Today's Result already carries the promoted technician
   // body) can reach here for one-time specialty visits with no reportV2 —
@@ -1315,12 +1315,12 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
     };
   }
 
-  // V2 reports (lawn/T&S) carry an honest snapshot status — the generic
+  // V2 reports (lawn/T&S) list what we are watching — the generic
   // "No high-priority issues were noted." line must not sit two cards above
-  // a needs-attention gauge saying the opposite (found in the David Thomas
-  // T&S dry-run). Use the snapshot's own peace-of-mind line instead.
+  // a finding saying the opposite. Use the snapshot's own peace-of-mind line
+  // instead.
   const v2Snapshot = data.reportV2?.snapshot;
-  if (v2Snapshot && ['needs_attention', 'watch', 'urgent'].includes(String(v2Snapshot.status || ''))) {
+  if (v2Snapshot?.watching?.length) {
     return {
       heading: 'your service is complete!',
       status: allReady ? 'Ready now' : 'Service complete',
@@ -1634,47 +1634,7 @@ export function recognizedDiseaseTargetsText(app = {}) {
   return targets.join(', ').toLowerCase();
 }
 
-// Nutrient why-used, correlated to today's tech-confirmed photo diagnosis.
-// The generic program line was identical on every fertilizer card while the
-// SAME page's assessment documented the reason the product matters (owner
-// 2026-08-04). Claims stay within the record: the category status/label come
-// from the server-derived diagnosis the Turf Health section already renders,
-// and the product statement is a product property — no "chosen because"
-// causality, no observed-condition claim. Fail-closed: unrecognized product
-// or an un-flagged / absent category → the existing generic line.
-// Potassium FIRST: its matcher is the specific one, and a "Potassium
-// chelate" product must take the stress/potassium reason — the broad
-// `chelat` in the iron matcher would otherwise win (codex P2 #3197 r4).
-const NUTRIENT_DIAGNOSIS_LINKS = [
-  {
-    productRe: /\bpotassium\b|\bpotash\b|(?:^|\D)0-0-\d{1,2}\b/i,
-    categoryKey: 'damage_disease_signals',
-    copy: (label) => `Used to support root strength and stress tolerance — today’s photo assessment marked ${label} as an area to watch, and potassium helps the turf recover from stress between visits.`,
-  },
-  {
-    productRe: /\biron\b|chelat|micro[\s-]?nutrient/i,
-    categoryKey: 'color_vigor',
-    copy: (label) => `Used to support leaf color and recovery — today’s photo assessment marked ${label} as an area to watch, and this application feeds the color response we’re tracking between visits.`,
-  },
-];
-
-export function nutrientDiagnosisCopy(app = {}, diagnosis = []) {
-  if (!Array.isArray(diagnosis) || !diagnosis.length) return '';
-  const hay = `${app.product?.active_ingredient || ''} ${app.product?.name || ''}`;
-  for (const link of NUTRIENT_DIAGNOSIS_LINKS) {
-    if (!link.productRe.test(hay)) continue;
-    // First product match is AUTHORITATIVE: a potassium product whose stress
-    // category is un-flagged fails closed to the generic line — it must not
-    // fall through and borrow the broader chelate/color reason (codex P2 r4).
-    const cat = diagnosis.find((c) => c && c.key === link.categoryKey);
-    if (!cat || !cat.label) return '';
-    if (cat.status !== 'watch' && cat.status !== 'needs_attention') return '';
-    return link.copy(cat.label);
-  }
-  return '';
-}
-
-export function applicationPurposeCopy(app = {}, serviceLine = 'pest', context = {}) {
+export function applicationPurposeCopy(app = {}, serviceLine = 'pest') {
   const purpose = applicationPurpose(app, serviceLine);
   if (purpose === 'Targeted weed treatment') return 'Applied where visible weed pressure or service notes called for targeted control.';
   if (purpose === 'Lawn insect control') {
@@ -1699,8 +1659,7 @@ export function applicationPurposeCopy(app = {}, serviceLine = 'pest', context =
       : 'Applied to support turf health where fungus pressure or seasonal conditions called for protection.';
   }
   if (purpose === 'Lawn nutrient application') {
-    return nutrientDiagnosisCopy(app, context.diagnosis)
-      || 'Used to support turf density, color, and recovery within the documented lawn program.';
+    return 'Used to support turf density, color, and recovery within the documented lawn program.';
   }
   if (STATIC_APPLICATION_PURPOSE_COPY[purpose]) return STATIC_APPLICATION_PURPOSE_COPY[purpose];
   const pestFamily = applicationPestFamily(app);
@@ -2444,31 +2403,8 @@ function LawnStatusCard({ data, mode, layout, compact = false }) {
   return <ServiceStatusCard data={props.data} mode={mode} resultOverride={props.override} compact={compact} />;
 }
 
-function LawnStoryConditionCard({ snapshot, lead }) {
-  const onJump = (event) => {
-    const section = document.getElementById('lawn-section-score');
-    const details = section?.querySelector('details');
-    if (!details) return;
-    event.preventDefault();
-    details.open = true;
-    if (window.location.hash !== '#lawn-section-score') {
-      window.history.pushState(window.history.state, '', '#lawn-section-score');
-    }
-    section.scrollIntoView({ block: 'start', behavior: 'instant' });
-    details.querySelector('summary')?.focus({ preventScroll: true });
-  };
-  return (
-    <div className="lawn-story-condition lawn-glass-inner">
-      <div className="section-eyebrow">Your lawn today</div>
-      <div className="lawn-story-score">{Math.round(snapshot.overallScore)}<span>/100</span></div>
-      <p>{snapshot.statusHeadline || lead?.headline || 'Lawn condition'}</p>
-      <a href="#lawn-section-score" onClick={onJump}>View lawn details <span aria-hidden="true">↓</span></a>
-    </div>
-  );
-}
-
 // compact (the lawn layout's status card). The headline names the lawn service plainly, the technician line steps aside
-// when the technician's note prints right below, and a lawn score panel ("Your lawn today") joins the unified hero card.
+// when the technician's note prints right below.
 function ServiceStatusCard({ data, mode, resultOverride = null, compact = false }) {
   const technician = data.technician?.name || data.technicianName || 'Your Waves technician';
   const nowMs = useReadinessNow(data.dynamicContext?.reentry, mode);
@@ -2488,7 +2424,6 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
   const nextAppointmentLabel = nextVisitShownInPlanCard(data, mode, data.nextAppointment)
     ? null
     : formatNextAppointmentLabel(data.nextAppointment);
-  const showLawnScore = compact && Number.isFinite(data.reportV2?.snapshot?.overallScore);
   return (
     <section className="service-report-hero" id="service-status">
       {/* Owner ruling 2026-12-20: lawn web reports show customer name, email, phone, and service
@@ -2505,20 +2440,17 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
       />
       <ProgressSliderCard slider={data.progressSlider} />
       <div data-glass="card" className="service-status-card">
-        <div className={showLawnScore ? 'lawn-hero-header' : undefined}>
-          <div className="service-status-main">
-            <div>
-              <div className="section-eyebrow">Today&apos;s result</div>
-              <div className="smart-status-result">{resultOverride || smartStatus.result}</div>
-              {serviceDateTime && <div className="sr-meta">{serviceDateTime}</div>}
-            </div>
-            {(smartStatus.status || readinessBadge) && (
-              <div className={`status-badge status-${smartStatus.statusTone || (readinessBadge?.ready ? 'ready' : 'pending')}`}>
-                {smartStatus.status || readinessBadge.label}
-              </div>
-            )}
+        <div className="service-status-main">
+          <div>
+            <div className="section-eyebrow">Today&apos;s result</div>
+            <div className="smart-status-result">{resultOverride || smartStatus.result}</div>
+            {serviceDateTime && <div className="sr-meta">{serviceDateTime}</div>}
           </div>
-          {showLawnScore && <LawnStoryConditionCard snapshot={data.reportV2.snapshot} lead={data.reportV2.lead} />}
+          {(smartStatus.status || readinessBadge) && (
+            <div className={`status-badge status-${smartStatus.statusTone || (readinessBadge?.ready ? 'ready' : 'pending')}`}>
+              {smartStatus.status || readinessBadge.label}
+            </div>
+          )}
         </div>
         <div className="service-status-grid">
           <div className="sr-cell">
@@ -3524,7 +3456,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
             const active = applicationActiveIngredient(app);
             const epa = applicationEpaReg(app);
             const purpose = applicationPurpose(app, data.serviceLine);
-            const why = applicationPurposeCopy(app, data.serviceLine, { diagnosis: data.reportV2?.diagnosis });
+            const why = applicationPurposeCopy(app, data.serviceLine);
             const usedIn = hideAreas ? null : resolveBoraCareAreaLabel(applicationZoneText(app, zoneById, data.serviceLine), data.boraCareSummary, { fallbackToTreatedAreas: true, app });
             const productSummary = applicationProductSummary(app);
             const precautionSummary = applicationPrecautionSummary(app);
