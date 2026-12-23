@@ -3,7 +3,8 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const crypto = require('crypto');
 
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 
 describeDb('list between stops', () => {
   const { listBetweenStops } = require('../services/between-stops');
