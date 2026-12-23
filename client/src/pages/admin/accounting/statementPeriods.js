@@ -23,6 +23,7 @@ export function statementPeriods(today) {
   return [
     { key: "last-month", label: formatETDateOnly(lastMonth.from, { month: "long", year: "numeric" }), ...lastMonth },
     { key: "this-month", label: `${formatETDateOnly(today, { month: "long" })} to date`, from: `${today.slice(0, 7)}-01`, to: today },
+    { key: "this-quarter", label: "Quarter to date", from: monthSpan(today, -monthInQuarter).from, to: today },
     { key: "last-quarter", label: "Last quarter", ...monthSpan(today, -monthInQuarter - 3, 3) },
     { key: "this-year", label: `${year} to date`, from: `${year}-01-01`, to: today },
     { key: "last-year", label: String(year - 1), from: `${year - 1}-01-01`, to: `${year - 1}-12-31` },

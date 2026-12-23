@@ -261,7 +261,8 @@ describe("ReportsTab", () => {
     expect(getJson).toHaveBeenCalledTimes(calls);
   });
 
-  it("shows the tax figures as a third basis, to the cent, with their own periods and why they differ", async () => {
+  it("shows the tax figures as a third basis, to the cent, for the same dates as the other bases, and says why they differ", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T17:00:00Z") });
     const asked = [];
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       asked.push(String(url).replace(/^\/api/, ""));
@@ -288,9 +289,23 @@ describe("ReportsTab", () => {
       expect(screen.getByText(/Standard mileage for the period would be \$45.50/)).toBeVisible();
       expect(screen.getByText(/totals can differ from Accrual and Cash/)).toBeVisible();
       expect(getJson).not.toHaveBeenCalled();
-      fireEvent.change(screen.getByLabelText("Period"), { target: { value: "last_year" } });
-      await waitFor(() => expect(asked).toEqual(["/admin/tax/pnl?period=mtd", "/admin/tax/pnl?period=last_year"]));
+      fireEvent.change(screen.getByLabelText("Period"), { target: { value: "last-year" } });
+      await waitFor(() => expect(asked).toEqual([
+        "/admin/tax/pnl?period=custom&start_date=2026-12-01&end_date=2026-12-22",
+        "/admin/tax/pnl?period=custom&start_date=2025-01-01&end_date=2025-12-31",
+      ]));
+
+      getJson.mockResolvedValue(pnl("2025-01-01", "2025-12-31"));
+      fireEvent.change(screen.getByLabelText("Basis"), { target: { value: "accrual" } });
+      await waitFor(() => expect(getJson).toHaveBeenLastCalledWith("/reports/pnl?from=2025-01-01&to=2025-12-31&basis=accrual"));
+      fireEvent.change(screen.getByLabelText("Period"), { target: { value: "custom" } });
+      fireEvent.change(screen.getByLabelText("From"), { target: { value: "2025-03-05" } });
+      fireEvent.change(screen.getByLabelText("Basis"), { target: { value: "tax" } });
+      expect(screen.getByLabelText("From")).toHaveValue("2025-03-05");
+      await waitFor(() => expect(asked.at(-1)).toBe("/admin/tax/pnl?period=custom&start_date=2025-03-05&end_date=2025-12-31"));
     } finally {
+      vi.useRealTimers();
+      getJson.mockReset();
       vi.unstubAllGlobals();
     }
   });

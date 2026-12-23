@@ -38,7 +38,7 @@ function periodQuery(period, { start, end }) {
 }
 
 function useTaxPnl(query) {
-  const [read, setRead] = useState({ loading: true });
+  const [read, setRead] = useState({ loading: Boolean(query) });
   const readSeq = useRef(0);
   const load = useCallback(async () => {
     if (!query) return;
@@ -56,15 +56,14 @@ function useTaxPnl(query) {
   return { ...read, load };
 }
 
-function PeriodFields({ period, onPeriod, dates, onDates, basisField }) {
+function PeriodFields({ period, onPeriod, dates, onDates }) {
   return (
     <>
-      <Field label="Period" className={basisField ? undefined : "col-span-2"}>
+      <Field label="Period" className="col-span-2">
         <Select value={period} onChange={(e) => onPeriod(e.target.value)}>
           {PERIODS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </Select>
       </Field>
-      {basisField}
       {period === "custom" ? (
         <>
           <Field label="Start date"><Input type="date" value={dates.start} onChange={(e) => onDates({ ...dates, start: e.target.value })} /></Field>
@@ -163,16 +162,26 @@ function TaxStatement({ pnl, onSaved }) {
   );
 }
 
-export default function TaxIncome({ basisField, note }) {
+// Taxes shows this while the Ledger is off, with its own period list.
+export default function TaxIncome() {
   const [period, setPeriod] = useState("mtd");
   // Custom opens on this year so far, like the Exports tab's date range.
   const [dates, setDates] = useState(() => ({ start: `${etDateString().slice(0, 4)}-01-01`, end: etDateString() }));
-  const query = periodQuery(period, dates);
+  return (
+    <TaxReport
+      query={periodQuery(period, dates)}
+      period={period}
+      controls={<PeriodFields period={period} onPeriod={setPeriod} dates={dates} onDates={setDates} />}
+    />
+  );
+}
+
+export function TaxReport({ query, period, controls, note }) {
   const { pnl, error, loading, load } = useTaxPnl(query);
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 items-end gap-3 md:flex md:flex-wrap">
-        <PeriodFields period={period} onPeriod={setPeriod} dates={dates} onDates={setDates} basisField={basisField} />
+        {controls}
         <DownloadPnl query={query} period={period} />
       </div>
       {note ? <p className="m-0 text-14 text-[var(--text-secondary)]">{note}</p> : null}

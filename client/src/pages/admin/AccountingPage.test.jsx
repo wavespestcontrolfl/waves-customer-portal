@@ -543,7 +543,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     window.history.pushState({}, "", "/admin/accounting?tab=reports&report=pnl&basis=tax");
     render(<BrowserRouter><AccountingPage /></BrowserRouter>);
     expect((await screen.findByLabelText("Basis")).value).toBe("tax");
-    expect(global.fetch.mock.calls.some(([url]) => String(url).endsWith("/admin/tax/pnl?period=mtd"))).toBe(true);
+    expect(global.fetch.mock.calls.some(([url]) => /\/admin\/tax\/pnl\?period=custom&start_date=\d{4}-\d\d-01&end_date=/.test(String(url)))).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Balance" }));
     expect(window.location.search).toBe("?tab=reports&report=balance-sheet&basis=tax");
     fireEvent.click(screen.getByRole("button", { name: "Income" }));
