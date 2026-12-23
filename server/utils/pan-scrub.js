@@ -370,11 +370,15 @@ const PAUSED_CARD_RE = new RegExp(`(?<!\\d)(?=((?:\\d{4}${PAUSE}){3}\\d{4}|3[47]
 // The expiry and code read after the card, with or without one more pause: ", um, 12/28 uh 123".
 const PAUSED_CODE_RE = new RegExp(`^${PAUSE}(0[1-9]|1[0-2]|[1-9](?=\\D))[\\s/-]{0,3}((?:20)?[23]\\d)(?:${PAUSE})?(\\d(?:[\\s,-]{0,2}\\d){2,3})(?![\\s,.-]{0,2}\\d|[a-z])`, 'i');
 
+// "4075 5501 uh 4075 5501 00": the same phone number started again, not a card.
+const restartedPhone = (digits) => digits.slice(0, 6) === digits.slice(8, 14) && digits.slice(0, 4) !== digits.slice(4, 8);
+
 function joinPausedCards(tracker) {
   const edits = [];
   let joinedTo = 0;
   for (const { 1: card, index } of tracker.text.matchAll(PAUSED_CARD_RE)) {
-    if (index < joinedTo || !panCandidateValid(card.replace(/\D/g, ''))) continue;
+    const digits = card.replace(/\D/g, '');
+    if (index < joinedTo || !panCandidateValid(digits) || restartedPhone(digits)) continue;
     joinedTo = index + card.length;
     edits.push({ start: index, end: joinedTo, text: card.replace(/\D+/g, ' ') });
     const code = tracker.text.slice(joinedTo, joinedTo + 80).match(PAUSED_CODE_RE);

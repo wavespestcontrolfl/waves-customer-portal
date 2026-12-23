@@ -247,7 +247,7 @@ describe('scrubPans — spoken-digit form', () => {
       expect(scrubPansDetailed('3782 uh 822463 10005 1/2028 1 2 3 4').text).toBe('[card ending 0005] [code removed]');
       // A phone number after the card is not its expiry and code.
       for (const phone of ['941 555 0142', '239 555 0142', '9415550142']) expect(scrubPansDetailed(`4242 4242 uh 4242 4242 um ${phone}`).text).toBe(`[card ending 4242] um ${phone}`);
-      for (const kept of ['4075 5501 uh 4075550100', 'My phone and ZIP are 3475550104, um, 34293', '40755501, uh, 4075550100', 'My number is 40755501, uh, 40755501 00', '4 0 7 5 5 5 0 1, uh, 4 0 7 5 5 5 0 1 0 0', 'My number is 407555, um, 4075550101', '407 555, um, 407 555 0101', '239 555 uh 239 555 0142', '5 6 1 3 9 8 6 2 4 9 uh 5 6 1 3 9 8 6 2 4 9', '2-3-9-1-3-0-0-3-7-0 um 2-3-9-1-3-0-0-3-7-0']) {
+      for (const kept of ['4075 5501 uh 4075550100', '4075 5501 uh 4075 5501 00', 'My phone and ZIP are 3475550104, um, 34293', '40755501, uh, 4075550100', 'My number is 40755501, uh, 40755501 00', '4 0 7 5 5 5 0 1, uh, 4 0 7 5 5 5 0 1 0 0', 'My number is 407555, um, 4075550101', '407 555, um, 407 555 0101', '239 555 uh 239 555 0142', '5 6 1 3 9 8 6 2 4 9 uh 5 6 1 3 9 8 6 2 4 9', '2-3-9-1-3-0-0-3-7-0 um 2-3-9-1-3-0-0-3-7-0']) {
         expect(scrubPansDetailed(kept)).toEqual({ text: kept, count: 0 });
       }
       for (const kept of ['941 555 uh 0142', 'call 941 555 0142 um 941 555 0143', '4127 uh Marlin Perch Lane 34293']) {
