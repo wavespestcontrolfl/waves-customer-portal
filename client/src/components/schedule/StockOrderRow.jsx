@@ -5,6 +5,7 @@
 import { useRef } from 'react';
 import { Minus, Plus } from 'lucide-react';
 import { Button, cn } from '../ui';
+import ProductPhoto from '../ProductPhoto';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
 import SegmentBar, { SEGMENTS } from './SegmentBar';
 import { useStockOrders } from './StockOrders';
@@ -46,6 +47,7 @@ function StockSlide({ item, stockOrders, onOpen }) {
   const line = state.error || (onList ? `${onList}${size}` : item.note);
   return (
     <div className="phone-stock-slide" data-testid={`stock-tile-${item.productId}`}>
+      <ProductPhoto url={item.order?.photoUrl} size={44} />
       <button type="button" onClick={onOpen} className="phone-stock-info u-focus-ring">
         <span className="phone-gauge-title line-clamp-2">{item.name}</span>
         <SegmentBar filled={segmentsLeft(item.share)} />

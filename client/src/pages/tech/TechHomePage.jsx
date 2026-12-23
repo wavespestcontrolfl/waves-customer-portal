@@ -63,6 +63,8 @@ import ServiceRecapModal from '../../components/ServiceRecapModal';
 import FastCompleteSheet from '../../components/tech/FastCompleteSheet';
 import FastCompleteTreeShrubSheet from '../../components/tech/FastCompleteTreeShrubSheet';
 import FastCompleteLawnReserviceSheet from '../../components/tech/FastCompleteLawnReserviceSheet';
+import RoutedFastSheet from '../../components/tech/RoutedFastSheet';
+import FastCompleteTermiteTreatmentSheet from '../../components/tech/FastCompleteTermiteTreatmentSheet';
 import FastCompleteLawnSheet from '../../components/tech/FastCompleteLawnSheet';
 import FastCompleteAssessmentSheet from '../../components/tech/FastCompleteAssessmentSheet';
 import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
@@ -488,6 +490,29 @@ function openStopMessagesSheet(openMessages, svc, isAdminRole) {
   });
 }
 
+// What the lawn re-service and termite treatment sheets read from the schedule row.
+function routedSheetService(service, drivewayFields) {
+  return {
+    // What the Wrap-up reads: billing facts, the customer, the check-in time.
+    ...wrapUpSheetFields(service),
+    // The stop's gate and access codes for the sheet header.
+    ...accessSheetFields(service),
+    ...drivewayFields,
+    id: service.id,
+    customerName: service.customer_name || service.customerName,
+    serviceType: service.service_type || service.serviceType,
+    address: shortAddress(service.address) || service.address || '',
+    timeLabel: serviceWindowLabel(service) || '',
+    // The visit the tech tapped, checked against the live context.
+    routedCustomerId: service.customerId || service.customer_id || null,
+    routedScheduledDate: service.scheduledDate || service.scheduled_date || null,
+    routedPropertyId: 'propertyId' in service ? service.propertyId : undefined,
+    routedAddress: typeof service.address === 'string' ? service.address : null,
+    // GATE_RESERVICE_ASKS rides the same row: only an exact true shows "They told us" on the sheet.
+    reserviceAsksEnabled: service.reserviceAsksEnabled === true,
+  };
+}
+
 export default function TechHomePage({ section = 'today' }) {
   const fieldPortalClass = useFieldPortalClass();
   const navigate = useNavigate();
@@ -587,6 +612,7 @@ export default function TechHomePage({ section = 'today' }) {
   const [fastCompleteService, setFastCompleteService] = useState(null);
   const [treeShrubFastService, setTreeShrubFastService] = useState(null);
   const [lawnReserviceFastService, setLawnReserviceFastService] = useState(null);
+  const [termiteFastService, setTermiteFastService] = useState(null);
   // The lawn visit's own sheet (GATE_LAWN_FAST_COMPLETE), as admin Dispatch
   // opens it: { service, catalog }. The sheet builds its planned rows (units,
   // stock) from the product catalog, so it opens with the catalog it was read
@@ -596,7 +622,7 @@ export default function TechHomePage({ section = 'today' }) {
   // A saved Waves Assessment attempt, to retry or discard (assessmentRecoveryService).
   const [assessmentRecovery, setAssessmentRecovery] = useState(null);
   // The one-screen Fast Complete sheets (each null while closed).
-  const fastSheets = [fastCompleteService, treeShrubFastService, lawnReserviceFastService, lawnFastService, assessmentRecovery];
+  const fastSheets = [fastCompleteService, treeShrubFastService, lawnReserviceFastService, termiteFastService, lawnFastService, assessmentRecovery];
   // The appointment details sheet (quick move, cancel, reschedule, price
   // edit) a Fast Complete sheet's Details pill opens (owner 2026-10-09):
   // the same sheet Dispatch opens, over the same /admin/schedule row.
@@ -613,6 +639,7 @@ export default function TechHomePage({ section = 'today' }) {
     setFastCompleteService(null);
     setTreeShrubFastService(null);
     setLawnReserviceFastService(null);
+    setTermiteFastService(null);
     setLawnFast(null);
     setAssessmentRecovery(null);
   }, []);
@@ -1128,7 +1155,7 @@ export default function TechHomePage({ section = 'today' }) {
   const openDispatchChoice = useCallback((service) => {
     const kind = fastCompleteSheetFor(service, { stationMapOff, stationSheetOn });
     const open = {
-      lawn_reservice: setLawnReserviceFastService, tree_shrub: setTreeShrubFastService, lawn: openLawnSheet, pest: setFastCompleteService,
+      lawn_reservice: setLawnReserviceFastService, tree_shrub: setTreeShrubFastService, termite_treatment: setTermiteFastService, lawn: openLawnSheet, pest: setFastCompleteService,
     }[kind];
     if (open) open(service);
     else openTypedCompletion(service, { sheet: kind === 'assessment', onTerminal: notifyTerminalVisit });
@@ -1177,7 +1204,7 @@ export default function TechHomePage({ section = 'today' }) {
     if (!tap) return;
     if (tap.kind) {
       const savedSheet = {
-        tree_shrub: setTreeShrubFastService, lawn_reservice: setLawnReserviceFastService, lawn_visit: openLawnSheet,
+        tree_shrub: setTreeShrubFastService, lawn_reservice: setLawnReserviceFastService, lawn_visit: openLawnSheet, termite_treatment: setTermiteFastService,
         assessment: setAssessmentRecovery,
       }[tap.kind] || setFastCompleteService;
       savedSheet({ ...service, fastCompletionRecoveryReportFlow: tap.kind === 'report' });
@@ -1243,6 +1270,15 @@ export default function TechHomePage({ section = 'today' }) {
     onOpenFullStop: (stop, svc) => openFieldVisit(stop, svc, { force: true }), onDismissNotice: trackingFeed.dismiss,
   });
   const techInlineReminders = computeTechInlineReminders({ active: remindersState.active, date: todayET, stops, staff, loading, error: scheduleError });
+  const routedSheetProps = {
+    sheetService: (service) => routedSheetService(service, drivewayBridge.fieldsFor(service)),
+    request: sheetRequest,
+    operatorId: staffIdForDevice,
+    onCompleted: (service) => { drivewayBridge.clearHold(service.id); fetchSchedule(); },
+    onFullForm: (service) => openTypedCompletion(service, { onTerminal: notifyTerminalVisit }),
+    suspended: !!detailService,
+  };
+
   return (
     <div style={{ margin: '0 auto' }}>
       <TechNoticeFeed
@@ -1542,50 +1578,23 @@ export default function TechHomePage({ section = 'today' }) {
         />
       )}
 
-      {lawnReserviceFastService && (
-        <FastCompleteLawnReserviceSheet
-          key={lawnReserviceFastService.id}
-          service={{
-            // What the Wrap-up reads: billing facts, the customer, the check-in time.
-            ...wrapUpSheetFields(lawnReserviceFastService),
-            // The stop's gate and access codes for the sheet header.
-            ...accessSheetFields(lawnReserviceFastService), ...drivewayBridge.fieldsFor(lawnReserviceFastService),
-            id: lawnReserviceFastService.id,
-            customerName: lawnReserviceFastService.customer_name || lawnReserviceFastService.customerName,
-            serviceType: lawnReserviceFastService.service_type || lawnReserviceFastService.serviceType,
-            address: shortAddress(lawnReserviceFastService.address) || lawnReserviceFastService.address || '',
-            timeLabel: serviceWindowLabel(lawnReserviceFastService) || '',
-            // The visit the tech tapped, checked against the live context
-            // (same fields the pest and tree & shrub sheets route with).
-            routedCustomerId: lawnReserviceFastService.customerId || lawnReserviceFastService.customer_id || null,
-            routedScheduledDate: lawnReserviceFastService.scheduledDate || lawnReserviceFastService.scheduled_date || null,
-            routedPropertyId: 'propertyId' in lawnReserviceFastService ? lawnReserviceFastService.propertyId : undefined,
-            routedAddress: typeof lawnReserviceFastService.address === 'string' ? lawnReserviceFastService.address : null,
-            // GATE_RESERVICE_ASKS rides the same row: only an exact true shows "They told us" on the sheet.
-            reserviceAsksEnabled: lawnReserviceFastService.reserviceAsksEnabled === true,
-          }}
-          request={sheetRequest}
-          operatorId={staffIdForDevice}
-          // One gate for every sheet's voice fill: only an exact true turns it on.
-          voiceFillEnabled={lawnReserviceFastService.fastCompleteVoiceFillEnabled === true}
-          onClose={(options) => {
-            setLawnReserviceFastService(null);
-            if (options?.refresh) fetchSchedule();
-          }}
-          onCompleted={() => { drivewayBridge.clearHold(lawnReserviceFastService.id); setLawnReserviceFastService(null); fetchSchedule(); }}
-          // "Full form" and "+ Other product" with no catalog go to the full
-          // completion screen (the Dispatch typed-completion deep link).
-          onFullForm={() => {
-            const raw = lawnReserviceFastService;
-            setLawnReserviceFastService(null);
-            openTypedCompletion(raw, { onTerminal: notifyTerminalVisit });
-          }}
-          // Details opens the appointment details sheet over this visit; the fast
-          // sheet stays mounted (suspended) so its entries survive (owner 2026-10-09).
-          onViewDetails={detailsFor(lawnReserviceFastService)}
-          suspended={!!detailService}
-        />
-      )}
+      <RoutedFastSheet
+        sheet={FastCompleteLawnReserviceSheet}
+        row={lawnReserviceFastService}
+        setRow={setLawnReserviceFastService}
+        onClose={(options) => { setLawnReserviceFastService(null); if (options?.refresh) fetchSchedule(); }}
+        onViewDetails={detailsFor(lawnReserviceFastService)}
+        {...routedSheetProps}
+      />
+      <RoutedFastSheet
+        sheet={FastCompleteTermiteTreatmentSheet}
+        row={termiteFastService}
+        setRow={setTermiteFastService}
+        onClose={(options) => { setTermiteFastService(null); if (options?.refresh) fetchSchedule(); }}
+        onViewDetails={detailsFor(termiteFastService)}
+        collectOnSheet
+        {...routedSheetProps}
+      />
 
       {lawnFastService && (
         <FastCompleteLawnSheet

@@ -1,4 +1,6 @@
 import { isTreeShrubFastCompleteEligible } from "./tree-shrub-fast-complete";
+import { TERMITE_FINDINGS_TYPE, isTermiteShortFormKey } from "./termite-short-form";
+import { carriesAreaAddOnWork } from "./areaAddOns";
 import { isLawnFastCompleteEligible, isLawnReserviceFastCompleteEligible, LAWN_FINDINGS_TYPE } from "./lawn-fast-complete";
 import { isBoraCareFastCompleteEligible, isFastCompleteReportEligible, isLaneReportEligible, isTypedReportEligible } from "./pest-fast-complete";
 import { isAssessmentFastCompleteEligible } from "./assessment-fast-complete";
@@ -94,13 +96,31 @@ export function shouldOpenLawnReserviceFastComplete(service) {
 }
 
 function lawnReserviceServerRefuses(service) {
+  return service.completionProfile.findingsType !== LAWN_FINDINGS_TYPE || ownRecordRefused(service);
+}
+
+// A project, companion findings or a grouped stop: the full form's work.
+function ownRecordRefused(service) {
   const profile = service.completionProfile;
-  if (profile.findingsType !== LAWN_FINDINGS_TYPE) return true;
   if (profile.projectBacked || profile.requiresProject || service.linkedProject?.id) return true;
   if ((profile.companions || []).length) return true;
   // Any grouped stop: the server refuses every visit id that is not a
   // dissolved one (grouped_visit), which the row cannot tell apart.
   return !!(service.visitCloseoutPacket || service.visitId || service.visit_id);
+}
+
+const TERMITE_CLOSED_STATUSES = new Set(["completed", "cancelled", "skipped", "no_show"]);
+// A termite treatment (trenching, liquid, foam, spot) opens its short form (owner
+// 2026-12-23). New-construction pre-treats share the typed form and keep the full one.
+export function shouldOpenTermiteTreatmentFastComplete(service) {
+  const profile = service?.completionProfile;
+  return profile?.findingsType === TERMITE_FINDINGS_TYPE
+    && isTermiteShortFormKey(profile.serviceKey)
+    && !TERMITE_CLOSED_STATUSES.has(String(service.status || ""))
+    && !carriesAreaAddOnWork(service)
+    && !ownRecordRefused(service)
+    && "propertyId" in service
+    && !refusesInvoicedVisit(service);
 }
 
 // A visit returning from the payment flow, or already invoiced.
@@ -205,6 +225,7 @@ export function fastCompleteSheetFor(service, { stationMapOff = false, stationSh
   if (service == null) return null;
   if (shouldOpenLawnReserviceFastComplete(service)) return "lawn_reservice";
   if (shouldOpenTreeShrubFastComplete(service)) return "tree_shrub";
+  if (shouldOpenTermiteTreatmentFastComplete(service)) return "termite_treatment";
   if (shouldOpenLawnFastComplete(service)) return "lawn";
   if (shouldOpenAssessmentFastComplete(service)) return "assessment";
   if (shouldOpenPestFastComplete(service) || shouldOpenSpecialtyFastComplete(service, { stationMapOff, stationSheetOn })) return "pest";

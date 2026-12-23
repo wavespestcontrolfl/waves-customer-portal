@@ -12,6 +12,7 @@
 //      ("0.1 g/spot", "4 fl_oz/100gal", …)
 // A product whose label rate is kept in mL takes none of these but the house
 // default: nothing on a completion is in mL (resolveRatePrefill).
+import { normalizeApplicationMethod } from "@application-method";
 import { TSP_PER_FL_OZ, isMlUnit } from "./measure-units";
 import { PEST_DEFAULT_MIX } from "./pest-default-mix";
 
@@ -213,41 +214,6 @@ export function isAdjuvantProduct(product = {}) {
   return /adjuvant|surfactant/i.test(
     `${product.name || ""} ${product.category || product.product_category || ""}`,
   );
-}
-
-export function normalizeApplicationMethod(value = "") {
-  const normalized = String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  if (!normalized) return "";
-  if (
-    [
-      "perimeter_spray",
-      "broadcast_spray",
-      "spot_treatment",
-      "granular_broadcast",
-      "soil_drench",
-      "bait_placement",
-      "station_check",
-      "fog_ulv",
-      "foliar_spray",
-      "trunk_injection",
-      "pin_stream",
-    ].includes(normalized)
-  ) return normalized;
-  if (normalized.includes("trunk") || normalized.includes("inject")) return "trunk_injection";
-  if (normalized.includes("foliar")) return "foliar_spray";
-  if (normalized.includes("pin")) return "pin_stream";
-  if (normalized.includes("granular")) return "granular_broadcast";
-  if (normalized.includes("bait") || normalized.includes("gel") || normalized.includes("glue")) return "bait_placement";
-  if (normalized.includes("station")) return "station_check";
-  if (normalized.includes("fog") || normalized.includes("ulv")) return "fog_ulv";
-  if (normalized.includes("spot")) return "spot_treatment";
-  if (normalized.includes("broadcast")) return "broadcast_spray";
-  if (normalized.includes("perimeter") || normalized.includes("band")) return "perimeter_spray";
-  return normalized;
 }
 
 // Application-method inference with the service LINE already resolved —
