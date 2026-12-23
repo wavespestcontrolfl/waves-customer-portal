@@ -65,6 +65,7 @@ async function sendStaffNotice(tech, { type, dedupeKey, headline, message, paylo
       body: 'Open Today for details.',
       url: '/tech',
       tag: dedupeKey,
+      alertRef: require('./shown-alerts').alertRef('card', inserted[0].id),
       expiresAt,
     });
   } catch (err) {

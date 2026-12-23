@@ -160,13 +160,13 @@ describe('notifyTechLineText', () => {
     }));
   });
 
-  test.each(['How much do I owe you?', 'My card is 4242 4242 4242 4242', 'I mailed a check yesterday', 'Ya hice el pago de la factura'])('a billing text stays with the office: %s', async (body) => {
+  test.each(['My card is 4242 4242 4242 4242', 'CVV 482 exp 09/28'])('card details stay with the office: %s', async (body) => {
     const inserted = [];
     db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted }) : chain({ first: HOLDER })));
     await techLine.notifyTechLineText({ lineNumber: LINE, from: '+19415550199', body });
     expect(JSON.stringify(inserted)).not.toContain(body);
     expect(JSON.stringify(PushService.sendToAdminUser.mock.calls)).not.toContain(body);
-    expect(JSON.parse(inserted[0].payload).body).toBe('A billing message. The office has it.');
+    expect(JSON.parse(inserted[0].payload).body).toBe('A message with card or account details. The office has it.');
   });
 
   describe('a card number sent in parts', () => {
@@ -181,7 +181,7 @@ describe('notifyTechLineText', () => {
       await techLine.notifyTechLineText({ lineNumber: LINE, from: '+19415550199', body, messageSid: 'SM-2' });
       return [JSON.parse(inserted[0].payload).body, PushService.sendToAdminUser.mock.calls.at(-1)[1].body];
     };
-    const NOTE = 'A billing message. The office has it.';
+    const NOTE = 'A message with card or account details. The office has it.';
 
     test('a numbers-only text after another one is hidden on the card and the banner', async () => {
       expect(await cardFor('4242', { earlier: ['4242'] })).toEqual([NOTE, NOTE]);
@@ -197,12 +197,12 @@ describe('notifyTechLineText', () => {
     });
   });
 
-  test('an admin who holds a line reads the billing text itself, on the card and the banner', async () => {
+  test('an admin who holds a line reads the card details themselves, on the card and the banner', async () => {
     const inserted = [];
     db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted }) : chain({ first: { ...HOLDER, role: 'admin' } })));
-    await techLine.notifyTechLineText({ lineNumber: LINE, from: '+19415550199', body: 'I mailed a check yesterday' });
-    expect(JSON.parse(inserted[0].payload).body).toBe('I mailed a check yesterday');
-    expect(PushService.sendToAdminUser.mock.calls[0][1].body).toBe('I mailed a check yesterday');
+    await techLine.notifyTechLineText({ lineNumber: LINE, from: '+19415550199', body: 'My card is 4242 4242 4242 4242' });
+    expect(JSON.parse(inserted[0].payload).body).toBe('My card is 4242 4242 4242 4242');
+    expect(PushService.sendToAdminUser.mock.calls[0][1].body).toBe('My card is 4242 4242 4242 4242');
   });
 
   // The service worker replaces a banner with the same tag without a sound.

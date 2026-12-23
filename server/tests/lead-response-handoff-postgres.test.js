@@ -18,7 +18,8 @@ const SKIP = !process.env.DATABASE_URL;
   let executeLeadTool;
   const customers = [randomUUID(), randomUUID(), randomUUID()];
   const leads = [randomUUID(), randomUUID()];
-  const phones = ['+19415550120', '+19415550121'];
+  // Not 941 numbers: other suites share this database and leave customers on random +1941555NNNN numbers.
+  const phones = ['+12395550120', '+12395550121'];
   const contexts = leads.map((leadId, i) => ({ leadId, customerId: customers[i], sessionId: randomUUID(), toolUseId: randomUUID() }));
   const input = { message: 'Thanks for reaching out. Our office will review your request.' };
   const originalEnv = {};
@@ -60,7 +61,7 @@ const SKIP = !process.env.DATABASE_URL;
       jest.spyOn(service, method).mockImplementation((...args) => { const result = real(...args); pending.push(result); return result; });
     }
     await db('customers').insert(customers.map((id, i) => ({ id, first_name: 'QA', last_name: 'Handoff', active: true,
-      email: `qa-handoff-${id}@example.invalid`, phone: phones[i] || '+19415550122', pipeline_stage: 'new_lead' })));
+      email: `qa-handoff-${id}@example.invalid`, phone: phones[i] || '+12395550122', pipeline_stage: 'new_lead' })));
     await db('leads').insert(leads.map((id, i) => ({ id, customer_id: customers[i], first_name: 'QA', phone: phones[i], first_contact_at: new Date() })));
     await db('notification_prefs').insert(customers.map(customer_id => ({ customer_id, sms_enabled: true })));
     expect(db.client.pool.max).toBe(2);
@@ -80,7 +81,7 @@ const SKIP = !process.env.DATABASE_URL;
     // leftover claim would short-circuit later cases (and later suite runs)
     // with FIRST_TOUCH_ALREADY_SENT before the behavior they assert.
     await db('lead_auto_reply_sends')
-      .whereIn('phone_digits', [...phones, '+19415550122', '+19415550129'].map(phone => phone.slice(-10)))
+      .whereIn('phone_digits', [...phones, '+12395550122', '+12395550129'].map(phone => phone.slice(-10)))
       .del();
   }
 
@@ -144,7 +145,7 @@ const SKIP = !process.env.DATABASE_URL;
       if (change === 'reassign') await db('leads').where({ id: leads[0] }).update({ customer_id: customers[2] });
       if (change === 'archive_lead') await db('leads').where({ id: leads[0] }).update({ deleted_at: new Date() });
       if (change === 'archive_customer') await db('customers').where({ id: customers[0] }).update({ deleted_at: new Date() });
-      if (change === 'change_phone') await db('customers').where({ id: customers[0] }).update({ phone: '+19415550129' });
+      if (change === 'change_phone') await db('customers').where({ id: customers[0] }).update({ phone: '+12395550129' });
       return { lineTypeIntelligence: { type: 'mobile' } };
     });
     expect(await executeLeadTool('send_lead_response', input, contexts[0])).toMatchObject({ sent: false, blocked: true, code: 'LEAD_SUBJECT_CHANGED' });
@@ -255,7 +256,7 @@ const SKIP = !process.env.DATABASE_URL;
     mockCreate.mockImplementationOnce(async () => {
       await db('lead_activities').insert({ lead_id: leads[0], activity_type: 'qa_handoff', description: 'Synthetic FK probe' });
       await db('customer_interactions').insert({ customer_id: customers[0], interaction_type: 'note', subject: 'QA handoff', body: 'Synthetic FK probe' });
-      for (const [table, id, update] of [['customers', customers[0], { phone: '+19415550129' }], ['leads', leads[0], { customer_id: customers[2] }]]) {
+      for (const [table, id, update] of [['customers', customers[0], { phone: '+12395550129' }], ['leads', leads[0], { customer_id: customers[2] }]]) {
         await expect(db.transaction(async trx => {
           await trx.raw("SET LOCAL lock_timeout = '200ms'");
           await trx(table).where({ id }).update(update);

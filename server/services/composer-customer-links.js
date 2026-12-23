@@ -2115,7 +2115,7 @@ async function checkCardLinks(ctx, cards) {
     // auto_secured = a consented saved card covered the ask meanwhile (the
     // funnel secured the visit, as any trigger would) — nothing to ask.
     const funnel = await require('./appointment-card-request').requestCardForAppointment({
-      scheduledServiceId: row.scheduled_service_id, trigger: 'admin', delivery: 'inline',
+      scheduledServiceId: row.scheduled_service_id, trigger: 'admin', delivery: 'inline', skipAutoSecure: ctx.skipAutoSecure,
     });
     if (funnel?.action === 'auto_secured') {
       return refuseSend('A consented card already secures this appointment — remove the card request link before sending.');
@@ -2307,7 +2307,7 @@ function bearerPostCheckRefusal(ctx) {
 }
 
 async function bearerLinkSendCheck(body, toLast10, {
-  trustedCustomerId, usDestination = true, contractId = null, expectedLeadId = null,
+  trustedCustomerId, usDestination = true, contractId = null, expectedLeadId = null, skipAutoSecure,
 } = {}) {
   // In-place expansion: ctx.body and ctx.runs are the SAME expanded view, so
   // a wrapped link is judged, labelled and scheme-checked as its long form.
@@ -2322,6 +2322,7 @@ async function bearerLinkSendCheck(body, toLast10, {
     bearers: 0, // verified bearers seen — the owner rule below applies to any
     contractId,
     expectedLeadId,
+    skipAutoSecure, // a technician's send: a card saved since the insert is left for the office
   };
   const bags = { cards: [], contracts: [], statements: [], preps: [], projectReports: [], moves: [] };
   const checks = [
@@ -2618,6 +2619,7 @@ const CARD_REQUEST_SKIP_REASONS = {
   existing_customer: 'Card requests are for first-time customers only — this customer has completed history',
   existing_recurring_customer: 'Card requests are for first-time customers only — this customer is already on a plan',
   existing_plan_member: 'Card requests are for first-time customers only — this customer is already on a plan',
+  saved_card_on_file: 'This customer already has a saved card. The office can secure this appointment with it',
   request_exists: 'A card request for this appointment was already completed',
   rodent_setup_staff_review: 'This rodent setup needs staff review before a card request',
   commercial_rodent_setup_staff_review: 'Commercial rodent setups are billed by staff — no card request',
@@ -2639,11 +2641,12 @@ function cardRequestSkipReason(reason) {
  * that one entry point; nothing is texted. The inserted copy is the
  * reviewed secure_appointment_card SMS template rendered with the real
  * link (same rule as Auto Pay: never a second hand-written copy).
+ * options.skipAutoSecure: a saved card is left alone, and no link is made.
  */
-async function buildCardRequestLink(visit) {
+async function buildCardRequestLink(visit, options) {
   if (!visit) return { url: null, line: '', reason: NO_UPCOMING_VISIT };
   const card = require('./appointment-card-request');
-  const result = await card.requestCardForAppointment({ scheduledServiceId: visit.id, trigger: 'admin', delivery: 'inline' });
+  const result = await card.requestCardForAppointment({ scheduledServiceId: visit.id, trigger: 'admin', delivery: 'inline', ...options });
   if (result?.action === 'auto_secured') return { url: null, line: '', autoSecured: true };
   if (result?.action !== 'link_created' || !result.secureUrl) {
     return { url: null, line: '', reason: cardRequestSkipReason(result?.reason) };

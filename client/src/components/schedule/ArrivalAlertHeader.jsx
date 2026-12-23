@@ -22,7 +22,7 @@ function AlertBanner({ stage, serviceType, when, disabled, onDismiss }) {
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div style={{ fontSize: 15, fontWeight: 700, color: overdue ? '#991B1B' : '#92400E' }}>
-            {overdue ? 'Arrival window passed' : 'Arrival window ending soon'}
+            Arrival window passed
           </div>
           {subline && <div style={{ fontSize: 14, color: overdue ? '#7F1D1D' : '#78350F', marginTop: 2, overflowWrap: 'anywhere' }}>{subline}</div>}
         </div>

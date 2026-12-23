@@ -4,6 +4,7 @@ const router = express.Router();
 const db = require('../models/db');
 const multer = require('multer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { categoryGroup } = require('../services/product-category-groups');
 const productPhotos = require('../services/product-photos');
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
@@ -57,7 +58,7 @@ const STAFF_INVENTORY_REQUEST = (req) => {
     // projection on GET / (codex P0). Techs use /tech/protocols for
     // protocol reference.
     return p === '/' || p === '/stats' || p === '/waveguard-forecast'
-      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog' || p === '/tech-cart';
+      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog' || p === '/photos' || p === '/tech-cart';
     // NOTE: /restock-requests/:id/order-evidence (adapter checkout
     // screenshots — billing account, totals) is owner-only, like every
     // other cost-bearing read here; the tab shows its button to admins only.
@@ -704,9 +705,10 @@ function mapProduct(product, vendorPricing = []) {
     || null;
   return {
     id: product.id,
-    name: product.name,
+    // displayName is what staff read; name is the identity that protocols and records match on.
+    name: product.name, displayName: product.display_name,
     active: product.active !== false,
-    category: product.category,
+    category: product.category, categoryGroup: categoryGroup(product),
     subcategory: product.subcategory || null,
     activeIngredient: product.active_ingredient,
     moaGroup: product.moa_group,
@@ -983,7 +985,7 @@ function hidePlaceholderPrices() {
 
 // One search word matches any of these. SKU and vendor are the owner's
 // (stripOwnerPricing hides both), so they never decide what a technician finds.
-const PRODUCT_SEARCH_COLUMNS = ['name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
+const PRODUCT_SEARCH_COLUMNS = ['name', 'display_name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
 function productMatchesWord(word, isAdminRequest) {
   const like = `%${word}%`;
   return function matchesWord() {
@@ -3212,6 +3214,13 @@ router.get('/order-catalog', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /photos — product pictures by id, and nothing else about a product (both roles).
+router.get('/photos', async (_req, res, next) => {
+  try {
+    res.json({ photos: await productPhotos.allProductPhotos() });
+  } catch (err) { next(err); }
+});
+
 // GET /order-cart — the open order list by store, with prices; /low adds what else is low (admin-only, read-only).
 router.get('/order-cart', requireAdmin, async (req, res, next) => {
   try {
@@ -4158,7 +4167,7 @@ router.put('/:id', async (req, res, next) => {
     if (!product) return res.status(404).json({ error: 'Product not found' });
 
     const allowed = {
-      name: 'name', category: 'category', subcategory: 'subcategory',
+      name: 'name', displayName: 'display_name', category: 'category', subcategory: 'subcategory',
       activeIngredient: 'active_ingredient', moaGroup: 'moa_group',
       containerSize: 'container_size', formulation: 'formulation',
       defaultUnit: 'default_unit', defaultRate: 'default_rate', sku: 'sku',

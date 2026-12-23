@@ -35,7 +35,7 @@ import { attachedVisitInvoice } from './visitInvoice';
 const MAX_TEXT_CHARS = 1400;
 
 function carriesMoney(service) {
-  return !!attachedVisitInvoice(service) || Number(service.prepaidAmount ?? service.checkoutPrepaidCredit) > 0;
+  return !!attachedVisitInvoice(service) || Number(service.prepaidAmount) > 0;
 }
 
 // An open visit closed one service at a time by this route: not a project-backed completion (its own

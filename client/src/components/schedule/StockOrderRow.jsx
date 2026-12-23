@@ -33,7 +33,7 @@ function StockSlide({ item, stockOrders, onOpen }) {
     <div className="phone-stock-slide" data-testid={`stock-tile-${item.productId}`}>
       <ProductPhoto url={item.order?.photoUrl} size={44} />
       <button type="button" onClick={onOpen} className="phone-stock-info u-focus-ring">
-        <span className="phone-gauge-title line-clamp-2">{item.name}</span>
+        <span className="phone-gauge-title block break-words">{item.name}</span>
         <SegmentBar filled={segmentsLeft(item.share)} />
         <span className={cn('block', state.error ? 'text-alert-fg' : 'text-ink-secondary')} role={state.error ? 'alert' : undefined}>{line}</span>
         <span className="sr-only">Open Job Card</span>

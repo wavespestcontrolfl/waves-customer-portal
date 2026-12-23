@@ -5,10 +5,10 @@ import {
 } from 'lucide-react';
 import { useVisitPrepPhotoState } from '../../hooks/useVisitPrepPhotoUrls';
 import { etDateString, formatETDate, formatETDateOnly, formatETTime } from '../../lib/timezone';
-import { LineTextCompose } from '../../pages/tech/VisitBriefPanel';
 import ActionSlider from '../admin/ActionSlider';
 import { formatTimeWindow } from '../schedule/timeWindow';
 import { punchClock, timeClockRequest } from './TechTimeTrackingCard';
+import LineTextBox from './LineTextBox';
 import { useVisitDirections } from './useNoticeActions';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -107,7 +107,7 @@ const VIEWS = {
   visit_unassigned: visitCard(CalendarX2, (p, acted) => [dot(p.service_type, p.when), dot(visitNowLine(p), acted)]),
   visit_cancelled: visitCard(CalendarX2, (p, acted) => [dot(p.service_type, p.when), acted], 'warn'),
   follow_through_tracking: (n) => ({
-    icon: AlertTriangle, tone: n.payload.stage === 2 ? 'late' : 'warn', kind: n.payload.stage === 2 ? 'No arrival marked' : 'Window ending soon',
+    icon: AlertTriangle, tone: n.payload.stage === 2 ? 'late' : 'warn', kind: n.payload.stage === 2 ? 'No arrival marked' : 'Arrival window passed',
     title: n.payload.customer_full_name || n.payload.customer_name || 'Customer', lines: [dot(n.payload.service_type, n.payload.when), lateLine(n)], testId: 'tracking-notice',
   }),
   tech_line_sms: ({ payload: p }) => ({
@@ -187,10 +187,10 @@ function TextNotice({ n, view, tools, busy, onDismiss }) {
   return (
     <NoticeCard {...view} onDismiss={onDismiss} dismissDisabled={sending}>
       {open && (
-        <LineTextCompose
-          line={techLine.line}
-          heading={onsite ? `Reply to ${n.payload.customer_name || 'on-site contact'} from your line ${techLine.line.formatted}` : undefined}
-          onSend={(body) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: n.payload.reply_visit_id, body, replyToNoticeId: n.id }) })}
+        <LineTextBox
+          heading={onsite ? `Reply to ${n.payload.customer_name || 'on-site contact'} from your line ${techLine.line.formatted}` : `Text from your line ${techLine.line.formatted}`}
+          to={onsite ? { onSiteVisitId: n.payload.reply_visit_id } : { customerId: visit?.customerId, phone: visit?.customerPhone }}
+          onSend={(text) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: n.payload.reply_visit_id, ...text, replyToNoticeId: n.id }) })}
           onClose={() => setReplyOpen(false)}
           onBusyChange={setSending}
         />

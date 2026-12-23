@@ -165,17 +165,17 @@ function sanitizeNotificationValue(value, key = '') {
 function sanitizeNotificationPayload(triggerKey, payload = {}) {
   if (TRIGGER_REGISTRY[triggerKey]?.allowContactDetails) return payload;
   const clean = sanitizeNotificationValue(payload);
-  // Decided on the words as they came: the cleaned copy can lose the card or account number that made it a billing text.
-  if (CUSTOMER_TEXT_TRIGGERS.has(triggerKey)) return { ...clean, billing: payload?.billing === true || isBillingText(payload?.message) };
+  // Decided on the words as they came: the cleaned copy can lose the card or account number that made it a hidden text.
+  if (CUSTOMER_TEXT_TRIGGERS.has(triggerKey)) return { ...clean, billing: payload?.billing === true || hasCardDetails(payload?.message) };
   return clean;
 }
 
 // The technician-visible alerts that quote a customer's text.
 const CUSTOMER_TEXT_TRIGGERS = new Set(['sms_reply', 'appointment_reschedule_intent']);
-const isBillingText = (words) => require('./tech-visit-texts').isBillingBody(words);
+const hasCardDetails = (words) => require('./tech-visit-texts').hasCardCredentials(words);
 // `billing` is what the row stored. A row from before it was stored has none: a masked number in it ("***9012") can be a card or
 // an account as well as a phone, so its words are held back.
-const aboutBilling = (billing, words) => billing === true || isBillingText(words) || (billing === undefined && String(words || '').includes('***'));
+const holdsCardDetails = (billing, words) => billing === true || hasCardDetails(words) || (billing === undefined && String(words || '').includes('***'));
 
 // Emoji strip (owner ruling 2026-07-30, see utils/strip-emoji.js) applies
 // here too: this `built` object also feeds the Web Push payload, which never
@@ -201,9 +201,9 @@ function sanitizeBuiltNotification(built = {}, trigger = {}) {
 // list a technician reads both use it; an admin's copy is unchanged. Null = the trigger names no techOmit keys.
 function technicianCopy(triggerKey, payload) {
   const trigger = TRIGGER_REGISTRY[triggerKey];
-  // A reschedule request that also talks about money: the request and the visit stay, the customer's words go.
-  if (triggerKey === 'appointment_reschedule_intent' && aboutBilling(payload?.billing, payload?.message)) {
-    const noWords = { ...payload, message: require('./tech-visit-texts').BILLING_NOTE };
+  // A reschedule request that also carries card details: the request and the visit stay, the customer's words go.
+  if (triggerKey === 'appointment_reschedule_intent' && holdsCardDetails(payload?.billing, payload?.message)) {
+    const noWords = { ...payload, message: require('./tech-visit-texts').HIDDEN_NOTE };
     const { title, body, link } = sanitizeBuiltNotification(trigger.build(noWords), trigger);
     return { title, body, link, payload: noWords };
   }
@@ -216,21 +216,21 @@ function technicianCopy(triggerKey, payload) {
   return { title: built.title, body: built.body, link, payload: techPayload };
 }
 
-// A customer's text about money or a card, as a technician reads it in the bell list: that it came, not its words
-// (owner 2026-11-29; the Messages page hides the same texts).
+// A customer's text with card details, as a technician reads it in the bell list: that it came, not its words
+// (the Messages page hides the same texts).
 function technicianTextRow(row, meta) {
   const words = [row.body, row.detail, meta.payload?.message].filter(Boolean).join('\n');
-  if (!aboutBilling(meta.payload?.billing, words)) return row;
+  if (!holdsCardDetails(meta.payload?.billing, words)) return row;
   const { message: _message, ...payload } = meta.payload || {};
-  return { ...row, body: require('./tech-visit-texts').BILLING_NOTE, detail: null, metadata: { ...meta, payload } };
+  return { ...row, body: require('./tech-visit-texts').HIDDEN_NOTE, detail: null, metadata: { ...meta, payload } };
 }
 
 // A follow-up reminder about such a text quotes it (sms-operational-actions.js overdueBellCopy). Only the quotes are the
 // customer's words; `billing` was set on the row from the words before they were cleaned.
 function technicianFollowupRow(row, meta) {
   const quoted = [...`${row.body || ''}\n${row.detail || ''}`.matchAll(/“([^”]*)/g)].map((m) => m[1]).join('\n');
-  if (!aboutBilling(meta.billing, quoted)) return row;
-  return { ...row, body: require('./tech-visit-texts').BILLING_NOTE, detail: null };
+  if (!holdsCardDetails(meta.billing, quoted)) return row;
+  return { ...row, body: require('./tech-visit-texts').HIDDEN_NOTE, detail: null };
 }
 
 const TEXT_ROW_COPIES = { sms_reply: technicianTextRow, sms_operational_followup: technicianFollowupRow };
@@ -1850,10 +1850,10 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
 // Whose phone rings, out of everyone the shared list row is for. A customer TEXT rings a technician only for a visit today or
 // tomorrow (owner 2026-12-21); a text about a later visit still shows in the technician's list. techLine: the technician
 // line the text came to; its holder gets a card and a banner from tech-line.js, so this alert leaves that one phone to it.
-// A text about money or a card rings no technician: its words are the office's (owner 2026-11-29).
+// A text with card details rings no technician: its words are the office's.
 async function phonesThatRing(triggerKey, users, customerId, techLine, payload) {
   if (triggerKey !== 'sms_reply') return users;
-  if (payload?.billing === true || isBillingText(payload?.message)) return users.filter((u) => u.role !== 'technician');
+  if (payload?.billing === true || hasCardDetails(payload?.message)) return users.filter((u) => u.role !== 'technician');
   const onlyVisitSoon = require('../config/feature-gates').techLoginPrivacyLive?.();
   const holder = techLine ? await require('./tech-line').technicianForLine(techLine) : null;
   const { technicianHasVisitSoon } = require('./technician-visit-scope');
@@ -2286,7 +2286,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
               // pushTitle: a push-only title (customer_missed_call); the bell row keeps title.
               title: shown.pushTitle || shown.title,
               body: shown.body,
-              url: shown.link || '/admin',
+              url: shown.link || '/admin', alertRef: bellAlertRef(payload.alertRowId, bellRowId),
               // promise_chaser: the push tag IS the bell's own dedupeKey
               // (already 'waves-promise_chaser-<commitment>-<ET day>') so a
               // same-day repeat callback on the same open promise collapses
@@ -2508,6 +2508,9 @@ async function recordInFlightLeaseReceipt(leaseResult, entry) {
   if (!leaseResult?.inFlight) return;
   await recordAdminPushReceipt({ ...entry, status: 'push_in_flight', inFlight: true });
 }
+
+// The bell row a push speaks for: the one it was sent for, or the one this emission wrote.
+const bellAlertRef = (alertRowId, bellRowId) => require('./shown-alerts').alertRef('bell', alertRowId || bellRowId || []);
 
 async function recordAdminPushReceipt({ bellRowId = null, alertRowId = null, ...rest }) {
   try {

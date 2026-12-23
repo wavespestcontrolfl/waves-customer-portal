@@ -242,12 +242,12 @@ postgres('visit tech relay (real Postgres)', () => {
     expect(sendToAdminUser).toHaveBeenCalledTimes(1);
     expect(sendToAdminUser).toHaveBeenCalledWith(hire.id, expect.objectContaining({ title: 'Text from Gate Fixture', url: '/tech', tag: 'waves-sms_reply-SM-relay' }));
 
-    // A text about money: the technician learns one came, on the card and the lock screen, not its words.
-    await relay.relayCustomerTextToVisitTech({ from: phone, body: 'I mailed a check yesterday', messageSid: 'SM-money' });
+    // A text with card details: the technician learns one came, on the card and the lock screen, not its words.
+    await relay.relayCustomerTextToVisitTech({ from: phone, body: 'My card is 4242 4242 4242 4242', messageSid: 'SM-money' });
     const both = await db('tech_notifications').where({ technician_id: hire.id });
     expect(both).toHaveLength(2);
     expect(JSON.stringify([both, sendToAdminUser.mock.calls])).not.toContain('mailed a check');
-    expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: 'A billing message. The office has it.' }));
+    expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: 'A message with card or account details. The office has it.' }));
 
     // A card number sent in parts: the second numbers-only text within half an hour is hidden, against the real table.
     const said = (message_body, twilio_sid, secondsAgo = 0) => db('sms_log').insert({ created_at: new Date(Date.now() - secondsAgo * 1000), customer_id: customer.id, direction: 'inbound', from_phone: phone, to_phone: '+19413187612', message_body, twilio_sid, status: 'received', message_type: 'inbound' });
@@ -256,7 +256,7 @@ postgres('visit tech relay (real Postgres)', () => {
     expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: '4242' }));
     await said('5353', 'SM-part-2');
     await relay.relayCustomerTextToVisitTech({ from: phone, body: '5353', messageSid: 'SM-part-2' });
-    expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: 'A billing message. The office has it.' }));
+    expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: 'A message with card or account details. The office has it.' }));
     // The first piece's saved card, a message by its sid, another sender, and a number an hour later.
     const { numberPieces } = require('../services/tech-visit-texts');
     const now = new Date();
@@ -284,12 +284,12 @@ postgres('visit tech relay (real Postgres)', () => {
     const { technicianRowCopies } = require('../services/notification-triggers');
     const saved = (twilioSid, body) => ({ id: twilioSid, title: 'Text from Gate Fixture', body, detail: null, metadata: { triggerKey: 'sms_reply', payload: { twilioSid, message: body, billing: false } } });
     expect((await technicianRowCopies([saved('SM-w1', 'Its 42424242'), saved('SM-w3', 'Dog is in the yard')], db)).map((row) => row.body))
-      .toEqual(['A billing message. The office has it.', 'Dog is in the yard']);
+      .toEqual(['A message with card or account details. The office has it.', 'Dog is in the yard']);
     // A follow-up reminder that quotes a piece, by the log id of its own text or of another text it speaks for.
     const logId = async (twilio_sid) => (await db('sms_log').where({ twilio_sid, customer_id: customer.id }).first('id')).id;
     const [piece, plain] = [await logId('SM-w1'), await logId('SM-w3')];
     const reminder = (sms_log_id, spoke_for) => ({ id: 'f', title: 'Follow up', body: '“Spray the garage”', detail: null, metadata: { triggerKey: 'sms_operational_followup', billing: false, sms_log_id, spoke_for } });
     expect((await technicianRowCopies([reminder(piece), reminder(plain, [plain, piece]), reminder(plain, [plain])], db)).map((row) => row.body))
-      .toEqual(['A billing message. The office has it.', 'A billing message. The office has it.', '“Spray the garage”']);
+      .toEqual(['A message with card or account details. The office has it.', 'A message with card or account details. The office has it.', '“Spray the garage”']);
   });
 });

@@ -243,7 +243,7 @@ describe('GET /api/tech/knowledge/reference', () => {
         expect(photo.licenseUrl).toMatch(/^https:/);
         expect(photo.source).toMatch(/^https:/);
       }
-      const noPicture = body.species.find((s) => s.id === 'american-cockroach');
+      const noPicture = body.species.find((s) => s.id === 'camel-cricket');
       expect(noPicture.libraryPhotos).toEqual([]);
       expect(noPicture.fieldChecks).toEqual([]);
       expect(body.species.find((s) => s.id === 'large-patch').fieldChecks).toEqual([expect.stringMatching(/rotted leaf bases/)]);

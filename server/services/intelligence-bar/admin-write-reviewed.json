@@ -349,7 +349,7 @@
       "required": [
         "notes"
       ],
-      "reviewed": "Handler read end to end (admin-dispatch.js PATCH /:serviceId/note) with lockOwnedLiveVisit (technician-visit-scope.js): one transaction, locks the visit row (an admin is unscoped), one UPDATE of scheduled_services (notes, updated_at). The note is capped at 2000 characters by the handler. No status change, reminder, confirmation or text is in the chain. Re-reviewed 2026-11-27 (PR 1A tech isolation): lockOwnedLiveVisit in technician-visit-scope.js now also restricts technician note writes to live visits within the technician's active access window; admin callers stay unscoped, writes/signals/unresolved are identical, and no message or money table is touched. Re-reviewed 2026-12-19 (PR #9738): added optional baseNotes optimistic concurrency guard refusing stale writes with 409 CONFLICT when scheduled_services.notes changed under the FOR UPDATE lock; writes, signals, and unresolved callees are identical.",
+      "reviewed": "Handler read end to end (admin-dispatch.js PATCH /:serviceId/note) with lockOwnedLiveVisit (technician-visit-scope.js): one transaction, locks the visit row (an admin is unscoped), one UPDATE of scheduled_services (notes, updated_at). The note is capped at 2000 characters by the handler. No status change, reminder, confirmation or text is in the chain. Re-reviewed 2026-11-27 (PR 1A tech isolation): lockOwnedLiveVisit in technician-visit-scope.js now also restricts technician note writes to live visits within the technician's active access window; admin callers stay unscoped, writes/signals/unresolved are identical, and no message or money table is touched. Re-reviewed 2026-12-19 (PR #9738): added optional baseNotes optimistic concurrency guard refusing stale writes with 409 CONFLICT when scheduled_services.notes changed under the FOR UPDATE lock; writes, signals, and unresolved callees are identical. Re-reviewed 2026-12-23 (#10703): the file's import line lost adminOnlyFields, which this handler never used; writes, signals and unresolved callees are identical.",
       "reason": "Saves the staff-facing note on one appointment, as the Schedule screen's note box does. The handler writes only scheduled_services.notes and updated_at.",
       "noSend": "Saves the staff note on one visit. The visit's date, time, status and price are not touched, and no reminder or text is sent.",
       "writes": [
@@ -367,7 +367,7 @@
         "routes/admin-dispatch.js#trx.update",
         "services/technician-visit-scope.js#trx.forUpdate"
       ],
-      "hash": "5fa86959d5b71e7d6d9a52edf429ce56"
+      "hash": "f8de871f6190509fe1c37d12e567d67b"
     },
     {
       "method": "PUT",
@@ -386,7 +386,7 @@
       "required": [
         "notes"
       ],
-      "reviewed": "Handler read end to end (admin-inventory.js PUT /service-usage/:id): builds an update from the named fields (an amount or rate must be a number zero or more), runs one UPDATE of service_product_usage and answers 404 when no row was updated. The unresolved rateReview.guard and weatherReview.guard entries come from router.use('/:id/label-review', ...) wildcard matching and apply to the label-review paths only, not to this route. Product, amount, unit, per-1000 sq ft rate and primary flag are left off the allow-list: they change stock and cost math. The route does not change a line's service type. Read again 2026-12-19: the router now names the signed-in person in req.adminUser before this handler; the handler does not read it, so its one UPDATE is the same. Read again 2026-12-21: the router's list of technician paths gained the Order screen's product search and ask and lost the request action; this PUT is on neither list, so it still needs the admin role, and the handler is unchanged. Read again 2026-12-23: the technician list gained the tech cart's own GET and POST paths (/tech-cart); no PUT was added, so this one still needs the admin role, and the handler is unchanged.",
+      "reviewed": "Handler read end to end (admin-inventory.js PUT /service-usage/:id): builds an update from the named fields (an amount or rate must be a number zero or more), runs one UPDATE of service_product_usage and answers 404 when no row was updated. The unresolved rateReview.guard and weatherReview.guard entries come from router.use('/:id/label-review', ...) wildcard matching and apply to the label-review paths only, not to this route. Product, amount, unit, per-1000 sq ft rate and primary flag are left off the allow-list: they change stock and cost math. The route does not change a line's service type. Read again 2026-12-19: the router now names the signed-in person in req.adminUser before this handler; the handler does not read it, so its one UPDATE is the same. Read again 2026-12-21: the router's list of technician paths gained the Order screen's product search and ask and lost the request action; this PUT is on neither list, so it still needs the admin role, and the handler is unchanged. Read again 2026-12-23: the technician list gained the tech cart's own GET and POST paths (/tech-cart); no PUT was added, so this one still needs the admin role, and the handler is unchanged. Re-reviewed 2026-12-23 (#10685): STAFF_INVENTORY_REQUEST now also lets technicians GET /photos (product pictures by id). That line applies to GET only; this PUT stays owner-only and its handler is unchanged.",
       "reason": "Edits the note on one product-use mapping. The only write is one UPDATE of service_product_usage, and only the notes column is on the allow-list. No price, stock count or catalog row is touched.",
       "noSend": "Changes the note on one product-use row. No stock count, price or cost changes, and nothing is sent.",
       "writes": [
@@ -400,7 +400,7 @@
         "routes/admin-inventory.js#rateReview.guard",
         "routes/admin-inventory.js#weatherReview.guard"
       ],
-      "hash": "62b97b27b3dec5c7a4beb32b457d5798"
+      "hash": "3e85eb37da1f32d850d8f525dc7734fb"
     }
   ],
   "rejected": [

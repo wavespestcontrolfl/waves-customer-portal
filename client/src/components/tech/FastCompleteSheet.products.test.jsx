@@ -521,20 +521,55 @@ describe('FastCompleteSheet added product amounts', () => {
 });
 
 describe('FastCompleteSheet added product method', () => {
+  // Weed killers and fertilizers sit behind the picker's search.
+  const searchProduct = (name) => {
+    const picker = openPicker();
+    fireEvent.change(within(picker).getByLabelText('Search products'), { target: { value: name } });
+    fireEvent.click(option(picker, name));
+    return screen.getByRole('group', { name });
+  };
+  const waysOf = (editor) => within(within(editor).getByRole('group', { name: 'How' })).getAllByRole('button').map((b) => b.textContent);
+
+  test.each([
+    ['Gentrol IGR', ['Spot treatment', 'Perimeter spray']],
+    ['Celsius WG', ['Spot treatment', 'Broadcast spray']],
+    ['Example 24-0-11', ['Granular']],
+    ['Example Green Flo', ['Broadcast spray']],
+    ['Advion Ant Bait Gel', ['Bait placement']],
+    ['Delta Dust', ['Spot treatment', 'Perimeter spray', 'Bait placement', 'Granular']],
+  ])('%s offers only the ways it goes down', async (name, ways) => {
+    const products = [...CATALOG,
+      { id: 'feed', name: 'Example 24-0-11', category: 'fertilizer', formulation: 'granular' },
+      { id: 'flo', name: 'Example Green Flo', category: 'fertilizer', formulation: 'liquid' }];
+    await openSheet(makeRequest({ products }));
+    expect(waysOf(searchProduct(name))).toEqual(ways);
+  });
+
+  test('a weed killer never follows a perimeter spray picked for the visit', async () => {
+    const request = await openSheet();
+    const editor = searchProduct('Celsius WG');
+    enterAmount(editor, 1);
+    fillVisit();
+    fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Perimeter spray' }));
+    const body = await completeBody(request);
+    expect(productIn(body, 'taurus').applicationMethod).toBe('perimeter_spray');
+    expect(productIn(body, 'celsius').applicationMethod).toBe('spot_treatment');
+  });
+
   test('a spray follows the visit\'s How until the tech picks another way, and that way is sent', async () => {
     const request = await openSheet();
     const editor = addProduct('Onslaught Fastcap');
     expect(howChoice(editor, 'Spot treatment').getAttribute('aria-pressed')).toBe('true');
     expect(within(editor).getByText("Same as the visit's How")).toBeTruthy();
 
-    fireEvent.click(howChoice(editor, 'Bait placement'));
-    expect(howChoice(editor, 'Bait placement').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(howChoice(editor, 'Perimeter spray'));
+    expect(howChoice(editor, 'Perimeter spray').getAttribute('aria-pressed')).toBe('true');
     expect(within(editor).queryByText("Same as the visit's How")).toBeNull();
     enterAmount(editor, 2);
 
     fillVisit();
     const body = await completeBody(request);
-    expect(productIn(body, 'onslaught')).toMatchObject({ applicationMethod: 'bait_placement', totalAmount: 2, amountUnit: 'fl_oz' });
+    expect(productIn(body, 'onslaught')).toMatchObject({ applicationMethod: 'perimeter_spray', totalAmount: 2, amountUnit: 'fl_oz' });
     expect(productIn(body, 'taurus').applicationMethod).toBe('spot_treatment');
   });
 

@@ -1,0 +1,3 @@
+[
+  {"id":"ca1ed07fc01b1e1324a2c019","module":"shared admin","ui":{"file":"client/src/lib/productPhotos.js","line":11,"handler":"read"},"operation":{"method":"GET","endpoint":"/admin/inventory/photos","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"bqL_R5xU9udzWophtFLX42Rbx4cVYe17_pPFt79SWxg","tools":[],"evidence":["server/tests/product-photo-postgres.test.js","server/tests/product-photo-route.test.js","client/src/components/ProductPhoto.test.jsx"],"exception":{"review":"Product pictures throughout (owner 2026-12-23): server PostgreSQL and route tests, client Vitest tests.","reason":"Read-only: the pictures beside product names, by product id, for both roles. No product fact, price or stock. Changes nothing."}}
+]

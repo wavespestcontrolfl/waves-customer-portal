@@ -315,7 +315,7 @@ async function withText(page, rowsById, now = new Date(), role = 'admin') {
     if (t.metadata) row.metadata = t.metadata;
     return row;
   });
-  // A technician reads the same copy as in the bell list: no billing texts, no call content.
+  // A technician reads the same copy as in the bell list: no card details, no call content.
   const shown = !role || role === 'admin' ? alerts : await require('./notification-triggers').technicianRowCopies(alerts, db);
   const byId = new Map(shown.map((row) => [String(row.id), row]));
   return page.map((item) => (item.kind === 'alert' ? mapAlertRow(byId.get(String(item.id)), now) : item));
