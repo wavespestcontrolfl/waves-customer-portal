@@ -211,9 +211,10 @@ postgres('sales check', () => {
       subtotal: '80.00', total: '80.00', line_items: '[]', ...patch,
     }).returning('id'))[0]);
     const waiting = { step: 'second', due: false, suggestedOn: null, doneOn: '2027-01-14' };
-    await bill(await visit(id, '2027-01-14', { estimated_price: '80.00' }), { status: 'paid', paid_at: '2027-01-15T16:00:00Z' });
-    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-15' });
+    // Entirely free: no payment for the second visit, so nothing is suggested.
     await visit(id, '2027-01-14', { estimated_price: '0.00', primary_line_price: '40.00' });
+    expect(await itemFor('2027-01-20', id)).toMatchObject(waiting);
+    await bill(await visit(id, '2027-01-14', { estimated_price: '80.00' }), { status: 'paid', paid_at: '2027-01-15T16:00:00Z' });
     expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-15' });
 
     const lawn = await visit(id, '2027-01-14', { estimated_price: '80.00' });
