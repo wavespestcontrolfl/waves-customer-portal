@@ -76,6 +76,16 @@ postgres('scoreboard game (PostgreSQL)', () => {
     expect((await game.readGame(trx, otherId, { today: MONDAY })).challenge).toBeNull();
   });
 
+  test('a review removed from Google after its bonus was paid gives its points back, and stays in the money report', async () => {
+    const [review] = await trx('google_reviews').insert({ google_review_id: `sample-${randomUUID()}`, location_id: 'sample', reviewer_name: 'Sample Reviewer', star_rating: 5 }).returning('id');
+    await addReview('2027-03-02', { status: 'paid', google_review_id: review.id });
+    await game.pickChallenge(techId, 'reviews', { now: at(MONDAY) });
+    expect(await read('2027-03-03')).toMatchObject({ points: 50, challenge: { progress: 1 } });
+    await trx('google_reviews').where({ id: review.id }).update({ missing_since: at('2027-03-03') });
+    expect(await read('2027-03-03')).toMatchObject({ points: 0, challenge: { progress: 0 } });
+    expect(await game.readReviewPayouts(trx, techId, { from: '2027-03-01', to: '2027-03-31' }, {})).toHaveLength(1);
+  });
+
   test('a review week pays its points when it ends, counts only that week, and is frozen by the next pick', async () => {
     await game.pickChallenge(techId, 'reviews', { now: at(MONDAY) });
     await addReview('2027-02-28');

@@ -31,7 +31,7 @@ const CHALLENGES = Object.freeze({
 const DATE = (column) => `to_char(${column}, 'YYYY-MM-DD')`;
 const weekWindow = (weekStart) => ({ from: weekStart, to: addStaffWorkDays(weekStart, 6) });
 
-async function readReviewPayouts(conn, technicianId, { from, to }, policy) {
+function readReviewPayouts(conn, technicianId, { from, to }, policy) {
   const minRating = Math.max(1, Number.parseInt(policy?.minRating, 10) || 1);
   return conn('review_incentive_payouts as p')
     .leftJoin('google_reviews as gr', 'p.google_review_id', 'gr.id')
@@ -57,6 +57,12 @@ async function readReviewPayouts(conn, technicianId, { from, to }, policy) {
     );
 }
 
+// Points and challenges drop a review Google removed, even after its bonus was paid. The money report keeps it.
+async function countReviews(conn, technicianId, window) {
+  const policy = await reviewIncentives.getPolicy(conn);
+  return (await readReviewPayouts(conn, technicianId, window, policy).whereNull('gr.missing_since')).length;
+}
+
 function percent(done, measured) {
   return measured >= MIN_MEASURED ? Math.floor((done * 100) / measured) : null;
 }
@@ -72,8 +78,7 @@ async function readProgress(conn, technicianId, key, window) {
     // The scorecard gives full points when delivery times cannot be read; so does the challenge.
     return closeout.status === 'owner_missing' ? 100 : percent(closeout.onTime, closeout.owed);
   }
-  const policy = await reviewIncentives.getPolicy(conn);
-  return (await readReviewPayouts(conn, technicianId, window, policy)).length;
+  return countReviews(conn, technicianId, window);
 }
 
 function challengePoints({ goal, stretch }, progress) {
@@ -114,12 +119,11 @@ function levelFor(points) {
 }
 
 async function readLifetimeCounts(conn, technicianId, today) {
-  const policy = await reviewIncentives.getPolicy(conn);
-  const reviews = await readReviewPayouts(conn, technicianId, { from: '2000-01-01', to: today }, policy);
+  const reviews = await countReviews(conn, technicianId, { from: '2000-01-01', to: today });
   const plans = await conn('commission_plan_events')
     .where({ technician_id: technicianId, is_recurring: true }).whereNull('cancelled_on')
     .where('accepted_on', '<=', today).count('* as n').first();
-  return { reviews: reviews.length, plans: Number(plans.n) || 0 };
+  return { reviews, plans: Number(plans.n) || 0 };
 }
 
 async function readPerks(conn, technicianId, { forOwner }) {
