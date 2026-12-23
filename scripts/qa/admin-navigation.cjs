@@ -102,8 +102,8 @@ async function main() {
 
     const daily = nav.getByRole('group', { name: 'Daily', exact: true });
     const manage = nav.getByRole('group', { name: 'Manage', exact: true });
-    check('Desktop Daily lists 6 one-click links with Customers active',
-      (await hrefs(daily.getByRole('link'))).join(',') === '/admin/alerts,/admin/schedule,/admin/communications,/admin/pipeline?tab=leads,/admin/customers,/admin/dashboard'
+    check('Desktop Daily lists 7 one-click links with Customers active',
+      (await hrefs(daily.getByRole('link'))).join(',') === '/admin/alerts,/admin/schedule,/admin/truck,/admin/communications,/admin/pipeline?tab=leads,/admin/customers,/admin/dashboard'
       && await daily.getByRole('link', { name: 'Customers', exact: true }).getAttribute('aria-current') === 'page');
     check('Desktop Manage lists 4 collapsed groups',
       (await manage.getByRole('button').allTextContents()).join('|') === 'Money|Field|Growth|Company'
@@ -136,7 +136,7 @@ async function main() {
     check('All collapsed sidebar controls fit at 1366 by 768', await nav.evaluate(el => {
       const bounds = el.getBoundingClientRect();
       const rows = [...el.querySelectorAll('a, button')].filter(row => !row.closest('[hidden]'));
-      return rows.length === 10 && rows.every(row => {
+      return rows.length === 11 && rows.every(row => {
         const rect = row.getBoundingClientRect();
         return rect.height > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
       });
@@ -404,7 +404,7 @@ async function main() {
     await techDesktop.getByRole('heading', { name: 'Customers', exact: true }).waitFor();
     await shot(techDesktop, 'technician-desktop-1440');
     check('Technician desktop gets only permitted Daily links and Manage groups',
-      (await hrefs(techNav.getByRole('group', { name: 'Daily', exact: true }).getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/customers,/admin/today'
+      (await hrefs(techNav.getByRole('group', { name: 'Daily', exact: true }).getByRole('link'))).join(',') === '/admin/schedule,/admin/truck,/admin/communications,/admin/customers,/admin/today'
       && (await techNav.getByRole('group', { name: 'Manage', exact: true }).getByRole('button').allTextContents()).join('|') === 'Field|Company'
       && await techDesktop.getByRole('navigation', { name: 'Admin sections' }).count() === 0);
 
