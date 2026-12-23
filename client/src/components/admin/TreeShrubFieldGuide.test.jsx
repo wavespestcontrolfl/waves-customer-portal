@@ -181,7 +181,7 @@ test('on a stop, a single rate for the rig is never rounded under the label (Tri
 
 // Every product cleared, as on a live card.
 const cleared = Object.values(reference.products).map((product, i) => ({ id: String(i), name: product.name, verdict: 'ok' }));
-const foldOf = (title) => screen.getByText(title).closest('details');
+const foldOf = (title) => screen.getByText(title, { selector: 'summary span' }).closest('details');
 
 test('a stop leads with what not to do, keeps safety open, and folds the "if you find" work and palm reference', () => {
   const month = monthGuide(11);
