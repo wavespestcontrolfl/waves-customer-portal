@@ -136,7 +136,7 @@ async function main() {
     check('All collapsed sidebar controls fit at 1366 by 768', await nav.evaluate(el => {
       const bounds = el.getBoundingClientRect();
       const rows = [...el.querySelectorAll('a, button')].filter(row => !row.closest('[hidden]'));
-      return rows.length === 11 && rows.every(row => {
+      return rows.length === 10 && rows.every(row => {
         const rect = row.getBoundingClientRect();
         return rect.height > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
       });
