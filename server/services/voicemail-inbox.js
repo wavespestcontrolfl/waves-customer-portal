@@ -108,7 +108,6 @@ function whereNotReturned(q) {
 // A call somebody could still have to return: a voicemail with words in it, or a missed call.
 function whereAsksForUs(qb) {
   qb.where('direction', 'inbound')
-    .modify((q) => whereNotSandboxCall(q, 'source'))
     .where((either) => either
       .where((left) => left.modify(whereVoicemail).modify(whereNotDeadAir))
       .orWhere((missed) => missed.modify(whereMissed)));
@@ -118,11 +117,13 @@ function whereAsksForUs(qb) {
 // missed one, so Done on it settles both.
 function waitingCalls() {
   return db('call_log').select('call_log.id')
+    .modify((q) => whereNotSandboxCall(q, 'source'))
     .modify(whereAsksForUs)
     .whereNull('voicemail_done_at')
     .modify(whereNotReturned)
     .where((q) => q.modify(whereVoicemail).orWhereNotExists(db('call_log as again')
       .select(db.raw('1'))
+      .modify((later) => whereNotSandboxCall(later, 'again.source'))
       .modify(whereAsksForUs)
       .whereRaw('again.created_at > call_log.created_at')
       .whereRaw(`length(${digits('call_log.from_phone')}) = 10 AND ${digits('again.from_phone')} = ${digits('call_log.from_phone')}`)));
