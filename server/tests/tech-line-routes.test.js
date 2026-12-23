@@ -29,6 +29,7 @@ jest.mock('../services/sms-suggest-mode', () => ({
   reserveHumanReply: jest.fn(async () => ({ parkedDecisionIds: ['dec-1'], reservationId: '22222222-2222-4222-8222-222222222222', autoSendInFlight: false })),
   settleHumanReply: jest.fn(async () => undefined),
 }));
+jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn(async (_s3, cmd) => `https://s3.example.com/${cmd.input.Key}`) }));
 jest.mock('../services/twilio-failure-alerts', () => ({ alertTwilioFailure: jest.fn(async () => undefined) }));
 
 const db = require('../models/db');
@@ -338,6 +339,29 @@ describe('POST /sms', () => {
     expect((await call('post', '/sms', { body: { scheduledServiceId: VISIT, body: 'hi' } })).statusCode).toBe(403);
     expect(sendCustomerMessage).not.toHaveBeenCalled();
     expect((await call('post', '/sms', { techRole: 'admin', body: { scheduledServiceId: VISIT, body: 'hi' } })).statusCode).toBe(200);
+  });
+
+  test('a photo goes with no words, and a second, different photo is not a double submit', async () => {
+    const config = require('../config');
+    config.jwt = { ...config.jwt, secret: config.jwt?.secret || 'test-jwt-secret' };
+    config.s3 = { ...config.s3, bucket: 'test-bucket' };
+    const { createAttachmentToken } = require('../services/sms-media');
+    const photo = (name) => {
+      const file = { key: `sms-attachments/${name}`, size: 10, mimeType: 'image/jpeg' };
+      return { ...file, fileName: name, attachmentToken: createAttachmentToken(file) };
+    };
+    primeVisit();
+    for (const name of ['a.jpg', 'b.jpg']) {
+      expect((await call('post', '/sms', { body: { scheduledServiceId: VISIT, body: '', mediaAttachments: [photo(name)] } })).statusCode).toBe(200);
+    }
+    expect(sendCustomerMessage).toHaveBeenCalledWith(expect.objectContaining({
+      body: '', metadata: expect.objectContaining({ allowMediaUrls: true, mediaUrls: ['https://s3.example.com/sms-attachments/a.jpg'], tech_line: true }),
+    }));
+    const claims = db.raw.mock.calls.filter((c) => CLAIM_SQL.test(String(c[0]))).map((c) => c[1][0]);
+    expect(new Set(claims).size).toBe(2);
+    sendCustomerMessage.mockClear();
+    expect((await call('post', '/sms', { body: { scheduledServiceId: VISIT, body: 'hi', mediaAttachments: [{ ...photo('a.jpg'), size: 11 }] } })).statusCode).toBe(400);
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
   test('no line → 409 NO_TECH_LINE; empty / oversize body → 400; bad visit id → 400; unknown → 404; no phone → 409', async () => {
