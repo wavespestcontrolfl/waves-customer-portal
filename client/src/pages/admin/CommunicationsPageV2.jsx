@@ -186,16 +186,12 @@ import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffInboxPane, useStaf
 import SmsDictationAssist, { MESSAGE_BOX_MAX_HEIGHT, SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
-import { holdReloadWhileSending } from "../../lib/reloadHolds";
+import { EXPIRED_PHOTO_TEXT, TextPhotoTray, hasExpiredPhoto, photoBytes, photosToSend, useTextPhotos } from "../../components/admin/TextPhotos";
 import { ActionFeedback } from "../../components/ui/ActionFeedback";
 import { OfficeLikeButton, SmsLikeBadges } from "../../components/admin/SmsLikeControls";
 import { smsLikeThread } from "../../lib/smsLikes";
 import { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
-import {
-  MMS_TOTAL_BUDGET_BYTES,
-  fitImagesToBudget,
-  formatBytes,
-} from "../../utils/imageCompression";
+import { formatBytes } from "../../utils/imageCompression";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -1794,11 +1790,7 @@ export function SmsTab({
   const threadMessages = customer ? customerMessages : messages;
   const threadVersion = `${threadMessages.length}:${threadMessages[0]?.id || ""}:${threadMessages[threadMessages.length - 1]?.id || ""}`;
   // MMS attachments: [{ url, key, fileName, size, mimeType, previewUrl }, ...]
-  const [uploading, setUploading] = useState(false);
-  // Purely a label distinction — `uploading` gates the controls for the whole
-  // compress-then-upload span. Downscaling several phone photos takes a beat,
-  // and "Uploading…" while the network is still idle reads as a stall.
-  const [compressing, setCompressing] = useState(false);
+  const { uploading, compressing, addPhotos, removePhoto } = useTextPhotos({ attachments, setAttachments, report: setSendResult });
   // Delayed send: 'now' | 'tomorrow_8' | 'custom'. Mirrors invoice builder pattern.
   // Scheduled rows land in sms_log with status='scheduled' and are picked up by
   // the /5min cron in server/services/scheduler.js.
@@ -2679,13 +2671,8 @@ export function SmsTab({
       setSendResult({ ok: false, text: "Choose a sending number before sending this message." });
       return;
     }
-    // Upload keys contain their creation time; the attachment route signs URLs for 24 hours.
-    const expiredAttachment = attachments.some(({ key }) => {
-      const uploadedAt = /^sms-attachments\/(\d+)-/.exec(key || "")?.[1];
-      return uploadedAt && Number(uploadedAt) + 24 * 60 * 60 * 1000 <= Date.now();
-    });
-    if (expiredAttachment) {
-      setSendResult({ ok: false, text: "An attachment has expired. Remove it and attach it again before sending." });
+    if (hasExpiredPhoto(attachments)) {
+      setSendResult({ ok: false, text: EXPIRED_PHOTO_TEXT });
       return;
     }
     const linkedVisitIds = trackedVisitIdsInBody(msgBody, insertedResched, insertedCustomerLinks);
@@ -2767,10 +2754,7 @@ export function SmsTab({
               attachments.length > 0
                 ? attachments.map((a) => a.url)
                 : undefined,
-            mediaAttachments:
-              attachments.length > 0
-                ? attachments.map(({ previewUrl, ...a }) => a)
-                : undefined,
+            mediaAttachments: photosToSend(attachments),
             agentDecisionId: selectedAgentDraft?.decisionId || undefined,
             agentDraft: selectedAgentDraft?.decisionId ? selectedAgentDraft.suggestedMessage || undefined : undefined,
             // Use Reply on the translation card: the server re-checks the reply is still current
@@ -2837,92 +2821,6 @@ export function SmsTab({
     setSendResult({ ok: true, text: "Agent draft discarded." });
   };
 
-  // Upload one-or-more image files → S3 → mediaUrls. Called from the hidden
-  // <input type="file">triggered by the + button.
-  const uploadAttachments = async (fileList) => {
-    const files = Array.from(fileList || []);
-    if (files.length === 0) return;
-    const remaining = 10 - attachments.length;
-    if (remaining <= 0) {
-      setSendResult({ ok: false, text: "A text holds up to 10 photos. Remove one to add another." });
-      return;
-    }
-    setSendResult(null);
-    const queue = files.slice(0, remaining);
-    // Twilio rejects an MMS whose body + all media exceeds 5MB total, so the
-    // per-file 5MB cap isn't enough once several images are attached. Rather
-    // than refuse the batch, shrink it to fit: a batch that already fits
-    // uploads untouched, and one that doesn't sheds the least quality that
-    // gets it under budget. Compressing HERE — before the upload — means the
-    // multer per-file cap, the attachment token's bound size, and the
-    // send-time aggregate check all see the final bytes.
-    const existingBytes = attachments.reduce((s, a) => s + (a.size || 0), 0);
-    setUploading(true);
-    setCompressing(true);
-    try {
-      const fit = await fitImagesToBudget(queue, {
-        availableBytes: MMS_TOTAL_BUDGET_BYTES - existingBytes,
-      });
-      if (!fit.ok) {
-        // Report the whole tray, not just this selection, and name the target
-        // we actually enforce — a 4.7MB uncompressible file is over our 4.5MB
-        // safety budget while still under Twilio's 5MB ceiling.
-        setSendResult({
-          ok: false,
-          text: `Attachments would total ${
-            fit.bestBytesIsFloor ? "at least " : ""
-          }${formatBytes(
-            existingBytes + fit.bestBytes,
-          )} even after compression, over the ${formatBytes(
-            MMS_TOTAL_BUDGET_BYTES,
-          )} per-message budget. Remove an image and try again.`,
-        });
-        return;
-      }
-      setCompressing(false);
-      const fd = new FormData();
-      for (const f of fit.files) fd.append("attachments", f);
-      const token = localStorage.getItem("waves_admin_token");
-      const r = await fetch(`${API_BASE}/admin/communications/attach`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: fd,
-      });
-      if (!r.ok) {
-        const err = await r.json().catch(() => ({}));
-        throw new Error(err.error || `Upload failed (${r.status})`);
-      }
-      const d = await r.json();
-      const withPreview = d.attachments.map((a, idx) => ({
-        ...a,
-        previewUrl: URL.createObjectURL(fit.files[idx]),
-      }));
-      setAttachments((prev) => [...prev, ...withPreview]);
-      if (files.length > queue.length) {
-        setSendResult({ ok: false, text: `A text holds up to 10 photos. Not added: ${files.length - queue.length}.` });
-      }
-    } catch (e) {
-      setSendResult({ ok: false, text: `Upload failed: ${e.message}` });
-    } finally {
-      setCompressing(false);
-      setUploading(false);
-    }
-  };
-
-  // Photos are compressed before their upload starts, so no save is open yet,
-  // and the upload lands in the stored text draft even after a page move. Each
-  // upload holds an out-of-date tab's reload until it settles
-  // (lib/reloadHolds.js).
-  const handleUpload = (fileList) => holdReloadWhileSending("text-attachment", () => uploadAttachments(fileList));
-
-  const removeAttachment = (idx) => {
-    setAttachments((prev) => {
-      const next = [...prev];
-      const [removed] = next.splice(idx, 1);
-      if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
-      return next;
-    });
-  };
 
   // Insert the recipient's self-serve reschedule link (their next upcoming
   // visit's tokened /reschedule page) into the message body. The server
@@ -4283,8 +4181,7 @@ export function SmsTab({
             busy={linkBusy || insertingMoving || uploading || attachments.length > 0}
             onToggle={toggleDictation}
             attaching={uploading}
-            // Photo upload is office-only (the upload route answers a technician 403).
-            addAttachments={smsIsTechnicianRole ? undefined : handleUpload}
+            addAttachments={addPhotos}
             extra={<>
               <button
                 type="button"
@@ -4361,42 +4258,12 @@ export function SmsTab({
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
           <SmsDictationAssist dict={smsDict} busyFlags={[sending, uploading, rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving, insertingCustomerLink]} />
         </div>
-        {/* Attachment tray */}
-        {attachments.length > 0 && (
-          <div className="flex gap-2 flex-wrap mt-2">
-            {attachments.map((a, i) => (
-              <div
-                key={a.key || i}
-                className="relative"
-                style={{ width: 56, height: 56 }}
-              >
-                {" "}
-                <img
-                  src={a.previewUrl || a.url}
-                  alt={a.fileName}
-                  className="object-cover rounded-sm border-hairline border-zinc-300"
-                  style={{ width: 56, height: 56 }}
-                />{" "}
-                <button
-                  type="button"
-                  onClick={() => removeAttachment(i)}
-                  aria-label={`Remove ${a.fileName}`}
-                  className="absolute -top-1.5 -right-1.5 flex items-center justify-center rounded-sm bg-zinc-900 text-white u-focus-ring"
-                  style={{ width: 28, height: 28, fontSize: 16, lineHeight: 1 }}
-                >
-                  ×
-                </button>{" "}
-              </div>
-            ))}
-          </div>
-        )}
+        <TextPhotoTray attachments={attachments} onRemove={removePhoto} />
         <div className="flex items-center justify-between text-ui-body md:text-ui-caption text-ink-tertiary u-nums mt-1 mb-3">
           {" "}
           <span>
             {attachments.length > 0
-              ? `${attachments.length} attached · ${formatBytes(
-                  attachments.reduce((s, a) => s + (a.size || 0), 0),
-                )}`
+              ? `${attachments.length} attached · ${formatBytes(photoBytes(attachments))}`
               : ""}
           </span>{" "}
           <span>{rewritingSms ? "Rewriting…" : `${msgBody.length} chars`}</span>{" "}
