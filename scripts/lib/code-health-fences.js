@@ -240,13 +240,13 @@ function newCopies(c, ctx) {
   }
   return reported;
 }
-/** An edited function whose OLD text still lives in other files: the fix may be needed there too. */
+/** An edited function whose OLD text still lives in other files: the fix may be needed there too. Copies this branch also edited are left out. */
 function siblingAlerts(c, ctx, flagged) {
   const reported = [];
   for (const old of biggestFirst(c.baseFns)) {
     const now = sameNamed(old, c.fns)[0];
     if (!now || inside(old, reported) || flagged.some((f) => f.name === old.name) || c.fns.some((f) => f.exactHash === old.exactHash)) continue;
-    const others = (ctx.head.get(`S:${old.shapeHash}`) || []).filter((m) => m.file !== c.file);
+    const others = (ctx.head.get(`S:${old.shapeHash}`) || []).filter((m) => m.file !== c.file && m.fn.exactHash !== now.exactHash && ctx.base.has(`E:${m.fn.exactHash}`));
     if (!others.length) continue;
     reported.push(old);
     ctx.siblings.push({ kind: 'Sibling copy', file: c.file, name: now.name, line: now.startLine, lines: now.lines, others });

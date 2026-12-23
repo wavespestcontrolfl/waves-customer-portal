@@ -164,6 +164,24 @@ describe('merge-base comparison in a real repository', () => {
     expect(copies()).toEqual({ skipped: false, warnings: [], siblings: [] });
   });
 
+  test('a number changed in every copy is not a forgotten copy, even when local names differ', () => {
+    const [a, b, c] = [body(), body({ row: 'item' }), body({ row: 'line' })];
+    const cents = (text) => text.replace('sum * 100) / 100', 'sum * 1000) / 1000');
+    base({ 'server/services/a.js': a, 'server/services/b.js': b, 'server/services/c.js': c });
+    write('server/services/a.js', cents(a)); write('server/services/b.js', cents(b)); commit();
+    expect(copies().siblings.map((s) => [s.file, s.others.map((o) => o.file)])).toEqual([
+      ['server/services/a.js', ['server/services/c.js']], ['server/services/b.js', ['server/services/c.js']],
+    ]);
+    write('server/services/c.js', cents(c)); commit();
+    expect(copies()).toEqual({ skipped: false, warnings: [], siblings: [] });
+  });
+
+  test('bringing a copy in line with the other one is not a forgotten copy', () => {
+    base({ 'server/services/a.js': body({ word: 'paid' }), 'server/services/b.js': body() });
+    write('server/services/a.js', body()); commit();
+    expect(copies().siblings).toEqual([]);
+  });
+
   test('the cache is used when present, rebuilt when broken, and shared by worktrees', () => {
     base({ 'server/services/a.js': body() });
     write('server/services/b.js', body()); commit();
