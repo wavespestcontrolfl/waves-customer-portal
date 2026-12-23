@@ -42,14 +42,15 @@ export function pestHomeSize(hints) {
   const firstFloor = positive(hints?.firstFloorSqft);
   const homeSqft = firstFloor || positive(hints?.homeSqft);
   const measured = positive(hints?.linearFtPerimeter);
+  if (!homeSqft && !measured) return { known: false, feet: DEFAULT_HOME_FEET, size: 'Home size not on file' };
   // A house is longer than it is wide, so about a tenth more than the way around a square.
-  const feet = measured || (homeSqft && 4.4 * Math.sqrt(homeSqft));
+  const feet = toFive(measured || 4.4 * Math.sqrt(homeSqft));
   const size = [
     homeSqft && `${firstFloor ? 'First floor' : 'Home'} ${homeSqft.toLocaleString('en-US')} sq ft`,
-    feet && `${measured ? '' : 'about '}${toFive(feet).toLocaleString('en-US')} ft around`,
-    !measured && homeSqft && !firstFloor && 'check the size if two-story',
+    `${measured ? '' : 'about '}${feet.toLocaleString('en-US')} ft around`,
+    !measured && !firstFloor && 'check the size if two-story',
   ].filter(Boolean).join(' · ');
-  return { known: Boolean(feet), feet: feet ? toFive(feet) : DEFAULT_HOME_FEET, size: size || 'Home size not on file' };
+  return { known: true, feet, size };
 }
 
 /** This home's feet with the four nearest other sizes to pick from: five fit one row on a phone. */
