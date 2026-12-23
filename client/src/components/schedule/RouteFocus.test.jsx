@@ -164,6 +164,12 @@ describe('RouteFocus selection rules', () => {
     }
   });
 
+  it.each([['phone', true], ['desktop', false]])('says when the prepaid year ends on its last visit (%s)', (_name, isMobile) => {
+    render(<RouteFocus {...BASE_PROPS} isMobile={isMobile} services={[{ ...BASE_STOP, prepaidAmount: 117, prepaidYearEnds: '2027-01-14' }]} />);
+    expect(screen.getByText('Prepaid year ends Jan 14. Ask about next year.')).toBeInTheDocument();
+    expect(screen.queryByText('Prepaid')).toBeNull();
+  });
+
   it('keeps what the list row said about payment', () => {
     render(<RouteFocus {...BASE_PROPS} services={[{ ...BASE_STOP, tier: 'Gold', reportAfterPayHeld: true, prepaidAmount: 80 }]} />);
     const card = screen.getByTestId('route-focus');
