@@ -61,7 +61,11 @@ const SECOND = '+19415550188';
     const CallSid = `CA${randomUUID().replaceAll('-', '')}`;
     const layer = require('../routes/twilio-voice-webhook').stack.find((l) => l.route?.path === '/call-status');
     const res = { status() { return this; }, sendStatus() { return this; }, send() { return this; }, type() { return this; } };
+    // The route books its recording follow-up two minutes out; left running, it fires after this suite has ended.
+    const wait = global.setTimeout;
+    const timers = jest.spyOn(global, 'setTimeout').mockImplementation((fn, ms, ...args) => (ms === 2 * 60 * 1000 ? 0 : wait(fn, ms, ...args)));
     await layer.route.stack.at(-1).handle({ body: { CallSid, CallStatus: 'completed', CallDuration: '45', From: SECOND, To: '+19415550100', Direction: 'inbound' }, query: {}, headers: {} }, res);
+    timers.mockRestore();
     return trx('call_log').where({ twilio_call_sid: CallSid }).first();
   };
 
