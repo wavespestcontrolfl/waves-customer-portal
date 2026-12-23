@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // What a tech needs before the door, on the phone's current stop (owner 2026-12-22): how to get in, the home's notes,
 // what the customer asked for, the last visit and what to collect. The rest of the brief sits behind one tap.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import { Button, buttonStyles } from '../ui';
@@ -86,6 +86,31 @@ function briefRows(services, memberBits) {
   ].filter(Boolean);
 }
 
+// Two lines, and an arrow only when there is more: a tap opens the words in place.
+function LongText({ text }) {
+  const words = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const el = words.current;
+    if (open || !el) return undefined;
+    const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [text, open, cut]);
+  const body = <span ref={words} className={open ? undefined : 'stop-brief-clamp'}>{text}</span>;
+  if (!cut) return body;
+  return (
+    <button type="button" className="stop-brief-long u-focus-ring" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {body}
+      <ChevronDown size={18} aria-hidden="true" />
+    </button>
+  );
+}
+
 function MoreBrief({ services, memberBits, byService, failed, fullBriefHref, onOpenDetails }) {
   const photos = memberBits.reduce((n, m) => n + (m.facts?.customerFlagged?.length || 0), 0);
   return (
@@ -115,7 +140,7 @@ export default function StopBrief({ services, fullBriefHref, onOpenDetails }) {
         {briefRows(services, memberBits).filter((row) => !shownInFull(row.key)).map(({ key, label, text, warn, clamp }) => (
           <div key={key} className={warn ? 'stop-brief-row stop-brief-row--warn' : 'stop-brief-row'}>
             <dt>{label}</dt>
-            <dd className={clamp ? 'stop-brief-clamp' : undefined}>{text}</dd>
+            <dd>{clamp ? <LongText key={text} text={text} /> : text}</dd>
           </div>
         ))}
       </dl>

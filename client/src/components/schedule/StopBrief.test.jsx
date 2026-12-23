@@ -2,7 +2,7 @@
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const adminFetch = vi.hoisted(() => vi.fn());
@@ -49,4 +49,22 @@ it('shows a request sent since on the way back to the app, and keeps it when a l
   await act(async () => { window.dispatchEvent(new Event('focus')); });
   expect(adminFetch).toHaveBeenCalledTimes(3);
   expect(screen.getByText('Wasps by the garage')).toBeVisible();
+});
+
+it('opens a cut-off request in place with a tap, and leaves a short one plain', async () => {
+  const long = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(120);
+  const shown = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+  adminFetch.mockResolvedValue(brief({ text: 'Skip the back yard and the herb garden' }));
+  const { unmount } = render(show(VISIT));
+  const row = await screen.findByRole('button', { name: /Skip the back yard/ });
+  expect(row).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(row);
+  expect(row).toHaveAttribute('aria-expanded', 'true');
+  expect(row.querySelector('.stop-brief-clamp')).toBeNull();
+  unmount();
+  long.mockReturnValue(40);
+  render(show(VISIT));
+  expect(await screen.findByText(/Skip the back yard/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Skip the back yard/ })).toBeNull();
+  long.mockRestore(); shown.mockRestore();
 });
