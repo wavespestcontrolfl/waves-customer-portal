@@ -104,14 +104,13 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('updates the Billing summary after the billing arrangement saves (C04)', async () => {
     const { calls, state } = installFetch({ customer: {} });
     await openOverlay();
-    const summary = screen.getByText('Billing arrangement').parentElement;
-    expect(within(summary).getByText('Per application')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Pays')).toHaveDisplayValue('Per application');
 
     state.customer = { billingMode: 'one_time' };
-    fireEvent.change(await screen.findByLabelText('How this customer pays'), { target: { value: 'one_time' } });
+    fireEvent.change(await screen.findByLabelText('Pays'), { target: { value: 'one_time' } });
 
     expect(await screen.findByText('Saved')).toBeInTheDocument();
-    await waitFor(() => expect(within(screen.getByText('Billing arrangement').parentElement).getByText('One-time')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByLabelText('Pays')).toHaveDisplayValue('One-time'));
     expect(profileWrites(calls)).toHaveLength(1);
   });
 
@@ -119,7 +118,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
     const { calls, state } = installFetch();
     await openOverlay();
     state.failProfileGet = true;
-    fireEvent.change(await screen.findByLabelText('How this customer pays'), { target: { value: 'one_time' } });
+    fireEvent.change(await screen.findByLabelText('Pays'), { target: { value: 'one_time' } });
 
     expect((await screen.findAllByText('The change was saved. Refresh this record to see it.')).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Save failed|HTTP 503/)).not.toBeInTheDocument();
@@ -129,7 +128,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('re-reads the profile after account credit is added (C05)', async () => {
     const { calls } = installFetch();
     await openOverlay();
-    fireEvent.click(await screen.findByRole('button', { name: 'Issue credit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add credit' }));
     fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '25' } });
     const before = profileReads(calls);
     fireEvent.click(screen.getByRole('button', { name: /^Add credit to / }));
@@ -160,7 +159,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
 
     state.autopayFails = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText('active')).toBeInTheDocument();
+    expect(await screen.findByText(/^Next charge/)).toBeInTheDocument();
     expect(screen.queryByText("Couldn't read the auto-pay status.")).not.toBeInTheDocument();
   });
 
@@ -177,10 +176,10 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('flags a failed auto-pay re-read after Charge now instead of showing the old status as current (C07)', async () => {
     const { state } = installFetch({ customer: { monthlyRate: 55 } });
     await openOverlay();
-    expect(await screen.findByText('active')).toBeInTheDocument();
+    expect(await screen.findByText(/^Next charge/)).toBeInTheDocument();
 
     state.autopayFails = true;
-    fireEvent.click(screen.getByRole('button', { name: /Charge now/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Charge( |$)/ }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Charge now?' })).getByRole('button', { name: /^Charge \$55\.00/ }));
 
     expect(await screen.findByText("Couldn't refresh the auto-pay status. It may be out of date.")).toBeInTheDocument();

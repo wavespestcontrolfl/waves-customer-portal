@@ -41,7 +41,6 @@
 .c360-embedded .c360-overview-content { display: flex; flex-direction: column; }
 .c360-embedded .c360-overview-billing { padding: 20px; border: 1px solid var(--border-default); border-radius: 6px; }
 .c360-embedded .c360-property-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.c360-embedded .c360-billing-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .c360-embedded .c360-section-heading { margin-top: 16px; margin-bottom: 12px; font-size: 18px; color: var(--text-primary); }
 .c360-activity { min-width: 0; }
 .c360-activity-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border-default); }
@@ -82,8 +81,6 @@
 .c360-search-field > svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-secondary); pointer-events: none; }
 .c360-activity-search { flex: 1 1 180px; }
 .c360-invoices-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-.c360-invoice-reference { display: inline-block; padding: 7px 0; color: var(--text-primary); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
-.c360-embedded .c360-payment-method-default { flex-shrink: 0; min-height: 26px; height: auto; padding: 2px 8px; font-size: 14px; line-height: 1.5; letter-spacing: 0; text-transform: none; white-space: nowrap; background: var(--surface-primary); color: var(--text-secondary); border: 1px solid var(--border-strong); border-radius: 4px; }
 .c360-estimate-card { padding: 20px; }
 .c360-estimate-reference { display: inline-flex; gap: 6px; align-items: center; font-size: 16px; font-weight: 500; color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; }
 .c360-estimate-reference:hover { text-decoration: underline; }
@@ -170,7 +167,6 @@
 @container customer360 (max-width: 800px) {
   .c360-operational-summary { grid-template-columns: minmax(0, 1fr); }
   .c360-operational-summary > section { grid-column: auto; grid-row: auto; }
-  .c360-embedded .c360-billing-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 767px) {
   .c360-operational-summary > section { padding: 18px 0; }
