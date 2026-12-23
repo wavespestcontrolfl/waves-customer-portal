@@ -268,7 +268,7 @@ describe("ReportsTab", () => {
       return { ok: true, json: async () => ({
         startDate: "2026-12-01", endDate: "2026-12-22",
         revenue: { serviceRevenue: 1000.1, otherRevenue: 0, total: 1000.1, salesTaxCollected: 12.35 },
-        cogs: { labor: 200, materials: 100.05, total: 300.05 }, grossProfit: 700.05,
+        cogs: { labor: 200, materials: 100.05, total: 300.05 }, grossProfit: 700.05, grossMargin: 0.7, netMargin: 0.6185,
         operatingExpenses: { categories: [{ name: "Fuel", amount: 80.29 }], total: 80.29 },
         deductions: { mileage: 0, depreciation: 1.15, depreciationComplete: false, total: 1.15 }, netIncome: 618.61,
         payroll: { checks: 1, wages: 180, employerTaxes: 20 },
@@ -279,7 +279,7 @@ describe("ReportsTab", () => {
     try {
       render(<Income start="tax" />);
       expect(await screen.findAllByText("$618.61")).toHaveLength(2);
-      ["$1,000.10", "$300.05", "$700.05", "$80.29", "$12.35", "$1.15"].forEach((amount) => expect(screen.getAllByText(amount).length).toBeGreaterThan(0));
+      ["$1,000.10", "$300.05", "$700.05", "70.0%", "$80.29", "$12.35", "$1.15", "61.9%"].forEach((amount) => expect(screen.getAllByText(amount).length).toBeGreaterThan(0));
       expect(screen.getByText("Depreciation (incomplete)")).toBeVisible();
       expect(screen.getByText("From 1 pay check: wages $180.00, employer taxes $20.00")).toBeVisible();
       expect(screen.getByText("Refunds are not in yet.")).toBeVisible();
