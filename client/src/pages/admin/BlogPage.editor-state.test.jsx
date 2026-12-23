@@ -139,6 +139,43 @@ describe("Blog editor fields", () => {
       }),
     );
   });
+
+  it("saves the byline, category and service areas", async () => {
+    let saved;
+    routes["PUT /api/admin/content/blog/post-17"] = (_url, options) => {
+      saved = JSON.parse(options.body);
+      return json({ post: { ...basePost, ...saved } });
+    };
+    routes["GET /api/admin/content/authors"] = () =>
+      json({ authors: [{ slug: "author-1", name: "Writer" }, { slug: "tech-1", name: "Licensed", fdacs_license: "JE1" }] });
+    routes["GET /api/public/service-areas"] = () =>
+      json({ serviceAreas: [{ slug: "sarasota", city: "Sarasota" }, { slug: "venice", city: "Venice" }] });
+    await openEditor({ ...basePost, fact_checked_at: "2026-07-15T00:00:00.000Z" });
+
+    await screen.findByRole("option", { name: "Licensed (JE1)" });
+    const reviewer = screen.getByLabelText("Technical reviewer");
+    expect([...reviewer.options].map((option) => option.text)).toEqual(["None", "Licensed"]);
+    expect(screen.getByLabelText("Fact-check date")).toHaveValue("2026-07-15");
+    const edits = {
+      Author: "tech-1", "Technical reviewer": "tech-1", "Technical review date": "2026-08-01",
+      "Fact-check date": "", Category: "termite", "Post type": "cost", "Hero image alt text": "New alt",
+    };
+    for (const [label, value] of Object.entries(edits)) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    expect(screen.getByRole("button", { name: "Sarasota" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Venice" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sarasota" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(saved).toMatchObject({
+        author_slug: "tech-1", reviewer_slug: "tech-1", technically_reviewed_at: "2026-08-01",
+        fact_checked_at: null, category: "termite", post_type: "cost",
+        hero_image_alt: "New alt", service_areas_tag: ["Venice"],
+      }),
+    );
+  });
 });
 
 describe("Blog editor failures are visible (BLOG-11)", () => {

@@ -409,8 +409,23 @@ async function main() {
         "Draft",
         `status in editor at ${width}`,
       );
-      for (const label of ["Title", "Keyword", "City", "Tag", "Meta description", "Post content"])
+      for (const label of [
+        "Title", "Keyword", "City", "Tag", "Meta description", "Post content",
+        "Author", "Technical reviewer", "Technical review date", "Fact-check date",
+        "Category", "Post type", "Hero image alt text",
+      ])
         assert.equal(await page.getByLabel(label, { exact: true }).count(), 1, `${label} at ${width}`);
+      assert.deepEqual(
+        await page.locator(".ui-card").evaluateAll((cards) =>
+          cards.flatMap((card) =>
+            [...card.querySelectorAll("input,select,textarea,button")]
+              .filter((node) => node.getBoundingClientRect().right > card.getBoundingClientRect().right)
+              .map((node) => node.outerHTML.slice(0, 80)),
+          ),
+        ),
+        [],
+        `field past its card in editor at ${width}`,
+      );
       await capture("editor");
       await titleInput.fill("Edited synthetic guide");
       await Promise.all([
