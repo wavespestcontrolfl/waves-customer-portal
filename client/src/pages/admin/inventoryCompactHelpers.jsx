@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { MakerName } from "../../components/admin/BrandLogo";
+import ProductPhoto from "../../components/ProductPhoto";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, X } from "lucide-react";
 import {
@@ -106,16 +107,20 @@ const formatStockText = (p) =>
 export function ProductNameButton({ product, expanded, canAuthor }) {
   const label = product.displayName || product.name;
   return (
-    <button type="button" aria-label={label} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
-      <span className="inv-row-name">
-        <MakerName of={product.manufacturer} product={product.name}>{label}</MakerName>
-        {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
-      </span>
-      <span className="inv-row-meta">
-        {[product.categoryGroup || product.category, product.containerSize].filter(Boolean).join(" · ") || "—"}
-        {canAuthor && product.needsPricing && <span className="inv-meta-warn"> · Needs price</span>}
-      </span>
-    </button>
+    <div className="flex items-center gap-[10px]">
+      {/* The picture's space stays when there is none, so the names line up. */}
+      <span className="w-[40px] shrink-0"><ProductPhoto url={product.photoUrl} size={40} /></span>
+      <button type="button" aria-label={label} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
+        <span className="inv-row-name">
+          <MakerName of={product.manufacturer} product={product.name}>{label}</MakerName>
+          {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
+        </span>
+        <span className="inv-row-meta">
+          {[product.categoryGroup || product.category, product.containerSize].filter(Boolean).join(" · ") || "—"}
+          {canAuthor && product.needsPricing && <span className="inv-meta-warn"> · Needs price</span>}
+        </span>
+      </button>
+    </div>
   );
 }
 
