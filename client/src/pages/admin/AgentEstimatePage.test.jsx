@@ -215,7 +215,7 @@ describe('AgentEstimatePage canonical send flow and blocked Add photo', () => {
 
     mountPage('lead-closed');
     expect(await screen.findByText(/Agent Estimate drafting works on open leads only/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Add photo/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add a photo' })).toBeDisabled();
   });
 
   it('distinguishes all-failed, partial-retry, and uncertain send outcomes without falsely reporting sent', async () => {
