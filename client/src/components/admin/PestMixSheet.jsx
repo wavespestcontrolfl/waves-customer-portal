@@ -40,7 +40,12 @@ function sortProducts(card, plan) {
   return { sold: card.products.filter((product) => product.governed), added: rest.filter(isAdded), ifSeen: rest.filter((product) => !isAdded(product)) };
 }
 
-// `picked` / `onPick`: the tank chosen in place of the home's own, held by the panel so Waves AI hears it too.
+// The tank chosen in place of the home's own. The panel holds it, so Waves AI hears it too; another stop starts clean.
+export function usePickedTank(service) {
+  const [pick, setPick] = useState({});
+  return { picked: pick.serviceId === service?.id ? pick.gallons : null, onPick: (gallons) => setPick({ serviceId: service?.id, gallons }) };
+}
+
 export default function PestMixSheet({ card, colors, picked = null, onPick, children }) {
   const [spot, setSpot] = useState(SPOT_TANKS[0]);
   const [details, setDetails] = useState(false);

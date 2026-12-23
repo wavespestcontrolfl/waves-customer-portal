@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import React, { useState } from "react";
+import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import protocols from "../../../../server/config/protocols.json";
 import { PEST_TANK_TIERS } from "../../lib/fast-complete-dosage";
 import { fillAmounts, tankFills } from "../../lib/pest-tank-plan";
 import { visitProtocolForAsk } from "../../lib/visit-product-rates";
-import PestMixSheet from "./PestMixSheet";
+import PestMixSheet, { usePickedTank } from "./PestMixSheet";
 
 afterEach(cleanup);
 
@@ -21,8 +21,8 @@ const cardWith = ({ mixRates = HOUSE, addons = [], products = [], ...extra } = {
   ...extra,
 });
 function Panel({ card }) {
-  const [picked, setPicked] = useState(null);
-  return <><PestMixSheet colors={{}} card={card} picked={picked} onPick={setPicked}><p>Full cards</p></PestMixSheet><output>{JSON.stringify(visitProtocolForAsk(card, false, picked).outside_tank)}</output></>;
+  const { picked, onPick } = usePickedTank({ id: card.serviceId });
+  return <><PestMixSheet colors={{}} card={card} picked={picked} onPick={onPick}><p>Full cards</p></PestMixSheet><output>{JSON.stringify(visitProtocolForAsk(card, false, picked).outside_tank)}</output></>;
 }
 const show = (card) => render(<Panel card={card} />);
 const section = (title) => within(screen.getByRole("heading", { name: title }).closest("section"));
@@ -104,12 +104,14 @@ describe("the pest mix sheet", () => {
   });
 
   it("tells Waves AI the tank the technician picked", () => {
-    show(cardWith({ pestSizing: { homeSqft: 5200, taurusYearly: { eligible: true } } }));
+    const view = show(cardWith({ pestSizing: { homeSqft: 5200, taurusYearly: { eligible: true } } }));
     const asked = () => JSON.parse(screen.getByRole("status").textContent);
     expect(asked()).toMatchObject({ gallons: 8, fills_gal: [4, 4], sized_from: "Home 5,200 sq ft" });
     fireEvent.click(section("Outside tank").getByRole("button", { name: "3 gal" }));
     expect(asked()).toMatchObject({ gallons: 3, fills_gal: [3], sized_from: "Picked by the technician" });
     expect(asked().mix[1].amount_each_fill).toEqual([amount("Taurus SC")]);
+    view.rerender(<Panel card={cardWith({ serviceId: "visit-2", pestSizing: { homeSqft: 2350, taurusYearly: { eligible: true } } })} />);
+    expect(asked()).toMatchObject({ gallons: 4, sized_from: "Home 2,350 sq ft" });
   });
 
   it("tells Waves AI the same tank", () => {

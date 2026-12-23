@@ -102,7 +102,7 @@ import VisitProtocol from "../../components/admin/VisitProtocol";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
-import PestMixSheet from "../../components/admin/PestMixSheet";
+import PestMixSheet, { usePickedTank } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
 import CustomerInfoCard from "../../components/visit/CustomerInfoCard";
 import VisitTextsSection from "../tech/VisitTextsSection";
@@ -7950,9 +7950,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
   const [jobCardQuery, setJobCardQuery] = useState("");
   // "Use" ticks on "if needed" lawn lines: product ids for this visit. Not saved to the visit; a new visit starts clean.
   const [useTicks, setUseTicks] = useState({ serviceId: null, ids: [] });
-  // The outside tank picked on a pest stop in place of the home's own; Waves AI reads the same one.
-  const [pickedTank, setPickedTank] = useState({ serviceId: null, gallons: null });
-  const pickedGallons = pickedTank.serviceId === service?.id ? pickedTank.gallons : null;
+  const pestTank = usePickedTank(service);
   const selectedConditionalIds = useTicks.serviceId === service?.id ? useTicks.ids : NO_TICKS;
   const selectedQuery = selectedConditionalIds.length
     ? `?selectedConditionalProductIds=${encodeURIComponent(selectedConditionalIds.join(","))}`
@@ -8327,7 +8325,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             key={service.id}
             context="dispatch"
             buildPageData={() => ({
-              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pickedGallons),
+              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestTank.picked),
               customer_id: service.customerId,
               serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
@@ -8392,11 +8390,9 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         )}
         {activeSection === "job_card" && jobCardEnabled ? (
           <JobCardTab
-            card={jobCard}
-            loading={jobCardLoading}
+            card={jobCard} loading={jobCardLoading}
             error={jobCardError}
-            D={D} onInfoChanged={rereadCard}
-            pestTank={{ picked: pickedGallons, onPick: (gallons) => setPickedTank({ serviceId: service.id, gallons }) }}
+            D={D} onInfoChanged={rereadCard} pestTank={pestTank}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
             lawn={isLawn ? {
               selectedIds: selectedConditionalIds,
