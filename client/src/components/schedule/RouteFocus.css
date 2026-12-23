@@ -80,6 +80,8 @@ html.admin-app .route-focus .phone-drive-line[data-drive-late="true"] { order: 1
 button.route-focus-team-row { cursor: pointer; }
 .route-focus-team-head { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; }
 
+.route-focus-team-where { display: flex; align-items: baseline; gap: 8px; padding-left: 3px; }
+
 .route-focus-multi-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .route-focus-multi-chip {
   display: inline-flex; align-items: center; gap: 6px; background: rgba(4, 57, 94, 0.72);
