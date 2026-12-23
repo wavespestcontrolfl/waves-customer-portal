@@ -134,7 +134,7 @@ const analysis = (overrides = {}) => ({
     await expect(visit.loadRun('not-a-uuid', db.knex)).rejects.toMatchObject({ code: '22P02' });
   });
 
-  test('stores immutable adjusted scores and note-free context while accounting for rejected billed answers', async () => {
+  test('stores no adjusted score and a note-free context while accounting for rejected billed answers', async () => {
     const { assessment } = await seed();
     const row = await visit.recordRun({
       assessment,
@@ -143,13 +143,10 @@ const analysis = (overrides = {}) => ({
         technicianNotesPresent: true,
         failures: [{ provider: 'gemini', reason: 'empty_findings', usage: { input_tokens: 100, output_tokens: 50, reasoning_tokens: 20 } }],
       }),
-      adjustedScores: { turf_density: 77, color_health: null, observations: 'excluded text' },
     }, db.knex);
     expect(row).toMatchObject({ tokens_in: 9100, tokens_out: 4050, tokens_reasoning: 1520, technician_notes_present: true });
     expect(row.vision_context).toEqual({ month: 9 });
-    expect(row.scores_adjusted).toEqual({ turf_density: 77, color_health: null, weed_suppression: null, fungus_control: null, thatch_level: null, stress_damage: null });
-    await db.knex('lawn_assessments').where({ id: assessment.id }).update({ turf_density: 95 });
-    expect((await visit.loadRun(assessment.id, db.knex)).scores_adjusted.turf_density).toBe(77);
+    expect(row.scores_adjusted).toBeNull();
     expect(visit.replayContextForRun(row)).toMatchObject({ exactInputEligible: false, omitted: [{ field: 'technicianNotes', reason: 'intentionally_not_stored' }] });
   });
 

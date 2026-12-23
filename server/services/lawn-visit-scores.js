@@ -42,6 +42,12 @@ function deriveLegacyScores(analysis) {
   };
 }
 
+// The words of a photo read (watering and drought signals, the note), without
+// its numbers: what an assessment row keeps (owner 2026-12-22).
+function withoutScores(read) {
+  return read ? Object.fromEntries(Object.entries(read).filter(([key]) => !SCORE_KEYS.includes(key))) : null;
+}
+
 function adjustAvailableScores(scores, adjust) {
   if (!scores) return null;
   const numeric = {};
@@ -316,6 +322,7 @@ function runAiScores(run) {
 module.exports = {
   SCORE_KEYS,
   deriveLegacyScores,
+  withoutScores,
   adjustAvailableScores,
   overallInputsComplete,
   scoresComplete,
