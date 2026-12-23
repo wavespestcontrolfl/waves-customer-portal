@@ -43,15 +43,15 @@ describe("PricingLogicPanel mosquito misting row", () => {
 
     render(<MemoryRouter><PricingLogicPanel /></MemoryRouter>);
     await screen.findByRole("button", { name: "Mosquito" });
-    expect(screen.queryByText("Mosquito Misting System Pricing")).not.toBeInTheDocument();
+    expect(screen.queryByText("Misting systems")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Mosquito" }));
-    expect(await screen.findByText("Mosquito Misting System Pricing")).toBeInTheDocument();
+    expect(await screen.findByText("Misting systems")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit as text" }));
     fireEvent.change(screen.getByLabelText("Setting as text"), { target: { value: '{"extraNozzlePrice":75,"plan":{"monthly":9999}}' } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText(`Save failed: Mosquito Misting System Pricing. ${message}`)).toBeInTheDocument();
+    expect(await screen.findByText(`Save failed: Misting systems. ${message}`)).toBeInTheDocument();
     await waitFor(() => expect(fetchMock.mock.calls.filter(([, o]) => o?.method === "PUT")).toHaveLength(1));
     expect(JSON.parse(fetchMock.mock.calls.find(([, o]) => o?.method === "PUT")[1].body))
       .toEqual({ data: { extraNozzlePrice: 75, plan: { monthly: 9999 } }, expected: mistingRow.data });
