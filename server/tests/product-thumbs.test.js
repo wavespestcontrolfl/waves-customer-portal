@@ -36,6 +36,10 @@ test.each([
   ['LESCO Tracker Green Spray Indicator Dye', 'lesco-tracker-green'], ['LESCO-Wet Plus Nonionic Wetting Agent', 'lesco-wet-plus'],
   ['LESCO Three-Way Selective Herbicide', 'lesco-three-way'], ['SuffOil-X', 'suffoil-x'], ['Azatin O Biological Insecticide', 'azatin-o'],
   ['Trapper T-Rex Rat Snap Trap', 'trapper-t-rex'], ['Espoma Organic Soil Acidifier', 'espoma-organic-soil-acidifier'],
+  ['Espoma Organic Alfalfa Meal 2-0-2', 'espoma-organic-alfalfa-meal'], ['Bloom City Clean Kelp', 'bloom-city-clean-kelp'],
+  ['Blue Planet Nutrients Liquid Seaweed .3-.2-1', 'blue-planet-liquid-seaweed'], ['Gravex 20 EW', 'gravex-20-ew'],
+  ['General Hydroponics AzaMax (azadirachtin 1.2%)', 'azamax'], ['SUPERthrive Foliage-Pro 9-3-6', 'superthrive-foliage-pro-9-3-6'],
+  ['The Andersons 17-0-3 Fertilizer with Grubout Plus', 'andersons-17-0-3-grubout-plus'],
 ])('%s shows its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
 // Sister products: another formulation, analysis or brand that must stay blank until it has its own picture.
@@ -43,10 +47,11 @@ test.each([
   'Aloft LC SC', 'Aloft GC G', 'Artavia Xcel', 'Atticus Talak G', 'Talak 25.1 XTS', 'Bifen L/P', 'Cyper WSP', 'Conserve Naturalyte',
   'Dylox', 'Endurant Premium', 'Endurant Fairway', 'Provoke Mouse Attractant', 'Imidacloprid 2F Select', 'Roundup QuikPro',
   'Snapshot DG', 'Talstar EZ', 'Thuricide', 'Tomcat All-Weather Bait Chunx', 'Crossfire Aerosol', 'Mini T-Rex Mouse Trap', 'Trapper T-Rex iQ',
-  'The Andersons 17-0-3 Fertilizer with Grubout Plus', 'LESCO 24-0-11 with PolyPlus OPTI', 'LESCO 24-2-11 50% NOS Plus BIO 6% Fe',
+  'The Andersons 17-0-3 Fertilizer', 'LESCO 24-0-11 with PolyPlus OPTI', 'LESCO 24-2-11 50% NOS Plus BIO 6% Fe',
   'LESCO 0-0-62 AM MOP Turfgrass Soluble Fertilize', 'LESCO 20-0-0 60% CRN Plus Micros Turfgrass Liquid Fertilizer', 'LESCO Crosscheck PL',
   'LESCO Tracker Max Blue', 'LESCO T-Storm Fungicide', 'LESCO Stonewall 4FL Prodiamine 40.7% Pre-Emergent Liquid Herbicide',
-  'LESCO 90/10 Nonionic Surfactant', 'SUPERthrive Foliage-Pro 9-3-6',
+  'LESCO 90/10 Nonionic Surfactant', 'SUPERthrive Original', 'Bloom City Cal-Mag', 'Blue Planet Nutrients Easy Weed',
+  'Espoma Organic Kelp Meal', 'Gravex G',
 ])('%s stays without a picture', (name) => { expect(productThumb(name)).toBeNull(); });
 
 test.each(['Acelepryn G', 'Dismiss South', 'LESCO Dimension 0.21% 18-0-10', 'Atticus Talak', 'Termidor HE', '', null])('%s has no picture', (name) => {

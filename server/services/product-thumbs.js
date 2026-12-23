@@ -48,6 +48,9 @@ const ALSO = {
   'suffoil-x': ['suffoil x spray oil emulsion'],
   'azatin-o': ['azatin o biological insecticide'],
   'trapper-t-rex': ['trapper t rex rat snap trap'],
+  azamax: ['general hydroponics azamax azadirachtin'],
+  'blue-planet-liquid-seaweed': ['blue planet nutrients liquid seaweed'],
+  'andersons-17-0-3-grubout-plus': ['the andersons 17 0 3 fertilizer with grubout plus'],
 };
 
 const wordsOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
