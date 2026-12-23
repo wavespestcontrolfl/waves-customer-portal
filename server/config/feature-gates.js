@@ -2362,10 +2362,11 @@ const gates = {
   // promised window (the last communicated arrival window — SMS/email/call
   // evidence, never the raw schedule) has passed with no en_route/arrived
   // evidence (checked against current stamps and permanent job_status_history).
-  // Stage 1 notifies the assigned field tech at 105 min (15 min left in the
-  // 2-hour window; NOSHOW_TECH_PING_ENABLED=false kills it) and escalates
-  // unassigned stops to the office at 45 min; stage 2 (150 min) notifies the
-  // tech and raises an office Action Queue alert through the existing
+  // Stage 1 notifies the assigned field tech once, unless en route, at the
+  // 2-hour window's end less the drive there (105 min when that is unknown;
+  // NOSHOW_TECH_PING_ENABLED=false kills it) and escalates unassigned stops
+  // to the office at 45 min; stage 2 (150 min) raises an office Action Queue
+  // alert through the existing
   // tech_late/unassigned_overdue dispatch-alert lifecycle. Off →
   // services/no-show-detector.js#sweep is a no-op; the READ-ONLY replay CLI
   // (ops/agents/replay-no-show-detector.js) still runs regardless of this gate.

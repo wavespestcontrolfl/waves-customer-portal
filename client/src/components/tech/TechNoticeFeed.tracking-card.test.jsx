@@ -61,7 +61,7 @@ describe('TechNoticeFeed — missing-tracking cards', () => {
     await act(async () => { await Promise.resolve(); });
 
     const card = await screen.findByTestId('tracking-notice');
-    expect(card).toHaveTextContent('Window ending soon');
+    expect(card).toHaveTextContent('Arrival window passed');
     expect(card).toHaveTextContent('No En Route recorded. The promised arrival window ends at 11 AM.');
     // Identifies the visit — a tech with more than one open stop can't tell
     // which one a bare stage message is about (codex P1).

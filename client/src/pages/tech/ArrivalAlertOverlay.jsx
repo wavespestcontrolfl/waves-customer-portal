@@ -142,7 +142,7 @@ export function VisitArrivalBanner({ alert, onOpenActions, onDismiss }) {
   if (!alert) return null;
   return (
     <div className="tf-alert" data-testid="visit-arrival-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-      <span>{Number(alert.notice.payload?.stage) === 2 ? 'Arrival window passed' : 'Arrival window ending soon'}</span>
+      <span>Arrival window passed</span>
       <div className={onDismiss ? 'grid w-full grid-cols-2 gap-2 md:w-auto' : 'w-full md:w-auto'}>
         <Button density="touch" className="w-full" onClick={() => onOpenActions(alert.service)}>Actions</Button>
         {onDismiss && <Button density="touch" variant="ghost" className="w-full" onClick={() => onDismiss(alert.notice.id)}>Done</Button>}
