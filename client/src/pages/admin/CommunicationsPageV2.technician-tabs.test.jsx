@@ -87,14 +87,14 @@ describe("Communications tabs by role", () => {
       mount("technician", "/admin/communications#tab=calls", office);
       // One on the number box, one on the call itself.
       await waitFor(() => expect(screen.getAllByRole("button", { name: "Call" })).toHaveLength(2));
-      for (const name of ["Create Lead", "Process", "Reprocess"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      for (const name of ["Lead", "Process", "Reprocess"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
       expect(screen.queryByText("Call analytics & pipeline")).not.toBeInTheDocument();
       expect(asked().some((url) => /route-calibration|call-recordings\/stats/.test(url))).toBe(false);
       cleanup();
       shown = call;
       mount("admin", "/admin/communications#tab=calls");
       expect(await screen.findByRole("button", { name: "Reprocess" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Create Lead" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Lead" })).toBeInTheDocument();
     });
 
     it("sends a closed tab's link to SMS", async () => {

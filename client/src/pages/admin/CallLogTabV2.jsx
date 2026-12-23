@@ -36,7 +36,7 @@ import {
 import { Suspense, useState, useEffect, useMemo, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { lazyPanel } from "../../components/LazyPanel";
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, PhoneIncoming, PhoneOutgoing } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown } from "lucide-react";
 import {
   ActionFeedback,
   Badge,
@@ -53,20 +53,6 @@ const Customer360ProfileV2 = lazyPanel(() => import("../../components/admin/Cust
 
 // A technician opens only the profiles on their own route: the server marks the others (profile_closed).
 const openableCustomer = (call) => (call.profile_closed ? null : call.customer_id);
-
-function CallCallerLabel({ customerId, displayName, className, onOpenCustomer }) {
-  if (!customerId) return <span className={className}>{displayName}</span>;
-  return (
-    <button
-      type="button"
-      onClick={() => onOpenCustomer(customerId)}
-      title="Open customer profile"
-      className={cn("appearance-none border-0 bg-transparent p-0 min-h-11 text-left text-ink-primary hover:underline cursor-pointer u-focus-ring", className)}
-    >
-      {displayName}
-    </button>
-  );
-}
 
 function assertCallInitiated(res, fallback) {
   if (res?.success !== true) {
@@ -111,15 +97,16 @@ function useScrollToLinkedCall(active, focusCallId) {
   useEffect(() => {
     if (!focusCallId) shownRef.current = null;
     if (active === false || !focusCallId || shownRef.current === focusCallId) return;
-    const row = document.getElementById(`call-intel-${focusCallId}`);
+    const row = document.getElementById(`call-row-${focusCallId}`);
     if (!row) return;
     shownRef.current = focusCallId;
     row.scrollIntoView({ block: "start", behavior: "smooth" });
   });
 }
-import { CallLogFilterBars, PhoneSectionDisclosure } from "./calls/CallLogPhoneControls";
-import CallRow, { CallContact, CallWords } from "./calls/CallRow";
-import VoicemailQueue from "./calls/VoicemailQueue";
+import { PhoneSectionDisclosure } from "./calls/CallLogPhoneControls";
+import CallRow, { CallContact, CallSection, CallWords } from "./calls/CallRow";
+import { splitCalls, useWaitingCalls } from "./calls/useWaitingCalls";
+import VoicemailQueue, { useCallDone } from "./calls/VoicemailQueue";
 import { DisclosureRow } from "./accounting/LedgerRows";
 import CallTranscriptSync, {
   parseTranscriptSegments,
@@ -133,8 +120,8 @@ import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPa
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import { describeProcessResult } from "../../lib/callProcessResult";
 import { formatPhone } from "../../lib/formatPhone";
-import { formatETDate, formatETDateTime, formatETTime } from "../../lib/timezone";
-import { callStatus, hadConversation, isReallyMissed, isScreenAbandoned, isVoicemailCall } from "./callClassification";
+import { formatETDateTime } from "../../lib/timezone";
+import { callStatus, isReallyMissed, isVoicemailCall } from "./callClassification";
 
 // A 409 from the process route is the documented blocked-claim conflict and
 // carries a classifiable body. Any other non-2xx — an expired session, a
@@ -146,7 +133,6 @@ const processConflict = (err) => (err?.status === 409 && err?.body?.reason ? err
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const MAIN_LINE = "+19412975749";
 const receivedNewest = "received_desc";
-const historyGrid = "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 md:grid-cols-[minmax(0,1.25fr)_minmax(6rem,.55fr)_minmax(0,1fr)_6.5rem]";
 
 const CALL_PAGE = 200;
 const recordingLength = (s) => (s ? ` ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
@@ -319,19 +305,6 @@ async function adminFetch(path, options = {}) {
   return response.json();
 }
 
-function timeAgo(dateStr) {
-  if (!dateStr) return "";
-  const mins = Math.floor((Date.now() - new Date(dateStr)) / 60000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  if (days === 1) return "yesterday";
-  if (days < 30) return `${days}d ago`;
-  return new Date(dateStr).toLocaleDateString();
-}
-
 function parseAiExtraction(call) {
   return parseJsonObject(call?.ai_extraction);
 }
@@ -501,22 +474,6 @@ function getCallBackFromNumber(call) {
   return WAVES_NUMBERS.find((number) => samePhone(number, preferred)) || MAIN_LINE;
 }
 
-// Human-readable party line ("You (waveslawncare.com) → Scott Currens")
-// instead of two raw E.164 numbers. Direction matters here: an outbound
-// call that lands in a customer's carrier voicemail shows up in the
-// voicemail queue, and raw numbers made it read like an inbound
-// voicemail to Waves.
-function getCallPartyLine(call) {
-  if (!call) return "";
-  const isOutbound = call.direction === "outbound";
-  const wavesNumber = isOutbound ? call.from_phone : call.to_phone;
-  const wavesLabel = NUMBER_LABEL_MAP[wavesNumber] || formatPhone(wavesNumber) || "Waves";
-  const other = getCallDisplayName(call);
-  return isOutbound
-    ? `You (${wavesLabel}) → ${other}`
-    : `${other} → You (${wavesLabel})`;
-}
-
 // Stored transcripts label the far end "Caller:" even on outbound calls —
 // a deliberate pipeline convention (see call-recording-processor.js), so
 // storage is left untouched. For display on outbound calls, relabel to
@@ -550,7 +507,7 @@ export function SpokenNotesCard({ metadata }) {
     return `${formatETDateTime(at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET`;
   };
   return (
-    <div className="mt-1.5 ml-8 p-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md flex flex-col gap-2" data-testid="spoken-notes-card">
+    <div className="flex flex-col gap-2" data-testid="spoken-notes-card">
       {notes.length > 0 && (
         <div>
           <div className="text-14 text-ink-tertiary font-medium mb-1">Notes from the call</div>
@@ -598,7 +555,7 @@ export function SandyTransferCard({ handoff }) {
     </div>
   );
   return (
-    <div className="mt-1.5 ml-8 p-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md" data-testid="sandy-transfer-card">
+    <div data-testid="sandy-transfer-card">
       <div className="flex items-center justify-between gap-2 mb-1">
         <span className="text-14 text-ink-tertiary font-medium">Jennifer transfer</span>
         <Badge tone="neutral">{tierLabel(handoff)}</Badge>
@@ -689,16 +646,6 @@ function processActionFor(call) {
   return FAILED_PASS.has(call.processing_status) && call.transcription ? { label: "Reprocess", force: false } : null;
 }
 
-function CallProcessButton({ call, processingCallSid, onProcess }) {
-  if (call.twilio_call_sid && processingCallSid === call.twilio_call_sid) {
-    return <span className="text-14 text-ink-tertiary italic">{call.processing_status === "processed" ? "Reprocessing…" : "Processing…"}</span>;
-  }
-  const action = processActionFor(call);
-  return action && (
-    <Button size="sm" disabled={!!processingCallSid} onClick={() => onProcess(call.twilio_call_sid, action.force)}>{action.label}</Button>
-  );
-}
-
 function processButton(call, processingCallSid, onProcess) {
   const action = processActionFor(call);
   if (!action) return null;
@@ -748,9 +695,9 @@ function CallRouteReview({ call, result, saving, onFeedback }) {
           </div>
         </div>
         <div className="grid w-full grid-cols-2 gap-2 md:w-auto">
-          <Button variant="primary" size="sm" onClick={() => onFeedback(call, "accept")} disabled={saving}
+          <Button variant="primary" onClick={() => onFeedback(call, "accept")} disabled={saving}
             title="Save this routing decision as correct training feedback">Right</Button>
-          <Button variant="primary" size="sm" onClick={() => onFeedback(call, "deny")} disabled={saving}
+          <Button variant="primary" onClick={() => onFeedback(call, "deny")} disabled={saving}
             title="Save this routing decision as incorrect training feedback">Wrong</Button>
         </div>
       </div>
@@ -767,12 +714,12 @@ function callDialogIdentity(call, action) {
 
 // A question belongs to the view that asked it: leaving that view (Back/Forward between Calls and Voicemail) or the
 // tab cancels it.
-function useCallDialogs(active, view, { filteredCalls, historyRows, voicemailCalls, calls }) {
+function useCallDialogs(active, view, { shownCalls, historyRows, voicemailCalls, calls }) {
   const shown = active === false ? null : view === "voicemail" ? "voicemail" : "calls";
   // Sorted history and recent voicemails refresh independently, even for the same call.
   const agreesWith = (other) => (call, action) => other.every((row) =>
     row.id !== call.id || callDialogIdentity(row, action) === callDialogIdentity(call, action));
-  const { ask, dialog } = useRowDialogs(shown === "calls" ? filteredCalls : [], callDialogIdentity, agreesWith(calls));
+  const { ask, dialog } = useRowDialogs(shown === "calls" ? shownCalls : [], callDialogIdentity, agreesWith(calls));
   const voicemail = useRowDialogs(shown === "voicemail" ? voicemailCalls : [], callDialogIdentity, agreesWith(historyRows));
   const confirmCall = (call, to, fromVoicemail) => (fromVoicemail ? voicemail.ask : ask)(call,
     `Call ${getCallDisplayName(call)} at ${formatPhone(to)}?\n\nWaves will call your phone first — press 1 to connect.`,
@@ -810,7 +757,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   const [callResult, setCallResult] = useState(null);
   const [callbackCallingId, setCallbackCallingId] = useState(null);
   const [callbackResult, setCallbackResult] = useState(null);
-  const [callFilter, setCallFilter] = useState("all");
   const [callLogSearch, setCallLogSearch] = useState("");
   const [processingCallSid, setProcessingCallSid] = useState(null);
   const [processResult, setProcessResult] = useState(null);
@@ -830,18 +776,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
     setOpened((prev) => {
       const next = new Set(prev);
       if (!next.delete(key)) next.add(key);
-      return next;
-    });
-  // Transcript expand/collapse per call id. Default to expanded so the
-  // operator sees the preview the moment it lands.
-  const [expandedTranscripts, setExpandedTranscripts] = useState(
-    () => new Set(),
-  );
-  const toggleTranscript = (id) =>
-    setExpandedTranscripts((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
       return next;
     });
   // Audio-synced transcript: one player handle per call id for click-to-seek,
@@ -897,12 +831,11 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   // transcript, which opens and marks it so the office can check a promise
   // against the words in seconds instead of replaying the audio.
   const [transcriptHighlights, setTranscriptHighlights] = useState(() => new Map());
-  // Deep link from the Owed tab (#tab=calls&call=<id>): open that call's
-  // intelligence panel and scroll to it once the list has rendered.
+  // Deep link from the Owed tab (#tab=calls&call=<id>): open that call with
+  // its Details and scroll to it once the list has rendered.
   const focusCallId = useFocusCallIdFromLocation();
   useScrollToLinkedCall(active, focusCallId);
-  // A kept filter must not hide the call a link names.
-  useEffect(() => { if (focusCallId) setCallFilter("all"); }, [focusCallId]);
+  useEffect(() => { if (focusCallId) openAll(focusCallId, `${focusCallId}:details`); }, [focusCallId]);
   // A deep-linked call outside the loaded window (older than the default
   // 365 days, or past the newest 200) is fetched by exact id and pinned to
   // the top of the list so the link never opens an empty tab. One attempt
@@ -947,7 +880,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   const jumpToQuote = (id, quote) => {
     setTranscriptHighlights((prev) => new Map(prev).set(id, quote));
     openAll(`${id}:transcript`);
-    setExpandedTranscripts((prev) => new Set(prev).add(id));
     setTimeout(() => {
       document.getElementById(`call-transcript-mark-${id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
     }, 0);
@@ -957,7 +889,11 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   // Show older calls say now, not for what they said when its timer started.
   const listRef = useRef({});
   listRef.current = { search: callLogSearch.trim(), limit: callLimit };
+  const waiting = useWaitingCalls(view !== "voicemail" && active !== false, onVoicemailChange);
+  const callDone = useCallDone({}, waiting.reload);
   const loadCalls = () => {
+    // The first list load comes with the waiting calls' own.
+    if (loadSeqRef.current > 0) waiting.reload();
     const { search, limit } = listRef.current;
     const q = callListQuery(search, limit);
     loadSeqRef.current += 1;
@@ -1197,9 +1133,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   };
 
 
-  // A call is only "missed" if Twilio didn't classify it AND nothing was
-  // captured — no duration, no recording, no transcript. Otherwise a real
-  // conversation happened and it should show as "Discussion".
   // Dead-air voicemail suppression: spoofed-number robocall waves leave
   // dozens of unknown-caller voicemails a week with nothing to hear —
   // either a hang-up at the greeting (no recording ever arrives) or a
@@ -1222,11 +1155,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
       Date.now() - new Date(c.created_at).getTime() > DEAD_AIR_GRACE_MS
     );
   };
-  // Screen-abandoned & missed-call predicates live in ./callClassification.js
-  // so WorkQueue and CallLogTabV2 share identical missed-call filtering.
-  const isAiHandled = (c) => c.answered_by === "ai_agent";
-  const isAnswered = (c) => c.answered_by === "human" || isAiHandled(c);
-  const missed = calls.filter(isReallyMissed).length;
   const voicemailList = useVoicemailList(view, active, calls, onVoicemailChange);
   const deadAirVoicemails = voicemailList.rows.filter(isDeadAirVm);
   const voicemailCalls = voicemailList.rows.filter(
@@ -1239,14 +1167,11 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   const historyRows = alternateSort ? sortedResult?.rows || [] : calls;
   const pinnedCall = alternateSort && focusCallId && !historyRows.some((c) => c.id === focusCallId)
     ? calls.find((c) => c.id === focusCallId) : null;
-  const filteredCalls = (pinnedCall ? [pinnedCall, ...historyRows] : historyRows).filter((c) => {
-    if (callFilter === "all") return true;
-    if (callFilter === "answered") return isAnswered(c);
-    if (callFilter === "missed") return isReallyMissed(c);
-    return true;
+  const { callBack, others } = splitCalls({
+    list: pinnedCall ? [pinnedCall, ...historyRows] : historyRows, recent: calls, waiting, searching: !!loadedSearch, isDone: callDone.doneAt,
   });
-  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, view, { filteredCalls, historyRows, voicemailCalls, calls });
-  if (loading)
+  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, view, { shownCalls: [...callBack, ...others], historyRows, voicemailCalls, calls });
+  if (loading || (view !== "voicemail" && !waiting.loaded))
     return (
       <div className="p-10 text-center text-ink-tertiary text-14">
         Loading calls…
@@ -1339,7 +1264,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
       {pinnedError && (
         <ActionFeedback error onRetry={() => { pinnedFetchRef.current = null; setPinnedRetry((n) => n + 1); }}>{pinnedError}</ActionFeedback>
       )}
-      {view === "voicemail" ? (
+      {view === "voicemail" && (
         <VoicemailQueue
           voicemails={voicemailCalls}
           deadAirCount={deadAirVoicemails.length}
@@ -1350,15 +1275,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
           refreshKey={voicemailList.version}
           renderRow={(c, options) => renderCall(c, { vm: true, ...options })}
         />
-      ) : (
-        <>
-        <CallLogFilterBars
-        callFilter={callFilter}
-        setCallFilter={setCallFilter}
-        missed={missed}
-        unavailable={callsError && calls.length === 0}
-        />
-        </>
       )}
       <PhoneSectionDisclosure title="Make a Call" meta="Dial" mobileActionTarget={mobileActionTarget}>
       {/* Make a Call */}
@@ -1484,330 +1400,37 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
         </CardBody>{" "}
       </Card>
       </PhoneSectionDisclosure>
-      {/* Call history */}
-      {view !== "voicemail" && <Card className="min-w-0 overflow-hidden">
-        {" "}
-        <CardBody className="p-3 sm:p-4">
-          {" "}
-          <div className="mb-3 flex min-w-0 flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            {" "}
-            <div className="text-16 font-medium text-ink-primary">
-              Call History
-            </div>{" "}
-            <SearchInput
-              aria-label="Search calls by name or phone"
-              value={callLogSearch}
-              onChange={(e) => setCallLogSearch(e.target.value)}
-              className="w-full max-w-none md:max-w-[360px] md:min-w-[200px]"
-            />
-          </div>
+      {view !== "voicemail" && (
+        <>
+          <SearchInput aria-label="Search calls by name or phone" value={callLogSearch} onChange={(e) => setCallLogSearch(e.target.value)} />
+          {callDone.feedback}
+          {waiting.error && !callsError && <ActionFeedback error onRetry={waiting.retry}>Could not load every call to return. Some may be under Other calls.</ActionFeedback>}
+          {callBack.length > 0 && (
+            <CallSection title="Call back" rows={callBack}
+              renderRow={(c) => renderCall(c, { promise: waiting.promised.get(c.id), doneAction: waiting.rows.some((w) => w.id === c.id) && callDone.doneAction(c, getCallDisplayName(c)) })} />
+          )}
           {historyError && (
-            <ActionFeedback error onRetry={loadCalls} className="mb-3">
+            <ActionFeedback error onRetry={loadCalls}>
               {historyRows.length === 0
                 ? "Call history could not load."
                 : "Call history could not refresh. The list below may be out of date."}
             </ActionFeedback>
           )}
-          <div className={cn(historyGrid, "hidden border-y border-zinc-200 bg-zinc-50 px-3 py-2 text-14 font-medium text-ink-secondary md:grid")}>
-            <span>Caller</span>
-            <CallSortHeading field="received" label="Received" sort={historySort} onChange={setHistorySort} />
-            <CallSortHeading field="source" label="Source" sort={historySort} onChange={setHistorySort} />
-            <span className="text-right">Call status</span>
-          </div>
-          {historyPending ? (
-            <div role="status" className="p-5 text-center text-14 text-ink-secondary">Loading call history…</div>
-          ) : filteredCalls.length === 0 ? (
-            !historyError && (
-              <div className="p-5 text-center text-ink-tertiary text-14">
-                No calls found.
+          <CallSection title={callBack.length > 0 ? "Other calls" : ""} rows={others} renderRow={(c) => renderCall(c, { quiet: true })}
+            aside={(
+              <div className="hidden gap-4 md:flex">
+                <CallSortHeading field="received" label="Received" sort={historySort} onChange={setHistorySort} />
+                <CallSortHeading field="source" label="Source" sort={historySort} onChange={setHistorySort} />
               </div>
-            )
-          ) : (
-            <div>
-              {filteredCalls.map((c) => {
-                const conversed = hadConversation(c);
-                const abandoned = isScreenAbandoned(c);
-                const isMissed =
-                  (!c.answered_by || c.answered_by === "missed") &&
-                  !conversed &&
-                  !abandoned;
-                const answeredLabel =
-                  c.answered_by === "human"
-                    ? "Answered"
-                    : c.answered_by === "ai_agent"
-                      ? "AI"
-                      : c.answered_by === "voicemail"
-                        ? c.direction === "outbound"
-                          ? "Their voicemail"
-                          : "Voicemail"
-                        : abandoned
-                          ? "Screened out"
-                          : conversed
-                            ? "Discussion"
-                            : "Missed";
-                const badgeTone = isMissed
-                  ? "alert"
-                  : c.answered_by === "human" || c.answered_by === "ai_agent"
-                    ? "strong"
-                    : conversed && !abandoned
-                      ? "strong"
-                      : "neutral";
-                const dur = c.duration_seconds
-                  ? `${Math.floor(c.duration_seconds / 60)}:${String(c.duration_seconds % 60).padStart(2, "0")}`
-                  : "--";
-                const displayName = getCallDisplayName(c);
-                const contactNumber = formatPhone(c.direction === "inbound" ? c.from_phone : c.to_phone);
-                const target = getCallBackTarget(c);
-                const finished = isFinishedCall(c);
-                const processNote = processResult && processResult.callSid === c.twilio_call_sid ? processResult : null;
-                const noteInside = finished && processNote?.forced;
-                const processButton = <CallProcessButton call={c} processingCallSid={processingCallSid} onProcess={handleProcessCall} />;
-
-                return (
-                  <div
-                    key={c.id}
-                    className={cn(
-                      "min-w-0 border-b border-zinc-200 py-3 pl-2 pr-2 md:pl-3",
-                      isMissed
-                        ? "border-l-[3px] border-l-alert-fg"
-                        : "border-l-[3px] border-l-transparent",
-                    )}
-                  >
-                    {" "}
-                    <div className={historyGrid}>
-                      <div className="order-1 flex min-w-0 items-start gap-2">
-                        <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-600">
-                          {c.direction === "inbound" ? <PhoneIncoming size={16} aria-label="Inbound" /> : <PhoneOutgoing size={16} aria-label="Outbound" />}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-14 font-medium text-ink-primary">
-                            <CallCallerLabel customerId={openableCustomer(c)} displayName={displayName} className="[overflow-wrap:anywhere] font-medium" onOpenCustomer={setSelected360Id} />
-                            {c.caller_history === "returning" && (
-                              <span className="rounded-sm border border-solid border-zinc-200 px-1.5 text-14 font-normal text-ink-secondary">
-                                Returning caller
-                              </span>
-                            )}
-                          </div>
-                          <div title={getCallPartyLine(c)} className="mt-0.5 text-14 text-ink-secondary [overflow-wrap:anywhere]">
-                            {contactNumber && contactNumber !== displayName ? contactNumber : c.direction === "inbound" ? "Inbound" : "Outbound"} · {dur}
-                            {c.caller_city ? ` · ${c.caller_city}${c.caller_state ? `, ${c.caller_state}` : ""}` : ""}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="order-4 text-right text-14 leading-snug md:order-2 md:text-left">
-                        {c.created_at && (
-                          <time dateTime={c.created_at} title={`${formatETDateTime(c.created_at)} ET · ${timeAgo(c.created_at)}`}>
-                            <span className="block text-ink-primary">{formatETDate(c.created_at, { month: "short", day: "numeric" })}</span>
-                            <span className="block text-ink-secondary">{formatETTime(c.created_at)}</span>
-                          </time>
-                        )}
-                      </div>
-                      <div className="order-3 min-w-0">
-                        {c.direction === "inbound" ? (
-                          <CallSource call={c} technician={technician} />
-                        ) : <span className="text-14 text-ink-secondary">Outbound call</span>}
-                      </div>
-                      <div className="order-2 flex flex-col items-end gap-1 md:order-4">
-                        {" "}
-                        <Badge tone={badgeTone}>{answeredLabel}</Badge>{" "}
-                        {isDeadAirVm(c) && (
-                          <Badge tone="neutral">Dead air</Badge>
-                        )}
-                      </div>{" "}
-                    </div>
-                    {/* Action row — Create Lead for unknown inbound callers.
-                        Processing runs by itself in the background: a button to
-                        run it shows here only when it failed or left no transcript. */}
-                    {(target || (!finished && processActionFor(c))) && (
-                      <div className="mt-1 max-md:-mx-2 md:ml-7 u-scroll-strip flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-                        {target && (
-                          <>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => handleCallBack(c)}
-                              disabled={!!callbackCallingId}
-                              title="Call via Waves: rings your phone first, press 1 to connect"
-                            >
-                              {callbackCallingId === c.id
-                                ? "Calling…"
-                                : "Call"}
-                            </Button>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => handleTextBack(c)}
-                              title="Open SMS composer for this caller"
-                            >
-                              Text
-                            </Button>
-                            {canCreateLead(c, technician) && (
-                              <Button
-                                variant="primary"
-                                size="sm"
-                                onClick={() =>
-                                  handleCreateLead(
-                                    target,
-                                    c.direction === "outbound" ? "" : c.caller_city,
-                                    c.direction === "outbound" ? "" : c.caller_state,
-                                  )
-                                }
-                              >
-                                Create Lead
-                              </Button>
-                            )}
-                          </>
-                        )}
-                        {!finished && processButton}
-                      </div>
-                    )}
-                    {processNote && !noteInside && <RowResult severity={processNote.severity} className="mt-1 ml-8">{processNote.text}</RowResult>}
-                    {callbackResult?.callId === c.id && (
-                      <RowResult severity={callbackResult.ok ? "ok" : "failed"} className="mt-1 ml-8">{callbackResult.text}</RowResult>
-                    )}
-                    {/* Recording — proxy through the admin audio endpoint so
-                        the browser gets past Twilio's Basic-auth gate. */}
-                    {c.recording_available && (
-                      <div className="mt-2 ml-8 p-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                        {" "}
-                        <div className="text-14 text-ink-tertiary font-medium mb-1">
-                          Recording{recordingLength(c.recording_duration_seconds)}
-                        </div>{" "}
-                        <AuthenticatedCallAudio
-                          ref={playerRefFor(c.id)}
-                          active={active}
-                          recordingId={c.recording_sid || c.id}
-                          playOnLoad
-                          className="w-full"
-                          onTimeUpdate={syncedSegmentsById.has(c.id) ? (seconds) => setPlaybackById((prev) => ({ ...prev, [c.id]: seconds * 1000 })) : undefined}
-                        />{" "}
-                      </div>
-                    )}
-                    {/* Summary — from the call's live text the moment it ends, then the
-                        recording pipeline's own summary once it lands. */}
-                    {(() => {
-                      const summary = callSummaryFor(c);
-                      if (!summary) return null;
-                      return (
-                        <div className="mt-2 ml-8 p-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                          <div className="text-14 text-ink-tertiary font-medium mb-1">
-                            {summary.early ? "Summary from the live call" : "Summary"}
-                          </div>
-                          <p className="m-0 text-14 text-ink-primary">{summary.text}</p>
-                        </div>
-                      );
-                    })()}
-                    {/* Next step and staff promises — from the same early summary; they stay
-                        after the recording pipeline's summary replaces its text. */}
-                    {(() => {
-                      const step = nextStepFor(c);
-                      if (!step) return null;
-                      return (
-                        <div className="mt-2 ml-8 p-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                          {step.nextStep && (
-                            <>
-                              <div className="text-14 text-ink-tertiary font-medium mb-1">Next step · draft</div>
-                              <p className="m-0 text-14 text-ink-primary">{step.nextStep}</p>
-                            </>
-                          )}
-                          {step.promises.length > 0 && (
-                            <>
-                              <div className={`text-14 text-ink-tertiary font-medium mb-1${step.nextStep ? " mt-2" : ""}`}>
-                                What staff promised
-                              </div>
-                              <ul className="m-0 pl-4 list-disc text-14 text-ink-primary">
-                                {step.promises.map((promise, i) => (
-                                  <li key={i}>
-                                    <span className="text-ink-tertiary">{step.staffName}:</span> {promise}
-                                  </li>
-                                ))}
-                              </ul>
-                            </>
-                          )}
-                        </div>
-                      );
-                    })()}
-                    {/* Transcription — collapsible. Transcripts are noisy,
-                        keep them out of the way until the admin wants them. */}
-                    {c.transcription &&
-                      (() => {
-                        const open = expandedTranscripts.has(c.id);
-                        const shown = displayTranscript(c);
-                        const syncedSegments = syncedSegmentsById.get(c.id) || [];
-                        const synced = syncedSegments.length > 0;
-                        const preview =
-                          shown.length > 120
-                            ? shown.slice(0, 120).trim() + "…"
-                            : shown;
-                        return (
-                          <div className="mt-1.5 ml-8 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                            {" "}
-                            <button
-                              type="button"
-                              onClick={() => toggleTranscript(c.id)}
-                              className="w-full min-h-11 flex items-center justify-between gap-2 p-2 text-left u-focus-ring"
-                              aria-expanded={open}
-                            >
-                              {" "}
-                              <span className="text-14 text-ink-tertiary font-medium">
-                                Transcription
-                                {shown.length > 120
-                                  ? ` · ${shown.length} chars`
-                                  : ""}
-                              </span>{" "}
-                              <span
-                                aria-hidden
-                                className="text-14 text-ink-tertiary"
-                              >
-                                {open ? "▾" : "▸"}
-                              </span>{" "}
-                            </button>{" "}
-                            {open && synced ? (
-                              <div className="px-1 pb-2">
-                                <CallTranscriptSync
-                                  segments={syncedSegments}
-                                  currentMs={playbackById[c.id] ?? -1}
-                                  onSeek={(ms) =>
-                                    playerRefs.current
-                                      .get(c.id)
-                                      ?.seekTo(ms / 1000)
-                                  }
-                                />
-                              </div>
-                            ) : (
-                              <div className="px-2 pb-2 text-14 text-ink-secondary italic leading-relaxed">
-                                "{renderTranscriptWithHighlight(open ? shown : preview, open ? transcriptHighlights.get(c.id) : null, c.id)}"
-                              </div>
-                            )}{" "}
-                          </div>
-                        );
-                      })()}
-                    <SpokenNotesCard metadata={c.metadata} />
-                    <SandyTransferCard handoff={parseJsonObject(c.metadata)?.relay_handoff} />
-                    <CallIntelligencePanel
-                      callId={c.id}
-                      defaultOpen={focusCallId === c.id}
-                      onJumpToQuote={c.transcription ? (quote) => jumpToQuote(c.id, quote) : null}
-                      onPlayAt={c.recording_available ? (ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000) : null}
-                      onCallChanged={loadCalls}
-                      refreshKey={[c.processing_status, c.processing_generation, c.updated_at].map((v) => v ?? "").join("|")}
-                    >
-                      {c.routeDecision && <CallRouteReview call={c} result={routeFeedbackResult} saving={!!routeFeedbackSavingId} onFeedback={handleRouteFeedback} />}
-                      {finished && processButton}
-                      {noteInside && <RowResult severity={processNote.severity}>{processNote.text}</RowResult>}
-                    </CallIntelligencePanel>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+            )}>
+            {historyPending && <div role="status" className="p-5 text-center text-14 text-ink-secondary">Loading call history…</div>}
+            {!historyPending && !historyError && callBack.length + others.length === 0 && <p className="m-0 p-5 text-center text-14 text-ink-secondary">No calls found.</p>}
+          </CallSection>
           {!loadedSearch && historyRows.length >= callLimit && (
-            <Button variant="primary" density="comfortable" className="mt-3 w-full" onClick={() => setCallLimit((n) => n + CALL_PAGE)}>
-              Show older calls
-            </Button>
+            <Button variant="primary" density="comfortable" className="w-full" onClick={() => setCallLimit((n) => n + CALL_PAGE)}>Load</Button>
           )}
-        </CardBody>{" "}
-      </Card>}
+        </>
+      )}
       <CallLogCustomerDrawer active={active} customerId={selected360Id} onClose={() => setSelected360Id(null)} />
     </div>
   );
