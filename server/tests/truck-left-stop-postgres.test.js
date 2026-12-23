@@ -164,4 +164,16 @@ describeDb('the truck left a stop still marked On site', () => {
     await db('scheduled_services').where({ id: visit }).update({ status: 'completed' });
     expect(await feed()).toEqual([]);
   });
+
+  test('a stop moved and arrived at again does not bring back the old card', async () => {
+    const [tech, visit] = await leftScene();
+    await drive(tech, visit, 900);
+    const feed = () => scopeRouteNotices(cards(tech.id).whereNull('dismissed_at'), db, etDateString(new Date(now)));
+    expect(await feed()).toHaveLength(1);
+    await db('scheduled_services').where({ id: visit }).update({ arrived_at: ago(3) });
+    expect(await feed()).toEqual([]);
+    await truckAt(tech.bouncie_imei, 20, 1);
+    await drive(tech, visit, 900);
+    expect((await feed()).map((card) => card.payload.minutes)).toEqual([2]);
+  });
 });

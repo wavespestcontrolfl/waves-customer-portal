@@ -11,6 +11,7 @@ const logger = require('./logger');
 const detector = require('./gps-arrival-detector');
 const { tripPointsFromPayload } = require('./bouncie-truck-stops');
 const { isStaffMaintenanceEnabled } = require('../middleware/staff-maintenance');
+const { arrivalSql } = require('./tech-notice-scope');
 const { isAssignable } = require('./technician-eligibility');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
@@ -34,6 +35,7 @@ async function loadVisit(id) {
       's.lat as service_lat', 's.lng as service_lng', 's.service_address_line1', 's.service_address_city', 's.service_address_zip',
       'c.address_line1 as customer_address_line1', 'c.city as customer_city', 'c.zip as customer_zip',
       'c.latitude as customer_latitude', 'c.longitude as customer_longitude', 'c.first_name', 'c.last_name',
+      db.raw(`${arrivalSql('s')} as arrival`),
       // Closed, and waiting out its 60-second undo: the visit still reads On site.
       db.raw("EXISTS (SELECT 1 FROM staged_service_completions h WHERE h.scheduled_service_id = s.id AND h.status IN ('pending', 'committing')) as sending"),
     );
@@ -72,7 +74,7 @@ async function leftVisit({ tech, techStatus, point, now }) {
   if (!stop || !(arrivedMs < pointMs)) return null;
   if (!(detector.distanceMeters(point.lat, point.lng, stop.lat, stop.lng) > LEFT_M)) return null;
   // Once per arrival; services at the same door share it.
-  const dedupeKey = `${TYPE}:${visit.visit_id || visit.id}:${new Date(arrivedMs).toISOString()}`;
+  const dedupeKey = `${TYPE}:${visit.visit_id || visit.id}:${visit.arrival}`;
   if (await db('tech_notifications').where({ dedupe_key: dedupeKey }).first('id')) return null;
   const leftMs = await lastSeenAt(tech.bouncie_imei, stop, arrivedMs, pointMs);
   if (leftMs == null) return null;
@@ -110,7 +112,7 @@ async function noteTruckPosition({ tech, techStatus, point, now = Date.now() }) 
     const headline = `Finish ${shortName(visit)}?`;
     const inserted = await db('tech_notifications').insert({
       technician_id: tech.id, type: TYPE, dedupe_key: dedupeKey, message: headline,
-      payload: JSON.stringify({ visit_id: visit.id, scheduled_date: date, minutes }),
+      payload: JSON.stringify({ visit_id: visit.id, scheduled_date: date, minutes, arrival: visit.arrival }),
     }).onConflict('dedupe_key').ignore().returning('id');
     if (inserted.length) await sendPush(tech.id, { visit, dedupeKey, minutes, date, headline });
   } catch (err) {

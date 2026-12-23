@@ -41,10 +41,13 @@ function pastDayRouteNoticeSql(alias, today) {
   };
 }
 
-// "Finish Dana P.?" goes by itself once the visit is closed, moved or someone else's.
+// A visit's arrival, to the microsecond. A moved visit keeps its row and gets a new one.
+const arrivalSql = (alias) => `to_char(${alias}.arrived_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISSUS')`;
+// "Finish Dana P.?" goes by itself once the visit is closed, moved, arrived at again or someone else's.
 const LEFT_STOP_CLOSED_SQL = "(tech_notifications.type = 'truck_left_stop' AND NOT EXISTS (SELECT 1 FROM scheduled_services ls"
   + ` WHERE ls.id = CASE WHEN tech_notifications.payload->>'visit_id' ~* '${UUID_PATTERN}' THEN (tech_notifications.payload->>'visit_id')::uuid END`
-  + " AND ls.technician_id = tech_notifications.technician_id AND ls.status = 'on_site'))";
+  + " AND ls.technician_id = tech_notifications.technician_id AND ls.status = 'on_site'"
+  + ` AND ${arrivalSql('ls')} = tech_notifications.payload->>'arrival'))`;
 
 // Apply exactly the same live rules to Today and to the space available
 // for a milestone. A disabled detector no longer clears old tracking cards.
@@ -64,4 +67,4 @@ function scopeRouteNotices(q, conn, today, unreadOnly = true) {
   q = q.whereRaw('NOT ' + LEFT_STOP_CLOSED_SQL);
   return unreadOnly ? q.where({ read: false }) : q;
 }
-module.exports = { scopeRouteNotices, UUID_PATTERN, FEED_LIMIT };
+module.exports = { scopeRouteNotices, arrivalSql, UUID_PATTERN, FEED_LIMIT };
