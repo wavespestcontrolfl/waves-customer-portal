@@ -148,6 +148,15 @@ describe('DispatchPageV2 RouteFocus integration', () => {
     expect(within(hero).getAllByLabelText('1 on the order list')).toHaveLength(1);
   });
 
+  it.each([['on_site', 'admin'], ['en_route', 'admin'], ['on_site', 'technician']])('keeps the technician change in More for a stop that is %s, for the office only: %s', async (status, role) => {
+    appointments = [{ ...ACTIVE_STOP, status, technicianName: 'Adam' }];
+    renderPage({ role, isMobile: true });
+    fireEvent.click(within(await screen.findByTestId('route-focus')).getByRole('button', { name: 'More actions for Jordan Brooks' }));
+    const menu = await screen.findByRole('dialog', { name: 'Actions for Jordan Brooks' });
+    expect(within(menu).queryAllByRole('button', { name: /^Technician/ })).toHaveLength(role === 'admin' ? 1 : 0);
+    expect(statusWrites()).toEqual([]);
+  });
+
   it('wires desktop View stop through editBoardVisit for admin', async () => {
     renderPage({ role: 'admin', isMobile: false });
 
