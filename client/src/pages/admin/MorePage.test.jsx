@@ -78,17 +78,17 @@ describe("MorePage — the compact phone Menu", () => {
     expect(screen.getByRole('link', { name: 'Time clock and truck check', exact: true })).toHaveAttribute('href', '/admin/today');
     expect(screen.getByRole('link', { name: 'Assessments', exact: true })).toHaveAttribute('href', '/admin/lawn-assessments?tab=field');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sales', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Company', exact: true }));
     expect(screen.getByRole('link', { name: 'Contracts', exact: true })).toHaveAttribute('href', '/admin/contracts');
     expect(screen.queryByRole('link', { name: 'Gate codes', exact: true })).not.toBeInTheDocument();
   });
 
-  it("shows plain group headings with no descriptions, keeps Staff in Team with tree connectors, and leaves Settings unselected on Menu", () => {
+  it("shows plain group headings with no descriptions, keeps Staff in Company with tree connectors, and leaves Settings unselected on Menu", () => {
     renderMore();
     expect(screen.queryByRole("region", { name: "Quick access" })).toBeNull();
     expect(screen.getByRole("link", { name: "Settings" })).not.toHaveAttribute("aria-current");
     const groups = within(screen.getByRole("region", { name: "Workspaces" }));
-    const headings = ["Money", "Field", "Sales", "Growth", "Team"];
+    const headings = ["Money", "Field", "Growth", "Company"];
     expect(groups.getAllByRole("button").map((button) => button.textContent)).toEqual(headings);
     for (const name of headings) {
       const button = groups.getByRole("button", { name, exact: true });
@@ -96,16 +96,16 @@ describe("MorePage — the compact phone Menu", () => {
       expect(button).not.toHaveAccessibleDescription();
       expect(button).not.toHaveAttribute("aria-describedby");
     }
-    const team = groups.getByRole("button", { name: "Team" });
-    expect(team).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(team);
-    expect(team).toHaveAttribute("aria-expanded", "true");
-    expect(team.closest(".admin-nav-group-header")).toHaveClass("admin-nav-group-open");
-    const teamStaff = groups.getByRole("link", { name: "Staff" });
-    expect(teamStaff).toHaveAttribute("href", "/admin/timetracking");
-    expect(teamStaff.closest("li")).toHaveClass("admin-nav-child-item");
-    expect(teamStaff.querySelector("svg.admin-nav-child-icon")).toHaveAttribute("aria-hidden", "true");
-    fireEvent.click(team);
+    const company = groups.getByRole("button", { name: "Company" });
+    expect(company).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(company);
+    expect(company).toHaveAttribute("aria-expanded", "true");
+    expect(company.closest(".admin-nav-group-header")).toHaveClass("admin-nav-group-open");
+    const companyStaff = groups.getByRole("link", { name: "Staff" });
+    expect(companyStaff).toHaveAttribute("href", "/admin/timetracking");
+    expect(companyStaff.closest("li")).toHaveClass("admin-nav-child-item");
+    expect(companyStaff.querySelector("svg.admin-nav-child-icon")).toHaveAttribute("aria-hidden", "true");
+    fireEvent.click(company);
     expect(groups.queryByRole("link", { name: "Staff" })).toBeNull();
   });
 
@@ -142,7 +142,7 @@ describe("MorePage — the compact phone Menu", () => {
     expect(screen.queryByRole('button', { name: 'Sales', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Growth', exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Field', exact: true })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Team', exact: true })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Company', exact: true })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Settings', exact: true })).toHaveAttribute('href', '/admin/settings');
     expect(screen.getByRole('link', { name: 'Settings', exact: true })).not.toHaveAttribute('aria-current');
   });
