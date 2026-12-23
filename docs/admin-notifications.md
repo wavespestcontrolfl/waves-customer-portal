@@ -784,6 +784,12 @@ The owner's open-visit banner (owner 2026-11-04, "banner"): the 7 PM open-visit 
 accepted it; otherwise the text goes out as before. The owner can turn the type off in Push Settings (Alerts group,
 "Evening nudge: visits still open"), which sends the text instead. It sends nothing to a customer.
 
+"Finish Dana P.?" (owner 2026-12-23; no gate): `server/services/truck-left-stop.js` runs on each truck position the
+Bouncie receiver handles. When the truck is over 400 m from a visit still marked On site, and was within 250 m of it since
+the arrival, that visit's technician (the owner included) gets one Today card (`truck_left_stop`) and one push whose tap
+opens the visit's closeout. One per arrival (`dedupe_key`); none while a closeout waits out its 60-second undo. The card
+goes by itself once the visit is no longer On site. It sends nothing to a customer.
+
 Stuck-booking alert (owner 2026-11-05, "1, 2 and 3": the estimate page audit's fix 3 and fix 1's second step; no gate):
 `server/services/estimate-stuck-alert.js` raises one standing bell per estimate (category `estimate_stuck`, dedupeKey
 `estimate_stuck:<estimate id>`) when a customer gets stuck on the estimate page: the 90-day look-ahead found no times,

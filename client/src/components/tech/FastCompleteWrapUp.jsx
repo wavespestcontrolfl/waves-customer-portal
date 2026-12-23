@@ -47,6 +47,7 @@ import { useNextVisit, useReentrySteppers, useReviewPreview } from '../../hooks/
 import { composerReplacesReviewTiming } from '../../lib/visit-followup-composer';
 import VisitFollowUpComposer, { useVisitFollowUpComposerState } from './VisitFollowUpComposer';
 import { TimeOnSite } from './FastCompleteParts';
+import { onSiteMinutesOf } from '../../lib/on-site-time';
 import { Button, Checkbox, Input, Select } from '../ui';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import '../../styles/tech-workflow.css';
@@ -86,8 +87,7 @@ function initialSpotFlagFrom(service) {
 
 function initialWrapUpChoice(service) {
   const draft = service?.restoredFromUndo;
-  const spotFlag = initialSpotFlagFrom(service);
-  const base = spotFlag ? { ...INITIAL_CHOICE, spotFlag } : INITIAL_CHOICE;
+  const base = { ...INITIAL_CHOICE, adjusted: onSiteMinutesOf(service), spotFlag: initialSpotFlagFrom(service) };
   if (!draft || typeof draft !== 'object' || draft.autoGenerateReport !== true) return base;
   const note = typeof draft.nextVisitAdjustmentNote === 'string'
     ? draft.nextVisitAdjustmentNote

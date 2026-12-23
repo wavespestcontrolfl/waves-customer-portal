@@ -11,6 +11,9 @@ export function onSiteTimeOf(service) {
   return entry ? entry.at : service?.checkInTime;
 }
 
+/** The minutes a visit opened from "Finish Dana P.?" starts with in Adjust time on site; '' = use the timer. */
+export const onSiteMinutesOf = (service) => service?.onSiteMinutes || '';
+
 /** "m:ss", or "h:mm:ss" past the hour; "0:00" with no time. */
 export function elapsedSince(isoTime) {
   if (!isoTime) return '0:00';
