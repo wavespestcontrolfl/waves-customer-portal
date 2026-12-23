@@ -27,12 +27,13 @@ const router = express.Router();
 const multer = require('multer');
 const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
-const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const config = require('../config');
 const { createAttachmentToken } = require('../services/sms-media');
 
-router.use(adminAuthenticate, requireAdmin);
+// Technicians text photos too (owner 2026-12-23). An upload reaches no one: each send route decides who may be texted.
+router.use(adminAuthenticate, requireTechOrAdmin);
 
 const MAX_PER_MESSAGE = 10;
 const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5MB per Twilio MMS

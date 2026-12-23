@@ -5,7 +5,8 @@
  *                   { line: null } when the caller holds no line (gate off,
  *                   no assignment, not assignable) — the brief panel then
  *                   keeps its tel:/sms: links from the personal phone.
- *   POST /sms     → { scheduledServiceId, body, replyToNoticeId? } — texts the
+ *   POST /sms     → { scheduledServiceId, body, mediaAttachments?, replyToNoticeId? } —
+ *                   words, photos (from /admin/communications/attach) or both. Texts the
  *                   visit's customer FROM the tech's line through
  *                   sendCustomerMessage (every guard applies: consent,
  *                   suppression, quiet hours — an operator entry point, so a
@@ -53,6 +54,7 @@ const {
 } = require('../services/tech-line-texts');
 const { technicianVisitRowInScope } = require('../services/technician-visit-scope');
 const { resolveVisitContact } = require('../services/onsite-contact');
+const { resolveStaffTextMedia } = require('../services/sms-media');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -126,9 +128,11 @@ router.get('/missed-calls/:id/voicemail', async (req, res) => {
 const resolveSmsRouteTarget = (req) => (req.body?.replyToNoticeId != null
   ? resolveReplyNoticeTarget(req, req.body.replyToNoticeId, req.body?.scheduledServiceId)
   : visitTarget(req, req.body?.scheduledServiceId, req.body?.target));
-const smsClaimKey = (target, body) => (target.target === 'onsite'
-  ? `tech-line-text:onsite:${target.visit.id}:${sentBodyHash(body)}`
-  : `tech-line-text:${target.customer.id}:${sentBodyHash(body)}`);
+// The photos are part of the text: two photo-only texts are not one double submit.
+const smsClaimKey = (target, body, media) => {
+  const hash = sentBodyHash([body, ...media.map((m) => m.key)].join('\n'));
+  return target.target === 'onsite' ? `tech-line-text:onsite:${target.visit.id}:${hash}` : `tech-line-text:${target.customer.id}:${hash}`;
+};
 const bridgeConflictQuery = (target, lineNumber) => (target.target === 'onsite'
   ? { source: 'tech-click', toPhone: target.to, fromPhone: lineNumber }
   : { source: 'tech-click', customerId: target.customer.id, fromPhone: lineNumber });
@@ -173,14 +177,16 @@ function bridgeCallPayload({ req, ctx, target }) {
 router.post('/sms', async (req, res, next) => {
   try {
     const body = String(req.body?.body || '').trim();
-    if (!body) return res.status(400).json({ error: 'Message is required' });
+    const photos = await resolveStaffTextMedia(req.body);
+    if (photos.error) return res.status(photos.status).json({ error: photos.error });
+    if (!body && !photos.media.length) return res.status(400).json({ error: 'Message or photo is required' });
     if (body.length > MAX_TEXT_CHARS) return res.status(400).json({ error: `Message must be ${MAX_TEXT_CHARS} characters or fewer` });
     const ctx = await techLineContext(req.technicianId, { strict: true });
     if (!ctx) return res.status(409).json({ error: 'You have no tech line assigned', code: 'NO_TECH_LINE' });
     const target = await resolveSmsRouteTarget(req);
     if (target.error) return res.status(target.status).json({ error: target.error, ...(target.code ? { code: target.code } : {}) });
 
-    const out = await sendClaimedText({ actor: req, ctx, target, body, claimKey: smsClaimKey(target, body) });
+    const out = await sendClaimedText({ actor: req, ctx, target, body, claimKey: smsClaimKey(target, body, photos.media), metadata: photos.media.length ? photos.metadata : null });
     res.status(out.status).json(out.json);
   } catch (err) { next(sanitized(err, 'text')); }
 });

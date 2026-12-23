@@ -37,6 +37,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/call-recordings/proposals/:id/preview` | admin-call-recordings |
 | GET | `/api/admin/communications/agent-draft` | admin-communications |
 | POST | `/api/admin/communications/ai-draft` | admin-communications |
+| POST | `/api/admin/communications/attach` | admin-communications-attach |
 | GET | `/api/admin/communications/blocked-numbers` | admin-communications |
 | POST | `/api/admin/communications/customer-link` | admin-communications |
 | GET | `/api/admin/communications/link-library` | admin-communications |
