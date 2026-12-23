@@ -176,7 +176,7 @@ export default function SalesCheck({ onSaved }) {
         <span className="block font-medium [overflow-wrap:anywhere]">{item.customerName}</span>
         <span className="block text-ui-caption text-ink-secondary">{item.technicianName} · {rowFact(item)}</span>
       </div>
-      {!item.tooLate && <Button variant={item.due ? 'primary' : 'secondary'} aria-label={`${item.step === 'check' ? 'Check' : 'Update'} ${item.customerName}`} onClick={() => setOpen(item)}>
+      {!item.tooLate && <Button variant="primary" aria-label={`${item.step === 'check' ? 'Check' : 'Update'} ${item.customerName}`} onClick={() => setOpen(item)}>
         {item.step === 'check' ? 'Check' : 'Update'}</Button>}
     </div>)}
     {open && <SaleDialog key={open.estimateId} item={open} older={olderUnchecked(data.items, open)} today={data.asOf}
