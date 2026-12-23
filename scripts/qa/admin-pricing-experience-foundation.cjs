@@ -23,6 +23,7 @@ function fixture(api, method, body) {
   if (api === '/admin/notifications/unread-count') return { count: 0 };
   if (api === '/admin/communications/unread-count') return { conversations: 0, messages: 0 };
   if (api === '/admin/usage/track') return { ok: true };
+  if (api === '/tech/dictation/availability') return { available: false };
   if (api === '/admin/pricing-config') return { configs };
   if (api === '/admin/pricing-config/audit-log') return { logs: [
     { config_key: 'global_labor_rate', changed_by: 'Fixture operator', changed_at: '2026-09-12T12:14:59Z', reason: 'Synthetic later change' },
@@ -83,7 +84,8 @@ async function main() {
     // .first(): the hub's outer surface, which holds the whole page.
     const surface = page.locator('[data-ui-density="comfortable"]').first();
     await surface.waitFor();
-    const inlineStyles = await surface.locator('[style]:not(.ui-select)').evaluateAll((elements) => elements.filter((element) => element.getAttribute('style')?.trim()).map((element) => ({ tag: element.tagName, style: element.getAttribute('style') })).slice(0, 8));
+    // The shared search box draws the Waves icon as a mask, which needs its own style.
+    const inlineStyles = await surface.locator('[style]:not(.ui-select):not(span[style*="mask"])').evaluateAll((elements) => elements.filter((element) => element.getAttribute('style')?.trim()).map((element) => ({ tag: element.tagName, style: element.getAttribute('style') })).slice(0, 8));
     assert.deepEqual(inlineStyles, [], `page-local inline styles must be absent: ${JSON.stringify(inlineStyles)}`);
     const undersizedText = await surface.evaluate((rootElement) => Array.from(rootElement.querySelectorAll('*'))
       .filter((element) => element.children.length === 0 && element.textContent.trim() && getComputedStyle(element).display !== 'none')
