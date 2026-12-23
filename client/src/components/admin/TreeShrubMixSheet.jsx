@@ -73,7 +73,7 @@ const neverLines = (text) => (text || "").split(/(?<=\.)\s+(?=[A-Z])/).filter((p
 
 function IfSeenRow({ product, dose, protocol, gallons }) {
   const rates = visitProductRates(protocol, product, gallons);
-  const condition = rates.find((rate) => rate.condition)?.condition;
+  const condition = new Set(rates.map((rate) => rate.condition)).size === 1 && rates[0].condition;
   const warnings = [product.amountNote, ...rates.flatMap((rate) => [rate.warning, ...neverLines(rate.detail)])].filter(Boolean);
   return (
     <Row>

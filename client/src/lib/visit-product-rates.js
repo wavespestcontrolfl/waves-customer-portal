@@ -2,8 +2,7 @@ import { formatMeasuredRange } from "./mix-amount";
 import { SPRAYERS } from "./protocol-mix-amounts";
 
 // What to put down for each product on a visit card, read from the visit's own published protocol rows
-// (card.protocol, services/job-card.js). A rate per gallon is multiplied for each tank the row allows; a granular,
-// per-plant or per-area dose shows as written. Nothing here is estimated: no row, no rate.
+// (card.protocol, services/job-card.js): a rate per gallon times each tank the row allows, any other dose as written.
 
 const TANK_GALLONS = { bg: 1, flowzone: 4, rig: 110, ...Object.fromEntries(SPRAYERS.map((s) => [s.key, s.gallons])) };
 
@@ -18,8 +17,7 @@ function rowsForProduct(protocol, product) {
     .filter(({ row }) => row.productId != null && String(row.productId) === String(product.id));
 }
 
-// The guide's short form of a product's only dose ("0.75 lb / 100 sq ft beds"); the full wording is in the details.
-// A short form with no number in it ("Dose by plant size") is not a rate: the row's own dose shows instead.
+// The guide's short form of a product's only dose, or the row's own dose when that has no number ("Dose by plant size").
 export const shortRate = (summary, dose) => (/\d/.test(summary || "") ? summary : dose || summary || null);
 
 function shortDose({ row, procedure }, only) {
@@ -27,10 +25,10 @@ function shortDose({ row, procedure }, only) {
   return shortRate(guide?.summary, row.dose);
 }
 
-// A label's own spoon rate for a small sprayer (`smallSprayer`, tsp per gallon) reads better than grams there.
+// `smallSprayer`: the label's own tsp per gallon. A single rate is not cut to a truck measure: that could mix it too weak.
 function tankAmount({ perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
   if (smallSprayer && gallons <= 4) return `${smallSprayer.tsp * gallons} – ${smallSprayer.tspMax * gallons} tsp`;
-  return formatMeasuredRange(amount * gallons, amountMax > amount ? amountMax * gallons : null, unit, { truckMeasures: true });
+  return formatMeasuredRange(amount * gallons, amountMax > amount ? amountMax * gallons : null, unit, { truckMeasures: amountMax > amount });
 }
 
 // A product the visit's plan has sized, or one with its own governed label rate, has its number already: no second one.
@@ -38,21 +36,23 @@ function tankAmount({ perGallon: { amount, amountMax, unit }, smallSprayer }, ga
 export function visitProductRates(protocol, product, gallons = null) {
   if (product.planned?.amount != null || product.governed) return [];
   const found = rowsForProduct(protocol, product);
-  return found.map((item) => {
-    const { row } = item;
+  // One product at two strengths (TriTek 1% and 1.5%): each line names its strength and when to use it.
+  const mixed = new Set(found.map(({ row }) => `${row.product}|${row.condition}`)).size > 1;
+  return found.map(({ row, procedure }) => {
     const { amount, amountMax, unit } = row.perGallon || {};
     const allowed = amount > 0 && unit ? (row.sprayers || []).map((key) => TANK_GALLONS[key]).filter(Boolean) : [];
     const picked = allowed.includes(gallons) ? [gallons] : allowed;
     const tanks = picked.map((size) => `${tankAmount(row, size)} in ${size} gal`);
-    const amounts = tanks.length ? tanks : [shortDose(item, found.length === 1)].filter(Boolean);
+    const amounts = tanks.length ? tanks : [shortDose({ row, procedure }, found.length === 1)].filter(Boolean);
+    const condition = (row.condition || "").replace(/^(Routine when due|If you find): /, "") || null;
     return {
-      where: row.where || null,
-      condition: (row.condition || "").replace(/^(Routine when due|If you find): /, "") || null,
+      where: (mixed ? [row.product, condition, row.where] : [row.where]).filter(Boolean).join(" · ") || null,
+      condition,
       tank: tanks.length > 0,
       dose: row.dose || null,
       amounts,
       detail: [row.dose, row.sprayVolume, row.note, row.limit].filter((text) => text && !amounts.includes(text)).join(" "),
-      warning: row.labelRateMissing ? "Label rate not on file" : row.labelWarning || null,
+      warning: [row.labelRateMissing ? "Label rate not on file" : row.labelWarning, ...(row.calibrationWarnings || [])].filter(Boolean).join(" · ") || null,
     };
   });
 }

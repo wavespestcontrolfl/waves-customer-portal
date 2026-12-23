@@ -20,6 +20,24 @@ it('gives only the picked tank, in the label spoons for a small sprayer', () => 
   expect(dipel(110)).toEqual(['8.8 oz – 17.6 oz in 110 gal']);
 });
 
+describe('one product at two strengths', () => {
+  const oil = (product, amount, condition, extra) => ({ product, productId: 'oil', where: 'Shrubs', condition: `If you find: ${condition}`, perGallon: { amount, unit: 'fl oz' }, sprayers: ['bg', 'flowzone', 'rig'], ...extra });
+  const rates = (gallons) => visitProductRates({ procedure: { fieldGuide: { mixRates: [
+    oil('TriTek 1%', 1.28, 'Live crawlers', { labelWarning: 'Not in drought.', calibrationWarnings: ['Rig is not calibrated.'] }), oil('TriTek 1.5%', 1.92, 'Heavy scale'),
+  ] } } }, { id: 'oil' }, gallons);
+
+  it('says which strength is for what', () => {
+    expect(rates().map((rate) => rate.where)).toEqual(['TriTek 1% · Live crawlers · Shrubs', 'TriTek 1.5% · Heavy scale · Shrubs']);
+  });
+  it('never rounds a single rate under its concentration', () => {
+    expect(rates(1).map((rate) => rate.amounts)).toEqual([['1.28 fl oz in 1 gal'], ['1.92 fl oz in 1 gal']]);
+    expect(rates(110)[0].amounts).toEqual(['141 fl oz in 110 gal']);
+  });
+  it('keeps the assigned sprayer warnings beside the label warning', () => {
+    expect(rates().map((rate) => rate.warning)).toEqual(['Not in drought. · Rig is not calibrated.', null]);
+  });
+});
+
 it('never invents a rate: an unmatched product has none and one with no label rate says so', () => {
   expect(amounts('someone-else')).toEqual([]);
   expect(visitProductRates({ procedure, addons: [] }, { id: 'p-copper' })[0].warning).toBe('Label rate not on file');

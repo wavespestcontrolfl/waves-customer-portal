@@ -67,6 +67,16 @@ describe("the tree & shrub mix sheet", () => {
     expect(seen.getAllByRole("alert").map((el) => el.textContent).join(" ")).toMatch(/never put in 110-gal Tank/);
   });
 
+  it("names each strength of one product instead of heading both with the first one's problem", () => {
+    const oil = (product, amount, condition) => ({ product, productId: "oil", where: "Shrubs", condition: `If you find: ${condition}`, perGallon: { amount, unit: "fl oz" }, sprayers: ["bg", "flowzone"] });
+    render(<TreeShrubMixSheet card={{ serviceId: "visit-1", products: [product("oil", "TriTek")], treeShrubPlan: { ...PLAN, doses: [] },
+      protocol: { procedure: { fieldGuide: { products: {}, mixRates: [oil("TriTek 1%", 1.28, "Live crawlers"), oil("TriTek 1.5%", 1.92, "Heavy scale")] } }, addons: [] } }} />);
+    const seen = within(section("Only if you see it"));
+    expect(seen.getByText("TriTek 1% · Live crawlers · Shrubs").parentElement).toHaveTextContent("5.12 fl oz in 4 gal");
+    expect(seen.getByText("TriTek 1.5% · Heavy scale · Shrubs").parentElement).toHaveTextContent("7.68 fl oz in 4 gal");
+    expect(seen.queryByText("Live crawlers")).toBeNull();
+  });
+
   it("without sizes tells what each palm gets, and saves the sizes once", async () => {
     const request = vi.fn().mockResolvedValue({ saved: true });
     const onSaved = vi.fn();
