@@ -89,12 +89,23 @@ function awayRows(services, byService) {
   return lines.map((text) => ({ key: `away: ${text}`, label: 'Away', text }));
 }
 
-// The visit's own note and the mowing days. A note the customer typed when booking is already under "Customer asked".
+// The visit's note without the lines "Customer asked" already shows. A booking line keeps what the booking added after the
+// customer's words ("Self-booked. Notes: Text me first — Unit: 5"), and every other instruction stays.
+function noteWithoutAsked(note, asked) {
+  return note.split('\n').map((raw) => {
+    const line = raw.replace(/^\s*Self-booked\.\s*Notes:\s*/, '').replace(/\s+/g, ' ').trim();
+    if (asked.some((text) => text.includes(line))) return '';
+    const words = asked.find((text) => line.startsWith(`${text} — `));
+    return words ? line.slice(words.length + 3) : raw.trim();
+  }).filter(Boolean).join('\n');
+}
+
 function visitRows(service, memberBits) {
-  const asked = memberBits.flatMap((m) => m.facts?.customer_asked?.items || []).map((item) => item.text);
-  return (service.propertyAlerts || [])
-    .filter((a) => a?.text && ((a.type === 'note' && !asked.some((text) => a.text.includes(text))) || a.type === 'mowing'))
-    .map((a) => ({ key: `${a.type}: ${a.text}`, label: a.type === 'note' ? 'Visit' : 'Mowing', text: a.text, clamp: true }));
+  const asked = memberBits.flatMap((m) => m.facts?.customer_asked?.items || []).map((item) => item.text).filter(Boolean);
+  return (service.propertyAlerts || []).filter((a) => a?.text && (a.type === 'note' || a.type === 'mowing'))
+    .map(({ type, text }) => (type === 'note' ? { label: 'Visit', text: noteWithoutAsked(text, asked) } : { label: 'Mowing', text }))
+    .filter((row) => row.text)
+    .map((row) => ({ key: `${row.label}: ${row.text}`, clamp: true, ...row }));
 }
 
 function lastVisitRow(service, memberBits) {

@@ -149,3 +149,17 @@ it('says the words may be about another home when the customer has several', asy
   showMore();
   expect(await screen.findByText('quote request, Dec 20, may be about another home')).toBeVisible();
 });
+
+it.each([
+  ['Text me first\nBring the ladder', 'Bring the ladder'],
+  ['Self-booked. Notes: Text me first — Unit: 5', 'Unit: 5'],
+  ['Self-booked. Notes: Text me first', null],
+  ['Text me first thing in the morning', 'Text me first thing in the morning'],
+])('takes only the words already under Customer asked out of the visit note %j', async (note, left) => {
+  adminFetch.mockResolvedValue(brief({ kind: 'booking_note', text: 'Text me first' }));
+  render(show({ ...VISIT, propertyAlerts: [{ type: 'note', text: note }] }));
+  await act(async () => {});
+  showMore();
+  const row = [...document.querySelectorAll('.stop-brief-row')].find((el) => el.children[0].textContent === 'Visit');
+  expect(row ? row.children[1].textContent : null).toBe(left);
+});

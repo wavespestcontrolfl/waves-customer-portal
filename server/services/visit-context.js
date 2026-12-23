@@ -62,18 +62,21 @@ function newestLead(svc, dbh) {
     .orderBy('created_at', 'desc').first('service_interest', 'transcript_summary', 'created_at');
 }
 
-// Said before the day of the last completed service: that service answered it.
+// A recent call or a lead from before the day of the last completed service is left out: that service answered it. The call
+// that booked this visit is about this visit, whatever was serviced in between (a repeat visit does not carry the link).
 async function whyHere(svc, dbh, codes) {
-  const lastDay = await require('./tech-visit-texts').lastServiceDay(dbh, svc);
-  const pick = (source, at, words) => {
-    const text = at && (!lastDay || etDateString(new Date(at)) >= lastDay) ? shortSummary(words, codes) : null;
-    return text && { source, at: new Date(at).toISOString(), text };
+  const say = (source, at, words) => {
+    const text = at && shortSummary(words, codes);
+    return text ? { source, at: new Date(at).toISOString(), text } : null;
   };
-  for (const read of [() => bookingCall(svc, dbh), () => recentCalls(svc)]) {
-    const calls = await safely('calls', [], read);
-    const found = calls.map((call) => pick('call', call.created_at, call.call_summary)).find(Boolean);
-    if (found) return found;
-  }
+  const [booked] = await safely('booking call', [], () => bookingCall(svc, dbh));
+  const booking = booked && say('call', booked.created_at, booked.call_summary);
+  if (booking) return booking;
+  const lastDay = await require('./tech-visit-texts').lastServiceDay(dbh, svc);
+  const pick = (source, at, words) => (at && (!lastDay || etDateString(new Date(at)) >= lastDay) ? say(source, at, words) : null);
+  const calls = await safely('calls', [], () => recentCalls(svc));
+  const recent = calls.map((call) => pick('call', call.created_at, call.call_summary)).find(Boolean);
+  if (recent) return recent;
   const lead = await safely('lead', null, () => newestLead(svc, dbh));
   return lead ? pick('lead', lead.created_at, lead.transcript_summary) || pick('lead', lead.created_at, lead.service_interest) : null;
 }

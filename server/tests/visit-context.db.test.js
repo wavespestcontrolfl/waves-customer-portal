@@ -68,6 +68,16 @@ suite('visitContextFacts on the real schema', () => {
     expect((await visitContextFacts(svc, db)).why.text).toBe('Wants an assessment for fire ants.');
   });
 
+  it('keeps the booking call when another service was done since', async () => {
+    const svc = await visit();
+    svc.source_call_log_id = await call(svc, 'Wants the lawn looked at.', daysAgo(20));
+    await db('service_records').insert({
+      id: randomUUID(), customer_id: svc.customer_id, service_type: 'Pest Control', service_date: etDateString(addETDays(new Date(), -10)), status: 'completed',
+      technician_id: (await db('technicians').first('id'))?.id || null,
+    });
+    expect((await visitContextFacts(svc, db)).why.text).toBe('Wants the lawn looked at.');
+  });
+
   it("never reads another customer's call through the booking link", async () => {
     const other = await visit();
     const svc = await visit();
