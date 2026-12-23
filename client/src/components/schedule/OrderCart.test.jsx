@@ -186,6 +186,14 @@ describe('the order cart', () => {
     expect(await screen.findByText('78 fl oz, $94.00 for 2')).toBeTruthy();
   });
 
+  it('says before the tap that the Mac is not running', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    orders = { orderStores: ['s1'], sent: [], mac: 'offline' };
+    mount({ at: '/admin/schedule?cart=1' });
+    expect(await screen.findByText('The Mac is not running. Orders wait until it is.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Order from North Supply/ })).toBeTruthy();
+  });
+
   it('Remove asks first, and only then takes a waiting order back', async () => {
     orders = { orderStores: [], sent: [line('one', 'Synthetic one', { state: 'ordering' })] };
     mount();
