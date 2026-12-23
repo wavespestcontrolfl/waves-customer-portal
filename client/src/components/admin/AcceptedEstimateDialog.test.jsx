@@ -52,6 +52,7 @@ it.each([
   ["an invoice", { kind: "invoice", amount: 94 }, "$94"],
   ["Auto Pay", { kind: "auto_charge", amount: 94 }, "$94, Auto Pay"],
   ["a visit the plan covers", { kind: "covered_membership", amount: null }, "In the monthly plan"],
+  ["a visit with an invoice of its own", { kind: "invoiced", amount: null }, "Already invoiced"],
   ["a free visit", { kind: "no_charge", amount: 0 }, "No charge"],
 ])("says how %s bills", async (_name, bill, text) => {
   fetch.mockResolvedValue(reply({ ...VIEW, billed: { ...VIEW.billed, invoices: [], visits: [{ ...VIEW.billed.visits[0], differs: null, agreedAmount: null, ...bill }] } }));

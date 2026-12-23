@@ -43,6 +43,7 @@ const LANE_LABEL = {
 // when something other than an invoice after the visit pays it.
 const PAID_BY = { auto_charge: "Auto Pay", prepaid: "paid ahead", payer: "payer's bill" };
 const NOT_BILLED = {
+  invoiced: "Already invoiced",
   covered_membership: "In the monthly plan",
   covered_annual: "In the yearly payment",
   covered_sibling_invoice: "On the first visit's invoice",
