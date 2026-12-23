@@ -351,8 +351,12 @@ function textsWindow(scheduledDate, now = new Date()) {
 const TEXTS_MAX = 3;
 const TEXTS_PAGE = 25;
 async function loadTextsSince(dbh, customerId, scheduledDate, now = new Date()) {
-  const { since, until } = textsWindow(scheduledDate, now);
+  const { since: windowSince, until } = textsWindow(scheduledDate, now);
   try {
+    // Nothing from before the last completed service (owner 2026-12-23).
+    const lastDay = await require('./tech-visit-texts').lastServiceDay(dbh, { customer_id: customerId, scheduled_date: scheduledDate });
+    const lastStart = lastDay ? parseETDateTime(`${lastDay}T00:00`) : windowSince;
+    const since = lastStart > windowSince ? lastStart : windowSince;
     // Typed reactions are dropped in SQL; a tapback that only its body
     // gives away is dropped here, so pages are read until three real texts
     // are kept or the window itself runs out — no run of reactions hides
