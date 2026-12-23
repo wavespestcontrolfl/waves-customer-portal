@@ -95,7 +95,7 @@ const LAWN_TIERS = [["standard", 6], ["enhanced", 9], ["premium", 12]]; // tier,
 // "9 times a year" names the 9-visit lawn price: a lawn price row matches by having that price, never
 // by a price that starts with 9. Rows with no price table (settings, also the lawn ones, and discount
 // rules) and dollar searches ("$9") read the words as before.
-const VISITS = /(?<![$\d.])\b(6|9|12)\s+(?:times|applications)\b/i;
+const VISITS = /(?<![$\d.])\b(6|9|12)\s+(?:times|visits|applications)\b/i;
 const inSearch = (row, query) => {
   const visits = row.prices && query.match(VISITS);
   if (!visits) return matchesSearch(row.text, query);
@@ -107,11 +107,11 @@ const settingRows = (data) => (data.configs || []).filter((config) => SERVICE_LA
 }));
 const lawnRows = (data) => Object.entries(data.tracks || {}).flatMap(([track, cells]) => [...new Set(cells.map((cell) => cell.sqft_bracket))].sort((a, b) => a - b).map((sqft) => {
   const prices = Object.fromEntries(cells.filter((cell) => cell.sqft_bracket === sqft).map((cell) => [cell.tier, cell.monthly_price]));
-  return { id: `${track} ${sqft}`, category: "lawn", track, sqft, prices, text: `Monthly lawn prices brackets table ${LAWN_NAMES[track] || track} ${sqft} sq ft square feet times a year applications per year ${JSON.stringify(prices)}` };
+  return { id: `${track} ${sqft}`, category: "lawn", track, sqft, prices, text: `Monthly lawn prices brackets table ${LAWN_NAMES[track] || track} ${sqft} sq ft square feet times visits a year applications per year ${JSON.stringify(prices)}` };
 }));
 const ruleRows = (data) => (data.rules || []).map((rule) => ({
   ...rule, id: `rule ${rule.service_key}`, category: "waveguard",
-  text: rowText("WaveGuard service discount rules counts toward tier qualifier max discount no percent discount exclude flat credit min tier", rule.service_key, rule.max_discount_pct, rule.flat_credit, rule.flat_credit_min_tier, rule.notes),
+  text: rowText("WaveGuard service discount rules counts toward tier qualifier max discount no percent discount exclude flat credit min tier discounts by service", ruleName(rule.service_key), ruleFacts(rule), rule.service_key, rule.max_discount_pct, rule.flat_credit, rule.flat_credit_min_tier, rule.notes),
 }));
 
 const formatDate = (value, includeSeconds = false) => value ? formatETDateTime(value, {
@@ -133,7 +133,8 @@ const inHistory = (entry, query) => {
   const shown = formatDate(entry.changed_at, true);
   const date = typedDate(query);
   if (date && !onDay(shown, date)) return false;
-  return matchesSearch(JSON.stringify({ ...entry, changed_at: shown }), date ? query.replace(date.text, " ") : query);
+  const names = [entry.config_key && historyName(entry.config_key), changedBy(entry.changed_by)];
+  return matchesSearch(JSON.stringify({ ...entry, names, changed_at: shown }), date ? query.replace(date.text, " ") : query);
 };
 
 const formatValue = (value) => {
