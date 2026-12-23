@@ -187,12 +187,18 @@ export function largeHomePestChip(rows, homeSqft) {
 // The house amount for each palm size, the same as the visit card (server/services/tree-shrub-dose-plan.js).
 const palmTotal = (sizes) => palmFeedSizes.reduce((sum, size) => sum + (Number(sizes?.[size.key]) || 0), 0);
 
-// The sizes saved on the property stand unless the tech typed another total; a typed or last count knows only large palms.
+// Sizes saved on the property, no palms included, stand over the last visit's count; a typed total or large count
+// replaces that part and the saved small palms stay small. Without saved sizes only large palms are known.
 function palmsBySize({ palmCount, palmLarge, lastPalms, palmSizes }) {
-  const saved = palmTotal(palmSizes);
-  if (saved > 0 && (!(Number(palmCount) > 0) || Number(palmCount) === saved)) return palmSizes;
-  const counts = palmTotals(palmCount, palmLarge, lastPalms);
-  return counts && { small: 0, medium: counts.total - counts.large, large: counts.large };
+  if (!palmSizes) {
+    const counts = palmTotals(palmCount, palmLarge, lastPalms);
+    return counts && { small: 0, medium: counts.total - counts.large, large: counts.large };
+  }
+  const total = Number(palmCount) || palmTotal(palmSizes);
+  if (!total) return null;
+  const large = Math.min(total, Number(palmLarge || palmSizes.large) || 0);
+  const small = Math.min(total - large, Number(palmSizes.small) || 0);
+  return { small, medium: total - large - small, large };
 }
 
 function palmTotals(palmCount, palmLarge, lastPalms) {
