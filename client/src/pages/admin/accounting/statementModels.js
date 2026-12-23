@@ -46,7 +46,6 @@ function profitAndLoss(data) {
 }
 
 const dollars = (value) => Math.round(Number(value || 0) * 100);
-const percent = (share) => `${(Number(share || 0) * 100).toFixed(1)}%`;
 const dollarRow = (name, value, note) => ({ name, amount_cents: dollars(value), note });
 
 // The tax figures (GET /admin/tax/pnl) come in dollars, with their own deductions section.
@@ -64,11 +63,9 @@ export function taxIncome(pnl) {
       line("Sales tax collected (liability, not income)", dollars(revenue.salesTaxCollected)),
       group("Cost of goods sold", [dollarRow("Labor", cogs.labor, wages), dollarRow("Materials & supplies", cogs.materials)], dollars(cogs.total)),
       sum("Gross profit", dollars(pnl.grossProfit)),
-      count("Gross margin", percent(pnl.grossMargin)),
       group("Operating expenses", operatingExpenses.categories.map((row) => dollarRow(row.name, row.amount)), dollars(operatingExpenses.total)),
       group("Deductions", [dollarRow("Mileage deduction", deductions.mileage), dollarRow(depreciation, deductions.depreciation)], dollars(deductions.total)),
       sum("Net income", dollars(pnl.netIncome)),
-      count("Net margin", percent(pnl.netMargin)),
     ],
   };
 }

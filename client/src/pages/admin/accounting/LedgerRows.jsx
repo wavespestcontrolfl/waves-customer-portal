@@ -99,7 +99,14 @@ export function FigureRow({ title, meta, amount, share, highlight = false, inden
         highlight && "border-[var(--waves-ice-border)] bg-[var(--waves-ice)] text-[var(--waves-navy)]",
       )}
     >
-      <RowText title={title} meta={meta} amount={amount} share={share} strong={highlight} />
+      <RowText
+        title={title}
+        // A total keeps its percentage on a phone: gross and net margin.
+        meta={highlight && share ? <span className="md:hidden">{share} of revenue</span> : meta}
+        amount={amount}
+        share={share}
+        strong={highlight}
+      />
     </div>
   );
 }
