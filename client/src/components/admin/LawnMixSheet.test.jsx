@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { amountText, spotText } from "../../lib/lawn-doses";
+import { amountText, coversText, spotText } from "../../lib/lawn-doses";
 import { visitProtocolForAsk } from "../../lib/visit-product-rates";
 import LawnMixSheet from "./LawnMixSheet";
 
@@ -55,7 +55,9 @@ describe("the lawn mix sheet", () => {
     const spots = section("Only if you see it");
     expect(spots.getByText("Chinch bugs at the edge")).toBeInTheDocument();
     expect(spots.getByText("Arena 50 WDG").nextSibling).toHaveTextContent(spotText(ARENA.lawnDose, 4));
+    expect(spots.getByText("4 gal covers 1,000 sq ft")).toBeInTheDocument();
     fireEvent.click(spots.getByRole("button", { name: "1 gal" }));
+    expect(spots.getByText("1 gal covers 250 sq ft")).toBeInTheDocument();
     expect(spots.getByText("Arena 50 WDG").nextSibling).toHaveTextContent(spotText(ARENA.lawnDose, 1));
     expect(spots.getByText("Do not water this in.")).toBeInTheDocument();
   });
@@ -110,13 +112,15 @@ describe("the lawn mix sheet", () => {
   it("sends Waves AI the same water and spot rates", () => {
     const [micros, arena] = visitProtocolForAsk(cardWith([MICROS, ARENA])).products;
     expect(micros).toMatchObject({ lawn_sqft: 8800, water_gal: 17.6 });
-    expect(arena).toMatchObject({ for: "Chinch bugs at the edge", spot_rate: [spotText(ARENA.lawnDose, 1), spotText(ARENA.lawnDose, 4)] });
+    expect(arena).toMatchObject({ for: "Chinch bugs at the edge", spot_coverage: "1 gal covers 250 sq ft", spot_rate: [spotText(ARENA.lawnDose, 1), spotText(ARENA.lawnDose, 4)] });
   });
 
   it("never rounds over the plan, and reads a surfactant as its share of the tank", () => {
     expect(amountText({ amount: 0.129, unit: "lb" })).toBe("0.12 lb");
     expect(amountText({ amount: 256, unit: "fl oz" })).toBe("2 gal");
     expect(spotText({ rate: { percent: 0.25 } }, 4)).toBe("1.28 fl oz in 4 gal");
+    expect(coversText({ rate: { ratePer1000: 0.085, unit: "oz", galPer1000: 2 } }, 4)).toBe("4 gal covers 2,000 sq ft");
+    expect(coversText({ dry: true, rate: { ratePer1000: 3, unit: "lb" } }, 4)).toBeNull();
     expect(spotText({ dry: true, rate: { ratePer1000: 3, unit: "lb" } }, 4)).toBe("3 lb per 1,000 sq ft");
   });
 });

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Button, UiSurface } from "../ui";
-import { amountText, forThisGrass, isForGrass, spotMixes, spotText } from "../../lib/lawn-doses";
+import { amountText, coversText, forThisGrass, isForGrass, spotMixes, spotText } from "../../lib/lawn-doses";
 import { IfSeenRow, Line, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 
 // A lawn stop as orders, like the tree & shrub and pest ones: what goes on this lawn, then the rates for spots. The full
@@ -65,10 +65,12 @@ function SprayTank({ waterGal, sqft, products }) {
 
 function SpotRow({ mix, gallons }) {
   const { reason } = mix[0].lawnDose;
+  const covers = [...new Set(mix.map((product) => coversText(product.lawnDose, gallons)).filter(Boolean))];
   return (
     <Row>
       {reason && <div style={{ fontWeight: 500 }}>{reason}{mix.length > 1 && ", one mix"}</div>}
       {mix.map((product) => <Line key={product.id} label={product.name} value={spotText(product.lawnDose, gallons) || "No rate on file"} />)}
+      {covers.map((text) => <div key={text}>{text}</div>)}
       <Notes products={mix} />
     </Row>
   );

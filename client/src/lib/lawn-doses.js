@@ -24,6 +24,12 @@ export function spotText({ dry, rate }, gallons) {
   return `${formatMeasuredRange(rate.ratePer1000, null, rate.unit)} per 1,000 sq ft`;
 }
 
+// The lawn one backpack must cover for that amount to be the label's rate.
+export function coversText({ dry, rate }, gallons) {
+  if (dry || !(rate?.galPer1000 > 0) || !(rate.ratePer1000 > 0)) return null;
+  return `${gallons} gal covers ${(Math.round((gallons / rate.galPer1000) * 100) * 10).toLocaleString("en-US")} sq ft`;
+}
+
 // "Rust on zoysia" is not for a St. Augustine lawn. A line that also names this lawn's grass stays; so does every line
 // when the grass is mixed or not known.
 const GRASSES = { st_augustine: /st\.? augustine/i, bermuda: /bermuda/i, zoysia: /zoysia/i };
@@ -49,6 +55,7 @@ export function lawnDoseForAsk({ lawnDose: dose, planned }) {
     lawn_sqft: planned ? dose.sqft : undefined,
     water_gal: planned ? dose.waterGal : undefined,
     spot_rate: planned ? undefined : [1, 4].map((gallons) => spotText(dose, gallons)).filter((text, i, all) => all.indexOf(text) === i),
+    spot_coverage: planned ? undefined : coversText(dose, 1),
     must_be_true_first: dose.required,
     notes: [...(dose.conditions || []), ...dose.notes],
     not_today: dose.skip,
