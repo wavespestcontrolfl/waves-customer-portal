@@ -19,10 +19,10 @@ const VISIT = { id: "visit-9", date: "2026-12-22", status: "confirmed", customer
 const Where = () => { const l = useLocation(); return <output>{l.pathname + l.search}</output>; };
 const moved = vi.fn();
 const openNotices = async () => fireEvent.click(await screen.findByRole("button", { name: /^\d+ notices?/ }));
-const show = () => render(
+const show = (props) => render(
   <MemoryRouter initialEntries={["/admin/dispatch"]}><Routes>
     <Route element={<><Outlet context={{ user: { id: "tech-1", name: "Taylor Sample", role: "technician" } }} /><Where /></>}>
-      <Route path="/admin/dispatch" element={<FieldNotices onVisitMoved={moved} />} /><Route path="*" element={null} />
+      <Route path="/admin/dispatch" element={<FieldNotices onVisitMoved={moved} {...props} />} /><Route path="*" element={null} />
     </Route>
   </Routes></MemoryRouter>,
 );
@@ -126,4 +126,24 @@ it("keeps the alerts in one line until it is tapped, and counts the unfinished v
   fireEvent.click(line);
   expect(screen.queryByText("Jordan Example")).toBeNull();
   expect(fetch.mock.calls.filter(([url]) => /\/(read|dismiss)$/.test(String(url)))).toEqual([]);
+});
+
+it("shows this month's score and reviews in one line that opens the scoreboard", async () => {
+  answers["/tech/rewards-scoreboard"] = { scoreboard: { monthLabel: "Dec 2026", monthly: { score: 86 }, reviews: { countedCount: 2 } } };
+  show({ hasScoreboard: true });
+  // The line is there before its numbers, so the route under it does not move.
+  expect(screen.getByRole("link", { name: "Scoreboard" })).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("link", { name: "Dec score 86 2 reviews" }));
+  expect(await screen.findByText("/admin/dispatch?tab=scoreboard")).toBeInTheDocument();
+});
+
+it("still opens the scoreboard while the month has no score, or when it does not load", async () => {
+  answers["/tech/rewards-scoreboard"] = { scoreboard: { monthLabel: "Dec 2026", monthly: { score: null }, reviews: { countedCount: 1 } } };
+  show({ hasScoreboard: true });
+  expect(await screen.findByRole("link", { name: "Scoreboard 1 review" })).toHaveAttribute("href", "/admin/dispatch?tab=scoreboard");
+  cleanup();
+  fetch.mockImplementation(async () => new Response("{}", { status: 500, headers: { "Content-Type": "application/json" } }));
+  show({ hasScoreboard: true });
+  await waitFor(() => expect(fetch.mock.calls.filter(([url]) => String(url).includes("rewards-scoreboard"))).toHaveLength(2));
+  expect(screen.getByRole("link", { name: "Scoreboard" })).toBeInTheDocument();
 });
