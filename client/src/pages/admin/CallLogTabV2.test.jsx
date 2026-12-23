@@ -157,7 +157,7 @@ describe("CallLogTabV2 standalone navigation", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "Create Lead" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Lead" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("location")).toHaveTextContent(
@@ -192,7 +192,7 @@ describe("CallLogTabV2 call deep link from an alert", () => {
   it("fetches a linked call that is not in the loaded page and lists it", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("/ai/admin/calls?id=call-old"))).toBe(true));
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Create Lead" })).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Lead" })).toHaveLength(2));
   });
 });
 
@@ -385,7 +385,7 @@ describe("CallLogTabV2 call history load failure", () => {
     callsUp = true;
     const before = callsRequests;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: "Create Lead" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Lead" })).toBeInTheDocument();
     expect(callsRequests).toBeGreaterThan(before);
     expect(screen.queryByText("Call history could not load.")).not.toBeInTheDocument();
   });
@@ -393,12 +393,12 @@ describe("CallLogTabV2 call history load failure", () => {
   it("keeps the list and warns it may be out of date when a later reload fails", async () => {
     callsUp = true;
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    await screen.findByRole("button", { name: "Create Lead" });
+    await screen.findByRole("button", { name: "Lead" });
 
     callsUp = false;
     fireEvent.change(screen.getByLabelText("Search calls by name or phone"), { target: { value: "941" } });
     expect(await screen.findByText("Call history could not refresh. The list below may be out of date.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create Lead" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lead" })).toBeInTheDocument();
     expect(screen.queryByText("Call history could not load.")).not.toBeInTheDocument();
   });
 });
@@ -427,7 +427,7 @@ describe("CallLogTabV2 callback target on a reply-only Waves line", () => {
 
   it("offers Call and Text only for the caller whose number is known", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Call", description: /rings your phone first/ })).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Call" }).filter((button) => button.closest("[role=group]"))).toHaveLength(1));
     expect(screen.getAllByRole("button", { name: "Text" })).toHaveLength(1);
   });
 });
@@ -534,9 +534,9 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
     try {
       render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
       expect(await screen.findByText("Missed Caller")).toBeInTheDocument();
-      const filterGroup = screen.getByRole("group", { name: "Filter recent calls" });
+      const filterGroup = screen.getByRole("group", { name: "Filter calls" });
       const missedPill = filterGroup.querySelectorAll("button")[1];
-      expect([...filterGroup.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["All", "Missed1", "Answered"]);
+      expect([...filterGroup.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["All", "Missed1", "Answered", "Voicemail"]);
       expect(missedPill).toHaveAttribute("aria-pressed", "false");
       fireEvent.click(missedPill);
       expect(missedPill).toHaveAttribute("aria-pressed", "true");
@@ -544,7 +544,7 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
       expect(screen.queryByText("Answered Caller")).not.toBeInTheDocument();
 
       // The dialer starts collapsed below 768px so Call History stays above the fold.
-      const dialerSummary = screen.getAllByText("Make a Call")[0].closest("details");
+      const dialerSummary = screen.getByLabelText("Search by name or enter phone number").closest("details");
       expect(dialerSummary).not.toHaveAttribute("open");
     } finally {
       window.matchMedia = origMatchMedia;

@@ -33,6 +33,12 @@ function stubFetch(writes, returned = []) {
   }));
 }
 
+// The Open and Done buttons carry the counts; "" until the list has loaded.
+const counts = () => {
+  const filter = screen.queryByRole("group", { name: "Filter voicemail" });
+  return filter ? within(filter).getAllByRole("button").slice(0, 2).map((b) => b.textContent).join(" ") : "";
+};
+
 describe("CallLogTabV2 voicemail view", () => {
   afterEach(() => {
     cleanup();
@@ -42,25 +48,21 @@ describe("CallLogTabV2 voicemail view", () => {
   it("lists open voicemail, marks one done (sending nothing else), and can undo it", async () => {
     const writes = [];
     stubFetch(writes);
-    const onVoicemailChange = vi.fn();
-    render(<MemoryRouter><CallLogTabV2 active view="voicemail" onVoicemailChange={onVoicemailChange} /></MemoryRouter>);
+    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
 
-    expect(await screen.findByText("1 open · 1 done")).toBeInTheDocument();
+    await waitFor(() => expect(counts()).toBe("Open1 Done1"));
     expect(screen.getByText("Nora Open")).toBeInTheDocument();
-    expect(screen.getByText("Inbound")).toBeInTheDocument();
+    expect(screen.queryByText("Inbound")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Nora Open/)).toHaveLength(1);
     expect(screen.queryByText("Dana Done")).not.toBeInTheDocument();
     expect(screen.queryByText("Hank Answered")).not.toBeInTheDocument();
     expect(screen.queryByText("Call History")).not.toBeInTheDocument();
-    expect(screen.getAllByText("Make a Call").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Call").length).toBeGreaterThan(0);
 
-    // Each list load re-reads the tab count; a write reloads the list.
-    await waitFor(() => expect(onVoicemailChange).toHaveBeenCalled());
-    const loadsBefore = onVoicemailChange.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Voicemail actions" })).getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Voicemail from Nora Open marked done.")).toBeInTheDocument();
     expect(writes).toEqual(["POST /api/admin/voicemail/11111111-1111-4111-8111-111111111111/done"]);
-    await waitFor(() => expect(onVoicemailChange.mock.calls.length).toBeGreaterThan(loadsBefore));
-    expect(screen.getByText("No open voicemails.")).toBeInTheDocument();
+    expect(await screen.findByText("No open voicemails.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(screen.getByText("Nora Open")).toBeInTheDocument());
@@ -74,7 +76,7 @@ describe("CallLogTabV2 voicemail view", () => {
   it("counts a voicemail a text back answered as done, and says so", async () => {
     stubFetch([], [{ id: CALLS[0].id, via: "text", at: now }]);
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
-    expect(await screen.findByText("0 open · 2 done")).toBeInTheDocument();
+    await waitFor(() => expect(counts()).toBe("Open0 Done2"));
     expect(fetch.mock.calls.map(([u]) => String(u)).find((u) => u.includes("/returned")))
       .toBe(`/api/admin/voicemail/returned?ids=${CALLS[0].id}`);
     fireEvent.click(within(screen.getByRole("group", { name: "Filter voicemail" })).getByRole("button", { name: /Done/ }));
@@ -105,10 +107,10 @@ describe("CallLogTabV2 voicemail view", () => {
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
     expect(await screen.findByText("Could not load voicemail.")).toBeInTheDocument();
     expect(screen.queryByText("No open voicemails.")).not.toBeInTheDocument();
-    expect(screen.queryByText(/open · .* done/)).not.toBeInTheDocument();
+    expect(counts()).toBe("");
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("1 open · 1 done")).toBeInTheDocument();
+    await waitFor(() => expect(counts()).toBe("Open1 Done1"));
     expect(screen.queryByText("Could not load voicemail.")).not.toBeInTheDocument();
   });
 
@@ -131,7 +133,7 @@ describe("CallLogTabV2 voicemail view", () => {
     fireEvent.click(within(await screen.findByRole("group", { name: "Filter voicemail" })).getByRole("button", { name: /Done/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Reopen" }));
     expect(await screen.findByText("Called back: counted as done")).toBeInTheDocument();
-    expect(screen.getByText("0 open · 1 done")).toBeInTheDocument();
+    expect(counts()).toBe("Open0 Done1");
   });
 
   it("keeps Call, Text and Done on one swipe row (phone-first contract)", async () => {
@@ -139,7 +141,7 @@ describe("CallLogTabV2 voicemail view", () => {
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
     const row = await screen.findByRole("group", { name: "Voicemail actions" });
     expect(row).toHaveClass("u-mobile-slider");
-    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Call", "Text", "Done"]);
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Call", "Done", "Text"]);
   });
 
   it("reads return evidence for every loaded voicemail, in batches of the route's 200", async () => {
@@ -151,7 +153,7 @@ describe("CallLogTabV2 voicemail view", () => {
       return ok(path.includes("/ai/admin/calls?") ? { calls: many } : {});
     }));
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
-    expect(await screen.findByText("200 open · 1 done")).toBeInTheDocument();
+    await waitFor(() => expect(counts()).toBe("Open200 Done1"));
     const reads = fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/returned?ids="));
     expect([...new Set(reads.map((u) => u.split("ids=")[1].split(",").length))].sort((a, b) => a - b)).toEqual([1, 200]);
   });
@@ -165,15 +167,11 @@ describe("CallLogTabV2 voicemail view", () => {
     }));
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
-      const onVoicemailChange = vi.fn();
-      render(<MemoryRouter><CallLogTabV2 active view="voicemail" onVoicemailChange={onVoicemailChange} /></MemoryRouter>);
-      expect(await screen.findByText("1 open · 1 done")).toBeInTheDocument();
+      render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+      await waitFor(() => expect(counts()).toBe("Open1 Done1"));
       returned = [{ id: CALLS[0].id, via: "text", at: new Date(Date.now() + 1000).toISOString() }];
-      const badgeReads = onVoicemailChange.mock.calls.length;
       await act(async () => { await vi.advanceTimersByTimeAsync(VOICEMAIL_POLL_MS); });
-      expect(await screen.findByText("0 open · 2 done")).toBeInTheDocument();
-      // The tab badge is re-read with the list, not only on Done.
-      expect(onVoicemailChange.mock.calls.length).toBeGreaterThan(badgeReads);
+      await waitFor(() => expect(counts()).toBe("Open0 Done2"));
     } finally {
       vi.useRealTimers();
     }
@@ -192,7 +190,7 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(await screen.findByText("Could not load all voicemail. Some shown as open may already be done.")).toBeInTheDocument();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("0 open · 2 done")).toBeInTheDocument();
+    await waitFor(() => expect(counts()).toBe("Open0 Done2"));
     expect(screen.queryByText(/Could not load all voicemail/)).not.toBeInTheDocument();
   });
 
@@ -206,13 +204,23 @@ describe("CallLogTabV2 voicemail view", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("keeps voicemail out of the Calls view: no voicemail card and no Voicemail filter", async () => {
+  it("is a filter on Calls: Voicemail asks for its own list, and any other filter goes back to the calls", async () => {
     stubFetch([]);
-    render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
+    const onView = vi.fn();
+    const filter = (name) => within(screen.getByRole("group", { name: "Filter calls" })).getByRole("button", { name });
+    const { rerender } = render(<MemoryRouter><CallLogTabV2 active view="calls" onView={onView} /></MemoryRouter>);
     expect(await screen.findByText("Call History")).toBeInTheDocument();
-    const filters = screen.getByRole("group", { name: "Filter recent calls" });
-    expect(within(filters).queryByRole("button", { name: /Voicemail/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/open · .* done/)).not.toBeInTheDocument();
+    expect(filter("All")).toHaveAttribute("aria-pressed", "true");
+    expect(counts()).toBe("");
+    fireEvent.click(filter("Voicemail"));
+    expect(onView).toHaveBeenLastCalledWith("voicemail");
+    rerender(<MemoryRouter><CallLogTabV2 active view="voicemail" onView={onView} /></MemoryRouter>);
+    await waitFor(() => expect(counts()).toBe("Open1 Done1"));
+    expect(filter("Voicemail")).toHaveAttribute("aria-pressed", "true");
+    expect(filter("All")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(filter(/^Missed/));
+    expect(onView).toHaveBeenLastCalledWith("calls");
+    rerender(<MemoryRouter><CallLogTabV2 active view="calls" onView={onView} /></MemoryRouter>);
+    expect(filter(/^Missed/)).toHaveAttribute("aria-pressed", "true");
   });
 });
