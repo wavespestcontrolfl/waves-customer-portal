@@ -4,8 +4,8 @@ import CallBridgeLink from "./CallBridgeLink";
 import CustomerHealthGrade from "./CustomerHealthGrade";
 import TierShield, { WAVEGUARD_TIERS } from "./TierShield";
 import DidYouMean, { isApproximateRow } from "./DidYouMean";
-import { Children, Fragment, useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, MessageSquare, MoreHorizontal, Phone, Trash2 } from "lucide-react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { AlertTriangle, ArrowDown, ArrowUp, Mail, MessageSquare, MoreHorizontal, Phone, UserRound } from "lucide-react";
 import { Button, buttonStyles, Table, THead, TBody, TR, TH, TD } from "../ui";
 import { formatETDateOnly } from "../../lib/timezone";
 import { canMessageCustomer, useCustomerSms } from "./customer360/CustomerSmsPanel";
@@ -89,7 +89,6 @@ function CustomerDirectoryCells({ customer, visible, compact, propertyId }) {
 function DirectoryActions({ name, compact, descriptionId, children }) {
   // Avoid mounting the buttons and icons of every closed menu on a phone.
   const [visited, setVisited] = useState(false);
-  if (!Children.toArray(children).length) return null;
   return (
     <details onToggle={(event) => {
       if (event.currentTarget.open) setVisited(true);
@@ -112,7 +111,7 @@ function DirectoryActions({ name, compact, descriptionId, children }) {
   );
 }
 
-export default function CustomerDirectoryTable({ customers, onOpen, onDelete, canEdit, sortBy, sortDir, onSort, visibleColumns = ["customer", "property", "nextService", "attention", "actions"], compact = false }) {
+export default function CustomerDirectoryTable({ customers, onOpen, onEmail, canEdit, sortBy, sortDir, onSort, visibleColumns = ["customer", "property", "nextService", "attention", "actions"], compact = false }) {
   const root = useRef(null);
   const tableId = useId();
   const openCustomerSms = useCustomerSms();
@@ -191,7 +190,8 @@ export default function CustomerDirectoryTable({ customers, onOpen, onDelete, ca
                 {/* The call bridge is owner-only: no call item for a technician. */}
                 {canEdit && <CallBridgeLink phone={customer.phone} customerName={name} customerIdHint={customer.id} aria-label={`Call ${name}`} styledButton stopPropagation={false} className={buttonStyles({ variant: "ghost", className: "ui-menu-action" })}><Phone size={16} className="shrink-0" /><span className="truncate">Call {firstName}</span></CallBridgeLink>}
                 {canMessage && <Button variant="ghost" className="ui-menu-action" aria-label={`Message ${name}`} onClick={() => handleMessage(customer)}><MessageSquare size={16} className="shrink-0" /><span className="truncate">Message {firstName}</span></Button>}
-                {canEdit && <Button variant="ghost" className="ui-menu-action" onClick={() => onDelete(customer.id, name)}><Trash2 size={16} />Delete customer</Button>}
+                {canEdit && customer.email && <Button variant="ghost" className="ui-menu-action" aria-label={`Email ${name}`} onClick={() => onEmail(customer.email)}><Mail size={16} className="shrink-0" /><span className="truncate">Email {firstName}</span></Button>}
+                <Button variant="ghost" className="ui-menu-action" onClick={() => onOpen(customer.id)}><UserRound size={16} className="shrink-0" />Open profile</Button>
               </DirectoryActions>
             </TD>
           </TR>

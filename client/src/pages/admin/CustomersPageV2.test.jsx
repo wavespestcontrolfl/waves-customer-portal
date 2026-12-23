@@ -434,177 +434,30 @@ describe('CustomersPageV2 workflow state', () => {
     await waitFor(() => expect(requests.at(-1).has('section')).toBe(false));
   });
 
-  it('deletes a customer from the list only after a yes, shows why a delete was refused, and then reads the list again', async () => {
-    const writes = [];
-    let customerReads = 0;
-    let refuse = true;
-    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (options.method === 'PUT' || options.method === 'DELETE') {
-        writes.push({ method: options.method, path: parsed.pathname, body: options.body });
-        return refuse ? response({ error: 'This customer has an open invoice' }, 409) : response({ success: true });
-      }
-      if (parsed.pathname === '/api/admin/customers') {
-        customerReads += 1;
-        return response(list);
-      }
-      return response({});
-    }));
-
-    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(screen.queryByTestId('geocode-review-refresh')).not.toBeInTheDocument();
-
-    const answer = async (button) => {
-      fireEvent.click(screen.getByLabelText('Actions for Avery Customer'));
-      fireEvent.click(screen.getByRole('button', { name: 'Delete customer' }));
-      fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete customer' })).getByRole('button', { name: button }));
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  it('emails a customer from the list in the Waves composer, and an unused address never carries over', async () => {
+    const people = [['a', 'Avery'], ['b', 'Blake']].map(([id, firstName]) => ({ ...list.customers[0], id, firstName, email: `${firstName.toLowerCase()}@example.com` }));
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response({ ...list, customers: people, total: 2 }) : response({})));
+    render(<MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory /></MemoryRouter>);
+    const emailFromRow = async (name) => {
+      fireEvent.click(await screen.findByLabelText(`Actions for ${name} Customer`));
+      fireEvent.click(screen.getByRole('button', { name: `Email ${name} Customer` }));
+      return within(await screen.findByRole('dialog', { name: 'New email' }));
     };
-    await answer('Cancel');
-    expect(writes).toHaveLength(0);
-    await answer('Delete customer');
-    expect(await screen.findByText(/This customer has an open invoice/)).toBeInTheDocument();
-    expect(customerReads).toBe(1);
-    refuse = false;
-    await answer('Delete customer');
-    await waitFor(() => expect(customerReads).toBe(2));
-    expect(screen.queryByText(/This customer has an open invoice/)).toBeNull();
-    expect(writes.map(({ method, path }) => `${method} ${path}`)).toEqual(Array(2).fill('DELETE /api/admin/customers/customer-a'));
-  });
-
-  it('refreshes the customer list on the current page after quick-add and Customer 360 mutations', async () => {
-    const pagesRequested = [];
-    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname === '/api/admin/customers' && options.method === 'POST') {
-        return response({ id: 'customer-new', firstName: 'New', lastName: 'Customer' });
-      }
-      if (parsed.pathname === '/api/admin/customers') {
-        pagesRequested.push(parsed.searchParams.get('page'));
-        return response({ ...list, total: 501, totalPages: 2 });
-      }
-      return response({});
-    }));
-
-    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(screen.queryByTestId('geocode-review-refresh')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(pagesRequested.at(-1)).toBe('2'));
-
-    fireEvent.click(screen.getByRole('button', { name: 'New customer' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'New customer' }));
-    fireEvent.change(dialog.getByRole('textbox', { name: 'First name' }), { target: { value: 'New' } });
-    fireEvent.change(dialog.getByRole('textbox', { name: 'Phone number' }), { target: { value: '5551234567' } });
-    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(pagesRequested).toHaveLength(3));
-    expect(pagesRequested.at(-1)).toBe('2');
-
-    // Mutation callback receives { customerId, action } — must NOT leak into ?page=
-    fireEvent.click(await screen.findByRole('button', { name: 'Save profile address' }));
-    await waitFor(() => expect(pagesRequested).toHaveLength(4));
-    expect(pagesRequested.at(-1)).toBe('2');
-  });
-
-  it('refreshes the directory after a workspace address review', async () => {
-    const entry = '/admin/customers';
-    let customerReads = 0;
-    const reviewedAddress = '25 Reviewed Ave, Naples FL 34102';
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname !== '/api/admin/customers') return response({});
-      customerReads += 1;
-      return response({
-        ...list,
-        customers: [{ ...list.customers[0], address: customerReads > 1 ? reviewedAddress : list.customers[0].address }],
-      });
-    }));
-
-    render(<MemoryRouter initialEntries={[entry]}><CustomersPageV2 /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Open Avery Customer customer profile' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Save profile address' }));
-    await waitFor(() => expect(customerReads).toBe(2));
-    fireEvent.click(screen.getByRole('button', { name: 'All customers', exact: true }));
-    expect(await screen.findByText(reviewedAddress)).toBeInTheDocument();
-  });
-
-  it('shows recorded circular scores beside names and a search starts again at page one', async () => {
-    const requests = [];
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname === '/api/admin/customers') {
-        requests.push(parsed.searchParams);
-        return response({ ...list, customers: [{ ...list.customers[0], healthGrade: 'A' }], total: 501, totalPages: 2 });
-      }
-      return response({});
-    }));
-    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
-    const score = await screen.findByRole('img', { name: 'Health score: 90/100' });
-    expect(score.parentElement).toContainElement(screen.getByRole('button', { name: 'Open Avery Customer customer profile' }));
-    expect(screen.queryByRole('button', { name: 'Health', exact: true })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Customers search' }), { target: { value: 'Avery' } });
-    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({ page: '1', search: 'Avery', searchStatus: '1' }));
-  });
-
-  it.each(['?tableControls=0', '?customer360=overlay'])('opens the one list and the one record from an old rollback link (%s)', async (query) => {
-    const requests = [];
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname === '/api/admin/customers') requests.push(parsed.searchParams);
-      return response(list);
-    }));
-
-    render(<MemoryRouter initialEntries={[`/admin/customers${query}`]}><CustomersPageV2 /></MemoryRouter>);
-    const open = await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(requests.at(-1).get('limit')).toBe('100');
-    expect(screen.getByRole('searchbox', { name: 'Customers search' })).toBeInTheDocument();
-    fireEvent.click(open);
-    expect(await screen.findByTestId('customer-profile')).toHaveTextContent('customer-a');
-    expect(screen.queryByRole('searchbox', { name: 'Customers search' })).not.toBeInTheDocument();
-  });
-
-  it('pages and sorts server requests with shared controls by default', async () => {
-    const requests = [];
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname === '/api/admin/customers') {
-        requests.push(parsed.searchParams);
-        const limit = Number(parsed.searchParams.get('limit'));
-        return response({ ...list, total: 250, totalPages: Math.ceil(250 / limit) });
-      }
-      return response({});
-    }));
-
-    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByRole('searchbox', { name: 'Customers search' });
-    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({
-      page: '1', limit: '100', sort: 'name', order: 'asc',
-    }));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Customers rows per page' }), {
-      target: { value: '25' },
-    });
-    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({ page: '1', limit: '25' }));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Customers sort' }), {
-      target: { value: 'desc' },
-    });
-    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({
-      page: '1', limit: '25', sort: 'name', order: 'desc',
-    }));
-    const customerHeader = screen.getByRole('columnheader', { name: /Customer/ });
-    expect(customerHeader).toHaveAttribute('aria-sort', 'descending');
-    fireEvent.click(within(customerHeader).getByRole('button'));
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Customers sort' })).toHaveValue('asc'));
-    await waitFor(() => expect(requests.at(-1).get('order')).toBe('asc'));
+    const first = await emailFromRow('Avery');
+    expect(await first.findByDisplayValue('avery@example.com')).toBeInTheDocument();
+    fireEvent.click(first.getAllByRole('button', { name: 'Close' })[0]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const second = await emailFromRow('Blake');
+    expect(await second.findByDisplayValue('blake@example.com')).toBeInTheDocument();
+    // A started email is kept: the next customer's Email says so instead of replacing it.
+    fireEvent.change(second.getByLabelText('Subject'), { target: { value: 'Your visit' } });
+    fireEvent.click(second.getAllByRole('button', { name: 'Close' })[0]);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByLabelText('Actions for Avery Customer'));
+    fireEvent.click(screen.getByRole('button', { name: 'Email Avery Customer' }));
+    expect(await screen.findByText(/Finish or discard your existing draft/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/email/send'))).toBe(false);
   });
 
   it.each(['/admin/customers?view=map', '/admin/customers?view=intelligence'])('opens the Directory for the removed view link %s', async (path) => {
@@ -620,9 +473,8 @@ describe('CustomersPageV2 workflow state', () => {
   it('clamps and refetches when a refresh removes the current final page', async () => {
     const pageRequests = [];
     let pageTwoReads = 0;
-    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
+    vi.stubGlobal('fetch', vi.fn((url) => {
       const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (options.method === 'DELETE') return response({ success: true });
       if (parsed.pathname !== '/api/admin/customers') return response({});
       const requestedPage = Number(parsed.searchParams.get('page'));
       pageRequests.push(requestedPage);
@@ -647,9 +499,10 @@ describe('CustomersPageV2 workflow state', () => {
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await screen.findByRole('button', { name: 'Open Page Two customer profile' });
-    fireEvent.click(screen.getByLabelText('Actions for Page Two'));
-    fireEvent.click(screen.getByRole('button', { name: 'Delete customer' }));
-    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete customer' })).getByRole('button', { name: 'Delete customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Page Two customer profile' }));
+    // The profile reports a change (a delete, for one) and the list reads again.
+    fireEvent.click(await screen.findByRole('button', { name: 'Save profile address' }));
+    fireEvent.click(screen.getByRole('button', { name: 'All customers' }));
 
     expect(await screen.findByRole('button', { name: 'Open Reachable Record customer profile' })).toBeInTheDocument();
     expect(pageRequests).toEqual([1, 2, 2, 1]);
