@@ -109,10 +109,11 @@ describe('the technician cart', () => {
 
 describe('the office sees what a technician asked', () => {
   it('approves in one tap, asks before a decline, and shows the week', async () => {
-    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], techs: { limitCents: 50000, asked: [line('a', 'Synthetic spray', { techId: 't1', techName: 'Sam Example', state: 'asked', costCents: 10000, plusShipping: false })], spent: [{ techId: 't1', name: 'Sam Example', cents: 18800 }] } };
+    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], techs: { limitCents: 50000, asked: [line('a', 'Synthetic spray', { techId: 't1', techName: 'Sam Example', state: 'asked', costCents: 10000, plusShipping: false, coming: true })], spent: [{ techId: 't1', name: 'Sam Example', cents: 18800 }] } };
     mount(true);
     fireEvent.click(await screen.findByRole('button', { name: 'Cart 1' }));
     expect(screen.getByText('Sam asked, $100.00')).toBeTruthy();
+    expect(screen.getByText(/Already being bought/)).toBeTruthy();
     expect(screen.getByText('$188.00 of $500.00')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Approve Sam' }));
     await waitFor(() => expect(posts()).toEqual([['/admin/inventory/tech-cart/decide', { requestIds: ['r-a'], approve: true }]]));
