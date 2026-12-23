@@ -437,7 +437,7 @@ const TABS = [
   { key: "owed", label: "Promises" },
   // Texts, emails, automations and the email records share one section (messageTemplateViews.js).
   { key: "templates", label: "Templates" },
-  { key: "email_templates", label: "Email templates", hiddenFromNav: true },
+  { key: "email_templates", label: "Emails", hiddenFromNav: true },
   { key: "events", label: "Automations", hiddenFromNav: true },
   { key: "call_routing", label: "Routing" },
   // Opened from the top of Quick Links (owner 2026-12-21); a saved link to the tab still opens the same screen.

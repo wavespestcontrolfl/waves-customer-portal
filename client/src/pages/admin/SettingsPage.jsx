@@ -168,7 +168,7 @@ const SETTINGS_LEAF_META = {
   integrations: { label: "Integrations" },
   "service-reports": { label: "Reporting" },
   "blackout-days": { label: "Blackouts" },
-  "day-start": { label: "Day start" },
+  "day-start": { label: "Start" },
   "kpi-targets": { label: "Targets" },
   "operating-costs": { label: "Costs" },
   gates: { label: "Features" },

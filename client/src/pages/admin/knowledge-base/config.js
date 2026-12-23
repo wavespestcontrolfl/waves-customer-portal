@@ -18,8 +18,8 @@ export const CATEGORIES = [
 // The Articles collections, as the header's second row names them.
 export const ARTICLE_VIEWS = [
   { key: "written", label: "Written" },
-  { key: "lawn-archive", label: "Lawn notes" },
-  { key: "ops-rules", label: "Ops rules" },
+  { key: "lawn-archive", label: "Lawn" },
+  { key: "ops-rules", label: "Rules" },
   { key: "research", label: "Research" },
 ];
 

@@ -17,8 +17,8 @@ export const CUSTOMER_SECTIONS = [
   { key: "active", label: "Active" },
   { key: "leads", label: "Leads" },
   { key: "owes", label: "Owes" },
-  { key: "at_risk", label: "At risk" },
-  { key: "no_house_note", label: "No house note" },
+  { key: "at_risk", label: "Risk" },
+  { key: "no_house_note", label: "Unnoted" },
   { key: "past", label: "Past" },
 ];
 const SECTION_KEYS = new Set(CUSTOMER_SECTIONS.map(({ key }) => key));

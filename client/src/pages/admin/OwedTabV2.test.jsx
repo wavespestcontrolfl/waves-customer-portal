@@ -72,7 +72,7 @@ describe("OwedTabV2", () => {
       return { ok: true, status: 200, json: async () => ({ commitments: [], overdue_implicit_days: 3 }) };
     });
     render(<OwedTabV2 />);
-    fireEvent.click(screen.getByRole("button", { name: "Customer agreed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Customer" }));
     await waitFor(() => expect(screen.getByText(/Nothing owed/)).toBeInTheDocument());
     releaseFirst();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -83,7 +83,7 @@ describe("OwedTabV2", () => {
   it("shows whose promises in the page's second row, not as record tabs", async () => {
     render(<OwedTabV2 />);
     const row = within(screen.getByRole("navigation", { name: "Whose promises" }));
-    expect(row.getByRole("button", { name: "Waves promised" })).toHaveAttribute("aria-current", "page");
+    expect(row.getByRole("button", { name: "Waves" })).toHaveAttribute("aria-current", "page");
     fireEvent.click(row.getByRole("button", { name: "All" }));
     expect(row.getByRole("button", { name: "All" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
@@ -110,7 +110,7 @@ describe("OwedTabV2", () => {
     globalThis.fetch.mockImplementation(async (url) => (isAutoClosed(url) ? AUTO_CLOSED_EMPTY
       : { ok: true, status: 200, json: async () => ({ commitments: customerRows, overdue_implicit_days: 3 }) }));
     render(<OwedTabV2 />);
-    fireEvent.click(screen.getByRole("button", { name: "Customer agreed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Customer" }));
     await waitFor(() => expect(screen.getByText("Customer will text photos")).toBeInTheDocument());
     expect(screen.getByText(/1 open$/)).toBeInTheDocument();
     expect(screen.queryByText(/overdue/i)).not.toBeInTheDocument();
@@ -234,7 +234,7 @@ describe("OwedTabV2", () => {
 
     render(<OwedTabV2 />);
     await screen.findByText("Send the caller an estimate");
-    fireEvent.click(screen.getByRole("button", { name: "Customer agreed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Customer" }));
     await waitFor(() => expect(resolvePendingRead).toBeTypeOf("function"));
 
     fireEvent.click(screen.getAllByRole("button", { name: "Mark done" })[0]);
@@ -370,7 +370,7 @@ describe("OwedTabV2", () => {
     await screen.findByText("0 open");
     expect(screen.queryByText(/Nothing owed/)).not.toBeInTheDocument();
     // The customer's own promises have no visit changes above them.
-    fireEvent.click(screen.getByRole("button", { name: "Customer agreed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Customer" }));
     expect(await screen.findByText(/Nothing owed/)).toBeInTheDocument();
   });
 
@@ -460,7 +460,7 @@ describe("OwedTabV2", () => {
     autoClosedRows = [{ id: "k1", kind: "send_estimate", party: "waves", status: "fulfilled", updated_at: "2026-09-04T15:00:00.123Z", fulfillment: { kind: "estimate_sent", strength: "association", matched_at: "2026-09-03T12:45:00Z" } }];
     render(<OwedTabV2 />);
     await screen.findByText(/Closed automatically/);
-    fireEvent.click(screen.getByRole("button", { name: "Customer agreed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Customer" }));
     await waitFor(() => expect(screen.queryByText(/Closed automatically/)).not.toBeInTheDocument());
   });
 

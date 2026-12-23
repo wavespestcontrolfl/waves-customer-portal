@@ -57,7 +57,7 @@ const REVIEWS_LEAF_SECTIONS = [
   },
   {
     key: "drafts",
-    label: "Tech-voice texts",
+    label: "Texts",
   },
 ];
 

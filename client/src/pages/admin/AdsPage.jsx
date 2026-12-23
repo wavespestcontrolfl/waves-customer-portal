@@ -63,7 +63,7 @@ function secondsLabel(value) {
 
 const TABS = [
   { key: "ppc-dashboard", label: "Dashboard" },
-  { key: "route-fill", label: "Route Fill" },
+  { key: "route-fill", label: "Routes" },
   { key: "advisor", label: "Advisor" },
   { key: "service-lines", label: "Services" },
 ];
