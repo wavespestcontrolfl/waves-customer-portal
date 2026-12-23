@@ -8416,7 +8416,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
           cardPending ? (
             <div style={{ padding: 40, textAlign: "center", color: D.muted, fontSize: 14 }}>Checking the amounts…</div>
           ) : (
-            <VisitProtocol key={jobCard.serviceId} card={jobCard} D={D} onJobCard={() => setActiveSection("job_card")} />
+            <VisitProtocol key={jobCard.serviceId} card={jobCard} D={D} />
           )
         ) : loading ? (
           <div style={{ padding: 40, textAlign: "center", color: D.muted }}>
