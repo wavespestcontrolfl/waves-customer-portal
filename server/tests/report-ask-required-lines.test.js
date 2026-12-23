@@ -2883,10 +2883,19 @@ describe('no rating or grade of a lawn or plants, with or without a number (owne
     expect(screen('The star jasmine gets five stars.', data)).not.toBeNull();
   });
 
+  test('a count of plants is not a rating', () => {
+    const data = { ...lawn, serviceLine: 'tree_shrub', reportV2: { techParagraph: 'We inspected 4 out of 5 plants by the driveway.' } };
+    expect(screen('We inspected 4 out of 5 plants by the driveway.', data)).toBeNull();
+    expect(screen('Your shrubs are four out of five overall.', data)).not.toBeNull();
+  });
+
   test('a negated health line on the report does not ground the opposite claim', () => {
     const withSummary = (summary) => ({ ...lawn, lawnAssessment: { ...lawn.lawnAssessment, snapshot: { summary }, customerSummary: null } });
     expect(screen('Your lawn is healthy.', withSummary('Your lawn is not healthy.'))).toBe('health_claim');
-    expect(screen('Your lawn is healthy.', withSummary('Your lawn is healthy.'))).toBeNull();
+    expect(screen('Your lawn is healthy.', withSummary("Your lawn isn't very healthy."))).toBe('health_claim');
+    for (const summary of ['Your lawn is healthy.', 'Your lawn is healthy and no pests were found.', 'No pests were found and your lawn is healthy.']) {
+      expect(screen('Your lawn is healthy.', withSummary(summary))).toBeNull();
+    }
   });
 
   test('tree & shrub reports too; a pest report keeps its own words', () => {

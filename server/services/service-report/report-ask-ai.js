@@ -1922,12 +1922,15 @@ function verdictFails(known, grounded, [hard, soft], beyond) {
 }
 const HEALTH_BAD = ['poor', 'unhealthy', 'bad', 'struggling', 'stressed', 'declining', 'thin', 'thinning', 'sparse', 'weak', 'sick', 'dying', 'dead', 'patchy', 'bare', 'damaged', 'diseased', 'worse', 'worsening', 'failing', 'suffering'];
 const HEALTH_GOOD = ['healthy', 'good', 'great', 'excellent', 'thriving', 'lush', 'strong', 'thick', 'dense', 'vibrant', 'perfect'];
+// "Your lawn is not healthy" is no ground for "your lawn is healthy"; "healthy and no pests were found" is.
+const NOT_NEGATED = "(?<!(?:\\b(?:no|not|never|none|nothing|without)|n['’]t)\\s+(?:(?!and\\b|but\\b|while\\b|with\\b)[\\w'’-]+\\s+){0,3})";
 function contradictsHealth(text, facts) {
   const sheet = JSON.stringify([facts?.lawn_assessment, facts?.lawn_report, facts?.tree_shrub_report, facts?.findings, facts?.report_sections, facts?.waves_summary, facts?.visit_summary]).toLowerCase();
   // A sheet word grounds only the same dimension: "Color is poor" does not
-  // ground "Overall lawn health is poor" (Codex P1 #5964 r43). Nor does a negated
-  // one: "your lawn is not healthy" is no ground for "your lawn is healthy".
-  const sheetClauses = sheet.split(/[.;!?"]+|\\n/).filter((part) => part && !NEGATION_RE.test(part));
+  // ground "Overall lawn health is poor" (Codex P1 #5964 r43).
+  const sheetSentences = sheet.split(/[.;!?"]+|\\n/).filter(Boolean);
+  // "Healthy and no pests were found" says two things, each about its own subject.
+  const sheetClauses = sheetSentences.concat(sheetSentences.flatMap((part) => part.split(/,|\b(?:and|but|while)\b/)).filter((part) => HEALTH_SUBJECT.test(part)));
   return clausesOf(text).some((clause) => {
     const lower = clause.toLowerCase();
     if (!HEALTH_SUBJECT.test(lower) || UNCERTAIN_RE.test(lower)) return false;
@@ -1935,7 +1938,7 @@ function contradictsHealth(text, facts) {
     const negated = NOT_CONFIRMED_RE.test(lower) || NEGATION_RE.test(lower);
     const claimed = HEALTH_DIMENSIONS.filter((re) => re.test(lower));
     const sameDimension = (part) => (claimed.length ? claimed.some((re) => re.test(part)) : !HEALTH_DIMENSIONS.some((re) => re.test(part)));
-    const has = (word) => sheetClauses.some((part) => new RegExp(`\\b${word}`).test(part) && sameDimension(part));
+    const has = (word) => sheetClauses.some((part) => new RegExp(`${NOT_NEGATED}\\b${word}`).test(part) && sameDimension(part));
     const known = plantGroupScores(lower, facts);
     const used = (words) => words.filter((word) => new RegExp(`\\b${word}\\b`).test(lower));
     // A negated verdict is judged on the status alone: "not healthy" is no
