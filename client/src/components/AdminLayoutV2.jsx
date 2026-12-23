@@ -210,6 +210,8 @@ function MobilePageTitle({ title }) {
   </>;
 }
 
+// A technician's Office button. Extra to the page, so a part that cannot load leaves the page as it is.
+const MessageOffice = lazyPanel(() => import("./tech/MessageOffice").catch(() => ({ default: () => null })));
 const TechWalkupQrDrawer = lazyPanel(() => import("./tech/TechWalkupQrDrawer"));
 
 // The top bar's Quote and Review codes. The bar is its own layer under the bottom tabs, so the drawer is
@@ -237,10 +239,17 @@ function WorkspaceOutlet({ pageBoundary: PageBoundary = Fragment, user, unreadCo
   useTabTimingSession(user?.id);
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
+      <OfficeButtonSlot user={user} pathname={location.pathname} />
       <PageBoundary><Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists ? needsReplyConversations : null, phoneLists, returnTab }} /></PageBoundary>
       <ScheduleSaveNotice />
     </AdminMobileTitleContext.Provider>
   );
+}
+
+// Today has its own (TechFieldShell), which knows the open stop.
+function OfficeButtonSlot({ user, pathname }) {
+  if (user?.role !== "technician" || pathname.toLowerCase().startsWith("/admin/today")) return null;
+  return <Suspense fallback={null}><MessageOffice pathname={pathname} /></Suspense>;
 }
 
 function AdminCallScreenPopSlot({ sessionReady, user, isMobile }) {

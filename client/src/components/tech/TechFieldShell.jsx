@@ -4,7 +4,7 @@ import { useTechNavigationLock } from './TechNavigationLock';
 import { useTechBasePath } from './techBasePath';
 import TechEmergencySosDrawer from './TechEmergencySosDrawer';
 import TechMixCalcDrawer from './TechMixCalcDrawer';
-import { MessageOfficeButton, MessageOfficeSheet, MessageOfficeStatus, useMessageOffice } from './MessageOffice';
+import { MessageOfficeButton, MessageOfficeSheet, useMessageOffice } from './MessageOffice';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { dispatchVoiceCommand, normalizeVoiceCommand, useGlassesVoiceCommands, WAVES_VOICE_COMMANDS, WAVES_VOICE_EVENT } from './wavesVoiceCommands';
 import './tech-field.css';
@@ -137,7 +137,6 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
       </div>
       <div className="tf-main">
         <VoiceAnswerBanner card={voiceCard} onClose={() => setVoiceCard(null)} />
-        <MessageOfficeStatus chat={messageOffice} />
         {visit && !todayRoute && <Link className="tf-button tf-return-visit" data-tools={toolsRoute} to={`${base}${visitSearch}`} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>Return to visit</Link>}
         <div className={legacyTool ? 'tf-existing' : undefined}>
           {documentsRoute && !documentsAvailable
