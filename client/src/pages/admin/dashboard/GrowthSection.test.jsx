@@ -86,3 +86,12 @@ it('shows this month\'s revenue once, on the revenue card, and leaves monthly du
   mount({ data });
   expect(screen.getByText('$123 · vs same days last month')).toBeInTheDocument();
 });
+
+it('puts Log cost with the report that counts logged costs', () => {
+  mount({ data });
+  const page = document.body.textContent;
+  const at = (text) => page.indexOf(text);
+  expect(at('Log cost')).toBeGreaterThan(at('Marketing attribution'));
+  expect(at('Log cost')).toBeLessThan(at('Lead funnel'));
+  expect(at('Marketing attribution')).toBeGreaterThan(at('Lead sources'));
+});

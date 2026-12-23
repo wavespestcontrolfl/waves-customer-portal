@@ -83,7 +83,7 @@ function SourceDialog({ title, fields, initial, save, onClose, onSaved }) {
   );
 }
 
-// Add a lead source, or record what one cost. The card above them shows the result.
+// Add a lead source, or record what one cost. Marketing attribution above them counts these costs; Lead sources does not.
 export default function LeadSourceActions({ onSaved }) {
   const [open, setOpen] = useState(null); // "source" | "cost"
   const [sources, setSources] = useState([]);

@@ -212,7 +212,6 @@ export default function GrowthSection({
         <DashboardFeed {...feed("capAlloc", capAlloc, "lead sources")}>
           <CapitalAllocationCard data={capAlloc} />
         </DashboardFeed>
-        <LeadSourceActions onSaved={onRetry} />
       </FoldCard>
 
       <FoldCard title="Marketing attribution" sub={periodTag(callsBySource, kpis)}>
@@ -224,6 +223,7 @@ export default function GrowthSection({
             onDrillSource={onDrillSource}
           />
         </DashboardFeed>
+        <LeadSourceActions onSaved={onRetry} />
       </FoldCard>
 
       <StaleNote {...stale("leadFunnel", leadFunnel, "Lead funnel")} />
