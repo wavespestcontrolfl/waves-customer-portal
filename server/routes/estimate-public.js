@@ -22334,13 +22334,6 @@ function retiredLawnRequoteNeeded(estData = null) {
   return recurringKeys.includes('lawn_care');
 }
 
-// An office 4x quote is current only while 4x is its one program and its saved shrub row
-// says 4x on every key. A 4x choice beside 6x or 9x was never sold: requote.
-function officeFourVisitQuoteInconsistent(estData, rows) {
-  const shrubs = (acceptanceServiceLists(estData).recurringSvcList || []).filter((svc) => recurringServiceKey(svc) === 'tree_shrub');
-  return rows.length !== 1 || Number(rows[0].v) !== 4 || !shrubs.length || !shrubs.every(isOfficeFourVisitTreeShrubRow);
-}
-
 // Tree & Shrub twin of retiredLawnRequoteNeeded (codex P1 r4): the retired
 // 4x Light / 12x Premium T&S condition must be part of the SHARED quote
 // requirement, not only the accept-time 409 — /data (canAccept),
@@ -22359,7 +22352,7 @@ function retiredTreeShrubRequoteNeeded(estData = null) {
   const tierKeys = rows
     .map((row) => treeShrubTierKey(row))
     .filter((key) => ['light', 'standard', 'enhanced', 'premium', 'four_x'].includes(key));
-  if (tierKeys.includes('four_x')) return officeFourVisitQuoteInconsistent(estData, rows);
+  if (tierKeys.includes('four_x')) return require('../services/office-four-visit-quote').quoteInconsistent(estData, rows);
   if (tierKeys.length) {
     // enhanced (9x) is a live tier again as of 2026-07-23 (owner upsell
     // directive); a ladder with a current standard/enhanced tier keeps
@@ -28924,27 +28917,10 @@ function stampPerServiceManualDiscountSlices(services = [], payload = {}, estDat
 // divergence a flip can produce is billing LESS than a pre-credit display —
 // the safe direction. Every guard below is per-selection math, not
 // presentation state.
-// A fixed-dollar staff discount on an office 4x bundle comes off each visit by the split the
-// engine saved on the rows. Every other bundle keeps the plan-level credit described above.
-function officeFourVisitFixedCreditSlice(frequency, { preferences, services }) {
-  const md = frequency.manualDiscount;
-  if (md.type !== 'FIXED' || !(services || []).some(isOfficeFourVisitTreeShrubRow)) return null;
-  const rows = (sameDayVisitRowAmounts(frequency, { preferences, services }) || []).map(({ row, amount }) => {
-    const saved = services.find((svc) => recurringServiceKey(svc) === recurringServiceKey(row));
-    const credit = Number(saved?.annualAfterDiscount) - Number(saved?.manualFinalAnnual ?? saved?.annualAfterDiscount);
-    const visits = treatmentVisitsForPricingRow(row);
-    return { visits, slice: roundMonthly(credit / visits), left: roundMonthly(amount - roundMonthly(credit / visits)) };
-  });
-  const total = (pick) => roundMonthly(rows.reduce((sum, row) => sum + pick(row), 0));
-  const drift = Math.abs(total((row) => row.slice * row.visits) - Number(md.recurringAmount ?? md.amount));
-  if (!rows.length || !rows.every((row) => row.slice >= 0 && row.left > 0) || !(drift <= 0.005 * total((row) => row.visits) + 0.02)) return null;
-  return { label: String(md.label || 'Discount').trim() || 'Discount', firstVisitSlice: total((row) => row.slice), rowSlices: rows.map((row) => row.slice) };
-}
-
 function planCreditFirstVisitSlice(frequency = {}, { preferences = null, services = null } = {}) {
   const md = frequency?.manualDiscount;
   if (!md || frequency?.manualDiscountSuppressed === true) return null;
-  if (md.type !== 'PERCENT') return officeFourVisitFixedCreditSlice(frequency, { preferences, services });
+  if (md.type !== 'PERCENT') return require('../services/office-four-visit-quote').fixedCreditSlice(frequency, { preferences, services });
   const pct = Number(md.value);
   const round2 = (n) => Math.round(Number(n) * 100) / 100;
   const recurringAnnual = round2(Number(md.recurringAmount ?? md.amount) || 0);
@@ -31221,27 +31197,6 @@ function publicInitialServiceModeField(estimate, defaultServiceMode, estData, pr
   if (estimate.status === 'accepted' || defaultServiceMode === 'one_time') return {};
   if (estimate.show_one_time_option !== true || estData?.initialServiceMode !== 'one_time') return {};
   return Number(pricingBundle?.anchorOneTimePrice || 0) > 0 ? { initialServiceMode: 'one_time' } : {};
-}
-
-// One visit of each recurring service as an online accept of this quote bills it, for the
-// cadences the quote was saved with. The accept's own row amounts and discount slices, so
-// staff booking an office 4x quote (admin-customers.js) cannot land on another price.
-// Reads the whole row: a caller's partial one has no updated_at, and would share a
-// cached price from before an edit.
-async function acceptedVisitPrices(estimateId) {
-  const estimate = await db('estimates').where({ id: estimateId }).first();
-  const { frequencies } = await buildPricingBundle(estimate);
-  const estData = parseEstimateDataSafe(estimate);
-  const services = acceptanceServiceLists(estData).recurringSvcList || [];
-  const opts = { services, preferences: normalizePrefs(estData.preferences) };
-  const soldVisits = new Map(services.map((svc) => [recurringServiceKey(svc), Number(svc.visitsPerYear)]));
-  for (const frequency of frequencies || []) {
-    const rows = sameDayVisitRowAmounts(frequency, opts) || [];
-    if (!rows.length || !rows.every(({ row }) => treatmentVisitsForPricingRow(row) === soldVisits.get(recurringServiceKey(row)))) continue;
-    const slices = (services.length > 1 && planCreditFirstVisitSlice(frequency, opts)?.rowSlices) || [];
-    return new Map(rows.map(({ row, amount }, index) => [recurringServiceKey(row), roundMonthly(amount - (slices[index] || 0))]));
-  }
-  return new Map();
 }
 
 async function buildPricingBundle(estimate, { monthlyBilled = null, now } = {}) {
@@ -35167,7 +35122,7 @@ module.exports.whatYouPayPendingDeposit = whatYouPayPendingDeposit;
 module.exports.whatYouPayFirstBillIsPlain = whatYouPayFirstBillIsPlain;
 module.exports.whatYouPayServices = whatYouPayServices;
 module.exports.whatYouPayTierBillsPerApplication = whatYouPayTierBillsPerApplication;
-module.exports.acceptedVisitPrices = acceptedVisitPrices;
+module.exports.treatmentVisitsForPricingRow = treatmentVisitsForPricingRow;
 module.exports.sameDayVisitRowAmounts = sameDayVisitRowAmounts;
 module.exports.normalizePrefs = normalizePrefs;
 module.exports.estimateAcceptanceHolds = estimateAcceptanceHolds;
