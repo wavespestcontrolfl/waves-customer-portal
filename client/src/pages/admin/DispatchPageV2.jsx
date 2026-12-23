@@ -85,6 +85,7 @@ import { plannedMinutes, rangeTotals } from "../../components/schedule/rangeTota
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList, { formatWindow, sortByWindow } from "../../components/schedule/MobileDispatchList";
 import RouteFocus, { PendingDayControls, selectRouteFocus } from "../../components/schedule/RouteFocus";
+import BetweenStops from "../../components/schedule/BetweenStops";
 import StopScope, { stopScopeOf } from "../../components/schedule/StopScope";
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
@@ -1812,7 +1813,7 @@ export default function DispatchPageV2({
 
       {!isMobile && totals}
       <DispatchStagedHoldStrip {...holds.strip} />
-      <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
+      <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} /><BetweenStops compactDay={compactDay} isAdminRole={isAdminRole} date={date} focus={routeFocus} />
       <RouteFocus focus={routeFocus} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}
         isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop}
         {...stopStepsOf({ data: holds.day, staffId: fastCompleteOperatorId, markEnRoute: handleEnRoute, onStatus: handleStatusChange, onRefresh: refreshScheduleSilently })}

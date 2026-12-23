@@ -3,7 +3,7 @@
 // way docs/admin-notifications.md section 5 reads, and one failing source never loses
 // the other.
 jest.mock('../services/logger', () => ({ warn: jest.fn(), error: jest.fn(), info: jest.fn() }));
-jest.mock('../middleware/admin-auth', () => ({ adminAuthenticate: jest.fn(), requireTechOrAdmin: jest.fn() }));
+jest.mock('../middleware/admin-auth', () => ({ adminAuthenticate: jest.fn(), requireAdmin: jest.fn(), requireTechOrAdmin: jest.fn() }));
 jest.mock('../services/dashboard-alerts', () => ({ computeDashboardAlerts: jest.fn() }));
 jest.mock('../services/notification-service', () => ({
   scopeAdminFeedToRole: jest.fn((q) => q),
