@@ -8,14 +8,15 @@
  *   state 'asked'         waiting for the office, with `why`
  *   state 'approved'      counts toward the technician's week from `at`; `maxCents` is the most checkout may come to
  * Approved from a store the portal cannot order from: the line joins the office's own cart, to be bought there.
+ * `office: true` is the office's own Order (orderOfficeCart): no weekly limit, and never part of a technician's week.
  */
 const db = require('../../models/db');
-const { techCartOrdersLive } = require('../../config/feature-gates');
+const { techCartOrdersLive, officeCartOrdersLive } = require('../../config/feature-gates');
 const { etWeekStart } = require('../../utils/datetime-et');
 const { restockMeta } = require('../inventory-restock-queue');
-const { SOURCE_CART_ORDER, canAutoOrder, cartAdapters } = require('./order-dispatch');
+const { SOURCE_CART_ORDER, canAutoOrder, cartAdapters, isMaybePlaced } = require('./order-dispatch');
 const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART, exceptDrafts } = require('./live-restock-request');
-const { readCartLines } = require('./order-cart');
+const { readCartLines, officeOpen } = require('./order-cart');
 
 const WEEK_LIMIT_CENTS = 50000; // owner 2026-12-23: "do the limit of 500"
 const CHECKOUT_ROOM = 1.2; // our price leaves out tax and may be a little old; more than this goes back to the office
@@ -24,6 +25,7 @@ const refuse = (message, code, statusCode = 409) => Object.assign(new Error(mess
 const requests = (conn) => conn('product_restock_requests as prr');
 const inCart = (query) => query.where({ 'prr.status': 'open', 'prr.source': SOURCE_TECH_CART });
 const asked = (query) => query.whereRaw("prr.metadata->'cart'->>'state' = 'asked'");
+const notOffice = (query) => query.whereRaw("prr.metadata->'cart'->>'office' IS NULL");
 const notAsked = (query) => query.whereRaw("prr.metadata->'cart'->>'state' IS NULL");
 
 /**
@@ -31,7 +33,7 @@ const notAsked = (query) => query.whereRaw("prr.metadata->'cart'->>'state' IS NU
  * is our price, for the office to read, and `held` the most checkout may come to, which is what the limit is judged on.
  */
 async function spentThisWeek(conn, { techId = null, now = new Date() } = {}) {
-  const query = requests(conn).leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id')
+  const query = notOffice(requests(conn)).leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id')
     .whereNot('prr.status', 'cancelled')
     .whereRaw("prr.metadata->'cart'->>'state' = 'approved'")
     .whereRaw("(prr.metadata->'cart'->>'at')::timestamptz >= (?::date)::timestamp at time zone 'America/New_York'", [etWeekStart(now)])
@@ -55,7 +57,7 @@ function whyAsk({ lines, held, storeOrders, coming }) {
 function decided(line, row, cart, source) {
   const metadata = { ...restockMeta(row.metadata), cart: { cents: line.costCents, ...cart } };
   // `technicianId`: whose purchase the store's receipt is counted as (purchase-receipts/siteone-tech-attribution.js).
-  if (source !== SOURCE_TECH_CART) metadata.technicianId = row.created_by;
+  if (source !== SOURCE_TECH_CART && !cart.office) metadata.technicianId = row.created_by;
   if (source === SOURCE_CART_ORDER) metadata.vendorId = line.store.id;
   return { metadata: JSON.stringify(metadata), source, updated_at: new Date() };
 }
@@ -134,6 +136,61 @@ async function orderCart({ requestIds, techId, techName, now = new Date() }) {
   });
 }
 
+/**
+ * The office's Order for one store's lines: the same prices, locks and dispatcher as a technician's. `shownCents` is the
+ * total on the button, so what is approved is what was read. A line approved for a technician stays in their week.
+ */
+async function orderOfficeCart({ requestIds, shownCents, adminId, now = new Date() }) {
+  const lines = await priceShown({ ids: [...new Set(requestIds)], scope: officeOpen, now });
+  if (!lines.every(isBuyable)) throw refuse('A product has no price. Buy it at the store.', 'no_price');
+  if (total(lines) !== shownCents) throw refuse('The price changed. Check it and try again.', 'cart_changed');
+  if (!(await portalOrders(lines))) throw refuse('The portal cannot order from this store. Buy it at the store.', 'store_by_hand');
+  return db.transaction(async (trx) => {
+    const shown = await lockShown(trx, { lines, scope: officeOpen });
+    await lockProducts(trx, lines);
+    if ((await comingFrom(trx, shown.lines, { decidedOnly: true })).size) throw refuse('One of these is already on order.', 'on_order');
+    const theirs = (line) => restockMeta(shown.rowOf.get(line.requestId).metadata).cart?.state === 'approved';
+    await save(trx, shown, (line) => ({ ...approvedCart(line, adminId), ...(theirs(line) ? {} : { office: true }) }), SOURCE_CART_ORDER);
+    return { state: 'approved' };
+  });
+}
+
+// Why the portal stopped before buying, by the ledger's reason; anything else is the store's page not matching the order.
+const STOPPED_WHY = {
+  over_per_order_cap: 'Over the order limit', over_monthly_cap: 'Over the monthly limit', caps_unconfigured: 'No spending limit is set',
+  price_jump: 'The price went up', no_price: 'No price on file', no_pack_size: 'No size on file', no_sku: 'No item number on file',
+};
+
+// Where a line the office sent stands. `check`: the store may have it, so nobody buys it again before looking.
+function sentState(row) {
+  const reason = String(row.vo_error || '').split(':')[0];
+  if (row.vo_status === 'needs_review' && isMaybePlaced({ placed_at: row.placed_at, error: row.vo_error })) return { state: 'check' };
+  if (row.status === 'ordered') return { state: 'ordered' };
+  if (row.vo_status === 'placing') return { state: 'ordering' };
+  if (restockMeta(row.metadata).macHandedOffAt) return { state: 'stopped', why: 'Not ordered in time' };
+  if (reason === 'dry_run') return { state: 'test' };
+  return row.vo_status ? { state: 'stopped', why: STOPPED_WHY[reason] || 'The store page did not match' } : { state: 'ordering' };
+}
+
+/** What the office ordered from the cart and has not received, and the stores Order works for. */
+async function readOfficeOrders({ lines, now = new Date() }) {
+  const sent = () => requests(db).whereIn('prr.status', LIVE_RESTOCK_STATUSES).where('prr.source', SOURCE_CART_ORDER).whereRaw("prr.metadata->'cart'->>'office' = 'true'");
+  const storeIds = [...new Set(lines.map((line) => line.store?.id).filter(Boolean))];
+  const [sentLines, rows, able] = await Promise.all([
+    readCartLines(sent(), { now }),
+    sent().leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').select('prr.id', 'prr.status', 'prr.metadata', 'vo.status as vo_status', 'vo.error as vo_error', 'vo.placed_at', 'vo.amount_cents', 'vo.external_order_number'),
+    Promise.all(storeIds.map((id) => canAutoOrder({ vendorId: id, adapters: cartAdapters() }))),
+  ]);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return {
+    orderStores: storeIds.filter((_, i) => able[i]),
+    sent: sentLines.filter((line) => byId.has(line.requestId)).map((line) => {
+      const row = byId.get(line.requestId);
+      return { ...line, ...sentState(row), orderNumber: row.external_order_number || null, paidCents: row.placed_at ? row.amount_cents : null };
+    }),
+  };
+}
+
 // One alert covers everything a technician sent at once: it closes with the last of its lines. The alerts are locked first,
 // so two decisions at the same time never each leave it to the other.
 async function closeDecidedAlerts(trx, ids, resolution) {
@@ -182,7 +239,7 @@ const forTech = ({ requestId, productId, name, order, store, amountText, state }
 
 /** The technician's own cart. On a line not sent yet, `why` is the reason its store's button says Ask (null: Order). */
 async function readTechCart({ techId, now = new Date() }) {
-  const mine = () => requests(db).where('prr.created_by', techId).whereIn('prr.status', LIVE_RESTOCK_STATUSES)
+  const mine = () => notOffice(requests(db)).where('prr.created_by', techId).whereIn('prr.status', LIVE_RESTOCK_STATUSES)
     // Approved and bought by the office (tech_order_ask with a cart decision) stays in view until it arrives.
     .whereRaw("(prr.source IN (?, ?) OR prr.metadata->'cart'->>'state' = 'approved')", [SOURCE_TECH_CART, SOURCE_CART_ORDER]);
   const viewer = { isAdmin: false, actorId: techId };
@@ -229,4 +286,4 @@ async function changeTechLine({ requestId, techId, count, sizeKey, expectedQuant
   return { request: { id, status, source, unit, requested_quantity: quantity, updated_at: updatedAt } };
 }
 
-module.exports = { SOURCE_TECH_CART, WEEK_LIMIT_CENTS, techCartOrdersLive, orderCart, decideCart, readTechCart, readOfficeApprovals, changeTechLine, whyAsk };
+module.exports = { SOURCE_TECH_CART, WEEK_LIMIT_CENTS, techCartOrdersLive, officeCartOrdersLive, orderCart, orderOfficeCart, readOfficeOrders, decideCart, readTechCart, readOfficeApprovals, changeTechLine, whyAsk };

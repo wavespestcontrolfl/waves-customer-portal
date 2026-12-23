@@ -18,6 +18,7 @@ const lowItem = (id, name, count = 1) => ({ productId: id, name, note: 'Out of s
 let lines;
 let low;
 let clock;
+let orders;
 const onStale = vi.fn();
 const posts = () => adminFetch.mock.calls.filter(([, init]) => init).map(([path, init]) => [path.replace('/admin/inventory/restock-requests', ''), JSON.parse(init.body)]);
 
@@ -25,11 +26,12 @@ beforeEach(() => {
   lines = [];
   low = [];
   clock = 0;
+  orders = {};
   const now = () => new Date(Date.UTC(2026, 11, 23, 10, 0, (clock += 1))).toISOString();
   onStale.mockReset();
   adminFetch.mockReset();
   adminFetch.mockImplementation(async (path, init) => {
-    if (path.endsWith('/order-cart')) return { readAt: now(), lines };
+    if (path.endsWith('/order-cart')) return { readAt: now(), lines, ...orders };
     if (path.endsWith('/low')) return { readAt: now(), low };
     if (path.endsWith('/action')) { lines = lines.filter((l) => !path.includes(l.requestId)); return { request: { updated_at: now() } }; }
     const body = JSON.parse(init.body);
@@ -153,5 +155,34 @@ describe('the order cart', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add Synthetic spray' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Add Synthetic spray' }));
     await waitFor(() => expect(posts().at(-1)[1].sizeKey).toBe('pack:128:fl_oz'));
+  });
+
+  it('Order sends the priced lines at the total on the button, only for a store the portal can order from', async () => {
+    const SOUTH = { id: 's2', name: 'South Supply', website: 'https://south.example.com' };
+    lines = [line('a', 'Synthetic spray'), line('b', 'Synthetic gel', { costCents: null }), line('c', 'Synthetic dust', { store: SOUTH })];
+    orders = { orderStores: ['s1'], sent: [] };
+    mount({ at: '/admin/schedule?cart=1' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Order from North Supply, $94.00' }));
+    expect(screen.queryByRole('button', { name: /Order from South/ })).toBeNull();
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/inventory/order-cart/order', { method: 'POST', body: JSON.stringify({ requestIds: ['r-a'], shownCents: 9400 }) }));
+  });
+
+  it('shows how each order went, and offers nothing to buy again when the store may have it', async () => {
+    const sentLine = (id, state, rest = {}) => line(id, `Synthetic ${id}`, { state, ...rest });
+    orders = { orderStores: [], sent: [sentLine('one', 'ordered', { orderNumber: '777', paidCents: 9900 }), sentLine('two', 'check'), sentLine('three', 'stopped', { why: 'The price went up' })] };
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Orders 3' }));
+    expect(screen.getByText(/\$99\.00, order 777/)).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Check with the store, North Supply' })).queryByRole('button')).toBeNull();
+    const stopped = within(screen.getByRole('region', { name: 'Not ordered, North Supply' }));
+    expect(stopped.getByText('The price went up')).toBeTruthy();
+    fireEvent.click(stopped.getByRole('button', { name: 'Bought from North Supply by hand' }));
+    await waitFor(() => expect(posts()).toContainEqual(['/r-three/action', { action: 'mark_ordered' }]));
+  });
+
+  it('a line of several containers says its cost is for all of them', async () => {
+    lines = [line('a', 'Synthetic spray', { order: { orderSize: size, onList: 'On the list', request: { id: 'r-a', quantity: 156, count: 2 } } })];
+    mount({ at: '/admin/schedule?cart=1' });
+    expect(await screen.findByText('78 fl oz, $94.00 for 2')).toBeTruthy();
   });
 });

@@ -1,7 +1,7 @@
 /**
  * procurement/order-cart.js — the office's cart (owner 2026-12-23): the open lines of the one order list, each with the
  * store to buy it from and about what it costs, and what else is low. READ ONLY: lines are added, changed and marked
- * bought through the restock-request routes, and nothing here orders anything.
+ * bought through the restock-request routes, and sent to the store by tech-cart.js; nothing here orders anything.
  *
  * Left out: a line automatic ordering owns. Store, packs and cost are the weekly buy list's own, so the cart and the
  * alert never disagree. A line with no price is still listed, unpriced.
@@ -63,13 +63,15 @@ async function readCartLines(query, { now = new Date(), viewer = OFFICE } = {}) 
   });
 }
 
+/** The office's own open lines (`query`: product_restock_requests as prr). */
+const officeOpen = (query) => query
+  .where('prr.status', 'open')
+  // A technician's cart is theirs until they ask, and then it waits under its own Approve.
+  .where((q) => q.whereNull('prr.source').orWhereNotIn('prr.source', [...DISPATCHABLE_SOURCES, 'tech_cart']))
+  .whereNotExists(db('vendor_orders as vo').whereRaw('vo.restock_request_id = prr.id').select(db.raw('1')));
+
 async function buildOrderCart({ now = new Date() } = {}) {
-  const open = db('product_restock_requests as prr')
-    .where('prr.status', 'open')
-    // A technician's cart is theirs until they ask, and then it waits under its own Approve.
-    .where((q) => q.whereNull('prr.source').orWhereNotIn('prr.source', [...DISPATCHABLE_SOURCES, 'tech_cart']))
-    .whereNotExists(db('vendor_orders as vo').whereRaw('vo.restock_request_id = prr.id').select(db.raw('1')));
-  return { readAt: now.toISOString(), lines: await readCartLines(open, { now }) };
+  return { readAt: now.toISOString(), lines: await readCartLines(officeOpen(db('product_restock_requests as prr')), { now }) };
 }
 
 const amount = (n, unit) => `${Number(Number(n).toFixed(2))} ${unitLabel(unit)}`;
@@ -107,4 +109,4 @@ async function buildCartSuggestions({ now = new Date() } = {}) {
   return { readAt, low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }
 
-module.exports = { readCartLines, buildOrderCart, buildCartSuggestions, suggestedItems };
+module.exports = { readCartLines, officeOpen, buildOrderCart, buildCartSuggestions, suggestedItems };

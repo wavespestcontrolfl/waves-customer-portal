@@ -3222,9 +3222,9 @@ router.get('/photos', async (_req, res, next) => {
 // GET /order-cart — the open order list by store, with prices; /low adds what else is low (admin-only, read-only).
 router.get('/order-cart', requireAdmin, async (req, res, next) => {
   try {
-    const { techCartOrdersLive, readOfficeApprovals } = require('../services/procurement/tech-cart');
+    const { techCartOrdersLive, officeCartOrdersLive, readOfficeApprovals, readOfficeOrders } = require('../services/procurement/tech-cart');
     const cart = await require('../services/procurement/order-cart').buildOrderCart();
-    res.json({ ...cart, ...(techCartOrdersLive() ? { techs: await readOfficeApprovals() } : {}) });
+    res.json({ ...cart, ...(techCartOrdersLive() ? { techs: await readOfficeApprovals() } : {}), ...(officeCartOrdersLive() ? await readOfficeOrders({ lines: cart.lines }) : {}) });
   } catch (err) { next(err); }
 });
 router.get('/order-cart/low', requireAdmin, async (req, res, next) => {
@@ -3235,10 +3235,10 @@ router.get('/order-cart/low', requireAdmin, async (req, res, next) => {
 
 // The technician's own cart (services/procurement/tech-cart.js), behind GATE_TECH_CART_ORDERS. Each route acts on the
 // signed-in technician's lines only; Approve and Decline are the office's.
-const techCartRoute = (work) => async (req, res, next) => {
+const techCartRoute = (work, live = 'techCartOrdersLive') => async (req, res, next) => {
   try {
     const techCart = require('../services/procurement/tech-cart');
-    if (!techCart.techCartOrdersLive()) return res.status(404).json({ enabled: false });
+    if (!techCart[live]()) return res.status(404).json({ enabled: false });
     const requestIds = Array.isArray(req.body?.requestIds) ? req.body.requestIds : [];
     if (requestIds.length > 50 || !requestIds.every((id) => UUID_RE.test(id))) return res.status(400).json({ error: 'Invalid cart' });
     return res.json(await work(techCart, req, requestIds));
@@ -3247,6 +3247,8 @@ const techCartRoute = (work) => async (req, res, next) => {
     return next(err);
   }
 };
+// The office's own Order, behind GATE_OFFICE_CART_ORDERS: one store's lines at the total on the button.
+router.post('/order-cart/order', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.orderOfficeCart({ requestIds, shownCents: req.body.shownCents, adminId: req.technicianId }), 'officeCartOrdersLive'));
 router.get('/tech-cart', (req, res, next) => (require('../config/feature-gates').techCartOrdersLive() ? next() : res.json({ enabled: false })), techCartRoute((techCart, req) => techCart.readTechCart({ techId: req.technicianId })));
 // A line in the technician's own cart is not an ask yet, so the office hears nothing.
 router.post('/tech-cart/lines', techCartRoute((techCart, req) => require('../services/inventory-order-sizes').createOrderScreenRequest({
