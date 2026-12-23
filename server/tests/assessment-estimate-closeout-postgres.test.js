@@ -873,6 +873,17 @@ postgres('estimate sent ⇒ assessment closed (PostgreSQL, canonical completion)
       expect((await audits(assessment, AUDIT_REFUSED)).map((a) => a.metadata.code)).not.toContain('error');
     });
 
+    test('two assessments, each followed by its own booking: both close', async () => {
+      const customerId = await customer();
+      const daysAgo = (n) => addETDays(new Date(), -n);
+      const first = await visit(customerId, { status: 'confirmed', day: etDateString(daysAgo(6)) });
+      await book(customerId, { created_at: daysAgo(4) });
+      const second = await visit(customerId, { status: 'confirmed', day: etDateString(daysAgo(2)) });
+      await book(customerId);
+      expect(await sweep()).toEqual({ candidates: 2, closed: 2 });
+      expect([(await row(first)).status, (await row(second)).status]).toEqual(['completed', 'completed']);
+    });
+
     test('one booking closes the newest assessment only', async () => {
       const customerId = await customer();
       const older = await visit(customerId, { status: 'confirmed', day: etDateString(addETDays(new Date(), -3)) });

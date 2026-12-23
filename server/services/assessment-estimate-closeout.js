@@ -381,19 +381,21 @@ async function estimateForAssessment(conn, visit, { now }) {
   return null;
 }
 
-// The newest real booking the customer made inside the window, when THIS is the assessment it came out of (the newest one
-// on or before the booking's day). `sent_at` is the instant the shared rule compares, as for an estimate.
+// The newest real booking the customer made inside the window that came out of THIS assessment (the newest one on or
+// before the booking's day). `sent_at` is the instant the shared rule compares, as for an estimate.
 async function bookingForAssessment(conn, visit, { now }) {
   if (!visit.customer_id) return null;
-  const booking = await realBookings(conn('scheduled_services as b'))
+  const bookings = await realBookings(conn('scheduled_services as b'))
     .where('b.customer_id', visit.customer_id)
     .whereNot('b.id', visit.id)
     .where('b.created_at', '>=', new Date(now.getTime() - ESTIMATE_WINDOW_DAYS * 86400000))
     .orderBy('b.created_at', 'desc')
-    .first('b.id', 'b.created_at');
-  if (!booking) return null;
-  const evidence = { bookingId: booking.id, sent_at: booking.created_at };
-  return String(await matchedAssessmentId(conn, visit.customer_id, evidence)) === String(visit.id) ? evidence : null;
+    .select('b.id', 'b.created_at');
+  for (const booking of bookings) {
+    const evidence = { bookingId: booking.id, sent_at: booking.created_at };
+    if (String(await matchedAssessmentId(conn, visit.customer_id, evidence)) === String(visit.id)) return evidence;
+  }
+  return null;
 }
 
 // What closes this assessment: { evidence, refusal: null }, or why nothing does. The estimate half has its own gate.
