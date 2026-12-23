@@ -27,7 +27,8 @@ export function byStore(lines) {
   return [...groups.values()].sort((a, b) => Number(!a.store) - Number(!b.store) || (a.store?.name || '').localeCompare(b.store?.name || ''));
 }
 
-// Reads the cart, again after every change to the order list. An answer older than the newest read is dropped.
+// Reads the cart, again after every change to the order list and on coming back to the page: the other side may have
+// approved, bought or asked meanwhile. An answer older than the newest read is dropped.
 export function useCart(path, on, saves) {
   const [state, setState] = useState({ data: null, error: '' });
   const [again, setAgain] = useState(0);
@@ -39,7 +40,13 @@ export function useCart(path, on, saves) {
       .catch((err) => current && setState((had) => ({ ...had, error: err.message || 'Not loaded. Try again.' })));
     return () => { current = false; };
   }, [path, on, saves, again]);
-  return { ...state, reload: useCallback(() => setAgain((n) => n + 1), []) };
+  const reload = useCallback(() => setAgain((n) => n + 1), []);
+  useEffect(() => {
+    const back = () => { if (document.visibilityState === 'visible') reload(); };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, [reload]);
+  return { ...state, reload };
 }
 
 export function CartRow({ photoUrl, name, url, note, error, children }) {
@@ -82,7 +89,7 @@ export function StoreHead({ store, right }) {
 export function CartBar({ count, total, onOpen }) {
   if (!count) return null;
   return (
-    <div className="order-cart-bar md:hidden">
+    <div className="order-cart-bar">
       <Button variant="primary" className="w-full" onClick={onOpen}>{titled(`Cart ${count}`, total)}</Button>
     </div>
   );

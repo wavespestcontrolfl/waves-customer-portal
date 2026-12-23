@@ -57,11 +57,24 @@ const SKIP = !process.env.DATABASE_URL;
     expect(lines.Unpriced).toMatchObject({ costCents: null, store: null, url: null, amountText: '7 oz', order: { request: null } });
   });
 
-  test('what else is low, empty first, with enough containers and without what is already on the list', async () => {
+  test('what else is low, empty first, with enough containers, and what is on the list already says so', async () => {
     const { low } = await buildCartSuggestions();
-    const found = mine(low);
+    expect(mine(low).Priced.order).toMatchObject({ onList: 'On the list', request: { count: 2 } });
+    const found = mine(low.filter((item) => !item.order.onList));
     expect(Object.keys(found)).toEqual(['Empty', 'Low']);
     expect(found.Empty).toMatchObject({ note: 'Out of stock', count: 3 });
     expect(found.Low).toMatchObject({ note: '1 oz left', count: 3, order: { orderSize: { key: 'pack:10:oz' } } });
+  });
+
+  test('the spare container the weekly list plans is in the count, with or without a shortage', () => {
+    const { planGroups } = require('../services/procurement/weekly-buy-list');
+    const { suggestedItems } = require('../services/procurement/order-cart');
+    const week = (onHand) => planGroups({
+      techs: new Map([['a', { name: 'Alex Sample' }]]),
+      products: new Map([['p1', { id: 'p1', name: 'Synthetic Liquid', unit: 'fl_oz', onHand, onOrder: 0, hold: false, picked: null, pack: { pack: 128 }, countOrder: false, packLabel: '1 gal', price: 100, packCents: 10000, floorKey: 'crosscheck_plus', catalogRow: {}, pricingRows: [] }]]),
+      groups: new Map([['a', { demand: new Map([['p1', { qty: 10, unit: 'fl_oz', reasons: new Set(['pest_mix']) }]]), firstAt: '2026-12-07', unitProblems: new Set(), mixMissing: new Set(), extra: new Set(), lawnMismatch: new Set() }]]),
+    });
+    expect(suggestedItems([...week(0).values()])[0]).toMatchObject({ packs: 2, buyQty: 256 });
+    expect(suggestedItems([...week(100).values()])[0]).toMatchObject({ packs: 1, shortQty: 0, buyQty: 128 });
   });
 });

@@ -27,7 +27,7 @@ function whereActiveRestock(query, hasOrders) {
 }
 
 const { buildOrderSize, loadVerifiedPackSizes, orderAmountText } = require('./inventory-order-sizes');
-const { LIVE_RESTOCK_STATUSES } = require('./procurement/live-restock-request');
+const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART } = require('./procurement/live-restock-request');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 
@@ -224,7 +224,7 @@ function changeableRequest(requests, orderSize, { isAdmin, actorId }) {
 async function orderStateFor(productIds, viewer) {
   if (!productIds.length) return new Map();
   const cart = !viewer.isAdmin && require('../config/feature-gates').techCartOrdersLive();
-  const products = await withRequests(await orderProducts(viewer.isAdmin).whereIn('pc.id', productIds));
+  const products = await withRequests(await orderProducts(viewer.isAdmin).whereIn('pc.id', productIds), viewer);
   return new Map(await Promise.all(products.map(async ({ product, orderSize, requests }) => [String(product.id), {
     orderSize, onList: onListLabel(requests, viewer), request: changeableRequest(requests, orderSize, viewer),
     photoUrl: await require('./product-photos').photoFor(product),
@@ -232,8 +232,8 @@ async function orderStateFor(productIds, viewer) {
   }])));
 }
 
-// Each product with its size and its live requests.
-async function withRequests(products) {
+// Each product with its size and its live requests. A line someone else has not sent from their cart is not one yet.
+async function withRequests(products, viewer) {
   if (!products.length) return [];
   const ids = products.map((product) => product.id);
   const [packSizes, live] = await Promise.all([
@@ -244,12 +244,13 @@ async function withRequests(products) {
   return products.map((product) => ({
     product,
     orderSize: buildOrderSize(product, packSizes[product.id] || null),
-    requests: live.filter((row) => row.product_id === product.id),
+    requests: live.filter((row) => row.product_id === product.id
+      && (row.source !== SOURCE_TECH_CART || row.cart_state || row.created_by === viewer.actorId)),
   }));
 }
 
 async function decorateOrderProducts(products, viewer) {
-  return (await withRequests(products)).map(({ product, orderSize, requests }) => {
+  return (await withRequests(products, viewer)).map(({ product, orderSize, requests }) => {
     const onHand = product.inventory_on_hand != null ? Number(product.inventory_on_hand) : null;
     return {
       id: product.id,

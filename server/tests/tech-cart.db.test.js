@@ -103,7 +103,25 @@ const SKIP = !process.env.DATABASE_URL;
     await techCart.decideCart({ requestIds: [no], approve: false, adminId: other });
     expect([(await row(big)).source, (await row(hand)).source, (await row(no)).status]).toEqual(['cart_order', 'tech_order_ask', 'cancelled']);
     expect((await buildOrderCart()).lines.map((l) => l.requestId)).toContain(hand);
+    expect((await techCart.readTechCart({ techId: tech })).lines.find((l) => l.requestId === hand)).toMatchObject({ state: 'approved' });
     expect((await techCart.readOfficeApprovals()).spent).toEqual([{ techId: tech, name: 'Sam Example', cents: 62000 }]);
+  });
+
+  test('a line nobody sent yet does not stop anyone else; once sent, a second order of it waits for the office', async () => {
+    const { findLiveRestockRequest } = require('../services/procurement/live-restock-request');
+    const { orderStateFor } = require('../services/inventory-restock-queue');
+    const mine = await put(50);
+    const productId = (await row(mine)).product_id;
+    expect(await findLiveRestockRequest(mockTrx, productId)).toBeUndefined();
+    expect(await findLiveRestockRequest(mockTrx, productId, { preferActorId: other })).toBeUndefined();
+    expect((await findLiveRestockRequest(mockTrx, productId, { preferActorId: tech })).id).toBe(mine);
+    expect((await orderStateFor([productId], { isAdmin: false, actorId: other })).get(productId)).toMatchObject({ onList: null, request: null });
+    const theirs = randomUUID();
+    await mockTrx('product_restock_requests').insert({ id: theirs, product_id: productId, status: 'open', source: 'tech_cart', requested_quantity: 10, unit: 'fl_oz', created_by: other, created_by_name: 'Jo Example' });
+    expect((await order(mine)).state).toBe('approved');
+    expect((await findLiveRestockRequest(mockTrx, productId)).id).toBe(mine);
+    expect(await techCart.orderCart({ requestIds: [theirs], techId: other, techName: 'Jo Example' })).toEqual({ state: 'asked', why: 'on_order' });
+    expect(await techCart.decideCart({ requestIds: [theirs], approve: true, adminId: tech })).toEqual({ state: 'approved', byPortal: false });
   });
 
   test("a second tap, someone else's line, or a mix of stores is refused", async () => {
@@ -155,6 +173,20 @@ const SKIP = !process.env.DATABASE_URL;
       expect(ledger).toMatchObject({ status: 'placed', external_order_number: 'TEST-1', amount_cents: 21400 });
       expect((await row(id)).status).toBe('ordered');
       expect(await spentBy(tech)).toBe(21400);
+    });
+
+    test('a store whose total only comes from a past order never gets a cart line', async () => {
+      const { dispatchRestockOrder, _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
+      const siteOne = (await mockTrx('vendors').select('id', 'name', 'code')).find((vendor) => adapterKeyFor(vendor) === 'siteone');
+      mockStores.add(siteOne.id);
+      const id = await put(100, { store: siteOne.id });
+      await order(id);
+      const place = jest.fn();
+      const adapters = { siteone: { key: 'siteone', configured: () => true, bindingQuote: jest.fn(), place } };
+      await dispatchRestockOrder(id, { conn: mockTrx, adapters, env, notify: jest.fn(async () => ({ id: randomUUID() })) });
+      expect(place).not.toHaveBeenCalled();
+      expect(adapters.siteone.bindingQuote).not.toHaveBeenCalled();
+      expect(await mockTrx('vendor_orders').where({ restock_request_id: id })).toEqual([]);
     });
 
     test('checkout above what was approved places nothing and goes to the office', async () => {

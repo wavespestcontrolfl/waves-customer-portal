@@ -18,6 +18,9 @@ function StoreLines({ lines, right, cart, stockOrders, children }) {
   );
 }
 
+// Why the button says Ask. A store bought by hand, or a missing price, is the office's to sort out.
+const WHY_ASK = { over_limit: 'Over the limit', on_order: 'Already asked for' };
+
 function TechCartDialog({ cart, stockOrders, onClose }) {
   const [sending, setSending] = useState(null);
   const [error, setError] = useState('');
@@ -49,7 +52,7 @@ function TechCartDialog({ cart, stockOrders, onClose }) {
           const { why } = group.lines[0];
           const word = why ? 'Ask' : 'Order';
           return (
-            <StoreLines key={group.key} lines={group.lines} right={why === 'over_limit' ? 'Over the limit' : ''} cart={cart} stockOrders={stockOrders}>
+            <StoreLines key={group.key} lines={group.lines} right={WHY_ASK[why] || ''} cart={cart} stockOrders={stockOrders}>
               <Button variant="primary" className="w-full" loading={sending === group.key} disabled={sending != null} aria-label={`${word} from ${group.store?.name || 'no store'}`} onClick={() => send(group)}>{word}</Button>
             </StoreLines>
           );
@@ -69,7 +72,7 @@ export default function TechCart({ stockOrders }) {
   if (!cart.data?.lines) return null;
   return (
     <UiSurface density="touch">
-      <CartBar count={cart.data.lines.length} total="" onOpen={() => setOpen(true)} />
+      <CartBar count={cart.data.lines.length} total="" onOpen={() => { cart.reload(); setOpen(true); }} />
       {open && <TechCartDialog cart={cart} stockOrders={stockOrders} onClose={() => setOpen(false)} />}
     </UiSurface>
   );

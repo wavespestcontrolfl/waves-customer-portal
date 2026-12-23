@@ -1,6 +1,9 @@
 /* The Cart button sits just above the phone's tab bar; the page keeps the same room at its end. */
 .order-cart-bar { height: 60px; }
 .order-cart-bar > button { position: fixed; left: 16px; right: 16px; bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 8px); z-index: 80; width: auto; }
+@media (min-width: 768px) {
+  .order-cart-bar > button { left: auto; right: 24px; bottom: 24px; }
+}
 .order-cart-store + .order-cart-store { margin-top: 24px; }
 .order-cart-title { flex: 1; min-width: 0; margin: 0; font-size: 18px; font-weight: 500; line-height: 1.35; color: var(--text-primary); }
 .order-cart-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; font-size: 14px; line-height: 1.45; }

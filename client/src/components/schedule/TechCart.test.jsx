@@ -59,6 +59,19 @@ describe('the technician cart', () => {
     expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Close']);
   });
 
+  it('shows what the office decided meanwhile, on opening the cart and on coming back to the page', async () => {
+    const sent = (state) => line('a', 'Synthetic spray', { state, order: { cart: true, orderSize: size, onList: 'Asked', request: null } });
+    tech([sent('asked')]);
+    mount(false);
+    const button = await screen.findByRole('button', { name: 'Cart 1' });
+    tech([sent('approved')]);
+    fireEvent.click(button);
+    expect(await screen.findByText('Ordering')).toBeTruthy();
+    tech([sent('ordered')]);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(await screen.findByText('Ordered')).toBeTruthy();
+  });
+
   it('Add on the schedule fills the cart, then minus and plus change the same line', async () => {
     tech([]);
     const item = { productId: 'a', name: 'Synthetic spray', note: 'Low', share: 0.2, order: { cart: true, orderSize: size, onList: null, request: null } };
