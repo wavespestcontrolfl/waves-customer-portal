@@ -6,11 +6,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import protocols from "../../../../server/config/protocols.json";
 import { pestTankPatches } from "../../lib/fast-complete-dosage";
 import { fillAmounts } from "../../lib/pest-tank-plan";
-import { pestTanks, pickedFeetByStop } from "../../lib/pest-tanks";
+import { pestTanks, pickedFeetByStop, shownFeetByStop } from "../../lib/pest-tanks";
 import { visitProtocolForAsk } from "../../lib/visit-product-rates";
 import PestMixSheet, { usePickedHomeFeet } from "./PestMixSheet";
 
-afterEach(() => { cleanup(); pickedFeetByStop.clear(); });
+afterEach(() => { cleanup(); pickedFeetByStop.clear(); shownFeetByStop.clear(); });
 
 const rowsOf = (visit) => protocols.pest.visits.find((v) => v.visit === visit).mixRates.map((row) => ({ ...row, productId: row.product }));
 const HOUSE = rowsOf(1);
@@ -112,9 +112,10 @@ describe("the pest mix sheet", () => {
 
   it("keeps the picked size for this stop's close-out, and never for another stop", () => {
     show(cardWith());
+    expect(shownFeetByStop.get("visit-1")).toBe(220); // the home's own, before any tap
     fireEvent.click(section(TAURUS).getByRole("button", { name: "400 ft" }));
-    expect(pickedFeetByStop.get("visit-1")).toBe(400);
-    expect(pickedFeetByStop.has("visit-2")).toBe(false);
+    expect(shownFeetByStop.get("visit-1")).toBe(400);
+    expect(shownFeetByStop.has("visit-2")).toBe(false);
     cleanup();
     show(cardWith());
     expect(section(TAURUS).getByRole("button", { name: "400 ft" })).toHaveAttribute("aria-pressed", "true");

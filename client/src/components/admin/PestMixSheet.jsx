@@ -1,8 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Button, UiSurface } from "../ui";
 import { visitProductRates } from "../../lib/visit-product-rates";
 import { fillAmounts, pestTankPlan } from "../../lib/pest-tank-plan";
-import { gallonsText, pickedFeetByStop, pickerFeet, tankFills } from "../../lib/pest-tanks";
+import { gallonsText, pickedFeetByStop, pickerFeet, shownFeetByStop, tankFills } from "../../lib/pest-tanks";
 import { IfSeenRow, Line, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 
 // A general pest stop as orders, like the tree & shrub one. The full product cards (`children`) stay one tap below.
@@ -43,7 +43,6 @@ function sortProducts(card, plan) {
   return { sold: card.products.filter((product) => product.governed), added: rest.filter(isAdded), ifSeen: rest.filter((product) => !isAdded(product)) };
 }
 
-// Read by the panel, so Waves AI hears the pick too.
 export function usePickedHomeFeet(service) {
   const [, redraw] = useState();
   return { picked: pickedFeetByStop.get(service?.id) ?? null, onPick: (feet) => redraw(pickedFeetByStop.set(service?.id, feet) && {}) };
@@ -67,6 +66,7 @@ export default function PestMixSheet({ card, colors, picked = null, onPick, chil
   const [spot, setSpot] = useState(SPOT_TANKS[0]);
   const [details, setDetails] = useState(false);
   const plan = pestTankPlan(card, picked);
+  useEffect(() => { if (plan) shownFeetByStop.set(card.serviceId, plan.feet); });
   if (!plan) return children;
   const { sold, added, ifSeen } = sortProducts(card, plan);
   const mixes = ifSeen.some((product) => visitProductRates(card.protocol, product).some((rate) => rate.tank));
