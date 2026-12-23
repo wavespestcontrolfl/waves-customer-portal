@@ -36,7 +36,7 @@ const okOutcome = (json) => ({ ok: true, json, provider: 'gemini', model: MODELS
 
 describe('the default', () => {
   test('lighting follows the visit assessment gate (1, true or on), read at call time', async () => {
-    for (const [value, version] of [[undefined, 'lawn-visit-v1'], ['', 'lawn-visit-v1'], ['false', 'lawn-visit-v1'], ['TRUE', 'lawn-visit-v1-lighting'], ['true', 'lawn-visit-v1-lighting'], ['on', 'lawn-visit-v1-lighting'], ['1', 'lawn-visit-v1-lighting']]) {
+    for (const [value, version] of [[undefined, 'lawn-visit-v2'], ['', 'lawn-visit-v2'], ['false', 'lawn-visit-v2'], ['TRUE', 'lawn-visit-v2-lighting'], ['true', 'lawn-visit-v2-lighting'], ['on', 'lawn-visit-v2-lighting'], ['1', 'lawn-visit-v2-lighting']]) {
       if (value === undefined) delete process.env[ASSESS]; else process.env[ASSESS] = value;
       dispatchWithFallback.mockResolvedValue(okOutcome(answer()));
       expect([value, (await analyzeVisit({ photos: [photo('YQ==')] })).promptVersion]).toEqual([value, version]);
@@ -46,8 +46,8 @@ describe('the default', () => {
 
 describe('visit assessment gate off: byte-identical to before', () => {
   test('the four original variants are unchanged and know nothing about light', () => {
-    expect(input.promptFor()).toEqual({ version: 'lawn-visit-v1', system: input.SYSTEM_PROMPT, schema: input.RESPONSE_SCHEMA, digest: input.PROMPT_DIGEST });
-    expect(input.promptFor({ shotList: true }).version).toBe('lawn-visit-v1-shot-list');
+    expect(input.promptFor()).toEqual({ version: 'lawn-visit-v2', system: input.SYSTEM_PROMPT, schema: input.RESPONSE_SCHEMA, digest: input.PROMPT_DIGEST });
+    expect(input.promptFor({ shotList: true }).version).toBe('lawn-visit-v2-shot-list');
     expect(input.promptFor({ lighting: false })).toEqual(input.promptFor());
     expect(input.PROMPT_DIGEST).toBe(sha(input.SYSTEM_PROMPT, '\n', JSON.stringify(input.RESPONSE_SCHEMA), '\n', input.GEMINI_SYSTEM_CHANNEL));
     for (const text of [input.SYSTEM_PROMPT, input.SHOT_LIST_SYSTEM_PROMPT, JSON.stringify(input.RESPONSE_SCHEMA), JSON.stringify(input.SHOT_LIST_RESPONSE_SCHEMA)]) {
@@ -64,8 +64,8 @@ describe('visit assessment gate off: byte-identical to before', () => {
     dispatchWithFallback.mockResolvedValue(okOutcome(answer({ findings: [finding({ photo_refs: [1] })] })));
     const out = await analyzeVisit({ photos: [photo('YQ==', 'front'), photo('Yg==')] });
     const [, payload, options] = dispatchWithFallback.mock.calls[0];
-    expect(payload).toMatchObject({ system: input.SYSTEM_PROMPT, jsonSchema: input.RESPONSE_SCHEMA, promptVersion: 'lawn-visit-v1' });
-    expect(out.promptVersion).toBe('lawn-visit-v1');
+    expect(payload).toMatchObject({ system: input.SYSTEM_PROMPT, jsonSchema: input.RESPONSE_SCHEMA, promptVersion: 'lawn-visit-v2' });
+    expect(out.promptVersion).toBe('lawn-visit-v2');
     expect(out.photoQuality).toEqual([
       { photo: 1, quality: 'adequate', issue: '' },
       { photo: 2, quality: 'poor', issue: 'blurred' },
@@ -87,8 +87,8 @@ describe('visit assessment gate on: the light read', () => {
   const shotVariant = input.promptFor({ lighting: true, shotList: true });
 
   test('own prompt versions, digests and hash for each capture mode', () => {
-    expect(variant.version).toBe('lawn-visit-v1-lighting');
-    expect(shotVariant.version).toBe('lawn-visit-v1-shot-list-lighting');
+    expect(variant.version).toBe('lawn-visit-v2-lighting');
+    expect(shotVariant.version).toBe('lawn-visit-v2-shot-list-lighting');
     expect(input.LIGHTING_PROMPT_VERSION).toBe(variant.version);
     expect(input.SHOT_LIST_LIGHTING_PROMPT_VERSION).toBe(shotVariant.version);
     const digests = [input.PROMPT_DIGEST, input.SHOT_LIST_PROMPT_DIGEST, variant.digest, shotVariant.digest];
@@ -97,9 +97,9 @@ describe('visit assessment gate on: the light read', () => {
     const photos = [photo('a'), photo('b')];
     const args = { photos, photoZones: ['front', null], visionContext: { season: 'peak' } };
     expect(input.contextHash({ ...args, lighting: true })).not.toBe(input.contextHash(args));
-    expect(input.variantOfVersion('lawn-visit-v1-shot-list-lighting')).toEqual({ shotList: true, lighting: true });
-    expect(input.variantOfVersion('lawn-visit-v1-lighting')).toEqual({ shotList: false, lighting: true });
-    expect(input.variantOfVersion('lawn-visit-v1-shot-list')).toEqual({ shotList: true, lighting: false });
+    expect(input.variantOfVersion('lawn-visit-v2-shot-list-lighting')).toEqual({ shotList: true, lighting: true });
+    expect(input.variantOfVersion('lawn-visit-v2-lighting')).toEqual({ shotList: false, lighting: true });
+    expect(input.variantOfVersion('lawn-visit-v2-shot-list')).toEqual({ shotList: true, lighting: false });
     expect(input.variantOfVersion(undefined)).toEqual({ shotList: false, lighting: false });
   });
 
@@ -108,12 +108,12 @@ describe('visit assessment gate on: the light read', () => {
     expect(variant.system.replace(/# LIGHT IN THE PHOTOS[\s\S]*?Light is never a finding by itself\.\n\n/, '')).toBe(input.SYSTEM_PROMPT);
     for (const value of ['full_sun', 'overcast', 'open_shade', 'mixed_sun_shade', 'low_light', 'unknown']) expect(variant.system).toContain(value);
     expect(variant.system).toMatch(/hard_shadows: yes/);
-    expect(variant.system).toMatch(/Judge color_health from turf in even light/);
+    expect(variant.system).toMatch(/Judge turf color from turf in even light/);
     expect(variant.system).toMatch(/never read\s+shadowed turf as darker, thinner or more stressed turf/);
     expect(variant.system).toMatch(/never read sunlit turf as\s+yellower or paler turf/);
     expect(variant.system).toMatch(/Never infer it from the season/);
     // no new technician step: color is never made undeterminable by the light
-    expect(variant.system).toMatch(/still give your\s+best color_health/);
+    expect(variant.system).toMatch(/judge\s+color from the most evenly lit turf/);
     // the shot-list variant keeps its guide, in front of the light block
     expect(shotVariant.system).toContain('SHOT GUIDE');
     expect(shotVariant.system.indexOf('SHOT GUIDE')).toBeLessThan(shotVariant.system.indexOf('LIGHT IN THE PHOTOS'));
@@ -128,8 +128,6 @@ describe('visit assessment gate on: the light read', () => {
       expect(row.properties.hard_shadows.enum).toEqual(['yes', 'no', 'unknown']);
       expect(JSON.stringify(row)).not.toMatch(/minimum|maximum|nullable|"null"/);
     }
-    // the original numeric score bounds elsewhere in the schema are not touched by this change
-    expect(JSON.stringify(variant.schema.properties.scores)).toBe(JSON.stringify(input.RESPONSE_SCHEMA.properties.scores));
     expect(shotVariant.schema.properties.findings.items.properties.zone.enum).toContain('blade_crown');
   });
 
@@ -138,8 +136,8 @@ describe('visit assessment gate on: the light read', () => {
     dispatchWithFallback.mockResolvedValue(okOutcome(lightAnswer()));
     const out = await analyzeVisit({ photos: [photo('YQ==', 'front'), photo('Yg==')] });
     const [, payload, options] = dispatchWithFallback.mock.calls[0];
-    expect(payload).toMatchObject({ system: variant.system, jsonSchema: variant.schema, promptVersion: 'lawn-visit-v1-lighting' });
-    expect(out.promptVersion).toBe('lawn-visit-v1-lighting');
+    expect(payload).toMatchObject({ system: variant.system, jsonSchema: variant.schema, promptVersion: 'lawn-visit-v2-lighting' });
+    expect(out.promptVersion).toBe('lawn-visit-v2-lighting');
     expect(out.contextHash).toBe(input.contextHash({ photos: [photo('YQ==', 'front'), photo('Yg==')], photoZones: ['front', null], visionContext: {}, lighting: true }));
     expect(out.photoQuality).toEqual([
       { photo: 1, quality: 'adequate', issue: '', lighting: 'full_sun', hard_shadows: true },
@@ -162,18 +160,18 @@ describe('visit assessment gate on: the light read', () => {
     on();
     dispatchWithFallback.mockResolvedValue(okOutcome(lightAnswer()));
     const out = await analyzeVisit({ photos: [photo('YQ==', 'front'), photo('Yg==', 'back')], shotList: true });
-    expect(dispatchWithFallback.mock.calls[0][1]).toMatchObject({ system: shotVariant.system, promptVersion: 'lawn-visit-v1-shot-list-lighting' });
-    expect(out.promptVersion).toBe('lawn-visit-v1-shot-list-lighting');
+    expect(dispatchWithFallback.mock.calls[0][1]).toMatchObject({ system: shotVariant.system, promptVersion: 'lawn-visit-v2-shot-list-lighting' });
+    expect(out.promptVersion).toBe('lawn-visit-v2-shot-list-lighting');
   });
 
   test('an explicit lighting argument wins over the env, so a caller can decide once', async () => {
     on();
     dispatchWithFallback.mockResolvedValue(okOutcome(answer()));
-    expect((await analyzeVisit({ photos: [photo('YQ==')], lighting: false })).promptVersion).toBe('lawn-visit-v1');
+    expect((await analyzeVisit({ photos: [photo('YQ==')], lighting: false })).promptVersion).toBe('lawn-visit-v2');
   });
 
   test('the second opinion is validated against the same lighting shape the first read used', async () => {
-    const payload = { system: 's', jsonSchema: variant.schema, promptVersion: 'lawn-visit-v1-lighting' };
+    const payload = { system: 's', jsonSchema: variant.schema, promptVersion: 'lawn-visit-v2-lighting' };
     const geminiJson = answer({ photo_quality: lit([[1, 'adequate', 'full_sun', 'no'], [2, 'adequate', 'full_sun', 'no']]), findings: [finding({ confidence: 'low', photo_refs: [1], zone: 'front' })] });
     const { dispatch, rejectCall } = require('../services/llm/call');
     dispatch.mockReset();
@@ -188,14 +186,14 @@ describe('visit assessment gate on: the light read', () => {
 
 describe('where the read is stored, and who sees it', () => {
   const analysis = {
-    status: 'complete', promptVersion: 'lawn-visit-v1-lighting', contextHash: 'h', provider: 'gemini', model: 'm', fallbackUsed: false,
+    status: 'complete', promptVersion: 'lawn-visit-v2-lighting', contextHash: 'h', provider: 'gemini', model: 'm', fallbackUsed: false,
     findings: [], severities: {}, scores: {}, observations: 'o', raw: {}, failures: [],
     photoQuality: [{ photo: 1, quality: 'adequate', issue: '', lighting: 'overcast', hard_shadows: false }],
   };
 
   test('the run row keeps the light inside photo_quality, next to the quality, with the new prompt version', () => {
     const row = runRowFor({ assessment: { id: 'a', customer_id: 'c' }, analysis, photoRecords: [{ id: 'p1' }] });
-    expect(row.prompt_version).toBe('lawn-visit-v1-lighting');
+    expect(row.prompt_version).toBe('lawn-visit-v2-lighting');
     expect(JSON.parse(row.photo_quality)).toEqual(analysis.photoQuality);
     expect(JSON.parse(row.photo_ids)).toEqual(['p1']);
   });

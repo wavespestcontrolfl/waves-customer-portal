@@ -1771,6 +1771,21 @@ const SERVICE_CONTACT_PARTS = [
 // check and must read as a phone number; an email takes the primary email's
 // normalization and must look like an address. Returns the first problem as
 // { error, field } (field = the request body key), else null.
+// The second phone the office typed, stored the way every other number is; a number nobody could dial is refused.
+function normalizeSecondPhone(updates) {
+  const value = updates.secondary_phone;
+  if (value === undefined) return null;
+  const field = 'secondaryPhone';
+  if (value !== null && typeof value !== 'string') return { error: 'Second phone must be text.', field };
+  const typed = cleanText(value);
+  // A typed country code is kept: the US rule would turn another country's number into a different one.
+  updates.secondary_phone = typed && (typed.startsWith('+') ? require('../utils/phone').toE164(typed) : normalizeContactPhone(typed)) || null;
+  if (!updates.secondary_phone) return null;
+  const problem = contactPhoneProblem(value);
+  if (problem) return { error: problem, field };
+  return require('../utils/phone').isLikelyE164(updates.secondary_phone) ? null : { error: `${cleanText(value)} is not a valid phone number for the second phone.`, field };
+}
+
 function normalizeChangedServiceContacts(updates, before) {
   const { isLikelyE164 } = require('../utils/phone');
   for (const slot of SERVICE_CONTACT_SLOTS) {
@@ -1793,7 +1808,7 @@ function normalizeChangedServiceContacts(updates, before) {
       if (updates[column].length > max) return { error: `${slot.label} ${part} must be ${max} characters or fewer.`, field };
     }
   }
-  return null;
+  return normalizeSecondPhone(updates);
 }
 
 const ADMIN_NOTIFICATION_PREF_BOOLEAN_FIELDS = [
@@ -4571,9 +4586,8 @@ const customerUpdateHandler = async (req, res, next) => {
           // can't fully see. Advisory-then-rows puts both paths in one
           // order (comms → combined → rows here); the later release call
           // re-acquires re-entrantly.
-          if (updates.payer_id) {
-            await require('../services/pay-combined').lockCombinedCustomers(trx, [String(req.params.id)]);
-          }
+          await require('../services/call-second-phone').lockSecondPhone(trx, updates);
+          if (updates.payer_id) await require('../services/pay-combined').lockCombinedCustomers(trx, [String(req.params.id)]);
           // Serialize overlapping address edits on the same customer: the row
           // lock makes a second editor WAIT, and before/after are re-derived
           // from the locked row — a pre-transaction 'before' from the losing
@@ -4674,7 +4688,9 @@ const customerUpdateHandler = async (req, res, next) => {
             impliedLaneStamp = impliedMonthlyStampForWrite(lockedBefore, { ...lockedBefore, ...updates });
             if (impliedLaneStamp) updates.billing_mode = impliedLaneStamp;
           }
-          const lockedAfter = { ...lockedBefore, ...updates };
+          // A save that names the second phone carries the office's name on it, in this same write; that is what lets
+          // the number name the customer on a call (call-second-phone.js).
+          const lockedAfter = { ...lockedBefore, ...require('../services/call-second-phone').stampStaffSave(updates, lockedBefore, req.technicianId) };
           committedBefore = lockedBefore;
           committedAfter = lockedAfter;
           // Assigning an email serializes against a customer-merge UNDO
