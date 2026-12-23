@@ -157,12 +157,12 @@ function Conflict({ note, onKeep, onCancel }) {
   );
 }
 
-function SavedNote({ note, onEdit }) {
+function SavedNote({ note, busy, onEdit }) {
   return (
     <div className="ask-bar__panel">
       <div className="ask-bar__title">
         <span>{byline(note)}</span>
-        <button type="button" className="ask-bar__quiet u-focus-ring" onClick={onEdit}>Edit</button>
+        <button type="button" className="ask-bar__quiet u-focus-ring" onClick={onEdit} disabled={busy}>Edit</button>
       </div>
       <p style={{ fontSize: 16, lineHeight: 1.5, margin: 0, whiteSpace: 'pre-wrap' }}>{note.body}</p>
     </div>
@@ -330,7 +330,7 @@ export default function HomeNoteSection({ request, path, stopKey, services, bySe
           photos={{ ...photos, list: load.photos }}
           mic={{ key: `${homeKey}:${draft.ended}`, serviceId: visitId, context: micContext }}
         >
-          {load.note && !editing && <SavedNote note={load.note} onEdit={edit.edit} />}
+          {load.note && !editing && <SavedNote note={load.note} busy={state.busy} onEdit={edit.edit} />}
           {load.photos && <HomeNotePhotos key={homeKey} photos={load.photos} busy={photos.busy} error={photos.error} onRemove={photos.remove} />}
         </NoteBar>
       )}

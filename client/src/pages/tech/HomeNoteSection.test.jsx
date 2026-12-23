@@ -2,7 +2,7 @@
 // "About this home": read, add, edit, the stale-save notice, and the quiet states. Staff only; the customer never sees it.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import HomeNoteSection, { homeNoteFor } from './HomeNoteSection';
 
@@ -54,6 +54,20 @@ describe('HomeNoteSection (office page: reads its own path)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts(request)).toHaveLength(2));
     expect(puts(request).map(([, options]) => JSON.parse(options.body).body)).toEqual([`${NOTE.body}\nKnock first.`, 'Their newer text\nKnock first.']);
+  });
+
+  it('Edit waits for a save in progress, so its answer is never lost', async () => {
+    let finish;
+    const request = vi.fn((_path, options) => (options?.method === 'PUT'
+      ? new Promise((resolve) => { finish = resolve; })
+      : Promise.resolve({ note: NOTE, editable: true, customerId: CUSTOMER })));
+    render(<HomeNoteSection request={request} path={PATH} />);
+    fireEvent.change(await screen.findByLabelText('About this home'), { target: { value: 'Knock first.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
+    await act(async () => finish({ note: { ...NOTE, body: 'Knock first, saved.', revision: 9 } }));
+    expect(screen.getByText('Knock first, saved.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled();
   });
 
   it('Edit brings along the words already typed', async () => {
