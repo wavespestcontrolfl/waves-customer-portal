@@ -27,7 +27,6 @@ function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, buying }) {
   const priced = lines.filter((line) => line.costCents != null && !line.plusShipping);
   const saving = priced.some((line) => stockOrders.stateOf({ ...line, ordersReadAt: readAt }).busy);
   const byPortal = Boolean(onOrder) && priced.length > 0;
-  const byHand = byPortal ? 'secondary' : 'primary';
   return (
     <section aria-label={name} className="order-cart-store">
       <StoreHead store={store} right={totalText(lines)} />
@@ -35,8 +34,8 @@ function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, buying }) {
       {byPortal && <Button variant="primary" className="mb-2 w-full" loading={buying === `order:${group.key}`} disabled={Boolean(buying) || saving} aria-label={`Order from ${name}, ${totalText(priced)}`} onClick={() => onOrder(group, priced)}>{titled('Order', totalText(priced))}</Button>}
       {/* Open is on the right, where Add was: a second tap that lands late opens the store and never marks anything bought. */}
       <div className="flex gap-2">
-        <Button variant={byHand} className="flex-1" loading={buying === lines[0].requestId} disabled={Boolean(buying)} aria-label={`Bought from ${name}`} onClick={() => onBought(lines)}>Bought</Button>
-        {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name}`} className={buttonStyles({ variant: byHand, density, className: 'flex-1 no-underline' })}>Open</a>}
+        <Button variant="primary" className="flex-1" loading={buying === lines[0].requestId} disabled={Boolean(buying)} aria-label={`Bought from ${name}`} onClick={() => onBought(lines)}>Bought</Button>
+        {href && <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${name}`} className={buttonStyles({ variant: 'primary', density, className: 'flex-1 no-underline' })}>Open</a>}
       </div>
     </section>
   );
