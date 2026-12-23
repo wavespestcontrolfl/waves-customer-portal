@@ -4809,7 +4809,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
     // "This mode never mints" for both invoice deciders below: a formless
     // closeout (the issued-invoice closeout, whose invoice IS the visit's, or a
-    // no-treatment closeout), a station sheet's inspection only and a system quiet closeout (nobody's bill).
+    // no-treatment closeout), a bait station inspection only and a system quiet closeout (nobody's bill).
     const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
