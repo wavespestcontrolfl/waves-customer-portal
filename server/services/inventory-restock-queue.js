@@ -223,7 +223,7 @@ async function orderStateFor(productIds, viewer) {
   const products = await withRequests(await orderProducts(viewer.isAdmin).whereIn('pc.id', productIds));
   return new Map(await Promise.all(products.map(async ({ product, orderSize, requests }) => [String(product.id), {
     orderSize, onList: onListLabel(requests, viewer), request: changeableRequest(requests, orderSize, viewer),
-    photoUrl: await require('./product-photos').productPhotoUrl(product.photo_s3_key),
+    photoUrl: await require('./product-photos').photoFor(product),
   }])));
 }
 

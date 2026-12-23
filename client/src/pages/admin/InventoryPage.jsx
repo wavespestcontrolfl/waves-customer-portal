@@ -1935,7 +1935,7 @@ export function ProductsTab({
     try {
       const linked = initialProductId && !query ? `&productId=${encodeURIComponent(initialProductId)}` : "";
       const pData = await adminFetch(
-        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}${LIST_FILTERS[filter] || ""}${linked}`,
+        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}&photos=1${LIST_FILTERS[filter] || ""}${linked}`,
       );
       if (sequence !== loadSequence.current) return;
       const rows = pData.products || [];

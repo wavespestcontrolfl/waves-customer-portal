@@ -6,6 +6,7 @@ const sharp = require('sharp');
 const db = require('../models/db');
 const logger = require('./logger');
 const PhotoService = require('./photos');
+const { productThumb } = require('./product-thumbs');
 const { validateStaffPhotoUpload } = require('../utils/staff-upload-validation');
 
 const MAX_PX = 480;
@@ -23,6 +24,9 @@ async function productPhotoUrl(key) {
     return null;
   });
 }
+
+// What a staff screen shows for a catalog row: the office's own photo, else our starter picture, else nothing.
+const photoFor = async (product) => await productPhotoUrl(product.photo_s3_key) || productThumb(product.name);
 
 // Upright, small, and without the location a phone writes into the file.
 async function smallPhoto(file) {
@@ -54,4 +58,4 @@ async function setProductPhoto(productId, file) {
   return { photoUrl: await productPhotoUrl(key) };
 }
 
-module.exports = { productPhotoUrl, setProductPhoto };
+module.exports = { photoFor, productPhotoUrl, setProductPhoto };

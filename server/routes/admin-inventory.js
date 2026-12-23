@@ -1076,7 +1076,9 @@ router.get('/', async (req, res, next) => {
 
     res.json({
       products: await Promise.all(products.map(async (p) => {
-        const mapped = { ...mapProduct(p, pricingMap[p.id] || []), photoUrl: await productPhotos.productPhotoUrl(p.photo_s3_key) };
+        // Only the Products tab shows pictures; every picker reads this list too.
+        const photo = req.query.photos === '1' ? { photoUrl: await productPhotos.photoFor(p) } : {};
+        const mapped = { ...mapProduct(p, pricingMap[p.id] || []), ...photo };
         return isAdminRequest ? mapped : stripOwnerPricing(mapped);
       })),
       total: parseInt(totalCount),
