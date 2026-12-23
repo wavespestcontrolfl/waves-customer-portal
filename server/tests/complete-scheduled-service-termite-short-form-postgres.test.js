@@ -99,11 +99,11 @@ async function cleanup(f) {
   await mockPg('customers').where({ id: f.customerId }).del().catch(() => {});
 }
 
-const complete = (f, values, products = [], type = 'termite_treatment') => require('../services/complete-scheduled-service').completeScheduledService({
+const complete = (f, values, products = [], type = 'termite_treatment', quoted = undefined) => require('../services/complete-scheduled-service').completeScheduledService({
   serviceId: f.serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null },
   body: {
     visitOutcome: 'completed', technicianNotes: 'Foamed the void.', products, completionPhotos: [], customerInteraction: 'not_home', techTips: [],
-    structuredFindings: { type, values }, sendCompletionSms: false, requestReview: false,
+    structuredFindings: { type, values, quoted }, sendCompletionSms: false, requestReview: false,
   },
 });
 
@@ -150,7 +150,10 @@ postgres('the termite short forms, through the real completion', () => {
     try {
       expect((await complete(f, { ...values, inspection_notice_affixed: 'No' }, [], 'termite_inspection')).status).toBe(400);
       expect(await mockPg('service_records').where({ scheduled_service_id: f.serviceId })).toEqual([]);
-      const out = await complete(f, values, [], 'termite_inspection');
+      // Text the app quoted from the note takes the full customer-copy screen.
+      const unsafe = await complete(f, { ...values, treatment_recommendation: 'Recommend a non-toxic treatment.' }, [], 'termite_inspection', ['treatment_recommendation']);
+      expect([unsafe.status, unsafe.body.code]).toEqual([422, 'typed_recommendations_banned_copy']);
+      const out = await complete(f, { ...values, treatment_recommendation: 'Recommend a liquid treatment.' }, [], 'termite_inspection', ['treatment_recommendation']);
       expect(out.body).not.toHaveProperty('code');
       expect(out.status).toBe(200);
       const record = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first();

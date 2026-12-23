@@ -3,6 +3,7 @@ import {
   epaOf, readTermiteNote, rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts,
 } from './termite-short-form';
 import { validateTypedFindings } from '../../../server/services/service-report/activity-indicators.js';
+import { customerCopyViolations } from '../../../server/services/service-report/technician-report-copy.js';
 import { INSPECTION_RESULTS, INSPECTION_TERMITES, inspectionFindings, readInspectionNote } from './termite-short-form';
 import { PROJECT_TYPES } from '../../../server/services/project-types.js';
 
@@ -193,6 +194,21 @@ describe('termite inspection note and record', () => {
   test.each([
     'Customer told me about termites last year.', 'Gate code 4545, tubes by the gate.', 'Recommend using the lockbox next time.', 'Termites are gone.', 'Recommend calling 9415550100.',
   ])('never quoted on the report: %j', (note) => { expect(readInspectionNote(note)).toMatchObject({ found: [], advice: [] }); });
+
+  test('a line with a word the server refuses is left off, and the word is named', () => {
+    for (const [note, refused] of [
+      ['Active infestation in the garage wall.', 'infestation'], ['Recommend a non-toxic treatment.', 'toxic'], ['Recommend something safe for pets.', 'safe'], ['Termites are gone.', 'gone'],
+    ]) expect(readInspectionNote(note)).toMatchObject({ found: [], advice: [], refused });
+    expect(readInspectionNote('Old tubes on the wall. It was dangerous getting up there.')).toMatchObject({ found: ['Old tubes on the wall.'], refused: '' });
+  });
+
+  test('every line it quotes passes the server’s own customer-copy screen', () => {
+    for (const line of ['Live termites behind the water heater.', 'Damage to two studs.', 'Recommend trenching around the foundation.', 'Mulch should be pulled back.', 'Swarmers and wings on the lanai.']) {
+      const { found, advice } = readInspectionNote(line);
+      expect([...found, ...advice]).toEqual([line]);
+      expect(customerCopyViolations(line)).toEqual([]);
+    }
+  });
 
   test('every result and termite type is one the typed form accepts', () => {
     const accepted = (values) => validateTypedFindings({ type: 'termite_inspection', values, expectedType: 'termite_inspection', enforceRequired: true });

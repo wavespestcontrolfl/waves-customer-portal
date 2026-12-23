@@ -54,7 +54,8 @@ function InspectionForm(props) {
   const [offerCredit, setOfferCredit] = useState(true);
   const record = () => ({
     products: [],
-    structuredFindings: { type: TERMITE_INSPECTION_TYPE, values: inspectionFindings({ ...form, heard }) },
+    // `quoted`: the app copied these from the note, so the server screens them as customer copy.
+    structuredFindings: { type: TERMITE_INSPECTION_TYPE, values: inspectionFindings({ ...form, heard }), quoted: ['infestation_extent', 'treatment_recommendation'] },
     ...(creditShown ? { offerInspectionCredit: offerCredit } : {}),
   });
 
@@ -68,6 +69,7 @@ function InspectionForm(props) {
       heardNames={said.areas}
       reportLines={quotedLines(form.result, said)}
       missing={missingAnswer(form)}
+      reminder={heard.refused && `The report can’t say “${heard.refused}”, so that line is left off. Reword it if the customer should see it.`}
       record={record}
       summary="Termite inspection"
     >

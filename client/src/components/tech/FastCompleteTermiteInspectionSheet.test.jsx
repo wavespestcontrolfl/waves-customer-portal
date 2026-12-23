@@ -24,7 +24,7 @@ const VISIT = {
 };
 const SERVICE = { id: 'svc-i', customerName: 'Pat Sample', serviceType: 'Termite Inspection Service', address: '100 Sample Street' };
 
-async function open({ context = {}, service = {} } = {}) {
+async function open({ context = {}, service = {}, refuse } = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options });
@@ -32,13 +32,13 @@ async function open({ context = {}, service = {} } = {}) {
       if (context instanceof Error) throw context;
       return { enabled: true, eligible: true, reason: null, service: VISIT, wrapUp: false, ...context };
     }
-    if (path.endsWith('/complete')) return { success: true };
+    if (path.endsWith('/complete')) { if (refuse?.length) throw refuse.shift(); return { success: true }; }
     return {};
   });
   render(<FastCompleteTermiteInspectionSheet service={{ ...SERVICE, ...service }} request={request} operatorId="tech-1" onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
   await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
   await waitFor(() => expect(screen.queryByText(/Checking for an unfinished/)).toBeNull());
-  return { body: () => JSON.parse(calls.find((call) => call.path.endsWith('/complete')).options.body) };
+  return { body: () => JSON.parse(calls.findLast((call) => call.path.endsWith('/complete')).options.body) };
 }
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 const answer = (question, name) => fireEvent.click(within(screen.getByRole('heading', { name: question }).closest('section')).getByRole('button', { name }));
@@ -66,7 +66,7 @@ describe('termite inspection short form', () => {
     await screen.findByText('Termite inspection complete');
 
     const sent = body();
-    expect(sent.structuredFindings).toEqual({ type: 'termite_inspection', values: {
+    expect(sent.structuredFindings).toEqual({ type: 'termite_inspection', quoted: ['infestation_extent', 'treatment_recommendation'], values: {
       areas_inspected: 'Outside of the home, Garage', areas_not_inspected: 'None', termite_type: 'None observed', activity_status: 'No activity', inspection_notice_affixed: 'Yes',
     } });
     expect(accepted(sent.structuredFindings.values)).toEqual({ ok: true, errors: [], missing: [] });
@@ -116,6 +116,24 @@ describe('termite inspection short form', () => {
     fireEvent.click(footer());
     await screen.findByText('Termite inspection complete');
     expect(body().offerInspectionCredit).toBe(false);
+  });
+
+  test('a refused word is named without holding; a line the server refuses can be tapped off and sent again', async () => {
+    const refusal = Object.assign(new Error('This completion contains wording we can\'t put on a customer report (odd).'), { status: 422, code: 'typed_recommendations_banned_copy' });
+    const { body } = await open({ refuse: [refusal] });
+    note('Active infestation in the garage. Recommend an odd treatment.');
+    answer('What did you find?', 'Nothing');
+    answer('Could you check everywhere?', 'Yes');
+    answer('Notice posted?', 'Yes');
+    tap('Can’t take the photos?');
+    expect(screen.getByText(/The report can’t say “infestation”/)).toBeTruthy();
+    expect(footer().disabled).toBe(false);
+    fireEvent.click(footer());
+    await screen.findByText(/wording we can't put on a customer report/);
+    tap('Recommend an odd treatment.');
+    fireEvent.click(footer());
+    await screen.findByText('Termite inspection complete');
+    expect(body().structuredFindings.values).not.toHaveProperty('treatment_recommendation');
   });
 
   test('a visit the server refuses points to the full form; a failed read offers Retry', async () => {

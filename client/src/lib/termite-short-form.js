@@ -275,9 +275,12 @@ const INSPECTED_AREAS = [
 // Never after a "not", which would turn "don't recommend" around.
 const ADVICE_START = /(?<!\b(?:not|never|no|cannot|\w+n['’]?t)\s+(?:\w+\s+)?)(?=\b(?:recommend|suggest|advise)(?:ing)?\b)/i;
 const ADVICE = /\b(?:recommend\w*|suggest\w*|advis\w*|should)\b/i;
-const SEEN = /\b(?:termites?|swarmers?|wings|tubes?|tubing|frass|pellets|damaged?|activity|galler(?:y|ies))\b/i;
-// Never quoted: what people said, how to get in, and claims the server refuses on a report.
-const NOT_FOR_REPORT = /\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|said|says|told|asked|codes?|gate|lock\s?box|keypad|combo|combination|pin|pass(?:word|code|phrase)|keys?|alarm|eliminated|eradicated|exterminated|guarantee[ds]?|clear(?:ed)?|resolved|gone|proof|safe|epa|minutes?|hours?)\b|\d{4,}|\$/i;
+const SEEN = /\b(?:termites?|swarmers?|wings|tubes?|tubing|frass|pellets|damaged?|activity|infestations?|galler(?:y|ies))\b/i;
+// Words the server's customer-copy screen (customerCopyViolations) refuses on a report. A
+// line with one is left off, and the sheet names the word so the tech can reword it.
+const REFUSED_WORDS = /\b(?:infestations?|dangerous|toxic|poison(?:ous)?|safe(?:ly)?|solved|eliminated|eradicated|exterminated|guarantee[ds]?|clear(?:ed)?|resolved|gone|proof|epa)\b/i;
+// Never quoted: what people said, how to get in, prices and times.
+const NOT_FOR_REPORT = /\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|said|says|told|asked|codes?|gate|lock\s?box|keypad|combo|combination|pin|pass(?:word|code|phrase)|keys?|alarm|minutes?|hours?)\b|\d{4,}|\$/i;
 const QUOTE_LIMIT = 600;
 
 const asSentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}.`;
@@ -285,8 +288,9 @@ function reportLines(note) {
   const parts = sentencesOf(note).flatMap((sentence) => sentence.split(ADVICE_START))
     .map((part) => part.trim().replace(/^(?:(?:and|so|then)\s+)+|[\s,]+(?:(?:and|so|then|i|we)(?:['’]d|\s+would)?\s*)*$/gi, '').trim())
     .filter((part) => part && !NOT_FOR_REPORT.test(part));
-  const quote = (matches) => [...new Set(parts.filter(matches).map(asSentence))];
-  return { found: quote((part) => SEEN.test(part) && !ADVICE.test(part)), advice: quote((part) => ADVICE.test(part)) };
+  const quote = (matches) => [...new Set(parts.filter((part) => matches(part) && !REFUSED_WORDS.test(part)).map(asSentence))];
+  const refused = parts.filter((part) => SEEN.test(part) || ADVICE.test(part)).map((part) => REFUSED_WORDS.exec(part)?.[0].toLowerCase()).find(Boolean) || '';
+  return { found: quote((part) => SEEN.test(part) && !ADVICE.test(part)), advice: quote((part) => ADVICE.test(part)), refused };
 }
 const quoted = (lines) => lines.join(' ').slice(0, QUOTE_LIMIT);
 
@@ -296,8 +300,8 @@ export function readInspectionNote(note, off = new Set()) {
   // The verb is spent on naming the part, so "looked in the garage" is a place, not a search for something.
   const clauses = parts.map((part) => part.replace(INSPECTED, ' '));
   const kept = (names) => names.filter((name) => !off.has(name));
-  const { found, advice } = reportLines(note);
-  return { areas: kept(namesStated(clauses, INSPECTED_AREAS)), found: kept(found), advice: kept(advice) };
+  const { found, advice, refused } = reportLines(note);
+  return { areas: kept(namesStated(clauses, INSPECTED_AREAS)), found: kept(found), advice: kept(advice), refused };
 }
 
 /** The lines the report will quote for this result: what was found only counts when something was. */
