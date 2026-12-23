@@ -171,7 +171,7 @@ describe("Reports list", () => {
     expect(await screen.findByText("The list is not available.")).toBeInTheDocument();
     expect(screen.queryByText("No reports yet.")).toBeNull();
     answers.list = () => reply({ projects: reports });
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Customer a")).toBeInTheDocument();
     expect(screen.queryByText("The list is not available.")).toBeNull();
   });
@@ -182,7 +182,7 @@ describe("Reports list", () => {
     await screen.findByText("Customer a");
     expect(await screen.findByText("Could not load the report fields.")).toBeInTheDocument();
     answers.types = () => reply({ types });
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByText("Could not load the report fields.")).toBeNull());
     expect(asked.filter((path) => path.startsWith("/admin/projects?"))).toHaveLength(1);
   });

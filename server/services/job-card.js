@@ -2037,7 +2037,9 @@ function stockForLine(line) {
 const lowWhy = (line, inventory) => lowReason(line.outlook, inventory?.onHand, inventory?.unit) || (inventory?.status === 'low' ? 'level' : null);
 const stockItem = (line) => {
   const stock = stockForLine(line);
-  return { productId: String(line.product.id), name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), ...stock };
+  const outlookLow = lowReason(line.outlook, stock.inventory?.onHand, stock.inventory?.unit);
+  const lowAt = Number(outlookLow ? line.outlook.lowAt : line.product.low_stock_threshold);
+  return { productId: String(line.product.id), name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), lowAt, ...stock };
 };
 
 // The identity of a card: the product AND, for a chemical area add-on riding a host visit, the add-on. It is the identity the
@@ -2328,11 +2330,22 @@ function stockIssues(lines) {
 // One entry per product that is out, short or low, worst first: the phone's swipe row (owner 2026-12-22). The same reading
 // as the labels above, which the desktop strip keeps. An "if needed" product is never red.
 function stockTile(item, optional) {
-  const out = item.inventory?.status === 'depleted';
-  const short = !out && !optional && item.short;
-  if (!out && !short && !item.lowWhy) return null;
-  const note = (out && 'Out of stock') || (short && `${amountLeft(item)}, needs ${stockAmount(item.need)}`) || lowDetail(item);
-  return { productId: item.productId, name: item.name, status: !optional && (out || short) ? 'hold' : 'low', note: optional ? `If needed: ${note[0].toLowerCase()}${note.slice(1)}` : note };
+  const left = stockLeft(item, optional);
+  if (!left) return null;
+  const { hold, share, note } = left;
+  const identity = { productId: item.productId, name: item.name, share };
+  if (optional) return { ...identity, status: 'low', note: `If needed: ${note[0].toLowerCase()}${note.slice(1)}` };
+  return { ...identity, status: hold ? 'hold' : 'low', note };
+}
+
+// What is wrong with a product's stock, in words and as `share`, how full its bar is (0 to 1): what is left against what the
+// visit or the next 7 days take, else against four times the low mark, so a product right at its mark fills a quarter.
+function stockLeft(item, optional) {
+  const share = (full) => Math.min(1, Math.max(0, item.inventory.onHand / full));
+  if (item.inventory?.status === 'depleted') return { hold: true, share: 0, note: 'Out of stock' };
+  if (item.short && !optional) return { hold: true, share: share(item.need), note: `${amountLeft(item)}, needs ${stockAmount(item.need)}` };
+  if (item.lowWhy === 'upcoming') return { hold: false, share: share(item.weekNeed), note: lowDetail(item) };
+  return item.lowWhy ? { hold: false, share: share(4 * item.lowAt), note: `Low stock, ${lowDetail(item)}` } : null;
 }
 
 function stockTiles(merged) {

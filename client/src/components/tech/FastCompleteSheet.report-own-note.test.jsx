@@ -169,7 +169,7 @@ describe('a visit the note step no longer gives this tech', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     expect(await screen.findByText(message, {}, { timeout: 10000 })).toBeTruthy();
     expect(request.bodies('/generate-report')).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(request.bodies('/report-note')).toHaveLength(2));
     expect(request.bodies('/generate-report')).toEqual([]);
   }, 30000);
@@ -194,7 +194,7 @@ test('the note step turned off between the preview and the send: the form stays,
   await writeReport(request, 'Your note on the customer’s report');
   fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
   expect(await screen.findByText('The report note is turned off. Write the report again, then send.', {}, { timeout: 10000 })).toBeTruthy();
-  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
   expect(request.bodies('/report-note')).toHaveLength(1);
   const [first, second] = [await send(request), request.bodies('/complete')[1]];

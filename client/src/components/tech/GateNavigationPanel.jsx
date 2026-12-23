@@ -126,7 +126,7 @@ export function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
         <Button density="touch" onClick={grabGps} disabled={busy}>
           {coords ? `GPS pinned (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})` : 'Use my parked GPS'}
         </Button>
-        <Button density="touch" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send report'}</Button>
+        <Button density="touch" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send'}</Button>
         <Button density="touch" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
       </div>
       {error && <div className="text-14 text-alert-fg">{error}</div>}

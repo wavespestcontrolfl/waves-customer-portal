@@ -125,7 +125,7 @@ function NotesExample() {
       <CardBody>
         <p className="mb-3 break-words">{note.text}</p>
         <ActionSlider label="Note actions" actions={[
-          { key: "edit", label: "Edit note", onClick: event => edit(event, note) },
+          { key: "edit", label: "Edit", onClick: event => edit(event, note) },
           { key: "star", label: note.starred ? "Remove star" : "Add star", onClick: () => change(note, { starred: !note.starred }) },
           { key: "archive", label: archived ? "Restore note" : "Archive note", quiet: !archived, onClick: async event => {
             event.currentTarget.focus({ preventScroll: true });

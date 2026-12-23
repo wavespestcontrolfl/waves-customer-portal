@@ -157,7 +157,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
           <div />
         </StagedSheetBody>,
       );
-      fireEvent.click(screen.getByRole('button', { name: 'Back to edit' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
       await waitFor(() => expect(onUndoCancelled).toHaveBeenCalledTimes(1));
 
       render(

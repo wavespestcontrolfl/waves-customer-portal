@@ -1,4 +1,5 @@
 const { lawnScoreValue, resolveStressDamage, calculateLawnOverallScore } = require('../../../shared/lawn-scores.cjs');
+const { normalizeApplicationMethod } = require('../../../shared/application-method.cjs');
 const crypto = require('crypto');
 const { deriveIrrigationInchesPerWeek } = require('@waves/irrigation-runtime');
 const { irrigationRateOptions, storedRateTable, liveRateTable } = require('../irrigation-rates');
@@ -1287,8 +1288,7 @@ function isSpotApplication(app) {
   // Only a RECORDED spot method: a legacy row with no stored method has one inferred from its
   // category (every herbicide reads as a spot), and its area is a whole-lawn area.
   if (app?.methodInferred === true) return false;
-  const { normalizeServiceReportApplicationMethod } = require('../complete-scheduled-service');
-  return normalizeServiceReportApplicationMethod(app?.method ?? app?.applicationMethod) === 'spot_treatment';
+  return normalizeApplicationMethod(app?.method ?? app?.applicationMethod) === 'spot_treatment';
 }
 
 function metricValue(metric, context) {

@@ -352,7 +352,7 @@ export default function AdsGapRulePanel({ releaseOnly, onHoldChanged }) {
           </div>
           <div className="flex flex-wrap items-center [gap:8px]">
             <Button disabled={saving || changed.length === 0} onClick={saveSettings}>
-              Save settings
+              Save
             </Button>
             {saveError && <ActionFeedback error>{saveError}</ActionFeedback>}
           </div>

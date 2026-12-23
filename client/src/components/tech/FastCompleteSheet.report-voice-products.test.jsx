@@ -186,7 +186,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
     await generate('Write it again');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
@@ -198,7 +198,7 @@ describe('report flow, voice fill on: products from the note', () => {
     const request = makeRequest({ fill: read([GEL_FIVE]) });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: /^Advion Ant Bait Gel/ }));
     fireEvent.click(screen.getByRole('button', { name: /Remove/ }));
@@ -216,7 +216,7 @@ describe('report flow, voice fill on: products from the note', () => {
     const request = makeRequest({ fill: read([GEL_FIVE]) });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: /^Advion Ant Bait Gel/ }));
     fireEvent.click(screen.getByRole('button', { name: /Remove/ }));
@@ -250,7 +250,7 @@ describe('report flow, voice fill on: products from the note', () => {
     const request = makeRequest({ fill: () => Object.assign(new Error('Request failed (404)'), { status: 404 }) });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
     await generate('Write it again');
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
@@ -265,7 +265,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await generate();
     expect(screen.getByText(PRODUCT_READ_FAILED)).toBeTruthy();
     request.fill = read([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
     await generate('Write it again');
     await waitFor(() => expect(request.bodies('/voice-fill/products')).toHaveLength(2));
@@ -278,7 +278,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     expect(screen.getByText('Enter the amount for Advion Ant Bait Gel.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: `${NOTE} Five grams of the gel.` } });
     request.fill = read([GEL_FIVE]);
     // the missing amount does not hold a note that has not been read yet
@@ -293,7 +293,7 @@ describe('report flow, voice fill on: products from the note', () => {
     const request = makeRequest({ fill: read([{ ...GEL_FIVE, amount: null, unit: '', heard: 'the Advion gel' }]) });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
     expect(screen.getByText('Enter the amount for Advion Ant Bait Gel.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Write it again' }).disabled).toBe(true);

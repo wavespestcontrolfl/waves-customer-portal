@@ -107,7 +107,7 @@ jest.setTimeout(30000);
     const { orderStateFor } = require('../services/inventory-restock-queue');
     const tile = async (viewer = { isAdmin: true, actorId: null }) => (await orderStateFor([product.id], viewer)).get(product.id);
     const only = async (overrides) => { await mockConn('product_restock_requests').del(); return request(overrides); };
-    expect(await tile()).toEqual({ orderSize: expect.objectContaining({ key: SIZE }), onList: null, request: null });
+    expect(await tile()).toEqual({ orderSize: expect.objectContaining({ key: SIZE }), onList: null, request: null, photoUrl: null });
     const open = await only({ requested_quantity: 156 });
     expect(await tile()).toMatchObject({ onList: 'On the list', request: { id: open.id, quantity: 156, count: 2 } });
     expect(await tile({ isAdmin: false, actorId: randomUUID() })).toMatchObject({ onList: 'On the list', request: null });

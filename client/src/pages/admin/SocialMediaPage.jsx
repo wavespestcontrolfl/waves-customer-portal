@@ -1376,7 +1376,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
                 disabled={!preview || saving}
                 className="flex-1"
               >
-                {saving ? "Saving..." : "Save Draft"}
+                {saving ? "Saving..." : "Save"}
               </Button>
             </div>
           </Card>

@@ -208,7 +208,7 @@ describe('the report flow', () => {
     // The block is on the visit step, so the report step's hold says where to go.
     expect(screen.getByText('Go back to the visit and answer each item in They told us.')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     tap(card('Request form · Oct 6'), 'Treated');
     tap(within(card('Request form · Oct 6')).getByRole('group', { name: 'Products used for this item' }), 'Taurus SC');
     tap(card('Question · Oct 8'), 'Not about this visit');

@@ -15,6 +15,7 @@ const router = express.Router();
 const db = require('../models/db');
 const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../services/customer-lifetime-revenue');
 const { technicianCurrentVisitFilter, technicianServicesCustomer } = require('../services/technician-visit-scope');
+const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { techHandlesBilling, billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
@@ -2951,6 +2952,10 @@ function buildCustomerListColumnSelector({ compactEligible, touchSql, healthColu
   );
 }
 
+// The recipient search in Messages (suggest=1 with search words) finds every customer for a technician who may use
+// office messages (tech-messages.js).
+const isMessagesRecipientSearch = (req) => readsAllMessages(req) && req.query.suggest === '1' && Boolean(String(req.query.search || '').trim());
+
 // GET /api/admin/customers — directory + pipeline
 router.get('/', async (req, res, next) => {
   try {
@@ -2978,7 +2983,7 @@ router.get('/', async (req, res, next) => {
     // Admin requests are unscoped.
     const isTechRequest = req.techRole === 'technician';
     const scopeTechAssigned = (q) => {
-      if (isTechRequest) {
+      if (isTechRequest && !isMessagesRecipientSearch(req)) {
         q.whereIn('customers.id', technicianCurrentVisitFilter(
           req,
           db('scheduled_services').select('customer_id'),

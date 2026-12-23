@@ -307,7 +307,7 @@ function EditRow({ item, busy, onSave, onCancel }) {
       </Field>
       <Checkbox id={`edit-required-${item.id}`} label="Required" checked={required} onChange={(event) => setRequired(event.target.checked)} />
       <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={busy || !label.trim()}>Save line</Button>
+        <Button type="submit" size="sm" disabled={busy || !label.trim()}>Save</Button>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
     </form>

@@ -76,7 +76,7 @@ function PendingPhotoRecovery({ photo, serviceId, uploading, deviceSaveState, re
       <p role="status" className="tech-visit-muted">{progress}</p>
       <p className="tech-visit-muted">{photo.file.name}</p>
       {!uploading && <div className="tech-visit-actions">
-        {!handedOff && <Button className="tech-visit-action tech-visit-primary" onClick={onRetry} disabled={discarding}>Retry upload</Button>}
+        {!handedOff && <Button className="tech-visit-action tech-visit-primary" onClick={onRetry} disabled={discarding}>Retry</Button>}
         {(handedOff || !hasUploadReceipt(photo)) && <Button variant="secondary" className="tech-visit-action" onClick={onDiscard} loading={discarding}>{handedOff ? 'Dismiss saved notice' : deviceSaveState === 'saved' ? 'Discard saved photo' : 'Discard selected photo'}</Button>}
       </div>}
     </div>
@@ -195,7 +195,7 @@ function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, 
   if (loadError) return <>
     {title('')}
     <ActionFeedback error className="tech-visit-feedback">{loadError}</ActionFeedback>
-    <Button variant="secondary" className="tech-visit-action" onClick={onReload}>Retry photos</Button>
+    <Button variant="secondary" className="tech-visit-action" onClick={onReload}>Retry</Button>
   </>;
   return <>
     {title(` (${photos.length})`)}

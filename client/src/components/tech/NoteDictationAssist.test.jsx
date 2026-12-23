@@ -37,7 +37,7 @@ describe('NoteDictationAssist & useNoteClip Phase 1 upgrades', () => {
     expect(request).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('note-dictation-retry-bar')).toHaveTextContent(NOTE_CLIP_ERROR);
 
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Retry' })); });
     expect(request).toHaveBeenCalledTimes(2);
     expect(screen.getByLabelText('Visit note')).toHaveValue('Used 2/3 gallon at 0.06%.');
     expect(screen.queryByTestId('note-dictation-retry-bar')).toBeNull();
@@ -95,7 +95,7 @@ describe('NoteDictationAssist & useNoteClip Phase 1 upgrades', () => {
     await act(async () => { fireEvent.click(screen.getByText('Send Clip')); });
     expect(onPendingChange).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(onPendingChange).toHaveBeenCalledWith(true);
 
     await act(async () => { resolveRetry({ text: 'Retried note applied.' }); });

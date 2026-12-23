@@ -55,7 +55,7 @@ describe('adding a product', () => {
     type('On hand', '4');
     type('Stock unit', 'lb');
     type('Low at', '1');
-    tap('Save product');
+    tap('Save');
     tap('Saving…');
     await waitFor(() => expect(setShowAddForm).toHaveBeenCalledWith(false));
     expect(sent('POST')).toHaveLength(1);
@@ -64,7 +64,7 @@ describe('adding a product', () => {
 
   it('a product without a name is not sent', async () => {
     const showToast = await openList({ showAddForm: true });
-    tap('Save product');
+    tap('Save');
     expect(showToast).toHaveBeenCalledWith('Product name required');
     expect(sent('POST')).toHaveLength(0);
   });
@@ -74,11 +74,11 @@ describe('adding a product', () => {
     const setShowAddForm = vi.fn();
     const showToast = await openList({ showAddForm: true, setShowAddForm });
     type(/Product name/, 'Synthetic bait');
-    tap('Save product');
+    tap('Save');
     await waitFor(() => expect(showToast).toHaveBeenCalledWith('Failed: A product with this name exists'));
     expect(screen.getByLabelText(/Product name/)).toHaveValue('Synthetic bait');
     expect(setShowAddForm).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Save product' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 });
 
@@ -89,7 +89,7 @@ describe('editing a product in the list', () => {
     await openList();
     tap('Edit');
     type('On hand', '12');
-    tap('Save product');
+    tap('Save');
     tap('Saving…');
     finish();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled());
@@ -100,7 +100,7 @@ describe('editing a product in the list', () => {
     const showToast = await openList();
     tap('Edit');
     type(/Product name/, ' ');
-    tap('Save product');
+    tap('Save');
     expect(showToast).toHaveBeenCalledWith('Product name required');
     expect(sent('PUT')).toHaveLength(0);
   });
@@ -111,7 +111,7 @@ describe('editing a product in the list', () => {
     tap('Edit');
     expect(screen.getByLabelText('Stock unit')).toHaveDisplayValue('ounces');
     type('Low at', '3');
-    tap('Save product');
+    tap('Save');
     await waitFor(() => expect(sent('PUT')).toEqual([{ lowStockThreshold: '3' }]));
   });
 });

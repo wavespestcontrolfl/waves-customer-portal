@@ -102,7 +102,7 @@ it("keeps inline customer composer outside staff-inbox scope and always visible"
   expect(container.querySelector("#sms-compose-v2")).not.toHaveClass("staff-inbox-composer-collapsed");
 });
 
-it("puts an open chat above its reply box, and Text back keeps the chat and moves the cursor to the message", async () => {
+it("puts an open chat above its reply box, and Text keeps the chat and moves the cursor to the message", async () => {
   const { container } = setup();
   await tick();
   const composer = container.querySelector("#sms-compose-v2");
@@ -111,7 +111,7 @@ it("puts an open chat above its reply box, and Text back keeps the chat and move
   fireEvent.click(row);
   const back = screen.getByRole("button", { name: "Back" });
   expect(back.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   expect(screen.getByRole("button", { name: "Back" })).toBe(back);
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveFocus();
   // One form, the same one: never a second form under the chat.
@@ -130,7 +130,7 @@ it("keeps composer visible for active conversation, reply handlers, deep links, 
   expect(screen.queryByRole("button", { name: "New text" })).not.toBeInTheDocument();
 
   // Reply handler from conversation view keeps composer open
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   expect(composer).not.toHaveClass("staff-inbox-composer-collapsed");
 });
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, test, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 
@@ -106,7 +106,7 @@ describe("CustomerDocumentsSection", () => {
     render(<CustomerDocumentsSection customer={CUSTOMER_A} adminOnly />);
     expect(await screen.findByText(/No uploaded customer documents on file yet/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Upload document/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Upload$/i }));
     const categorySelect = screen.getByLabelText("Category");
     const optionValues = Array.from(categorySelect.querySelectorAll("option")).map((o) => o.value);
     expect(optionValues).not.toContain("wdo_inspection");
@@ -161,7 +161,7 @@ describe("CustomerDocumentsSection", () => {
     expect(screen.getByText(/Email document to customer\?/i)).toBeInTheDocument();
     expect(screen.getByText(/Alex Morgan \(alex@example\.com\)/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Send email/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/i }));
     await waitFor(() => {
       expect(mockAdminFetch).toHaveBeenCalledWith(
         `/admin/customers/${CUSTOMER_A.id}/documents/${SAMPLE_DOC.id}/email`,
@@ -187,12 +187,12 @@ describe("CustomerDocumentsSection", () => {
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent(/Remove document\?/i);
 
-    fireEvent.click(screen.getByRole("button", { name: /Remove document/i }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Remove$/i }));
     await waitFor(() => {
       expect(dialog).toHaveTextContent("Documents that have been emailed cannot be deleted.");
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /Remove document/i }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Remove$/i }));
     await waitFor(() => {
       expect(mockAdminFetch).toHaveBeenCalledWith(
         `/admin/customers/${CUSTOMER_A.id}/documents/${SAMPLE_DOC.id}`,

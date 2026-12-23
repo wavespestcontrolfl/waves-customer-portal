@@ -210,7 +210,7 @@ export function markLostMenuItem(estimate, onMarkLost) {
   return (
     canMarkEstimateLost(estimate) && {
       key: "mark-lost",
-      label: "Mark lost",
+      label: "Lost",
       icon: <X {...ICON} />,
       onClick: () => onMarkLost?.(estimate),
     }

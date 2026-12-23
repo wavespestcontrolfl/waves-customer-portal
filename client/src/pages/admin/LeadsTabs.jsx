@@ -121,7 +121,7 @@ function LeadDraftActionStrip({ lead, openEstimateSend, navigate, onSent }) {
             if (res && onSent) onSent();
           }}
         >
-          Send Quote
+          Send
         </Button>
       ) : (
         <Button
@@ -347,7 +347,7 @@ function LeadOwedPromises({ leadId }) {
           </div>
           {enabled && (
             <div className="grid grid-cols-2 gap-2 md:flex">
-              <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Mark done</Button>
+              <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Done</Button>
               <Button variant="ghost" disabled={busyId === row.id} onClick={() => act(row, "dismiss")}>Dismiss</Button>
             </div>
           )}
@@ -1063,7 +1063,7 @@ function LeadFilterSummary({ filters, sourcePeriodLabel, phone, onShowAllLeads, 
     <div className="flex items-center justify-between gap-2 text-ui-body text-zinc-900">
       <span className="min-w-0 break-words u-nums">{details.join(" · ")}</span>
       <Button type="button" variant="ghost" className="shrink-0" onClick={phone ? onClearFilters : onShowAllLeads}>
-        {phone ? "Clear filters" : "Show all leads"}
+        {phone ? "Clear" : "Show all leads"}
       </Button>
     </div>
   );
@@ -1920,7 +1920,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                     },
                                     {
                                       key: "lost",
-                                      label: "Mark lost",
+                                      label: "Lost",
                                       onClick: () => openLostModal(lead.id, lead.status, lead.updated_at),
                                     },
                                     { key: "delete", label: "Delete lead", quiet: true, onClick: () => deleteLead(lead) },

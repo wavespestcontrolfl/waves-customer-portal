@@ -305,7 +305,7 @@ describe('Phase 1B-A — Inline photo captions, lightbox, 10-photo cap, auto AI 
       },
     });
 
-    const retryBtn = await screen.findByRole('button', { name: 'Retry upload' });
+    const retryBtn = await screen.findByRole('button', { name: 'Retry' });
     expect(postPhotoCount).toBe(2);
     expect(screen.getByText(/1 photo uploaded · 1 remaining not started/)).toBeTruthy();
 

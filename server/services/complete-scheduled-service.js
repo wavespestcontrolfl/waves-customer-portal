@@ -10,6 +10,7 @@ const { storeLawnWateringYieldNote } = require('../services/service-report/lawn-
 const logger = require('../services/logger');
 const StripeService = require('../services/stripe');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { normalizeApplicationMethod } = require('../../shared/application-method.cjs');
 const { serviceDateOnly, invoiceDueBaseDay } = require('../utils/invoice-due-base-day');
 const trackTransitions = require('../services/track-transitions');
 const { stampedDivergesSql } = require('../services/stamped-address');
@@ -264,51 +265,15 @@ async function runtimeServiceReportFlag(req, flagKey, envKey, defaultValue = fal
   return isUserFeatureEnabled(req.technicianId, flagKey, defaultValue).catch(() => !!defaultValue);
 }
 
-function normalizeServiceReportApplicationMethod(value = '') {
-  const normalized = String(value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-  if (!normalized) return '';
-  if ([
-    'perimeter_spray',
-    'broadcast_spray',
-    'spot_treatment',
-    'granular_broadcast',
-    'bait_placement',
-    'station_check',
-    'fog_ulv',
-    'foliar_spray',
-    'trunk_injection',
-    'pin_stream',
-    'wood_spray',
-    'brush_roller',
-    'wood_injection',
-    'foam',
-  ].includes(normalized)) return normalized;
-  if (normalized.includes('trunk') || normalized.includes('inject')) return 'trunk_injection';
-  if (normalized.includes('foliar')) return 'foliar_spray';
-  if (normalized.includes('pin')) return 'pin_stream';
-  if (normalized.includes('granular')) return 'granular_broadcast';
-  if (normalized.includes('bait') || normalized.includes('gel') || normalized.includes('glue')) return 'bait_placement';
-  if (normalized.includes('station')) return 'station_check';
-  if (normalized.includes('fog') || normalized.includes('ulv')) return 'fog_ulv';
-  if (normalized.includes('spot')) return 'spot_treatment';
-  if (normalized.includes('broadcast')) return 'broadcast_spray';
-  if (normalized.includes('perimeter') || normalized.includes('band')) return 'perimeter_spray';
-  return normalized;
-}
-
 function inferServiceReportApplicationMethod(product = {}, productInput = {}, serviceLine = 'pest') {
-  const explicit = normalizeServiceReportApplicationMethod(
+  const explicit = normalizeApplicationMethod(
     productInput.applicationMethod || productInput.method || product.application_method || product.method,
   );
   // A granular product is never stored with a broadcast spray method, whatever the sheet sent.
   if (explicit) return correctedGranularMethod(explicit, product);
   const category = String(product.category || product.product_category || '').toLowerCase();
-  if (category.includes('bait') || category.includes('gel') || category.includes('glue')) return 'bait_placement';
-  if (category.includes('fert') || category.includes('granular')) return 'granular_broadcast';
+  if (/bait|gel|glue/.test(category)) return 'bait_placement';
+  if (/fert|granular/.test(category)) return 'granular_broadcast';
   if (serviceLine === 'mosquito') return 'fog_ulv';
   // The lawn fallback is corrected too, so the stored method and the report label agree.
   if (serviceLine === 'lawn') return category.includes('herb') ? 'spot_treatment' : correctedGranularMethod('broadcast_spray', product);
@@ -346,11 +311,11 @@ function deriveCockroachWorkFromSubmittedProducts({ products = [], catalogRowsBy
 }
 
 function requiresLinearFtForReportApplication(method) {
-  return normalizeServiceReportApplicationMethod(method) === 'perimeter_spray';
+  return normalizeApplicationMethod(method) === 'perimeter_spray';
 }
 
 function requiresSqftForReportApplication(method, serviceLine = 'pest') {
-  const normalized = normalizeServiceReportApplicationMethod(method);
+  const normalized = normalizeApplicationMethod(method);
   return serviceLine === 'lawn' && ['broadcast_spray', 'granular_broadcast'].includes(normalized);
 }
 
@@ -4844,8 +4809,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
     // "This mode never mints" for both invoice deciders below: a formless
     // closeout (the issued-invoice closeout, whose invoice IS the visit's, or a
-    // no-treatment closeout) and a system quiet closeout (nobody's bill).
-    const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout });
+    // no-treatment closeout), a station sheet's inspection only and a system quiet closeout (nobody's bill).
+    const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
     const typedIndicator = typedFindingsType
@@ -5104,10 +5069,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             typedScoreSource = activityScoreSource === 'derived' && derived?.score === activityScore
               ? 'derived'
               : 'technician';
-          } else if (derived) {
-            typedActivityScore = derived.score;
-            typedScoreSource = 'derived';
-          } else {
+          } else if (!ActivityIndicators.ACTIVITY_SCORE_OPTIONAL_TYPES.includes(typedFindingsType)) {
             // Tech-set-only gauge (no findings field to derive from — the
             // derive-mapped case is handled above) — still required on a
             // completed visit.
@@ -17948,9 +17910,8 @@ module.exports = {
   parseCompletionReviewDelayMinutes,
   deriveCockroachWorkFromSubmittedProducts,
 };
-// The method vocabulary and area rules /complete enforces per product row,
+// The method inference and area rules /complete enforces per product row,
 // exported so the lawn re-service fast-context offers exactly what it accepts.
-module.exports.normalizeServiceReportApplicationMethod = normalizeServiceReportApplicationMethod;
 module.exports.inferServiceReportApplicationMethod = inferServiceReportApplicationMethod;
 module.exports.requiresLinearFtForReportApplication = requiresLinearFtForReportApplication;
 module.exports.requiresSqftForReportApplication = requiresSqftForReportApplication;

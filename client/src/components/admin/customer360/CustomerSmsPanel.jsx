@@ -492,7 +492,7 @@ function CustomerSmsComposer({
               {!sendError && sentNote ? <span className="text-ink-secondary">{sentNote}</span> : null}
             </div>
             <Button onMouseDown={(e) => e.preventDefault()} onClick={onSend} disabled={sending || !draft.trim()} className="w-full shrink-0 sm:w-auto">
-              {sending ? "Sending…" : "Send text"}
+              {sending ? "Sending…" : "Send"}
             </Button>
           </div>
         </>

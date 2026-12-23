@@ -43,7 +43,7 @@ describe('recap interruption recovery', () => {
     expect(await screen.findByRole('button', { name: 'Restore draft', exact: true })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Complete Service', exact: true })).toBeDisabled();
     expect(request.mock.calls.every(([, options]) => !options?.method)).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Discard draft', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true }));
     expect(noteInput()).toHaveValue('');
     expect(screen.getByPlaceholderText(/The recap your customer receives/)).toHaveValue('');
     fireEvent.click(screen.getByRole('button', { name: 'Complete Service', exact: true }));
@@ -70,7 +70,7 @@ describe('recap interruption recovery', () => {
     expect(await screen.findByRole('button', { name: 'Restore draft', exact: true })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Complete Service', exact: true })).toBeDisabled();
     if (!change.includes('failed')) {
-      fireEvent.click(screen.getByRole('button', { name: 'Discard draft', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true }));
       expect(noteInput()).toHaveValue('Current treatment');
       fireEvent.click(screen.getByRole('button', { name: 'Complete Service', exact: true }));
       await waitFor(() => expect(request.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(true));
@@ -152,7 +152,7 @@ describe('recap interruption recovery', () => {
     open();
     expect(await screen.findByRole('button', { name: 'Restore draft', exact: true })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Complete Service', exact: true })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard draft', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true }));
     expect(screen.getByRole('button', { name: 'Example gel', pressed: true, exact: true })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Complete Service', exact: true }));
     await waitFor(() => expect(request.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(true));
@@ -208,7 +208,7 @@ describe('recap interruption recovery', () => {
     expect(await screen.findByRole('button', { name: 'Restore draft', exact: true })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Complete Service', exact: true })).toBeDisabled();
     expect(screen.getByText(/Could not verify this draft/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Discard draft', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true }));
     expect(noteInput()).toHaveValue('');
   });
 

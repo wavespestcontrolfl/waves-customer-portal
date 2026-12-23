@@ -93,7 +93,7 @@ describe("Invoice foundation workflow preservation", () => {
     await screen.findByText("Could not load invoices");
     expect(screen.queryByText("No invoices match")).not.toBeInTheDocument();
     overrides.delete("GET /api/admin/invoices");
-    fireEvent.click(screen.getAllByRole("button", { name: "Try again", exact: true }).at(-1));
+    fireEvent.click(screen.getAllByRole("button", { name: "Retry", exact: true }).at(-1));
     await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ });
     expect(requests.every(request => request.key.startsWith("GET "))).toBe(true);
   });
@@ -251,7 +251,7 @@ describe("Invoice foundation workflow preservation", () => {
     await dialog.findByText("Couldn't load account credit: Credit unavailable");
     expect(dialog.queryByText("$0.00")).not.toBeInTheDocument();
     expect(dialog.queryByText(/This customer has no account credit/)).not.toBeInTheDocument();
-    overrides.delete(read); fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
+    overrides.delete(read); fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
     await dialog.findByLabelText("Note (optional)");
     fireEvent.change(dialog.getByLabelText("Note (optional)"), { target: { value: "Retain waiver note" } });
     fireEvent.click(dialog.getByRole("checkbox", { name: "Record the setup fee as waived" }));
@@ -271,7 +271,7 @@ describe("Invoice foundation workflow preservation", () => {
     await dialog.findByText("Could not load annual prepay: Coverage unavailable");
     expect(dialog.getByLabelText("Coverage start")).toBeDisabled();
     expect(dialog.getByRole("button", { name: /Save|Mark/ })).toBeDisabled();
-    overrides.delete(read); fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
+    overrides.delete(read); fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(dialog.getByLabelText("Coverage start")).toBeEnabled());
     expect(requests.every(request => request.key.startsWith("GET "))).toBe(true);
   });
@@ -298,7 +298,7 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
     fireEvent.change(await screen.findByLabelText("Notes (optional)"), { target: { value: "Edited notes" } });
     const key = `PUT /api/admin/invoices/${invoice.id}`, release = pending(key);
-    const submit = screen.getByRole("button", { name: "Save changes" });
+    const submit = screen.getByRole("button", { name: "Save" });
     act(() => { fireEvent.click(submit); fireEvent.click(submit); });
     expect(screen.getByRole("button", { name: "Invoice list" })).toBeDisabled();
     await act(async () => release(response({ error: "Update unavailable" }, 503)));
@@ -874,7 +874,7 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Ten Percent/ }));
     const key = `PUT /api/admin/invoices/${invoice.id}`;
     overrides.set(key, () => response({ ...rows[0], status: "draft" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(requests.some(request => request.key === key)).toBe(true));
     expect(requests.find(request => request.key === key).body.expected_discount_stacking).toBe(true);
   });
@@ -904,7 +904,7 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.change(await screen.findByLabelText("Notes (optional)"), { target: { value: "Notes-only edit" } });
     const key = `PUT /api/admin/invoices/${invoice.id}`;
     overrides.set(key, () => response({ ...discountedInvoice, status: "draft" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(requests.some(request => request.key === key)).toBe(true));
     expect(screen.queryByText(/Discount rules just changed/)).not.toBeInTheDocument();
     const saved = requests.find(request => request.key === key).body;
@@ -934,7 +934,7 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
     fireEvent.change(screen.getAllByLabelText("Price ($)")[0], { target: { value: "150" } });
     const key = `PUT /api/admin/invoices/${invoice.id}`;
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findAllByText(/Discount rules just changed/)).not.toHaveLength(0);
     expect(requests.some(request => request.key === key)).toBe(false);
   });
@@ -1233,7 +1233,7 @@ describe("Invoice form keeps one customer's work together and tells the truth", 
       { id: "home", is_primary: true, label: "Home", address_line1: "1 Example Way" },
       { id: "rental", label: "Rental", address_line1: "2 Example Way" },
     ] }));
-    fireEvent.click(screen.getByRole("button", { name: "Try again", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
     await waitFor(() => expect(screen.queryByText(/Saved properties could not be loaded/)).not.toBeInTheDocument());
     overrides.set(CREATE, () => response({ id: "invoice-new", invoice_number: "WPC-QA-009" }, 201));
     fireEvent.click(screen.getByRole("button", { name: "Create draft", exact: true }));
