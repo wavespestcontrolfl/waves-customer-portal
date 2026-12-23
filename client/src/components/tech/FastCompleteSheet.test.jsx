@@ -62,11 +62,11 @@ describe('FastCompleteSheet', () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    expect(await screen.findByRole('button', { name: /Taurus SC — 1.6 fl oz/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeTruthy();
     // A liquid's bare "oz" is a fluid ounce, and a dose under 1 fl oz reads in
-    // measuring spoons (0.25 fl oz = 1½ tsp) — never in mL.
-    expect(screen.getByRole('button', { name: /LESCO Crosscheck Plus — 2.5 fl oz/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant — 1½ tsp/ })).toBeTruthy();
+    // measuring spoons (0.125 fl oz = ¾ tsp) — never in mL.
+    expect(screen.getByRole('button', { name: /LESCO Crosscheck Plus — 1.25 fl oz/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant — ¾ tsp/ })).toBeTruthy();
   });
 
   test('tapping a prefilled tile strikes it through (off) instead of removing it; tapping again restores it', async () => {
@@ -139,9 +139,9 @@ describe('FastCompleteSheet', () => {
     const taurus = body.products.find((p) => p.productId === 'taurus');
     expect(taurus).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 140, areaUnit: 'linear_ft', applicationArea: 'Outside' });
     // At perimeter spray the shared resolver gives the house mix's own rate
-    // for Taurus (1.6 oz, the mix's total) — what the full form seeds. The amount keeps the fl oz the tile
+    // for Taurus (0.292 oz, the mix's total) — what the full form seeds. The amount keeps the fl oz the tile
     // showed: a liquid is never recorded in a bare oz.
-    expect(taurus).toMatchObject({ rate: 1.6, rateUnit: 'oz', amountUnit: 'fl_oz' });
+    expect(taurus).toMatchObject({ rate: 0.292, rateUnit: 'oz', amountUnit: 'fl_oz' });
     expect(taurus.targets).toEqual(['Ants', 'Palmetto bugs']);
     expect(body.products.map((p) => p.productId).sort()).toEqual(['surfactant', 'talstar', 'taurus']);
   }, 15000);
@@ -198,7 +198,7 @@ describe('FastCompleteSheet', () => {
     const taurus = body.products.find((p) => p.productId === 'taurus');
     // The unit follows the method, as the full form's resolver seeds it: at
     // spot treatment Taurus's per-basis label (fl oz/gal) records fl oz.
-    expect(taurus).toMatchObject({ totalAmount: 1.6, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
+    expect(taurus).toMatchObject({ totalAmount: 0.292, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
     // The rate is resolved at the method actually sent, in the label's own
     // unit; the house Taurus row is the house mix's concentration (1.6 fl oz
     // in 4 gal = 0.4 fl oz/gal), not the label band's low end.
@@ -211,7 +211,7 @@ describe('FastCompleteSheet', () => {
     // Where rides each product row for the application record.
     expect(taurus.applicationArea).toBe('Inside');
     const surfactant = body.products.find((p) => p.productId === 'surfactant');
-    expect(surfactant.totalAmount).toBe(0.25);
+    expect(surfactant.totalAmount).toBe(0.125);
 
     // Done view.
     expect(await screen.findByText('Re-service complete')).toBeTruthy();
@@ -464,9 +464,9 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
-    // The house default is the mix's 1.6 oz in the tank, not Taurus's 0.2-0.8
+    // The house default is the mix's 0.292 oz in the tank, not Taurus's 0.2-0.8
     // fl oz per gallon label, so there is no label maximum to be over.
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('1.6');
+    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.292');
     expect(screen.queryByText(/label max/)).toBeNull();
   });
 

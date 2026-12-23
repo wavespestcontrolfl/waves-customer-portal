@@ -100,8 +100,10 @@ import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
+import { shownTanks } from "../../lib/pest-tanks";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
+import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
 import CustomerInfoCard from "../../components/visit/CustomerInfoCard";
 import VisitTextsSection from "../tech/VisitTextsSection";
@@ -7795,7 +7797,7 @@ function JobCardMixSection({ card, lawn, D }) {
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
 // `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
-export function JobCardTab({ card, customerId, loading, error, D, lawn = null, grassBox, visitTextsRequest, onInfoChanged }) {
+export function JobCardTab({ card, customerId, loading, error, D, lawn = null, pestSize, grassBox, visitTextsRequest, onInfoChanged }) {
   if (loading) {
     return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
   }
@@ -7842,6 +7844,7 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, g
           )}
         </div>
       )}
+      <PestMixSheet card={card} colors={D} {...pestSize}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
       {products.length > 0 && (
         <div style={{ fontSize: 14, fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.06em", color: D.muted, margin: "14px 0 6px" }}>
@@ -7867,6 +7870,7 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, g
       )}
       <JobCardMixSection card={card} lawn={lawn} D={D} />
       </TreeShrubMixSheet>
+      </PestMixSheet>
       <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} />
       <CustomerInfoCard key={`customer-info:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} customerId={customerId} onChanged={onInfoChanged} />
       <JobCardCustomerTexts texts={card.notes?.customerTexts} card={card} visitTextsRequest={visitTextsRequest} D={D} />
@@ -7947,6 +7951,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
   const [jobCardQuery, setJobCardQuery] = useState("");
   // "Use" ticks on "if needed" lawn lines: product ids for this visit. Not saved to the visit; a new visit starts clean.
   const [useTicks, setUseTicks] = useState({ serviceId: null, ids: [] });
+  const pestSize = usePickedHomeFeet(service);
   const selectedConditionalIds = useTicks.serviceId === service?.id ? useTicks.ids : NO_TICKS;
   const selectedQuery = selectedConditionalIds.length
     ? `?selectedConditionalProductIds=${encodeURIComponent(selectedConditionalIds.join(","))}`
@@ -8321,7 +8326,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             key={service.id}
             context="dispatch"
             buildPageData={() => ({
-              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending),
+              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked),
               customer_id: service.customerId,
               serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
@@ -8387,9 +8392,8 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         {activeSection === "job_card" && jobCardEnabled ? (
           <JobCardTab
             card={jobCard} customerId={service.customerId}
-            loading={jobCardLoading}
-            error={jobCardError}
-            D={D} onInfoChanged={rereadCard}
+            loading={jobCardLoading} error={jobCardError}
+            D={D} onInfoChanged={rereadCard} pestSize={pestSize}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
             lawn={isLawn ? {
               selectedIds: selectedConditionalIds,
@@ -14096,7 +14100,7 @@ export function CompletionPanel({
       return;
     }
     pestDefaultMixSeededRef.current = true;
-    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
+    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id)), taurusYearly)
       .filter(({ product }) => !protocolCompletionDefaultsRemovedIds.includes(String(product.id)))
       .map(({ product, totalAmount }) => ({
       // A regular pest visit's seeded rows start on their area (owner
