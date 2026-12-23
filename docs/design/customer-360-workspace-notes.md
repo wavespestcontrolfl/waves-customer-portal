@@ -12,13 +12,13 @@ Phone and desktop share the [New customer dialog](../../client/src/components/ad
 
 ## Profile and actions
 
-The [profile header](../../client/src/components/admin/Customer360ProfileV2.jsx) keeps the customer name, status, contact details and one scrollable row of customer actions. Message needs a phone number. Admins can book an appointment, create an estimate, open invoices or edit the customer. Call and Send link require a phone number. Show Ask when available. Preserve the customer ID and contact and address prefill on Create estimate.
+The [profile header](../../client/src/components/admin/Customer360ProfileV2.jsx) keeps the customer name, status, contact details and one scrollable row of customer actions. The WaveGuard tier is the shared [shield](../../client/src/components/admin/TierShield.jsx), and a status shows only when the customer is not simply active. Text needs a phone number. Admins can book an appointment, create an estimate, open invoices or edit the customer. Call and Send link require a phone number. Show Ask when available. Preserve the customer ID and contact and address prefill on Create estimate.
 
 Use [Customer360Sections](../../client/src/components/admin/Customer360Sections.jsx) for the ordered, scrollable section row. Omit restricted sections and their data for technician logins.
 
 | Section | What belongs here |
 | --- | --- |
-| Summary | Next appointment, latest communication and service, attention items, access notes and commitments |
+| Summary | What needs attention (a waiting reply, overdue money, alerts), the next and last visit, access and notes |
 | Activity | Searchable timeline, messages, permitted calls, notes, service history and photos |
 | Billing (admin only) | Invoices, payments, saved methods, account credit and historical estimates |
 | Property | Property details, service information and site notes |

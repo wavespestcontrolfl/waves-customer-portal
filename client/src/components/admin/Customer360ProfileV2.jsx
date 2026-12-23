@@ -24,8 +24,6 @@ import {
   Droplets,
   FileText,
   Link2,
-  MapPin,
-  Phone,
   PenLine,
   ShieldCheck,
 } from "lucide-react";
@@ -37,7 +35,8 @@ import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS, customerSectionsFor }
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
 import { MakerName } from "./BrandLogo";
-import { CardLabel, GmailMark } from "./brandMarks";
+import TierShield, { WAVEGUARD_TIERS } from "./TierShield";
+import { CardLabel, GmailMark, MapsMark, PhoneMark } from "./brandMarks";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
@@ -621,21 +620,9 @@ const STAGE_LABELS = {
   dormant: "Dormant",
 };
 
-const TIER_STYLES = {
-  Platinum: { backgroundColor: "#E5E7EB", color: "#1F2937" },
-  Gold: { backgroundColor: "#D4A017", color: "#FFFFFF" },
-  Silver: { backgroundColor: "#9CA3AF", color: "#FFFFFF" },
-  Bronze: { backgroundColor: "#A16207", color: "#FFFFFF" },
-};
 function TierBadgeV2({ tier }) {
-  if (!tier) return <Badge tone="neutral">No Plan</Badge>;
-  const style = TIER_STYLES[tier];
-  if (!style) return <Badge tone="neutral">{tier}</Badge>;
-  return (
-    <Badge tone="neutral" style={style}>
-      {tier}
-    </Badge>
-  );
+  if (WAVEGUARD_TIERS.includes(tier)) return <TierShield tier={tier} />;
+  return <Badge tone="neutral">{tier || "No Plan"}</Badge>;
 }
 
 // ─── Stage badge — green for active customers, red for everything else ───
@@ -5003,7 +4990,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
   return (
     <header className="c360-workspace-header">
       <div className="c360-workspace-meta">
-        <StageBadgeV2 stage={c.pipelineStage} />
+        {!["active_customer", "won"].includes(c.pipelineStage) && <StageBadgeV2 stage={c.pipelineStage} />}
         <TierBadgeV2 tier={c.tier} />
         {c.memberSince && (
           <span>
@@ -5020,7 +5007,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
             event.currentTarget.focus({ preventScroll: true });
             onMessage();
           }}>
-            Message
+            Text
             {unreadConversations > 0 && (
               <span className="c360-unread-count" aria-label={`${unreadConversations} conversations needing a reply`}>
                 {unreadConversations}
@@ -5032,31 +5019,31 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
         {isAdmin && (
           <>
             {c.phone && <Button className="shrink-0" onClick={() => callViaBridge(c.phone, name, undefined, c.id)}>Call</Button>}
-            <Link className={linkAction} to={bookingUrl(c.id)}>Book appointment</Link>
-            <Link className={linkAction} to={customerEstimateHref({ ...c, address })}>Create estimate</Link>
+            <Link className={linkAction} aria-label="Book appointment" to={bookingUrl(c.id)}>Book</Link>
+            <Link className={linkAction} to={customerEstimateHref({ ...c, address })}>Quote</Link>
             <Link className={linkAction} to={`/admin/invoices?customer=${c.id}`}>Invoices</Link>
             <Button className="shrink-0" onClick={onEdit}>Edit</Button>
-            {c.phone && <Button className="shrink-0" onClick={onSendLink}>Send link</Button>}
+            {c.phone && <Button className="shrink-0" aria-label="Send link" onClick={onSendLink}>Link</Button>}
           </>
         )}
       </div>
       <div className="c360-workspace-contact" aria-label="Contact details">
-        {c.phone && <span><Phone size={16} aria-hidden="true" />{phoneLabel(c.phone)}</span>}
+        {c.phone && <span><PhoneMark size={20} />{phoneLabel(c.phone)}</span>}
         {c.email && (
           <a href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(c.email)}`} target="_blank" rel="noopener noreferrer">
-            <GmailMark size={16} />{c.email}
+            <GmailMark size={20} />{c.email}
           </a>
         )}
         {address && (
           <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`} target="_blank" rel="noopener noreferrer">
-            <MapPin size={16} aria-hidden="true" />{address}
+            <MapsMark size={20} />{address}
           </a>
         )}
       </div>
       {isAdmin && <ContactRequestReview key={c.id} request={adminFetch} customerId={c.id} onDecided={onContactDecided} />}
       {contacts.length > 0 && (
         <details className="c360-additional-contacts c360-fold">
-          <summary>Service contacts ({contacts.length})<ChevronDown size={16} aria-hidden="true" /></summary>
+          <summary>Contacts ({contacts.length})<ChevronDown size={16} aria-hidden="true" /></summary>
           {contacts.map((contact, index) => (
             <div key={index}>
               <span>{contact.name || `Service contact ${index + 1}`}</span>
@@ -5201,8 +5188,10 @@ function CustomerWorkspaceNavigation({
   );
 }
 // One save at a time, and a good save clears the last error.
-function CustomerReviewSwitch({ c, customerId, setData, setProfileActionErr }) {
+// The review flag is stripped from a technician's copy: the switch would read off for every customer.
+function CustomerReviewSwitch({ isAdmin, c, customerId, setData, setProfileActionErr }) {
   const [saving, setSaving] = useState(false);
+  if (!isAdmin) return null;
   const patch = (fields) =>
     setData((prev) => (prev ? { ...prev, customer: { ...prev.customer, ...fields } } : prev));
   const save = async (val) => {
@@ -5253,19 +5242,14 @@ function CustomerProfileOverview({
   commsErr,
   data,
   unreadConversations,
-  prefs,
   alerts,
   openMessages,
   changeWorkspaceTab,
   viewServiceRecords,
-  discounts,
-  referral,
   customerId,
   accountProperties,
   onSelectCustomer,
   addressNeighbors,
-  setData,
-  setProfileActionErr,
   reloadCustomer,
   addressReview,
 }) {
@@ -5281,13 +5265,10 @@ function CustomerProfileOverview({
         commsError={commsErr}
         balance={data.billingSummary}
         unread={unreadConversations}
-        preferences={prefs}
         alerts={alerts}
         onMessage={openMessages}
         onTab={changeWorkspaceTab}
         onViewServices={viewServiceRecords}
-        discounts={discounts}
-        referral={referral}
       />
       {addressReview}
       {/* GET/PATCH /admin/requests are owner-only: a technician would only
@@ -5410,10 +5391,6 @@ function CustomerProfileOverview({
           </div>{" "}
         </div>
       )}
-      {/* The review flag is stripped from a technician's copy: the switch would read off for every customer. */}
-      {isAdmin && (
-        <CustomerReviewSwitch c={c} customerId={customerId} setData={setData} setProfileActionErr={setProfileActionErr} />
-      )}
     </div>
   );
 }
@@ -5479,6 +5456,25 @@ function CustomerPaymentHistory({ payments, setRefundPayment }) {
   );
 }
 
+// Facts that are read, not acted on, so they close the tab.
+function BillingFacts({ c, discounts, referral }) {
+  const rows = [
+    ...discounts.map((d) => [d.discount_name || "Discount", d.discount_type === "percentage" ? `${d.discount_value}%` : fmtCurrency(d.discount_value)]),
+    ["Referral code", c.referralCode],
+    ["Referrals", referral?.total_referrals],
+  ].filter(([, value]) => value);
+  return (
+    <div className="mb-4 divide-y divide-zinc-200">
+      {rows.map(([label, value], i) => (
+        <div key={i} className="flex justify-between gap-3 py-2 text-14">
+          <span className="text-ink-secondary">{label}</span>
+          <span className="u-nums text-ink-primary">{value}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function CustomerProfileBilling({
   balanceOwed,
   overdueBalance,
@@ -5499,15 +5495,15 @@ function CustomerProfileBilling({
   setCancelPlanOpen,
   onRefresh,
   reloadCustomer,
+  discounts,
+  referral,
 }) {
   // Whoever sees this tab may refund; a technician who handles billing sees nothing else on it.
   const paymentHistory = <CustomerPaymentHistory payments={payments} setRefundPayment={setRefundPayment} />;
   if (!isAdmin) return paymentHistory;
   return (
     <div className="c360-billing-content">
-      {" "}
       <div className="c360-billing-grid grid grid-cols-4 gap-3 mb-4">
-        {" "}
         <StatCardV2
           label="Open balance"
           value={fmtCurrency(balanceOwed)}
@@ -5581,7 +5577,6 @@ function CustomerProfileBilling({
                   {fmtCurrency(inv.amount_paid)}
                 </TD>
                 <TD data-label="Status">
-                  {" "}
                   <Badge className="justify-self-start" tone={invoiceStatusTone(inv)}>
                     {statusLabel(inv.status)}
                   </Badge>{" "}
@@ -5602,7 +5597,6 @@ function CustomerProfileBilling({
       {paymentHistory}
       {cards.length > 0 && (
         <div className="mt-4">
-          {" "}
           <SectionTitle>Cards on File ({cards.length})</SectionTitle>
           {cards.map((cd, i) => (
             <div
@@ -5657,6 +5651,7 @@ function CustomerProfileBilling({
         onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
       />
       <Customer360Estimates estimates={data.estimates || []} />
+      <BillingFacts c={c} discounts={discounts} referral={referral} />
       {isAdmin && (
         <div className="mt-6 grid grid-cols-2 gap-2 sm:flex">
           <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setCancelSignupOpen(true)}>Cancel signup…</Button>
@@ -8459,8 +8454,8 @@ function CustomerRecipientDetails({
           {recipientPrefsSaving
             ? "Saving…"
             : recipientPrefsDirty
-              ? "Save recipients"
-              : "Recipients saved"}
+              ? "Save"
+              : "Saved"}
         </Button>
         {recipientPrefsErr && (
           <div className="mb-3 text-14 text-alert-fg">{recipientPrefsErr}</div>
@@ -10123,7 +10118,7 @@ export default function Customer360ProfileV2({
   );
 
   const sections = {
-    contacts: recipientDetails,
+    contacts: <>{recipientDetails}<CustomerReviewSwitch isAdmin={isAdmin} c={c} customerId={customerId} setData={setData} setProfileActionErr={setProfileActionErr} /></>,
     overview: (
       <CustomerProfileOverview
         isAdmin={isAdmin}
@@ -10135,19 +10130,14 @@ export default function Customer360ProfileV2({
         commsErr={commsErr}
         data={data}
         unreadConversations={unreadConversations}
-        prefs={prefs}
         alerts={alerts}
         openMessages={openMessages}
         changeWorkspaceTab={changeWorkspaceTab}
         viewServiceRecords={viewServiceRecords}
-        discounts={discounts}
-        referral={referral}
         customerId={customerId}
         accountProperties={accountProperties}
         onSelectCustomer={guardedSelectCustomer}
         addressNeighbors={addressNeighbors}
-        setData={setData}
-        setProfileActionErr={setProfileActionErr}
         reloadCustomer={reloadCustomer}
         addressReview={isAdmin ? (
           <CustomerGeocodeReviewPanel
@@ -10181,6 +10171,8 @@ export default function Customer360ProfileV2({
         setCancelPlanOpen={setCancelPlanOpen}
         onRefresh={refreshAfterSave}
         reloadCustomer={reloadCustomer}
+        discounts={discounts}
+        referral={referral}
       />
     ),
     services: (

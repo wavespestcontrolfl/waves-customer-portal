@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// Latest communication card: a technician's thread loads from the SMS log (its own customers only), so the card
-// shows the latest text like an admin's. Access notes: a technician is pointed to the visit card.
+// The Summary: only what waits on someone, the next and last visit, and access. A technician sees no money, and is
+// pointed to the visit card for gate codes.
 import React from "react";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
@@ -55,39 +55,65 @@ function renderSummary(props) {
   );
 }
 
-describe("Customer360Summary latest communication", () => {
-  it("shows a non-admin the latest text, as the technician thread now loads", () => {
-    renderSummary({
-      isAdmin: false,
-      comms: [{ id: "m1", channel: "sms", direction: "inbound", body: "Gate is open", createdAt: "2026-11-03T15:00:00Z" }],
-    });
+describe("Customer360Summary needs attention", () => {
+  const inbound = { id: "m1", channel: "sms", direction: "inbound", body: "Gate is open", createdAt: "2026-11-03T15:00:00Z" };
+  const clear = { complete: true, openBalance: 0, overdueCount: 0, overdueBalance: 0 };
 
-    expect(screen.queryByText("Message history requires admin access.")).not.toBeInTheDocument();
-    expect(screen.getByText("Gate is open")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open conversation" })).toBeInTheDocument();
+  it("is not there when nothing waits", () => {
+    renderSummary({ isAdmin: true, comms: [inbound], balance: clear });
+    expect(screen.queryByRole("heading", { name: "Needs attention" })).not.toBeInTheDocument();
   });
 
-  it("keeps the retry hint for an admin whose history failed to load", () => {
-    renderSummary({ isAdmin: true, commsError: "Network error" });
+  it("shows a technician the customer's own latest text, past our newer one, with Reply", () => {
+    const onMessage = vi.fn();
+    renderSummary({ unread: 1, onMessage, comms: [{ id: "m2", channel: "sms", direction: "outbound", body: "On our way" }, inbound] });
+    expect(screen.getByText("Gate is open")).toBeInTheDocument();
+    expect(screen.queryByText("On our way")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(onMessage).toHaveBeenCalledTimes(1);
+  });
 
-    expect(
-      screen.getByText("Communication history is unavailable. Open the conversation to retry."),
-    ).toBeInTheDocument();
+  it("says where to read a waiting text whose history failed to load", () => {
+    renderSummary({ isAdmin: true, unread: 1, commsError: "Network error", balance: clear });
+    expect(screen.getByText("Open the conversation to read it.")).toBeInTheDocument();
+  });
+
+  it("lists overdue money, a pause and account alerts for the office, and opens Billing", () => {
+    const onTab = vi.fn();
+    renderSummary({
+      isAdmin: true, onTab, customer: { id: "customer-a", servicePausedAt: "2026-12-01" },
+      balance: { complete: true, openBalance: 200, overdueCount: 1, overdueBalance: 145.5 },
+      alerts: [{ alert: true, label: "$", text: "Open balance: $200.00" }, { alert: true, label: "CARD", text: "Card ending 4242 expiring 1/2027" }],
+    });
+    expect(screen.getByText("$145.50 overdue")).toBeInTheDocument();
+    expect(screen.getByText("Billing is paused")).toBeInTheDocument();
+    expect(screen.getByText("Card ending 4242 expiring 1/2027")).toBeInTheDocument();
+    expect(screen.queryByText("Open balance: $200.00")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Billing" }));
+    expect(onTab).toHaveBeenCalledWith("billing");
+  });
+
+  it("says a balance could not be verified, and never calls it zero", () => {
+    renderSummary({ isAdmin: true, balance: { complete: false, openBalance: 0 } });
+    expect(screen.getByText("Balance could not be verified")).toBeInTheDocument();
+    expect(screen.queryByText("$0.00")).not.toBeInTheDocument();
+  });
+
+  it("shows a technician no money, even when it is passed", () => {
+    renderSummary({ balance: { complete: true, openBalance: 145.5, overdueCount: 1, overdueBalance: 145.5 }, alerts: [{ alert: true, label: "CARD", text: "Card ending 4242" }] });
+    expect(screen.queryByText(/145\.50|Card ending/)).not.toBeInTheDocument();
   });
 });
 
 describe("Customer360Summary access notes", () => {
-  it("points a technician to the visit card instead of claiming no instructions exist", () => {
+  it("points a technician to the visit card", () => {
     renderSummary({ isAdmin: false });
-
-    expect(screen.queryByText("No access instructions recorded.")).not.toBeInTheDocument();
-    expect(screen.getByText(/show on the visit card on the day of service/)).toBeInTheDocument();
+    expect(screen.getByText("Gate codes show on the visit card on service day.")).toBeInTheDocument();
   });
 
-  it("keeps the empty-state line for an admin", () => {
+  it("is left out for the office when nothing is on file", () => {
     renderSummary({ isAdmin: true });
-
-    expect(screen.getByText("No access instructions recorded.")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Access and notes" })).not.toBeInTheDocument();
   });
 });
 
@@ -129,14 +155,13 @@ describe("Customer360Summary booked window display", () => {
   });
 });
 
-describe("Customer360Summary at-a-glance visibility and jumps", () => {
+describe("Customer360Summary visits", () => {
   it.each([["confirmed", true, true], ["completed", true, false], ["confirmed", false, false]])(
     "links %s appointments directly, with a move link only for eligible admins (%s)", (status, isAdmin, move) => {
       renderSummary({ isAdmin, upcoming: [{ id: "visit-a", scheduled_date: "2026-12-20", status }] });
       const url = "/admin/dispatch?tab=schedule&date=2026-12-20&appointment=visit-a";
-      expect(screen.getByRole("link", { name: /Next visit/ })).toHaveAttribute("href", url);
-      expect(screen.getByRole("link", { name: "View appointment" })).toHaveAttribute("href", url);
-      const link = screen.queryByRole("link", { name: "Reschedule" });
+      expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", url);
+      const link = screen.queryByRole("link", { name: "Move" });
       if (move) expect(link).toHaveAttribute("href", url + "&moveVisit=visit-a");
       else expect(link).toBeNull();
     },
@@ -145,83 +170,26 @@ describe("Customer360Summary at-a-glance visibility and jumps", () => {
     expect(bookingUrl("account/a")).toBe("/admin/dispatch?tab=schedule&customer=account%2Fa&chooseTime=1");
   });
 
-  it("shows next visit, latest service, and verified open balance for office users", () => {
-    const onTab = vi.fn();
-    renderSummary({
-      isAdmin: true,
-      upcoming: [{ id: "u1", service_type: "Quarterly Pest", scheduled_date: "2026-12-20" }],
-      services: [{ id: "s1", service_type: "Lawn Care", service_date: "2026-11-10" }],
-      balance: { complete: true, openBalance: 145.5, overdueCount: 1, overdueBalance: 145.5 },
-      onTab,
-    });
-
-    const glance = screen.getByRole("region", { name: "At a glance" });
-    expect(within(glance).getByText("Dec 20")).toBeInTheDocument();
-    expect(within(glance).getByText("Nov 10")).toBeInTheDocument();
-    const balanceButton = within(glance).getByRole("button", { name: /Balance/ });
-    expect(balanceButton).toHaveTextContent("$145.50");
-    expect(balanceButton).toHaveTextContent("1 overdue");
-    fireEvent.click(balanceButton);
-    expect(onTab).toHaveBeenCalledWith("billing");
-  });
-
-  it("never guesses or treats unverified balance as $0.00 for office users", () => {
-    const { rerender } = renderSummary({ isAdmin: true, balance: { complete: false, openBalance: 0 } });
-    const glance = screen.getByRole("region", { name: "At a glance" });
-    expect(within(glance).getByText("Unverified")).toBeInTheDocument();
-    expect(within(glance).queryByText("$0.00")).not.toBeInTheDocument();
-
-    rerender(
-      <Customer360Summary
-        isAdmin
-        customer={{ id: "customer-a", phone: "+19415550100" }}
-        upcoming={[]}
-        services={[]}
-        comms={[]}
-        commsLoading={false}
-        commsError={null}
-        balance={{ complete: true, openBalance: 0, overdueCount: 0, overdueBalance: 0 }}
-        unread={0}
-        preferences={{}}
-        alerts={[]}
-        onMessage={vi.fn()}
-        onTab={vi.fn()}
-        onViewServices={vi.fn()}
-        discounts={[]}
-        referral={null}
-      />,
-    );
-    expect(within(screen.getByRole("region", { name: "At a glance" })).getByText("$0.00")).toBeInTheDocument();
-  });
-
-  it("hides balance from non-admins even when complete balance data is passed", () => {
-    renderSummary({
-      isAdmin: false,
-      balance: { complete: true, openBalance: 145.5, overdueCount: 1, overdueBalance: 145.5 },
-    });
-
-    const glance = screen.getByRole("region", { name: "At a glance" });
-    expect(within(glance).queryByText("Balance")).not.toBeInTheDocument();
-    expect(within(glance).queryByText("$145.50")).not.toBeInTheDocument();
-  });
-
-  it("opens the service records from the Latest service card, and leaves an empty card still", () => {
+  it("opens the service records from Last visit, and the other visits only when there are more", () => {
     const onViewServices = vi.fn();
-    renderSummary({ isAdmin: false, services: [{ id: "s1", service_type: "Lawn Care", service_date: "2026-11-10" }], onViewServices });
-    fireEvent.click(within(screen.getByRole("region", { name: "At a glance" })).getByRole("button", { name: /Latest service/ }));
+    const visit = { id: "u1", service_type: "Quarterly Pest", scheduled_date: "2026-12-20", status: "pending" };
+    renderSummary({ services: [{ id: "s1", service_type: "Lawn Care", service_date: "2026-11-10" }], upcoming: [visit], onViewServices });
+    expect(screen.getByText("Unassigned · pending")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Visits" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Report" }));
     expect(onViewServices).toHaveBeenCalledTimes(1);
     cleanup();
-    renderSummary({ isAdmin: false, services: [], upcoming: [] });
-    const glance = within(screen.getByRole("region", { name: "At a glance" }));
-    expect(glance.queryByRole("button")).not.toBeInTheDocument();
-    expect(glance.queryByRole("link")).not.toBeInTheDocument();
+    renderSummary({ upcoming: [visit, { ...visit, id: "u2" }], onViewServices });
+    fireEvent.click(screen.getByRole("button", { name: "Visits" }));
+    expect(onViewServices).toHaveBeenCalledTimes(2);
   });
 
-  it("opens the contacts tab from Account details", () => {
-    const onTab = vi.fn();
-    renderSummary({ isAdmin: true, onTab });
-    fireEvent.click(screen.getByRole("button", { name: "Account details" }));
-    expect(onTab).toHaveBeenLastCalledWith("contacts");
+  it("offers no buttons when there is no visit either way", () => {
+    renderSummary();
+    expect(screen.getByText("None booked.")).toBeInTheDocument();
+    expect(screen.getByText("None yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });
 
@@ -248,7 +216,7 @@ function stubEmbeddedCustomerFetch() {
           active: true,
           billingMode: "per_application",
         },
-        billingSummary: { complete: true, openBalance: 120, overdueCount: 0, overdueBalance: 0 },
+        billingSummary: { complete: true, openBalance: 120, overdueCount: 1, overdueBalance: 120 },
         estimates: [{ id: "est-1", estimate_slug: "EST-100", service_interest: "Quarterly Pest", status: "sent" }],
         invoices: [{ id: "inv-1", invoice_number: "INV-100", amount_due: 120, amount_paid: 0, status: "sent", created_at: "2026-12-01T12:00:00Z" }],
         notificationPrefs: {},
@@ -289,7 +257,7 @@ describe("Customer360ProfileV2 embedded summary to Billing", () => {
     }));
   });
 
-  it("opens Billing at its tabs from the Balance card", async ({ onTestFinished }) => {
+  it("opens Billing at its tabs from an overdue balance", async ({ onTestFinished }) => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "admin" }));
     stubEmbeddedCustomerFetch();
     const original = Element.prototype.scrollTo;
@@ -300,7 +268,7 @@ describe("Customer360ProfileV2 embedded summary to Billing", () => {
         <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />
       </MemoryRouter>,
     );
-    fireEvent.click(within(await screen.findByRole("region", { name: "At a glance" })).getByRole("button", { name: /Balance/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Billing" }));
     await waitFor(() => expect(Element.prototype.scrollTo).toHaveBeenCalled());
     expect(screen.getByRole("tab", { name: "Billing" })).toHaveAttribute("aria-selected", "true");
   });
