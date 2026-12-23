@@ -201,6 +201,32 @@ postgres('sales check', () => {
     expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-15' });
   });
 
+  it('waits until every service done on the second visit day is paid', async () => {
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    await visit(id, '2027-01-11');
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    const bill = async ({ id: serviceId, customerId }, patch) => idOf((await trx('invoices').insert({
+      customer_id: customerId, scheduled_service_id: serviceId, invoice_number: `SAMPLE-${serviceId.slice(0, 8)}`, token: randomUUID(),
+      subtotal: '80.00', total: '80.00', line_items: '[]', ...patch,
+    }).returning('id'))[0]);
+    const waiting = { step: 'second', due: false, suggestedOn: null, doneOn: '2027-01-14' };
+    await bill(await visit(id, '2027-01-14', { estimated_price: '80.00' }), { status: 'paid', paid_at: '2027-01-15T16:00:00Z' });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-15' });
+    await visit(id, '2027-01-14', { estimated_price: '0.00', primary_line_price: '40.00' });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-15' });
+
+    const lawn = await visit(id, '2027-01-14', { estimated_price: '80.00' });
+    expect(await itemFor('2027-01-20', id)).toMatchObject(waiting);
+    const invoiceId = await bill(lawn, { status: 'sent' });
+    // Dues paid for the month do not settle a day with an invoice still open.
+    await trx('customers').where({ id: lawn.customerId }).update({ billing_mode: 'monthly_membership', monthly_rate: '50.00' });
+    await trx('payments').insert({ customer_id: lawn.customerId, amount: '50.00', payment_date: '2027-01-16', description: 'WaveGuard Monthly', status: 'paid' });
+    expect(await itemFor('2027-01-20', id)).toMatchObject(waiting);
+    await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: '2027-01-18T16:00:00Z' });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-18' });
+  });
+
   it('counts settled monthly dues as paying for a member visit, never a card on file or money still processing', async () => {
     const id = await sale(await seller(), '2027-01-08');
     await save(id);

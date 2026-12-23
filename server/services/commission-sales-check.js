@@ -85,10 +85,14 @@ async function readOpenSales(conn, today) {
 const PLAN_VISIT = `ss.is_callback IS NOT TRUE AND ss.followup_included IS NOT TRUE
   AND (ss.is_recurring OR (ss.is_recurring IS NULL AND ss.recurring_parent_id IS NOT NULL))`;
 
+const VISIT_INVOICE = `(i.scheduled_service_id = ss.id
+  OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id))`;
+
 // The first two plan visit days on record for each plan, and the day each was paid: its own invoice, the shared invoice of
 // visits finished together, or money taken ahead that covers the whole price (complete-scheduled-service.js
 // prepaidCovered; a yearly prepay stamp is judged by its plan instead). Monthly dues come after, in addDuesPayments.
-// Offered to the admin, never saved alone. A combined first-application invoice is for the first visit, whose payment
+// A day with several services is paid once every one of them is: a service left unpaid (unless discounted to $0) or an
+// invoice still open holds it back. Offered to the admin, never saved alone. A combined first-application invoice is for the first visit, whose payment
 // is not a milestone, so it is not read.
 async function readVisitDays(conn, estimateIds) {
   if (!estimateIds.length) return new Map();
@@ -97,9 +101,11 @@ async function readVisitDays(conn, estimateIds) {
       SELECT COALESCE(ss.source_estimate_id, parent.source_estimate_id) AS estimate_id,
              (COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date AS done_on,
              ss.is_recurring, ss.payer_id, COALESCE(ss.estimated_price, 0) > 0 AS priced,
+             COALESCE(ss.estimated_price = 0 AND ss.primary_line_price > 0, false) AS free,
+             EXISTS (SELECT 1 FROM invoices i WHERE i.status NOT IN ('paid', 'prepaid', 'void', 'canceled', 'cancelled', 'refunded')
+               AND ${VISIT_INVOICE}) AS owes,
              COALESCE((SELECT MIN(COALESCE(i.paid_at, i.prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date FROM invoices i
-               WHERE i.status IN ('paid', 'prepaid') AND (i.scheduled_service_id = ss.id
-                 OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id))),
+               WHERE i.status IN ('paid', 'prepaid') AND ${VISIT_INVOICE}),
                CASE WHEN COALESCE(ss.payer_id, c.payer_id) IS NULL AND ss.prepaid_method IS DISTINCT FROM ?
                  AND ss.estimated_price > 0 AND ss.prepaid_amount >= ss.estimated_price
                  THEN (ss.prepaid_at AT TIME ZONE '${STAFF_TIME_ZONE}')::date END) AS paid_on
@@ -109,12 +115,13 @@ async function readVisitDays(conn, estimateIds) {
        WHERE ss.status = 'completed' AND ${PLAN_VISIT}
          AND COALESCE(ss.source_estimate_id, parent.source_estimate_id) = ANY(?::uuid[])
     ), days AS (
-      SELECT estimate_id, done_on, MAX(paid_on) AS paid_on, BOOL_OR(is_recurring) AS is_recurring,
+      SELECT estimate_id, done_on, CASE WHEN BOOL_AND(NOT owes AND (free OR paid_on IS NOT NULL)) THEN MAX(paid_on) END AS paid_on,
+             BOOL_OR(owes) AS owes, BOOL_OR(is_recurring) AS is_recurring,
              MAX(payer_id) AS payer_id, BOOL_OR(priced) AS priced, ROW_NUMBER() OVER (PARTITION BY estimate_id ORDER BY done_on) AS n
         FROM done GROUP BY estimate_id, done_on
     )
     SELECT estimate_id, n::int AS n, ${day('done_on', 'done_on')}, ${day('GREATEST(done_on, paid_on)', 'settled_on')},
-           paid_on IS NOT NULL AS paid, is_recurring, payer_id, priced
+           paid_on IS NOT NULL AS paid, owes, is_recurring, payer_id, priced
       FROM days WHERE n <= 2`, [ANNUAL_PREPAY_PREPAID_METHOD, estimateIds]);
   const byEstimate = new Map();
   for (const row of rows) byEstimate.set(row.estimate_id, { ...byEstimate.get(row.estimate_id), [row.n]: row });
@@ -143,7 +150,7 @@ async function readDuesPaidOn(conn, row, visit) {
 async function addDuesPayments(conn, rows, visits) {
   for (const row of rows) {
     const second = visits.get(row.estimate_id)?.[2];
-    if (row.second_on || !second || second.paid) continue;
+    if (row.second_on || !second || second.paid || second.owes) continue;
     const paidOn = await readDuesPaidOn(conn, row, second);
     if (paidOn) Object.assign(second, { paid: true, settled_on: paidOn > second.done_on ? paidOn : second.done_on });
   }
