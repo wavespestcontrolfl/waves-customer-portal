@@ -18,6 +18,7 @@ test('the job runs the strict check on every branch push, one job, newest push o
 test('it also runs the rules no changed file leads to, even after a related test failed', () => {
   expect(workflow).toMatch(/^ {6}- name: Rules about the whole repo\n {8}if: \$\{\{ !cancelled\(\) && steps\.install\.outcome == 'success' \}\}$/m);
   for (const rule of ['check:portal-brand', 'check:domain-rules', 'check:ib-coverage', 'check:technician-routes', 'build-ib-admin-read-catalog.js --check',
+    'build-ib-admin-write-catalog.js --check',
     'check-ai-fences.js --base origin/main --head HEAD', 'check-changed-complexity.js --base origin/main --head HEAD --strict']) {
     expect(workflow).toContain(rule);
   }
