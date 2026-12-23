@@ -49,17 +49,22 @@ function mount(role, search) {
 
 const textLink = `?phone=${encodeURIComponent(PHONE)}&action=sms&customerId=${CUSTOMER_ID}&thread=${CUSTOMER_ID}`;
 
-describe("composer Add attachment", () => {
-  it("is not offered to a technician", async () => {
+describe("the message box", () => {
+  it("shows its buttons once tapped, without photo upload for a technician", async () => {
     mount("technician", textLink);
-    await screen.findByRole("textbox", { name: "Text message" });
-    expect(screen.queryByRole("button", { name: "Add attachment" })).not.toBeInTheDocument();
+    const box = await screen.findByRole("textbox", { name: "Text message" });
+    expect(screen.queryByRole("button", { name: "Quick Links" })).not.toBeInTheDocument();
+    expect(box).not.toHaveAttribute("placeholder");
+    fireEvent.focus(box);
+    expect(screen.getByRole("button", { name: "Quick Links" })).toBeInTheDocument();
+    expect(box).toHaveAttribute("placeholder", "Type your message…");
+    expect(screen.queryByRole("button", { name: "Add a photo" })).not.toBeInTheDocument();
   });
 
-  it("is still offered to an admin", async () => {
+  it("offers an admin photo upload", async () => {
     mount("admin", textLink);
-    await screen.findByRole("textbox", { name: "Text message" });
-    expect(screen.getByRole("button", { name: "Add attachment" })).toBeInTheDocument();
+    fireEvent.focus(await screen.findByRole("textbox", { name: "Text message" }));
+    expect(screen.getByRole("button", { name: "Add a photo" })).toBeInTheDocument();
   });
 });
 

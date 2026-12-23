@@ -8,8 +8,9 @@ import { ArrowUp, Plus } from 'lucide-react';
 // `onSend`, the mic gives way to a send arrow once there is text. The mic is
 // hidden, not removed: words can land while it still records. The "About this
 // home" note uses them too: its arrow saves, and a home whose photos cannot be
-// reached gets no plus (no `addAttachments`).
-export default function AskBarTools({ shown, hasText, busy, attaching, addAttachments, onSend, sendLabel = 'Ask', children }) {
+// reached gets no plus (no `addAttachments`). The Messages box puts its own
+// buttons before the plus (`extra`).
+export default function AskBarTools({ shown, hasText, busy, attaching, addAttachments, onSend, sendLabel = 'Ask', extra, children }) {
   const fileInputRef = useRef(null);
   const canSend = Boolean(onSend && hasText);
   const onFiles = (e) => {
@@ -20,6 +21,7 @@ export default function AskBarTools({ shown, hasText, busy, attaching, addAttach
   const keepFocus = (e) => e.preventDefault();
   return (
     <div className="ask-bar__tools" hidden={!shown} onMouseDown={keepFocus}>
+      {extra}
       {addAttachments && (
         <button type="button" className="ui-mic u-focus-ring" style={{ '--mic-size': '38px' }} disabled={attaching}
           title="Add a photo" aria-label="Add a photo" onClick={() => fileInputRef.current?.click()}>

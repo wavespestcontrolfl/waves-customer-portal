@@ -19,6 +19,7 @@ vi.mock("../../hooks/serverDictation", async (original) => { const real = await 
 vi.mock("../../hooks/useSpeechDictation", async (original) => { const real = await original(); return { ...real, default: vi.fn(real.default) }; });
 vi.mock("../../utils/imageCompression", async (original) => ({ ...(await original()), shrinkServicePhotoFile: vi.fn(async (file) => file) }));
 
+const photoInput = () => document.querySelector('.ui-talk-composer input[type="file"]');
 const question = { id: "q1", sender: "technician", body: "Side gate is locked", photos: [], visitLabel: "Dana Sample", createdAt: new Date(Date.now() - 120000).toISOString(), gotItAt: null };
 const answer = { id: "a1", sender: "owner", replyToId: "q1", body: "Ring the bell", photos: [], visitLabel: null, createdAt: new Date(Date.now() - 60000).toISOString(), gotItAt: null };
 const posts = () => adminFetch.mock.calls.filter(([, options]) => options?.method === "POST");
@@ -104,9 +105,7 @@ test("the owner opens a thread from the list, reads it and answers with a photo"
   fireEvent.click(await screen.findByText("Matt Tester"));
   await screen.findByText("At Dana Sample");
   await waitFor(() => expect(posts()[0][0]).toBe("/admin/staff-chat/threads/t1/read"));
-  fireEvent.click(screen.getByLabelText("Add attachment"));
-  expect(screen.getByText("Take photo")).toBeTruthy();
-  fireEvent.change(screen.getByTestId("staff-chat-library"), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
+  fireEvent.change(photoInput(), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
   await screen.findByText(/1 attached/);
   fireEvent.click(screen.getByText("Send"));
   await waitFor(() => expect(posts().at(-1)[0]).toBe("/admin/staff-chat/threads/t1/reply"));
@@ -148,7 +147,7 @@ test("Send waits until every chosen photo is ready", async () => {
   render(<Tech />);
   fireEvent.click(await screen.findByText("Message office"));
   const files = ["a.jpg", "b.jpg"].map((name) => new File(["x"], name, { type: "image/jpeg" }));
-  fireEvent.change(screen.getByTestId("staff-chat-library"), { target: { files } });
+  fireEvent.change(photoInput(), { target: { files } });
   await screen.findByText(/1 attached/);
   expect(screen.getByText("Adding photos…").disabled).toBe(true);
   finish();
@@ -255,15 +254,13 @@ test("photos cannot be added or removed during a send", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
   fireEvent.click(await screen.findByText("Message office"));
-  fireEvent.change(screen.getByTestId("staff-chat-library"), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
+  fireEvent.change(photoInput(), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
   await waitFor(() => expect(screen.getByText("Send").disabled).toBe(false));
-  fireEvent.click(screen.getByLabelText("Add attachment"));
-  expect(screen.getByText("Photo library")).toBeTruthy();
   let fail;
   adminFetch.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
   fireEvent.click(screen.getByText("Send"));
   await waitFor(() => expect(screen.getByLabelText("Remove gate.png").disabled).toBe(true));
-  expect(screen.queryByText("Photo library")).toBeNull();
+  expect(screen.getByLabelText("Add a photo").disabled).toBe(true);
   fail(new TypeError("Load failed"));
   await waitFor(() => expect(screen.getByLabelText("Remove gate.png").disabled).toBe(false));
 });
@@ -291,20 +288,6 @@ test("Send stays above the bottom 140px of an upright phone", async () => {
   fireEvent.click(await screen.findByText("Message office"));
   expect(document.querySelector(".tf-ask-drawer > .tf-drawer-body").contains(screen.getByText("Send"))).toBe(true);
   expect(readFileSync("src/components/tech/tech-field.css", "utf8")).toContain("(orientation: portrait) { .tf-ask-drawer .tf-drawer-body { padding-bottom: 128px; } }");
-});
-
-test("Escape closes the photo menu first, and the words stay", async () => {
-  adminFetch.mockResolvedValue({ enabled: true, messages: [] });
-  render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
-  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
-  const add = screen.getByLabelText("Add attachment");
-  fireEvent.click(add);
-  fireEvent.keyDown(add, { key: "Escape" });
-  expect(screen.queryByText("Take photo")).toBeNull();
-  expect(screen.getByLabelText("Message").value).toBe("Side gate is locked");
-  fireEvent.keyDown(add, { key: "Escape" });
-  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test.each(["another Messages tab", "another app"])("a question that arrives behind %s is read once the owner is back", async (place) => {
@@ -383,7 +366,7 @@ test("an edit after a failed send goes as a new message, so the server cannot an
   await failSend();
   type("Side gate is locked, dog inside");
   await failSend();
-  fireEvent.change(screen.getByTestId("staff-chat-library"), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
+  fireEvent.change(photoInput(), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
   await screen.findByText(/1 attached/);
   await failSend();
   const ids = posts().map(([, options]) => options.body.get("clientId"));
