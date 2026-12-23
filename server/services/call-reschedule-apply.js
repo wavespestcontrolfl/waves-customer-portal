@@ -744,8 +744,7 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
       await beforeMove(trx);
       const matches = await priorApplicationMatchesLiveCall(trx, call, { requireSameGeneration: true, proof });
       if (!matches) return { outcome: 'skipped', reason: 'prior_application_requires_review' };
-      const cardsResolved = await resolveRescheduleCards(trx, call.id, 'This request was already applied from the call.');
-      return { outcome: 'skipped', reason: 'already_applied', cardsResolved };
+      return { outcome: 'skipped', reason: 'already_applied', cardsResolved: await resolveRescheduleCards(trx, call.id, 'This request was already applied from the call.') };
     });
   }
   // The customer's own portal reschedule request for the SAME appointment is a
@@ -776,7 +775,7 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
   const candidates = await loadCandidates(conn, settled.customer_id, now);
   const plan = planRescheduleFromCall({ v2, call: settled, customer, properties, candidates, appointmentCreated, now, transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'), acceptedSlot: true, sharedPhoneAmbiguous: await otherCustomerSharesCallPhone(conn, settled, counterpartPhone) });
   if (plan.action === 'skip') {
-    if (plan.reason !== 'not_a_reschedule' && plan.reason !== 'no_v2_extraction') await stampSkipOnCards(conn, call.id, plan);
+    if (!['not_a_reschedule', 'no_v2_extraction'].includes(plan.reason)) await stampSkipOnCards(conn, call.id, plan);
     return { outcome: 'skipped', reason: plan.reason, visitId: plan.visitId || null };
   }
   if (await newerMoveForVisit(conn, plan, settled)) {

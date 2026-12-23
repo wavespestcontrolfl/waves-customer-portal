@@ -158,11 +158,7 @@ async function relinkUnattributedCalls({ now = new Date(), conn = db } = {}) {
       // external contact — forwarding legs surface them as From/To, and
       // linking on one re-creates the phantom-customer collapse the
       // processor's unlink guard exists to stop.
-      if (TWILIO_NUMBERS.isInternalNumber(contactPhone)) {
-        skipped += 1;
-        continue;
-      }
-      if (!isLinkableKey(contactPhone)) {
+      if (TWILIO_NUMBERS.isInternalNumber(contactPhone) || !isLinkableKey(contactPhone)) {
         skipped += 1;
         continue;
       }

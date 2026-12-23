@@ -13746,9 +13746,7 @@ const CallRecordingProcessor = {
           knownCaller: bound,
           callCustomerId: call.customer_id,
           hasLinkOverride: !!customerLinkOverride,
-          resolveCustomer: (multiMatchOut) => callerLookup(findCustomerForCallContact, db, call)(
-            resolveCallContactPhone(call, extractedNow?.phone), extractedNow || {}, { multiMatchOut },
-          ),
+          resolveCustomer: (multiMatchOut) => callerLookup(findCustomerForCallContact, db, call)(resolveCallContactPhone(call, extractedNow?.phone), extractedNow || {}, { multiMatchOut }),
         });
         if (!bound) return null;
       }

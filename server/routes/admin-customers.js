@@ -4587,9 +4587,7 @@ const customerUpdateHandler = async (req, res, next) => {
           // order (comms → combined → rows here); the later release call
           // re-acquires re-entrantly.
           await require('../services/call-second-phone').lockSecondPhone(trx, updates);
-          if (updates.payer_id) {
-            await require('../services/pay-combined').lockCombinedCustomers(trx, [String(req.params.id)]);
-          }
+          if (updates.payer_id) await require('../services/pay-combined').lockCombinedCustomers(trx, [String(req.params.id)]);
           // Serialize overlapping address edits on the same customer: the row
           // lock makes a second editor WAIT, and before/after are re-derived
           // from the locked row — a pre-transaction 'before' from the losing
