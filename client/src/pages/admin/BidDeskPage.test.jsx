@@ -713,10 +713,10 @@ it("uses MobileListFilters beside search on phones and preserves query, sort and
   fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "project" } });
   expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("2");
 
-  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(search).toHaveValue("Sample");
   expect(screen.getByLabelText("Status")).toHaveValue("open");
   expect(screen.getByLabelText("Earlier mail")).toHaveValue("show");
   expect(screen.getByLabelText("Sort")).toHaveValue("project");
-  expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
 });

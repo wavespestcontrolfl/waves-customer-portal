@@ -351,7 +351,7 @@ describe('saved estimate send confirmation',()=>{
   expect(screen.getByRole('button',{name:'Confirm send'})).toBeDisabled();
 
   failPdfPreview=false;
-  fireEvent.click(screen.getByRole('button',{name:'Retry preview'}));
+  fireEvent.click(screen.getByRole('button',{name:'Retry'}));
   await waitFor(()=>expect(screen.getByRole('button',{name:'Confirm send'})).not.toBeDisabled());
  });
 

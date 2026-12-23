@@ -16,6 +16,8 @@ const logger = require('../services/logger');
 const { resolveSessionScope, isSecondarySelection } = require('../services/account-properties');
 const assistantTools = require('../services/ai-assistant/tools');
 const { closeAlertsWhenHandled: closePortalInboxAlerts } = require('../services/portal-inbox');
+const { isTechnicianRequest } = require('../services/technician-visit-scope');
+const { officeMessagesAccess, hideApplicantCalls, callsForLogin } = require('../services/tech-messages');
 const { sendManualCustomerSms } = require('../services/messaging/send-manual-customer-sms');
 const { preferredRouteDecisionForFeedback } = require('../services/call-route-decisions');
 const { withLockedRouteDecisions, innerJoinRouteFeedback, resolveDisplayedRouteDecision, STALE_ROUTE_DECISION, ROUTE_DECISION_REVISION_SQL } = require('../services/call-routing-gates');
@@ -470,12 +472,15 @@ router.post('/admin/conversations/:id/reply', adminAuthenticate, requireAdmin, a
 
 // =========================================================================
 // CALL LOG — admin view of all calls
-// Admin-only (owner 2026-10-02): a technician login gets no customer calls —
-// no call list, no call row or transcript, no routing calibration.
+// The month's calls by lead source are an admin's numbers.
+const wantsMonth = (req) => req.query.include_month !== '0' && !isTechnicianRequest(req);
+
+// For the office, and for a technician whose Can use office messages switch is
+// on (owner 2026-12-22, services/tech-messages.js). Routing review stays admin.
 // =========================================================================
 
 // GET /api/ai/admin/calls — call history
-router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, next) => {
+router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, res, next) => {
   try {
     const { days = 30, limit = 50, search, id } = req.query;
     const searchTerm = typeof search === 'string' ? cleanSearchInput(search) : '';
@@ -490,7 +495,7 @@ router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, nex
     }
     // Exact-id reads support pinned calls and lazy row details; the ordinary
     // list/search request owns the one full-company monthly aggregation.
-    const includeCurrentMonth = !exactId && req.query.include_month !== '0';
+    const includeCurrentMonth = !exactId && wantsMonth(req);
 
     let q = db('call_log as cl')
       .leftJoin('customers as c', 'cl.customer_id', 'c.id')
@@ -506,7 +511,7 @@ router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, nex
       // records, never customer calls — same exclusion the unified inbox
       // applies in conversations.syncVoiceMessageForCall. ?voicemail=1: the Voicemail tab's list.
       .modify((qb) => require('../services/voice-agent/relay-protocol').whereNotSandboxCall(qb, 'cl.source')).modify(require('../services/voicemail-inbox').whereVoicemailList, req.query);
-    q = addSourceRegistryJoin(q, db, 'cl');
+    q = hideApplicantCalls(addSourceRegistryJoin(q, db, 'cl'), req);
 
     if (exactId) {
       q = q.where('cl.id', exactId);
@@ -618,7 +623,7 @@ router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, nex
     };
 
     res.json({
-      calls: callsWithRouting,
+      calls: await callsForLogin(req, callsWithRouting),
       stats,
       ...(includeCurrentMonth ? { current_month: currentMonth } : {}),
     });

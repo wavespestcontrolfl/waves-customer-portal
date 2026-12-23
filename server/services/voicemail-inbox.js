@@ -129,8 +129,11 @@ function waitingCalls() {
       .whereRaw(`length(${digits('call_log.from_phone')}) = 10 AND ${digits('again.from_phone')} = ${digits('call_log.from_phone')}`)));
 }
 
-async function summary() {
+// `only` narrows the query to the calls this login may open (services/tech-messages.js).
+const everyCall = () => {};
+async function summary(only = everyCall) {
   const row = await db('call_log')
+    .modify(only)
     .where('direction', 'inbound')
     .modify((q) => whereNotSandboxCall(q, 'source'))
     .modify(whereVoicemail)
@@ -145,11 +148,12 @@ async function summary() {
 
 // The returns of the given open inbound voicemails: [{ id, via, at }], via
 // 'call', 'text', 'answered' or 'ai_answered', at the first return after the voicemail (or its reopen).
-async function returned(ids) {
+async function returned(ids, only = everyCall) {
   const wanted = [...new Set(ids)].slice(0, RETURNED_IDS_MAX);
   if (!wanted.length) return [];
   const rows = await db('call_log')
     .select('id', ...RETURNS.map(([via, query, t]) => query().min(`${t}.created_at`).as(via)))
+    .modify(only)
     .whereIn('id', wanted)
     .where('direction', 'inbound')
     .modify(whereVoicemail)
@@ -163,8 +167,9 @@ async function returned(ids) {
 
 // done=true stamps the voicemail or missed call Done; done=false reopens it, so an earlier
 // return no longer counts. Returns null for any other call.
-async function setDone(callId, done, { technicianId }) {
+async function setDone(callId, done, { technicianId, only = everyCall }) {
   const [row] = await db('call_log')
+    .modify(only)
     .where('id', callId)
     .where((q) => q.modify(whereVoicemail).orWhere((missed) => missed.where('direction', 'inbound').modify(whereMissed)))
     .update(done

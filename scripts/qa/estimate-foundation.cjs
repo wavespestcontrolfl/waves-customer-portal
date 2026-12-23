@@ -129,7 +129,7 @@ async function main() {
           assert.equal(pendingGenerate.height, beforeGenerate.height, 'Generate height must remain stable while pending');
           state.pendingGenerate = { label: 'Generate Estimate', width: pendingGenerate.width, height: pendingGenerate.height };
         } finally { releaseCalculation(); }
-        const save = page.getByRole('button', { name: 'Save draft', exact: true });
+        const save = page.getByRole('button', { name: 'Save', exact: true });
         await save.waitFor();
         await screenshot('review', page.locator('#estimate-review'));
         const beforeSave = await save.boundingBox();

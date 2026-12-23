@@ -378,7 +378,7 @@ function Editor({ entry, busy, onSave, onArchive, onCancel, onDirtyChange }) {
       <DateFields form={form} set={set} shown={shown} />
       {shown.showLimits && <LimitsFields form={form} setNested={setNested} />}
       {shown.isReference && <ReferenceFields form={form} setNested={setNested} />}
-      {!row && form.kind === "document" && <p className="text-ui-caption text-ink-secondary">Save the details first, then use Upload file on the item.</p>}
+      {!row && form.kind === "document" && <p className="text-ui-caption text-ink-secondary">Save the details first, then use Upload on the item.</p>}
       <p className="text-ui-caption text-ink-secondary">Saving a change to the value, dates, limits, details or source clears the sign-off.</p>
       {problem && <ActionFeedback error>{problem}</ActionFeedback>}
       <div className="u-mobile-slider flex flex-wrap gap-2">
@@ -465,7 +465,7 @@ function FileButtons({ entry, busy, onOpenFile, onUpload }) {
   return (
     <>
       {row && row.file && <Button size="sm" disabled={busy} onClick={() => onOpenFile(row)}>Open file</Button>}
-      <Button size="sm" disabled={busy} onClick={() => fileInput.current && fileInput.current.click()}>{row && row.file ? "Replace file" : "Upload file"}</Button>
+      <Button size="sm" disabled={busy} onClick={() => fileInput.current && fileInput.current.click()}>{row && row.file ? "Replace file" : "Upload"}</Button>
       <input
         ref={fileInput} type="file" accept={ACCEPT} hidden aria-label={`File for ${name}`}
         onChange={(event) => { const file = event.target.files && event.target.files[0]; event.target.value = ""; if (file) onUpload(entry, file); }}

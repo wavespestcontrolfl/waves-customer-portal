@@ -205,7 +205,7 @@ describe("AdminLayoutV2", () => {
     expect(tabs).toEqual(["Schedule", "Messages", "Customers", "Inventory", "Menu"]);
     expect(JSON.parse(localStorage.getItem("waves_admin_user")).role).toBe("admin");
     const strip = screen.getByRole("region", { name: "Field view" });
-    fireEvent.click(within(strip).getByRole("button", { name: "Back to admin" }));
+    fireEvent.click(within(strip).getByRole("button", { name: "Back" }));
     expect(reloadAdmin).toHaveBeenCalledTimes(1);
     expect(readLastAdminRoute("1", "admin")).toBeNull();
     expect(JSON.parse(localStorage.getItem("waves_admin_navigation:1")).fieldView).toBe(false);

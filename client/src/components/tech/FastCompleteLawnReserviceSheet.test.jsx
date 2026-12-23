@@ -919,7 +919,7 @@ describe('full form and blocked visits', () => {
     render(<FastCompleteLawnReserviceSheet service={SERVICE} request={request} onClose={() => {}} />);
     expect(await screen.findByText('Couldn’t load this visit’s products. Try again.')).toBeTruthy();
     expect(screen.queryByText('This visit needs the full form.')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: /^Celsius WG/ })).toBeTruthy();
   });
 });

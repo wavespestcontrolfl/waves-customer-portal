@@ -73,7 +73,7 @@ describe('LeadsSection 1-tap draft quote actions', () => {
     expect(await screen.findByText('Draft ready · $42/mo')).toBeInTheDocument();
     expect(screen.getByText('1,850 sf · 9,200 lot · Cage 500 sf')).toBeInTheDocument();
 
-    const btn = screen.getByRole('button', { name: 'Send Quote' });
+    const btn = screen.getByRole('button', { name: 'Send' });
     fireEvent.click(btn);
     await waitFor(() => expect(openEstimateSend).toHaveBeenCalledWith('est-draft-1'));
   });
@@ -107,7 +107,7 @@ describe('LeadsSection 1-tap draft quote actions', () => {
     render(<MemoryRouter initialEntries={['/admin/pipeline']}><LeadsSection /><LocationSpy /></MemoryRouter>);
     expect(await screen.findByText('Draft review · $48/mo')).toBeInTheDocument();
     expect(screen.getByText(/Large pool cage/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Send Quote' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
     const reviewBtn = screen.getByRole('button', { name: 'Review' });
     fireEvent.click(reviewBtn);
     await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent('/admin/pipeline?tab=new&editEstimateId=est-draft-1'));

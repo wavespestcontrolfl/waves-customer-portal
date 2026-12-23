@@ -104,7 +104,7 @@ export default function VisitCloseoutSheet({ visitId, products, operatorId, onCl
       <SheetBody className="space-y-5 text-base text-zinc-900">
         {!visit && !error && <p role="status">Loading the visit…</p>}
         {error && <div role="alert" className="rounded-sm border border-alert-fg p-4 text-alert-fg">{error}</div>}
-        {!visit && error && <Button className="w-full text-sm sm:w-auto" onClick={load.retry}>Try again</Button>}
+        {!visit && error && <Button className="w-full text-sm sm:w-auto" onClick={load.retry}>Retry</Button>}
         {visit && <>
           <CloseoutNotes visit={visit} packet={packet} state={state} result={send.result} prepared={services.filter(formOf).length} total={services.length} busy={send.busy} onRevoke={send.revokeSummary}>
             <div className="space-y-3">

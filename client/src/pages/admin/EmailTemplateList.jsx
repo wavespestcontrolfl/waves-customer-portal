@@ -49,7 +49,7 @@ export function EmailTemplateList({ templates, search, onSearch, selectedKey, bu
       {found.length ? null : (
         <div className="flex flex-col items-start gap-2 text-14 text-ink-secondary">
           No email template matches this search.
-          <Button variant="ghost" size="sm" onClick={() => onSearch("")}>Clear search</Button>
+          <Button variant="ghost" size="sm" onClick={() => onSearch("")}>Clear</Button>
         </div>
       )}
       {["service", "marketing"].map((mode) => {
@@ -92,7 +92,7 @@ export function EmailTemplatePanes({ list, open, selectedKey, onBack, children }
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
       <div className={cn("min-w-0 xl:sticky xl:top-52 xl:max-h-[calc(100vh-14rem)] xl:overflow-y-auto", open && "max-xl:hidden")}>{list}</div>
       <div ref={pane} className={cn("min-w-0 scroll-mt-32 space-y-4 md:scroll-mt-52", !open && "max-xl:hidden")}>
-        <Button variant="ghost" className="xl:!hidden" onClick={() => { onBack(); rowTimer.current = showEmailTemplateRow(selectedKey); }}>Back to email templates</Button>
+        <Button variant="ghost" className="xl:!hidden" onClick={() => { onBack(); rowTimer.current = showEmailTemplateRow(selectedKey); }}>Back</Button>
         {children}
       </div>
     </div>

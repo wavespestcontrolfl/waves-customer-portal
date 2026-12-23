@@ -2934,7 +2934,7 @@ function EstimatePipelineViewV2({
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => markEstimateAccepted(e)}
                           >
-                            Mark Won
+                            Won
                           </Button>
                         )}
 
@@ -2986,7 +2986,7 @@ function EstimatePipelineViewV2({
                           items={[
                             canEditEstimateInPlace(e) && {
                               key: "edit",
-                              label: "Edit estimate",
+                              label: "Edit",
                               icon: <Pencil size={16} strokeWidth={1.75} />,
                               title:
                                 "Reopen in the builder — saving updates this estimate and its existing customer link",
@@ -3048,7 +3048,7 @@ function EstimatePipelineViewV2({
                               // never offer that as a copyable fallback.
                               Boolean(e.token) && {
                                 key: "copy-link",
-                                label: "Copy estimate link",
+                                label: "Copy",
                                 icon: <LinkIcon size={16} strokeWidth={1.75} />,
                                 onClick: () => copyEstimateLink(e, setNotice),
                               },
@@ -3752,7 +3752,7 @@ export function MobileEstimateRow({
             priorityMenuItem(estimate, toggles),
             canEditEstimateInPlace(estimate) && {
               key: "edit",
-              label: "Edit estimate",
+              label: "Edit",
               icon: <Pencil size={16} strokeWidth={1.75} />,
               title:
                 "Reopen in the builder — saving updates this estimate and its existing customer link",
@@ -3816,7 +3816,7 @@ export function MobileEstimateRow({
               // Same token gate as the desktop menu — no token, no customer link.
               Boolean(estimate.token) && {
                 key: "copy-link",
-                label: "Copy estimate link",
+                label: "Copy",
                 icon: <LinkIcon size={16} strokeWidth={1.75} />,
                 onClick: () => onCopyLink?.(estimate),
               },

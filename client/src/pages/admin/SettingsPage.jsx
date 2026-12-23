@@ -944,7 +944,7 @@ function VisitTimelineSettingsCard() {
             <RotateCcw size={15} aria-hidden /> Restore defaults
           </Button>
           <Button onClick={save} loading={saving}>
-            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save settings"}
+            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
           </Button>
         </div>
       </CardHeader>
@@ -1144,7 +1144,7 @@ function OperatingCostsSettingsTab() {
             <p className="mt-2 text-ui-caption text-ink-secondary">{overheadStatusSummary(row, enteredAt)}</p>
           </div>
           <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>
-            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save costs"}
+            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
           </Button>
         </CardHeader>
         {message && (
@@ -1359,7 +1359,7 @@ function KpiTargetsSettingsTab() {
             </p>
           </div>
           <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>
-            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save targets"}
+            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
           </Button>
         </CardHeader>
         {message && (
@@ -2145,7 +2145,7 @@ function ServiceCoverageSettingsTab() {
               <RotateCcw size={15} aria-hidden /> Restore defaults
             </Button>
             <Button onClick={save} loading={saving}>
-              <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save settings"}
+              <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
             </Button>
           </div>
         </CardHeader>

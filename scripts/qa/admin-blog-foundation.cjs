@@ -431,7 +431,7 @@ async function main() {
         page.waitForResponse((response) =>
           response.url().endsWith("/api/admin/content/blog/post-17"),
         ),
-        page.getByRole("button", { name: "Save draft" }).click(),
+        page.getByRole("button", { name: "Save", exact: true }).click(),
       ]);
       await page.waitForURL((url) => !url.searchParams.has("post"));
 

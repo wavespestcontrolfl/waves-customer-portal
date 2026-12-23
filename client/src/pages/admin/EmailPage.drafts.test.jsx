@@ -121,18 +121,18 @@ describe("Email draft and navigation preservation", () => {
     sendResponse = () => response({ status: "outcome_unknown" }, 202);
     const view = mount(); const reply = await open(a);
     fireEvent.change(reply, { target: { value: "Submitted reply" } });
-    fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
     skipUndo();
     await screen.findByText(/Email outcome unknown/);
     view.unmount(); mount();
     const recovered = await screen.findByRole("textbox", { name: "Reply" });
     fireEvent.change(recovered, { target: { value: "New unsent edit" } });
-    expect(screen.getByRole("button", { name: /Send reply/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Send$/ })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "I checked Sent: it was sent" }));
     expect(recovered).toHaveValue("New unsent edit");
-    expect(screen.getByRole("button", { name: /Send reply/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Send$/ })).toBeEnabled();
     fireEvent.change(await open(b), { target: { value: "Separate thread" } });
-    expect(screen.getByRole("button", { name: /Send reply/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Send$/ })).toBeEnabled();
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/send"))).toHaveLength(1);
   });
 
@@ -253,7 +253,7 @@ describe("Email draft and navigation preservation", () => {
   it("preserves recipient, thread and HTML body fields for replies and new messages", async () => {
     mount();
     fireEvent.change(await open(a), { target: { value: "First line\nSecond line" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send reply", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
     skipUndo();
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Reply" })).toHaveValue(""));
     const dialog = await compose();
@@ -323,7 +323,7 @@ describe("Email draft and navigation preservation", () => {
     const view = mount(); await compose(); view.unmount();
     mount(); fireEvent.click(await screen.findByRole("button", { name: "Resume draft" }));
     expect(screen.getByLabelText("Message *")).toHaveValue("Unsent compose text");
-    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     fireEvent.click(screen.getByRole("button", { name: "New email" }));
     expect(screen.getByLabelText("Message *")).toHaveValue("");
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/send"))).toHaveLength(0);
@@ -355,7 +355,7 @@ describe("Email draft and navigation preservation", () => {
       act(() => window.history.forward());
       await screen.findByText(b.body_text);
     }
-    fireEvent.click(screen.getByRole("button", { name: "Back to inbox", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Back", exact: true }));
     await waitFor(() => expect(window.location.search).toBe("?tag=fixture"));
     expect(window.history.state.idx).toBe(1);
     expect(window.location.hash).toBe("#tab=email");
@@ -372,7 +372,7 @@ describe("Email draft and navigation preservation", () => {
     window.history.replaceState({ idx: 0 }, "", "/admin?fixture=previous");
     window.history.pushState({ idx: 1 }, "", `/admin/communications?id=${a.id}&tag=fixture#tab=email`);
     mount(); await screen.findByText(a.body_text);
-    fireEvent.click(screen.getByRole("button", { name: "Back to inbox", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Back", exact: true }));
     await waitFor(() => expect(window.location.search).toBe("?tag=fixture"));
     expect(window.location.pathname).toBe("/admin/communications");
     expect(window.history.state.idx).toBe(1);
@@ -574,7 +574,7 @@ describe("Email draft and navigation preservation", () => {
   it("shows the sent reply in the conversation before the mail sync has it", async () => {
     mount(); const reply = await open(a);
     fireEvent.change(reply, { target: { value: "Example answer to the customer" } });
-    fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
     skipUndo();
     const history = screen.getByRole("region", { name: "Email history" });
     expect(await within(history).findByText("Example answer to the customer")).toBeInTheDocument();
@@ -621,7 +621,7 @@ describe("Email draft and navigation preservation", () => {
     const view = mount(); const reply = await open(a);
     fireEvent.click(screen.getByRole("button", { name: /AI draft/ }));
     fireEvent.change(reply, { target: { value: "Discard this reply" } });
-    fireEvent.click(screen.getByRole("button", { name: "Discard reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     view.unmount(); mount();
     await screen.findByRole("textbox", { name: "Reply" });
     await act(async () => finish(response({ reply_draft: "Late discarded suggestion" })));
@@ -645,7 +645,7 @@ describe("Email draft and navigation preservation", () => {
     sendResponse = () => new Promise((resolve) => { finish = resolve; });
     mount(); const reply = await open(a);
     fireEvent.change(reply, { target: { value: "Submitted snapshot" } });
-    fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
     skipUndo();
     fireEvent.change(reply, { target: { value: "New reply edit" } });
     fireEvent.change(reply, { target: { value: "Submitted snapshot" } });
@@ -658,7 +658,7 @@ describe("Email draft and navigation preservation", () => {
     sendResponse = () => new Promise((resolve) => { finish = resolve; });
     mount(); const reply = await open(a);
     fireEvent.change(reply, { target: { value: "Submitted snapshot" } });
-    fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
     skipUndo();
     fireEvent.change(reply, { target: { value: "New unsent edit" } });
     await act(async () => finish(response({ success: true, messageId: "synthetic-gmail-id", status: "provider_accepted" })));
@@ -680,7 +680,7 @@ describe("Email draft and navigation preservation", () => {
     const leaving = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(leaving); expect(leaving.defaultPrevented).toBe(true);
     mount(); fireEvent.click(await screen.findByRole("button", { name: "Resume draft" }));
-    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     const discarded = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(discarded); expect(discarded.defaultPrevented).toBe(false);
   });
@@ -729,11 +729,11 @@ describe("Email draft and navigation preservation", () => {
     sendResponse = () => new Promise((resolve) => { finish = resolve; });
     const view = mount();
     fireEvent.change(await open(a), { target: { value: "Pending reply" } });
-    fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
     skipUndo();
     view.unmount(); mount();
     await screen.findByRole("textbox", { name: "Reply" });
-    const send = screen.getByRole("button", { name: "Send reply", exact: true });
+    const send = screen.getByRole("button", { name: "Send", exact: true });
     expect(send).toBeDisabled(); fireEvent.click(send);
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/send"))).toHaveLength(1);
     await act(async () => finish(response({ success: true, messageId: "synthetic-gmail-id", status: "provider_accepted" })));
@@ -763,7 +763,7 @@ it("keeps a failed reply visible when a different conversation sends successfull
   sendResponse = () => new Promise((resolve) => { finish = resolve; });
   mount();
   fireEvent.change(await open(a), { target: { value: "Original reply" } });
-  fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
   skipUndo();
   const other = await open(b);
   await act(async () => finish(response({ error: "First fixture failed", status: "failed" }, 502)));
@@ -771,7 +771,7 @@ it("keeps a failed reply visible when a different conversation sends successfull
   expect(screen.queryByText(/First fixture failed/)).toBeNull();
   sendResponse = null;
   fireEvent.change(other, { target: { value: "Separate reply" } });
-  fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
   skipUndo();
   expect(await screen.findByText("Reply sent.")).toBeVisible();
   expect(screen.getByText(/A reply in another conversation needs attention/)).toBeVisible();
@@ -823,7 +823,7 @@ it("keeps the failed reply warning when refreshing the selected message fails", 
   sendResponse = () => response({ error: "Fixture rejected", status: "failed" }, 502);
   const view = mount();
   fireEvent.change(await open(a), { target: { value: "Keep this text" } });
-  fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
   skipUndo();
   expect(await screen.findByText(/Fixture rejected/)).toBeVisible();
   messageResponse = () => response({}, 503);

@@ -1241,11 +1241,11 @@ router.get('/stats', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// A technician reads the drafts of customers on their own route, and none about money.
+// A technician reads the drafts of customers they may message, and none about money.
 async function technicianMayRead(req, d) {
   const words = [d.inbound_message, d.draft_response, d.revised_response, d.final_response, d.flags];
   if (require('../services/tech-visit-texts').isBillingDraft(words, d.intent, d.purpose, d.campaign_type)) return false;
-  return require('../services/technician-visit-scope').technicianServicesCustomer(req, d.customer_id);
+  return require('../services/tech-messages').mayMessageCustomer(req, d.customer_id);
 }
 
 // GET /api/admin/drafts/:id — single draft for compose deep-links

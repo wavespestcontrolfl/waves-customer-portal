@@ -401,6 +401,7 @@ const detail = {
           [],
           "A long sender option must fit the mobile message drawer",
         );
+        await page.getByRole("textbox", { name: "Text message" }).click();
         await page
           .getByRole("button", { name: "Quick Links", exact: true })
           .click();
@@ -417,7 +418,7 @@ const detail = {
             .evaluate((node) => node === document.activeElement),
           true,
         );
-        await page.getByRole("button", { name: "Back to customer" }).click();
+        await page.getByRole("button", { name: "Back", exact: true }).click();
         assert.equal(
           await page
             .getByRole("button", { name: "Message", exact: true })
@@ -433,7 +434,7 @@ const detail = {
             .inputValue()) !== "Keep this local draft"
         )
           throw Error("Message draft lost");
-        await page.getByRole("button", { name: "Back to customer" }).click();
+        await page.getByRole("button", { name: "Back", exact: true }).click();
         if (activityHistoryScenario) {
           await page.getByRole("tab", { name: "Activity", exact: true }).click();
           await page.getByText("Historical activity 50", { exact: true }).waitFor();
@@ -498,7 +499,7 @@ const detail = {
           await page.screenshot({ path: `${output}/${device}-message-history.png` });
           scenario.messages = { pages: 3, messages: 105, channelFilter: true };
         }
-        await messages.getByRole("button", { name: "Back to customer" }).click();
+        await messages.getByRole("button", { name: "Back", exact: true }).click();
         await record.getByRole("tab", { name: "Contacts", exact: true }).click();
         await record
           .getByRole("combobox", { name: "Default bill-to" })

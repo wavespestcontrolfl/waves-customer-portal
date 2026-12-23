@@ -194,7 +194,7 @@ function ContactAccessDialog({
           </DialogBody>
           <DialogFooter>
             <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
-            <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving...' : 'Save access'}</Button>
+            <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving...' : 'Save'}</Button>
           </DialogFooter>
         </form>
       )}

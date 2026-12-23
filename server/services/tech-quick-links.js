@@ -2,7 +2,8 @@
  * Quick Links for technicians (owner 2026-12-21, "ok go, build"): what a technician login may mint, and for whom.
  *
  * - Only for a customer on their own current/recent route (technician-visit-scope.js), named by id. The link builders
- *   widen a customer to the whole account, so the account is cut back to that same route here.
+ *   widen a customer to the whole account, so the account is cut back to that same route here. A technician who may
+ *   use office messages (tech-messages.js) makes links for every customer.
  * - use 'code' (show the link as a QR code) is live. Anything else is a link for a text and needs
  *   GATE_TECH_QUICK_LINK_TEXTS.
  * - Pages that show prices stay with the office: balance due is the only money a technician sees (owner 2026-11-04).
@@ -12,7 +13,8 @@
  * Admin requests pass through every function here unchanged.
  */
 const db = require('../models/db');
-const { isTechnicianRequest, technicianServicesCustomer, technicianCustomerIdsSubquery } = require('./technician-visit-scope');
+const { isTechnicianRequest, technicianCustomerIdsSubquery } = require('./technician-visit-scope');
+const { ownRouteOnly, mayMessageCustomer } = require('./tech-messages');
 
 const OFFICE_ONLY_LINK_KINDS = ['estimate', 'receipt', 'statement', 'contract', 'card_request'];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -31,7 +33,7 @@ async function technicianLinkRefusal(req, kind) {
   // channel 'email' and 'both' send an email: the office's button, never a link.
   if (channel && channel !== 'sms') return refusal(403, 'The office sends review emails.');
   if (!UUID_RE.test(String(customerId || ''))) return refusal(403, 'Pick the customer first.');
-  if (!(await technicianServicesCustomer(req, customerId))) return { status: 404, error: 'Customer not found' };
+  if (!(await mayMessageCustomer(req, customerId))) return { status: 404, error: 'Customer not found' };
   return null;
 }
 
@@ -95,7 +97,7 @@ async function technicianTextLinkRefusal(req, { body, reviewRequestId, agentDeci
 
 // The account's customer ids a technician may build a link from: only the ones on their own route.
 async function ownRouteCustomerIds(req, customerIds) {
-  if (!isTechnicianRequest(req) || !customerIds.length) return customerIds;
+  if (!ownRouteOnly(req) || !customerIds.length) return customerIds;
   const rows = await db('customers').whereIn('id', customerIds).whereIn('id', technicianCustomerIdsSubquery(req, db)).select('id');
   return rows.map((row) => row.id);
 }

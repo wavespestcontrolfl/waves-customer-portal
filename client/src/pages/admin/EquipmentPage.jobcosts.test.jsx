@@ -26,7 +26,7 @@ it('keeps summary KPIs when only the list request fails, and retries the list', 
  expect(screen.getByText('75.0%')).toBeInTheDocument();
  expect(screen.queryByText(/No job costs recorded yet/)).not.toBeInTheDocument();
  handler = async url => (route(url) === 'summary' ? ok(summary) : ok({ job_costs: [] }));
- fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+ fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
  await screen.findByText(/No job costs recorded yet/);
  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
  expect(screen.getByText('Avg Margin')).toBeInTheDocument();
@@ -45,13 +45,13 @@ it('keeps cached KPIs when a retry hits a transient summary failure', async () =
  await screen.findByRole('alert');
  expect(screen.getByText('75.0%')).toBeInTheDocument();
  handler = async url => (route(url) === 'summary' ? fail() : ok({ job_costs: [] }));
- fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+ fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
  await screen.findByText(/Could not refresh job cost summary/);
  expect(screen.getByText('75.0%')).toBeInTheDocument();
  expect(screen.getByText(/No job costs recorded yet/)).toBeInTheDocument();
  expect(screen.queryByText(/Could not load recent job costs/)).not.toBeInTheDocument();
  handler = async url => (route(url) === 'summary' ? ok(summary) : ok({ job_costs: [] }));
- fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+ fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
  await screen.findByText(/No job costs recorded yet/);
  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
