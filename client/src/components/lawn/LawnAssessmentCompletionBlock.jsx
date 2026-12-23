@@ -15,7 +15,6 @@ import "./lawn-assessment-controls.css";
 const PILL = "lawn-assessment-action";
 const PILL_OUTLINE = `${PILL} lawn-assessment-outline`;
 const FIELD = "!rounded-[12px] !border !border-[#E5E5E5]";
-import LawnLastVisitScores from "./LawnLastVisitScores";
 import { SHOTS as LAWN_SHOTS, addPhotos as addLawnPhotos, assignShotZone, describeAddResult, dropStalePicks, pickOptions, pickedKey, setLabelPick, planFileReads } from "../../lib/lawn-photo-shots";
 import { extractPhotoExif } from "../../lib/photo-exif";
 import { formatTroubleSpotLabel } from "../tech/LawnTroubleAnchorStrip";
@@ -495,7 +494,7 @@ function LawnAssessmentCompletionBlock({
   const [shotList, setShotList] = useState(false);
   // GATE_LAWN_PHOTO_LABEL_PICK: the same lookup says whether to show the customer-label chooser (off by default).
   const [labelPick, setLabelPickOn] = useState(false);
-  // The last confirmed visit's scores, from the same lookup (undefined until it answers; see LawnLastVisitScores).
+  // The last confirmed visit's scores, from the same lookup (undefined until it answers).
   const [lastVisit, setLastVisit] = useState(undefined);
   // Visit-1 front lawn reference photo (owner 2026-12-03), from the same lookup.
   const [baselineFrontPhoto, setBaselineFrontPhoto] = useState(null);
@@ -840,7 +839,6 @@ function LawnAssessmentCompletionBlock({
 
   return (
     <UiSurface density="comfortable" className="flex flex-col gap-3 text-zinc-900">
-      <LawnLastVisitScores lastVisit={lastVisit} photos={lastVisitPhotos} />
       {loading && (
         <div className="text-14 text-zinc-500">Checking existing assessment...</div>
       )}
