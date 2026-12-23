@@ -14,7 +14,7 @@ import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-t
 import { UNIT_CHOICES, isOutOfStock } from '../../lib/fast-complete-products';
 import { elapsedSince } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
-import { normalizeApplicationMethod } from '../../lib/product-rate-prefill';
+import { normalizeApplicationMethod } from '@application-method';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { getAdminUser } from '../../lib/adminAuth';
 import { onStopPhotosChanged } from '../../lib/glasses-stop-photos';

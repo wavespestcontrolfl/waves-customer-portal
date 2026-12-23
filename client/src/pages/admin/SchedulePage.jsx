@@ -152,6 +152,7 @@ import {
   isPercentDiscountType,
 } from "../../lib/discountStack";
 import { useDiscountStackingState, ensureStackingFresh } from "../../hooks/useDiscountStacking";
+import { normalizeApplicationMethod } from "@application-method";
 import {
   defaultApplicationMethodForLine,
   isPerBasisUnit,
@@ -168,7 +169,6 @@ import {
   followTank,
   clearTankOnUnitChange,
   joinTankOnUnitChange,
-  normalizeApplicationMethod,
   resolveRatePrefill,
 } from "../../lib/product-rate-prefill";
 import FERTILIZER_EVIDENCE from "../../../../shared/tree-shrub-fertilizer-evidence.json";
