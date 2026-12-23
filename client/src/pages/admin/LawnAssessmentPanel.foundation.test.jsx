@@ -37,7 +37,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("keeps the photo analysis, score adjustment, and confirmation payload intact", async () => {
+it("keeps the photo analysis and the confirmation payload intact, with no score shown or sent", async () => {
   class FixtureFileReader {
     readAsDataURL() {
       this.onload({ target: { result: "data:image/jpeg;base64,cGhvdG8=" } });
@@ -94,19 +94,15 @@ it("keeps the photo analysis, score adjustment, and confirmation payload intact"
     name: "Analyze 1 Photo with AI",
   });
   fireEvent.click(analyze);
-  expect(await screen.findByText(/AI Scorecard/)).toBeInTheDocument();
-  // Owner ruling 2026-09-24: every score here is AI-known, so there is no
-  // +/- control left to adjust — Turf Density posts back unchanged.
-  expect(
-    screen.queryByRole("button", { name: "Decrease Turf Density" }),
-  ).toBeNull();
+  expect(await screen.findByText(/Photo review/)).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/\d+%|Turf Density|Scorecard/);
   fireEvent.change(screen.getByLabelText("Inches per week"), {
     target: { value: "1.25" },
   });
   fireEvent.change(screen.getByLabelText("Irrigation notes"), {
     target: { value: "Dry front corner" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Confirm Scores" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm photos" }));
 
   await waitFor(() => {
     const confirmCall = fetch.mock.calls.find(([url]) =>
@@ -115,13 +111,6 @@ it("keeps the photo analysis, score adjustment, and confirmation payload intact"
     expect(confirmCall).toBeTruthy();
     expect(JSON.parse(confirmCall[1].body)).toEqual({
       assessmentId: "assessment-1",
-      adjustedScores: {
-        turf_density: 80,
-        weed_suppression: 70,
-        color_health: 60,
-        fungus_control: 50,
-        thatch_level: 40,
-      },
       protocol_field_checks: {
         irrigation_inches_per_week: "1.25",
         protocol_field_notes: "Dry front corner",
@@ -136,67 +125,6 @@ it("keeps the photo analysis, score adjustment, and confirmation payload intact"
     serviceId: "service-1",
     photos: [{ data: "cGhvdG8=", mimeType: "image/jpeg" }],
   });
-});
-
-it("score scale 2: a Condition the AI left blank is filled here and posted; an AI-rated one is not", async () => {
-  class FixtureFileReader {
-    readAsDataURL() {
-      this.onload({ target: { result: "data:image/jpeg;base64,cGhvdG8=" } });
-    }
-  }
-  class FixtureImage {
-    set src(_value) {
-      this.width = 800;
-      this.height = 600;
-      this.onload();
-    }
-  }
-  vi.stubGlobal("FileReader", FixtureFileReader);
-  vi.stubGlobal("Image", FixtureImage);
-  const run = async (aiCondition) => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url, options = {}) => {
-        if (url.endsWith("/admin/lawn-assessment/customers")) return response({ customers: [customer] });
-        if (url.endsWith("/admin/lawn-assessment/assess")) {
-          return response({
-            assessment: { id: "assessment-2", score_scale: 2 },
-            adjustedScores: {
-              turf_density: 82, weed_suppression: 78, color_health: 85,
-              fungus_control: 95, thatch_level: 60, stress_damage: aiCondition,
-            },
-            observations: "Synthetic lawn observations",
-            season: "wet",
-            isBaseline: false,
-            divergenceFlags: [],
-          });
-        }
-        if (url.endsWith("/admin/lawn-assessment/confirm")) return response({ assessment: { id: "assessment-2", confirmed: true } });
-        throw new Error(`Unexpected request: ${options.method || "GET"} ${url}`);
-      }),
-    );
-    const view = render(<LawnAssessmentPanel />);
-    fireEvent.click(await screen.findByRole("button", { name: "Assess" }));
-    fireEvent.change(view.container.querySelector('input[type="file"]'), {
-      target: { files: [new File(["photo"], "lawn.jpg", { type: "image/jpeg" })] },
-    });
-    fireEvent.click(await screen.findByRole("button", { name: "Analyze 1 Photo with AI" }));
-    expect(await screen.findByText(/AI Scorecard/)).toBeInTheDocument();
-    expect(screen.getByText("Condition")).toBeInTheDocument();
-    if (aiCondition == null) fireEvent.change(screen.getByLabelText("Enter Condition"), { target: { value: "82" } });
-    else expect(screen.queryByLabelText("Enter Condition")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm Scores" }));
-    let body;
-    await waitFor(() => {
-      const confirmCall = fetch.mock.calls.find(([url]) => String(url).endsWith("/admin/lawn-assessment/confirm"));
-      expect(confirmCall).toBeTruthy();
-      body = JSON.parse(confirmCall[1].body);
-    });
-    cleanup();
-    return body.adjustedScores;
-  };
-  expect(await run(null)).toMatchObject({ stress_damage: 82, thatch_level: 60 });
-  expect(await run(85)).not.toHaveProperty("stress_damage");
 });
 
 it("uses field-size shared controls for turf profile editing and preserves save data", async () => {
