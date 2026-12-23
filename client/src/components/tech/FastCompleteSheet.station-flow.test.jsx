@@ -614,7 +614,7 @@ describe('a visit the tech closes as an inspection only', () => {
     fireEvent.click(outcome('Inspection only'));
     fireEvent.click(station('Station 1'));
     await generate('Checked. Light feeding, previous feeding noted.');
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(outcome('Completed'));
     expect(screen.queryByText(/won’t be billed/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
