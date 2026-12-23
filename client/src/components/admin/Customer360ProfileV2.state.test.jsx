@@ -204,7 +204,7 @@ describe('Customer360ProfileV2 profile state', () => {
     await screen.findByRole('heading', { name: 'Avery Customer' });
     container.querySelector('.c360-panel').scrollTo = vi.fn();
     fireEvent.click(screen.getByRole('tab', { name: 'Billing', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'Charge now ($100.00)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Charge $100.00' }));
     await answer('Charge now?', 'Charge $100.00');
     expect(await screen.findByText(expected)).toHaveAttribute('role', 'status');
     expect(screen.queryByText('Charged $100.00 successfully')).not.toBeInTheDocument();
@@ -235,7 +235,7 @@ describe('Customer360ProfileV2 profile state', () => {
       expect([...month.options].map((o) => o.textContent)).toEqual(['October 2026', 'September 2026', 'August 2026']);
       expect(month).toHaveValue('2026-10');
       fireEvent.change(month, { target: { value: '2026-09' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Charge now ($100.00)' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Charge $100.00' }));
       expect(await screen.findByText('Charge Avery Customer $100.00 for September 2026 dues now?')).toBeInTheDocument();
       await answer('Charge now?', 'Charge $100.00');
       expect(await screen.findByText('Payment $100.00 is processing. Settlement is pending.')).toHaveAttribute('role', 'status');
@@ -269,7 +269,7 @@ describe('Customer360ProfileV2 profile state', () => {
     await screen.findByRole('heading', { name: 'Avery Customer' });
     container.querySelector('.c360-panel').scrollTo = vi.fn();
     fireEvent.click(screen.getByRole('tab', { name: 'Billing', exact: true }));
-    const charge = screen.getByRole('button', { name: 'Charge now ($100.00)' });
+    const charge = screen.getByRole('button', { name: 'Charge $100.00' });
     fireEvent.click(charge);
     await answer('Charge now?', 'Charge $100.00');
     expect(await screen.findByText('Synthetic decline')).toHaveAttribute('role', 'alert');
@@ -302,14 +302,14 @@ describe('Customer360ProfileV2 profile state', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Billing', exact: true }));
     const profileReads = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/customer-a')).length;
     const before = profileReads();
-    fireEvent.click(screen.getByRole('button', { name: 'Charge now ($100.00)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Charge $100.00' }));
     await answer('Charge now?', 'Charge $100.00');
     expect(await screen.findByText(refusal)).toHaveAttribute('role', 'alert');
     const charges = fetch.mock.calls.filter(([url]) => String(url).endsWith('/charge-now'));
     expect(charges).toHaveLength(1);
     expect(JSON.parse(charges[0][1].body)).toMatchObject({ expectedAmount: 100 });
     // the refusal re-reads the profile, so the button and the next confirm show the stored rate
-    expect(await screen.findByRole('button', { name: 'Charge now ($120.00)' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Charge $120.00' })).toBeInTheDocument();
     expect(profileReads()).toBe(before + 1);
     expect(screen.getByText(refusal)).toBeInTheDocument();
   });
@@ -330,7 +330,7 @@ describe('Customer360ProfileV2 profile state', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Billing', exact: true }));
     const profileReads = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/customer-a')).length;
     const before = profileReads();
-    fireEvent.click(screen.getByRole('button', { name: 'Charge now ($100.00)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Charge $100.00' }));
     await answer('Charge now?', 'Charge $100.00');
     expect(await screen.findByText('Synthetic decline')).toHaveAttribute('role', 'alert');
     expect(profileReads()).toBe(before);
