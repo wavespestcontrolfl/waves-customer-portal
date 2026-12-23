@@ -332,8 +332,9 @@ function StopCard({ focus, ...props }) {
         <h2 className="route-focus-address">{streetOf(stop)}</h2>
         {subtitle && <div className="route-focus-sub">{subtitle}</div>}
         {yearEnds && <div className="route-focus-sub">Prepaid year ends {formatETDateOnly(yearEnds, { month: 'short', day: 'numeric' })}. Ask about next year.</div>}
-        {isMobile && <PhoneStopFacts stop={stop} visitsById={visitsById} onLate={lateVisit && (() => props.onMessageLate(lateVisit, stop))} onProtocol={onProtocol} />}
-        {!isMobile && <FocusAccess stop={stop} />}
+        {isMobile
+          ? <PhoneStopFacts stop={stop} visitsById={visitsById} onLate={lateVisit && (() => props.onMessageLate(lateVisit, stop))} onProtocol={onProtocol} />
+          : <FocusAccess stop={stop} />}
       </div>
       {isMobile
         ? <PhoneStopActions {...props} onMessage={lateVisit === stop ? undefined : props.onMessage} stop={stop} rawName={rawName} isAdmin={isAdmin} />
