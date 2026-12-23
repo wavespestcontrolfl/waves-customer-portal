@@ -143,7 +143,7 @@ const APPOINTMENT_RE = /\b(appointment|appt|schedule|scheduled|next service|next
 // Pressure/score words apply to any report (pest pressure or lawn score).
 const TREND_CORE_RE = /\b(pressure|trend|trending|better|worse|score|index|improving)\b/;
 // Codex #4839 round-4 P2 (4109926455): these subjects only mean the lawn
-// trend/score breakdown on a report that actually carries lawn data — on a
+// trend answer on a report that actually carries lawn data — on a
 // pest report "damage"/"color"/"stress" etc. describe a FINDING, not a lawn
 // score, and must fall through to the findings branches below instead.
 const LAWN_TREND_SUBJECT_RE = /\b(lawn|turf|weeds?|fungus|thatch|stress|damage|coverage|color|thicken\w*|thin)\b/;
@@ -574,26 +574,13 @@ function answerReentry({ data = {}, required } = {}) {
   return `${base}${advisory.pet_advisory ? ` ${advisory.pet_advisory}` : ''}`;
 }
 
-function answerTrend({ data = {} } = {}) {
+function answerTrend({ data = {}, required } = {}) {
   const dynamic = data.dynamicContext || {};
-  const lawnAssessment = data.lawnAssessment || null;
-  if (lawnAssessment?.scores) {
-    const scores = lawnAssessment.scores;
-    // Scores can be null for categories that weren't assessed — only mention the
-    // ones we actually have, so the assistant never says "null% overall".
-    const breakdown = [
-      scores.turfDensity != null ? `density/coverage ${scores.turfDensity}%` : null,
-      scores.weedSuppression != null ? `weed control ${scores.weedSuppression}%` : null,
-      scores.colorHealth != null ? `color/nutrients ${scores.colorHealth}%` : null,
-      scores.stressDamage != null ? `stress/damage ${scores.stressDamage}%` : null,
-    ].filter(Boolean);
-    return [
-      lawnAssessment.snapshot?.summary,
-      lawnAssessment.customerSummary,
-      scores.overallScore != null ? `Current lawn health is ${scores.overallScore}% overall.` : null,
-      breakdown.length ? `Breakdown: ${breakdown.join(', ')}.` : null,
-    ].filter(Boolean).filter((value, index, values) => values.indexOf(value) === index).join(' ');
-  }
+  // A lawn is never scored for the customer (owner 2026-12-22): answer with what this visit
+  // found, and point at the photos for how it has changed.
+  const lawn = data.lawnAssessment;
+  if (lawn?.snapshot || lawn?.observations) return answerFindings({ data, required });
+  if (lawn) return 'This report shows what we found on this visit. If there are photos from an earlier visit, they are at the top so you can compare.';
   if (dynamic.pressureTrend?.customerSummary) return dynamic.pressureTrend.customerSummary;
   const visibleIndex = customerVisiblePressureIndex(data.pressureIndex);
   // No reading → say so. 0.3 is the display FLOOR for real readings, never a
@@ -782,7 +769,7 @@ function questionRoutingRules({
         && !(TREND_CORE_RE.test(q) && !/\b(?:products?|spray\w*|appl\w*|treat\w*|chemicals?|baits?)\b/.test(q)),
       // "Is the treatment working?" asks about results, not what was applied.
       topic: (q) => (EFFECTIVENESS_RE.test(q) ? 'results' : 'applied'),
-      answer: (q) => (EFFECTIVENESS_RE.test(q) ? answerTrend({ data }) : answerAppliedToday({ data })),
+      answer: (q) => (EFFECTIVENESS_RE.test(q) ? answerTrend({ data, required }) : answerAppliedToday({ data })),
     },
     // Explicit scheduling wording outranks the broad advice phrases ("Should
     // I schedule my next appointment?") and treatment inflections above.
@@ -793,13 +780,13 @@ function questionRoutingRules({
     { test: (q) => /\b(find|found|finding|findings)\b/.test(q), topic: 'findings', answer: () => answerFindings({ data, required }) },
     // AW-06: covers the lawn V2 insight chips too (water/weeds/damage/
     // coverage/color categories in ReportViewPage.jsx's reportAskPrompts),
-    // which all read from this same score breakdown in answerTrend. codex
+    // which all read from this same answer in answerTrend. codex
     // #4839 round-4 P2 4109926455: the lawn-specific subjects only apply on
     // a report that actually carries lawn data — on a pest report "damage"/
-    // "color"/"stress" describe a finding, not a lawn score.
+    // "color"/"stress" describe a finding, not the lawn.
     {
       test: (q) => TREND_CORE_RE.test(q) || (isLawnReport(data) && LAWN_TREND_SUBJECT_RE.test(q)),
-      topic: 'results', answer: () => answerTrend({ data }),
+      topic: 'results', answer: () => answerTrend({ data, required }),
     },
     // "watch" added (AW-06): "What should I watch for next?" is advisory
     // next-steps intent, not an appointment-date lookup — checked before the
@@ -833,7 +820,7 @@ function answerForTopic(topic, { data, nextAppointment }) {
     reentry: () => answerReentry({ data, required }),
     next_visit: () => answerNextAppointment({ nextAppointment }),
     next_steps: () => answerNextSteps({ data, nextAppointment, required }),
-    // No `results` builder: answerTrend only reads lawn scores and pest
+    // No `results` builder: answerTrend only reads lawn findings and pest
     // pressure, so a weather or plant-health question keeps the answer the
     // rules below choose (pre-push audit, #5964).
   };
