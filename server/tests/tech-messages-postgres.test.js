@@ -163,6 +163,22 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: neighbor, messageIds: [both.rows[1].id] })).status).toBe(200);
     expect(await Promise.all(both.rows.map(isRead))).toEqual([false, true]);
 
+    // The office read a bill and has not answered it. A reminder is no answer; a person's reply is, and so is Done.
+    const owed = async () => {
+      const from = phone();
+      const { conv, rows } = await thread(null, from, [['inbound', 'My credit card was charged twice'], ['outbound', 'See you tomorrow', 'appointment_reminder']]);
+      await db('messages').where({ id: rows[0].id }).update({ is_read: true });
+      await db('messages').where({ id: rows[1].id }).update({ delivery_status: 'delivered' });
+      return { conv, done: () => hit('on', 'POST', '/comms/conversations/triage', { conversationIds: [conv.id], contactPhone: from, action: 'done' }) };
+    };
+    const [replied, closed] = [await owed(), await owed()];
+    expect((await replied.done()).status).toBe(409);
+    await add('messages', { conversation_id: replied.conv.id, channel: 'sms', direction: 'outbound', author_type: 'admin', body: `Refunded ${RUN}`, message_type: 'manual', delivery_status: 'delivered', is_read: true });
+    expect((await replied.done()).status).toBe(200);
+    expect((await closed.done()).status).toBe(409);
+    await db('conversations').where({ id: closed.conv.id }).update({ inbox_handled_at: new Date() });
+    expect((await closed.done()).status).toBe(200);
+
     const read = await hit('on', 'POST', '/comms/messages/read', { conversationIds: [at.billThread.conv.id], readBefore: new Date().toISOString() });
     expect(read.status).toBe(200);
     expect(await Promise.all(at.billThread.rows.map(isRead))).toEqual([false, true]);

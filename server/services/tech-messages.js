@@ -73,6 +73,22 @@ async function closedCallIds(callIds) {
   return new Set(ids.filter((id) => !shown.has(id)));
 }
 
+// Does one of these inbound texts still wait on the office? Unread does. A read one does while the inbox's Needs-reply
+// list would hold it, so a reminder is no answer, and Done or a real reply is. The list keeps a person's newest text,
+// so each is asked for on its own, as of the moment it came in.
+async function anyStillWaiting(texts) {
+  if (texts.some((text) => !text.is_read)) return true;
+  const { loadPendingSmsConversations, openInboxRows, OFFICE_NEEDS_REPLY_READ_MAX_DAYS: maxReadAgeDays } = require('./sms-pending-conversations');
+  const oldest = Date.now() - maxReadAgeDays * 86400000;
+  const recent = texts.filter((text) => new Date(text.created_at) >= oldest).sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  for (const text of recent) {
+    const at = new Date(text.created_at).getTime(); // whole milliseconds: the stored time can be a part of one later
+    const pending = await loadPendingSmsConversations({ since: new Date(at), cutoff: new Date(at + 1), includeInboxState: true, includeCustomer: false });
+    if (openInboxRows(pending, { maxReadAgeDays }).some((row) => row.id === text.id)) return true;
+  }
+  return false;
+}
+
 // What the call list draws from a call's metadata. The rest (how staff sounded, the lead record, review marks) is not sent.
 const CALL_METADATA = ['preconnect_screen', 'live_transcription', 'relay_handoff', 'bridgeCallerId', 'customerPhone', 'leadPhone',
   'lead_phone', 'customerNumber', 'customer_number', 'phone'];
@@ -117,5 +133,5 @@ function followUpsForLogin(req, queue) {
 
 module.exports = {
   readsAllMessages, ownRouteOnly, officeMessagesAccess, bellRole, mayMessageCustomer, closedProfiles,
-  hideApplicantCalls, mayOpenCall, closedCallIds, callsForLogin, callDetailsForLogin, followUpsForLogin,
+  hideApplicantCalls, mayOpenCall, closedCallIds, callsForLogin, callDetailsForLogin, followUpsForLogin, anyStillWaiting,
 };

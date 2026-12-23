@@ -9,7 +9,7 @@ const { findKnownCallerCustomer } = require('../utils/known-caller-phone');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { isTechnicianRequest, technicianCustomerIdsSubquery } = require('../services/technician-visit-scope');
-const { ownRouteOnly, readsAllMessages, officeMessagesAccess, mayMessageCustomer, closedProfiles } = require('../services/tech-messages');
+const { ownRouteOnly, readsAllMessages, officeMessagesAccess, mayMessageCustomer, closedProfiles, anyStillWaiting } = require('../services/tech-messages');
 const { technicianLinkStep, technicianTextLinkRefusal, ownRouteCustomerIds, productLabelLinks } = require('../services/tech-quick-links');
 const { TECH_HIDDEN_BILLING_TYPE_RE, isTechnicianHiddenBillingMessage, isBillingDraft } = require('../services/tech-visit-texts');
 const { hideRecruitingThreadsFromNonAdmin, isRecruitingPhone, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
@@ -2850,11 +2850,9 @@ async function officeTextWaiting(req, res, next) {
       .where((touched) => touched.whereIn('messages.id', [...named, ...(peerMessageIds || [])])
         .orWhereIn('messages.conversation_id', peerMessageIds ? [] : reached))
       .where({ 'messages.channel': 'sms', 'messages.direction': 'inbound' })
-      .where((waiting) => waiting.where('messages.is_read', false).orWhereNull('messages.is_read')
-        .orWhereRaw(`messages.created_at > COALESCE((SELECT max(o.created_at) FROM messages o
-          WHERE o.conversation_id = messages.conversation_id AND o.direction = 'outbound'), '-infinity'::timestamptz)`))
-      .select('messages.body', 'messages.message_type', 'messages.metadata') : [];
-    if (rows.some((row) => isRecruitingMessageType(row.message_type) || isTechnicianHiddenBillingMessage(row))) {
+      .select('messages.id', 'messages.is_read', 'messages.created_at', 'messages.body', 'messages.message_type', 'messages.metadata') : [];
+    const hidden = rows.filter((row) => isRecruitingMessageType(row.message_type) || isTechnicianHiddenBillingMessage(row));
+    if (await anyStillWaiting(hidden)) {
       return res.status(409).json({ error: 'The office has a text to answer in this thread, so it stays open.' });
     }
     return next();
