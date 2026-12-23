@@ -17,12 +17,7 @@ function brandMark(src, tile) {
 export const WavesMark = brandMark("/waves-logo-ui.png");
 export const GmailMark = brandMark("/integrations/gmail.svg");
 export const MapsMark = brandMark("/integrations/google-maps.svg");
-export function PhoneMark({ size = 16, className }) {
-  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" className={cn("shrink-0", className)}>
-    <rect width="24" height="24" rx="5.5" fill="#34C759" />
-    <path transform="translate(4.4 4.4) scale(.635)" fill="#fff" d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24 11.4 11.4 0 0 0 3.57.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1.02z" />
-  </svg>;
-}
+export const PhoneMark = brandMark("/integrations/phone.svg"); // our own green phone tile, not vendor art
 const GoogleMark = brandMark("/integrations/google.svg");
 const GoogleAdsMark = brandMark(googleAds);
 const GoogleBusinessMark = brandMark(googleBusiness);
