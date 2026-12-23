@@ -130,8 +130,11 @@ const SKIP = !process.env.DATABASE_URL;
 
   test('a line nobody sent yet does not stop anyone else; once sent, a second order of it waits for the office', async () => {
     const { findLiveRestockRequest } = require('../services/procurement/live-restock-request');
-    const { orderStateFor } = require('../services/inventory-restock-queue');
+    const { orderStateFor, listRestockRequests, countActiveRestockRequests } = require('../services/inventory-restock-queue');
+    const before = await countActiveRestockRequests();
     const mine = await put(50);
+    const listed = async () => (await listRestockRequests({ requestId: mine })).requests.length;
+    expect([await listed(), await countActiveRestockRequests()]).toEqual([0, before]);
     const productId = (await row(mine)).product_id;
     expect(await findLiveRestockRequest(mockTrx, productId)).toBeUndefined();
     expect(await findLiveRestockRequest(mockTrx, productId, { preferActorId: other })).toBeUndefined();
@@ -140,6 +143,7 @@ const SKIP = !process.env.DATABASE_URL;
     const theirs = randomUUID();
     await mockTrx('product_restock_requests').insert({ id: theirs, product_id: productId, status: 'open', source: 'tech_cart', requested_quantity: 10, unit: 'fl_oz', created_by: other, created_by_name: 'Jo Example' });
     expect((await order(mine)).state).toBe('approved');
+    expect([await listed(), await countActiveRestockRequests()]).toEqual([1, before + 1]);
     expect((await findLiveRestockRequest(mockTrx, productId)).id).toBe(mine);
     expect(await techCart.orderCart({ requestIds: [theirs], techId: other, techName: 'Jo Example' })).toEqual({ state: 'asked', why: 'on_order' });
     expect(await techCart.decideCart({ requestIds: [theirs], approve: true, adminId: tech })).toEqual({ state: 'approved', byPortal: false });

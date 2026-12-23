@@ -27,7 +27,7 @@ function whereActiveRestock(query, hasOrders) {
 }
 
 const { buildOrderSize, loadVerifiedPackSizes, orderAmountText } = require('./inventory-order-sizes');
-const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART } = require('./procurement/live-restock-request');
+const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART, exceptDrafts } = require('./procurement/live-restock-request');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 
@@ -43,12 +43,12 @@ async function countActiveRestockRequests({ createdBy } = {}) {
   if (createdBy !== undefined) {
     query.where('prr.created_by', UUID_RE.test(String(createdBy || '')) ? createdBy : ZERO_UUID);
   }
-  const row = await whereActiveRestock(query, hasOrders).countDistinct('prr.id as count').first();
+  const row = await whereActiveRestock(exceptDrafts(query, 'prr.'), hasOrders).countDistinct('prr.id as count').first();
   return Number(row?.count || 0);
 }
 
 function applyRestockQueueFilters(query, { status, hasOrders, requestId, productId, createdBy }) {
-  let next = query;
+  let next = exceptDrafts(query, 'prr.'); // a line still in a technician's cart is nobody's request yet
   if (status === 'active') next = whereActiveRestock(next, hasOrders);
   else if (status !== 'all') next = next.whereIn('prr.status', [status]);
   if (requestId) next = next.where('prr.id', requestId);
