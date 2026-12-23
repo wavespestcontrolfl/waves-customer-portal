@@ -120,12 +120,14 @@ it.each([["other", false], ["owner", true]])("sign-out does not go on for a logi
   await expect(result).resolves.toBe(settled);
 });
 
-it("a send that never answers holds sign-out for 15 seconds at most", async () => {
+it("a send with no answer in 15 seconds stops that sign-out and keeps the draft; the next one goes on", async () => {
   adminFetch.mockImplementation(() => new Promise(() => {}));
   reply(a, "Slow");
   const result = settleHeldEmail();
   await wait(15000);
-  await expect(result).resolves.toBe(true);
+  await expect(result).resolves.toBe(false);
+  expect(loadEmailDrafts("owner").drafts.replies.a).toBe("Slow");
+  expect(settleHeldEmail()).toBeNull();
 });
 
 it("a held email never goes out under another login", async () => {

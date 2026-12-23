@@ -149,13 +149,16 @@ export function sendHeldEmail(session) {
 // Sign-out ends the login a held email is sent with, and clears its draft, so it waits for this:
 // null when no email is on its way, else whether it is safe to go (false: not sent, unclear, or someone
 // else signed in meanwhile, whom sign-out must leave alone).
-// The server has long had the request after SETTLE_MS, so a slow Gmail does not hold sign-out.
+// No answer in SETTLE_MS is unclear too. The next sign-out no longer waits for that email, so a
+// send that hangs cannot keep anyone signed in.
 const SETTLE_MS = 15000;
 export function settleHeldEmail() {
   sendHeldEmail(activeSession);
-  if (!activeSession?.settling) return null;
+  const session = activeSession, settling = session?.settling;
+  if (!settling) return null;
   const login = getAdminAuthToken();
-  return Promise.race([activeSession.settling, new Promise((resolve) => { setTimeout(resolve, SETTLE_MS, true); })])
+  const giveUp = new Promise((resolve) => { setTimeout(() => { if (session.settling === settling) session.settling = null; resolve(false); }, SETTLE_MS); });
+  return Promise.race([settling, giveUp])
     .then((sent) => sent && isStillSignedInWith(login));
 }
 
