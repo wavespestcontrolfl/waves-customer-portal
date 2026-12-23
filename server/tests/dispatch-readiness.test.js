@@ -162,3 +162,13 @@ describe('the phone row gets each low product by itself (owner 2026-12-22)', () 
     expect(tiles(jug('Snapshot', 0), jug('Snapshot', 0, { hosted: true, addOnKey: 'area_addon_bed' }))).toEqual([['Snapshot', 'hold', 'Out of stock']]);
   });
 });
+
+test('the Truck page lists each product once, with both applications added up in stock units', () => {
+  const addOn = (planMix) => ({ ...line, hosted: true, addOnKey: 'bed', planMix });
+  const products = (lines) => dispatchReadiness({ ...base, lines }).products;
+  expect(products([line])).toEqual([{ productId: 'product', name: 'Synthetic liquid', need: 2, unit: 'gal' }]);
+  expect(products([line, addOn({ amount: 64, amountUnit: 'fl_oz' })])).toEqual([expect.objectContaining({ need: 2.5 })]);
+  expect(products([line, line])).toEqual([expect.objectContaining({ need: 2 })]);
+  expect(products([line, addOn(null)])).toEqual([expect.objectContaining({ need: null })]);
+  expect(products([{ ...line, selected: false }])).toEqual([]);
+});
