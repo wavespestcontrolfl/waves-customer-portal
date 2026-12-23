@@ -8241,8 +8241,9 @@ function initScheduledJobs() {
           {
             icon: '\uD83D\uDCE7',
             link: '/admin/email',
+            // The only daily word on held and blocked mail: rings unless the owner turned it off (owner 2026-12-23).
             // One digest per ET morning, even if the tick runs twice.
-            dedupeKey: `email-digest:${etDateString()}`,
+            bellDefault: true, dedupeKey: `email-digest:${etDateString()}`,
             metadata: { severity: (unreadCount > 10 || actionSections.hasActionItems || quarantineIssues > 0) ? 'high' : 'low' },
           },
         );

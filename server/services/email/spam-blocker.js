@@ -3,6 +3,7 @@ const psl = require('psl');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { PUBLIC_PORTAL_DOMAINS } = require('../bid-desk/detector');
+const { whereCustomerAddress } = require('./email-customer-link');
 const { WAVES_OWNED_EMAIL_DOMAINS } = require('../../utils/internal-email-recipients');
 
 const SHARED_EMAIL_DOMAINS = new Set([
@@ -278,8 +279,8 @@ async function isProtectedFromAutoBlock(email, fromAddress, domain, { failClosed
   })) return true;
   // Don't block known good domains
   if (await db('vendor_email_domains').where('domain', domain).first()) return true;
-  // Don't block customer emails (stored casing may differ)
-  if (await db('customers').whereRaw('LOWER(email) = ?', [fromAddress]).first()) return true;
+  // Don't block anyone on a customer's file, second contacts included
+  if (await whereCustomerAddress(db('customers'), fromAddress).first()) return true;
   // Don't block live leads either — a prospect whose first email tripped
   // the classifier must stay reachable while the lead is OPEN. Closed leads
   // (lost/disqualified/duplicate/unresponsive) get no exemption.
@@ -289,6 +290,18 @@ async function isProtectedFromAutoBlock(email, fromAddress, domain, { failClosed
     .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_LEAD_STATUSES))
     .first();
   return !!isLead;
+}
+
+// One wrong verdict must not cost a real person all their later mail (owner 2026-12-23): a sender is blocked on
+// their second trashed spam email, or at once when a person marked it as spam. A forged email counts for nothing,
+// because the block would land on the person it pretends to be.
+async function hasEarnedBlock(email, fromAddress, domain) {
+  const { hasAlignedAuth } = require('./inbox-hygiene');
+  if (!hasAlignedAuth(email.authentication_results, domain)) return false;
+  const trashed = await db('emails').whereRaw('LOWER(from_address) = ?', [fromAddress])
+    .whereIn('auto_action', ['spam_trashed_blocking', 'spam_trashed_block_pending', 'spam_trashed_after_quarantine'])
+    .select('id', 'authentication_results', db.raw("extracted_data->>'staff_label' AS staff_label"));
+  return trashed.some((row) => (row.id === email.id ? row.staff_label === 'true' : hasAlignedAuth(row.authentication_results, domain)));
 }
 
 async function blockSpamSender(email) {
@@ -308,6 +321,8 @@ async function blockSpamSender(email) {
     await db('blocked_email_senders').where({ id: existing.id }).increment('blocked_count', 1);
     return;
   }
+
+  if (!(await hasEarnedBlock(email, fromAddress, domain))) return;
 
   // Auto-spam decisions block the exact sender. Domain-wide blocks stay manual
   // because one bad shared-domain sender should not trash unrelated customers.
@@ -764,7 +779,7 @@ async function reconcileStaleAutoBlocks() {
     try {
       const domain = domainFromAddress(normalized);
       const identity = (domain && (isOperationalDomain(domain) || isGovernmentDomain(domain)))
-        || !!(await db('customers').whereRaw('LOWER(email) = ?', [normalized]).whereNull('deleted_at').first())
+        || !!(await whereCustomerAddress(db('customers'), normalized).whereNull('deleted_at').first())
         || !!(await db('leads')
           .whereRaw('LOWER(email) = ?', [normalized])
           .whereNull('deleted_at')
@@ -829,7 +844,7 @@ async function isProtectedIdentity(normalized, domain, governmentSender) {
   if (isOperationalDomain(domain) || governmentSender) return true;
   // Live customers only — a soft-deleted customer is no longer a protected
   // identity (mirrors isKnownSender), so their block stays enforced.
-  if (await db('customers').whereRaw('LOWER(email) = ?', [normalized]).whereNull('deleted_at').first()) return true;
+  if (await whereCustomerAddress(db('customers'), normalized).whereNull('deleted_at').first()) return true;
   const openLead = await db('leads')
     .whereRaw('LOWER(email) = ?', [normalized])
     .whereNull('deleted_at')
