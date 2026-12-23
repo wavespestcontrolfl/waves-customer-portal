@@ -4096,16 +4096,6 @@ router.get('/products/catalog', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/dispatch/products/photos: every product's staff picture by id, for the Complete sheets. No picture, no key.
-router.get('/products/photos', async (req, res, next) => {
-  try {
-    const { photoFor } = require('../services/product-photos');
-    const products = await db('products_catalog').where({ active: true, tech_selectable: true }).select('id', 'name', 'photo_s3_key');
-    const found = await Promise.all(products.map(async (product) => [product.id, await photoFor(product)]));
-    res.json({ photos: Object.fromEntries(found.filter(([, url]) => url)) });
-  } catch (err) { next(err); }
-});
-
 // =========================================================================
 // PEST CONTROL SERVICE RECAP
 // Lightweight "complete + customer recap" path for pest_control services

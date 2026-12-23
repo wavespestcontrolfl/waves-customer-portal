@@ -131,13 +131,3 @@ test('control: anonymous is rejected (401) — guard exists, just not role-scope
   const res = await request('/dispatch/products/catalog', null);
   expect(res.status).toBe(401);
 });
-
-test('a technician reads product pictures by id and nothing else about the product', async () => {
-  const photos = require('../services/product-photos');
-  const photoFor = jest.spyOn(photos, 'photoFor').mockResolvedValueOnce('https://signed.example/a').mockResolvedValueOnce(null);
-  const read = async () => (await request('/dispatch/products/photos', 'technician')).json();
-  expect(await read()).toEqual({ photos: { 'prod-1': 'https://signed.example/a' } });
-  expect(lastCatalogSelect).toEqual(['id', 'name', 'photo_s3_key']);
-  expect(await read()).toEqual({ photos: {} });
-  photoFor.mockRestore();
-});
