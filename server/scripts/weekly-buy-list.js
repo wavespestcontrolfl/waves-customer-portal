@@ -28,20 +28,20 @@ function parseArgs(argv) {
 }
 
 function render(list) {
-  const { detailFor, specFor } = require('../services/procurement/weekly-buy-alert');
-  const groups = [...list.technicians, list.unassigned].filter((g) => g.items.length || g.warnings.length);
+  const { detailFor, specFor, wholeOf } = require('../services/procurement/weekly-buy-alert');
+  const whole = wholeOf(list);
   const out = [`Weekly buy list, ${list.weekStart} to ${list.weekEnd}, counted from ${list.fromDate}. Read only.`, ''];
-  if (!groups.length) out.push('Nothing to buy and no warnings.');
-  for (const group of groups) out.push(specFor(group, list).spec.action, detailFor(group, list), '');
+  if (!whole.parts.length) out.push('Nothing to buy and no warnings.');
+  else out.push(specFor(whole, list).spec.action, detailFor(whole, list));
   return out.join('\n').trimEnd();
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const db = require('../models/db');
-  const { buildWeeklyBuyList } = require('../services/procurement/weekly-buy-list');
+  const { buildBuyList } = require('../services/procurement/weekly-buy-alert');
   try {
-    const list = await buildWeeklyBuyList({ knex: db, now: args.now });
+    const list = await buildBuyList({ knex: db, now: args.now });
     process.stdout.write(`${args.json ? JSON.stringify(list, null, 2) : render(list)}\n`);
   } finally {
     await db.destroy();
