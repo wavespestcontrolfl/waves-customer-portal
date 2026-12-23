@@ -81,7 +81,7 @@ export default function CustomerMessages({ found, enabled = true, hideReported =
           <ul className="tech-brief-list">
             {messages.map((message, index) => <MessageRow key={`${message.day}|${index}`} message={message} />)}
             {more > 0 && (
-              <li><button type="button" className="tech-brief-row tech-brief-more" onClick={() => setAll(true)}>{`Show ${more} more`}</button></li>
+              <li><button type="button" className="tech-brief-row tech-brief-more" onClick={() => setAll(true)}>{`${more} more`}</button></li>
             )}
           </ul>
         </section>
