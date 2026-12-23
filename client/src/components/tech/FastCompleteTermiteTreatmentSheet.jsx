@@ -295,9 +295,7 @@ function TermiteForm({ service, request, ctx, submission, locked, dictationPendi
   const tips = useTipLibrary({ base, request });
   const photos = usePhotoSlotState({ base, slots: PHOTO_SLOTS });
   const [skipPhotos, setSkipPhotos] = useState(false);
-  const picker = useProductPicker({
-    products: ctx.products, commonProducts: [], rows: products.rows, locked: locked || dictationPending, isMobile, onFullForm, onPick: products.addProduct,
-  });
+  const picker = useProductPicker({ products: ctx.products, commonProducts: [], rows: products.rows, locked: locked || dictationPending, isMobile, onFullForm, onPick: products.addProduct });
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ form, active, photos, skipPhotos, dictationPending })));

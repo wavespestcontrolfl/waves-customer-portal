@@ -489,6 +489,27 @@ function openStopMessagesSheet(openMessages, svc, isAdminRole) {
   });
 }
 
+// What the lawn re-service and termite treatment sheets read from the schedule row.
+function routedSheetService(service, drivewayFields) {
+  return {
+    // What the Wrap-up reads: billing facts, the customer, the check-in time.
+    ...wrapUpSheetFields(service),
+    // The stop's gate and access codes for the sheet header.
+    ...accessSheetFields(service),
+    ...drivewayFields,
+    id: service.id,
+    customerName: service.customer_name || service.customerName,
+    serviceType: service.service_type || service.serviceType,
+    address: shortAddress(service.address) || service.address || '',
+    timeLabel: serviceWindowLabel(service) || '',
+    // The visit the tech tapped, checked against the live context.
+    routedCustomerId: service.customerId || service.customer_id || null,
+    routedScheduledDate: service.scheduledDate || service.scheduled_date || null,
+    routedPropertyId: 'propertyId' in service ? service.propertyId : undefined,
+    routedAddress: typeof service.address === 'string' ? service.address : null,
+  };
+}
+
 export default function TechHomePage({ section = 'today' }) {
   const fieldPortalClass = useFieldPortalClass();
   const navigate = useNavigate();
@@ -1549,21 +1570,7 @@ export default function TechHomePage({ section = 'today' }) {
         <FastCompleteLawnReserviceSheet
           key={lawnReserviceFastService.id}
           service={{
-            // What the Wrap-up reads: billing facts, the customer, the check-in time.
-            ...wrapUpSheetFields(lawnReserviceFastService),
-            // The stop's gate and access codes for the sheet header.
-            ...accessSheetFields(lawnReserviceFastService), ...drivewayBridge.fieldsFor(lawnReserviceFastService),
-            id: lawnReserviceFastService.id,
-            customerName: lawnReserviceFastService.customer_name || lawnReserviceFastService.customerName,
-            serviceType: lawnReserviceFastService.service_type || lawnReserviceFastService.serviceType,
-            address: shortAddress(lawnReserviceFastService.address) || lawnReserviceFastService.address || '',
-            timeLabel: serviceWindowLabel(lawnReserviceFastService) || '',
-            // The visit the tech tapped, checked against the live context
-            // (same fields the pest and tree & shrub sheets route with).
-            routedCustomerId: lawnReserviceFastService.customerId || lawnReserviceFastService.customer_id || null,
-            routedScheduledDate: lawnReserviceFastService.scheduledDate || lawnReserviceFastService.scheduled_date || null,
-            routedPropertyId: 'propertyId' in lawnReserviceFastService ? lawnReserviceFastService.propertyId : undefined,
-            routedAddress: typeof lawnReserviceFastService.address === 'string' ? lawnReserviceFastService.address : null,
+            ...routedSheetService(lawnReserviceFastService, drivewayBridge.fieldsFor(lawnReserviceFastService)),
             // GATE_RESERVICE_ASKS rides the same row: only an exact true shows "They told us" on the sheet.
             reserviceAsksEnabled: lawnReserviceFastService.reserviceAsksEnabled === true,
           }}
@@ -1594,19 +1601,7 @@ export default function TechHomePage({ section = 'today' }) {
       {termiteFastService && (
         <FastCompleteTermiteTreatmentSheet
           key={termiteFastService.id}
-          service={{
-            ...wrapUpSheetFields(termiteFastService),
-            ...accessSheetFields(termiteFastService), ...drivewayBridge.fieldsFor(termiteFastService),
-            id: termiteFastService.id,
-            customerName: termiteFastService.customer_name || termiteFastService.customerName,
-            serviceType: termiteFastService.service_type || termiteFastService.serviceType,
-            address: shortAddress(termiteFastService.address) || termiteFastService.address || '',
-            timeLabel: serviceWindowLabel(termiteFastService) || '',
-            routedCustomerId: termiteFastService.customerId || termiteFastService.customer_id || null,
-            routedScheduledDate: termiteFastService.scheduledDate || termiteFastService.scheduled_date || null,
-            routedPropertyId: 'propertyId' in termiteFastService ? termiteFastService.propertyId : undefined,
-            routedAddress: typeof termiteFastService.address === 'string' ? termiteFastService.address : null,
-          }}
+          service={routedSheetService(termiteFastService, drivewayBridge.fieldsFor(termiteFastService))}
           request={sheetRequest}
           operatorId={staffIdForDevice}
           collectOnSheet

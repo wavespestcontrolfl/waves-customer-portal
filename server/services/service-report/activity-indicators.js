@@ -1095,6 +1095,16 @@ function validateRodentTrappingSetup(values, errors) {
   }
 }
 
+// What a termite treatment's method makes required: the strength for a liquid
+// dilution, the feet for work with a length (owner 2026-12-23).
+function termiteMethodMissing(values, method) {
+  const needs = {
+    percent_solution: TERMITE_LIQUID_DILUTION_METHODS.includes(method),
+    linear_feet_or_stations: !!method && !TERMITE_NO_LENGTH_METHODS.includes(method),
+  };
+  return Object.keys(needs).filter((key) => needs[key] && String(values[key] ?? '').trim() === '');
+}
+
 function validateTypedFindings({ type, values, expectedType, enforceRequired = false, companion = false } = {}) {
   const errors = [];
   const missing = [];
@@ -1481,14 +1491,7 @@ function validateTypedFindings({ type, values, expectedType, enforceRequired = f
   // and the project send-readiness gate (project-types.js).
   if (type === 'termite_treatment') {
     const method = String(values.treatment_method || '');
-    if (enforceRequired && TERMITE_LIQUID_DILUTION_METHODS.includes(method)
-      && String(values.percent_solution ?? '').trim() === '') {
-      missing.push('percent_solution');
-    }
-    if (enforceRequired && method && !TERMITE_NO_LENGTH_METHODS.includes(method)
-      && String(values.linear_feet_or_stations ?? '').trim() === '') {
-      missing.push('linear_feet_or_stations');
-    }
+    if (enforceRequired) missing.push(...termiteMethodMissing(values, method));
     // FS 482.2265: perimeter/exterior applications carry the posted-notice
     // duty, so 'Not applicable'/'No' beside a perimeter method is a
     // contradiction the immutable report must not record (Codex P2 r2).
