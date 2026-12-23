@@ -16,7 +16,7 @@ const list = (value) => {
 };
 const post = (path, body, method = "POST") => adminFetch(path, { method, body: JSON.stringify(body) });
 
-// One row per phone number: the newest text shows, the oldest one still waiting sets the wait.
+// One row per phone number: the newest text shows. The server says when the oldest one still waiting came (`waitingSince`).
 function textRows(data) {
   const byPhone = new Map();
   list(data?.messages).filter((m) => m?.responseNeedsResponse === true).forEach((m) => {
@@ -28,7 +28,7 @@ function textRows(data) {
     const [newest] = sorted;
     return {
       key: `text:${key}`, type: "text", kind: "", name: newest.customerName || formatPhone(newest.from) || "Unknown sender",
-      phone: newest.from, line: newest.to, customerId: newest.customerId, closed: newest.profileClosed, at: Date.parse(sorted.at(-1).createdAt), newestAt: Date.parse(newest.createdAt),
+      phone: newest.from, line: newest.to, customerId: newest.customerId, closed: newest.profileClosed, at: Math.min(...texts.map((m) => Date.parse(m.waitingSince || m.createdAt))),
       text: (newest.body || "").trim() || "Sent a photo",
       done: () => post("/admin/communications/conversations/triage", {
         conversationIds: [...new Set(texts.map((m) => m.conversationId).filter(Boolean))], messageIds: texts.map((m) => m.id),
@@ -85,8 +85,9 @@ function leadRows(data) {
   }));
 }
 
-// Texts come newest first, so every page is read: the longest wait is on the last one.
+// Waiting texts come first, newest first, then their history: read on until the history starts.
 const TEXT_PAGES = 5;
+const moreTexts = (data) => data.hasMore === true && data.messages.at(-1)?.responseNeedsResponse === true;
 async function loadTexts(path) {
   const byId = new Map();
   let page = 1;
@@ -95,7 +96,7 @@ async function loadTexts(path) {
     data = await adminFetch(`${path}&page=${page}`);
     list(data?.messages).forEach((m) => byId.set(m.id, m));
     page += 1;
-  } while (data.hasMore && page <= TEXT_PAGES);
+  } while (moreTexts(data) && page <= TEXT_PAGES);
   return { ...data, messages: [...byId.values()] };
 }
 
@@ -105,7 +106,7 @@ const olderPortal = (data) => Object.values(data?.older || {}).reduce((sum, n) =
 
 // `more`: some are waiting that this list does not hold, and `tab` is where they are.
 export const FEEDS = {
-  texts: { path: "/admin/communications/log?needsResponse=true&excludeHandled=true&limit=200", load: loadTexts, tab: "sms", more: (data) => data.hasMore === true && "More texts", rows: textRows, failed: "Could not load texts." },
+  texts: { path: "/admin/communications/log?needsResponse=true&excludeHandled=true&waits=true&limit=200", load: loadTexts, tab: "sms", more: (data) => moreTexts(data) && "More texts", rows: textRows, failed: "Could not load texts." },
   calls: { path: `/ai/admin/calls?waiting=1&days=30&limit=${CALL_LIMIT}`, tab: "calls", more: (data) => data.calls.length >= CALL_LIMIT && "More calls", rows: callRows, failed: "Could not load calls and voicemail." },
   portal: { path: "/admin/portal-inbox", tab: "portal", more: (data) => (data.total > data.items.length ? "More portal requests" : olderPortal(data) > 0 && "Older portal requests"), rows: portalRows, failed: "Could not load portal requests." },
   leads: { path: "/admin/leads/followup-queue", rows: leadRows, failed: "Could not load leads." },

@@ -32,7 +32,7 @@ const {
   canonicalSmsAddressProjectionSql,
 } = require('../services/sms-response-policy');
 const {
-  loadPendingSmsConversations, openInboxRows, NEEDS_REPLY_SINCE, OFFICE_NEEDS_REPLY_READ_MAX_DAYS,
+  loadPendingSmsConversations, openInboxRows, waitsFor, NEEDS_REPLY_SINCE, OFFICE_NEEDS_REPLY_READ_MAX_DAYS,
 } = require('../services/sms-pending-conversations');
 const { loadComposerThreadSupplement } = require('../services/communications-thread-context');
 const { logPage } = require('../services/inbox-preview');
@@ -2461,13 +2461,11 @@ router.post('/call', officeMessagesAccess, applicantCallGuard, onSiteCallMiddlew
 // The phone Needs reply list must drop Done peers and read threads older than 14 days before search or paging.
 async function inboxPendingRows(req, customerId) {
   const excludeHandled = !ownRouteOnly(req) && !customerId && req.query.excludeHandled === 'true';
-  const rows = await loadPendingSmsConversations({
-    excludePhones: ADMIN_PHONES, customerId, since: NEEDS_REPLY_SINCE, includeInboxState: excludeHandled,
-  });
-  return {
-    pending: excludeHandled ? openInboxRows(rows, { maxReadAgeDays: OFFICE_NEEDS_REPLY_READ_MAX_DAYS }) : rows,
-    excludeHandled,
-  };
+  const options = { excludePhones: ADMIN_PHONES, customerId, since: NEEDS_REPLY_SINCE };
+  const rows = await loadPendingSmsConversations({ ...options, includeInboxState: excludeHandled });
+  const pending = excludeHandled ? openInboxRows(rows, { maxReadAgeDays: OFFICE_NEEDS_REPLY_READ_MAX_DAYS }) : rows;
+  // The Needs you tab orders by wait, so it asks when each began.
+  return { pending, excludeHandled, waits: excludeHandled && req.query.waits === 'true' ? await waitsFor(pending, options) : {} };
 }
 
 function replyPaging(enabled, pendingIds, next) {
@@ -2502,7 +2500,7 @@ router.get('/log', async (req, res, next) => {
     });
     let phoneReplies = false;
     let pendingIds = [];
-    let pendingPeers = [];
+    let [pendingPeers, waitingSince] = [[], {}];
 
     let query = db('messages')
       .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
@@ -2601,8 +2599,8 @@ router.get('/log', async (req, res, next) => {
     if (direction) query = query.where('messages.direction', direction);
     if (messageType) query = query.where('messages.message_type', messageType);
     if (needsResponse === 'true') {
-      const { pending, excludeHandled } = await inboxPendingRows(req, customerId);
-      phoneReplies = excludeHandled;
+      const { pending, excludeHandled, waits } = await inboxPendingRows(req, customerId);
+      [phoneReplies, waitingSince] = [excludeHandled, waits];
       pendingIds = pending.filter((row) => row.source === 'canonical').map((row) => row.id);
       pendingPeers = [...new Set(pending.map((row) => row.peer).filter(Boolean))];
       // Shared-reader peers are derived from immutable event evidence. The
@@ -2702,7 +2700,7 @@ router.get('/log', async (req, res, next) => {
         body: m.body, status: m.status, messageType: m.message_type,
         responseMessageType, responseStatus, responseIsAnswer,
         ...(needsResponse === 'true'
-          ? { responseNeedsResponse: pendingIdSet.has(String(m.id)) }
+          ? { responseNeedsResponse: pendingIdSet.has(String(m.id)), ...waitingSince[m.id] }
           : {}),
         responseReplyToMessageId: m.response_reply_to_message_id || null,
         responseCreatedAt: m.response_created_at || m.created_at,

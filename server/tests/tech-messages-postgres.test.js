@@ -127,6 +127,12 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     const closed = (id) => on.body.messages.find((m) => m.customerId === id)?.profileClosed;
     expect([closed(at.mine.id), closed(at.other.id)]).toEqual([false, true]);
     expect(bodies(await hit('admin', 'GET', '/comms/log?limit=200'))).toMatch(/charged twice/);
+    // The Needs you tab asks when each wait began; the ordinary list does not carry it.
+    const waiting = async (extra) => (await hit('on', 'GET', `/comms/log?needsResponse=true&excludeHandled=true&limit=200${extra}`)).body.messages.filter((m) => m.responseNeedsResponse);
+    const timed = await waiting('&waits=true');
+    expect(timed.length).toBeGreaterThan(0);
+    for (const m of timed) expect(new Date(m.waitingSince) <= new Date(m.createdAt)).toBe(true);
+    expect((await waiting('')).every((m) => m.waitingSince === undefined)).toBe(true);
   });
 
   test('the recipient search finds every customer only with the switch on, and never lists the whole base', async () => {

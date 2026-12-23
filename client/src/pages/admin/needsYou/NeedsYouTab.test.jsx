@@ -159,6 +159,15 @@ test("older portal requests open on their own screen", async () => {
   for (const more of ["More texts", "More calls", "More portal requests"]) expect(screen.queryByRole("button", { name: more })).toBeNull();
 });
 
+test("a second text does not start the wait again, and answered history is not read", async () => {
+  data["/admin/communications/log"] = { hasMore: true, messages: [text("t2", "+15555550111", 20, { customerName: "Riley Example", waitingSince: ago(400) }), text("old", "+15555550199", 500, { responseNeedsResponse: false })] };
+  await show();
+  expect(screen.getAllByRole("group")[0].getAttribute("aria-label")).toBe("Actions for Riley Example");
+  expect(screen.getByText("Body t2")).toBeTruthy();
+  expect(adminFetch.mock.calls.filter(([path]) => path.startsWith("/admin/communications/log")).map(([path]) => path)).toEqual([expect.stringMatching(/waits=true.*page=1$/)]);
+  expect(screen.queryByRole("button", { name: "More texts" })).toBeNull();
+});
+
 test("the oldest text is read past the first page, and what still does not fit is named and opens", async () => {
   const page = (id, minutes, hasMore) => ({ messages: [text(id, `+1555555020${id.slice(1)}`, minutes, { customerName: `Person ${id}` })], hasMore });
   data.textPages = [page("p1", 10, true), page("p2", 9000, false)];
