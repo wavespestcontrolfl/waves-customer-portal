@@ -217,7 +217,7 @@ describe('validateTreeShrubReviewForReport — Generate grounding contract', () 
     diseaseLeafSpot: 'none', waterHeatStress: 'minor',
   };
   const LEGACY_SCORES = {
-    foliageFullness: 84, leafColorVigor: 86, pestActivity: 58,
+    foliageFullness: 64, leafColorVigor: 86, pestActivity: 58,
     diseaseLeafSpot: 88, waterHeatStress: 72, overallScore: 76,
   };
   const photosHash = treeShrubPhotosHash(['data:a', 'data:b']);
@@ -381,6 +381,39 @@ describe('storeTreeShrubAssessmentFromReview — persist reviewed (no re-score)'
     expect(out.alreadyExists).toBe(true);
     expect(out.assessmentId).toBe('existing-1');
     expect(inserts.tree_shrub_assessments).toHaveLength(0);
+  });
+});
+
+describe("a visit's read on the report", () => {
+  const capture = () => {
+    const rows = [];
+    const knex = (table) => ({
+      where: () => ({ first: async () => null }),
+      insert: (row) => { rows.push({ table, row }); return Object.assign(Promise.resolve(), { returning: async () => [{ id: 'a1' }] }); },
+    });
+    return { knex, row: () => rows.find((r) => r.table === 'tree_shrub_assessments').row };
+  };
+
+  it.each([[84, 'none', 95], [69, 'minor', 62], [62, 'minor', 62], [55, 'minor', 62], [54, 'moderate', 50]])(
+    'a leaf sign reviewed at %i in an older preview is kept as %s, in the band it was reviewed in', async (reviewed, word, band) => {
+      const { knex, row } = capture();
+      await storeTreeShrubAssessmentFromReview({ service: { id: 'sr1', customer_id: 'c1' }, read: { foliageFullness: reviewed, leafColorVigor: 90, pestActivity: 75, diseaseLeafSpot: 95, waterHeatStress: 50 }, knex });
+      const { signs } = JSON.parse(row().composite_scores);
+      expect(signs).toMatchObject({ foliageFullness: word, pestActivity: 'minor', waterHeatStress: 'moderate' });
+      expect(formatAssessmentScores(row())).toMatchObject({ foliageFullness: band, pestActivity: 75, waterHeatStress: 50 });
+    },
+  );
+
+  it('a paragraph the customer copy screen refuses is not kept, and a saved one does not print', async () => {
+    const claim = 'The hedge looks full and the treatment is safe for pets right away.';
+    const { knex, row } = capture();
+    await storeTreeShrubAssessmentFromReview({ service: { id: 'sr1', customer_id: 'c1' }, read: { pestActivity: 'none' }, observations: claim, knex });
+    expect(row()).toMatchObject({ observations: '', ai_summary: '' });
+    const { buildTreeShrubReportV2 } = require('../services/service-report/tree-shrub-report-v2');
+    const scores = { foliageFullness: 95, leafColorVigor: 95, pestActivity: 95, diseaseLeafSpot: 95, waterHeatStress: 95 };
+    const summary = (observations) => buildTreeShrubReportV2({ treeShrubAssessment: { scores, observations } }).photoSummary;
+    expect(summary(claim)).toBeNull();
+    expect(summary('The hedge along the drive looks full and even.')).toBe('The hedge along the drive looks full and even.');
   });
 });
 

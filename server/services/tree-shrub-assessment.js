@@ -32,6 +32,7 @@ const {
 } = require('./service-report/tree-shrub-tech-findings');
 const tsLighting = require('./tree-shrub-lighting');
 const { withoutScoreText } = require('./service-report/report-without-scores');
+const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const {
   validMonth: validWatchMonth, normalizeWatchSignals, watchListPromptBlock,
 } = require('../config/tree-shrub-watch-list');
@@ -188,18 +189,24 @@ const SEVERITY_DISPLAY = { none: 95, minor: 75, moderate: 50, severe: 20 };
 const SEVERITY_INDEX = { none: 0, minor: 1, moderate: 2, severe: 3 };
 const SEVERITY_REVERSE = ['none', 'minor', 'moderate', 'severe'];
 
-// A visit's signs in words. A number is an older signed preview's reading.
-function signWord(value) {
+// The two leaf signs reach the report's "watch" copy ("minor thinning") at minor; its "needs attention" copy
+// ("noticeable bare stems") starts at moderate.
+const LEAF_DISPLAY = { ...SEVERITY_DISPLAY, minor: 62 };
+const LEAF_SIGN_KEYS = new Set(['foliageFullness', 'leafColorVigor']);
+
+// A visit's signs in words. A number is an older signed preview's reading: it becomes the word whose report
+// band it was reviewed in.
+function signWord(value, key) {
   if (Object.hasOwn(SEVERITY_INDEX, value)) return value;
   const n = tsScoreValue(value);
   if (n == null) return null;
-  // The report's own bands: 85 and up read as clear, 70 and up as healthy.
-  return SEVERITY_REVERSE[[85, 70, 35].findIndex((floor) => n >= floor)] || 'severe';
+  const floors = LEAF_SIGN_KEYS.has(key) ? [70, 55, 35] : [85, 70, 35];
+  return SEVERITY_REVERSE[floors.findIndex((floor) => n >= floor)] || 'severe';
 }
-const signWords = (read) => Object.fromEntries(SIGN_KEYS.map((key) => [key, signWord(read?.[key])]));
+const signWords = (read) => Object.fromEntries(SIGN_KEYS.map((key) => [key, signWord(read?.[key], key)]));
 // The report's copy tables are banded, so a word stands in at its band. In memory only: never
 // stored, sent or shown.
-const signBands = (signs) => Object.fromEntries(SIGN_KEYS.map((key) => [key, SEVERITY_DISPLAY[signs?.[key]] ?? null]));
+const signBands = (signs) => Object.fromEntries(SIGN_KEYS.map((key) => [key, (LEAF_SIGN_KEYS.has(key) ? LEAF_DISPLAY : SEVERITY_DISPLAY)[signs?.[key]] ?? null]));
 
 // Shortest observation paragraph accepted as a real read. The prompt asks for
 // 2-3 homeowner sentences; 20 characters is below any real sentence and above
@@ -852,8 +859,8 @@ async function scoreAndStoreTreeShrubAssessment({
       season: season || null,
       photos: JSON.stringify(photos.map((p) => ({ url: p.url || null, s3_key: p.s3Key || p.s3_key || null, caption: p.caption || null }))),
       composite_scores: JSON.stringify(storedRead(signs, [], mergedRaw)),
-      observations: mergedRaw.observations || '',
-      ai_summary: mergedRaw.observations || '',
+      observations: printableObservations(mergedRaw.observations),
+      ai_summary: printableObservations(mergedRaw.observations),
       confirmed_by_tech: !!autoConfirm,
       confirmed_at: autoConfirm ? now : null,
     }).returning('id');
@@ -868,7 +875,7 @@ async function scoreAndStoreTreeShrubAssessment({
       caption: s.photo.caption || null,
       zone: s.photo.zone || null,
       photo_order: i,
-      observations: s.raw.observations || '',
+      observations: printableObservations(s.raw.observations),
       quality_score: s.photo.qualityScore ?? 50,
       is_best_photo: s === best,
       customer_visible: true,
@@ -917,6 +924,9 @@ function applyReviewDecisions(scores = {}, decisions = []) {
   return { scores: s, hasHidden };
 }
 
+// The read's paragraph prints on the report, so it is kept only when it passes the customer copy screen.
+const printableObservations = (text) => (customerCopyViolations(text).length ? '' : text || '');
+
 // What a visit's row keeps of its read: the signs in words and the tech's decisions.
 // GATE_TS_LIGHTING: `light` carries the visit's light and each photo's (the signed preview's
 // verified read, or the merged composite); absent, the stored object is exactly {signs, reviewed}.
@@ -961,7 +971,7 @@ async function storeTreeShrubAssessmentFromReview({
     // If the tech HID any finding, the AI free-text observation was generated from
     // signals that include the hidden one — drop it so the photo summary can't
     // contradict the hide. The deterministic diagnosis/insight copy still carries the report.
-    const safeObs = hasHidden ? '' : (observations || '');
+    const safeObs = hasHidden ? '' : printableObservations(observations);
 
     const [inserted] = await knex('tree_shrub_assessments').insert({
       customer_id: service.customer_id,
