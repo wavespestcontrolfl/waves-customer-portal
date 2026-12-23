@@ -40,6 +40,17 @@ describe('a low product outside the week', () => {
     expect(low({ pack: { pack: null, message: 'unreadable' } })).toMatchObject({ packs: 2, packLabel: '100 fl oz', estCostCents: null, plusShipping: false });
     expect(low({ pack: { pack: null, message: 'unreadable' }, packLabel: '100 fl oz' })).toMatchObject({ packs: 2, estCostCents: 20000 });
   });
+  test('a catalog container bought exactly at the low mark, with nothing short, still counts what it holds', () => {
+    const { lowItem } = require('../services/procurement/weekly-buy-list');
+    expect(lowItem({ product: plan({ pack: { pack: null, message: 'unreadable' } }), need: 0, short: 0, size: { isPack: true, amountPerUnit: 10, label: '10 oz' } })).toMatchObject({ packs: 1, shortQty: 0, buyQty: 10 });
+  });
+  test('a thing counted by the piece, exactly at its low mark, is bought once, with or without a price row by count', () => {
+    const { lowItem } = require('../services/procurement/weekly-buy-list');
+    const piece = { unit: 'each', pack: null, packLabel: null };
+    const atMark = (over) => lowItem({ product: plan({ ...piece, ...over }), need: 0, short: 0, size: { isPack: false, unit: 'each', amountPerUnit: 1, label: 'each' } });
+    expect(atMark({ countOrder: true })).toMatchObject({ packs: 1, shortQty: 0, buyQty: 1 });
+    expect(atMark({})).toMatchObject({ shortQty: 0, buyQty: 1 });
+  });
 });
 
 describe('the ET week', () => {

@@ -5314,10 +5314,10 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/dispatch/:serviceId/termite-treatment/fast-context and /termite-inspection/fast-context
-// What the termite short forms load (services/termite-treatment-fast-context.js).
+// GET /api/admin/dispatch/:serviceId/termite-treatment/fast-context, /termite-inspection/fast-context and /rodent-trapping/fast-context
+// What these short forms load (services/termite-treatment-fast-context.js).
 // Same refusals as the lawn re-service context above: 409 when the visit is another type.
-async function sendTermiteFastContext(req, res, builder, otherType) {
+async function sendShortFormContext(req, res, builder, otherType, line = 'termite') {
   if (!(await assertRecapOwnership(req, res))) return;
   const ctx = await require('../services/termite-treatment-fast-context')[builder](req.params.serviceId);
   if (!ctx.ok) {
@@ -5332,16 +5332,19 @@ async function sendTermiteFastContext(req, res, builder, otherType) {
     ...body,
     ...handoff.phase1ContextField(),
     ...await stripRecentCommsIfReassigned(req, body, await handoff
-      .handoffContextField(db, body, 'termite', { includeRecentComms: true, techRole: req.techRole })),
+      .handoffContextField(db, body, line, { includeRecentComms: true, techRole: req.techRole })),
     ...await handoff.treatmentAddonsContextField(db, req.params.serviceId),
-    ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'termite'),
+    ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, line),
   });
 }
 router.get('/:serviceId/termite-treatment/fast-context', async (req, res, next) => {
-  try { await sendTermiteFastContext(req, res, 'buildTermiteTreatmentFastContext', 'not_termite_treatment'); } catch (err) { next(err); }
+  try { await sendShortFormContext(req, res, 'buildTermiteTreatmentFastContext', 'not_termite_treatment'); } catch (err) { next(err); }
 });
 router.get('/:serviceId/termite-inspection/fast-context', async (req, res, next) => {
-  try { await sendTermiteFastContext(req, res, 'buildTermiteInspectionFastContext', 'not_termite_inspection'); } catch (err) { next(err); }
+  try { await sendShortFormContext(req, res, 'buildTermiteInspectionFastContext', 'not_termite_inspection'); } catch (err) { next(err); }
+});
+router.get('/:serviceId/rodent-trapping/fast-context', async (req, res, next) => {
+  try { await sendShortFormContext(req, res, 'buildRodentTrappingFastContext', 'not_rodent_trapping', 'rodent'); } catch (err) { next(err); }
 });
 
 // GET /api/admin/dispatch/:reserviceAsksServiceId/reservice-asks

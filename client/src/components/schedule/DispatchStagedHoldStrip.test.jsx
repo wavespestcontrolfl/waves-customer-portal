@@ -189,6 +189,8 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
         <div>
           <Link to="/admin/dispatch?tab=schedule&date=2026-12-19&completeService=svc-same-1">Open First</Link>
           <Link to="/admin/dispatch?tab=schedule&date=2026-12-19&completeService=svc-same-2&completeSheet=1">Open Second</Link>
+          <Link to="/admin/dispatch?tab=schedule&date=2026-12-19&completeService=svc-same-2&completeSheet=1&onSiteMinutes=34">Open Left</Link>
+          <Link to="/admin/dispatch?tab=schedule&date=2026-12-19&completeService=svc-same-2&completeSheet=1&onSiteMinutes=abc">Open Bad</Link>
           <output data-testid="qs">{searchParams.toString()}</output>
         </div>
       );
@@ -208,6 +210,15 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
     fireEvent.click(screen.getByRole("link", { name: "Open Second" }));
     await waitFor(() => expect(handleComplete).toHaveBeenCalledTimes(2));
     expect(handleComplete).toHaveBeenNthCalledWith(2, staticData.services[1], { fullForm: false });
+
+    fireEvent.click(screen.getByRole("link", { name: "Open Left" }));
+    await waitFor(() => expect(handleComplete).toHaveBeenCalledTimes(3));
+    expect(handleComplete).toHaveBeenNthCalledWith(3, { ...staticData.services[1], onSiteMinutes: "34" }, { fullForm: false });
+    expect(screen.getByTestId("qs")).not.toHaveTextContent("onSiteMinutes");
+
+    fireEvent.click(screen.getByRole("link", { name: "Open Bad" }));
+    await waitFor(() => expect(handleComplete).toHaveBeenCalledTimes(4));
+    expect(handleComplete).toHaveBeenNthCalledWith(4, staticData.services[1], { fullForm: false });
   });
 
   it("hydrates flat Schedule service rows with activeStagedHold into the background Held closeouts strip", async () => {

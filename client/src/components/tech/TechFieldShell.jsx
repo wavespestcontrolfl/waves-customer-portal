@@ -137,7 +137,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
       </div>
       <div className="tf-main">
         <VoiceAnswerBanner card={voiceCard} onClose={() => setVoiceCard(null)} />
-        {visit && !todayRoute && <Link className="tf-button tf-return-visit" data-tools={toolsRoute} to={`${base}${visitSearch}`} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>Return to visit</Link>}
+        {visit && !todayRoute && <Link className="tf-button tf-return-visit" data-tools={toolsRoute} to={`${base}${visitSearch}`} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>Visit</Link>}
         <div className={legacyTool ? 'tf-existing' : undefined}>
           {documentsRoute && !documentsAvailable
             ? <p>Staff documents are unavailable.</p>

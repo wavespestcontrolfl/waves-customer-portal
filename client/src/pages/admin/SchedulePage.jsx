@@ -114,7 +114,7 @@ import RescheduleDialogView from "../../components/schedule/RescheduleDialogView
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
 import AutoDispatchLockBox, { autoDispatchLockSaveValue, autoDispatchLockSeed, isCoveredByAskedTime } from "../../components/schedule/AutoDispatchLockBox";
-import { elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
+import { onSiteMinutesOf, elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
 import {
   MAX_REVIEW_DELAY_MS,
   FIRST_ASK_OPT_OUT_REASONS,
@@ -146,6 +146,7 @@ import {
   reviewScheduledForOf,
 } from "../../lib/completion-review-timing";
 import { completionInvoicePrediction, isCallbackVisit } from "../../lib/completion-invoice-prediction";
+import { FullFormNotBilledNote } from "../../components/schedule/InspectionNotBilledNote";
 import { sprayEvidence, sprayProductFromSelection } from "../../lib/spray-evidence";
 import { prepareCompletionPhoto } from "../../lib/completion-photo";
 import {
@@ -12695,7 +12696,7 @@ export function CompletionPanel({
   // inflated). Starts EMPTY — blank records the timer exactly as before.
   // Admin-only server-side (403 for a tech token), so like backfill the
   // input never renders for technician users.
-  const [adjustedTimeOnSite, setAdjustedTimeOnSite] = useState("");
+  const [adjustedTimeOnSite, setAdjustedTimeOnSite] = useState(() => onSiteMinutesOf(service));
   // A backdated quiet closeout suppresses every customer send server-side —
   // the client-side flags must agree, or the success overlay and CTA
   // sub-label claim sends for a completion that texted nobody. Derived here,
@@ -20552,7 +20553,7 @@ export function CompletionPanel({
                     {opt.label}
                   </option>
                 ))}
-              </select>{" "}
+              </select>{" "}<FullFormNotBilledNote service={service} visitOutcome={visitOutcome} />
               {noPesticideEligible && selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
                 <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 14, cursor: "pointer" }}>
                   <input
@@ -23001,7 +23002,7 @@ export function CompletionPanel({
                 {opt.label}
               </option>
             ))}
-          </select>
+          </select><FullFormNotBilledNote service={service} visitOutcome={visitOutcome} color={D.text} />
           {noPesticideEligible && selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
             <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, marginBottom: 8, fontSize: 14, cursor: "pointer", color: D.text }}>
               <input

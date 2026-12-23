@@ -784,6 +784,12 @@ The owner's open-visit banner (owner 2026-11-04, "banner"): the 7 PM open-visit 
 accepted it; otherwise the text goes out as before. The owner can turn the type off in Push Settings (Alerts group,
 "Evening nudge: visits still open"), which sends the text instead. It sends nothing to a customer.
 
+"Finish Dana P.?" (owner 2026-12-23; no gate): `server/services/truck-left-stop.js` runs on each truck position the
+Bouncie receiver handles. When the truck is over 400 m from a visit still marked On site, and was within 250 m of it since
+the arrival, that visit's technician (the owner included) gets one Today card (`truck_left_stop`) and one push whose tap
+opens the visit's closeout. One per arrival (`dedupe_key`); none while a closeout waits out its 60-second undo. The card
+goes by itself once the visit is no longer On site. It sends nothing to a customer.
+
 Stuck-booking alert (owner 2026-11-05, "1, 2 and 3": the estimate page audit's fix 3 and fix 1's second step; no gate):
 `server/services/estimate-stuck-alert.js` raises one standing bell per estimate (category `estimate_stuck`, dedupeKey
 `estimate_stuck:<estimate id>`) when a customer gets stuck on the estimate page: the 90-day look-ahead found no times,
@@ -952,7 +958,7 @@ week, then "Also low" (`low-stock-list.js`: products low by the schedule's own r
 then up to 12 products missing a count, unit or container size, which never raise the alert by themselves. Raised under category `system` with
 `bell: true`, headline "Inventory — buy supplies, week of Dec 7" ("check" instead of "buy" when nothing is to be bought: only holds or
 warnings), why "<n> products to buy, preferred store <supply store>, about $<total>, <n> unpriced; <n> held for the fertilizer blackout; <n> warnings to
-check; <n> missing details.", link `/admin/inventory?tab=restock`, done-when `supplies_bought`, who `person`. A held line (N/P fertilizer, June 1 to Sept 30) is
+check; <n> missing details.", link `/admin/schedule?cart=1` (opens the cart over the schedule), done-when `supplies_bought`, who `person`. A held line (N/P fertilizer, June 1 to Sept 30) is
 not a product to buy. A line to buy with no price makes the total partial, and the body says how many lines it leaves out. `detail` has the
 preferred store (`technicians.supply_store`), the week and one line per product ("2 x 1 gal Product from <vendor> (need N, on hand M, already ordered K)"; the vendor is the one whose price row set the pack and price, which may not be the store; "already ordered" is bought and not yet received), the estimated total, notes and
 warnings (a lawn visit with no plan, visits of types the list does not plan yet, a house-mix product missing from the catalog). Estimate-slot

@@ -89,6 +89,7 @@ import StopScope, { stopScopeOf } from "../../components/schedule/StopScope";
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
+import OrderCart from "../../components/schedule/OrderCart";
 import { StockOrdersProvider } from "../../components/schedule/StockOrders";
 import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch";
 import { onSiteTimeOf } from "../../lib/on-site-time";
@@ -126,7 +127,7 @@ import {
   fastCompleteSheetFor,
   invoicedSheetResponse,
   isProjectBackedCompletion,
-  opensTermiteInspection,
+  shortFormKindOf,
   shouldReopenCompletionAfterPayment,
   TERMINAL_VISIT_STATUSES,
 } from "../../lib/dispatchCompletionRouting";
@@ -223,7 +224,12 @@ const FastCompleteTermiteInspectionSheet = lazyPanel(
   () => import("../../components/tech/FastCompleteTermiteInspectionSheet"),
   { dialog: "Complete termite inspection" },
 );
-const termiteSheetFor = (row) => (opensTermiteInspection(row) ? FastCompleteTermiteInspectionSheet : FastCompleteTermiteTreatmentSheet);
+const FastCompleteRodentTrappingSheet = lazyPanel(
+  () => import("../../components/tech/FastCompleteRodentTrappingSheet"),
+  { dialog: "Complete rodent trapping" },
+);
+const SHORT_FORMS = { termite_inspection: FastCompleteTermiteInspectionSheet, rodent_trapping: FastCompleteRodentTrappingSheet };
+const shortFormFor = (row) => SHORT_FORMS[shortFormKindOf(row)] || FastCompleteTermiteTreatmentSheet;
 const FastCompleteSheet = lazyPanel(
   () => import("../../components/tech/FastCompleteSheet"),
   { dialog: "Complete visit" },
@@ -370,7 +376,7 @@ const NO_SCHEDULE_ACTIONS = new URLSearchParams();
 // Tech Home scopes them (staffIdForDevice), so either page finds them: the
 // profile AdminLayout verified, the stored copy only as a fallback (a failed
 // cache write can leave it missing; GitHub Codex P2 on #6001).
-// What the lawn re-service and termite sheets read from the schedule row: its labels, and
+// What the lawn re-service, termite and trapping sheets read from the schedule row: its labels, and
 // the visit the user opened, checked against the live context (the same fields
 // TechHomePage routes the sheet with).
 function onSiteAtOf(row) {
@@ -794,7 +800,7 @@ export default function DispatchPageV2({
   const [assessmentFastService, setAssessmentFastService] = useState(null);
   // The lawn re-service's own sheet (owner 2026-10-08), as the technician home opens it.
   const [lawnReserviceFastService, setLawnReserviceFastService] = useState(null);
-  const [termiteFastService, setTermiteFastService] = useState(null);
+  const [shortFormService, setShortFormService] = useState(null);
   // Pest Fast Complete (GATE_FAST_COMPLETE_REPORT, owner 2026-10-05): the
   // one-screen report-flow sheet a regular pest visit opens here, as it does
   // on the technician home page.
@@ -816,7 +822,7 @@ export default function DispatchPageV2({
   const verifiedRole = (outlet?.user?.id ? outlet.user : getAdminUser())?.role || null;
   const isAdminRole = verifiedRole === "admin";
   const { messageTarget, setMessageTarget, openCustomerMessages, openOnSiteMessages, openLateMessage, closeCustomerMessages } = useScheduleMessages(isAdminRole);
-  const [closingVisitId, setClosingVisitId] = useState(null);
+  const [closingVisit, setClosingVisit] = useState(null);
   const [projectService, setProjectService] = useState(null);
   // In-place project editor (owner ask 2026-07-13): a project-backed visit's
   // report opens right here in the schedule — the same interaction as the
@@ -941,13 +947,13 @@ export default function DispatchPageV2({
   const [checkoutService, setCheckoutService] = useState(null);
   const [paymentData, setPaymentData] = useState(null);
   useDispatchVisitStepReloadHold([
-    closingVisitId,
+    closingVisit,
     completingService,
     treeShrubFastService,
     lawnFastService,
     assessmentFastService,
     lawnReserviceFastService,
-    termiteFastService,
+    shortFormService,
     pestFastService,
     checkoutService,
     paymentData,
@@ -1031,7 +1037,7 @@ export default function DispatchPageV2({
   };
   const [auditContext, setAuditContext] = useState(null);
   const { selectedScheduleService, setSelectedScheduleService, openScheduleCustomer, openListCustomer } = useScheduleCustomer(isAdminRole);
-  const ibSelectedService = [detailService, selectedScheduleService, editingService, rescheduleService, completingService, treeShrubFastService, lawnReserviceFastService, termiteFastService, lawnFastService, pestFastService, continueProjectService].find(Boolean);
+  const ibSelectedService = [detailService, selectedScheduleService, editingService, rescheduleService, completingService, treeShrubFastService, lawnReserviceFastService, shortFormService, lawnFastService, pestFastService, continueProjectService].find(Boolean);
   usePublishIntelligenceBarPageData({
     viewed_date: date,
     appointment_id: ibSelectedService?.id,
@@ -1373,12 +1379,12 @@ export default function DispatchPageV2({
   // visit or leaves for another screen (move, cancel, billing, edit, checkout,
   // treatment plan, book next) closes it too, so it never completes a stale row.
   const fastSheetBehindDetails = !!(detailService && (pestFastService || treeShrubFastService
-    || lawnReserviceFastService || termiteFastService || lawnFastService || assessmentFastService));
+    || lawnReserviceFastService || shortFormService || lawnFastService || assessmentFastService));
   const closeFastSheetsBehindDetails = () => {
     setPestFastService(null);
     setTreeShrubFastService(null);
     setLawnReserviceFastService(null);
-    setTermiteFastService(null);
+    setShortFormService(null);
     setLawnFastService(null);
     setAssessmentFastService(null);
   };
@@ -1457,7 +1463,7 @@ export default function DispatchPageV2({
       return;
     }
     if (service.visitId && (data?.visitCloseout === true || service.visitCloseoutEnabled === true || service.visitCloseoutPacket)) {
-      setClosingVisitId(service.visitId);
+      setClosingVisit(service);
       return;
     }
     if (isProjectBackedCompletion(service)) {
@@ -1478,7 +1484,7 @@ export default function DispatchPageV2({
     const openSheet = fullForm ? null : {
       lawn_reservice: setLawnReserviceFastService,
       tree_shrub: setTreeShrubFastService,
-      termite_treatment: setTermiteFastService, termite_inspection: setTermiteFastService,
+      termite_treatment: setShortFormService, termite_inspection: setShortFormService, rodent_trapping: setShortFormService,
       lawn: setLawnFastService,
       assessment: setAssessmentFastService,
       pest: setPestFastService,
@@ -2081,9 +2087,9 @@ export default function DispatchPageV2({
 
       {/* Modals — V1 components, unchanged */}
       <Suspense fallback={null}>
-      {closingVisitId && <VisitCloseoutSheet
-        key={closingVisitId} visitId={closingVisitId} operatorId={fastCompleteOperatorId}
-        onClose={() => setClosingVisitId(null)}
+      {closingVisit && <VisitCloseoutSheet
+        key={closingVisit.visitId} visitId={closingVisit.visitId} openedFrom={closingVisit} operatorId={fastCompleteOperatorId}
+        onClose={() => setClosingVisit(null)}
         onSaved={() => {
           setScheduleRefreshKey((value) => value + 1);
           void fetchSchedule(date, { silent: true });
@@ -2198,11 +2204,11 @@ export default function DispatchPageV2({
       />
       {/* An unpaid invoice opens the payment step, as on tree & shrub. */}
       <RoutedFastSheet
-        sheet={termiteSheetFor(termiteFastService)}
-        row={termiteFastService}
-        setRow={setTermiteFastService}
-        onClose={closeFastSheet(setTermiteFastService)}
-        onViewDetails={() => setDetailService(termiteFastService)}
+        sheet={shortFormFor(shortFormService)}
+        row={shortFormService}
+        setRow={setShortFormService}
+        onClose={closeFastSheet(setShortFormService)}
+        onViewDetails={() => setDetailService(shortFormService)}
         onCompleted={finishRoutedSheet}
         {...routedSheetProps}
       />
@@ -2958,7 +2964,7 @@ export default function DispatchPageV2({
         onClose={closeStopMenu}
       />
     </div>
-    </StockOrdersProvider>
+    <OrderCart /></StockOrdersProvider>
     </VisitDetailsContext.Provider>
   );
 }

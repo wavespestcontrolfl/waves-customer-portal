@@ -54,7 +54,7 @@ function PastVisitList({ visits }) {
       {shown.map((v, i) => <PastVisit key={`${v.date || 'd'}-${i}`} visit={v} />)}
       {hidden > 0 && (
         <button type="button" onClick={() => setExpanded((e) => !e)} aria-expanded={expanded} style={moreButtonStyle}>
-          {expanded ? 'Show fewer' : `${hidden} more`}
+          {expanded ? 'Less' : `${hidden} more`}
         </button>
       )}
     </>

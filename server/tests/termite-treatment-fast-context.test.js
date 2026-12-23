@@ -3,8 +3,9 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/service-completion-profiles', () => ({ resolveCompletionProfileForScheduledService: jest.fn() }));
 
 const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
-const { buildTermiteTreatmentFastContext, buildTermiteInspectionFastContext } = require('../services/termite-treatment-fast-context');
+const { buildTermiteTreatmentFastContext, buildTermiteInspectionFastContext, buildRodentTrappingFastContext } = require('../services/termite-treatment-fast-context');
 const { serviceKeys } = require('../../shared/termite-short-form.json');
+const { serviceKeys: TRAPPING_KEYS } = require('../../shared/rodent-trapping-short-form.json');
 const { VISIT_FACTS_CONTRACT } = require('../config/visit-facts-contract');
 
 const PROFILE = { category: 'termite', serviceKey: 'termite_trenching', findingsType: 'termite_treatment', projectBacked: false, requiresProject: false, companions: [] };
@@ -84,4 +85,19 @@ describe('the inspection', () => {
     expect(await inspect({ profile: { projectBacked: true } })).toMatchObject({ eligible: false, reason: 'project_backed' });
     expect(await inspect({ profile: { companions: [{ type: 'cockroach' }] } })).toMatchObject({ eligible: false, reason: 'has_companions' });
   });
+});
+
+test('rodent trapping: every trapping type but the ones with sealing or cleanup, and no products', async () => {
+  const trap = (serviceKey, visit = {}) => {
+    resolveCompletionProfileForScheduledService.mockResolvedValue({ ...PROFILE, category: 'rodent', serviceKey, findingsType: 'rodent_trapping' });
+    return buildRodentTrappingFastContext('visit-1', fakeKnex({ scheduled_services: { ...VISIT, ...visit }, products_catalog: new Error('never read') }));
+  };
+  for (const serviceKey of VISIT_FACTS_CONTRACT.rodent_trapping.catalogKeys) {
+    const combined = /_(?:exclusion|sanitation)/.test(serviceKey);
+    expect([serviceKey, TRAPPING_KEYS.includes(serviceKey)]).toEqual([serviceKey, !combined]);
+    const ctx = await trap(serviceKey);
+    if (combined) expect(ctx).toEqual({ ok: false, reason: 'not_rodent_trapping' });
+    else expect(ctx).toMatchObject({ ok: true, eligible: true, wrapUp: true, service: { serviceKey } });
+  }
+  expect(await trap('rodent_trapping', { status: 'completed' })).toMatchObject({ eligible: false, reason: 'terminal_status' });
 });

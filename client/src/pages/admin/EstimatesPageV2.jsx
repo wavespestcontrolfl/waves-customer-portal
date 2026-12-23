@@ -41,6 +41,7 @@ import {
   detectCompetitor,
 } from "./EstimatePage";
 import { LeadsSection } from "./LeadsTabs";
+import RowActionsMenu from "../../components/admin/RowActionsMenu";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
@@ -113,7 +114,6 @@ import {
   ExternalLink,
   ClipboardList,
   FileText,
-  MoreHorizontal,
   Link as LinkIcon,
   RotateCw,
   CalendarPlus,
@@ -748,72 +748,6 @@ function UrgencyBadge({ urgency }) {
   return <Badge tone={isCritical ? "alert" : "neutral"}>{urgency.label}</Badge>;
 }
 
-// Row overflow menu. Holds secondary actions (Audit, Preview, Resend, Copy
-// Link, 1x Option toggle, Invoice toggle, Send Booking Link, Archive, Delete)
-// so the inline action bar stays focused on the single primary action for
-// the row's status. Mobile = bottom sheet, desktop = small centered popover.
-function RowActionsMenu({ items, label = "More actions" }) {
-  const [open, setOpen] = useState(false);
-  const visible = (items || []).filter(Boolean);
-  if (visible.length === 0) return null;
-  return (
-    <>
-      <Button
-        type="button"
-        onClick={(event) => {
-          event.stopPropagation();
-          setOpen(true);
-        }}
-        aria-label={label}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title={label}
-        className="h-11 w-11 shrink-0 px-0 sm:h-9 sm:w-9"
-      >
-        <MoreHorizontal size={16} strokeWidth={1.75} aria-hidden />
-      </Button>
-      <Dialog open={open} onClose={() => setOpen(false)} size="sm">
-        <DialogHeader className="flex items-center justify-between gap-3">
-          <DialogTitle>Actions</DialogTitle>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => setOpen(false)}
-            aria-label="Close actions menu"
-            className="h-9 w-9 px-0"
-          >
-            <X size={16} strokeWidth={1.75} aria-hidden />
-          </Button>
-        </DialogHeader>
-        <DialogBody className="p-2">
-          <ul className="max-h-[70vh] overflow-y-auto">
-            {visible.map((item) => (
-              <li key={item.key}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setOpen(false);
-                    item.onClick?.();
-                  }}
-                  disabled={item.disabled}
-                  title={item.title || undefined}
-                  className="h-auto min-h-11 w-full justify-start gap-3 px-3 py-2 text-left"
-                >
-                  <span className="w-4 shrink-0 text-ink-tertiary">
-                    {item.icon || null}
-                  </span>
-                  <span className="flex-1">{item.label}</span>
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </DialogBody>
-      </Dialog>
-    </>
-  );
-}
 function fmtMoney(value) {
   const n = Number(value || 0);
   return `$${Math.round(n).toLocaleString()}`;

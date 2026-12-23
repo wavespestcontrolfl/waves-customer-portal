@@ -1,5 +1,5 @@
 /**
- * DEV HARNESS — the termite Fast Complete sheets (?visit=inspection for the inspection), the REAL components
+ * DEV HARNESS — the termite and trapping short forms (?visit=inspection, ?visit=trapping), the REAL components
  * full-screen over synthetic data and a fake `request` (no network, no API,
  * no database). Served by `npx vite` at /preview-termite-fast-lane.html.
  * NOT part of the app build (no rollup input) — never a public route.
@@ -14,14 +14,18 @@ import { AdminPortalShellContext } from '../components/tech/fieldPortal';
 import '../styles/admin-waves.css';
 import FastCompleteTermiteTreatmentSheet from '../components/tech/FastCompleteTermiteTreatmentSheet';
 import FastCompleteTermiteInspectionSheet from '../components/tech/FastCompleteTermiteInspectionSheet';
+import FastCompleteRodentTrappingSheet from '../components/tech/FastCompleteRodentTrappingSheet';
 
 document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
 document.body.style.background = '#fafafa';
 
-const INSPECTION = new URLSearchParams(window.location.search).get('visit') === 'inspection';
-const Sheet = INSPECTION ? FastCompleteTermiteInspectionSheet : FastCompleteTermiteTreatmentSheet;
-const SERVICE_TYPE = INSPECTION ? 'Termite Inspection Service' : 'Termite Trenching Service';
+const FORM = new URLSearchParams(window.location.search).get('visit');
+const INSPECTION = FORM === 'inspection';
+const [Sheet, SERVICE_TYPE] = {
+  inspection: [FastCompleteTermiteInspectionSheet, 'Termite Inspection Service'],
+  trapping: [FastCompleteRodentTrappingSheet, 'Rodent Trapping Service'],
+}[FORM] || [FastCompleteTermiteTreatmentSheet, 'Termite Trenching Service'];
 
 // ── synthetic data ──────────────────────────────────────────────────────────
 const CATALOG = [

@@ -6,6 +6,7 @@ import { useAdminPortalShellClass, useFieldPortalClass } from '../tech/fieldPort
 import { CompletionPanel } from '../../pages/admin/SchedulePage';
 import { putVisitCompletionDraft } from '../../lib/completion-resume-store';
 import { useCloseoutLoad, useCloseoutSend } from '../../hooks/useVisitCloseout';
+import { withOnSiteMinutes } from '../../lib/on-site-time';
 import {
   isFinishedState, isOfficeReviewState, operatorScope, packetDisplayState, paymentLine,
 } from '../../lib/visit-closeout-packet';
@@ -58,7 +59,7 @@ function CloseoutNotes({ visit, packet, state, result, prepared, total, busy, on
   );
 }
 
-export default function VisitCloseoutSheet({ visitId, products, operatorId, onClose, onSaved }) {
+export default function VisitCloseoutSheet({ visitId, openedFrom, products, operatorId, onClose, onSaved }) {
   const sheetClassName = [useAdminPortalShellClass(), useFieldPortalClass(), 'waves-visit-closeout-sheet'].filter(Boolean).join(' ');
   const scope = operatorScope(operatorId);
   const load = useCloseoutLoad(visitId, scope);
@@ -108,7 +109,7 @@ export default function VisitCloseoutSheet({ visitId, products, operatorId, onCl
         {visit && <>
           <CloseoutNotes visit={visit} packet={packet} state={state} result={send.result} prepared={services.filter(formOf).length} total={services.length} busy={send.busy} onRevoke={send.revokeSummary}>
             <div className="space-y-3">
-              {services.map((service) => <MemberCard key={service.id} service={service} form={formOf(service)} packet={packet} busy={send.busy} onOpen={() => setEditing(service)} />)}
+              {services.map((service) => <MemberCard key={service.id} service={service} form={formOf(service)} packet={packet} busy={send.busy} onOpen={() => setEditing(withOnSiteMinutes(service, openedFrom))} />)}
             </div>
           </CloseoutNotes>
         </>}

@@ -12,6 +12,7 @@ const db = require('../../models/db');
 const { buildOrderSize, loadVerifiedPackSizes, unitLabel } = require('../inventory-order-sizes');
 const { buildStockOutlook, lowReason } = require('./stock-outlook');
 const { lowItem, readPlanProducts, totalsOf } = require('./weekly-buy-list');
+const { exceptDrafts } = require('./live-restock-request');
 const { DISPATCHABLE_SOURCES } = require('./order-dispatch');
 
 const amount = (n, unit) => `${Number(Number(n).toFixed(Number(n) < 1 ? 4 : 2))} ${unitLabel(unit)}`;
@@ -56,7 +57,7 @@ async function buildLowStock({ knex = db, now = new Date(), list }) {
   const ids = rows.map((row) => row.id);
   const [products, packSizes, requests] = await Promise.all([
     readPlanProducts({ knex, ids, now }), loadVerifiedPackSizes(knex, ids),
-    knex('product_restock_requests').whereIn('product_id', ids).where('status', 'open').select('product_id', 'source'),
+    exceptDrafts(knex('product_restock_requests').whereIn('product_id', ids).where('status', 'open')).select('product_id', 'source'),
   ]);
   const items = [];
   const missing = [];

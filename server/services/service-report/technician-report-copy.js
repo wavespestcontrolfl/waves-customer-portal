@@ -891,9 +891,10 @@ function heldAccessCode(text) {
 // The free text a short form quoted from the technician's note into typed findings
 // (`quoted` names the fields). Copied by the app, so it takes the full customer-copy
 // screen, where a field the technician filled in keeps the typed form's own.
-function quotedFindingsViolations(findings) {
+// 'recommendations' names the completion's own recommendations list.
+function quotedFindingsViolations(findings, recommendations) {
   const fields = Array.isArray(findings?.quoted) ? findings.quoted : [];
-  return fields.flatMap((key) => customerCopyViolations(findings.values?.[key]));
+  return fields.flatMap((key) => [key === 'recommendations' ? recommendations : findings.values?.[key]].flat().flatMap((text) => customerCopyViolations(text)));
 }
 
 function noteRecordCopyViolations(text) {

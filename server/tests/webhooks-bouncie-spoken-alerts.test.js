@@ -5,11 +5,13 @@ jest.mock('../services/bouncie-mileage', () => ({ processTripWebhook: jest.fn() 
 jest.mock('../services/tech-status', () => ({ pingTechLocation: jest.fn(async () => null), readTechStatus: jest.fn(async () => null) }));
 jest.mock('../services/gps-arrival-detector', () => ({ maybeMarkArrivedFromGps: jest.fn(async () => ({ ok: true, arrivalMarked: true })) }));
 jest.mock('../services/truck-clock-in', () => ({ maybeClockInFromTruck: jest.fn(async () => ({})) }));
+jest.mock('../services/truck-left-stop', () => ({ noteTruckPosition: jest.fn(async () => {}) }));
 jest.mock('../services/spoken-alerts', () => ({ noteEngineOff: jest.fn() }));
 
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { maybeClockInFromTruck } = require('../services/truck-clock-in');
+const { noteTruckPosition } = require('../services/truck-left-stop');
 const { noteEngineOff } = require('../services/spoken-alerts');
 const { processTrackingEvent } = require('../routes/webhooks-bouncie')._test;
 
@@ -38,6 +40,15 @@ test.each([
   await processTrackingEvent({ logId: 7, eventType: 'tripEnd', payload });
   await settle();
   expect(noteEngineOff.mock.calls).toEqual([[{ tech: TECH, payload }]]);
+});
+
+test('a truck position reaches the left-stop check with the stored status, and is not waited for', async () => {
+  const status = { tech_id: TECH.id, current_job_id: 'svc-1', status: 'on_site' };
+  require('../services/tech-status').pingTechLocation.mockResolvedValueOnce(status);
+  noteTruckPosition.mockReturnValueOnce(new Promise(() => {}));
+  await processTrackingEvent({ logId: 7, eventType: 'tripData', payload: { imei: 'imei-1', data: [END] } });
+  expect(noteTruckPosition.mock.calls).toEqual([[{ tech: TECH, techStatus: status, point: expect.objectContaining({ lat: 27.3, lng: -82.5 }) }]]);
+  expect(logUpdate).toHaveBeenCalledWith({ processed: true });
 });
 
 test('no other event is noted', async () => {

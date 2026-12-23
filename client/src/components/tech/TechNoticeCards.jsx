@@ -124,6 +124,7 @@ const VIEWS = {
   tech_clock_out_reminder: plain(Clock, 'Clock out when you are done', 'warn'),
   tech_clock_notice: (n) => plain(Clock, 'Time clock', n.payload.kind === 'not_clocked_in' ? 'warn' : undefined)(n),
   tech_auto_clock_out: plain(Clock, 'Your shift was closed automatically', 'warn'),
+  truck_left_stop: (n) => ({ icon: ClipboardList, tone: 'warn', kind: 'Still on site', title: n.message, lines: [`On site ${n.payload.minutes} min`], testId: 'truck-left-stop' }),
   schedule_block_reminder: plain(CalendarDays, 'Block time'),
   series_handover: plain(CalendarDays, 'Visits moved to your schedule'),
 };
@@ -142,6 +143,7 @@ const BUTTONS = {
   // Heat and wind never offer a move (owner 2026-11-26).
   weather_safety_advisory: ({ a, visit }) => [a.open(visit)],
   lawn_watering_tech_note: ({ a, visit }) => [a.open(visit)],
+  truck_left_stop: ({ a, visit, p, dismiss }) => [a.closeOut(visit, p.minutes), { key: 'back', label: "I'm coming back", run: dismiss }],
   schedule_block_reminder: ({ a, p }) => [a.day(p.date)],
   series_handover: ({ a }) => [a.day()],
   tech_win: ({ a, p }) => [p.scoreboard && a.scoreboard()],
@@ -154,7 +156,7 @@ const WITH_MAP = new Set(['visit_assigned', 'visit_rescheduled']);
 function PlainNotice({ n, view, tools, busy, onDismiss, onDone }) {
   const visit = n.visits?.[0] || null;
   const href = useVisitDirections(WITH_MAP.has(n.type) ? visit : null, tools.request);
-  const actions = BUTTONS[n.type]?.({ a: tools.actions, visit, href, p: n.payload, done: onDone }) || [];
+  const actions = BUTTONS[n.type]?.({ a: tools.actions, visit, href, p: n.payload, done: onDone, dismiss: onDismiss }) || [];
   return <NoticeCard {...view} onDismiss={onDismiss}><NoticeButtons label={view.title || view.kind} actions={actions} busy={busy} /></NoticeCard>;
 }
 

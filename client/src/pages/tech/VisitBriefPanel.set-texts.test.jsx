@@ -58,7 +58,7 @@ describe('VisitBriefPanel — set texts', () => {
     expect(card).toHaveTextContent('Reply from Pat Sample · 10:04 AM (1 photo)');
     expect(card).toHaveTextContent('Unlocked it, go ahead');
     // A customer often answers twice: Check again stays on the card.
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check again' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check' })); });
     expect(replyCalls(request)).toHaveLength(2);
   });
 
@@ -80,7 +80,7 @@ describe('VisitBriefPanel — set texts', () => {
     const request = makeRequest({ replies: () => ({ setText: SET_TEXT, reply: null, ambiguous: false }) });
     await act(async () => { render(<VisitBriefPanel stop={stopFor(SERVICE)} detail={detail} techLine={{ ...LINE, setTexts: OPTIONS }} request={request} />); });
     expect(await screen.findByTestId('set-text-reply')).toHaveTextContent('Back gate locked sent 10:00 AM. No reply yet.');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check again' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check' })); });
     expect(replyCalls(request)).toHaveLength(2);
   });
 });
