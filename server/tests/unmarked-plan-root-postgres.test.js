@@ -42,6 +42,7 @@ postgres('a plan whose first visit carries no plan marks', () => {
   const db = require('../models/db');
   const rebooker = require('../services/rebooker');
   const { membershipDuesCoverVisit } = require('../services/billing-lane');
+  const { isBlackoutDate } = require('../services/scheduling/blackout-dates');
   const { sendNewRecurringWelcome } = require('../services/new-recurring-welcome-sms');
   const { _private: { ensureCoverageRowsForTerm } } = require('../services/annual-prepay-renewals');
   const { _private: { checkUnmarkedPlanRoots } } = require('../services/morning-ops-audit-checks');
@@ -109,7 +110,10 @@ postgres('a plan whose first visit carries no plan marks', () => {
   const datesOf = async (rows) => Promise.all(rows.map(async (r) => dateOnly((await read(r.id)).scheduled_date)));
 
   test('the public Confirm moves the first child and shifts all 3 alike, first visit unmarked or marked', async () => {
-    const target = day(10);
+    // The first open day from 10 days out: a customer cannot move onto a weekend or a closed holiday.
+    let offset = 10;
+    while (await isBlackoutDate(day(offset))) offset += 1;
+    const target = day(offset);
     const landed = [];
     for (const marks of [{}, MARKS]) {
       const f = await plan(marks);
