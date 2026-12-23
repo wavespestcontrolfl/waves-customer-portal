@@ -310,6 +310,61 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     });
   });
 
+  describe('weed-spot products: the ounces recorded on the lawn in 365 days against the label maximum for its size', () => {
+    const celsius = { id: 'p-cel', name: 'Celsius WG', epa_reg_number: '101563-141', category: 'herbicide', moa_group: null };
+    const entry = (day, amount, unit = 'oz', extra = {}) => ({ application_date: day, name: 'Celsius WG', epa_reg_number: '101563-141', sp_total_amount: amount, sp_amount_unit: unit, ...extra });
+    // 10,000 sq ft: the label allows 1.7 oz of Celsius (48.2 g) and 0.573 oz of sulfosulfuron a year.
+    const check = async (familyHistory, { product = celsius, property = { id: 'prop-1', is_primary: true }, lawnSqft = 10000, opts = { propertyId: 'prop-1' } } = {}) => {
+      mockCheckDb({ product, familyHistory });
+      const base = db.getMockImplementation();
+      db.mockImplementation((table) => {
+        if (table === 'customer_properties') return chain({ first: property });
+        if (table === 'customer_turf_profiles') return chain({ first: lawnSqft == null ? undefined : { lawn_sqft: lawnSqft } });
+        return base(table);
+      });
+      const res = await applicationLimits.checkLimits('cust-1', product.id, new Date('2026-12-22T16:00:00Z'), db, opts);
+      expect(res).toMatchObject({ allowed: true, blocks: [] });
+      return res.warnings.filter((w) => w.type === 'yearly_chemical_sum');
+    };
+
+    test('quiet below three quarters, a note from there to the maximum, a warning just over it', async () => {
+      expect(await check([entry('2026-06-01', 0.6), entry('2026-09-01', 0.6)])).toEqual([]);
+      expect(await check([entry('2026-06-01', 0.85), entry('2026-09-01', 0.85)])).toEqual([expect.objectContaining({ severity: 'info', current: 100 })]);
+      const [over] = await check([entry('2026-06-01', 0.85), entry('2026-09-01', 0.87)]);
+      expect(over).toMatchObject({ severity: 'warning', matchValue: 'celsius_lawn_amount', current: 101.2 });
+      expect(over.message).toBe('Celsius WG: 48.8 g recorded on this lawn in the last 365 days. The label allows 48.2 g a year on 10,000 sq ft, so it is over the yearly limit. Warning only.');
+    });
+
+    test('an entry that alone passes the year counts, and is named with its date', async () => {
+      const [one] = await check([entry('2026-09-04', 4), entry('2026-11-27', 5, 'g')]);
+      expect(one.message).toContain("Check 4 oz on Sep 4, 2026: more than a full year's amount in one entry.");
+      const [two] = await check([entry('2026-09-22', '4.000'), entry('2026-12-02', '4.000')]);
+      expect(two.message).toContain("Check 4 oz on Sep 22, 2026 and 4 oz on Dec 2, 2026: each is more than a full year's amount in one entry.");
+    });
+
+    test('reads the corrected amount on the visit before the ledger copy, and names entries with no amount', async () => {
+      // A real slip: the ledger kept 6,500 (the square feet) and the visit was corrected to 0.55 oz.
+      expect(await check([entry('2026-08-31', 0.55, 'oz', { quantity_applied: '6500.000', quantity_unit: 'oz' })])).toEqual([]);
+      const [warning] = await check([entry('2026-06-01', null, null, { quantity_applied: 2, quantity_unit: 'oz' }), entry('2026-07-01', null, null)]);
+      expect(warning.message).toContain('1 with no amount recorded is not counted.');
+    });
+
+    test('Certainty and Sertay share one maximum', async () => {
+      const certainty = { id: 'p-cer', name: 'Certainty Turf Herbicide', epa_reg_number: '59639-226', category: 'herbicide', moa_group: null };
+      const sertay = entry('2026-06-01', 0.3, 'oz', { name: 'Atticus Sertay', epa_reg_number: '91234-120' });
+      const [warning] = await check([sertay, entry('2026-09-01', 8.5, 'g', { name: certainty.name, epa_reg_number: '59639-226' })], { product: certainty });
+      expect(warning).toMatchObject({ severity: 'warning', matchValue: 'sulfosulfuron_lawn_amount' });
+    });
+
+    test('says nothing without a size for the treated lawn', async () => {
+      const rows = [entry('2026-09-04', 4)];
+      expect(await check(rows, { lawnSqft: null })).toEqual([]);
+      expect(await check(rows, { property: { id: 'prop-2', is_primary: false }, opts: { propertyId: 'prop-2' } })).toEqual([]);
+      expect(await check(rows, { property: null })).toEqual([]);
+      expect(await check(rows, { opts: {} })).toHaveLength(1); // no property named: the primary lawn
+    });
+  });
+
   test('matches EPA numbers even if product display name changed, and dedupes completion advisories', () => {
     expect(matchChemicalSumFamily({ name: 'Renamed Bifen', epa_reg_number: '10404-120' })?.family.key).toBe('turf_bifenthrin');
     expect(matchChemicalSumFamily({ name: 'Renamed Sulf', epa_reg_number: '101563-315' })?.member.key).toBe('dismiss_nxt');

@@ -82,14 +82,6 @@ export function YardWrappedBody({ data, cardStyle = DEFAULT_CARD }) {
         )}
       </div>
 
-      {data.lawnScore && (
-        <div style={rowStyle}>
-          <div style={labelStyle}>{COPY.lawnLabel}</div>
-          <div style={valueStyle}>{COPY.lawnValue(data.lawnScore.first, data.lawnScore.last)}</div>
-          <div style={noteStyle}>{COPY.lawnNote(data.year)}</div>
-        </div>
-      )}
-
       {treatedFor.length > 0 && (
         <div style={rowStyle}>
           <div style={labelStyle}>{COPY.treatedLabel}</div>

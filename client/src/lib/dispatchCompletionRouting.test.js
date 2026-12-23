@@ -4,7 +4,7 @@ import {
   invoicedSheetResponse,
   isProjectBackedCompletion,
   mergePostPaymentService,
-  fastCompleteSheetFor,
+  fastCompleteSheetFor, opensTermiteInspection,
   projectReportClosed,
   shouldOpenLawnReserviceFastComplete,
   shouldOpenPestFastComplete,
@@ -249,7 +249,8 @@ describe("the invoiced-visit gate on every sheet rule", () => {
     tree_shrub: { ...base, treeShrubFastCompleteEnabled: true, completionProfile: { category: "lawn_care", findingsType: "tree_shrub" } },
   };
   FIXTURES.termite_treatment = { ...base, completionProfile: { category: "termite", serviceKey: "termite_trenching", findingsType: "termite_treatment" } };
-  const SHEET = { termite_treatment: "termite_treatment", pest: "pest", specialty_typed: "pest", specialty_lane: "pest", lawn: "lawn", lawn_reservice: "lawn_reservice", tree_shrub: "tree_shrub" };
+  FIXTURES.termite_inspection = { ...base, completionProfile: { category: "termite", serviceKey: "termite_inspection", findingsType: "termite_inspection" } };
+  const SHEET = { termite_inspection: "termite_inspection", termite_treatment: "termite_treatment", pest: "pest", specialty_typed: "pest", specialty_lane: "pest", lawn: "lawn", lawn_reservice: "lawn_reservice", tree_shrub: "tree_shrub" };
   const MARKERS = {
     completionInvoiceAlreadySent: true,
     checkoutInvoiceId: "inv-fixture",
@@ -288,7 +289,7 @@ describe("the invoiced-visit gate on every sheet rule", () => {
   });
 });
 
-describe("the termite treatment short form (owner 2026-12-23)", () => {
+describe("the termite short forms (owner 2026-12-23)", () => {
   const termite = (overrides = {}, profile = {}) => ({
     id: "svc", status: "confirmed", propertyId: "prop-1", ...overrides,
     completionProfile: { category: "termite", serviceKey: "termite_trenching", findingsType: "termite_treatment", ...profile },
@@ -298,6 +299,16 @@ describe("the termite treatment short form (owner 2026-12-23)", () => {
     for (const serviceKey of ["termite_liquid", "termite_trenching", "termite_spot_treatment", "foam_drill", "foam_recurring"]) {
       expect(fastCompleteSheetFor(termite({}, { serviceKey })), serviceKey).toBe("termite_treatment");
     }
+  });
+
+  it("takes a termite inspection, and the pages' one termite slot tells the two apart", () => {
+    const inspection = termite({}, { serviceKey: "termite_inspection", findingsType: "termite_inspection" });
+    expect(fastCompleteSheetFor(inspection)).toBe("termite_inspection");
+    expect(fastCompleteSheetFor({ ...inspection, status: "completed" })).toBeNull();
+    expect(fastCompleteSheetFor({ ...inspection, visitId: "v1" })).toBeNull();
+    expect([inspection, termite(), null].map(opensTermiteInspection)).toEqual([true, false, false]);
+    // A saved attempt off today's route has no profile: the sheet that made it.
+    expect(opensTermiteInspection({ id: "svc", savedCompletionKind: "termite_inspection" })).toBe(true);
   });
 
   it("leaves pre-treats, WDO, the slab certificate and grouped, project or companion visits on the full form", () => {

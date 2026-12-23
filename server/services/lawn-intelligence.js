@@ -456,7 +456,9 @@ const LawnIntelligence = {
         .orderBy('service_date', 'desc')
         .limit(4);
 
-      if (assessments.length < 2) return strict ? { skipped: 'insufficient_history' } : null;
+      // Lawns are no longer scored (owner 2026-12-22): a visit without a score has no trend.
+      const unscored = (a) => a.overall_score == null && a.turf_density == null;
+      if (assessments.length < 2 || assessments.some(unscored)) return strict ? { skipped: 'insufficient_history' } : null;
 
       const calcOverall = (a) => a.overall_score || Math.round(
         (a.turf_density + a.weed_suppression + a.fungus_control + (a.color_health || 0) + (a.thatch_level || 0)) / 5
@@ -464,7 +466,7 @@ const LawnIntelligence = {
 
       const scores = assessments.map(calcOverall);
       const latest = scores[0];
-      const trend = scores.length >= 3 ? scores.slice(0, 3) : scores;
+      const trend = scores.slice(0, 3);
       const declining = trend.every((s, i) => i === 0 || s <= trend[i - 1]) && (trend[0] - trend[trend.length - 1]) > 5;
       const improving = trend.every((s, i) => i === 0 || s >= trend[i - 1]) && (trend[0] - trend[trend.length - 1]) > 10;
 

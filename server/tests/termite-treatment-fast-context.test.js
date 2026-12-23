@@ -1,9 +1,9 @@
-// Termite treatment short form context: which visits may use it, and what it loads.
+// Termite short form contexts: which visits may use it, and what it loads.
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/service-completion-profiles', () => ({ resolveCompletionProfileForScheduledService: jest.fn() }));
 
 const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
-const { buildTermiteTreatmentFastContext } = require('../services/termite-treatment-fast-context');
+const { buildTermiteTreatmentFastContext, buildTermiteInspectionFastContext } = require('../services/termite-treatment-fast-context');
 const { serviceKeys } = require('../../shared/termite-short-form.json');
 const { VISIT_FACTS_CONTRACT } = require('../config/visit-facts-contract');
 
@@ -64,4 +64,24 @@ test.each([
 test('a missing visit is not_found', async () => {
   resolveCompletionProfileForScheduledService.mockResolvedValue(PROFILE);
   expect(await buildTermiteTreatmentFastContext('nope', fakeKnex({}))).toEqual({ ok: false, reason: 'not_found' });
+});
+
+describe('the inspection', () => {
+  const inspect = ({ visit = {}, profile = {} } = {}) => {
+    resolveCompletionProfileForScheduledService.mockResolvedValue({ ...PROFILE, serviceKey: 'termite_inspection', findingsType: 'termite_inspection', ...profile });
+    return buildTermiteInspectionFastContext('visit-1', fakeKnex({ scheduled_services: { ...VISIT, ...visit }, products_catalog: new Error('never read') }));
+  };
+
+  test('loads its visit and no products', async () => {
+    const ctx = await inspect();
+    expect(ctx).toMatchObject({ ok: true, eligible: true, reason: null, wrapUp: true, service: { id: 'visit-1', serviceKey: 'termite_inspection' } });
+    expect(ctx).not.toHaveProperty('products');
+  });
+
+  test('a WDO inspection and a treatment are other types; a closed, project or companion visit takes the full form', async () => {
+    for (const findingsType of ['wdo_inspection', 'termite_treatment', null]) expect(await inspect({ profile: { findingsType } })).toEqual({ ok: false, reason: 'not_termite_inspection' });
+    expect(await inspect({ visit: { status: 'completed' } })).toMatchObject({ eligible: false, reason: 'terminal_status' });
+    expect(await inspect({ profile: { projectBacked: true } })).toMatchObject({ eligible: false, reason: 'project_backed' });
+    expect(await inspect({ profile: { companions: [{ type: 'cockroach' }] } })).toMatchObject({ eligible: false, reason: 'has_companions' });
+  });
 });

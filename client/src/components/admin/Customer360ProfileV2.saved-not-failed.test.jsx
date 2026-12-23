@@ -131,7 +131,7 @@ describe('Saved work on the customer record never reads as failed', () => {
     await openRecord('billing');
     const before = state.reads().length;
     fireEvent.click(await screen.findByRole('button', { name: /Charge now/ }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Charge \$55\.00/ }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Charge now?' })).getByRole('button', { name: /^Charge \$55\.00/ }));
     expect(await screen.findByText('Payment $55.00 completed')).toBeInTheDocument();
     expect(await screen.findByText(SAVED)).toBeInTheDocument();
     expect(state.reads().length).toBe(before + 1);
@@ -160,7 +160,7 @@ describe('Saved work on the customer record never reads as failed', () => {
     const state = installFetch();
     await openRecord('contacts');
     fireEvent.change(screen.getByLabelText('Billing contact name'), { target: { value: 'Sample Landlord' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save recipients' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Add the billing recipient email. A name alone is not saved.')).toBeInTheDocument();
     expect(state.calls.some((call) => call.method === 'PUT')).toBe(false);
   });

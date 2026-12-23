@@ -4,10 +4,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
-import { ActionFeedback, Badge, Button, buttonStyles, Card, UiSurface } from "../../components/ui";
+import { ActionFeedback, Badge, Button, buttonStyles, Card, cn, UiSurface } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { etDateString, formatETDateTime } from "../../lib/timezone";
 import { formatPhone } from "../../lib/formatPhone";
+import { useIsTechnicianLogin } from "../../hooks/useStaffCallAccess";
 import { isReallyMissed } from "./callClassification";
 
 const PREVIEW = 3;
@@ -19,6 +20,8 @@ const BUCKETS = [["hotClicks", "Hot click"], ["staleDrafts", "Stale draft"], ["q
 const cleanId = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
 const smsHref = (m) => (cleanId(m?.twilioSid) ? `/admin/communications?message=${encodeURIComponent(cleanId(m.twilioSid))}#tab=sms` : SMS_ALL);
 const callHref = (c) => (cleanId(c?.id) ? `/admin/communications#tab=calls&call=${encodeURIComponent(cleanId(c.id))}` : CALLS_ALL);
+// The Leads screens are the office's: a technician's row opens the text thread with that person instead.
+const leadTextHref = (l) => (cleanId(l?.phone) ? `/admin/communications?phone=${encodeURIComponent(cleanId(l.phone))}#tab=sms` : "/admin/communications#tab=sms");
 const leadHref = (l) => (cleanId(l?.leadId) ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(cleanId(l.leadId))}` : LEADS_ALL);
 // An unsent draft opens the quote: the lead page cannot show a draft that only the quote's own data ties to the lead.
 const followUpHref = (x) => (x?.bucket === "stale_draft" && cleanId(x.estimateId) ? `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(cleanId(x.estimateId))}` : leadHref(x));
@@ -56,7 +59,7 @@ const FEEDS = {
     },
   },
   calls: {
-    load: (signal) => adminFetch("/ai/admin/calls?days=7&limit=50&include_month=0", { signal }),
+    load: (signal) => adminFetch("/ai/admin/calls?days=7&limit=50", { signal }),
     fallbackErr: "Could not load missed calls.",
     parse: (d) => {
       const all = rows(d?.calls);
@@ -91,9 +94,9 @@ function QueueGroup({ title, subtitle, all, state, emptyText, viewAllTo, viewAll
     <Card className="min-w-0 overflow-hidden bg-white">
       <div className="flex flex-wrap items-center justify-between gap-1 bg-[var(--waves-ice)] px-3 py-1 md:px-4">
         <h3 className="m-0 min-w-0 text-16 font-semibold text-[var(--waves-navy)]">{title} <span className="u-nums font-medium text-ink-secondary">{countLabel}</span></h3>
-        <Link to={viewAllTo} className="inline-flex min-h-[44px] items-center gap-1 text-14 font-medium text-[var(--waves-ocean)] no-underline u-focus-ring">
+        {viewAllTo && <Link to={viewAllTo} className="inline-flex min-h-[44px] items-center gap-1 text-14 font-medium text-[var(--waves-ocean)] no-underline u-focus-ring">
           {viewAllLabel}<ChevronRight size={16} aria-hidden="true" />
-        </Link>
+        </Link>}
       </div>
       {subtitle && <p className="m-0 px-3 py-2 text-14 text-ink-secondary">{subtitle}</p>}
       {state.status === "loading" && <div role="status" aria-live="polite" className="border-t border-hairline border-zinc-200 px-3 py-4 text-14 text-ink-secondary md:px-4">Loading {title.toLowerCase()}…</div>}
@@ -109,6 +112,7 @@ function QueueGroup({ title, subtitle, all, state, emptyText, viewAllTo, viewAll
 }
 
 export default function WorkQueue() {
+  const isAdmin = !useIsTechnicianLogin();
   const [feeds, setFeeds] = useState({ sms: IDLE, leads: IDLE, calls: IDLE });
   const seqRef = useRef({ sms: 0, leads: 0, calls: 0 });
   const abortRef = useRef({});
@@ -139,18 +143,18 @@ export default function WorkQueue() {
 
   return (
     <UiSurface className="min-w-0 max-w-full space-y-4 overflow-x-hidden pb-6">
-      <div className="grid grid-cols-2 gap-2 md:flex md:justify-end">
-        <Link className={buttonStyles({ density: "comfortable", className: "w-full whitespace-normal text-center no-underline md:w-auto" })} to="/admin/pipeline?tab=estimates&filter=awaiting_approval">
+      <div className={cn("grid gap-2 md:flex md:justify-end", isAdmin && "grid-cols-2")}>
+        {isAdmin && <Link className={buttonStyles({ density: "comfortable", className: "w-full whitespace-normal text-center no-underline md:w-auto" })} to="/admin/pipeline?tab=estimates&filter=awaiting_approval">
           Quotes awaiting approval
-        </Link>
+        </Link>}
         <Button onClick={loadAll} className="w-full md:w-auto">Refresh</Button>
       </div>
       <section aria-label="Confirmed open work">
         <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
           <QueueGroup title="Needs a reply" state={feeds.sms} emptyText="No unresolved texts right now." viewAllTo={SMS_ALL} viewAllLabel="View texts" onRetry={() => loadFeed("sms")}
             renderRow={(m) => <QueueRow key={m.id || m.twilioSid} to={smsHref(m)} primary={m.customerName || formatPhone(m.from) || "Unknown sender"} secondary={(m.body || "").trim() || (m.media?.length ? "Media attachment" : "No text")} when={fmtWhen(m.createdAt)} />} />
-          <QueueGroup title="Lead follow-ups" all state={feeds.leads} emptyText="No lead follow-ups waiting right now." viewAllTo={LEADS_ALL} viewAllLabel="View leads" onRetry={() => loadFeed("leads")}
-            renderRow={(x) => <QueueRow key={`${x.bucket || x._bucketLabel}-${x.hotClickId || x.leadId || x.estimateId}`} to={followUpHref(x)} primary={x.name || "Lead"} badge={x._bucketLabel} secondary={[x.serviceLabel, x.city].filter(Boolean).join(" · ") || "Open lead"} when={fmtWhen(x.sortAt || x.clickedAt || x.draftCreatedAt || x.createdAt)} />} />
+          <QueueGroup title="Lead follow-ups" all state={feeds.leads} emptyText="No lead follow-ups waiting right now." viewAllTo={isAdmin ? LEADS_ALL : null} viewAllLabel="View leads" onRetry={() => loadFeed("leads")}
+            renderRow={(x) => <QueueRow key={`${x.bucket || x._bucketLabel}-${x.hotClickId || x.leadId || x.estimateId}`} to={isAdmin ? followUpHref(x) : leadTextHref(x)} primary={x.name || "Lead"} badge={x._bucketLabel} secondary={[x.serviceLabel, x.city].filter(Boolean).join(" · ") || "Open lead"} when={fmtWhen(x.sortAt || x.clickedAt || x.draftCreatedAt || x.createdAt)} />} />
         </div>
       </section>
       <section aria-label="Missed calls for review">
