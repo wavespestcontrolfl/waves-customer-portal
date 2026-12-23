@@ -131,6 +131,7 @@ describe("Prices search", () => {
     ["st. augustine 10000", "Monthly lawn prices", ["10,000"]],
     ["applications per year", "Monthly lawn prices", ["5,000", "10,000"]], // the words before the look
     ["$6", "Monthly lawn prices", ["5,000"]], // a dollar amount: Bermuda's $64, never the 6 visits a year
+    ["6 visits", "Monthly lawn prices", ["5,000", "10,000"]], // the words above the column
     ["6 times a year", "Monthly lawn prices", ["5,000", "10,000"]], // a visit count picks the tier, not a price that starts with 6
   ])("finds %s in the table that holds it, and shows only the rows that match", async (text, name, rows) => {
     renderPanel();
@@ -145,6 +146,8 @@ describe("Prices search", () => {
     ["10%", ["Palm injection"]],
     ["waveguard discount", ["Palm injection", "Mosquito"]],
     ["counts toward tier", ["Palm injection", "Mosquito"]],
+    ["up to 10% off", ["Palm injection"]], // as the row reads
+    ["full tier discount", ["Mosquito"]],
   ])("finds %s in the discounts, and shows only the services that match", async (text, names) => {
     renderPanel();
     search(text);
@@ -194,6 +197,15 @@ describe("Price history search", () => {
     search("pest sep 12, 2026");
     expect(screen.getAllByText("Regular visit")).toHaveLength(30);
     search("sep 12, 2025");
+    expect(screen.queryAllByText("Regular visit")).toHaveLength(0);
+  });
+
+  it("finds an edit by the names it shows, not only by the stored ones", async () => {
+    renderPanel("?service=history");
+    await screen.findAllByText("Regular visit");
+    search("regular visit");
+    expect(screen.getAllByText("Regular visit")).toHaveLength(30);
+    search("app update");
     expect(screen.queryAllByText("Regular visit")).toHaveLength(0);
   });
 
