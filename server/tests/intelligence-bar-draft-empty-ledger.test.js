@@ -110,6 +110,16 @@ describe('draft_email_reply (email-tools.js)', () => {
     expect(system).toMatch(/COMPANY FACTS/i);
   });
 
+  test.each([
+    ['text', { body_text: 'Can you help with this?\n\n---------- Forwarded message ---------\nFrom: Sam\nWe have ants in the attic.' }],
+    ['HTML', { body_html: '<div>Can you help with this?</div><div class="gmail_quote">---------- Forwarded message ---------<br>From: Sam<br><blockquote>We have ants in the attic.</blockquote></div>' }],
+  ])('a request forwarded in the email reaches the AI (%s)', async (_, body) => {
+    db.__rows = (q) => (q.sql.includes('from "emails"') ? [{ ...EMAIL, body_text: null, ...body }] : []);
+    mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'Thanks.' }] });
+    await draftEmailReply('email-1', null, null, null, []);
+    expect(mockCreate.mock.calls[0][0].messages[0].content).toMatch(/Can you help with this\?[\s\S]*We have ants in the attic\./);
+  });
+
   test('prices, days and times nobody mentioned are listed for the writer to check', async () => {
     db.__rows = (q) => (q.sql.includes('from "emails"') ? [{ ...EMAIL, body_text: 'You quoted $45.00. Is December 29th at 10:00 AM fine, or Tuesday?' }] : []);
     const answer = async (text) => {
@@ -118,6 +128,8 @@ describe('draft_email_reply (email-tools.js)', () => {
     };
     expect(await answer('Yes, $45.00 stands. See you Tuesday, Dec 29 at 10 am.')).toEqual([]);
     expect(await answer('It is $39 a month. See you Friday, Jan 2 at 9am.')).toEqual(['$39', 'Jan 2', '9am']);
+    expect(await answer('See you on 12/29/2026 at 10:00, or 2026-12-29.')).toEqual([]);
+    expect(await answer('See you on 1/2/2027 at 14:30, or 9pm. We answer 24/7.')).toEqual(['1/2/2027', '14:30', '9pm']);
     expect(await answer('That is $45, as quoted.')).toEqual([]);
     expect(await answer('That is $4500, or $4,500.50.')).toEqual(['$4500', '$4,500.50']);
   });

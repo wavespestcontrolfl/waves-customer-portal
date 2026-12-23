@@ -8,6 +8,7 @@
 
 const db = require('../../models/db');
 const { NOT_A_DRAFT_SQL } = require('../email/label-sql');
+const { htmlToPlainText } = require('../../utils/html-to-plain-text');
 const logger = require('../logger');
 const MODELS = require('../../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('../llm/anthropic-wire');
@@ -446,13 +447,25 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
   }
 }
 
-// Every price, clock time, weekday and calendar day a draft names, written one way ("Dec 29th" and "December 29" agree, and so do "$45" and "$45.00").
-const DETAIL_RE = /\$\s?\d+(?:,\d{3})*(?:\.\d+)?|\b\d{1,2}(?::\d{2})?\s?[ap]\.?m\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s\d{1,2}(?:st|nd|rd|th)?\b/gi;
-const detailsIn = (text) => new Map([...String(text).matchAll(DETAIL_RE)].map(([found]) => [
-  found.startsWith('$') ? Number(found.replace(/[$,\s]/g, ''))
-    : found.toLowerCase().replace(/^([a-z]{3})[a-z]*\.?\s(\d+).*$/, '$1$2').replace(/[\s.]|:00/g, ''),
-  found,
-]));
+// Every price, clock time, weekday and calendar day a draft names. Each is keyed by its value, so "$45" and "$45.00",
+// "2:30 pm" and "14:30", or "Dec 29th" and "12/29/2026" agree.
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const DETAIL_RE = new RegExp([
+  String.raw`\$\s?(?<money>\d+(?:,\d{3})*(?:\.\d+)?)`,
+  String.raw`\b(?<hour>\d{1,2})(?::(?<minute>\d{2}))?\s?(?<half>[ap])\.?m\b`,
+  String.raw`\b(?<clock>(?:[01]?\d|2[0-3]):[0-5]\d)\b`,
+  String.raw`\b(?<weekday>mon|tues|wednes|thurs|fri|satur|sun)day\b`,
+  String.raw`\b(?<month>${MONTHS.join('|')})[a-z]*\.?\s(?<day>\d{1,2})(?:st|nd|rd|th)?\b`,
+  String.raw`\b(?:\d{4}-(?=\d\d-))?(?<monthNumber>0?[1-9]|1[0-2])(?:/|(?<=\d{4}-\d\d)-)(?<dayNumber>0?[1-9]|[12]\d|3[01])(?:/\d{2,4})?\b`,
+].join('|'), 'gi');
+function detailKey({ money, hour, minute = '00', half, clock, weekday, month, day, monthNumber, dayNumber }) {
+  if (money) return Number(money.replace(/,/g, ''));
+  if (hour) return `${(hour % 12) + (/p/i.test(half) ? 12 : 0)}:${minute}`;
+  if (clock) return clock.replace(/^0(?=\d)/, '');
+  if (weekday) return weekday.toLowerCase();
+  return `${month ? MONTHS.indexOf(month.toLowerCase()) + 1 : Number(monthNumber)}/${Number(day || dayNumber)}`;
+}
+const detailsIn = (text) => new Map([...String(text).matchAll(DETAIL_RE)].map((found) => [detailKey(found.groups), found[0]]));
 
 // What the draft may state: the same company facts, records and rules as the automatic reply drafts.
 async function draftFactsFor(email) {
@@ -486,11 +499,10 @@ Return ONLY the email body text, no subject line, no metadata.`;
 
 // The email being answered is read almost whole; the rest of the conversation in short.
 function conversationText(thread, email) {
-  const { emailBody } = require('../email/email-reply-context');
   return thread.filter((row) => !row.unsent).map((row) => [
     `FROM: ${row.from_name || row.from_address} (${new Date(row.received_at).toLocaleDateString('en-US', { timeZone: 'America/New_York' })})${row.id === email.id ? ' — REPLY TO THIS ONE' : ''}`,
     `SUBJECT: ${row.subject || '(no subject)'}`,
-    emailBody(row).text.slice(0, row.id === email.id ? 6000 : 1500),
+    (row.body_text?.trim() || htmlToPlainText(row.body_html) || row.snippet || '').slice(0, row.id === email.id ? 6000 : 1500),
   ].join('\n')).join('\n---\n');
 }
 
