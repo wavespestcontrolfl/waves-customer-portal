@@ -5314,29 +5314,34 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/dispatch/:serviceId/termite-treatment/fast-context
-// What the termite treatment short form loads (services/termite-treatment-fast-context.js).
+// GET /api/admin/dispatch/:serviceId/termite-treatment/fast-context and /termite-inspection/fast-context
+// What the termite short forms load (services/termite-treatment-fast-context.js).
 // Same refusals as the lawn re-service context above: 409 when the visit is another type.
+async function sendTermiteFastContext(req, res, builder, otherType) {
+  if (!(await assertRecapOwnership(req, res))) return;
+  const ctx = await require('../services/termite-treatment-fast-context')[builder](req.params.serviceId);
+  if (!ctx.ok) {
+    const status = ctx.reason === otherType ? 409 : recapStatusForReason(ctx.reason);
+    res.status(status).json({ error: ctx.reason, code: ctx.reason });
+    return;
+  }
+  const { ok, ...body } = ctx;
+  const handoff = require('../services/closeout-handoff');
+  res.json({
+    enabled: true,
+    ...body,
+    ...handoff.phase1ContextField(),
+    ...await stripRecentCommsIfReassigned(req, body, await handoff
+      .handoffContextField(db, body, 'termite', { includeRecentComms: true, techRole: req.techRole })),
+    ...await handoff.treatmentAddonsContextField(db, req.params.serviceId),
+    ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'termite'),
+  });
+}
 router.get('/:serviceId/termite-treatment/fast-context', async (req, res, next) => {
-  try {
-    if (!(await assertRecapOwnership(req, res))) return;
-    const ctx = await require('../services/termite-treatment-fast-context').buildTermiteTreatmentFastContext(req.params.serviceId);
-    if (!ctx.ok) {
-      const status = ctx.reason === 'not_termite_treatment' ? 409 : recapStatusForReason(ctx.reason);
-      return res.status(status).json({ error: ctx.reason, code: ctx.reason });
-    }
-    const { ok, ...body } = ctx;
-    const handoff = require('../services/closeout-handoff');
-    res.json({
-      enabled: true,
-      ...body,
-      ...handoff.phase1ContextField(),
-      ...await stripRecentCommsIfReassigned(req, body, await handoff
-        .handoffContextField(db, body, 'termite', { includeRecentComms: true, techRole: req.techRole })),
-      ...await handoff.treatmentAddonsContextField(db, req.params.serviceId),
-      ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'termite'),
-    });
-  } catch (err) { next(err); }
+  try { await sendTermiteFastContext(req, res, 'buildTermiteTreatmentFastContext', 'not_termite_treatment'); } catch (err) { next(err); }
+});
+router.get('/:serviceId/termite-inspection/fast-context', async (req, res, next) => {
+  try { await sendTermiteFastContext(req, res, 'buildTermiteInspectionFastContext', 'not_termite_inspection'); } catch (err) { next(err); }
 });
 
 // GET /api/admin/dispatch/:reserviceAsksServiceId/reservice-asks

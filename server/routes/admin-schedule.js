@@ -25854,9 +25854,9 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
         // ASSIGNED-TECHNICIAN reads only (isTechnicianRequest): an
         // admin/dispatcher previewing the same stop must not mark a
         // customer's photos "seen" before the technician has actually
-        // opened them. Runs only after the reassignment recheck above
+        // opened them; the Schedule card, which loads by itself, sends peek=1. Runs only after the reassignment recheck above
         // confirms this request still owns the stop.
-        if (isTechnicianRequest(req) && facts.customerFlagged?.length) {
+        if (isTechnicianRequest(req) && req.query.peek !== '1' && facts.customerFlagged?.length) {
           const submissionIds = facts.customerFlagged.map((c) => c.id);
           void db('visit_prep_submissions')
             .whereIn('id', submissionIds)

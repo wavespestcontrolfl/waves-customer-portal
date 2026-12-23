@@ -9,6 +9,7 @@ import { accessLinesOf } from '../../lib/schedule-access';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import { groupServicesIntoStops } from '../../pages/tech/routeStops';
 import { shortAddress } from '../../pages/tech/visitBrief';
+import StopBrief from './StopBrief';
 import DriveLine, { lateMessageVisit } from './DriveLine';
 import StockOrderRow from './StockOrderRow';
 import { ScheduleAccessLine } from './ScheduleAccess';
@@ -70,7 +71,7 @@ function teamRows(sorted) {
 function membersOf(stop, services) {
   const group = groupServicesIntoStops(services).find((g) => g.services.includes(stop));
   const live = (group?.services || []).filter((s) => s !== stop && !NOT_OCCUPYING.has(normStatus(s)));
-  return [stop, ...live];
+  return { members: [stop, ...live], stopKey: group?.key || String(stop.id) };
 }
 
 export function selectRouteFocus(params) {
@@ -89,15 +90,15 @@ export function selectRouteFocus(params) {
   // A tech who drove on before closing the last stop is at the one tapped last; the others stay under Needs attention.
   if (activeStops.length === 1 || (params.isMobile && oneTech && activeStops.length)) {
     const stop = activeStops.reduce(currentStop);
-    const members = membersOf(stop, sorted);
-    return { kind: 'active', stop, members, unclosed: activeStops.filter((s) => !members.includes(s)), ...counts };
+    const at = membersOf(stop, sorted);
+    return { kind: 'active', stop, ...at, unclosed: activeStops.filter((s) => !at.members.includes(s)), ...counts };
   }
   if (activeStops.length > 1) {
     const onSiteCount = activeStops.filter((s) => normStatus(s) === 'on_site').length;
     return { kind: 'multi_active', stops: activeStops, onSiteCount, enRouteCount: activeStops.length - onSiteCount, ...counts };
   }
   if (!oneTech) return null;
-  return { kind: 'next', stop: remaining[0], members: membersOf(remaining[0], sorted), ...counts };
+  return { kind: 'next', stop: remaining[0], ...membersOf(remaining[0], sorted), ...counts };
 }
 
 function stopStatusMeta(kind, stop) {
@@ -272,8 +273,11 @@ function TeamBody({ team, onSelectStop }) {
   return (
     <div className="route-focus-team">
       {team.map(({ id, name, done, total, stop }) => {
-        const where = stop && `${stopStatusMeta(ACTIVE_STATUSES.has(normStatus(stop)) ? 'active' : 'next', stop).label} · ${String(stop.customerName || '').trim() || 'Unassigned'}`;
-        const text = <><span className="route-focus-team-head u-nums"><strong>{name}</strong><span>{done} of {total} done</span></span><span>{where || 'All done'}</span></>;
+        const meta = stop && stopStatusMeta(ACTIVE_STATUSES.has(normStatus(stop)) ? 'active' : 'next', stop);
+        const where = meta
+          ? <span className="route-focus-team-where"><span className={`route-focus-dot ${meta.dot}`} aria-hidden="true" /><span>{`${meta.label} · ${String(stop.customerName || '').trim() || 'Unassigned'}`}</span></span>
+          : <span>All done</span>;
+        const text = <><span className="route-focus-team-head u-nums"><strong>{name}</strong><span>{done} of {total} done</span></span>{where}</>;
         return stop && ACTIVE_STATUSES.has(normStatus(stop))
           ? <button key={id} type="button" className="route-focus-team-row u-focus-ring" onClick={() => onSelectStop(stop)}>{text}</button>
           : <div key={id || 'none'} className="route-focus-team-row">{text}</div>;
@@ -295,15 +299,17 @@ function PhoneStopFacts({ stop, visitsById, onLate, onProtocol }) {
   return (
     <>
       <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null, ...(stop.prepaidYearEnds && { prepaidAmount: null, checkoutPrepaidCredit: null }) }} /></div>
-      {Number.isFinite(rain) && rain >= 40 && <div className="route-focus-sub">{rain}% rain<RainCloud rain={rain} /></div>}
-      <DriveLine service={stop} visitsById={visitsById} onMessage={onLate} />
+      <div className="route-focus-facts">
+        <DriveLine service={stop} visitsById={visitsById} onMessage={onLate} />
+        {Number.isFinite(rain) && rain >= 40 && <span className="route-focus-rain">{rain}% rain<RainCloud rain={rain} /></span>}
+      </div>
       <StockOrderRow readiness={stop.readiness} onOpen={onProtocol ? () => onProtocol(stop) : null} />
     </>
   );
 }
 
 function StopCard({ focus, ...props }) {
-  const { isMobile, verifiedRole, services, onProtocol } = props;
+  const { isMobile, verifiedRole, staffId, services, onProtocol, onOpenDetails } = props;
   const isAdmin = verifiedRole === 'admin';
   const { stop, kind, members } = focus;
   const rawName = String(stop.customerName || '').trim();
@@ -311,6 +317,8 @@ function StopCard({ focus, ...props }) {
   const subtitle = [stopCity(stop), ...types].filter(Boolean).join(' · ');
   const yearEnds = members.find((s) => s.prepaidYearEnds)?.prepaidYearEnds;
   const statusMeta = stopStatusMeta(kind, stop);
+  // Today holds the signed-in person's own stops only.
+  const ownStop = String(stop.technicianId ?? '') === staffId;
   const visitsById = new Map(services.map((s) => [s.id, s]));
   // The late line texts its own customer, so the row under the button does not repeat Message.
   const lateVisit = isMobile && props.onMessageLate ? lateMessageVisit(stop, visitsById, { requireCustomerId: !isAdmin }) : null;
@@ -325,11 +333,14 @@ function StopCard({ focus, ...props }) {
         {subtitle && <div className="route-focus-sub">{subtitle}</div>}
         {yearEnds && <div className="route-focus-sub">Prepaid year ends {formatETDateOnly(yearEnds, { month: 'short', day: 'numeric' })}. Ask about next year.</div>}
         {isMobile && <PhoneStopFacts stop={stop} visitsById={visitsById} onLate={lateVisit && (() => props.onMessageLate(lateVisit, stop))} onProtocol={onProtocol} />}
-        <FocusAccess stop={stop} />
+        {!isMobile && <FocusAccess stop={stop} />}
       </div>
       {isMobile
         ? <PhoneStopActions {...props} onMessage={lateVisit === stop ? undefined : props.onMessage} stop={stop} rawName={rawName} isAdmin={isAdmin} />
         : <FocusActions {...props} stop={stop} rawName={rawName} isAdmin={isAdmin} />}
+      {/* Below the button, so a brief that loads late or opens never moves it. */}
+      {isMobile && <StopBrief key={stop.id} services={members} onOpenDetails={onOpenDetails}
+        fullBriefHref={ownStop ? `/admin/today?visit=${encodeURIComponent(focus.stopKey)}` : null} />}
     </div>
   );
 }

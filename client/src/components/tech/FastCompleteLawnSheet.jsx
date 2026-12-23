@@ -2351,7 +2351,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           {(blog.available || form.blogPost) && <BlogPostSection quiet search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
           <LawnWrapUpFooter phase1={phase1} wrapUp={wrapUp} />
         </fieldset>
-        <CustomerInfoCard key={service.id} serviceId={service.id} request={request} sections={['sprinklers']} locked={locked} style={{ margin: '12px 0 0' }} /><TechMowingDayCard service={service} request={request} eligible={ctx.mowDayCapture === true} locked={locked} />
+        <CustomerInfoCard key={service.id} serviceId={service.id} customerId={visitCustomerId(ctx.visit, service)} request={request} sections={['sprinklers']} locked={locked} style={{ margin: '12px 0 0' }} /><TechMowingDayCard service={service} request={request} eligible={ctx.mowDayCapture === true} locked={locked} />
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
       </VisitBody>

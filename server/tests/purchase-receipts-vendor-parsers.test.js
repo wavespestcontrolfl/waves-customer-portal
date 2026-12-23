@@ -150,6 +150,55 @@ describe('purchase-receipts/vendor-parsers', () => {
     });
   });
 
+  // Shape of the real store-delivery email of 2026-12-18; every name and number here is made up.
+  describe('Home Depot store delivery', () => {
+    const block = (lines) => `<tr><td><img src="x" /></td><td>${lines.map((l) => `<p>${l}</p>`).join('')}</td></tr>&nbsp`;
+    const MIXER = ['5 Gal. Test Mixer', 'SKU #1000000001', 'Internet #300000001', 'Qty: 1'];
+    const CAN = ['Sample Brand', 'TESTCO 34 Gal. Can with Lid', 'SKU #1000000002', 'Internet #300000002', 'Qty: 2'];
+    const body = (...groups) => `<p>We delivered your order.</p><p>Order # WH00000001</p><p>Order Details</p><p>Deliver to Test Person:</p><p>Delivery</p>${groups.join('')}<img src="y"><p>YOU MIGHT ALSO LIKE</p><img src="z"><p>Something Else</p>`;
+    const group = (status, ...items) => `<p>${status}</p><p>Fri, Dec 18</p><p>Delivery Vehicle:</p><p>Car</p>${items.map(block).join('')}`;
+    const delivery = {
+      id: 'hds-1', gmail_id: 'gm-hds-1', from_address: 'HomeDepotPro@order.homedepot.com', subject: 'We delivered your order.',
+      received_at: '2026-12-18T17:00:00Z', body_text: '', body_html: body(group('Delivered', CAN, MIXER)),
+    };
+
+    test('reads the order number and items from the delivery email itself', () => {
+      expect(isExtraVendorReceiptEmail(delivery)).toBe(true);
+      const { spec, parsed } = parseExtraVendorEmail(delivery, [delivery]);
+      expect(spec.vendor).toBe('homedepot');
+      expect(parsed).toEqual({
+        orderNumber: 'WH00000001', shipmentId: null, shipmentKey: 'gm-hds-1',
+        items: [{ title: 'Sample Brand TESTCO 34 Gal. Can with Lid', quantity: 2 }, { title: '5 Gal. Test Mixer', quantity: 1 }],
+      });
+    });
+
+    test('the order confirmation is never a trigger', () => {
+      expect(isExtraVendorReceiptEmail({ ...delivery, subject: 'We received your delivery order!' })).toBe(false);
+      expect(isExtraVendorReceiptEmail({ ...delivery, from_address: 'homedepotpro@evil.example' })).toBe(false);
+    });
+
+    test('a second delivery on the order keeps its own key and goes to a person', () => {
+      const second = { ...delivery, id: 'hds-2', gmail_id: 'gm-hds-2', received_at: '2026-12-20T17:00:00Z' };
+      expect(parseExtraVendorEmail(second, [second, delivery]).parsed).toMatchObject({ shipmentKey: 'gm-hds-2', items: [] });
+      // The first one still reads the same once the second has arrived, and another order never holds it.
+      expect(parseExtraVendorEmail(delivery, [second, delivery]).parsed.items).toHaveLength(2);
+      const other = { ...delivery, id: 'hds-0', body_html: delivery.body_html.replace('WH00000001', 'WH00000009') };
+      expect(parseExtraVendorEmail(second, [other]).parsed.items).toHaveLength(2);
+      const packageForm = { ...delivery, id: 'hds-3', subject: 'Order # WH00000001 Delivered: Let us know how we did!' };
+      expect(parseExtraVendorEmail(second, [packageForm]).parsed.items).toEqual([]);
+    });
+
+    test.each([
+      ['another group after the delivered one', body(group('Delivered', CAN) + group('Arriving', MIXER))],
+      ['two delivered groups', body(group('Delivered', CAN) + group('Delivered', MIXER))],
+      ['no delivered group', body(group('Arriving', CAN))],
+      ['an item with no readable quantity', body(group('Delivered', CAN, MIXER.slice(0, 3)))],
+      ['no items', body(group('Delivered'))],
+    ])('%s is never read into items', (_name, html) => {
+      expect(parseExtraVendorEmail({ ...delivery, body_html: html }).parsed).toMatchObject({ items: [], shipmentKey: 'gm-hds-1' });
+    });
+  });
+
   describe('Sticker Mule', () => {
     const arrived = {
       id: 'sm-arr-1',
