@@ -228,6 +228,7 @@ const num = (v) => { const n = Number(v); return v == null || v === '' || !Numbe
 // A technician's cart line may cost no more than was approved. Only a store whose own checkout total is checked before the
 // order is sent can hold that (the Mac runs such an adapter); a total read from past orders has its own limits.
 const capsAtCheckout = (adapter) => Boolean(adapter.quotesAtPlace || adapter.remoteRunner);
+const cartAdapters = () => Object.fromEntries(Object.entries(loadAdapters()).filter(([, adapter]) => capsAtCheckout(adapter)));
 
 /**
  * true when the dispatcher WILL try to order from this vendor (gates +
@@ -235,7 +236,7 @@ const capsAtCheckout = (adapter) => Boolean(adapter.quotesAtPlace || adapter.rem
  * vendor check so the sweep never suppresses its manual bell for a request
  * the dispatcher will then refuse (Codex r1 P2).
  */
-async function canAutoOrder({ conn = db, vendorId, vendor = null, adapters = null, cart = false } = {}) {
+async function canAutoOrder({ conn = db, vendorId, vendor = null, adapters = null } = {}) {
   if (!gateEnvValue(GATE)) return false;
   const row = vendor || (vendorId ? await conn('vendors').where({ id: vendorId }).first('id', 'name', 'code', 'active') : null);
   if (!row || row.active === false) return false;
@@ -247,7 +248,6 @@ async function canAutoOrder({ conn = db, vendorId, vendor = null, adapters = nul
   // P2). Unconfigured = not auto-orderable = the sweep bells the office.
   const configured = !!adapter && (typeof adapter.configured !== 'function' || adapter.configured() === true);
   if (!configured || !gateEnvValue(VENDOR_GATE[key])) return false;
-  if (cart && !capsAtCheckout(adapter)) return false;
   if (!adapter.loginRequired) return true;
   // Configured by the vendor row (the SiteOne login + account number): a row
   // without it is not auto-orderable — the sweep bells the office rather
@@ -1030,8 +1030,8 @@ function macRunnerSkip(adapter, m) {
 }
 
 function autoInventoryVendorSkip({ request, adapterKey, registry, env }) {
-  // Switched off, or a store that cannot hold the approved amount: the office gets the "order manually" bell.
-  if (request.source === SOURCE_CART_ORDER) return techCartOrdersLive(env) && (!registry[adapterKey] || capsAtCheckout(registry[adapterKey])) ? null : 'vendor_gated';
+  // Switched off with a line still waiting: the office gets the "order manually" bell.
+  if (request.source === SOURCE_CART_ORDER) return techCartOrdersLive(env) ? null : 'vendor_gated';
   if (request.source !== SOURCE_AUTO_INVENTORY) return adapterKey === 'siteone' && fullAutoInventoryLive(env) ? 'siteone_full_auto_only' : null;
   if (!fullAutoInventoryLive(env)) return 'auto_inventory_gated';
   if (adapterKey !== 'siteone' || !siteoneRunsOnMac(env) || !registry[adapterKey] || registry[adapterKey].remoteRunner) return 'auto_inventory_mac_only';
@@ -1045,6 +1045,7 @@ function claimVendorSkip({ request, vendor, adapterKey, registry, deadAdapters, 
   if (autoSkip) return autoSkip;
   if (!vendor || vendor.active === false || !adapterKey || !registry[adapterKey]) return 'no_adapter';
   if (!gateEnvValue(VENDOR_GATE[adapterKey])) return 'vendor_gated';
+  if (request.source === SOURCE_CART_ORDER && !capsAtCheckout(registry[adapterKey])) return 'vendor_gated'; // the office orders it
   if (deadAdapters && deadAdapters.has(adapterKey)) return 'adapter_down';
   return null;
 }
@@ -2306,6 +2307,7 @@ module.exports = {
   reringPendingBells,
   dispatchRestockOrder,
   canAutoOrder,
+  cartAdapters,
   outstandingVendorOrder,
   reserveUnderCaps,
   monthlySpentCents,
