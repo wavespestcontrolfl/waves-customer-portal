@@ -272,6 +272,8 @@ describe('EstimateProposalDocument', () => {
     const split = { services: [{ key: 'tree_shrub', frequencies: [{ key: 'standard', palmCount: 4 }] }] };
     expect(text(doc([shrub], rows))).toContain(PALM_LINE);
     expect(text(doc([shrub], split))).toContain(PALM_LINE);
+    expect(text(doc([shrub], { serviceCadenceCombos: [{ selection: {}, ...rows.frequencies[0] }] }))).toContain(PALM_LINE);
+    expect(text(doc([shrub], { frequencies: [{ perServiceTreatments: [{ service: 'palm_injection', palmCount: 9 }, { service: 'tree_shrub', palmCount: 4 }] }] }))).toContain(PALM_LINE);
     expect(text(doc([shrub], { frequencies: [{ perServiceTreatments: [{ service: 'tree_shrub' }] }] }))).not.toContain('Includes care for your');
     expect(text(doc([line('Lawn Care — per application')], rows))).not.toContain(PALM_LINE);
     expect(text(doc([shrub], rows, false))).not.toContain(PALM_LINE);

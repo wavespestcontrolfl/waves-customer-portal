@@ -70,6 +70,12 @@ describe('Trees/Shrubs fact names the palms the price includes', () => {
     expect(fact({ et: 3, palmCount: 1, palmCountSource: 'service_line' })).toBe('3 trees, 1 palm, Moderate shrubs');
   });
 
+  test('guessed trees that the priced palms replaced are left out', () => {
+    const guessed = { et: 6, treeCountSource: 'density_estimate' };
+    expect(fact({ ...guessed, palmCount: 4, palmCountSource: 'service_line' }, { treeCount: undefined })).toBe('4 palms, Moderate shrubs');
+    expect(fact(guessed, { treeCount: undefined })).toBe('6 trees, Moderate shrubs');
+  });
+
   test('a count that was not priced, or a raw lookup count, is never named', () => {
     expect(fact({ et: 3, palmCount: 4, palmCountSource: 'property', pricingKnobs: {} })).toBe('3 trees, Moderate shrubs');
     expect(fact({ et: 3 }, { palmCount: 9, estimatedPalmCount: 9 })).toBe('3 trees, Moderate shrubs');

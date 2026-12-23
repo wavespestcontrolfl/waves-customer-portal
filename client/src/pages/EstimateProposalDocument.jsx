@@ -228,13 +228,17 @@ function inclusionVisitsForLine(item, isSynthesized, data) {
   return FREQUENCY_VISITS[item.frequency] || null;
 }
 
-// The palms the shrub price includes. The server stamps one count, on the
-// Tree & Shrub rows only (or on the frequency of a card without rows).
+// The palms the shrub price includes. The server stamps one count
+// (stampTreeShrubPalmCount) on every Tree & Shrub row, plan combinations
+// included, or on the frequency itself when a shrub card has no rows.
 function pricedPalmCount(data) {
   const pricing = data?.pricing || {};
-  const frequencies = [pricing, ...(pricing.services || [])].flatMap((group) => group?.frequencies || []);
-  const holders = frequencies.flatMap((freq) => [...(freq?.perServiceTreatments || []), freq]);
-  return holders.find((holder) => holder?.palmCount > 0)?.palmCount ?? null;
+  const frequencies = [pricing, ...(pricing.services || [])]
+    .flatMap((group) => (group?.frequencies || []).map((freq) => ({ service: group.key || freq?.serviceCategory, ...freq })));
+  const holders = [...frequencies, ...(pricing.serviceCadenceCombos || [])]
+    .flatMap((holder) => [...(holder?.perServiceTreatments || []), holder]);
+  return holders.find((holder) => Number.isInteger(holder?.palmCount) && holder.palmCount > 0
+    && glassServiceSlug(holder.service || holder.label) === 'tree_shrub')?.palmCount ?? null;
 }
 
 function inclusionItemsForRecurringLine(slug, item, isSynthesized, data, rowScope) {

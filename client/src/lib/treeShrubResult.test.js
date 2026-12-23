@@ -10,6 +10,12 @@ describe("tree & shrub result facts", () => {
     expect(facts({ eb: 900, et: 0, palmCount: 1 }, "")).toBe("900 sq ft beds | 0 trees | 1 palm");
   });
 
+  it("leaves out guessed trees that the priced palms replaced", () => {
+    const guessed = { eb: 1400, et: 6, treeCountSource: "density_estimate" };
+    expect(facts({ ...guessed, palmCount: 4 }, "")).toBe("1,400 sq ft beds | 4 palms");
+    expect(facts({ ...guessed, palmCount: 0 }, "")).toBe("1,400 sq ft beds | 6 trees");
+  });
+
   it("says nothing about palms when there are none", () => {
     expect(facts({ eb: 1400, et: 3, palmCount: 0 }, "2")).toBe("1,400 sq ft beds | 3 trees");
     expect(facts({ eb: 1400, et: 3 }, "")).toBe("1,400 sq ft beds | 3 trees");

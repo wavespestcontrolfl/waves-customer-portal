@@ -17,9 +17,12 @@ function countOf(n, noun) {
 export function treeShrubFactsText(meta, largePalms) {
   const palms = Number(meta?.palmCount) || 0;
   const large = Math.min(Number(largePalms) || 0, palms);
+  // Trees guessed from density give way to priced palms (they may be the same
+  // plants), so a guess is never shown beside a palm count.
+  const treesReplaced = palms > 0 && meta.treeCountSource === "density_estimate";
   return [
     `${(Number(meta?.eb) || 0).toLocaleString()} sq ft beds`,
-    countOf(Number(meta?.et) || 0, "tree"),
+    treesReplaced ? null : countOf(Number(meta?.et) || 0, "tree"),
     // Non-breaking, so a phone never splits "(1 large)" across two lines.
     palms > 0 ? `${countOf(palms, "palm")}${large > 0 ? ` (${large} large)` : ""}`.replaceAll(" ", "\u00a0") : null,
   ].filter(Boolean).join(" | ");

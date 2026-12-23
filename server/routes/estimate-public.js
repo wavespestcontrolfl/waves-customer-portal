@@ -5053,6 +5053,13 @@ function pricedPalmsText(pricingBundle, estData) {
   return count === 1 ? '1 palm' : `${count} palms`;
 }
 
+// Trees guessed from density give way to priced palms (they may be the same
+// plants; service-pricing.js), so a guess is never shown beside a palm count.
+function resultTreeCount(tsMeta, palmSignal) {
+  if (palmSignal && tsMeta?.treeCountSource === 'density_estimate') return null;
+  return firstPositiveNumber(tsMeta?.et, tsMeta?.treeCount);
+}
+
 function treeShrubProfileMetricValue({
   treeShrubInputs = {},
   inputs = {},
@@ -5068,8 +5075,7 @@ function treeShrubProfileMetricValue({
     inputFeatures.treeCount,
     property.treeCount,
     propertyFeatures.treeCount,
-    resultStats.tsMeta?.et,
-    resultStats.tsMeta?.treeCount,
+    resultTreeCount(resultStats.tsMeta, palmSignal),
   );
   const treeSignal = treeCount
     ? `${Math.round(treeCount).toLocaleString()} trees`
