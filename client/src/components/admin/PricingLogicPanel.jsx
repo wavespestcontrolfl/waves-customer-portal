@@ -24,6 +24,8 @@ import {
 } from "../ui";
 import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-search";
 import { formatETDateTime } from "../../lib/timezone";
+import { cn } from "../ui/cn";
+import { fieldLabel, isMoney, isShown, listText, rowCount, settingTitle, sizeKey, sizeLabel } from "./pricingWords";
 
 const canEditPricing = () => getAdminUser()?.role === "admin";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -97,7 +99,7 @@ const inSearch = (row, query) => {
   return row.prices[tier] != null && matchesSearch(row.text, query.replace(VISITS, (phrase, count) => phrase.slice(count.length)));
 };
 const settingRows = (data) => (data.configs || []).filter((config) => SERVICE_LABELS[config.category]).map((config) => ({
-  ...config, id: config.config_key, text: rowText(config.name, config.config_key, config.description, SERVICE_LABELS[config.category], JSON.stringify(config.data)),
+  ...config, name: settingTitle(config), id: config.config_key, text: rowText(settingTitle(config), config.name, config.config_key, config.description, SERVICE_LABELS[config.category], JSON.stringify(config.data)),
 }));
 const lawnRows = (data) => Object.entries(data.tracks || {}).flatMap(([track, cells]) => [...new Set(cells.map((cell) => cell.sqft_bracket))].sort((a, b) => a - b).map((sqft) => {
   const prices = Object.fromEntries(cells.filter((cell) => cell.sqft_bracket === sqft).map((cell) => [cell.tier, cell.monthly_price]));
@@ -212,9 +214,10 @@ function JsonBlock({ title, value }) {
 // The number shown is the number stored and typed: 0.35 reads 0.35, because some
 // of these are minutes or multipliers. `percent` is for the one column that only
 // holds a share.
+const showMoney = (value) => `${value < 0 ? "-" : ""}$${showNumber(Math.abs(value))}`;
 const showNumber = (value) => value.toLocaleString("en-US", { minimumFractionDigits: value % 1 ? 2 : 0, maximumFractionDigits: 6 });
 
-function EditCell({ value, percent, disabled, locked, onSave }) {
+function EditCell({ value, percent, money, disabled, locked, onSave }) {
   const [draft, setDraft] = useState(null); // the typed text, or null while closed
   useEffect(() => { if (locked) setDraft(null); }, [locked]); // prices can change while locked
   const type = typeof value === "number" ? "number" : "text";
@@ -225,12 +228,12 @@ function EditCell({ value, percent, disabled, locked, onSave }) {
     if (draft.trim() !== "" && !Number.isNaN(next) && next !== value) onSave(next);
   };
   if (draft !== null) return <Input autoFocus type={type} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={finish} onKeyDown={(event) => { if (event.key === "Enter") finish(); if (event.key === "Escape") setDraft(null); }} className="w-20 text-right u-nums" />;
-  return <button type="button" disabled={disabled} aria-busy={locked} onClick={() => setDraft(String(value))} className="min-h-11 min-w-11 rounded-sm px-2 text-right text-ui-body text-zinc-900 u-focus-ring u-nums enabled:hover:bg-zinc-100 disabled:cursor-default aria-busy:opacity-50" title={canEditPricing() ? "Click to edit" : "Read-only — pricing edits are admin-only"}>{percent ? `${showNumber(Number((value * 100).toFixed(4)))}%` : type === "number" ? showNumber(value) : value}</button>;
+  return <button type="button" disabled={disabled} aria-busy={locked} onClick={() => setDraft(String(value))} className="min-h-11 min-w-11 rounded-sm px-2 text-right text-ui-body text-zinc-900 u-focus-ring u-nums enabled:hover:bg-zinc-100 disabled:cursor-default aria-busy:opacity-50" title={canEditPricing() ? "Click to edit" : "Read-only — pricing edits are admin-only"}>{percent ? `${showNumber(Number((value * 100).toFixed(4)))}%` : type === "number" ? (money ? showMoney : showNumber)(value) : value}</button>;
 }
 
 // One stored value: a switch for yes or no, a box for a number or a word, a dash
 // where nothing is stored. `locked` while prices are being read or saved.
-function ValueCell({ value: stored, label, percent, locked, onSave }) {
+function ValueCell({ value: stored, label, percent, money, locked, onSave }) {
   const [sending, setSending] = useState(null);
   const value = sending ?? stored;
   if (value == null || typeof value === "object") return formatValue(value);
@@ -238,14 +241,52 @@ function ValueCell({ value: stored, label, percent, locked, onSave }) {
   const save = async (next) => { setSending(next); await onSave(next); setSending(null); };
   return typeof value === "boolean"
     ? <Switch checked={value} disabled={disabled} aria-label={label} onChange={save} className="justify-self-end" />
-    : <EditCell value={value} percent={percent} disabled={disabled} locked={locked} onSave={save} />;
+    : <EditCell value={value} percent={percent} money={money} disabled={disabled} locked={locked} onSave={save} />;
+}
+
+const OPEN_ROWS = 20;
+const plainRow = "flex min-h-[48px] items-center justify-between gap-3 border-t border-zinc-200 px-3 md:px-4";
+const BlockTitle = ({ children }) => <h3 className="m-0 bg-[var(--waves-ice)] px-3 py-2 text-16 font-semibold text-[var(--waves-navy)] md:px-4">{children}</h3>;
+
+// Prices by size read as one range and its price. A list with more than one number per size, or
+// with no size, is a table. The size limits themselves are changed in "Edit as text".
+function SettingList({ config, list, path, cell }) {
+  if (list.length === 0) return <p className={plainRow}>Empty</p>;
+  if (typeof list[0] !== "object" || Array.isArray(list[0])) return <p className={cn(plainRow, "text-ink-secondary")}>{listText(list)}</p>;
+  const size = sizeKey(list);
+  const columns = [...new Set(list.flatMap(Object.keys))].filter((column) => column !== size && isShown(column));
+  const range = (index) => sizeLabel(config.config_key, list, index, size);
+  if (size && columns.length === 1) return list.map((row, index) => <div key={index} className={plainRow}><span>{range(index)}</span>{cell([...path, index, columns[0]], row[columns[0]], range(index))}</div>);
+  const label = (column) => fieldLabel(config.config_key, [...path, column]);
+  return <div className="border-t border-zinc-200 px-3 md:px-4"><Table layout="records" className="[&_td]:!py-1 [&_td]:items-center [&_td]:!align-middle"><THead><TR>{size && <TH>Size</TH>}{columns.map((column) => <TH key={column}>{label(column)}</TH>)}</TR></THead><TBody>{list.map((row, index) => <TR key={index}>{size && <TD data-label="Size">{range(index)}</TD>}{columns.map((column) => <TD key={column} data-label={label(column)}>{cell([...path, index, column], row[column], `${label(column)}, ${size ? range(index) : `row ${index + 1}`}`)}</TD>)}</TR>)}</TBody></Table></div>;
+}
+
+// Lists come before the groups. A group that holds only groups lends them its name, so each block has one title.
+function SettingValues({ config, value, path = [], cell, within = "" }) {
+  const shown = Object.entries(value).filter(([key]) => isShown(key));
+  const isGroup = ([, inner]) => typeof inner === "object" && inner !== null;
+  return <>
+    {shown.filter((entry) => !isGroup(entry)).map(([key, inner]) => {
+      const at = [...path, key];
+      const label = fieldLabel(config.config_key, at);
+      const help = !path.length && fieldHelp(config.config_key, key);
+      return <div key={key} className={plainRow}><span className="min-w-0 py-1">{label}{help && <span className="mt-0.5 block text-ink-tertiary">{help}</span>}</span>{cell(at, inner, label)}</div>;
+    })}
+    {shown.filter(isGroup).sort(([, a], [, b]) => Array.isArray(b) - Array.isArray(a)).map(([key, inner]) => {
+      const at = [...path, key];
+      const title = [within, fieldLabel(config.config_key, at)].filter(Boolean).join(": ");
+      const groupsOnly = !Array.isArray(inner) && Object.entries(inner).every(isGroup);
+      if (groupsOnly) return <SettingValues key={key} config={config} value={inner} path={at} cell={cell} within={title} />;
+      return <div key={key}><BlockTitle>{title}</BlockTitle>{Array.isArray(inner) ? <SettingList config={config} list={inner} path={at} cell={cell} /> : <SettingValues config={config} value={inner} path={at} cell={cell} />}</div>;
+    })}
+  </>;
 }
 
 function ConfigCard({ config, locked, onSave, draft, onDraft, only }) {
   const data = config.data;
-  // The only card on the page starts open; a tap then decides.
+  // A short setting starts open, and so does the only one on the page; a tap then decides.
   const [toggled, setToggled] = useState(null);
-  const expanded = toggled ?? only;
+  const expanded = toggled ?? (only || rowCount(data) <= OPEN_ROWS);
 
   const setAtPath = (object, path, value) => {
     if (!path.length) return value;
@@ -259,29 +300,15 @@ function ConfigCard({ config, locked, onSave, draft, onDraft, only }) {
     if (await onSave(config, () => JSON.parse(draft.text), draft.from)) onDraft(null);
   };
 
-  const renderArray = (array, parentPath = null) => {
-    if (array.length === 0) return <p className="text-ink-secondary">Empty</p>;
-    const parentKey = Array.isArray(parentPath) && parentPath.length > 0 ? parentPath : null;
-    const first = array[0];
-    if (typeof first !== "object" || Array.isArray(first)) return <pre className="overflow-auto rounded-md bg-zinc-50 p-3 text-ui-body text-zinc-700 u-nums">{JSON.stringify(array, null, 2)}</pre>;
-    const columns = Object.keys(first);
-    return <Table layout="records" className="[&_td]:items-center [&_td]:!align-middle"><THead><TR>{columns.map((column) => <TH key={column} className="capitalize">{splitWords(column)}</TH>)}</TR></THead><TBody>{array.map((row, rowIndex) => <TR key={`row-${rowIndex}`}>{columns.map((column) => <TD key={column} data-label={splitWords(column)}>{parentKey ? <ValueCell value={row[column]} label={`${splitWords(column)}, row ${rowIndex + 1}`} locked={locked} onSave={(value) => handlePathUpdate([...parentKey, rowIndex, column], value)} /> : formatValue(row[column])}</TD>)}</TR>)}</TBody></Table>;
-  };
-
-  const renderValue = (key, value, parentPath = []) => {
-    const path = [...parentPath, key];
-    if (Array.isArray(value)) return <div key={key} className="mb-3 border-l-2 border-zinc-200 pl-3"><div className="mb-2 font-medium capitalize text-zinc-900">{splitWords(key)}</div>{renderArray(value, path)}</div>;
-    if (typeof value === "object" && value !== null) return <div key={key} className="mb-3 border-l-2 border-zinc-200 pl-3"><div className="mb-2 font-medium capitalize text-zinc-900">{splitWords(key)}</div>{Object.entries(value).map(([nestedKey, nestedValue]) => renderValue(nestedKey, nestedValue, path))}</div>;
-    return <div key={key} className="flex min-h-11 items-center justify-between gap-3 border-b border-zinc-100 py-1"><span className="capitalize text-ink-secondary">{splitWords(key)}{!parentPath.length && fieldHelp(config.config_key, key) && <span className="mt-0.5 block text-ui-body normal-case text-ink-tertiary">{fieldHelp(config.config_key, key)}</span>}</span><ValueCell value={value} label={splitWords(key)} locked={locked} onSave={(nextValue) => handlePathUpdate(path, nextValue)} /></div>;
-  };
-
-  const isObject = typeof data === "object" && data !== null && !Array.isArray(data);
-  return <Card>
-    <CardHeader className="flex flex-wrap items-center justify-between gap-3">
-      <button type="button" onClick={() => setToggled(!expanded)} className="flex min-h-11 flex-1 items-center gap-2 text-left text-ui-body font-medium text-zinc-900 u-focus-ring" aria-expanded={expanded}>{expanded ? <ChevronDown size={17} aria-hidden /> : <ChevronRight size={17} aria-hidden />}{config.name}</button>
+  const cell = (path, value, label) => <ValueCell value={value} label={label} money={isMoney(config.config_key, path)} locked={locked} onSave={(next) => handlePathUpdate(path, next)} />;
+  const values = Array.isArray(data) ? <SettingList config={config} list={data} path={[]} cell={cell} />
+    : data && typeof data === "object" ? <SettingValues config={config} value={data} cell={cell} /> : <p className={plainRow}>{formatValue(data)}</p>;
+  return <Card className="overflow-hidden">
+    <div className="flex items-center justify-between gap-3 bg-[var(--waves-ice)] pl-2 pr-1 text-[var(--waves-navy)]">
+      <button type="button" onClick={() => setToggled(!expanded)} className="flex min-h-11 flex-1 items-center gap-2 text-left text-16 font-semibold u-focus-ring" aria-expanded={expanded}>{expanded ? <ChevronDown size={17} aria-hidden /> : <ChevronRight size={17} aria-hidden />}{config.name}</button>
       {expanded && canEditPricing() && !draft && <Button variant="ghost" disabled={locked} onClick={() => onDraft({ text: JSON.stringify(data, null, 2), from: data })}>Edit as text</Button>}
-    </CardHeader>
-    {expanded && <CardBody className="space-y-3">{draft ? <><Textarea aria-label="Setting as text" value={draft.text} disabled={locked} onChange={(event) => onDraft({ ...draft, text: event.target.value })} rows={Math.min(20, draft.text.split("\n").length + 1)} className="u-nums" /><div className="grid grid-cols-2 gap-2"><Button variant="ghost" className="w-full" disabled={locked} onClick={() => onDraft(null)}>Cancel</Button><Button className="w-full" onClick={handleRawSave} loading={locked}>Save</Button></div></> : isObject ? Object.entries(data).map(([key, value]) => renderValue(key, value)) : Array.isArray(data) ? renderArray(data) : <pre className="overflow-auto rounded-md bg-zinc-50 p-3 text-ui-body text-zinc-700 u-nums">{JSON.stringify(data, null, 2)}</pre>}</CardBody>}
+    </div>
+    {expanded && (draft ? <CardBody className="space-y-3"><Textarea aria-label="Setting as text" value={draft.text} disabled={locked} onChange={(event) => onDraft({ ...draft, text: event.target.value })} rows={Math.min(20, draft.text.split("\n").length + 1)} className="u-nums" /><div className="grid grid-cols-2 gap-2"><Button variant="ghost" className="w-full" disabled={locked} onClick={() => onDraft(null)}>Cancel</Button><Button className="w-full" onClick={handleRawSave} loading={locked}>Save</Button></div></CardBody> : values)}
   </Card>;
 }
 
