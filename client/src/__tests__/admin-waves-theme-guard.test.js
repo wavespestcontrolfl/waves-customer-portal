@@ -111,6 +111,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/blog/PostByline.jsx',
   'pages/admin/blog/PostDetails.jsx',
   'pages/admin/blog/PostList.jsx',
+  'pages/admin/blog/PostPublish.jsx',
   'pages/admin/AgentModelsTab.jsx',
   'pages/admin/AgentShadowDraftsPage.jsx',
   'pages/admin/AgentsHubPage.jsx',
