@@ -32,7 +32,7 @@ function syncUnloadWarning(session) {
   // An unresolved send attempt lives only in this tab's session storage: it is
   // the sole record preventing a duplicate send, so leaving must warn until
   // the attempt is reconciled, not just while the request is in flight.
-  const unresolvedSend = Object.values(session.sending).some(Boolean)
+  const unresolvedSend = Boolean(session.held) || Object.values(session.sending).some(Boolean)
     || Object.values(session.attempts).some((attempt) => UNRESOLVED_SEND_STATUSES.has(attempt?.status));
   // A file still uploading is lost with the page.
   const uploading = Object.values(session.uploads).flat().some((entry) => !entry.error);
@@ -49,6 +49,8 @@ function stopUploads() {
 export function loadEmailDrafts(userId) {
   if (activeSession?.userId === userId) return activeSession;
   stopUploads();
+  // Someone else's held email must not go out under this login.
+  releaseHeldEmail(activeSession);
   setUnloadWarning(false);
   let drafts = emptyDrafts();
   let attempts = {};
@@ -69,7 +71,7 @@ export function loadEmailDrafts(userId) {
         .map(([key, value]) => [key, { ...value, status: value.status === "running" ? "outcome_unknown" : value.status }]));
     }
   } catch { /* An unavailable/corrupt store must not prevent opening the inbox. */ }
-  activeSession = { userId, drafts, attempts, replyRevisions: {}, saved: true, sending: { compose: false, reply: false }, uploads: {}, listeners: new Set() };
+  activeSession = { userId, drafts, attempts, replyRevisions: {}, saved: true, sending: {}, held: null, uploads: {}, listeners: new Set() };
   syncUnloadWarning(activeSession);
   return activeSession;
 }
@@ -110,13 +112,49 @@ export function subscribeEmailDrafts(session, listener) {
   return () => session.listeners.delete(listener);
 }
 
-export function setEmailSending(session, kind, sending) {
-  if (session !== activeSession || !session.userId || session.sending[kind] === sending) return false;
-  session.sending[kind] = sending;
+// `slot` is "compose" or "reply:<email id>", as for uploads and send attempts.
+export function setEmailSending(session, slot, sending) {
+  if (session !== activeSession || !session.userId || Boolean(session.sending[slot]) === sending) return false;
+  session.sending[slot] = sending;
   // Both pending sends and memory-only drafts outlive the editor's route.
   syncUnloadWarning(session);
   for (const notify of session.listeners) notify();
   return true;
+}
+
+// Undo send: a tapped email waits here, still a draft, before it is sent. Leaving the page
+// sends it at once, since a phone may never run the timer again. One email waits at a time.
+export const UNDO_SEND_SECONDS = 10;
+const sendOnLeave = (event) => { if (event.type === "pagehide" || document.visibilityState === "hidden") sendHeldEmail(activeSession); };
+
+function releaseHeldEmail(session) {
+  const held = session?.held;
+  if (!held) return null;
+  clearTimeout(held.timer);
+  session.held = null;
+  window.removeEventListener("pagehide", sendOnLeave);
+  document.removeEventListener("visibilitychange", sendOnLeave);
+  return held;
+}
+
+export function sendHeldEmail(session) {
+  releaseHeldEmail(session)?.send();
+}
+
+export function undoHeldEmail(session) {
+  const held = releaseHeldEmail(session);
+  if (held) { syncUnloadWarning(session); session.listeners.forEach((notify) => notify()); }
+  return held;
+}
+
+export function holdEmail(session, slot, send) {
+  if (session !== activeSession || !session.userId) return;
+  sendHeldEmail(session);
+  session.held = { slot, send, until: Date.now() + UNDO_SEND_SECONDS * 1000, timer: setTimeout(() => sendHeldEmail(session), UNDO_SEND_SECONDS * 1000) };
+  window.addEventListener("pagehide", sendOnLeave);
+  document.addEventListener("visibilitychange", sendOnLeave);
+  syncUnloadWarning(session);
+  session.listeners.forEach((notify) => notify());
 }
 
 // The files a draft is still waiting for: see pages/admin/email/fileUploads.js.
@@ -148,6 +186,8 @@ export function updateEmailSendAttempt(session, key, attempt, expectedId = null)
 const SCHEDULE_STATE_PREFIXES = ["waves_email_schedule_uncertain:"];
 
 export function clearEmailDrafts() {
+  // Send was already tapped, and the login still works here.
+  sendHeldEmail(activeSession);
   stopUploads();
   activeSession = null;
   setUnloadWarning(false);

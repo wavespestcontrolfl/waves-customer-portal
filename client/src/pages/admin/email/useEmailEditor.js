@@ -2,9 +2,12 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   EMPTY_COMPOSE,
+  holdEmail,
   loadEmailDrafts,
+  sendHeldEmail,
   setEmailSending,
   subscribeEmailDrafts,
+  undoHeldEmail,
   updateEmailDrafts,
   updateEmailSendAttempt,
 } from "../../../lib/emailDrafts";
@@ -186,11 +189,15 @@ function nextReplyRevision(session, id) {
   return revision;
 }
 
+const slotOf = (replyId) => (replyId ? `reply:${replyId}` : "compose");
+// From the tap on Send until Gmail answers, the draft must not change or be sent again.
+const beingSent = (session, slot) => Boolean(session.sending[slot]) || session.held?.slot === slot;
+
 function draftSnapshot(draftSession) {
   return {
     drafts: draftSession.drafts,
     saved: draftSession.saved,
-    sending: { ...draftSession.sending },
+    held: draftSession.held,
     attempts: { ...draftSession.attempts },
     sendFeedback: draftSession.sendFeedback || {},
   };
@@ -211,7 +218,9 @@ export default function useEmailEditor(userId) {
     () => subscribeEmailDrafts(draftSession, () => setEditor(draftSnapshot(draftSession))),
     [draftSession],
   );
-  const { drafts, saved, sending, attempts, sendFeedback } = editor;
+  // Leaving this screen takes Undo with it, so the email goes now.
+  useEffect(() => () => sendHeldEmail(draftSession), [draftSession]);
+  const { drafts, saved, attempts, sendFeedback } = editor;
   const composeForm = drafts.compose;
   const [showCompose, setComposeOpen] = useState(false);
   const [drafting, setDrafting] = useState(null);
@@ -250,7 +259,6 @@ export default function useEmailEditor(userId) {
     notifyDrafts();
     return saved;
   };
-  const slotOf = (replyId) => (replyId ? `reply:${replyId}` : "compose");
   // A schedule request for this draft slot has no definite answer: plain Send
   // could deliver a copy now while the queued one still sends later.
   const scheduleUnconfirmed = (replyId = null) => Boolean(uncertainSchedule.current[slotOf(replyId)]);
@@ -377,26 +385,24 @@ export default function useEmailEditor(userId) {
     : "Drafts are saved in this browser tab until you send, discard, or sign out.";
 
   const sendEmail = async (kind, payload, snapshot, replyId, onSuccess) => {
-    const key = kind === "compose" ? "compose" : `reply:${replyId}`;
-    if (draftSession.attempts[key]) return;
-    if (!setEmailSending(draftSession, kind, true)) return;
+    const key = slotOf(replyId);
+    if (!setEmailSending(draftSession, key, true)) return;
     setSendFeedback(feedbackFor(replyId));
     const attempt = { id: crypto.randomUUID(), status: "running", startedAt: new Date().toISOString(), snapshot, copies: filledCopies(payload), replyId };
     if (!updateEmailSendAttempt(draftSession, key, attempt)) {
-      setEmailSending(draftSession, kind, false);
+      setEmailSending(draftSession, key, false);
       setSendFeedback(feedbackFor(replyId, "Send was not started because its recovery record could not be saved.", true));
       return;
     }
     let accepted = false;
     try {
+      const body = JSON.stringify({ ...payload, body: encodeEmailBody(payload.body), idempotencyKey: attempt.id });
       const response = await adminFetch("/api/admin/email/send", {
         method: "POST",
         headers: { "X-Idempotency-Key": attempt.id },
-        body: JSON.stringify({
-          ...payload,
-          body: encodeEmailBody(payload.body),
-          idempotencyKey: attempt.id,
-        }),
+        body,
+        // Finishes even if the page closes. Browsers refuse it above 64 KB.
+        keepalive: body.length < 20000,
       });
       // Router-level authentication/authorization answers before the send
       // handler runs: the email definitively never reached Gmail, so release
@@ -430,17 +436,29 @@ export default function useEmailEditor(userId) {
         setSendFeedback(feedbackFor(replyId, UNCONFIRMED_SEND[kind], true));
       }
     } finally {
-      setEmailSending(draftSession, kind, false);
+      setEmailSending(draftSession, key, false);
     }
   };
 
-  const replyBusy = () => draftSession.sending.reply || shared.scheduling === "reply";
-  const handleReply = async (email, onSent) => {
+  // Send waits for Undo first; sendEmail then sends what was in the draft at the tap.
+  const holdSend = (...args) => {
+    const slot = slotOf(args[3]);
+    if (draftSession.attempts[slot] || beingSent(draftSession, slot)) return;
+    setSendFeedback(feedbackFor(args[3]));
+    holdEmail(draftSession, slot, () => sendEmail(...args));
+  };
+  const undoSend = () => {
+    const held = undoHeldEmail(draftSession);
+    if (held) setSendFeedback(feedbackFor(held.slot.split(":")[1], "Not sent. Your draft is still here."));
+  };
+
+  const replyBusy = (id) => beingSent(draftSession, slotOf(id)) || shared.scheduling === "reply";
+  const handleReply = (email, onSent) => {
     const text = drafts.replies[email?.id] || "";
-    if (!email || !text.trim() || replyBusy() || scheduleUnconfirmed(email.id)) return;
+    if (!email || !text.trim() || replyBusy(email.id) || scheduleUnconfirmed(email.id)) return;
     const revision = nextReplyRevision(draftSession, email.id);
     const copies = filledCopies(drafts.copies[email.id]);
-    await sendEmail(
+    holdSend(
       "reply",
       replyPayload(email, copies, text),
       text,
@@ -456,9 +474,9 @@ export default function useEmailEditor(userId) {
     );
   };
 
-  const handleComposeSend = async (onSent) => {
+  const handleComposeSend = (onSent) => {
     if (!composeReady(composeForm) || scheduleUnconfirmed()) return;
-    await sendEmail(
+    holdSend(
       "compose",
       { ...composePayload(composeForm), subject: composeForm.subject.trim() || "(no subject)" },
       composeForm,
@@ -482,7 +500,7 @@ export default function useEmailEditor(userId) {
   // whose answer was lost keeps its clientKey (uncertainSchedule), and the
   // Scheduled list reloads after every attempt.
   const scheduleEmail = async (kind, payload, replyId, sendAt, clearQueued, onScheduled) => {
-    if (scheduling || draftSession.sending[kind]) return;
+    if (scheduling || beingSent(draftSession, slotOf(replyId))) return;
     const slot = slotOf(replyId);
     // Only a fingerprint is kept (sessionStorage must never hold the email).
     const request = fingerprint(JSON.stringify({ ...payload, sendAt }));
@@ -556,7 +574,7 @@ export default function useEmailEditor(userId) {
 
   const handleReplySchedule = (email, sendAt, onScheduled) => {
     const text = drafts.replies[email?.id] || "";
-    if (!email || !text.trim() || draftSession.sending.reply || shared.scheduling) return undefined;
+    if (!email || !text.trim() || beingSent(draftSession, slotOf(email.id)) || shared.scheduling) return undefined;
     nextReplyRevision(draftSession, email.id);
     return scheduleEmail("reply", replyPayload(email, filledCopies(drafts.copies[email.id]), text), email.id, sendAt, () => {
       if (newerFile(draftSession, email.id) || draftSession.drafts.replies[email.id] !== text) return false;
@@ -589,7 +607,7 @@ export default function useEmailEditor(userId) {
 
   const reconcileSend = (key, outcome) => {
     const attempt = draftSession.attempts[key];
-    if (!attempt || draftSession.sending[key === "compose" ? "compose" : "reply"]) return;
+    if (!attempt || draftSession.sending[key]) return;
     // Like outreach reconciliation, these are explicit operator verdicts after
     // checking Sent. An empty search result never releases a send automatically.
     if (outcome === "sent") {
@@ -605,7 +623,7 @@ export default function useEmailEditor(userId) {
   };
 
   const handleAiDraft = async (email, isSelected) => {
-    if (!email || drafting || replyBusy()) return;
+    if (!email || drafting || replyBusy(email.id)) return;
     const replyRevision = nextReplyRevision(draftSession, email.id);
     const current = () => draftSession.replyRevisions[email.id] === replyRevision;
     setDrafting(email.id);
@@ -638,10 +656,15 @@ export default function useEmailEditor(userId) {
     setComposeCopies,
     openForward,
     ...emailFiles(draftSession, { setReplyDraft, setComposeForm }),
-    showCompose,
+    // Out of the way while it is being sent; Undo or a refusal brings it back.
+    showCompose: showCompose && !beingSent(draftSession, "compose"),
     setShowCompose,
-    sending: sending.reply,
-    composeSending: sending.compose,
+    replySending: (id) => beingSent(draftSession, slotOf(id)),
+    composeSending: beingSent(draftSession, "compose"),
+    held: editor.held,
+    sendingNow: Object.values(draftSession.sending).some(Boolean),
+    undoSend,
+    sendHeldNow: () => sendHeldEmail(draftSession),
     drafting,
     draftResult: draftResult?.error ? null : draftResult,
     draftError: draftResult?.error && draftSession.replyRevisions[draftResult.messageId] === draftResult.revision ? draftResult : null,

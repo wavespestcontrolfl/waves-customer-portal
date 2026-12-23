@@ -109,6 +109,22 @@ describe('Admin Complete Service', () => {
     expect(session.drafts.compose.to).toBe('pat@example.com');
   });
 
+  test('Undo brings an email to the customer back unsent; leaving the visit sends it', async () => {
+    const sent = () => fetch.mock.calls.filter(([url]) => String(url).endsWith('/email/send')).length;
+    const { unmount } = mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Email pat@example.com' }));
+    fireEvent.change(screen.getByLabelText(/^Message/), { target: { value: 'On our way' } });
+    const send = () => fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    send();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(screen.getByLabelText(/^Message/).value).toBe('On our way');
+    send();
+    expect(sent()).toBe(0);
+    await act(async () => { unmount(); });
+    expect(sent()).toBe(1);
+  });
+
   test('preserves a different recipient’s draft', () => {
     const session = loadEmailDrafts(staff.id);
     const draft = { to: 'someone@example.com', subject: 'Earlier email', body: 'Unsaved text' };

@@ -157,6 +157,8 @@ async function main() {
   }
   // A phone opens the reply as its own screen; wider screens keep it under the email.
   const phone = (page) => page.viewportSize().width < 768;
+  // Leaving the page sends a held email at once, as at the end of the undo wait.
+  const skipUndo = (page) => page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   async function openReply(page) {
     if (phone(page)) await page.getByRole('button', { name: /^(Reply|Resume reply)$/ }).click();
     const box = page.getByRole('textbox', { name: 'Reply', exact: true });
@@ -385,7 +387,7 @@ async function main() {
           const send = page.getByRole('button', { name: 'Send reply', exact: true });
           await reply.fill('Fixture reply with a clear recipient');
           state.fail.add('/admin/email/send');
-          await send.click();
+          await send.click(); await skipUndo(page);
           await page.getByText('Reply send was not confirmed. Your draft is still here.', { exact: true }).waitFor();
           assert.equal(await reply.inputValue(), 'Fixture reply with a clear recipient');
           await shot(page, `failed-reply-${width}`);
@@ -394,9 +396,10 @@ async function main() {
           state.fail.delete('/admin/email/send');
           state.sendHold = new Promise((resolve) => { state.releaseSend = resolve; });
           await send.click();
-          await page.waitForFunction(() => document.querySelector('button[aria-busy="true"]'));
-          assert.equal(await send.isDisabled(), true);
-          await send.evaluate((button) => button.click());
+          if (width === 1440) await send.evaluate((button) => button.click());
+          else assert.equal(await reply.count(), 0, 'The reply is out of the way while it is being sent');
+          await skipUndo(page); await page.getByText('Sending…', { exact: true }).waitFor();
+          if (width === 1440) { assert.equal(await send.isDisabled(), true); await send.evaluate((button) => button.click()); }
           assert.equal(state.sends.length, 2, 'A repeated pending click must not submit again');
           const { idempotencyKey: retryKey, ...sentPayload } = state.sends[1];
           assert.equal(typeof retryKey, 'string');
@@ -407,6 +410,26 @@ async function main() {
           if (width === 390) assert.equal(await reply.count(), 0, 'A sent reply closes its screen');
           else assert.equal(await reply.inputValue(), '');
           await shot(page, `sent-reply-${width}`);
+          await page.close();
+        });
+        await scenario(`Undo stops a reply, and it goes out by itself when left alone at ${width}`, async () => {
+          const { page, state } = await openPage(width);
+          await inbox(page); await openMail(page);
+          const reply = await openReply(page);
+          await reply.fill('See you Thursday.');
+          const send = page.getByRole('button', { name: 'Send reply', exact: true });
+          const undo = page.getByRole('button', { name: 'Undo', exact: true });
+          await send.click(); await undo.waitFor();
+          await geometry(page, `Undo ${width}`);
+          await shot(page, `undo-${width}`);
+          await undo.click();
+          await page.getByText('Not sent. Your draft is still here.', { exact: true }).waitFor();
+          assert.equal(await reply.inputValue(), 'See you Thursday.');
+          await shot(page, `undone-${width}`);
+          await send.click(); await undo.waitFor();
+          assert.equal(state.sends.length, 0);
+          await page.getByText('Reply sent.', { exact: true }).waitFor({ timeout: 15000 });
+          assert.deepEqual(state.sends.map((sent) => sent.body), ['See you Thursday.']);
           await page.close();
         });
         await scenario(`Reply all, Cc and Bcc reach everyone and survive a reload at ${width}`, async () => {
@@ -428,7 +451,7 @@ async function main() {
           await page.getByText('Cc: jo@example.invalid', { exact: true }).waitFor();
           await openReply(page);
           assert.equal(await bcc.inputValue(), 'records@example.invalid');
-          await page.getByRole('button', { name: 'Send reply', exact: true }).click();
+          await page.getByRole('button', { name: 'Send reply', exact: true }).click(); await skipUndo(page);
           await page.getByText('Reply sent.', { exact: true }).waitFor();
           const { to, cc: sentCc, bcc: sentBcc } = state.sends[0];
           assert.deepEqual([to, sentCc, sentBcc], [a.from_address, 'sam@example.invalid, jo@example.invalid', 'records@example.invalid']);
@@ -460,7 +483,7 @@ async function main() {
           await page.reload(); await openReply(page);
           await page.getByText(smaller, { exact: true }).waitFor();
           for (const name of ['patio.jpg', 'lanai.jpg']) await page.getByRole('button', { name: `Remove ${name}`, exact: true }).click();
-          await send.click();
+          await send.click(); await skipUndo(page);
           await page.getByText('Reply sent.', { exact: true }).waitFor();
           assert.deepEqual(state.sends[0].fileIds, ['file-Service agreement for the Palmetto Street property 2026.pdf']);
           await page.close();
@@ -480,8 +503,12 @@ async function main() {
           await geometry(page, `Forward ${width}`);
           await dialog.getByText('Added under your message', { exact: true }).scrollIntoViewIfNeeded();
           await shot(page, `forward-${width}`);
-          await send.click();
-          await dialog.waitFor({ state: 'hidden' });
+          await send.click(); await dialog.waitFor({ state: 'hidden' });
+          await page.getByRole('button', { name: 'Undo', exact: true }).click();
+          await dialog.getByText('Attached: Patio notes.pdf', { exact: true }).waitFor();
+          assert.equal(state.sends.length, 0);
+          await send.click(); await skipUndo(page);
+          await page.getByText('Email sent.', { exact: true }).waitFor();
           assert.equal(state.sends[0].forwardEmailId, a.id);
           await page.close();
         });
@@ -685,7 +712,7 @@ async function main() {
         const top = await page.evaluate(() => scrollY);
         const reply = page.getByRole('textbox', { name: 'Reply', exact: true });
         await reply.fill('Fixture refresh while reading older mail');
-        await page.getByRole('button', { name: 'Send reply', exact: true }).click();
+        await page.getByRole('button', { name: 'Send reply', exact: true }).click(); await skipUndo(page);
         await page.getByText('Reply sent.', { exact: true }).waitFor();
         assert.ok(await history.getByRole('article').count() >= 18, 'Opened older mail stays open after a send');
         assert.ok(await page.evaluate(() => scrollY) >= top);
