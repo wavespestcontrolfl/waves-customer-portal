@@ -156,7 +156,7 @@ describe('summary facts', () => {
     mount('admin');
     await screen.findByRole('heading', { name: /Avery/ });
     expect(await screen.findByText(/Property gate: 0000/)).toBeInTheDocument();
-    expect(screen.getByText('Balance')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Balance/ })).toBeInTheDocument();
     expect(screen.getByText('Already left a Google review')).toBeInTheDocument();
   });
 });
