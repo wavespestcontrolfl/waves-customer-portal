@@ -537,6 +537,8 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
     list_unsubscribe_post: parsed.list_unsubscribe_post || null,
     // Message-ID threads reply drafts into the source conversation.
     message_id: parsed.message_id || null,
+    // An emoji reaction, and the email it is about (services/email/email-like.js).
+    ...(parsed.reaction_emoji && parsed.in_reply_to ? { reaction_emoji: parsed.reaction_emoji, reaction_to: parsed.in_reply_to.trim() } : {}),
     // Validated single-mailbox Reply-To — reply drafts prefer it over a
     // relay's no-reply From address.
     reply_to: parsed.reply_to || null,

@@ -14,6 +14,7 @@ import { decodeHtmlEntities } from "../../../lib/decodeHtmlEntities";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
 import EmailReply from "./EmailReply";
 import { autoActionNote } from "./emailAutoAction";
+import EmailLike from "./EmailLike";
 import MessageBody from "./MessageBody";
 import { wentOut } from "./replyAddress";
 
@@ -217,7 +218,7 @@ function ThreadMessage({ message, onDownload, onForward }) {
       </button>)}
     </div>}
     {/* A reply just sent has no saved copy to forward until the mail sync brings it. */}
-    {!String(message.id).startsWith("sent:") && <Button variant="ghost" className="-ml-4 mt-2" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onForward(message); }}>Forward</Button>}
+    {!String(message.id).startsWith("sent:") && <EmailLike message={message}><Button variant="ghost" className="-ml-4" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onForward(message); }}>Forward</Button></EmailLike>}
   </article>;
 }
 

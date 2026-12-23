@@ -9,6 +9,7 @@ const { executeAutoAction } = require('../services/email/email-actions');
 const { mergePreservedDigestMeta } = require('../services/email/regulatory-email-rules');
 const { unblockSender, manualBlockSender } = require('../services/email/spam-blocker');
 const { sendEmailMessage, hasVisibleSignatureContent } = require('../services/email/send-message');
+const { withLikes, likeEmail } = require('../services/email/email-like');
 const { copyRecipients } = require('../services/email/copy-recipients');
 const { receiveFile, storeFile, chosenFiles } = require('../services/email/email-files');
 const { applyListSearch } = require('../services/list-search-sql');
@@ -257,7 +258,7 @@ router.get('/thread/:threadId', async (req, res) => {
       attachments: attachments.filter(a => a.email_id === e.id),
     }));
 
-    res.json({ thread: emailsWithAttachments });
+    res.json({ thread: withLikes(emailsWithAttachments) });
   } catch (err) {
     logger.error(`[email] Thread error: ${err.message}`);
     res.status(500).json({ error: err.message });
@@ -308,6 +309,18 @@ router.get('/message/:id', async (req, res) => {
 });
 
 const EMAIL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// POST /message/:id/like — sends the sender a thumbs-up as a Gmail reaction (services/email/email-like.js)
+router.post('/message/:id/like', async (req, res) => {
+  try {
+    if (!EMAIL_UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Email not found' });
+    const { status, json } = await likeEmail(db, req.params.id, { id: req.technicianId, name: req.technician?.name });
+    res.status(status).json(json);
+  } catch (err) {
+    logger.error(`[email] like failed (${err.code || err.name || 'error'})`);
+    res.status(500).json({ error: 'The like was not sent. Try again.' });
+  }
+});
 
 // GET /message/:id/attachment/:attachmentId — download attachment
 router.get('/message/:id/attachment/:attachmentId', async (req, res) => {
