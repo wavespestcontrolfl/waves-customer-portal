@@ -70,9 +70,8 @@ html.admin-app .route-focus .phone-drive-late { order: 1; flex: 1 1 100%; margin
 .route-focus-facts:empty { display: none; }
 .route-focus-rain { display: inline-flex; align-items: center; }
 
-/* The dark theme's tints are see-through: they need the page's own surface under them, not the blue. */
-html.admin-app .route-focus .waves-tint-alert { background: linear-gradient(var(--waves-tint-alert-bg), var(--waves-tint-alert-bg)), var(--surface-primary); }
-html.admin-app .route-focus .waves-tint-success { background: linear-gradient(var(--waves-tint-success-bg), var(--waves-tint-success-bg)), var(--surface-primary); }
+/* The low products take their colors from the page, so on the blue they need its surface under them. */
+html.admin-app .route-focus .phone-stock { padding: 8px 12px; scroll-padding-inline: 12px; border-radius: 10px; background: var(--surface-primary); color: var(--text-primary); }
 
 .route-focus-team { display: flex; flex-direction: column; gap: 8px; }
 .route-focus-team-row {
