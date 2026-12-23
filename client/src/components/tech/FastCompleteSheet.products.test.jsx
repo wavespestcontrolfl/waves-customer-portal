@@ -537,6 +537,15 @@ describe('gallons sprayed on an added product', () => {
     expect(productIn(await completeBody(request), 'demand')).toMatchObject({ sprayedGallons: 1.5, totalAmount: 0.3, amountUnit: 'fl_oz', rate: 0.2, rateUnit: 'fl_oz/gal' });
   });
 
+  test('Other stays open while the gallons are typed', async () => {
+    await openSheet(makeRequest({ products: [...CATALOG, TAURUS_BY_THE_GALLON] }));
+    const editor = addProduct('Demand CS');
+    fireEvent.click(within(gallons(editor)).getByRole('button', { name: 'Other' }));
+    for (const value of ['1', '12']) fireEvent.change(within(editor).getByLabelText('Gallons sprayed'), { target: { value } });
+    expect(within(editor).getByLabelText('Gallons sprayed').value).toBe('12');
+    expect(within(editor).getByLabelText('How much?').value).toBe('2.4');
+  });
+
   test('a rate the technician types is the strength for these gallons and the next ones', () => {
     const picked = { product: TAURUS_BY_THE_GALLON, name: 'Demand CS', ...productUnits(TAURUS_BY_THE_GALLON, { method: 'spot_treatment' }), amountUnit: 'fl_oz' };
     const each = (row) => perGallonOf(row, 'spot_treatment');

@@ -51,6 +51,7 @@ export function gallonsPatch(row, each, patch) {
   const unit = row.amountUnit === 'tsp' ? 'tsp' : each.unit;
   const amount = gallons && Math.round(convertAmount(each.amount * gallons, each.unit, unit, row.dimension) * 1000) / 1000;
   return {
+    gallonsOther: !!row.gallonsOther,
     ...patch,
     mixRate: String(each.amount),
     totalAmount: amount ? String(amount) : '',
