@@ -100,14 +100,19 @@ postgres('acceptedEstimateView (PostgreSQL)', () => {
     expect((await read(sold)).billed.monthly).toEqual({ amount: 45, agreedAmount: null, differs: null });
   });
 
-  test('lists the invoices of its visits, without voided ones', async () => {
+  test('lists the invoices of its visits without voided ones, and a settled one owes nothing', async () => {
     const sold = await sale();
-    const row = await visit(sold, { scheduled_date: inDays(-30), status: 'completed' });
-    const invoice = (number, status) => ({
-      id: randomUUID(), customer_id: sold.customerId, scheduled_service_id: row.id, invoice_number: number, token: randomUUID(), status, total: 94, subtotal: 94,
-    });
-    await trx('invoices').insert(invoice('FIX-VOID', 'void'));
-    await trx('invoices').insert(invoice('FIX-1', 'sent'));
-    expect((await read(sold)).billed.invoices).toEqual([expect.objectContaining({ number: 'FIX-1', status: 'sent', total: 94, due: 94 })]);
+    const billed = async (number, status, days) => {
+      const row = await visit(sold, { scheduled_date: inDays(days), status: 'completed' });
+      // Settling an invoice through Stripe leaves amount_paid at zero.
+      await trx('invoices').insert({
+        id: randomUUID(), customer_id: sold.customerId, scheduled_service_id: row.id, invoice_number: number, token: randomUUID(), status, total: 94, subtotal: 94, amount_paid: 0,
+      });
+    };
+    await billed('FIX-VOID', 'void', -90);
+    await billed('FIX-PAID', 'paid', -60);
+    await billed('FIX-SENT', 'sent', -30);
+    const due = Object.fromEntries((await read(sold)).billed.invoices.map((invoice) => [invoice.number, invoice.due]));
+    expect(due).toEqual({ 'FIX-PAID': 0, 'FIX-SENT': 94 });
   });
 });

@@ -13,7 +13,7 @@ const { withoutDuplicateWaveGuardSetupRow } = require('./estimate-document-setup
 const { serviceKeysFromText } = require('./estimate-service-lines');
 const { loadCloseoutInputs, deriveBillingExpectation } = require('./closeout-status');
 const { resolveBillingLane } = require('./billing-lane');
-const { invoiceAmountDue } = require('./invoice-helpers');
+const { invoiceAmountDue, isInvoiceCollectibleStatus } = require('./invoice-helpers');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 
@@ -136,7 +136,8 @@ async function recentInvoices(estimateId, knex) {
     .limit(MAX_INVOICES)
     .select('i.id', 'i.invoice_number', 'i.status', 'i.total', 'i.credit_applied', 'i.amount_paid', 'ss.scheduled_date', 'ss.service_type');
   return rows.map((row) => ({
-    id: row.id, number: row.invoice_number, status: row.status, total: Number(row.total), due: invoiceAmountDue(row),
+    id: row.id, number: row.invoice_number, status: row.status, total: Number(row.total),
+    due: isInvoiceCollectibleStatus(row.status) ? invoiceAmountDue(row) : 0,
     date: dateOnlyString(row.scheduled_date), serviceType: row.service_type,
   }));
 }
