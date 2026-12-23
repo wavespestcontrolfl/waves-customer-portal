@@ -5253,7 +5253,6 @@ function CustomerProfileOverview({
   commsErr,
   data,
   unreadConversations,
-  prefs,
   alerts,
   openMessages,
   changeWorkspaceTab,
@@ -5281,7 +5280,6 @@ function CustomerProfileOverview({
         commsError={commsErr}
         balance={data.billingSummary}
         unread={unreadConversations}
-        preferences={prefs}
         alerts={alerts}
         onMessage={openMessages}
         onTab={changeWorkspaceTab}
@@ -10135,7 +10133,6 @@ export default function Customer360ProfileV2({
         commsErr={commsErr}
         data={data}
         unreadConversations={unreadConversations}
-        prefs={prefs}
         alerts={alerts}
         openMessages={openMessages}
         changeWorkspaceTab={changeWorkspaceTab}
