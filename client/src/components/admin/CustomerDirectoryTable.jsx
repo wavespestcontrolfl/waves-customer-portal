@@ -170,6 +170,7 @@ export default function CustomerDirectoryTable({ customers, onOpen, onDelete, ca
       </TR></THead>
       <TBody>{customers.map((customer, at) => {
         const name = formatCustomerName(customer);
+        const firstName = customer.firstName?.trim() || name;
         const propertyId = visible.has("property") && duplicateNames?.has(normalizeCustomerName(name))
           ? `${tableId}-property-${at}` : undefined;
         const canMessage = Boolean(customer.phone && canMessageCustomer(customer, canEdit));
@@ -187,9 +188,9 @@ export default function CustomerDirectoryTable({ customers, onOpen, onDelete, ca
             <CustomerDirectoryCells customer={customer} visible={visible} compact={compact} propertyId={propertyId} />
             <TD className="customer-directory-actions">
               <DirectoryActions name={name} compact={compact} descriptionId={propertyId}>
-                {/* The call bridge is owner-only: no "Call via Waves" item for a technician. */}
-                {canEdit && <CallBridgeLink phone={customer.phone} customerName={name} customerIdHint={customer.id} aria-label={`Call ${name} via Waves`} styledButton stopPropagation={false} className={buttonStyles({ variant: "ghost", className: "ui-menu-action" })}><Phone size={16} />Call via Waves</CallBridgeLink>}
-                {canMessage && <Button variant="ghost" className="ui-menu-action" onClick={() => handleMessage(customer)}><MessageSquare size={16} />Messages</Button>}
+                {/* The call bridge is owner-only: no call item for a technician. */}
+                {canEdit && <CallBridgeLink phone={customer.phone} customerName={name} customerIdHint={customer.id} aria-label={`Call ${name}`} styledButton stopPropagation={false} className={buttonStyles({ variant: "ghost", className: "ui-menu-action" })}><Phone size={16} className="shrink-0" /><span className="truncate">Call {firstName}</span></CallBridgeLink>}
+                {canMessage && <Button variant="ghost" className="ui-menu-action" aria-label={`Message ${name}`} onClick={() => handleMessage(customer)}><MessageSquare size={16} className="shrink-0" /><span className="truncate">Message {firstName}</span></Button>}
                 {canEdit && <Button variant="ghost" className="ui-menu-action" onClick={() => onDelete(customer.id, name)}><Trash2 size={16} />Delete customer</Button>}
               </DirectoryActions>
             </TD>

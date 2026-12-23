@@ -99,13 +99,16 @@ it("calls through the bridge with the customer's id, for the office only", () =>
   const office = render(<CustomerDirectoryTable customers={[customer]} canEdit />);
   const menu = screen.getByLabelText("Actions for Casey Sample").closest("details");
   menu.open = true;
-  fireEvent.click(screen.getByRole("button", { name: "Call Casey Sample via Waves" }));
+  const call = screen.getByRole("button", { name: "Call Casey Sample" });
+  expect(call).toHaveTextContent(/^Call Casey$/);
+  expect(screen.getByRole("button", { name: "Message Casey Sample" })).toHaveTextContent(/^Message Casey$/);
+  fireEvent.click(call);
   expect(callLink).toHaveBeenCalledWith({ phone: "+15555550101", customerName: "Casey Sample", customerIdHint: "fixture-c" });
   expect(menu.open).toBe(false);
   office.unmount();
   render(<CustomerDirectoryTable customers={[customer]} />);
-  expect(screen.queryByText("Call via Waves")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Messages/ })).toBeInTheDocument();
+  expect(screen.queryByText("Call Casey")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Message / })).toBeInTheDocument();
 });
 
 it("omits hidden record columns and spans inline rows across the visible columns", () => {
@@ -146,13 +149,13 @@ it("opens the message panel in place and hides Messages when it cannot open", ()
   const tech = render(<CustomerDirectoryTable customers={[customer]} />);
   const menu = screen.getByLabelText("Actions for Drew Sample").closest("details");
   menu.open = true;
-  fireEvent.click(screen.getByRole("button", { name: /Messages/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Message / }));
   expect(openSms).toHaveBeenCalledWith(expect.objectContaining({ id: "fixture-d", phone: "+15555550102" }), { layout: "sheet" });
   expect(menu.open).toBe(false);
   tech.rerender(<CustomerDirectoryTable customers={[noId]} />);
-  expect(screen.queryByRole("button", { name: /Messages/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Message / })).not.toBeInTheDocument();
   tech.rerender(<CustomerDirectoryTable customers={[noId]} canEdit />);
-  expect(screen.getByRole("button", { name: /Messages/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Message / })).toBeInTheDocument();
 });
 
 it("distinguishes same-name phone results by the address and available phone ending on this page", () => {

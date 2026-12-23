@@ -230,20 +230,20 @@ describe('CustomersPageV2 workflow state', () => {
   });
 
   // The call bridge is an owner-only route: a technician's customer list offers
-  // no "Call via Waves" (row button or workspace menu item); an admin keeps both.
-  it('hides Call via Waves from a technician and keeps it for an admin', async () => {
+  // no call item; an admin keeps both.
+  it('hides the call item from a technician and keeps it for an admin', async () => {
     const withPhone = { ...list, customers: [{ ...list.customers[0], phone: '+15555550104' }] };
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(withPhone) : response({})));
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
     const tech = render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(screen.queryByRole('button', { name: /via Waves/i, hidden: true })).not.toBeInTheDocument();
-    expect(screen.queryByText(/via Waves/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Call /, hidden: true })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Call /)).not.toBeInTheDocument();
     tech.unmount();
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(screen.getByRole('button', { name: 'Call Avery Customer via Waves', hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Call Avery Customer', hidden: true })).toBeInTheDocument();
   });
 
   it.each(['/admin/customers', '/admin/customers?view=map'])('gives a technician no Map, no lists and no status words at %s', async (entry) => {
@@ -343,7 +343,7 @@ describe('CustomersPageV2 workflow state', () => {
       </MemoryRouter>,
     );
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    fireEvent.click(screen.getAllByRole('button', { name: /SMS|Messages/ })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Message / })[0]);
     expect(await screen.findByText('Tech text')).toBeInTheDocument();
     expect(calls.some((u) => u.includes('/admin/communications/log?customerId=customer-a'))).toBe(true);
     expect(calls.some((u) => u.includes('phone='))).toBe(false);
@@ -360,7 +360,7 @@ describe('CustomersPageV2 workflow state', () => {
       </MemoryRouter>,
     );
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    fireEvent.click(screen.getAllByRole('button', { name: /SMS|Messages/ })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Message / })[0]);
     expect(await screen.findByText('Admin text')).toBeInTheDocument();
     expect(calls.some((u) => u.includes('/admin/customers/customer-a/comms'))).toBe(true);
     await waitFor(() => expect(calls.some((u) => u.includes('/admin/communications/messages/read'))).toBe(true));
