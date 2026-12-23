@@ -89,6 +89,12 @@ describe("Customer360Summary needs attention", () => {
     expect(screen.getByText("Open the conversation to read it.")).toBeInTheDocument();
   });
 
+  it("keeps money that is owed but not late yet", () => {
+    renderSummary({ isAdmin: true, balance: { complete: true, openBalance: 80, overdueCount: 0, overdueBalance: 0 } });
+    expect(screen.getByText("$80.00 owed")).not.toHaveClass("text-alert-fg");
+    expect(screen.getByRole("button", { name: "Billing" })).toBeInTheDocument();
+  });
+
   it("lists overdue money, a pause and account alerts for the office, and opens Billing", () => {
     const onTab = vi.fn();
     renderSummary({
@@ -96,7 +102,7 @@ describe("Customer360Summary needs attention", () => {
       balance: { complete: true, openBalance: 200, overdueCount: 1, overdueBalance: 145.5 },
       alerts: [{ alert: true, label: "$", text: "Open balance: $200.00" }, { alert: true, label: "CARD", text: "Card ending 4242 expiring 1/2027" }],
     });
-    expect(screen.getByText("$145.50 overdue")).toBeInTheDocument();
+    expect(screen.getByText("$145.50 overdue · $200.00 owed")).toBeInTheDocument();
     expect(screen.getByText("Billing is paused")).toBeInTheDocument();
     expect(screen.getByText("Card ending 4242 expiring 1/2027")).toBeInTheDocument();
     expect(screen.queryByText("Open balance: $200.00")).not.toBeInTheDocument();

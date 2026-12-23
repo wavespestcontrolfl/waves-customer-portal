@@ -21,11 +21,17 @@ function Item({ title, alert, children, action }) {
   </div>;
 }
 
+// Money owed always shows: the late part in red, and all of it when more is owed than is late.
+function balanceItem(balance) {
+  if (!balance?.complete) return { title: "Balance could not be verified" };
+  const late = balance.overdueCount > 0 && `${money.format(balance.overdueBalance)} overdue`;
+  const owed = balance.openBalance > (late ? balance.overdueBalance : 0) && `${money.format(balance.openBalance)} owed`;
+  return (late || owed) && { title: joined(late, owed), alert: Boolean(late) };
+}
+
 function billingItems({ customer, balance, alerts }) {
-  const overdue = balance?.complete && balance.overdueCount > 0;
   return [
-    overdue && { title: `${money.format(balance.overdueBalance)} overdue`, alert: true },
-    !balance?.complete && { title: "Balance could not be verified" },
+    balanceItem(balance),
     customer.servicePausedAt && { title: "Billing is paused" },
     ...alerts.filter((item) => item.alert && item.label !== "$").map((item) => ({ title: item.text })),
   ].filter(Boolean);
