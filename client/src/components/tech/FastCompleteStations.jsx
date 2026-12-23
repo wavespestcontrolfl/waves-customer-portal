@@ -217,7 +217,7 @@ function FlagPicker({ checks, unflagged, locked }) {
   if (!unflagged.length) return null;
   return (
     <>
-      <Button aria-label="Flag a station" type="button" variant="ghost" className="tech-visit-action" aria-expanded={picking} disabled={locked} onClick={() => setPicking(!picking)}>
+      <Button aria-label="Flag a station" type="button" variant="ghost" className="tech-visit-action mr-2" aria-expanded={picking} disabled={locked} onClick={() => setPicking(!picking)}>
         Flag
       </Button>
       {picking && (

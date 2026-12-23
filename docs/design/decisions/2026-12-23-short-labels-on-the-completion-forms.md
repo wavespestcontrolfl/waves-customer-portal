@@ -16,4 +16,6 @@
 
 **Not covered:** "AI draft" and "Fill from customer" on the project report and "Undo point" on the trace screen sit in very large functions the complexity check guards, so they wait for a change that splits those. The older full completion form in Schedule, and the lawn diagnostic page are also as before.
 
+"Add photo" in the notes box is shared with the office schedule, so it is unchanged here.
+
 **Revisit if:** a technician taps the wrong button, or asks what a word means.
