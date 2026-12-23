@@ -146,6 +146,7 @@ import {
   reviewScheduledForOf,
 } from "../../lib/completion-review-timing";
 import { completionInvoicePrediction, isCallbackVisit } from "../../lib/completion-invoice-prediction";
+import { FullFormNotBilledNote } from "../../components/schedule/InspectionNotBilledNote";
 import { sprayEvidence, sprayProductFromSelection } from "../../lib/spray-evidence";
 import { prepareCompletionPhoto } from "../../lib/completion-photo";
 import {
@@ -20552,7 +20553,7 @@ export function CompletionPanel({
                     {opt.label}
                   </option>
                 ))}
-              </select>{" "}
+              </select>{" "}<FullFormNotBilledNote service={service} visitOutcome={visitOutcome} />
               {noPesticideEligible && selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
                 <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 14, cursor: "pointer" }}>
                   <input
@@ -23001,7 +23002,7 @@ export function CompletionPanel({
                 {opt.label}
               </option>
             ))}
-          </select>
+          </select><FullFormNotBilledNote service={service} visitOutcome={visitOutcome} color={D.text} />
           {noPesticideEligible && selectedProducts.length === 0 && !["inspection_only", "customer_declined", "incomplete"].includes(visitOutcome) && (
             <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, marginBottom: 8, fontSize: 14, cursor: "pointer", color: D.text }}>
               <input
