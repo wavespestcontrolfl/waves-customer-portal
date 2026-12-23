@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { ActionFeedback, Button, useConfirmDialog } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
-import { CartRow, StoreHead, byStore, titled, totalText, usd } from './CartParts';
+import { CartRow, StoreHead, atBranch, byStore, titled, totalText, usd } from './CartParts';
 
 const firstName = (name) => String(name || 'A tech').trim().split(/\s+/)[0];
 
@@ -16,7 +16,7 @@ function Asked({ lines, busy, onDecide, onDecline }) {
       <div className="mb-2"><h3 className="order-cart-title">{titled(`${who} asked`, totalText(lines))}</h3></div>
       <StoreHead store={lines[0].store} right="" />
       <ul className="m-0 list-none p-0">{lines.map((line) => (
-        <CartRow key={line.requestId} photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={`${line.amountText || 'No amount'}, ${line.costCents == null ? 'no price' : usd(line.costCents)}${line.coming ? '. Already being bought' : ''}`} />
+        <CartRow key={line.requestId} photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={`${atBranch(`${line.amountText || 'No amount'}, ${line.costCents == null ? 'no price' : usd(line.costCents)}`, line)}${line.coming ? '. Already being bought' : ''}`} />
       ))}</ul>
       <div className="flex gap-2">
         <Button variant="ghost" className="flex-1" disabled={busy != null} aria-label={`Decline ${who}`} onClick={() => onDecline(ids, `Decline what ${who} asked for? It cannot be undone.`)}>Decline</Button>

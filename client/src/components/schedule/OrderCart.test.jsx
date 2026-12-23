@@ -206,4 +206,17 @@ describe('the order cart', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(posts()).toEqual([['/r-one/action', { action: 'cancel' }]]));
   });
+
+  it('orders at the branch that was picked, and says it on the order', async () => {
+    const pickup = { storeId: 's1', usual: '238', branches: [{ id: '238', name: 'Lakewood Ranch' }, { id: '9', name: 'Sarasota' }] };
+    lines = [line('a', 'Synthetic spray')];
+    orders = { orderStores: ['s1'], pickup, sent: [line('b', 'Synthetic dust', { state: 'ordering', branch: 'Sarasota' })] };
+    mount({ at: '/admin/schedule?cart=1' });
+    const pick = await screen.findByLabelText('Pick up at');
+    expect(pick.value).toBe('238');
+    fireEvent.change(pick, { target: { value: '9' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Order from North Supply/ }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/inventory/order-cart/order', { method: 'POST', body: JSON.stringify({ requestIds: ['r-a'], shownCents: 9400, branchId: '9' }) }));
+    expect(screen.getByText('1 \u00d7 78 fl oz, Sarasota')).toBeTruthy();
+  });
 });

@@ -90,8 +90,8 @@ function SopSheet({ procedure, onClose, D }) {
   </StopSheet>;
 }
 
-// `action`: the stop's own button beside the first SOP.
-export default function VisitProtocol({ card, D, action = null }) {
+// `action`: the stop's own button beside the first SOP. `reference`: what a technician may want to look up, above the buttons.
+export default function VisitProtocol({ card, D, action = null, reference = null }) {
   const [sheet, setSheet] = useState(null);
   const addons = card.protocol.addons;
   const lines = [{ name: addons.length ? card.strip?.program || 'Booked service' : 'Good to know', procedure: card.protocol.procedure, note: card.lineNote }, ...addons];
@@ -105,6 +105,7 @@ export default function VisitProtocol({ card, D, action = null }) {
           ? <TreeShrubFieldGuide guide={{ ...line.procedure.fieldGuide, mixRates: (line.procedure.fieldGuide.mixRates || []).map((row) => ({ ...row, onJobTab: onJobTab(row) })) }} mode="tech" safetyRules={line.procedure.safetyRules} products={products} />
           : <ProcedureText procedure={line.procedure} D={D} products={products} mixRates={(line.procedure.mixRates || []).filter((row) => !onJobTab(row))} />
         : <p>{line.note || 'No published procedure is available for this booked service.'}</p>}
+      {i === 0 && reference}
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
         {line.procedure && <button type="button" onClick={() => setSheet(line.procedure)} style={{ ...D.action, flex: 1 }}>SOP</button>}
         {i === 0 && action}

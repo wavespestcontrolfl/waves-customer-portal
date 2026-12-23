@@ -324,7 +324,7 @@ postgres('estimate sent ⇒ assessment closed (PostgreSQL, canonical completion)
     expect((await row(future)).status).toBe('confirmed');
   });
 
-  test('a running job timer leaves the assessment with its technician; the refusal rests, then the visit closes after the timer stops', async () => {
+  test('a running job timer leaves the assessment with its technician; and it closes on the next tick after the timer stops', async () => {
     const customerId = await customer();
     const visitId = await visit(customerId);
     const visitRow = await row(visitId);
@@ -335,16 +335,11 @@ postgres('estimate sent ⇒ assessment closed (PostgreSQL, canonical completion)
     const before = await mockPg('time_entries').where({ id: timerId }).first();
     expect(await closeAssessmentsWithSentEstimates({ conn: mockPg })).toEqual({ candidates: 1, closed: 0 });
     expect((await row(visitId)).status).toBe('on_site');
-    expect(await audits(visitId, AUDIT_REFUSED)).toEqual([expect.objectContaining({ metadata: expect.objectContaining({ code: 'visit_timer_running' }) })]);
+    expect(await audits(visitId, AUDIT_REFUSED)).toHaveLength(0);
     // Read-only on payroll.
     expect(await mockPg('time_entries').where({ id: timerId }).first()).toEqual(before);
-    // Resting: the next tick does not pick it, ask, or audit again.
     await mockPg('time_entries').where({ id: timerId }).update({ status: 'completed', clock_out: new Date(), duration_minutes: 40 });
-    expect(await closeAssessmentsWithSentEstimates({ conn: mockPg })).toEqual({ candidates: 0, closed: 0 });
-    expect(await audits(visitId, AUDIT_REFUSED)).toHaveLength(1);
-    // Six hours on, the timer long stopped: it closes.
-    const later = new Date(Date.now() + 7 * 3600000);
-    expect(await closeAssessmentsWithSentEstimates({ conn: mockPg, now: later, today: TODAY })).toEqual({ candidates: 1, closed: 1 });
+    expect(await closeAssessmentsWithSentEstimates({ conn: mockPg })).toEqual({ candidates: 1, closed: 1 });
     expect((await row(visitId)).status).toBe('completed');
   });
 
@@ -802,7 +797,104 @@ postgres('estimate sent ⇒ assessment closed (PostgreSQL, canonical completion)
     expect(await audits(startedVisit, AUDIT_REFUSED)).toHaveLength(0);
   });
 
-  test('gate off: nothing is read and nothing closes', async () => {
+  // A real service booked after the assessment closes it (owner 2026-12-23), whatever the estimate gate says.
+  describe('a booked service', () => {
+    beforeEach(() => { process.env.GATE_ESTIMATE_SENT_CLOSES_ASSESSMENT = 'false'; });
+    const book = (customerId, over = {}) => visit(customerId, {
+      status: 'confirmed', day: etDateString(addETDays(new Date(), 5)), serviceType: 'Fixture Pest Control Service', serviceId: null, ...over,
+    });
+    const sweep = () => closeAssessmentsWithSentEstimates({ conn: mockPg });
+
+    test.each([['one-time', {}], ['recurring', { is_recurring: true }]])('%s: closes the assessment quietly and leaves the booking alone', async (_name, over) => {
+      const customerId = await customer();
+      const assessment = await visit(customerId);
+      const booking = await book(customerId, over);
+      expect(await sweep()).toEqual({ candidates: 1, closed: 1 });
+      expect((await row(assessment)).status).toBe('completed');
+      expect((await row(booking)).status).toBe('confirmed');
+      expect(await audits(assessment, AUDIT_CLOSED)).toEqual([expect.objectContaining({ metadata: expect.objectContaining({ bookingId: booking }) })]);
+      expect(await audits(assessment, AUDIT_PAIRED)).toHaveLength(0);
+      await expectQuiet(customerId, assessment);
+      expect(await sweep()).toEqual({ candidates: 0, closed: 0 });
+    });
+
+    test('a missed assessment closes when the booking came on a later day; one still ahead stays', async () => {
+      const [missed, ahead] = [await customer(), await customer()];
+      const missedVisit = await visit(missed, { status: 'confirmed', day: YESTERDAY });
+      const aheadVisit = await visit(ahead, { status: 'confirmed', day: etDateString(addETDays(new Date(), 2)) });
+      await book(missed);
+      await book(ahead);
+      expect(await sweep()).toEqual({ candidates: 1, closed: 1 });
+      expect((await row(missedVisit)).status).toBe('completed');
+      expect((await row(aheadVisit)).status).toBe('confirmed');
+    });
+
+    test('a row that is no new sale closes nothing', async () => {
+      const parent = await book(await customer(), { is_recurring: true });
+      for (const over of [
+        { created_at: minutesAgo(60) }, // booked before the technician arrived
+        { status: 'cancelled' },
+        { status: 'pending', window_start: null }, // a complimentary or auto-seeded visit nobody has timed
+        { recurring_parent_id: parent, is_recurring: true }, // the series topped itself up
+        { is_callback: true },
+        { followup_included: true },
+        { reservation_expires_at: minutesAgo(-15) },
+        { serviceType: 'Waves Assessment', serviceId: assessmentCatalogId },
+      ]) {
+        const customerId = await customer();
+        const assessment = await visit(customerId);
+        await book(customerId, over);
+        expect([over, await sweep()]).toEqual([over, { candidates: 0, closed: 0 }]);
+        expect((await row(assessment)).status).toBe('on_site');
+      }
+    });
+
+    test('money on the assessment and a running timer keep it open', async () => {
+      const [priced, timed] = [await customer(), await customer()];
+      const pricedVisit = await visit(priced, { estimated_price: 75 });
+      const timedVisit = await visit(timed);
+      const { technician_id: technicianId } = await row(timedVisit);
+      await mockPg('time_entries').insert({ id: randomUUID(), technician_id: technicianId, entry_type: 'shift', status: 'active', staff_write_generation: ACTIVE_WRITE_GENERATION, clock_in: minutesAgo(120) });
+      await mockPg('time_entries').insert({ id: randomUUID(), technician_id: technicianId, entry_type: 'job', status: 'active', staff_write_generation: ACTIVE_WRITE_GENERATION, clock_in: minutesAgo(40), job_id: timedVisit });
+      await book(priced);
+      await book(timed);
+      expect(await sweep()).toEqual({ candidates: 1, closed: 0 });
+      expect([(await row(pricedVisit)).status, (await row(timedVisit)).status]).toEqual(['on_site', 'on_site']);
+    });
+
+    test('a booking cancelled between the read and the lock is refused under the lock', async () => {
+      const customerId = await customer();
+      const assessment = await visit(customerId);
+      const booking = await book(customerId);
+      mockRace.beforeClaim = () => mockPg('scheduled_services').where({ id: booking }).update({ status: 'cancelled' });
+      expect(await sweep()).toEqual({ candidates: 1, closed: 0 });
+      expect((await row(assessment)).status).toBe('on_site');
+      // Refused by the rule, not by a crash.
+      expect((await audits(assessment, AUDIT_REFUSED)).map((a) => a.metadata.code)).not.toContain('error');
+    });
+
+    test('two assessments, each followed by its own booking: both close', async () => {
+      const customerId = await customer();
+      const daysAgo = (n) => addETDays(new Date(), -n);
+      const first = await visit(customerId, { status: 'confirmed', day: etDateString(daysAgo(6)) });
+      await book(customerId, { created_at: daysAgo(4) });
+      const second = await visit(customerId, { status: 'confirmed', day: etDateString(daysAgo(2)) });
+      await book(customerId);
+      expect(await sweep()).toEqual({ candidates: 2, closed: 2 });
+      expect([(await row(first)).status, (await row(second)).status]).toEqual(['completed', 'completed']);
+    });
+
+    test('one booking closes the newest assessment only', async () => {
+      const customerId = await customer();
+      const older = await visit(customerId, { status: 'confirmed', day: etDateString(addETDays(new Date(), -3)) });
+      const newer = await visit(customerId);
+      await book(customerId);
+      expect(await sweep()).toEqual({ candidates: 1, closed: 1 });
+      expect([(await row(older)).status, (await row(newer)).status]).toEqual(['confirmed', 'completed']);
+    });
+  });
+
+  test('gate off: an estimate closes nothing', async () => {
     process.env.GATE_ESTIMATE_SENT_CLOSES_ASSESSMENT = 'false';
     const customerId = await customer();
     const visitId = await visit(customerId);

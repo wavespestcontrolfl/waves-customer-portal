@@ -9,7 +9,10 @@ import {
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PostList from "./blog/PostList";
 import PostByline from "./blog/PostByline";
+import PostSuggestions from "./blog/PostSuggestions";
+import PostPending from "./blog/PostPending";
 import { PostBasics, PostContent } from "./blog/PostDetails";
+import { EditorActions, PublishPanel } from "./blog/PostPublish";
 
 // Content Engine is folded into this page as the Autopilot tab rather than
 // living as its own Marketing nav item; rendered `embedded` so its own
@@ -29,51 +32,13 @@ const D = {
   green: "var(--waves-ring-quality, #047857)",
   amber: "var(--waves-tint-warn-ink, #92400e)",
   red: "var(--waves-ring-alert, #c8312f)",
-  redBg: "var(--waves-tint-alert-bg, #fef2f2)",
-  redBorder: "var(--waves-tint-alert-border, #fecaca)",
   orange: "var(--waves-ring-reports, #b45309)",
   text: "var(--text-primary, #1b2c5b)",
   muted: "var(--text-secondary, #475569)",
-  white: "var(--surface-primary, #ffffff)",
-  purple: "var(--waves-ocean, #065a8c)",
   heading: "var(--waves-navy, #1b2c5b)",
-  inputBorder: "var(--border-strong, #bfd2e2)",
-  gold: "var(--waves-gold, #ffd700)",
-  goldBorder: "var(--waves-gold-border, #e0bd00)",
-  goldInk: "var(--waves-gold-ink, #04395e)",
-  ice: "var(--waves-ice, #e3f5fd)",
-  iceBorder: "var(--waves-ice-border, #b8e3fa)",
 };
-const btnAction = { padding: "10px 18px", minHeight: 44, borderRadius: 10, border: `1px solid ${D.goldBorder}`, background: D.gold, color: D.goldInk, fontSize: 14, fontWeight: 600, cursor: "pointer" };
-const btnQuiet = { padding: "8px 14px", minHeight: 44, borderRadius: 10, border: "1px solid transparent", background: "transparent", color: D.muted, fontSize: 14, fontWeight: 500, cursor: "pointer" };
-const btnChoice = (active) => ({ padding: "6px 14px", minHeight: 44, borderRadius: 10, fontSize: 14, fontWeight: active ? 600 : 500, cursor: "pointer", border: `1px solid ${active ? D.iceBorder : D.inputBorder}`, background: active ? D.ice : D.card, color: D.teal });
 const MONO = "'JetBrains Mono', monospace";
 const HUB_BLOG_TARGET_SITES = ["wavespestcontrol.com"];
-const BLOG_TOKEN_STYLES = `
-  .admin-blog-token-scope button {
-    font-weight: 500;
-    font-size: 14px;
-  }
-  .admin-blog-token-scope button:disabled { opacity: 0.55; cursor: not-allowed; }
-  .admin-blog-token-scope .admin-blog-generate:disabled {
-    border-color: ${D.border} !important;
-    background: ${D.bg} !important;
-    color: ${D.text} !important;
-  }
-  @media (max-width: 639px) {
-    .admin-blog-token-scope button,
-    .admin-blog-token-scope input,
-    .admin-blog-token-scope select {
-      min-height: 44px;
-    }
-  }
-`;
-const TOKEN_SCOPED_TABS = new Set(["audit"]);
-
-function blogTokenScopeClass(tab) {
-  return TOKEN_SCOPED_TABS.has(tab) ? "admin-blog-token-scope" : undefined;
-}
-
 async function parseAdminResponse(response) {
   const text = await response.text();
   let data = {};
@@ -135,19 +100,6 @@ function serverOwnedFields(row) {
   );
 }
 
-// Save Draft writes only the portal row. Once a post has a PR or a live
-// page, the site keeps its own copy, so the editor says where a saved edit
-// stops instead of letting a merge ship the older text silently.
-const SAVE_STOPS_AT_PORTAL = {
-  pr_open:
-    "Saved edits do not update this preview. Approving it publishes the preview as it is.",
-  merged:
-    "Saved edits stay in the portal until you click Publish Update (preview). No need to unpublish the live page.",
-  live: "Saved edits stay in the portal until you click Publish Update (preview). No need to unpublish the live page.",
-  unpublish_pending:
-    "Saved edits do not reach the site. This post is being removed.",
-};
-
 function Card({ children, style }) {
   return (
     <div
@@ -182,7 +134,7 @@ const toArray = (v) => {
   return [];
 };
 
-function PostEditor({ post, onBack, onUpdate }) {
+function PostEditor({ post, onUpdate }) {
   const { ask, dialog, inform } = useAdminDialogs();
   const [editing, setEditing] = useState(post);
   const [astroPublishing, setAstroPublishing] = useState(false);
@@ -418,13 +370,6 @@ function PostEditor({ post, onBack, onUpdate }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {dialog}
-      {" "}
-      <button
-        onClick={onBack}
-        style={{ ...btnQuiet, alignSelf: "flex-start" }}
-      >
-        {"←"} Back
-      </button>
       <PostBasics post={editing} onChange={patch} />
       <PostByline
         post={editing}
@@ -434,145 +379,12 @@ function PostEditor({ post, onBack, onUpdate }) {
         onChange={patch}
       />
       <PostContent post={editing} onChange={patch} />
-      {/* Optimization Suggestions */}
-      {optimization && !optimization.parse_error && (
-        <Card>
-          {" "}
-          <div
-            style={{
-              fontSize: 15,
-              fontWeight: 500,
-              color: D.amber,
-              marginBottom: 12,
-            }}
-          >
-            Optimization Suggestions
-          </div>
-          {optimization.suggested_title && (
-            <div
-              style={{
-                padding: "8px 12px",
-                background: D.bg,
-                borderRadius: 6,
-                marginBottom: 8,
-              }}
-            >
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted }}>
-                Suggested Title
-              </div>{" "}
-              <div style={{ fontSize: 14, color: D.heading }}>
-                {optimization.suggested_title}
-              </div>{" "}
-            </div>
-          )}
-          {optimization.suggested_meta && (
-            <div
-              style={{
-                padding: "8px 12px",
-                background: D.bg,
-                borderRadius: 6,
-                marginBottom: 8,
-              }}
-            >
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted }}>
-                Suggested Meta
-              </div>{" "}
-              <div style={{ fontSize: 14, color: D.text }}>
-                {optimization.suggested_meta}
-              </div>{" "}
-            </div>
-          )}
-          {optimization.suggested_keyword && (
-            <div
-              style={{
-                padding: "8px 12px",
-                background: D.bg,
-                borderRadius: 6,
-                marginBottom: 8,
-              }}
-            >
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted }}>
-                Suggested Keyword
-              </div>{" "}
-              <div style={{ fontSize: 14, color: D.teal }}>
-                {optimization.suggested_keyword}
-              </div>{" "}
-            </div>
-          )}
-          {(optimization.seo_improvements || []).length > 0 && (
-            <div
-              style={{
-                padding: "8px 12px",
-                background: D.bg,
-                borderRadius: 6,
-                marginBottom: 8,
-              }}
-            >
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted, marginBottom: 4 }}>
-                SEO Improvements
-              </div>
-              {optimization.seo_improvements.map((s, i) => (
-                <div
-                  key={i}
-                  style={{ fontSize: 14, color: D.text, marginBottom: 2 }}
-                >
-                  {"•"} {s}
-                </div>
-              ))}
-            </div>
-          )}
-          {(optimization.missing_internal_links || []).length > 0 && (
-            <div
-              style={{
-                padding: "8px 12px",
-                background: D.bg,
-                borderRadius: 6,
-                marginBottom: 8,
-              }}
-            >
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted, marginBottom: 4 }}>
-                Add Internal Links
-              </div>
-              {optimization.missing_internal_links.map((l, i) => (
-                <div
-                  key={i}
-                  style={{ fontSize: 14, color: D.text, marginBottom: 2 }}
-                >
-                  "<span style={{ color: D.teal }}>{l.anchor_text}</span>" →{" "}
-                  {l.url}
-                </div>
-              ))}
-            </div>
-          )}
-          {optimization.estimated_new_score && (
-            <div
-              style={{
-                fontSize: 14,
-                color: D.green,
-                marginTop: 8,
-                fontWeight: 500,
-              }}
-            >
-              Estimated new SEO score: {optimization.estimated_new_score}/100
-            </div>
-          )}
-          <button
-            onClick={applyOptimization}
-            style={{ ...btnAction, marginTop: 12 }}
-          >
-            Apply Meta + Keyword to Draft
-          </button>{" "}
-        </Card>
-      )}
+      <PostSuggestions suggestions={optimization} onApply={applyOptimization} />
       {/* Astro publish state + actions */}
       {editing.content && (
-        <AstroPublishPanel
+        <PublishPanel
           post={editing}
+          refreshError={refreshError}
           onPublish={handlePublishAstro}
           onMerge={handleMergeAstro}
           onRefresh={handleRefreshAstro}
@@ -583,324 +395,15 @@ function PostEditor({ post, onBack, onUpdate }) {
           unpublishing={astroUnpublishing}
         />
       )}
-      {refreshError && (
-        <p role="alert" style={{ margin: 0, fontSize: 14, color: D.red }}>
-          Couldn't refresh the publish status: {refreshError}
-        </p>
-      )}
-      {SAVE_STOPS_AT_PORTAL[editing.astro_status] && (
-        <p style={{ margin: 0, fontSize: 14, color: D.muted }}>
-          {SAVE_STOPS_AT_PORTAL[editing.astro_status]}
-        </p>
-      )}
-      {/* Actions */}
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {" "}
-        <button onClick={handleSave} style={btnAction}>
-          Save
-        </button>
-        {/* Share only for LIVE posts — the server enforces the same gate
-            (409 otherwise): sharing a draft/pending post publishes a dead
-            404 link to every enabled platform. */}
-        {editing.astro_status === "live" && (
-          <button
-            onClick={() => handleShareSocial()}
-            disabled={sharing}
-            style={{ ...btnAction, opacity: sharing ? 0.5 : 1 }}
-          >
-            {sharing ? "Sharing..." : "Share to Social Media"}
-          </button>
-        )}
-      </div>{" "}
+      <EditorActions
+        status={editing.astro_status}
+        sharing={sharing}
+        onSave={() => handleSave()}
+        onShare={() => handleShareSocial()}
+      />
     </div>
   );
 }
-
-// ─── Astro publish panel ───────────────────────────────────────────
-// Visual state machine for the blog → GitHub PR → Cloudflare preview →
-// merge → live pipeline. Reads `astro_status` on the post and surfaces
-// the next actionable step only.
-function AstroPublishPanel({
-  post,
-  onPublish,
-  onMerge,
-  onRefresh,
-  onUnpublish,
-  publishing,
-  merging,
-  refreshing,
-  unpublishing,
-}) {
-  const status = post.astro_status || "draft";
-  const pill = ASTRO_PILLS[status] || ASTRO_PILLS.draft;
-
-  return (
-    <Card>
-      {" "}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-          flexWrap: "wrap",
-        }}
-      >
-        {" "}
-        <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            fontSize: 14,
-            fontWeight: 500,
-            color: pill.fg,
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-          }}
-        >
-          {" "}
-          <span
-            data-qa="blog-status-dot"
-            style={{
-              width: 5,
-              height: 5,
-              boxSizing: "border-box",
-              borderRadius: 999,
-              background: pill.filled ? pill.dot : "transparent",
-              border: pill.filled ? "none" : `1px solid ${pill.dot}`,
-              display: "inline-block",
-            }}
-          />
-          {pill.label}
-        </div>
-        {post.astro_pr_number && (
-          <div style={{ fontSize: 14, color: D.muted }}>
-            PR #{post.astro_pr_number}
-          </div>
-        )}
-        {post.astro_branch_name && (
-          <div style={{ fontSize: 14, color: D.muted, fontFamily: MONO }}>
-            {post.astro_branch_name}
-          </div>
-        )}
-        <div style={{ flex: 1 }} />
-        {status === "draft" && (
-          <button
-            onClick={onPublish}
-            disabled={publishing}
-            style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
-          >
-            {publishing ? "Opening PR…" : "Publish to Astro (preview)"}
-          </button>
-        )}
-        {(status === "pr_open" || status === "build_failed") && (
-          <>
-            {post.astro_preview_url && (
-              <a
-                href={post.astro_preview_url}
-                target="_blank"
-                rel="noreferrer"
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: 10,
-                  border: `1px solid ${D.inputBorder}`,
-                  color: D.teal,
-                  fontSize: 14,
-                  textDecoration: "none",
-                }}
-              >
-                Open Preview
-              </a>
-            )}
-            <button
-              onClick={onRefresh}
-              disabled={refreshing}
-              style={{ ...btnAction, opacity: refreshing ? 0.5 : 1 }}
-            >
-              {refreshing ? "Checking…" : "Refresh status"}
-            </button>
-            {status === "pr_open" && (
-              <button
-                onClick={onMerge}
-                disabled={merging}
-                style={{ ...btnAction, opacity: merging ? 0.5 : 1 }}
-              >
-                {merging ? "Merging…" : "Approve & Go Live"}
-              </button>
-            )}
-            {status === "build_failed" && (
-              <button
-                onClick={onPublish}
-                disabled={publishing}
-                style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
-              >
-                {publishing ? "Retrying…" : "Retry"}
-              </button>
-            )}
-          </>
-        )}
-        {status === "merged" && (
-          <>
-            {" "}
-            <div style={{ fontSize: 14, color: D.muted }}>
-              Merged. Live build in progress.
-            </div>
-            {post.astro_live_url && (
-              <a
-                href={post.astro_live_url}
-                target="_blank"
-                rel="noreferrer"
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: 10,
-                  border: `1px solid ${D.green}`,
-                  color: D.green,
-                  fontSize: 14,
-                  textDecoration: "none",
-                  fontWeight: 500,
-                }}
-              >
-                Expected Live URL
-              </a>
-            )}
-            <button
-              onClick={onRefresh}
-              disabled={refreshing}
-              style={{ ...btnAction, opacity: refreshing ? 0.5 : 1 }}
-            >
-              Refresh
-            </button>{" "}
-            <button
-              onClick={onPublish}
-              disabled={publishing || unpublishing}
-              style={{ ...btnAction, opacity: publishing || unpublishing ? 0.5 : 1 }}
-            >
-              {publishing ? "Opening Update PR…" : "Publish Update (preview)"}
-            </button>{" "}
-            <button
-              onClick={onUnpublish}
-              disabled={publishing || unpublishing}
-              style={{ ...btnQuiet, opacity: publishing || unpublishing ? 0.5 : 1 }}
-            >
-              {unpublishing ? "Opening revert PR…" : "Unpublish"}
-            </button>{" "}
-          </>
-        )}
-        {status === "live" && (
-          <>
-            {post.astro_live_url && (
-              <a
-                href={post.astro_live_url}
-                target="_blank"
-                rel="noreferrer"
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: 10,
-                  border: `1px solid ${D.green}`,
-                  color: D.green,
-                  fontSize: 14,
-                  textDecoration: "none",
-                  fontWeight: 500,
-                }}
-              >
-                View Live
-              </a>
-            )}
-            <button
-              onClick={onPublish}
-              disabled={publishing || unpublishing}
-              style={{ ...btnAction, opacity: publishing || unpublishing ? 0.5 : 1 }}
-            >
-              {publishing ? "Opening Update PR…" : "Publish Update (preview)"}
-            </button>{" "}
-            <button
-              onClick={onUnpublish}
-              disabled={publishing || unpublishing}
-              style={{ ...btnQuiet, opacity: publishing || unpublishing ? 0.5 : 1 }}
-            >
-              {unpublishing ? "Opening revert PR…" : "Unpublish"}
-            </button>{" "}
-          </>
-        )}
-        {status === "unpublish_pending" && (
-          <>
-            {" "}
-            <button
-              onClick={onRefresh}
-              disabled={refreshing}
-              style={{ ...btnAction, opacity: refreshing ? 0.5 : 1 }}
-            >
-              {refreshing ? "Checking…" : "Refresh status"}
-            </button>{" "}
-            <button
-              onClick={onMerge}
-              disabled={merging}
-              style={{ ...btnAction, opacity: merging ? 0.5 : 1 }}
-            >
-              {merging ? "Removing…" : "Approve & Remove"}
-            </button>{" "}
-          </>
-        )}
-        {status === "publish_failed" && (
-          <button
-            onClick={onPublish}
-            disabled={publishing}
-            style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
-          >
-            {publishing ? "Retrying…" : "Retry"}
-          </button>
-        )}
-      </div>
-      {post.astro_publish_error &&
-        (status === "publish_failed" || status === "build_failed" || status === "live" || status === "merged") && (
-          <div
-            style={{
-              marginTop: 10,
-              padding: 10,
-              borderRadius: 10,
-              background: D.redBg,
-              border: `1px solid ${D.redBorder}`,
-              color: D.red,
-              fontSize: 14,
-              fontFamily: MONO,
-            }}
-          >
-            {post.astro_publish_error}
-          </div>
-        )}
-    </Card>
-  );
-}
-
-const ASTRO_PILLS = {
-  draft: { label: "DRAFT", fg: D.muted, dot: D.muted, filled: false },
-  pr_open: {
-    label: "PREVIEW OPEN",
-    fg: D.heading,
-    dot: D.heading,
-    filled: true,
-  },
-  build_failed: {
-    label: "BUILD FAILED",
-    fg: D.red,
-    dot: D.red,
-    filled: true,
-  },
-  merged: { label: "MERGED", fg: D.muted, dot: D.muted, filled: false },
-  live: { label: "LIVE", fg: D.muted, dot: D.muted, filled: false },
-  publish_failed: {
-    label: "PUBLISH FAILED",
-    fg: D.red,
-    dot: D.red,
-    filled: true,
-  },
-  unpublish_pending: {
-    label: "UNPUBLISH PENDING",
-    fg: D.text,
-    dot: D.text,
-    filled: false,
-  },
-};
 
 // =========================================================================
 // AUDIT TAB
@@ -1319,6 +822,12 @@ const LEGACY_POST_TAB = {
   ideas: "draft",
 };
 
+const statusSections = (counts) =>
+  POST_STATUSES.map(({ key, label }) => ({
+    key,
+    label: counts[key] == null ? label : `${label} (${counts[key]})`,
+  }));
+
 // The calendar is the same one Social › Posts shows, so an old ?tab=calendar link opens it there.
 export default function BlogRoute() {
   const [searchParams] = useSearchParams();
@@ -1453,53 +962,32 @@ function BlogPage() {
   }, [tab]);
 
   if (postId) {
+    const ready = selectedPost && String(selectedPost.id).toLowerCase() === postId.toLowerCase();
     return (
-      <div className="admin-blog-token-scope">
-        <style>{BLOG_TOKEN_STYLES}</style>
-        <AdminCommandHeader title="Content editor" icon={Newspaper} />
-        {postError ? (
-          <div role="alert" style={{ padding: 20, fontSize: 14, color: D.red }}>
-            <p>Couldn't load this post — {postError}</p>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              <button
-                type="button"
-                onClick={() => setPostRetry((value) => value + 1)}
-                style={btnAction}
-              >
-                Retry
-              </button>
-              <button
-                type="button"
-                onClick={() => openPost(null)}
-                style={btnQuiet}
-              >
-                Back
-              </button>
-            </div>
-          </div>
-        ) : selectedPost &&
-          String(selectedPost.id).toLowerCase() === postId.toLowerCase() ? (
+      <>
+        <AdminCommandHeader
+          title="Content editor"
+          icon={Newspaper}
+          action={{ label: "Back", variant: "ghost", onClick: () => openPost(null) }}
+        />
+        {ready && !postError ? (
           <PostEditor
             key={postId}
             post={selectedPost}
-            onBack={() => openPost(null)}
             onUpdate={() => openPost(null)}
           />
         ) : (
-          <p
-            role="status"
-            style={{ padding: 20, fontSize: 14, color: D.muted }}
-          >
-            Loading post…
-          </p>
+          <PostPending
+            error={postError}
+            onRetry={() => setPostRetry((value) => value + 1)}
+          />
         )}
-      </div>
+      </>
     );
   }
 
   return (
-    <div className={blogTokenScopeClass(tab)}>
-      <style>{BLOG_TOKEN_STYLES}</style>{" "}
+    <>
       <AdminCommandHeader
         title="Blog"
         icon={Newspaper}
@@ -1508,50 +996,29 @@ function BlogPage() {
         onSectionChange={setTab}
         ariaLabel="Blog section"
         navGridClassName="grid-cols-2"
+        secondarySections={tab === "posts" ? statusSections(counts) : []}
+        secondaryActiveKey={postStatus}
+        onSecondaryChange={setPostStatus}
+        secondaryAriaLabel="Post status"
+        secondaryNavGridClassName="grid-cols-2"
       />
       {tab === "audit" ? (
         <AuditTab />
       ) : tab === "autopilot" ? (
         <Suspense
           fallback={
-            <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-              Loading autopilot...
-            </div>
+            <p className="m-0 py-8 text-center text-14 text-ink-secondary">Loading autopilot...</p>
           }
         >
           <AutonomousContentReviewPage embedded />
         </Suspense>
       ) : (
-        <>
-          <div
-            className="u-mobile-slider flex flex-wrap"
-            style={{
-              gap: 8,
-              marginBottom: 16,
-            }}
-          >
-            {POST_STATUSES.map((s) => {
-              const active = postStatus === s.key;
-              return (
-                <button
-                  key={s.key}
-                  type="button"
-                  onClick={() => setPostStatus(s.key)}
-                  style={btnChoice(active)}
-                >
-                  {s.label}
-                  {counts[s.key] != null ? ` (${counts[s.key]})` : ""}
-                </button>
-              );
-            })}
-          </div>
-          <PostList
-            key={postStatus}
-            status={postStatus}
-            onSelectPost={openPost}
-          />
-        </>
+        <PostList
+          key={postStatus}
+          status={postStatus}
+          onSelectPost={openPost}
+        />
       )}
-    </div>
+    </>
   );
 }

@@ -33,6 +33,7 @@ const { treeShrubFieldGuide } = require('./tree-shrub-field-guide');
 const { asInstruction } = require('../config/protocol-step-instructions');
 const { resolveCatalogProductForName } = require('./completion-product-defaults');
 const { reviewedWeather, checkReviewedWeatherSources } = require('./product-label-weather');
+const { stopReference } = require('./stop-reference');
 const { getHourlyRainOutlook } = require('./weather-forecast');
 const { heatSafetyFromRows } = require('./heat-index');
 // The classifier that stamps service_records.service_line — a callback
@@ -2497,7 +2498,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   attachMixCalibrationWarnings(procedureEntries, tank, facts.rig, systems);
   applyPestBand(procedureEntries, pestSizing);
   // One entry per catalog product: a host's line and an add-on's line of the same product are two cards, one spray check.
-  const products = mergeSprayCheckProducts(new Map(lines.map((l) => [l.product.id, l.product])).values(), procedureEntries, catalog);
+  const products = mergeSprayCheckProducts([...new Map(lines.map((l) => [l.product.id, l.product])).values()], procedureEntries, catalog);
   // Limits are judged from the appointment start (now once the window has
   // begun): a 3 pm stop opened at 8 am is checked against the 3 pm hours.
   const labelSources = await checkReviewedWeatherSources(products);
@@ -2527,9 +2528,10 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     // the never-fatal read live in truck-kit.js).
     return require('./truck-kit').addReadinessToolIssue(readiness, facts, dbh);
   }
-  const [awayWatch, packSizes] = await Promise.all([
+  const [awayWatch, packSizes, reference] = await Promise.all([
     awayWatchCardLines(dbh, serviceId),
     loadPackSizes(dbh, products.map((p) => p.id)),
+    stopReference(facts, procedure, dbh),
   ]);
   // A chemical area add-on's card also says how many applications of its product the property has had in 12 months.
   const cards = await attachProductFacts(await require('./area-addon-limits').attachLimitUse(
@@ -2573,7 +2575,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     planBlocks: blocks,
     // A lawn visit at the primary home: the grass type and size box at the top of the Job tab.
     lawnGrass,
-    ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure }),
+    ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure }), ...reference,
   };
 }
 
