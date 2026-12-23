@@ -291,6 +291,9 @@ const FIXTURES = {
   "/admin/leads/analytics/lost": { reasons: [] },
   "/admin/leads/analytics/quote-paths": { rows: [] },
   "/admin/consultations/stats": { booked: 0 },
+  "/admin/dashboard/calls-this-month": { start: "2026-12-01", total: 0, sources: [] },
+  "/admin/call-recordings/stats": { processing: 0 },
+  "/ai/admin/calls/route-calibration": { total: 0, byAction: [] },
   "/admin/dashboard/lead-funnel": {
     period: { label: "Month to Date" },
     sources: [

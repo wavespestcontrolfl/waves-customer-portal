@@ -638,7 +638,7 @@ export default function useEmailEditor(userId) {
 
   const handleAiDraft = async (email, isSelected) => {
     if (!email || drafting || replyBusy(email.id)) return;
-    const replyRevision = nextReplyRevision(draftSession, email.id);
+    const typed = draftSession.drafts.replies[email.id], replyRevision = nextReplyRevision(draftSession, email.id);
     const current = () => draftSession.replyRevisions[email.id] === replyRevision;
     setDrafting(email.id);
     setDraftResult(null);
@@ -652,7 +652,7 @@ export default function useEmailEditor(userId) {
       if (d?.error || typeof d?.reply_draft !== "string" || !d.reply_draft.trim()) throw new Error("Draft unavailable");
       if (current()) {
         setReplyDraft(email.id, d.reply_draft);
-        if (isSelected(email.id)) setDraftResult(d);
+        if (isSelected(email.id)) setDraftResult({ ...d, replyId: email.id, typed });
       }
     } catch {
       if (current() && isSelected(email.id)) setDraftResult({ error: true, messageId: email.id, revision: replyRevision });

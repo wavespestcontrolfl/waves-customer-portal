@@ -2,11 +2,13 @@
 import React from 'react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render as rtlRender, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { etDateString, addETDays } from '../../lib/timezone';
+import { adminFetch } from '../../utils/admin-fetch';
 import RouteFocus, { PendingDayControls, selectRouteFocus } from './RouteFocus';
 
+vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
 const render = (ui) => rtlRender(ui, { wrapper: MemoryRouter });
 
 const TODAY = etDateString(new Date());
@@ -44,7 +46,13 @@ const BASE_PROPS = {
   onGo: vi.fn(),
   onArrive: vi.fn(),
   onProtocol: vi.fn(),
+  onOpenDetails: vi.fn(),
+  staffId: 'tech-1',
 };
+
+beforeEach(() => {
+  adminFetch.mockReset().mockResolvedValue({ brief: null });
+});
 
 afterEach(() => {
   cleanup();
@@ -286,6 +294,47 @@ describe('the phone card has one main button', () => {
     render(<RouteFocus {...BASE_PROPS} services={[{ ...NEXT, address: '' }]} />);
     expect(mainButton().tagName).toBe('BUTTON');
     expect(screen.queryByRole('link', { name: 'Map only' })).toBeNull();
+  });
+});
+
+describe('the brief on the phone card', () => {
+  const STOP = {
+    ...BASE_STOP, scheduledDate: TODAY, billingLane: { prediction: { kind: 'invoice', amount: 117 }, openBalance: 45 },
+    propertyAlerts: [{ type: 'gate', text: 'Gate: #4812' }, { type: 'pet', text: 'Dog in backyard' }],
+  };
+  const FACTS = {
+    customer_asked: { items: [{ kind: 'booking', at: null, text: 'Ants by the pool cage' }] },
+    past_visits: [{ date: '2026-09-14', type: 'Pest Control', notes: 'Treated lanai', products: [], callback: false }],
+  };
+  const row = (label) => screen.getByText(label, { selector: 'dt' }).nextElementSibling;
+
+  it('shows how to get in, notes, the request, the last visit and what to collect', async () => {
+    adminFetch.mockResolvedValue({ brief: null, facts: FACTS });
+    render(<RouteFocus {...BASE_PROPS} services={[STOP]} />);
+    await waitFor(() => expect(row('Asked')).toHaveTextContent('Ants by the pool cage'));
+    expect(row('Get in')).toHaveTextContent('#4812');
+    expect(screen.getByText('Dog in backyard')).toBeInTheDocument();
+    expect(row('Last visit')).toHaveTextContent('Sep 14. Treated lanai');
+    expect(row('Collect')).toHaveTextContent('$45');
+    // Opening by itself, the card must not mark the customer's photos as seen.
+    expect(adminFetch).toHaveBeenCalledExactlyOnceWith('/admin/schedule/svc-1/visit-brief?peek=1');
+  });
+
+  it('keeps the day-feed rows when the brief cannot load, and says so under Everything else', async () => {
+    adminFetch.mockRejectedValue(new Error('offline'));
+    render(<RouteFocus {...BASE_PROPS} services={[STOP]} />);
+    expect(row('Get in')).toHaveTextContent('#4812');
+    fireEvent.click(screen.getByRole('button', { name: 'Everything else' }));
+    expect(await screen.findByText('Some of this visit could not load.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Full brief' })).toHaveAttribute('href', '/admin/today?visit=row%3Asvc-1');
+  });
+
+  it("never shows one stop's answer on another", async () => {
+    adminFetch.mockImplementation((url) => (url.includes('svc-1') ? Promise.resolve({ facts: FACTS }) : new Promise(() => {})));
+    const { rerender } = render(<RouteFocus {...BASE_PROPS} services={[STOP]} />);
+    await waitFor(() => expect(row('Asked')).toBeInTheDocument());
+    rerender(<RouteFocus {...BASE_PROPS} services={[{ ...STOP, id: 'svc-2', customerId: 'c2' }]} />);
+    expect(screen.queryByText('Ants by the pool cage')).toBeNull();
   });
 });
 

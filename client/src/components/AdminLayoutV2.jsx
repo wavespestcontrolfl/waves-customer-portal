@@ -56,6 +56,7 @@ import { useTechNavigationLock } from "./tech/TechNavigationLock";
 import { AdminPortalShellContext } from "./tech/fieldPortal";
 import useStaffSession from "../hooks/useStaffSession";
 import { CustomerSmsProvider } from "./admin/customer360/CustomerSmsPanel";
+import { usesOfficeMessages } from "../hooks/useStaffRole";
 
 
 // Alert red (owner ruling 2026-09-07, DECISIONS.md): an unread inbound text is
@@ -247,9 +248,13 @@ function AdminCallScreenPopSlot({ sessionReady, user, isMobile }) {
   return <CallScreenPop isMobile={isMobile} />;
 }
 
+// A technician who may use office messages also texts a number with no customer, still as a technician.
 function staffSmsSession(sessionReady, user) {
   const isAdmin = Boolean(sessionReady && user?.role === "admin");
-  return { isAdmin, markReadOnOpen: isAdmin, userId: sessionReady ? (user?.id ?? null) : null };
+  return {
+    isAdmin, textsUnknownNumbers: Boolean(sessionReady && usesOfficeMessages(user)), markReadOnOpen: isAdmin,
+    userId: sessionReady ? (user?.id ?? null) : null,
+  };
 }
 
 function isDictationRecordingActive() {
@@ -470,9 +475,7 @@ export default function AdminLayoutV2({ pageBoundary }) {
     <AdminPortalShellContext.Provider value="admin-shell-v2"><IntelligenceBarPageDataProvider pathname={location.pathname}>
     <AdminNavigationProvider key={user?.id || 'unverified'} user={user} enabled={sessionReady} agentEstimateEnabled={agentEstimateEnabled}>
     <CustomerSmsProvider
-      isAdmin={smsSession.isAdmin}
-      markReadOnOpen={smsSession.markReadOnOpen}
-      userId={smsSession.userId}
+      {...smsSession}
       routePathname={location.pathname}
       routeKey={routeKey}
       navigationType={navigationType}
