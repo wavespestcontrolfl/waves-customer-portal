@@ -691,7 +691,7 @@ async function rescueSpamFolder(now = new Date()) {
             {
               icon: '⚠️',
               link: '/admin/email',
-              bellDefault: true, metadata: { gmail_message_id: m.id },
+              metadata: { gmail_message_id: m.id },
             },
           );
           if (!reviewBell) throw new Error('email_rescue_review notification insert failed');
@@ -993,7 +993,7 @@ async function collectApprovedCleanupSummary(now = new Date(), limit = 5) {
 
 // Mail of the last day that went straight to Trash because its sender is blocked: nothing else reports it.
 async function collectBlockedMailSummary(now = new Date()) {
-  const rows = await db('emails').where('auto_action', 'blocked_sender_trashed').where('received_at', '>=', addETDaysAtWallClock(now, -1))
+  const rows = await db('emails').where({ auto_action: 'blocked_sender_trashed', classification: 'spam' }).where('received_at', '>=', addETDaysAtWallClock(now, -1))
     .orderBy('received_at', 'desc').select('from_name', 'from_address');
   return { total: rows.length, senders: [...new Set(rows.map((row) => row.from_name || row.from_address))].slice(0, 5) };
 }
