@@ -20,11 +20,12 @@ const EMPTY = { key: '', byService: {}, failed: false };
 
 // `peek` reads the brief without marking the customer's photos as seen: the card opens by itself.
 function useStopBriefs(services) {
-  const key = services.map((s) => `${s.id}:${s.customerId || ''}`).join('|');
+  // A visit moved to another of the customer's homes is asked about again.
+  const key = JSON.stringify(services.map((s) => [s.id, s.customerId, s.propertyId, s.address]));
   const [state, setState] = useState(EMPTY);
   useEffect(() => {
     let live = true;
-    const ids = key.split('|').map((part) => part.split(':')[0]);
+    const ids = JSON.parse(key).map(([id]) => id);
     Promise.allSettled(ids.map((id) => adminFetch(`/admin/schedule/${encodeURIComponent(id)}/visit-brief?peek=1`))).then((results) => {
       if (!live) return;
       const byService = {};
@@ -68,7 +69,7 @@ function briefRows(services, memberBits) {
   return [
     accessRow(primary),
     ...visitNoteRows(primary),
-    asked && { key: 'asked', label: 'Asked', text: asked.text, clamp: true },
+    asked && { key: 'asked', label: 'Asked', text: asked.accountWide ? `May be about another home: ${asked.text}` : asked.text, clamp: true },
     lastVisitRow(primary, memberBits),
     moneyRow(services),
   ].filter(Boolean);
