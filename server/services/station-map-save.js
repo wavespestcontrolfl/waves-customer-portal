@@ -6,6 +6,7 @@
 // rejected: they belong to the completion. This write IS the primary action, so it
 // runs in its own transaction and fails loudly.
 const TermiteStations = require('./termite-stations');
+const { stationRosterMatches } = require('./visit-station-facts');
 
 const CAP = TermiteStations.MAX_ACTIVE_STATIONS;
 
@@ -25,10 +26,23 @@ function validated({ stations, program: requested }) {
   return { entries: stations, program };
 }
 
+const rosterChanged = () => refusal(409, 'station_roster_changed', 'The stations on this property changed, so they are loaded again. Check the map.');
+
+// The map the tech edited must still be the property's: the same active stations, and
+// the same next number (a new pin showed the number it would get). Read under the
+// roster lock, which every add, move and retire takes, so nothing lands in between.
+async function assertRosterSeen(trx, { customerId, program, seen }) {
+  await TermiteStations.lockStationRoster(trx, customerId, program);
+  const rows = await trx('termite_stations').where({ customer_id: customerId, program }).select('id', 'station_number', 'is_active');
+  const nextNumber = Math.max(0, ...rows.map((row) => Number(row.station_number) || 0)) + 1;
+  const activeIds = rows.filter((row) => row.is_active !== false).map((row) => row.id);
+  if (Number(seen?.nextNumber) !== nextNumber || !stationRosterMatches(activeIds, seen?.ids)) throw rosterChanged();
+}
+
 /**
- * @param {boolean} strict  refuse (and roll back) when any entry could not be applied,
- *   e.g. a station someone else retired since the map loaded. The visit sheet asks for
- *   this: it goes on to assert the roster it saved.
+ * @param {boolean} strict  refuse (and write nothing) unless the property's stations are still the
+ *   ones the map showed (body.seen: { ids, nextNumber }) and every entry applies. The
+ *   visit sheet asks for this: it goes on to assert the roster it saved.
  * @returns the counts of what was written; throws a refusal ({ status, code }) otherwise.
  */
 async function saveStationMap(db, { customerId, body, strict = false }) {
@@ -39,14 +53,13 @@ async function saveStationMap(db, { customerId, body, strict = false }) {
     throw refusal(400, 'termite_stations_cap', `this property is at the ${CAP}-station cap — retire stations before adding more`);
   }
   return db.transaction(async (trx) => {
+    if (strict) await assertRosterSeen(trx, { customerId, program, seen: body.seen });
     const { stationIdByIndex: _ids, ...counts } = await TermiteStations.upsertStationsForCustomer(trx, { customerId, entries, program });
     // Another save landed between the check above and the lock.
     if (counts.skipped.includes('new:station-cap')) {
       throw refusal(409, 'termite_stations_cap', `this property is at the ${CAP}-station cap — another save landed first; reload the map and retry`);
     }
-    if (strict && counts.skipped.length) {
-      throw refusal(409, 'station_roster_changed', 'The stations on this property changed, so nothing was saved. Check the map and try again.');
-    }
+    if (strict && counts.skipped.length) throw rosterChanged();
     return counts;
   });
 }

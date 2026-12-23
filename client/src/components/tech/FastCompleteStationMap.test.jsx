@@ -122,6 +122,8 @@ describe('the station map on the sheet', () => {
     tap('Save map');
     await screen.findByText('1 station on the map');
     expect(view.saved[0].body.stations).toEqual([{ id: 'st-2', retire: true }]);
+    // What the map showed goes along, so a change made meanwhile is caught.
+    expect(view.saved[0].body.seen).toEqual({ ids: ['st-1', 'st-2'], nextNumber: 7 });
     expect(view.checks.rosterEpoch).toBe(1);
   });
 

@@ -78,7 +78,13 @@ export default function useStationMapEdits({ serviceId, request, program, regist
     setError('');
     try {
       await request(`/admin/dispatch/${serviceId}/stations`, {
-        method: 'PUT', body: JSON.stringify({ program, stations: stationMapEntries(edits, registry.image) }),
+        method: 'PUT',
+        body: JSON.stringify({
+          program,
+          stations: stationMapEntries(edits, registry.image),
+          // The stations this map showed: the save is refused if they have changed since.
+          seen: { ids: registry.stations.map((station) => station.id), nextNumber: registry.nextNumber },
+        }),
       });
       reset(false);
       // New or retired stations are a new roster; a moved pin is not.

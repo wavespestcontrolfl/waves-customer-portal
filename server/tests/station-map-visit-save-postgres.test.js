@@ -55,10 +55,16 @@ postgres('station map saved from a visit (live Postgres)', () => {
     }).returning('id');
     return id;
   }
-  async function put(stations, { actor = tech, role = 'technician', id = visitId, program = 'rodent' } = {}) {
+  // What a map loaded right now would show.
+  async function seenNow() {
+    const map = await require('../services/termite-stations').loadStationsForPropertyMap(trx, customerId, {});
+    return { ids: map.stations.filter((s) => s.program === 'rodent').map((s) => s.id), nextNumber: map.nextStationNumberByProgram.rodent };
+  }
+  async function put(stations, { actor = tech, role = 'technician', id = visitId, program = 'rodent', seen } = {}) {
+    const showed = seen === undefined ? await seenNow() : seen;
     const res = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(payload) { this.body = payload; return this; } };
     let failure = null;
-    await handler({ params: { serviceId: id }, body: { program, stations }, techRole: role, technicianId: actor.id }, res, (err) => { failure = err; });
+    await handler({ params: { serviceId: id }, body: { program, stations, seen: showed }, techRole: role, technicianId: actor.id }, res, (err) => { failure = err; });
     if (failure) throw failure;
     return res;
   }
@@ -89,8 +95,9 @@ postgres('station map saved from a visit (live Postgres)', () => {
 
   test('a station someone else retired since the map loaded: nothing is saved, not even the rest', async () => {
     const [one, two] = await seed();
+    const seen = await seenNow();
     await trx('termite_stations').where({ id: two.id }).update({ is_active: false });
-    const res = await put([{ id: one.id, retire: true }, { id: two.id, shape: circle(0.6, 0.6) }, { shape: circle(0.8, 0.8) }]);
+    const res = await put([{ id: one.id, retire: true }, { id: two.id, shape: circle(0.6, 0.6) }, { shape: circle(0.8, 0.8) }], { seen });
     expect(res.statusCode).toBe(409);
     expect(res.body.code).toBe('station_roster_changed');
     const rows = await roster();
@@ -112,10 +119,22 @@ postgres('station map saved from a visit (live Postgres)', () => {
     expect(await spots()).toEqual([0.5, 0.2]);
   });
 
-  test('the same new stations sent twice (the first answer was lost) are saved once', async () => {
+  test('a station someone else added since the map loaded: a new pin is never saved under another number', async () => {
     await seed();
-    const res = await put([{ shape: circle(0.1, 0.1) }, { shape: circle(0.2, 0.2) }]);
-    expect(res.statusCode).toBe(200);
+    const seen = await seenNow();
+    await put([{ shape: circle(0.4, 0.4) }], { actor: otherTech, role: 'admin' });
+    const res = await put([{ shape: circle(0.8, 0.8) }], { seen });
+    expect(res.body.code).toBe('station_roster_changed');
+    expect(await roster()).toHaveLength(3);
+    // A save that does not say what its map showed is refused the same way.
+    expect((await put([{ shape: circle(0.8, 0.8) }], { seen: null })).statusCode).toBe(409);
+  });
+
+  test('the same new stations sent twice (the first answer was lost) are saved once, and the map loads again', async () => {
+    const seen = await seenNow();
+    await seed();
+    const res = await put([{ shape: circle(0.1, 0.1) }, { shape: circle(0.2, 0.2) }], { seen });
+    expect(res.statusCode).toBe(409);
     expect(await roster()).toHaveLength(2);
   });
 
