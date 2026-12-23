@@ -3,7 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import HeldVisitsStrip, { heldVisitFormDefaults, billingChoiceText } from './HeldVisitsStrip';
+import HeldVisitsStrip, { heldVisitFormDefaults, billingChoiceText, dismissQuestion } from './HeldVisitsStrip';
 import { callViaBridge } from '../../components/admin/CallBridgeLink';
 
 vi.mock('../../components/admin/CallBridgeLink', () => ({ callViaBridge: vi.fn() }));
@@ -51,6 +51,14 @@ describe('HeldVisitsStrip', () => {
     render(<HeldVisitsStrip heldVisits={[dayOnly]} onBook={() => {}} />);
     expect(screen.getByText('No time set')).toBeInTheDocument();
     expect(screen.queryByText(/Promised/)).not.toBeInTheDocument();
+  });
+
+  it('says a promised visit time still needs one, and that the caller expects it', () => {
+    const row = { ...dayOnly, kind: 'needs_time' };
+    render(<HeldVisitsStrip heldVisits={[row, { ...row, call_log_id: 'call-9', daypart: 'morning' }]} onBook={() => {}} />);
+    expect(screen.getByText('Needs a time')).toBeInTheDocument();
+    expect(screen.getByText('Needs a time, asked for the morning')).toBeInTheDocument();
+    expect(dismissQuestion(row)).toBe('Not booking it? The caller expects a visit time.');
   });
 
   it('says an off-hour time cannot be booked as is', () => {

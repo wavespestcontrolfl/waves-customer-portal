@@ -10,6 +10,8 @@
 //               time. It is NOT a confirmed visit; the row says "No time set"
 //               and staff decide whether to book it. Book hands the row to the page, which opens the existing
 // New appointment modal. Renders nothing for an empty list.
+//   needs_time - staff promised to send a visit time and the call named no day (owner 2026-12-23).
+//               Listed on today until it is booked, quoted or dismissed.
 //   move_day_only - staff and an existing customer agreed to MOVE a visit to this day with no
 //               time (owner 2026-10-19). Not a promise; the row says which day it moves from.
 //               It books nothing: the button opens the visit to move, and the office moves it.
@@ -21,6 +23,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, buttonStyles, cn } from '../../components/ui';
 import { callViaBridge } from '../../components/admin/CallBridgeLink';
+import HeldBestTime from './HeldBestTime';
 import { formatETDate, formatETDateOnly, formatETTime } from '../../lib/timezone';
 
 // Same deep link the notification triggers and the Follow-through cards use.
@@ -34,6 +37,7 @@ const DISMISS_QUESTION = {
   confirmed: 'Not booking it? The caller expects this visit.',
   day_only: 'Not booking it?',
   move_day_only: 'Not moving it?',
+  needs_time: 'Not booking it? The caller expects a visit time.',
 };
 export const dismissQuestion = (row) => DISMISS_QUESTION[row.kind] || DISMISS_QUESTION.day_only;
 
@@ -42,7 +46,8 @@ export const dismissQuestion = (row) => DISMISS_QUESTION[row.kind] || DISMISS_QU
 export function heldWhen(row) {
   if (row.kind === 'confirmed') return `Promised ${row.time_label}`;
   if (row.kind === 'move_day_only') return row.from_date_et ? `Move from ${fromDayLabel(row)}, no time set` : 'Move, no time set';
-  return row.daypart ? `No time set, asked for the ${row.daypart}` : 'No time set';
+  const open = row.kind === 'needs_time' ? 'Needs a time' : 'No time set';
+  return row.daypart ? `${open}, asked for the ${row.daypart}` : open;
 }
 
 // GATE_CALL_PREPAY_CHOICE: the plan the caller chose on the call (the server adds billing_choice to the row only with the gate on).
@@ -198,6 +203,7 @@ export default function HeldVisitsStrip({ heldVisits, onBook, onDismiss }) {
                 </div>
                 {place && <div className="text-ink-secondary">{place}</div>}
                 {row.service && <div className="text-ink-secondary">{row.service}</div>}
+                <HeldBestTime row={row} />
                 {row.notes && <div className="mt-2 text-ink-secondary">{row.notes}</div>}
                 {billingChoiceText(row) && <div className="text-ink-secondary">{billingChoiceText(row)}</div>}
                 {offHour(row) && (

@@ -14,7 +14,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const logger = require('../services/logger');
-const { listHeldVisits } = require('../services/call-held-visits');
+const { listHeldVisits, dismissHeldVisit } = require('../services/call-held-visits');
 const { handledByEstimateId, lastCalledAtByEstimateId } = require('../services/estimate-call-list');
 const { etDateString } = require('../utils/datetime-et');
 
@@ -57,11 +57,13 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
     return id;
   }
   async function call(customerId, scheduling, category) {
+    const id = randomUUID();
     await mockTrx('call_log').insert({
-      id: randomUUID(), customer_id: customerId, direction: 'inbound', from_phone: '+12025550123', to_phone: '+12025550100',
+      id, customer_id: customerId, direction: 'inbound', from_phone: '+12025550123', to_phone: '+12025550100',
       created_at: now, processing_status: 'processed', v2_extraction_status: 'valid',
       ai_extraction_enriched: JSON.stringify({ caller: { name_full: 'Fixture Caller' }, scheduling, ...(category ? { service_request: { primary_service_category: category } } : {}) }),
     });
+    return id;
   }
   const asksForToday = { status: 'requested', requested_date_range_start: day, requested_date_range_end: day };
   async function visit(customerId, columns = {}) {
@@ -125,6 +127,61 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
     await quote(id);
     await call(id, { status: 'confirmed', confirmed_start_at: `${day}T11:00:00-05:00` });
     expect(await listHeldVisits(day, { now })).toEqual([expect.objectContaining({ kind: 'confirmed' })]);
+  });
+
+  describe('a promised visit time with no day named', () => {
+    const noDay = { status: 'requested' };
+    async function promised(customerId, scheduling = noDay, promise = {}) {
+      const callId = await call(customerId, scheduling);
+      await mockTrx('call_commitments').insert({
+        call_log_id: callId, commitment_key: randomUUID(), party: 'waves', kind: 'schedule_visit', description: 'Send a visit time',
+        source: 'human', human_state: 'confirmed', status: 'open', ...promise,
+      });
+      return callId;
+    }
+    const list = (date = day) => listHeldVisits(date, { now });
+
+    afterEach(() => { expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('promise read failed')); });
+
+    test('shows today as needing a time, for a linked and an unlinked caller, and on no other day', async () => {
+      await promised(await customer());
+      await promised(null);
+      expect((await list()).map((row) => [row.kind, row.time_label])).toEqual([['needs_time', null], ['needs_time', null]]);
+      expect(await list(etDateString(hours(48)))).toHaveLength(0);
+    });
+
+    test.each([
+      ['no open promise', noDay, { status: 'fulfilled' }],
+      ['a dismissed promise', noDay, { human_state: 'dismissed' }],
+      ['a promise the caller made', noDay, { party: 'customer' }],
+      ['another kind of promise', noDay, { kind: 'callback' }],
+      ['a call about moving a visit', { status: 'reschedule_requested' }, {}],
+      ['a call that named another day', { status: 'requested', requested_date_range_start: etDateString(hours(72)) }, {}],
+    ])('%s adds no row', async (_name, scheduling, promise) => {
+      await promised(await customer(), scheduling, promise);
+      expect(await list()).toHaveLength(0);
+    });
+
+    test('a new booking after the call, on any day, clears it; an older visit or a later one of a series does not', async () => {
+      const id = await customer();
+      await promised(id);
+      const older = await visit(id, { created_at: hours(-50), is_recurring: true });
+      await visit(id, { created_at: hours(1), recurring_parent_id: older, is_recurring: true });
+      await visit(id, { created_at: hours(1), status: 'cancelled' });
+      expect(await list()).toHaveLength(1);
+      await visit(id, { created_at: hours(1), scheduled_date: etDateString(hours(120)) });
+      expect(await list()).toHaveLength(0);
+    });
+
+    test('a quote to book from clears it, and so does Dismiss', async () => {
+      const quoted = await customer();
+      await promised(quoted);
+      await quote(quoted);
+      const callId = await promised(await customer());
+      expect((await list()).map((row) => row.call_log_id)).toEqual([callId]);
+      await dismissHeldVisit(callId, { by: randomUUID(), now });
+      expect(await list()).toHaveLength(0);
+    });
   });
 
   test('a staff follow-up counts; an automatic nudge, a blocked send and another quote\'s text do not', async () => {
