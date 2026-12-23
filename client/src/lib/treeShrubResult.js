@@ -1,0 +1,45 @@
+// Display text for the Tree & Shrub result in the staff estimate builder.
+// Display only: the saved row names stay as they are, because older quotes
+// match their rows by name.
+
+// Program names are visit counts (owner 2026-08-04), keyed by the row's tier.
+export const TREE_SHRUB_PROGRAM_LABELS = {
+  standard: "6x applications/yr",
+  enhanced: "9x applications/yr",
+};
+export const TREE_SHRUB_PROGRAM_OPTIONS = Object.entries(TREE_SHRUB_PROGRAM_LABELS).map(([value, label]) => ({ value, label }));
+
+function countOf(n, noun) {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+// "1,400 sq ft beds | 3 trees | 4 palms (1 large)"
+export function treeShrubFactsText(meta, largePalms) {
+  const palms = Number(meta?.palmCount) || 0;
+  const large = Math.min(Number(largePalms) || 0, palms);
+  return [
+    `${(Number(meta?.eb) || 0).toLocaleString()} sq ft beds`,
+    countOf(Number(meta?.et) || 0, "tree"),
+    // Non-breaking, so a phone never splits "(1 large)" across two lines.
+    palms > 0 ? `${countOf(palms, "palm")}${large > 0 ? ` (${large} large)` : ""}`.replaceAll(" ", "\u00a0") : null,
+  ].filter(Boolean).join(" | ");
+}
+
+// What the palms add to one visit. The server computes the number
+// (tsMeta.palmAddPerVisit); a result without it says nothing.
+export function treeShrubPalmAddText(meta) {
+  const palms = Number(meta?.palmCount) || 0;
+  const add = meta?.palmAddPerVisit;
+  if (palms <= 0 || typeof add !== "number") return null;
+  if (add === 0) return `${countOf(palms, "palm")}, no extra charge at the monthly minimum`;
+  return `${countOf(palms, "palm")} ${palms === 1 ? "adds" : "add"} $${add.toFixed(2)} a visit, before discounts`;
+}
+
+// The large-palm multiplier from the live price settings, as help text. The
+// multiplier is left out when the setting cannot be read or changes nothing.
+export function largePalmHelpText(materialRates) {
+  const factor = Number(materialRates?.palm_large_factor);
+  return factor > 1 && factor <= 5
+    ? `Canopy wider than about 15 ft. Each counts as ${factor} palms in the price.`
+    : "Canopy wider than about 15 ft.";
+}

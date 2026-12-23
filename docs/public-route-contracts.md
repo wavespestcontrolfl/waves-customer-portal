@@ -7766,8 +7766,10 @@ from the fresh engine run), the count already stamped in the frozen/cached
 bundle is reused — only the stamper writes this field, so a stamped value
 is trusted. Display-only:
 drives one extra customer-facing inclusion bullet ("Includes care for your
-N palms — seasonal palm nutrition and root-zone treatment when needed", singular
-for 1) and has no effect on any price, fee, line item, or booking/acceptance
+N palms — slow-release palm fertilizer, plus insect treatment when needed", singular
+for 1; the printed estimate lists the same line under its Tree & Shrub inclusions,
+and the "Trees/Shrubs" fact in `intelligence.metrics` names the same count, "3 trees,
+4 palms, Moderate shrubs") and has no effect on any price, fee, line item, or booking/acceptance
 math anywhere in the contract. The legacy server-rendered estimate page
 (`use_v2_view=false` / the GrowthBook control arm) shows the identical
 sentence on its own Tree & Shrub service-price card, resolved through the

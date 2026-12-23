@@ -5046,6 +5046,13 @@ function treeShrubBedAreaMetricValue({ treeShrubInputs = {}, inputs = {}, proper
   );
 }
 
+// "4 palms": only palms the price includes, the same count the palm line shows.
+function pricedPalmsText(pricingBundle, estData) {
+  const count = anchoredTreeShrubPalmCount(pricingBundle, estData);
+  if (!count) return null;
+  return count === 1 ? '1 palm' : `${count} palms`;
+}
+
 function treeShrubProfileMetricValue({
   treeShrubInputs = {},
   inputs = {},
@@ -5053,6 +5060,7 @@ function treeShrubProfileMetricValue({
   property = {},
   propertyFeatures = {},
   resultStats = {},
+  palmSignal,
 } = {}) {
   const treeCount = firstPositiveNumber(
     treeShrubInputs.treeCount,
@@ -5085,7 +5093,7 @@ function treeShrubProfileMetricValue({
     resultStats.tsMeta?.shrubDensity,
   );
   const shrubSignal = shrubDensity ? `${shrubDensity} shrubs` : null;
-  const parts = [treeSignal, shrubSignal].filter(Boolean);
+  const parts = [treeSignal, palmSignal, shrubSignal].filter(Boolean);
   return parts.length ? parts.join(', ') : null;
 }
 
@@ -5288,7 +5296,7 @@ function buildWaveGuardIntelligencePayload(estimate = {}, estData = {}, opts = {
     ? treeShrubBedAreaMetricValue({ treeShrubInputs, inputs, property, resultStats })
     : null;
   const treeShrubProfile = hasTreeShrub
-    ? treeShrubProfileMetricValue({ treeShrubInputs, inputs, inputFeatures, property, propertyFeatures, resultStats })
+    ? treeShrubProfileMetricValue({ treeShrubInputs, inputs, inputFeatures, property, propertyFeatures, resultStats, palmSignal: pricedPalmsText(opts.pricingBundle, parsedData) })
     : null;
   // Landscape Complexity is suppressed on ANY mix including lawn (owner ask
   // 2026-07-10) — lawn estimates price off treatable turf, so it reads as
@@ -6855,7 +6863,7 @@ function renderPage(token, estimate, estData, membership, opts = {}) {
       // Same sentence, same singular/plural rule, as the React PriceCard's
       // row-level bullet (client/src/lib/estimate-glass-copy.js#treeShrubPalmBulletText).
       const palmCareHtml = row.kind === 'tree_shrub' && treeShrubPalmCount
-        ? `<div class="service-price-detail">${escapeHtml(`Includes care for your ${treeShrubPalmCount} palm${treeShrubPalmCount === 1 ? '' : 's'} \u2014 seasonal palm nutrition and root-zone treatment when needed`)}</div>`
+        ? `<div class="service-price-detail">${escapeHtml(`Includes care for your ${treeShrubPalmCount} palm${treeShrubPalmCount === 1 ? '' : 's'} \u2014 slow-release palm fertilizer, plus insect treatment when needed`)}</div>`
         : '';
       return `
         <section class="service-price-card">

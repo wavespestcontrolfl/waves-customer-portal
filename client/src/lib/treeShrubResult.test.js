@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import { largePalmHelpText, treeShrubFactsText, treeShrubPalmAddText } from "./treeShrubResult";
+
+describe("tree & shrub result facts", () => {
+  const facts = (...args) => treeShrubFactsText(...args).replaceAll("\u00a0", " ");
+
+  it("lists beds, trees and palms", () => {
+    expect(facts({ eb: 1400, et: 3, palmCount: 4 }, "")).toBe("1,400 sq ft beds | 3 trees | 4 palms");
+    expect(facts({ eb: 1400, et: 1, palmCount: 4 }, "1")).toBe("1,400 sq ft beds | 1 tree | 4 palms (1 large)");
+    expect(facts({ eb: 900, et: 0, palmCount: 1 }, "")).toBe("900 sq ft beds | 0 trees | 1 palm");
+  });
+
+  it("says nothing about palms when there are none", () => {
+    expect(facts({ eb: 1400, et: 3, palmCount: 0 }, "2")).toBe("1,400 sq ft beds | 3 trees");
+    expect(facts({ eb: 1400, et: 3 }, "")).toBe("1,400 sq ft beds | 3 trees");
+  });
+});
+
+describe("what the palms add", () => {
+  it("states the amount the server computed", () => {
+    expect(treeShrubPalmAddText({ palmCount: 4, palmAddPerVisit: 15.83 })).toBe("4 palms add $15.83 a visit, before discounts");
+    expect(treeShrubPalmAddText({ palmCount: 1, palmAddPerVisit: 4 })).toBe("1 palm adds $4.00 a visit, before discounts");
+    expect(treeShrubPalmAddText({ palmCount: 4, palmAddPerVisit: 0 })).toBe("4 palms, no extra charge at the monthly minimum");
+  });
+
+  it("stays silent without palms or without the number (an older saved quote)", () => {
+    expect(treeShrubPalmAddText({ palmCount: 0 })).toBeNull();
+    expect(treeShrubPalmAddText({ palmCount: 4 })).toBeNull();
+    expect(treeShrubPalmAddText(undefined)).toBeNull();
+  });
+});
+
+describe("large palm help", () => {
+  it("reads the multiplier from the setting and leaves it out when it cannot", () => {
+    expect(largePalmHelpText({ palm_large_factor: 2.5 })).toBe("Canopy wider than about 15 ft. Each counts as 2.5 palms in the price.");
+    expect(largePalmHelpText({ palm_large_factor: 1 })).toBe("Canopy wider than about 15 ft.");
+    expect(largePalmHelpText(null)).toBe("Canopy wider than about 15 ft.");
+  });
+});

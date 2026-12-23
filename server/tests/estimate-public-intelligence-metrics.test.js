@@ -58,3 +58,27 @@ describe('Waves AI facts keep one tile per service', () => {
     expect(labels(build('Lawn Care'))).toEqual(['Home', 'Lot', 'Treatable lawn']);
   });
 });
+
+describe('Trees/Shrubs fact names the palms the price includes', () => {
+  const fact = (tsMeta, extraInputs = {}) => buildWaveGuardIntelligencePayload({}, {
+    inputs: { ...inputs, treeCount: 3, features: { shrubs: 'moderate' }, ...extraInputs },
+    result: { recurring: { services: [{ name: 'Tree & Shrub' }] }, results: { tsMeta } },
+  }).metrics.find((metric) => metric.label === 'Trees/Shrubs').value;
+
+  test('priced palms sit between the trees and the shrubs', () => {
+    expect(fact({ et: 3, palmCount: 4, palmCountSource: 'service_line' })).toBe('3 trees, 4 palms, Moderate shrubs');
+    expect(fact({ et: 3, palmCount: 1, palmCountSource: 'service_line' })).toBe('3 trees, 1 palm, Moderate shrubs');
+  });
+
+  test('a count that was not priced, or a raw lookup count, is never named', () => {
+    expect(fact({ et: 3, palmCount: 4, palmCountSource: 'property', pricingKnobs: {} })).toBe('3 trees, Moderate shrubs');
+    expect(fact({ et: 3 }, { palmCount: 9, estimatedPalmCount: 9 })).toBe('3 trees, Moderate shrubs');
+  });
+
+  test('the count stamped on the page price is used when the stored quote carries no evidence', () => {
+    const payload = buildWaveGuardIntelligencePayload({}, { inputs: { ...inputs, treeCount: 3 }, result: { recurring: { services: [{ name: 'Tree & Shrub' }] } } }, {
+      pricingBundle: { frequencies: [{ perServiceTreatments: [{ service: 'tree_shrub', palmCount: 6 }] }] },
+    });
+    expect(payload.metrics.find((metric) => metric.label === 'Trees/Shrubs').value).toContain('6 palms');
+  });
+});
