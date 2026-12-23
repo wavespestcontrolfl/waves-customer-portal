@@ -623,7 +623,7 @@ describe('v10 — full-account grounding', () => {
       },
     });
     expect(block).toContain('Payment method on file: Visa ending 4242, exp 12/2027 (autopay card)');
-    expect(block).toMatch(/LAWN HEALTH: last checked .*never give or estimate a score/);
+    expect(block).toMatch(/LAWN HEALTH: last checked .*Never give or estimate a lawn score/);
     expect(block).not.toMatch(/LAWN HEALTH:.*(overall|baseline|turf \d|weeds \d)/);
 
     const bank = buildFactsBlock({

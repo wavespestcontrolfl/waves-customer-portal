@@ -30,14 +30,14 @@ const LABELS = Object.freeze(Object.fromEntries(WEEDS.map(([key, label]) => [key
 const DOUBT = new RegExp([
   /\b(?:no|not|none|nothing|never|without|zero|gone|cleared|clear|free|dead|died|dying|absent|ruled)\b|n['’]t\b|\b0\s*%/, // absent
   /\?|\b(?:ask(?:s|ed|ing)?|wants?|wonder(?:s|ed|ing)?|worried)\b/, // a question
-  /\b(?:possibl[ey]|maybe|perhaps|might|may|could|if|unsure|suspect\w*|check|watch|monitor|eye)\b|\blooks? like\b/, // not sure
+  /\b(?:possibl[ey]|maybe|perhaps|might|may|could|if|unsure|suspect\w*|check\w*|watch|monitor|eye)\b|\blooks? like\b/, // not sure
   /\b(?:last|previous|prior|next)\s+(?:visit|time|week|month|year|service)\b/, // another visit
   /\b(?:prevent\w*|pre-?\s?emerge\w*|barrier|killer|control)\b/, // a product
 ].map((part) => part.source).join('|'));
 // The "no" that is about something else and ends there: "Dollarweed by the drive, no bugs". Not "no bugs, weeds or disease".
 const OTHER_NO = /\bno\s+(?:signs? of\s+)?(?:chinch bugs?|bugs?|pests?|insects?|ants?|grubs?|fungus|disease|dry spots?|damage|issues?|problems?|concerns?)\s*(?=[.;!\n]|$)/g;
 // "Dollarweed? None." and "Clover. Not seen today.": the next sentence takes it back.
-const TAKEN_BACK = /^\s*(?:no\s*$|none|not|nothing|gone|cleared|all (?:gone|dead|clear)|did(?:n['’]t| not))\b/;
+const TAKEN_BACK = /^\s*(?:(?:i |we )?(?:found|saw|seen)\s+)?(?:no\s*$|none|not|nothing|gone|cleared|all (?:gone|dead|clear)|did(?:n['’]t| not))\b/;
 // Grasses the Weed spots products are not offered for: "Weeds: torpedograss" is not a weed-spot find.
 const NOT_OFFERED = /\b(?:goose|torpedo|cogon|guinea|vasey|bermuda|bahia)[\s-]?grass\b|\bbermuda\b|\bbahia\b/;
 

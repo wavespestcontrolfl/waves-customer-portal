@@ -22,6 +22,7 @@ describe('namedWeedKeys: the weeds a technician names in the visit note', () => 
     ['Weeds: no', 'Dollarweed, crabgrass: none found', 'Dollarweed? None.'],
     ['No weeds. Used weed & feed.', 'Put down weed-and-feed', 'Weed and feed in spring'],
     ['No bugs, weeds or disease', 'Dollarweed absent', 'Weeds: 0%'],
+    ['Checked for dollarweed but found none', 'Looked for clover but saw nothing', 'Dollarweed. We found none.'],
     ['No bugs or weeds', 'No issues with crabgrass', 'No bugs, no weeds'],
     ['Possible dollarweed?', 'Check for dollarweed', 'Might be sedge by the pump'],
     ['Weeds: torpedograss', 'Goosegrass weeds only', 'Weeds are mostly bermuda'],
