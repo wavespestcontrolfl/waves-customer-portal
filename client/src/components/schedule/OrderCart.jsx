@@ -117,7 +117,7 @@ function OfficeCart({ stockOrders }) {
   const lines = cart.data?.lines || [];
   return (
     <>
-      <CartBar count={lines.length + (cart.data?.techs?.asked.length || 0)} total={totalText(lines)} onOpen={() => { cart.reload(); setOpen(true); }} />
+      <CartBar cart={cart} count={lines.length + (cart.data?.techs?.asked.length || 0)} total={totalText(lines)} onOpen={() => { cart.reload(); setOpen(true); }} />
       {open && <CartDialog cart={cart} stockOrders={stockOrders} onClose={() => setOpen(false)} />}
     </>
   );

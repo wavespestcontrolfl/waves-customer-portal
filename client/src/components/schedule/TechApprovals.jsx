@@ -2,13 +2,13 @@
 // In the office's cart: what a technician asked to buy, with one Approve, and what each spent this week. Approve orders it
 // when the portal can order from that store; otherwise the lines join the office's own cart below.
 import { useState } from 'react';
-import { ActionFeedback, Button } from '../ui';
+import { ActionFeedback, Button, useConfirmDialog } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { CartRow, StoreHead, byStore, titled, totalText, usd } from './CartParts';
 
 const firstName = (name) => String(name || 'A tech').trim().split(/\s+/)[0];
 
-function Asked({ lines, busy, onDecide }) {
+function Asked({ lines, busy, onDecide, onDecline }) {
   const who = firstName(lines[0].techName);
   const ids = lines.map((line) => line.requestId);
   return (
@@ -19,7 +19,7 @@ function Asked({ lines, busy, onDecide }) {
         <CartRow key={line.requestId} photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={`${line.amountText || 'No amount'}, ${line.costCents == null ? 'no price' : usd(line.costCents)}`} />
       ))}</ul>
       <div className="flex gap-2">
-        <Button variant="ghost" className="flex-1" disabled={busy != null} aria-label={`Decline ${who}`} onClick={() => onDecide(ids, false)}>Decline</Button>
+        <Button variant="ghost" className="flex-1" disabled={busy != null} aria-label={`Decline ${who}`} onClick={() => onDecline(ids, `Decline what ${who} asked for? It cannot be undone.`)}>Decline</Button>
         <Button variant="primary" className="flex-1" loading={busy === ids[0]} disabled={busy != null} aria-label={`Approve ${who}`} onClick={() => onDecide(ids, true)}>Approve</Button>
       </div>
     </section>
@@ -41,11 +41,16 @@ export default function TechApprovals({ techs, onDone }) {
       onDone();
     }
   };
+  const [askFirst, confirmDialog] = useConfirmDialog();
+  const decline = async (requestIds, question) => {
+    if (await askFirst(question, { confirmLabel: 'Decline' })) await decide(requestIds, false);
+  };
   const byTech = [...new Set(techs.asked.map((line) => line.techId))].flatMap((id) => byStore(techs.asked.filter((line) => line.techId === id)));
   return (
     <div className="mb-6">
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      {byTech.map((group) => <Asked key={group.lines[0].requestId} lines={group.lines} busy={busy} onDecide={decide} />)}
+      {byTech.map((group) => <Asked key={group.lines[0].requestId} lines={group.lines} busy={busy} onDecide={decide} onDecline={decline} />)}
+      {confirmDialog}
       {techs.spent.length > 0 && (
         <section aria-label="Spent this week" className="order-cart-store">
           <h3 className="order-cart-title">Spent this week</h3>

@@ -89,7 +89,7 @@ describe('the technician cart', () => {
 });
 
 describe('the office sees what a technician asked', () => {
-  it('approves or declines each store in one tap and shows the week', async () => {
+  it('approves in one tap, asks before a decline, and shows the week', async () => {
     answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], techs: { limitCents: 50000, asked: [line('a', 'Synthetic spray', { techId: 't1', techName: 'Sam Example', state: 'asked', costCents: 10000, plusShipping: false })], spent: [{ techId: 't1', name: 'Sam Example', cents: 18800 }] } };
     mount(true);
     fireEvent.click(await screen.findByRole('button', { name: 'Cart 1' }));
@@ -97,5 +97,21 @@ describe('the office sees what a technician asked', () => {
     expect(screen.getByText('$188.00 of $500.00')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Approve Sam' }));
     await waitFor(() => expect(posts()).toEqual([['/admin/inventory/tech-cart/decide', { requestIds: ['r-a'], approve: true }]]));
+    fireEvent.click(await screen.findByRole('button', { name: 'Decline Sam' }));
+    expect(screen.getByText(/Decline what Sam asked for/)).toBeTruthy();
+    expect(posts()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    await waitFor(() => expect(posts().at(-1)).toEqual(['/admin/inventory/tech-cart/decide', { requestIds: ['r-a'], approve: false }]));
+  });
+});
+
+describe('a cart that did not load', () => {
+  it.each([['a technician', false, 'tech-cart'], ['the office', true, 'order-cart']])('%s can try again', async (_who, isAdmin, path) => {
+    adminFetch.mockRejectedValueOnce(new Error('offline'));
+    mount(isAdmin);
+    answers[path] = { readAt: '2026-12-23T10:00:00Z', lines: [line('a', 'Synthetic spray')] };
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: /^Cart 1/ })).toBeTruthy();
+    expect(screen.queryByText('The cart did not load.')).toBeNull();
   });
 });

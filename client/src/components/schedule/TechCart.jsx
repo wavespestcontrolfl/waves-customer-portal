@@ -69,11 +69,11 @@ export default function TechCart({ stockOrders }) {
   const [open, setOpen] = useState(false);
   const cart = useCart('/admin/inventory/tech-cart', true, stockOrders.saves);
   // Switched off (GATE_TECH_CART_ORDERS), the server answers { enabled: false }.
-  if (!cart.data?.lines) return null;
+  if (cart.data && !cart.data.lines) return null;
   return (
     <UiSurface density="touch">
-      <CartBar count={cart.data.lines.length} total="" onOpen={() => { cart.reload(); setOpen(true); }} />
-      {open && <TechCartDialog cart={cart} stockOrders={stockOrders} onClose={() => setOpen(false)} />}
+      <CartBar cart={cart} count={cart.data?.lines.length || 0} total="" onOpen={() => { cart.reload(); setOpen(true); }} />
+      {open && cart.data && <TechCartDialog cart={cart} stockOrders={stockOrders} onClose={() => setOpen(false)} />}
     </UiSurface>
   );
 }

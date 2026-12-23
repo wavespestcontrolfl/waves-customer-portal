@@ -86,7 +86,9 @@ export function StoreHead({ store, right }) {
   );
 }
 
-export function CartBar({ count, total, onOpen }) {
+// A cart that never loaded says so here, because there is no button to open it with.
+export function CartBar({ cart, count, total, onOpen }) {
+  if (!cart.data && cart.error) return <ReadFailed error="The cart did not load." onRetry={cart.reload} />;
   if (!count) return null;
   return (
     <div className="order-cart-bar">
