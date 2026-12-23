@@ -160,7 +160,7 @@ const { inferTreeShrubOrdinanceZone, validateTreeShrubCloseout, validateTreeShru
 const { scoreAndStoreTreeShrubAssessment, storeTreeShrubAssessmentFromReview, treeShrubReviewSignature, treeShrubPhotosHash } = require('../services/tree-shrub-assessment');
 const { resolveCompletionProfileForScheduledService, resolveCompletionDeliveryPosture } = require('../services/service-completion-profiles');
 const ActivityIndicators = require('../services/service-report/activity-indicators');
-const { technicianReportCustomerCopy, fourSectionReport, customerCopyViolations } = require('../services/service-report/technician-report-copy');
+const { technicianReportCustomerCopy, fourSectionReport, customerCopyViolations, quotedFindingsViolations } = require('../services/service-report/technician-report-copy');
 const { writerRulesRejection, groundedTimeframePhrases, draftDatePhrases, activeIngredientsMentioned } = require('../services/service-report/report-writer-rules');
 const CompanionCompletions = require('../services/service-report/companion-completions');
 
@@ -5016,7 +5016,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             : []),
         ];
         const copyViolations = [...new Set(
-          customerCopySources.flatMap((entry) => ActivityIndicators.findBannedCustomerCopy(entry)),
+          [...customerCopySources.flatMap((entry) => ActivityIndicators.findBannedCustomerCopy(entry)), ...quotedFindingsViolations(structuredFindings)],
         )];
         if (copyViolations.length) {
           return {
