@@ -245,7 +245,7 @@ describe('Pipeline queue navigation', () => {
   it('refreshes activity after messaging without collapsing the active lead', async () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Message', exact: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Text', exact: true }));
     expect(openMessages.mock.calls[0][1].leadId).toBe("lead-qa");
     const before = calls.filter(({ path }) => path === '/api/admin/leads/lead-qa').length;
     await act(async () => openMessages.mock.calls[0][1].onSent());
@@ -261,7 +261,7 @@ describe('Pipeline queue navigation', () => {
     });
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Create estimate' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Estimate' }));
     await waitFor(() => expect(new URLSearchParams(screen.getByLabelText('Current route').textContent).get('address'))
       .toBe('100 Test Palm Way, Parrish, FL 34219'));
   });
@@ -371,7 +371,7 @@ describe('Pipeline queue navigation', () => {
 
   // Pre-push Codex P2: CustomerSmsPanel's initialDraft only seeds an EMPTY
   // draft — an existing per-lead draft in sessionStorage silently wins and
-  // the consultation text never lands. "Send consultation link" must pass
+  // the consultation text never lands. The Consultation button must pass
   // appendDraft (joined onto whatever draft already exists) instead of
   // initialDraft, and still carry leadId so the send gets the leads-page
   // audit trail (lead_activities row, new→contacted transition).
@@ -392,7 +392,7 @@ describe('Pipeline queue navigation', () => {
     });
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    const sendLinkBtn = await screen.findByRole('button', { name: 'Send consultation link' });
+    const sendLinkBtn = await screen.findByRole('button', { name: 'Consultation' });
     await waitFor(() => expect(sendLinkBtn).not.toBeDisabled());
     const consultationCalls = () => calls.filter(({ path }) => path.includes('/admin/leads/lead-qa/consultation-link'));
     expect(consultationCalls()).toHaveLength(1);
@@ -423,8 +423,8 @@ describe('Pipeline queue navigation', () => {
     });
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    await screen.findByRole('button', { name: 'Message' });
-    expect(screen.queryByRole('button', { name: 'Send consultation link' })).toBeNull();
+    await screen.findByRole('button', { name: 'Text' });
+    expect(screen.queryByRole('button', { name: 'Consultation' })).toBeNull();
     expect(calls.some(({ path }) => path.includes('/consultation-link'))).toBe(false);
   });
 
@@ -436,7 +436,7 @@ describe('Pipeline queue navigation', () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
     expect(await screen.findByText('Consultation links go to US numbers only')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Send consultation link' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Consultation' })).toBeDisabled();
   });
 
   // Pre-push Codex P2: the ?lead= deep-link expansion path skipped the
@@ -469,8 +469,8 @@ describe('Actions on an open lead', () => {
     const row = await actionRow();
     const buttons = within(row).getAllByRole('button');
     expect(buttons.map((button) => button.textContent)).toEqual([
-      'Message', 'Call', 'Create estimate', 'Send consultation link', 'Add appointment', 'Schedule callback',
-      'Convert to customer', 'Assign', 'Lost', 'Delete lead',
+      'Text', 'Call', 'Estimate', 'Consultation', 'Book', 'Callback',
+      'Convert', 'Assign', 'Warranty', 'Lost', 'Delete lead',
     ]);
     expect(row).toHaveClass('u-mobile-slider');
     expect(buttons.slice(0, -1).every((button) => button.classList.contains('ui-btn-primary'))).toBe(true);
@@ -479,12 +479,22 @@ describe('Actions on an open lead', () => {
     expect(row.compareDocumentPosition(screen.getByRole('heading', { name: 'Details' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
+  it('opens the builder warranty form, filled in, from the action row', async () => {
+    serveLead({ builder_warranty_provider: 'Example Homes', builder_warranty_expires_on: '2027-03-03T00:00:00.000Z' });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    fireEvent.click(within(await actionRow()).getByRole('button', { name: 'Warranty' }));
+    const popup = within(await screen.findByRole('dialog'));
+    expect(popup.getByDisplayValue('Example Homes')).toBeVisible();
+    expect(popup.getByDisplayValue('2027-03-03')).toBeVisible();
+  });
+
   it('offers one way to start an estimate while a new lead is open', async () => {
     serveLead({ status: 'new' });
     mount();
     expect(await screen.findByRole('button', { name: 'Start quote' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'QA Prospect' }));
-    expect(within(await actionRow()).getByRole('button', { name: 'Create estimate' })).toBeVisible();
+    expect(within(await actionRow()).getByRole('button', { name: 'Estimate' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Start quote' })).toBeNull();
   });
 
@@ -493,8 +503,8 @@ describe('Actions on an open lead', () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
     const row = within(await actionRow());
-    expect(row.getByRole('button', { name: 'Create estimate' })).toBeVisible();
-    expect(row.queryByRole('button', { name: 'Message' })).toBeNull();
+    expect(row.getByRole('button', { name: 'Estimate' })).toBeVisible();
+    expect(row.queryByRole('button', { name: 'Text' })).toBeNull();
     expect(row.queryByRole('button', { name: 'Call' })).toBeNull();
   });
 
@@ -505,7 +515,7 @@ describe('Actions on an open lead', () => {
     fetch.mockImplementation((url, opts) => String(url).includes('/consultation-link') ? probe.promise : served(url, opts));
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    const link = within(await actionRow()).getByRole('button', { name: 'Send consultation link' });
+    const link = within(await actionRow()).getByRole('button', { name: 'Consultation' });
     expect(link).toBeDisabled();
     await act(async () => probe.resolve({ ok: true, json: async () => ({ enabled: true, available: true }) }));
     expect(link).toBeEnabled();
@@ -536,7 +546,7 @@ describe('Actions on an open lead', () => {
       : served(url, opts));
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    const link = within(await actionRow()).getByRole('button', { name: 'Send consultation link' });
+    const link = within(await actionRow()).getByRole('button', { name: 'Consultation' });
     await waitFor(() => expect(link).toBeEnabled());
     const seen = (part) => fetch.mock.calls.filter(([url]) => String(url).includes(part)).length;
     const [checks, lists] = [seen('/consultation-link'), seen('/admin/leads?')];
@@ -556,7 +566,7 @@ describe('Actions on an open lead', () => {
     fetch.mockImplementation((url, opts) => String(url).includes('/consultation-link') ? answers.shift() : served(url, opts));
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    const link = within(await actionRow()).getByRole('button', { name: 'Send consultation link' });
+    const link = within(await actionRow()).getByRole('button', { name: 'Consultation' });
     expect(await screen.findByText('Check failed')).toBeVisible();
     await act(async () => { await timers.mock.calls.filter(([, ms]) => ms === 10_000).at(-1)[0](); });
     await waitFor(() => expect(answers).toHaveLength(0));
@@ -576,7 +586,7 @@ describe('Actions on an open lead', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
     await actionRow();
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('/consultation-link'))).toBe(true));
-    expect(screen.queryByRole('button', { name: 'Send consultation link' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Consultation' })).toBeNull();
     expect(screen.queryByText('That lead has already converted or closed')).toBeNull();
   });
 
@@ -600,7 +610,7 @@ describe('Actions on an open lead', () => {
   it('opens the callback form as a popup and posts it', async () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    fireEvent.click(within(await actionRow()).getByRole('button', { name: 'Schedule callback' }));
+    fireEvent.click(within(await actionRow()).getByRole('button', { name: 'Callback' }));
     const popup = screen.getByRole('dialog', { name: 'Schedule callback' });
     fireEvent.change(popup.querySelector('input[type="date"]'), { target: { value: '2027-01-05' } });
     fireEvent.change(popup.querySelector('input[type="time"]'), { target: { value: '10:30' } });

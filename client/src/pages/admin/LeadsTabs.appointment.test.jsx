@@ -41,7 +41,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function openAppointmentForm() {
   render(<MemoryRouter initialEntries={['/admin/pipeline']}><LeadsSection /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect', exact: true }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Add appointment' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Book' }));
   return screen.getByRole('dialog', { name: 'Add appointment' });
 }
 
