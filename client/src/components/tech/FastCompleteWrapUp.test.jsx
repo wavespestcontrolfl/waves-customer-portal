@@ -520,7 +520,7 @@ describe('Visit-1 rodent trapping same-day exclusion prompt', () => {
     setRole('admin');
     await show({ service: TRAPPING_SVC });
     expect(screen.getByRole('region', { name: 'Same-day exclusion prompt' })).toBeTruthy();
-    const link = screen.getByRole('link', { name: 'Quote Exclusion' });
+    const link = screen.getByRole('link', { name: 'Quote' });
     expect(link.getAttribute('href')).toBe('/admin/pipeline?tab=new&serviceInterest=rodent_exclusion&customerId=cust-9');
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
@@ -533,7 +533,7 @@ describe('Visit-1 rodent trapping same-day exclusion prompt', () => {
     setRole('technician');
     await show({ service: TRAPPING_SVC });
     expect(screen.getByRole('region', { name: 'Same-day exclusion prompt' })).toBeTruthy();
-    expect(screen.queryByRole('link', { name: 'Quote Exclusion' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Quote' })).toBeNull();
     expect(document.body.textContent).not.toMatch(/\$/);
   });
 
@@ -556,7 +556,7 @@ describe('Visit-1 rodent trapping same-day exclusion prompt', () => {
       />,
     );
     expect(screen.getByRole('region', { name: 'Same-day exclusion prompt' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Quote Exclusion' }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: 'Quote' }).getAttribute('href')).toBe(
       '/admin/pipeline?tab=new&serviceInterest=rodent_exclusion&customerId=cust-77',
     );
 

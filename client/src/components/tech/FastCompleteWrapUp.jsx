@@ -407,7 +407,7 @@ function NextVisitBlock({ nextVisit, note, onNote }) {
       <span className="tech-product-editor-label">Next scheduled visit</span>
       <p className="tech-wrapup-next">{formatETDateOnly(nextVisit.date, NEXT_VISIT_DATE) || 'N/A'}</p>
       <p className="tech-visit-muted">{nextVisit.serviceType || 'Standard service'}</p>
-      {!open && <Button type="button" variant="secondary" className="tech-visit-action" onClick={() => setOpen(true)}>Needs adjustment?</Button>}
+      {!open && <Button aria-label="Needs adjustment?" type="button" variant="secondary" className="tech-visit-action" onClick={() => setOpen(true)}>Adjust</Button>}
       {open && (
         <Input className="tech-visit-control" type="text" aria-label="Next visit adjustment note" maxLength={NEXT_VISIT_NOTE_MAX} value={note} placeholder="Note about next visit adjustment…" onChange={(e) => onNote(e.target.value)} />
       )}
@@ -430,7 +430,7 @@ function Visit1TrappingPrompt({ prompt }) {
           target="_blank"
           rel="noopener noreferrer"
         >
-          Quote Exclusion
+          Quote
         </a>
       )}
     </div>

@@ -111,6 +111,7 @@ describe('DispatchPageV2 RouteFocus integration', () => {
 
     const hero = await screen.findByTestId('route-focus');
     expect(within(hero).getByRole('heading', { name: '5518 Tidewater Loop' })).toBeInTheDocument();
+    fireEvent.click(within(hero).getByRole('button', { name: 'Show more' }));
     expect(within(hero).getByTestId('stop-brief')).toHaveTextContent('#4812');
 
     // Close out opens CompletionPanel for an active stop (shouldOpenMobileCompletion = true)
@@ -179,13 +180,15 @@ describe('DispatchPageV2 RouteFocus integration', () => {
 
 
 describe('Today on an office phone', () => {
-  it.each(['admin', 'technician'])('shows the first scheduled visit once for %s, on the card with all its warnings', async (role) => {
+  it.each(['admin', 'technician'])('shows the first scheduled visit once for %s, its safety warning showing and its other notes one tap away', async (role) => {
     appointments = [LATER, NEXT];
     renderPage({ role });
     const hero = within(await screen.findByTestId('route-focus'));
     expect(hero.getByText('Jordan Brooks')).toBeVisible();
-    expect(hero.getByText('Dog in backyard. Use the front door.')).toBeVisible();
     expect(hero.getByText('No spray near the pond.')).toBeVisible();
+    expect(hero.queryByText('Dog in backyard. Use the front door.')).toBeNull();
+    fireEvent.click(hero.getByRole('button', { name: 'Show more' }));
+    expect(hero.getByText('Dog in backyard. Use the front door.')).toBeVisible();
     expect(Array.from(document.querySelectorAll('[data-place-id]'), (el) => el.dataset.placeId)).toEqual(['visit-2']);
     expect(statusWrites()).toEqual([]);
   });

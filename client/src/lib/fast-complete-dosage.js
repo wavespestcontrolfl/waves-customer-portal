@@ -11,7 +11,7 @@
 
 import { flOzAmount } from '@taurus-concentration';
 import { TSP_PER_FL_OZ } from './measure-units';
-import { PER_GALLON, gallonsText, pestHomeSize, pestTanks, pickerFeet } from './pest-tanks';
+import { DEFAULT_HOME_FEET, PER_GALLON, gallonsText, pestHomeSize, pestTanks, pickerFeet } from './pest-tanks';
 import palmFeedSizes from '../../../shared/palm-feed-sizes.json';
 
 const round1 = (value) => Math.round(value * 10) / 10;
@@ -248,6 +248,8 @@ export function pestTankPatches(rows, feet) {
     patches[row.productId] = {
       totalAmount: formatMixAmountForUnit(tanks[spec.key], amountUnit),
       amountUnit,
+      sprayedGallons: spec.isTaurus ? tanks.taurusGal : tanks.crosscheckGal,
+      gallonsOther: false,
       ...((spec.isTaurus || spec.isCrosscheck) && { rateInput: String(PER_GALLON[spec.key]), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
     };
   }
@@ -267,7 +269,12 @@ export function pestFeetInUse(rows, homeFeet) {
 // The feet the Job tab showed, else (with property sizing on) the home's own; with neither the rows stay as they are.
 export function applyPropertySizedPestRows(rows, { shownFeet = null, propertySizedAutofill = false, dosageHints = null } = {}) {
   const feet = shownFeet || (propertySizedAutofill && pestHomeSize(dosageHints).feet);
-  if (!feet || !Array.isArray(rows)) return rows;
+  if (!Array.isArray(rows)) return rows;
+  if (!feet) {
+    // The mix opens on a typical home's amounts (pest-default-mix.js): these are the gallons they go in.
+    const typical = pestTankPatches(rows, DEFAULT_HOME_FEET);
+    return rows.map((row) => (typical[row.productId] ? { ...row, sprayedGallons: typical[row.productId].sprayedGallons } : row));
+  }
   const patches = pestTankPatches(rows, feet);
   return rows.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));
 }

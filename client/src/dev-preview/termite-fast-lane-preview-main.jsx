@@ -15,6 +15,7 @@ import '../styles/admin-waves.css';
 import FastCompleteTermiteTreatmentSheet from '../components/tech/FastCompleteTermiteTreatmentSheet';
 import FastCompleteTermiteInspectionSheet from '../components/tech/FastCompleteTermiteInspectionSheet';
 import FastCompleteRodentTrappingSheet from '../components/tech/FastCompleteRodentTrappingSheet';
+import FastCompleteMosquitoSheet from '../components/tech/FastCompleteMosquitoSheet';
 
 document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
@@ -25,6 +26,7 @@ const INSPECTION = FORM === 'inspection';
 const [Sheet, SERVICE_TYPE] = {
   inspection: [FastCompleteTermiteInspectionSheet, 'Termite Inspection Service'],
   trapping: [FastCompleteRodentTrappingSheet, 'Rodent Trapping Service'],
+  mosquito: [FastCompleteMosquitoSheet, 'Monthly Mosquito Control Service'],
 }[FORM] || [FastCompleteTermiteTreatmentSheet, 'Termite Trenching Service'];
 
 // ── synthetic data ──────────────────────────────────────────────────────────
@@ -33,6 +35,11 @@ const CATALOG = [
   { id: 'foam', name: 'Termidor Foam', category: 'termiticide', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%', formulation: 'liquid' },
   { id: 'bora', name: 'Bora-Care', category: 'termiticide', epa_reg_number: '64405-1', formulation: 'liquid' },
   { id: 'new', name: 'Sample Termiticide', category: 'termiticide', formulation: 'SC' },
+];
+const MOSQUITO_CATALOG = [
+  { id: 'poly', name: 'Suspend Polyzone', category: 'insecticide' },
+  { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR' },
+  { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
 ];
 const VISIT = {
   id: 'svc-preview', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-termite',
@@ -43,7 +50,8 @@ const CONTEXT = {
   eligible: true,
   reason: null,
   service: VISIT,
-  products: CATALOG,
+  products: FORM === 'mosquito' ? MOSQUITO_CATALOG : CATALOG,
+  yardSqft: 6500,
   bookedWork: 'trench',
   tracedFeet: 160,
   wrapUp: true,

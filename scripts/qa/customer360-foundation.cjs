@@ -304,7 +304,7 @@ const detail = {
         if (device === "mobile") {
           const opener = page.getByRole("button", { name: "New customer", exact: true });
           const bounds = await opener.boundingBox();
-          assert.equal(bounds.width, width - 32, "New customer spans the phone toolbar");
+          assert.equal(bounds.width, (width - 40) / 2, "New customer shares the phone toolbar with Duplicates");
           assert.equal(bounds.height, 44, "New customer stays on one line");
           await opener.click();
           const form = page.getByRole("dialog", { name: "New customer" });

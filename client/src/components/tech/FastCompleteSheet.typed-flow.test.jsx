@@ -178,10 +178,10 @@ describe('the typed record on the sheet', () => {
     // one the note did not fill waits behind More detail.
     expect(within(recordCard()).queryByText('Work completed')).toBeNull();
     expect(within(recordCard()).queryByText('Activity locations')).toBeNull();
-    expect(within(recordCard()).getByRole('button', { name: 'More detail (1)' })).toBeTruthy();
+    expect(within(recordCard()).getByRole('button', { name: 'More (1)' })).toBeTruthy();
     // No pest facts line, no trace step.
     expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
 
     fireEvent.click(sendButton());
     await screen.findByTestId('fast-complete-sent');
@@ -225,7 +225,7 @@ describe('the typed record on the sheet', () => {
     expect(screen.getByText(/You changed the visit after this report was written/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     // The pick goes to the reader as present; the answer naming German
     // again never writes over it.
@@ -260,7 +260,7 @@ describe('the typed record on the sheet', () => {
     expect(screen.getByText('Pick Activity level: tap Change beside it.')).toBeTruthy();
     expect(sendButton().disabled).toBe(true);
     pick('Activity level', 'Moderate');
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     await waitFor(() => expect(sendButton().disabled).toBe(false));
     // One place goes on the product as its application area.
@@ -290,7 +290,7 @@ describe('the typed record on the sheet', () => {
     await openSheet(request);
     await generate();
     pick('Species', 'American');
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(within(recordCard()).queryByText('Couldn’t read your note for this just now. Pick each one, or write the report again.')).toBeNull();
     expect(request.bodies('generate-report')[1].structuredFindings.values).toEqual({ ...READ.values, species: 'American' });
@@ -323,7 +323,7 @@ describe('what holds a typed visit\'s send', () => {
     pick('Areas treated', 'Kitchen');
     // Areas take several: the list stays open.
     expect(within(recordCard()).getByRole('group', { name: 'Areas treated' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('generate-report')[1].areasServiced).toEqual(['Kitchen']);
     await waitFor(() => expect(sendButton().disabled).toBe(false));
@@ -416,13 +416,13 @@ describe('a form whose activity score the tech sets (rodent inspection)', () => 
     expect(within(fieldRow('Evidence observed (required)', card())).getByText('Not said')).toBeTruthy();
     expect(screen.getByText('Pick Evidence observed: tap Change beside it.')).toBeTruthy();
     pick('Evidence observed', 'Droppings', card());
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     // The score is the tech's: no read gives it.
     expect(await screen.findByText('Pick the rodent activity score, 0 to 5.')).toBeTruthy();
     expect(sendButton().disabled).toBe(true);
     fireEvent.click(within(within(card()).getByRole('group', { name: 'Rodent Activity' })).getByRole('button', { name: '3 Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(3));
     expect(request.bodies('generate-report')[2]).toMatchObject({
       structuredFindings: { type: 'rodent_inspection', values: { ...RODENT_READ.values, evidence_observed: 'Droppings' } },
@@ -603,7 +603,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     await generate(TRAP_NOTE);
     fireEvent.click(scoreButton('4 High'));
     expect(within(trapCard()).queryByText('“i\'d call it a 2”')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('/typed-facts')[1].scoreSet).toBe(true);
     expect(scoreButton('4 High').getAttribute('aria-pressed')).toBe('true');
@@ -680,13 +680,13 @@ describe('counts and the technician\'s rating (step 4)', () => {
     // Setting traps_removed to 0 while final check is selected shows the count-out banner immediately and blocks Send after regenerating (PR #9217 guard).
     fireEvent.change(within(trapCard()).getByLabelText('Traps removed (final check)'), { target: { value: '0' } });
     expect(within(trapCard()).getByText(/Traps removed is 0 while "All traps removed \(final check\)" is selected/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(screen.getByText(/Traps removed cannot be 0 when "All traps removed \(final check\)" is selected/)).toBeTruthy();
     expect(sendButton().disabled).toBe(true);
 
     fireEvent.change(within(trapCard()).getByLabelText('Traps removed (final check)'), { target: { value: '8' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(3));
     await waitFor(() => expect(sendButton().disabled).toBe(false));
 
@@ -788,7 +788,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     expect(screen.getByText('An initial setup must record how many traps were set — enter the count as a whole number, or set this visit to "Follow-up check"')).toBeTruthy();
     expect(sendButton().disabled).toBe(true);
     fireEvent.change(within(trapCard()).getByLabelText('Traps set'), { target: { value: '6' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     await waitFor(() => expect(sendButton().disabled).toBe(false));
   });

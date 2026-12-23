@@ -652,7 +652,7 @@ test("a message the office started leaves the question still waiting in view, an
   await waitFor(() => expect(posts().map(([path]) => path)).toEqual(["/tech/office-chat", "/tech/office-chat/n1/got-it"]));
 });
 
-test.each([[390, true], [1280, false]])("at %ipx wide there is one Message tech button, beside New text only on a phone", (width, phone) => {
+test.each([[390, true], [1280, false]])("at %ipx wide there is one Message tech button, beside Text only on a phone", (width, phone) => {
   const was = window.innerWidth;
   window.innerWidth = width;
   const chat = { technicians: [{ id: "t1", name: "Matt Tester" }], openNew: vi.fn() };

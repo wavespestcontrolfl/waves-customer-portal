@@ -48,7 +48,7 @@ for (const [name, Sheet, reportFlow] of [
     await waitFor(async () => expect((await getFastCompletionAttempt('visit-a', 'tech-a')).attempt).toBeNull());
     if (reportFlow && outcome === 'receipt') {
       expect(screen.getByText(/report is queued/)).toBeInTheDocument();
-      expect(screen.getByText('Bill: paid.')).toBeInTheDocument();
+      expect(screen.queryByText(/^Bill:/)).not.toBeInTheDocument();
     }
     fireEvent.click(next);
     expect(completed).toHaveBeenCalledTimes(1);

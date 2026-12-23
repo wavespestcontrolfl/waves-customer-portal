@@ -1,6 +1,7 @@
 import { isTreeShrubFastCompleteEligible } from "./tree-shrub-fast-complete";
 import { TERMITE_FINDINGS_TYPE, TERMITE_INSPECTION_TYPE, isTermiteShortFormKey } from "./termite-short-form";
 import { RODENT_TRAPPING_TYPE, isRodentTrappingShortFormKey } from "./rodent-trapping-short-form";
+import { MOSQUITO_SHORT_FORM, isMosquitoShortFormProfile } from "./mosquito-short-form";
 import { carriesAreaAddOnWork } from "./areaAddOns";
 import { isLawnFastCompleteEligible, isLawnReserviceFastCompleteEligible, LAWN_FINDINGS_TYPE } from "./lawn-fast-complete";
 import { isBoraCareFastCompleteEligible, isFastCompleteReportEligible, isLaneReportEligible, isTypedReportEligible } from "./pest-fast-complete";
@@ -111,12 +112,14 @@ function ownRecordRefused(service) {
 }
 
 const TERMITE_CLOSED_STATUSES = new Set(["completed", "cancelled", "skipped", "no_show"]);
-// The short form a termite or rodent trapping visit's own type takes, or null: a treatment (trenching,
+// The short form a termite, rodent trapping or mosquito visit's own type takes, or null: a treatment (trenching,
 // liquid, foam, spot) or an inspection (owner 2026-12-23). New-construction
 // pre-treats share the treatment's typed form and keep the full one.
 // A trapping visit takes its own (owner 2026-12-23), but not one booked with sealing or
 // cleanup, which records that work too and keeps the sheet or form it had.
+// Mosquito plans and the one-time spray share one (owner 2026-12-23); misting systems have none.
 function shortFormOf(profile) {
+  if (isMosquitoShortFormProfile(profile)) return MOSQUITO_SHORT_FORM;
   if (profile?.findingsType === TERMITE_INSPECTION_TYPE) return TERMITE_INSPECTION_TYPE;
   if (profile?.findingsType === RODENT_TRAPPING_TYPE) return isRodentTrappingShortFormKey(profile.serviceKey) ? RODENT_TRAPPING_TYPE : null;
   return profile?.findingsType === TERMITE_FINDINGS_TYPE && isTermiteShortFormKey(profile.serviceKey) ? TERMITE_FINDINGS_TYPE : null;
@@ -134,7 +137,7 @@ function shouldOpenShortForm(service) {
 // Which short form a row in the pages' one short-form slot opens: a saved attempt the
 // sheet that made it (its off-route row has no profile), any other by the visit's type.
 export function shortFormKindOf(row) {
-  return row?.savedCompletionKind || row?.completionProfile?.findingsType || null;
+  return row?.savedCompletionKind || shortFormOf(row?.completionProfile);
 }
 
 // A visit returning from the payment flow, or already invoiced.

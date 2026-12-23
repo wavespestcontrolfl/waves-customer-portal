@@ -1,91 +1,40 @@
 // admin-ui-standard: v1
 // The office's cart over the schedule (owner 2026-12-23): the open order list by store, then what else is low. Add and the
-// minus and plus change the same list the schedule tiles do. Open goes to the store's own site and Bought marks its lines:
-// nothing here places an order.
-import { useCallback, useEffect, useState } from 'react';
+// minus and plus change the same list the schedule tiles do. Order buys a store's lines through the portal where it can
+// (SentOrders.jsx shows how that went). Open goes to the store's own site and Bought marks its lines.
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles } from '../ui';
 import { useUiDensity } from '../ui/UiSurface';
-import { BrandLogo } from '../admin/BrandLogo';
-import ProductPhoto from '../ProductPhoto';
 import { adminFetch } from '../../utils/admin-fetch';
-import CountButtons from './CountButtons';
+import { BranchPick, CartBar, CartLine, CartRow, branchFor, ReadFailed, StoreHead, byStore, titled, totalText, useCart } from './CartParts';
+import TechApprovals from './TechApprovals';
+import SentOrders from './SentOrders';
+import TechCart from './TechCart';
 import { useStockOrders } from './StockOrders';
 import './OrderCart.css';
 
-const usd = (cents) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-// "$94.00", or "from $94.00" when a line has no price or shipping is extra. Nothing priced: no total.
-function totalText(lines) {
-  const priced = lines.filter((line) => line.costCents != null);
-  if (!priced.length) return '';
-  const partial = priced.length < lines.length || priced.some((line) => line.plusShipping);
-  return `${partial ? 'from ' : ''}${usd(priced.reduce((sum, line) => sum + line.costCents, 0))}`;
-}
-const titled = (title, total) => (total ? `${title}, ${total}` : title);
+// Said before the tap, because it changes when the order goes out.
+const MAC_TROUBLE = { offline: 'The Mac is not running. Orders wait until it is.', failing: 'The Mac could not order. Check Chrome on it.' };
 
-function byStore(lines) {
-  const groups = new Map();
-  for (const line of lines) {
-    const key = line.store?.id || '';
-    groups.set(key, { key, store: line.store, lines: [...(groups.get(key)?.lines || []), line] });
-  }
-  return [...groups.values()].sort((a, b) => Number(!a.store) - Number(!b.store) || (a.store?.name || '').localeCompare(b.store?.name || ''));
-}
-
-// Reads the cart, again after every change to the order list. An answer older than the newest read is dropped.
-function useCart(path, on, saves) {
-  const [state, setState] = useState({ data: null, error: '' });
-  const [again, setAgain] = useState(0);
-  useEffect(() => {
-    if (!on) return undefined;
-    let current = true;
-    adminFetch(path)
-      .then((data) => current && setState({ data, error: '' }))
-      .catch((err) => current && setState((had) => ({ ...had, error: err.message || 'Not loaded. Try again.' })));
-    return () => { current = false; };
-  }, [path, on, saves, again]);
-  return { ...state, reload: useCallback(() => setAgain((n) => n + 1), []) };
-}
-
-function CartRow({ photoUrl, name, url, note, error, children }) {
-  return (
-    <li className="order-cart-row">
-      <div className="order-cart-photo"><ProductPhoto url={photoUrl} size={44} /></div>
-      <div className="min-w-0 flex-1">
-        <div className="font-semibold text-ink-primary">{url ? <a href={url} target="_blank" rel="noopener noreferrer" className="order-cart-link">{name}</a> : name}</div>
-        <div className={error ? 'text-alert-fg' : 'text-ink-secondary u-nums'} role={error ? 'alert' : undefined}>{error || note}</div>
-      </div>
-      {children}
-    </li>
-  );
-}
-
-function CartLine({ line, readAt, stockOrders }) {
-  const item = { ...line, ordersReadAt: readAt };
-  const { order, busy, error } = stockOrders.stateOf(item);
-  const stepped = order?.request;
-  const note = `${stepped ? order.orderSize.label : line.amountText || 'No amount'}, ${line.costCents == null ? 'no price' : usd(line.costCents)}`;
-  return (
-    <CartRow photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={note} error={error}>
-      {stepped && <CountButtons item={item} order={order} busy={busy} setCount={stockOrders.setCount} />}
-    </CartRow>
-  );
-}
-
-function StoreGroup({ group, readAt, stockOrders, onBought, buying }) {
+function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, pickup, buying }) {
+  const [picked, setPicked] = useState(null);
   const { store, lines } = group;
   const density = useUiDensity();
   const name = store?.name || 'No store set';
   // One product opens on its own page; more open the store's front page, and each name links to its product.
   const href = (lines.length === 1 && lines[0].url) || store?.website || null;
+  // The portal buys only what has a full price; the rest stays in the cart for the store.
+  const priced = lines.filter((line) => line.costCents != null && !line.plusShipping);
+  const saving = priced.some((line) => stockOrders.stateOf({ ...line, ordersReadAt: readAt }).busy);
+  const byPortal = Boolean(onOrder) && priced.length > 0;
+  const branchId = branchFor(pickup, store, picked);
   return (
     <section aria-label={name} className="order-cart-store">
-      <div className="flex items-center gap-2">
-        {store && <BrandLogo name={store.name} website={store.website} size="md" />}
-        <h3 className="order-cart-title">{name}</h3>
-        <span className="font-semibold u-nums text-ink-primary">{totalText(lines)}</span>
-      </div>
-      <ul className="m-0 list-none p-0">{lines.map((line) => <CartLine key={line.requestId} line={line} readAt={readAt} stockOrders={stockOrders} />)}</ul>
+      <StoreHead store={store} right={totalText(lines)} />
+      <ul className="m-0 list-none p-0">{lines.map((line) => <CartLine key={line.requestId} line={line} readAt={readAt} stockOrders={stockOrders} locked={Boolean(buying)} />)}</ul>
+      {byPortal && <BranchPick pickup={pickup} branchId={branchId} disabled={Boolean(buying)} onPick={setPicked} />}
+      {byPortal && <Button variant="primary" className="mb-2 w-full" loading={buying === `order:${group.key}`} disabled={Boolean(buying) || saving} aria-label={`Order from ${name}, ${totalText(priced)}`} onClick={() => onOrder(group, priced, branchId)}>{titled('Order', totalText(priced))}</Button>}
       {/* Open is on the right, where Add was: a second tap that lands late opens the store and never marks anything bought. */}
       <div className="flex gap-2">
         <Button variant="primary" className="flex-1" loading={buying === lines[0].requestId} disabled={Boolean(buying)} aria-label={`Bought from ${name}`} onClick={() => onBought(lines)}>Bought</Button>
@@ -95,8 +44,9 @@ function StoreGroup({ group, readAt, stockOrders, onBought, buying }) {
   );
 }
 
-// What else is low and not on the list yet. `alone`: the cart has no lines, so this is all there is to say.
-function LowGroup({ alone, stockOrders }) {
+// What else is low and not on the list yet. `alone`: nothing is listed above it (an empty cart, the Truck page), so it
+// also says when there is nothing.
+export function LowGroup({ alone, stockOrders }) {
   const { data, error, reload } = useCart('/admin/inventory/order-cart/low', true, stockOrders.refused);
   const [adding, setAdding] = useState(false);
   if (error) return <ReadFailed error={error} onRetry={reload} />;
@@ -129,27 +79,16 @@ function LowGroup({ alone, stockOrders }) {
   );
 }
 
-function ReadFailed({ error, onRetry }) {
-  return (
-    <div className="mb-4">
-      <ActionFeedback error>{error}</ActionFeedback>
-      <Button variant="primary" onClick={onRetry}>Retry</Button>
-    </div>
-  );
-}
-
 function CartDialog({ cart, stockOrders, onClose }) {
   const [buying, setBuying] = useState(null);
   const [error, setError] = useState('');
   const lines = cart.data?.lines || [];
 
-  const markBought = async (bought) => {
-    setBuying(bought[0].requestId);
+  const send = async (key, work) => {
+    setBuying(key);
     setError('');
     try {
-      for (const line of bought) {
-        await adminFetch(`/admin/inventory/restock-requests/${line.requestId}/action`, { method: 'POST', body: JSON.stringify({ action: 'mark_ordered' }) });
-      }
+      await work();
     } catch (err) {
       setError(err.message || 'Not saved. Try again.');
     } finally {
@@ -158,6 +97,16 @@ function CartDialog({ cart, stockOrders, onClose }) {
       stockOrders.reread();
     }
   };
+  const act = (acted, action) => send(acted[0].requestId, async () => {
+    for (const line of acted) {
+      await adminFetch(`/admin/inventory/restock-requests/${line.requestId}/action`, { method: 'POST', body: JSON.stringify({ action }) });
+    }
+  });
+  // The total on the button goes along: a price that moved since is refused, never bought.
+  const order = (group, priced, branchId) => send(`order:${group.key}`, () => adminFetch('/admin/inventory/order-cart/order', {
+    method: 'POST', body: JSON.stringify({ requestIds: priced.map((line) => line.requestId), shownCents: priced.reduce((sum, line) => sum + line.costCents, 0), branchId }),
+  }));
+  const orders = (group) => (cart.data.orderStores?.includes(group.store?.id) ? order : null);
   return (
     <Dialog open onClose={onClose}>
       <DialogHeader className="flex items-center justify-between gap-3">
@@ -167,7 +116,10 @@ function CartDialog({ cart, stockOrders, onClose }) {
       <DialogBody>
         {error && <ActionFeedback error>{error}</ActionFeedback>}
         {cart.error && <ReadFailed error={cart.error} onRetry={cart.reload} />}
-        {byStore(lines).map((group) => <StoreGroup key={group.key} group={group} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={markBought} buying={buying} />)}
+        {cart.data?.techs && <TechApprovals techs={cart.data.techs} onDone={() => { cart.reload(); stockOrders.reread(); }} />}
+        {MAC_TROUBLE[cart.data?.mac] && (cart.data.orderStores.length > 0 || cart.data.sent.some((line) => line.state === 'ordering')) && <ActionFeedback>{MAC_TROUBLE[cart.data.mac]}</ActionFeedback>}
+        {byStore(lines).map((group) => <StoreGroup key={group.key} group={group} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} pickup={cart.data.pickup} buying={buying} />)}
+        {cart.data?.sent && <SentOrders sent={cart.data.sent} busy={buying} onAct={act} />}
         {cart.data && <LowGroup alone={!lines.length} stockOrders={stockOrders} />}
       </DialogBody>
     </Dialog>
@@ -186,15 +138,10 @@ function OfficeCart({ stockOrders }) {
     setParams((had) => { const next = new URLSearchParams(had); next.delete('cart'); return next; }, { replace: true });
   }, [linked, setParams]);
   const lines = cart.data?.lines || [];
+  const sent = cart.data?.sent || [];
   return (
     <>
-      {/* No lines were read, so there is no button to open the cart with: it says so here. */}
-      {!open && !cart.data && cart.error && <ReadFailed error="The cart did not load." onRetry={cart.reload} />}
-      {lines.length > 0 && (
-        <div className="order-cart-bar">
-          <Button variant="primary" className="w-full" onClick={() => setOpen(true)}>{titled(`Cart ${lines.length}`, totalText(lines))}</Button>
-        </div>
-      )}
+      <CartBar cart={cart} open={open} count={lines.length + (cart.data?.techs?.asked.length || 0)} total={totalText(lines)} sent={sent.length} spent={(cart.data?.techs?.spent || []).reduce((sum, tech) => sum + tech.cents, 0)} onOpen={() => { cart.reload(); setOpen(true); }} />
       {open && <CartDialog cart={cart} stockOrders={stockOrders} onClose={() => setOpen(false)} />}
     </>
   );
@@ -202,5 +149,6 @@ function OfficeCart({ stockOrders }) {
 
 export default function OrderCart() {
   const stockOrders = useStockOrders();
-  return stockOrders?.isAdmin ? <OfficeCart stockOrders={stockOrders} /> : null;
+  if (!stockOrders) return null;
+  return stockOrders.isAdmin ? <OfficeCart stockOrders={stockOrders} /> : <TechCart stockOrders={stockOrders} />;
 }

@@ -509,7 +509,28 @@ function conversationText(thread, email) {
   ].join('\n')).join('\n---\n');
 }
 
-async function draftEmailReply(emailId, threadId, fromName, instructions, customerIds = []) {
+async function writeDraft(facts, conversation) {
+  if (!Anthropic || !process.env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY not configured for AI drafting');
+  const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+  const msg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => anthropic.messages.create({
+    model: MODELS.FLAGSHIP,
+    ...anthropicEffortConfig(MODELS.FLAGSHIP),
+    max_tokens: anthropicMaxTokens(MODELS.FLAGSHIP, 800),
+    system: `${DRAFT_RULES}\n\n${facts}`,
+    messages: [{ role: 'user', content: conversation }],
+  }), { laneId: 'ib_tools' });
+
+  const draft = stripHandTypedEmailSignOff(anthropicText(msg));
+  // An empty/refusal answer (a thinking-only or refused reply has no
+  // .text) renders as a blank draft the human silently never sends —
+  // recorded a success with nothing usable produced, the same gap this
+  // call ledger exists to catch on every other draft lane.
+  if (!draft.trim()) ledgerCallRejected(msg, 'invalid_output');
+  return draft;
+}
+
+// `ready` is a draft already written for this email: it is checked like a new one, and no AI is called.
+async function draftEmailReply(emailId, threadId, fromName, instructions, customerIds = [], ready = '') {
   try {
     const received = () => db('emails').whereRaw(NOT_A_DRAFT_SQL);
     let email;
@@ -529,27 +550,9 @@ async function draftEmailReply(emailId, threadId, fromName, instructions, custom
     const targetFailure = await emailReadTargetFailure([email, ...thread], customerIds);
     if (targetFailure) return targetFailure;
 
-    if (!Anthropic || !process.env.ANTHROPIC_API_KEY) {
-      return { error: 'ANTHROPIC_API_KEY not configured for AI drafting' };
-    }
-
     const facts = await draftFactsFor(email);
     const conversation = `${instructions ? `STAFF INSTRUCTIONS: ${instructions}\n\n` : ''}THREAD:\n${conversationText(thread, email)}`;
-    const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    const msg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => anthropic.messages.create({
-      model: MODELS.FLAGSHIP,
-      ...anthropicEffortConfig(MODELS.FLAGSHIP),
-      max_tokens: anthropicMaxTokens(MODELS.FLAGSHIP, 800),
-      system: `${DRAFT_RULES}\n\n${facts}`,
-      messages: [{ role: 'user', content: conversation }],
-    }), { laneId: 'ib_tools' });
-
-    const draft = stripHandTypedEmailSignOff(anthropicText(msg));
-    // An empty/refusal answer (a thinking-only or refused reply has no
-    // .text) renders as a blank draft the human silently never sends —
-    // recorded a success with nothing usable produced, the same gap this
-    // call ledger exists to catch on every other draft lane.
-    if (!draft.trim()) ledgerCallRejected(msg, 'invalid_output');
+    const draft = ready || await writeDraft(facts, conversation);
     const known = detailsIn(`${facts}\n${conversation}`);
 
     return {

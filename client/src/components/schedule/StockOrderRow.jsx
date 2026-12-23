@@ -10,19 +10,19 @@ import CountButtons from './CountButtons';
 import SegmentBar, { SEGMENTS } from './SegmentBar';
 import { useStockOrders } from './StockOrders';
 
-function OrderControl({ item, state, stockOrders }) {
+export function OrderControl({ item, state, stockOrders }) {
   const { order, busy } = state;
   const { isAdmin, setCount } = stockOrders;
   if (order?.request) return <CountButtons item={item} order={order} busy={busy} setCount={setCount} />;
   if (!order || order.onList) return null;
   if (!order.orderSize) return <span className="text-ink-secondary">{isAdmin ? 'No stock unit' : 'Tell the office'}</span>;
   // Add: the cart orders, this only puts it there.
-  const verb = isAdmin ? 'Add' : 'Ask';
+  const verb = isAdmin || order.cart ? 'Add' : 'Ask';
   return <Button variant="primary" className="min-h-11" disabled={busy} aria-label={`${verb} ${item.name}`} onClick={() => setCount(item, order, 1)}>{verb}</Button>;
 }
 
 // Anything left shows at least one segment; only an empty shelf shows none.
-const segmentsLeft = (share) => (share > 0 ? Math.max(1, Math.round(share * SEGMENTS)) : 0);
+export const segmentsLeft = (share) => (share > 0 ? Math.max(1, Math.round(share * SEGMENTS)) : 0);
 
 // Name, bar and note on the left open the Job Card; the order button on the right never does.
 function StockSlide({ item, stockOrders, onOpen }) {
@@ -33,7 +33,7 @@ function StockSlide({ item, stockOrders, onOpen }) {
     <div className="phone-stock-slide" data-testid={`stock-tile-${item.productId}`}>
       <ProductPhoto url={item.order?.photoUrl} size={44} />
       <button type="button" onClick={onOpen} className="phone-stock-info u-focus-ring">
-        <span className="phone-gauge-title line-clamp-2">{item.name}</span>
+        <span className="phone-gauge-title block break-words">{item.name}</span>
         <SegmentBar filled={segmentsLeft(item.share)} />
         <span className={cn('block', state.error ? 'text-alert-fg' : 'text-ink-secondary')} role={state.error ? 'alert' : undefined}>{line}</span>
         <span className="sr-only">Open Job Card</span>

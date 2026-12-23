@@ -168,7 +168,7 @@ describe('a specialty visit, voice fill on', () => {
     // the note may name another product: it is not on the record unless the tech adds it
     expect(within(screen.getByRole('region', { name: 'Check' })).getByText(PRODUCT_READ_FAILED)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
   });
 

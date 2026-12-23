@@ -293,7 +293,7 @@ customer's message by this rule.
    visit, a quote handed off, a person's Gmail reply. Never because someone opened or read
    the bell (`read_at` is not evidence). Two more rules close by themselves: a voicemail
    closes once the customer's own visit completed after it the same Eastern day, or once the Communications
-   Voicemail tab counts it done: Mark done on its call (`call_log.voicemail_done_at`; Reopen there re-arms the bell, and from then on only contact after the reopen counts)
+   Voicemail list (a filter inside Calls) counts it done: Done on its call (`call_log.voicemail_done_at`; Reopen there re-arms the bell, and from then on only contact after the reopen counts)
    or the caller's later call the AI answered (owner 2026-12-21); the unreturned-voicemail reminder reads the same
    two. A Leads bell
    with `doneWhen: 'lead_contacted'` and a lead id closes once the lead was texted or called back,
@@ -777,18 +777,26 @@ device send began may have reached a phone, so its claim is kept. Both are failu
 throws inside the cron's `runExclusive` callback, so job health records the run as failed; a skip stays a success. The cron is `0 9 * * *` in `America/New_York` (`scheduler.js`). Each admin turns it off in Push Settings
 (Alerts group, "Morning list: estimates to call today"). It sends nothing to a customer.
 
-The owner's open-visit banner (owner 2026-11-04, "banner"): the 7 PM open-visit nudge
-(`server/services/tech-open-visit-nudge.js`) reaches the owner as a Waves Admin banner instead of a text. It is the
+The owner's open-visit banner (owner 2026-11-04, "banner"): the evening open-visit nudge
+(`server/services/tech-open-visit-nudge.js`; when it goes out: `evening-nudge-timing.js`, owner 2026-12-23) reaches the owner as a Waves Admin banner instead of a text. It is the
 `open_visits_nudge` trigger, sent `pushOnly` to his own admin user only (`onlyUserIds`): no bell row, one banner per ET day
 (the nudge's own per-technician claim), same words as the text, a tap opens `/tech`. It counts as delivered only when a phone
-accepted it; otherwise the text goes out as before. The owner can turn the type off in Push Settings (Alerts group,
+accepted it; otherwise the text goes out (only with `GATE_TECH_OPEN_VISIT_NUDGE` on). The owner can turn the type off in Push Settings (Alerts group,
 "Evening nudge: visits still open"), which sends the text instead. It sends nothing to a customer.
 
 "Finish Dana P.?" (owner 2026-12-23; no gate): `server/services/truck-left-stop.js` runs on each truck position the
 Bouncie receiver handles. When the truck is over 400 m from a visit still marked On site, and was within 250 m of it since
-the arrival, that visit's technician (the owner included) gets one Today card (`truck_left_stop`) and one push whose tap
-opens the visit's closeout. One per arrival (`dedupe_key`); none while a closeout waits out its 60-second undo. The card
+the arrival, a 5-minute wait starts (owner 2026-12-23), counted from when the truck was last at the stop. If the visit is
+still On site then and the truck has not come back, that visit's technician (the owner included) gets one Today card
+(`truck_left_stop`) and one push whose tap opens the visit's closeout; the every-minute push sweep sends it. One per arrival (`dedupe_key`); none while a closeout waits out its 60-second undo. The card
 goes by itself once the visit is no longer On site. It sends nothing to a customer.
+
+Handled alerts leave the iPhone screen (owner 2026-12-23; no gate, needs Waves Admin 1.13 on the phone):
+`server/services/shown-alerts.js` records each staff alert sent to such a phone (`push_shown_alerts`) with the bell row,
+technician card or staff chat message it speaks for (`alertRef` on the notification a sender builds). Once that row is
+read, done, dismissed or no longer in the feed, on any device, the alert comes off the phone: the open app asks every 30
+seconds, and an every-minute sweep sends one background push per phone. A new staff push that writes a row must pass
+`alertRef`, or its banner stays until it is tapped or swiped away.
 
 Stuck-booking alert (owner 2026-11-05, "1, 2 and 3": the estimate page audit's fix 3 and fix 1's second step; no gate):
 `server/services/estimate-stuck-alert.js` raises one standing bell per estimate (category `estimate_stuck`, dedupeKey
@@ -918,6 +926,14 @@ Waves Pest Insider" (or "the Waves Newsletter"), why "Gmail readers opened 2 of 
 (50%).", link `/admin/newsletter?tab=history`, done-when `report_read`, who `person`. dedupeKey `newsletter-gmail-check:<send id>`
 with neither `dedupeOpenOnly` nor `refreshOnDedupe`: one bell per issue, and a person's Done stays done, so no `RERING` entry is
 owed. A failed read or an alert that could not be written throws, so `job_health` shows it. It holds no send and sends nothing to a customer.
+
+**A technician changed a visit's price** (owner 2026-12-23; `server/services/tech-price-changes.js`, `GATE_TECH_PRICE_CHANGES`). One row per
+change, never folded into an earlier one: category `billing` with `bell: true`, area Billing, headline "Billing — check <name>'s new visit
+price", why "<Tech> changed the Dec 23 visit from $135.00 to $110.00: <reason>" (the reason is left out of the why when it does not fit or
+breaks a copy rule; `detail` always has it), link the customer's record, subject the visit, done-when `admin_reviewed`, who `person`,
+dedupeKey `tech-price:<visit id>:<row version before the change>`. An item or discount a technician adds at checkout rings the same way when
+it lands on a new invoice: headline "Billing — check <name>'s checkout", why "<Tech> added $45.00 to and took $20.00 off the Dec 23 visit:
+<reason>", every line in `detail`, dedupeKey `tech-extras:<invoice id>`.
 
 **Stripe webhook health** (owner 2026-11-26, "shouldn't these all be admin notifications now"; `server/services/stripe-webhook-health.js`,
 daily 7:04 AM ET, kill `STRIPE_WEBHOOK_HEALTH_DISABLED`). It replaced the daily FIX email to contact@. The check finds Stripe events the app

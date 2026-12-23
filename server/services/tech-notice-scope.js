@@ -49,6 +49,9 @@ const LEFT_STOP_CLOSED_SQL = "(tech_notifications.type = 'truck_left_stop' AND N
   + " AND ls.technician_id = tech_notifications.technician_id AND ls.status = 'on_site'"
   + ` AND ${arrivalSql('ls')} = tech_notifications.payload->>'arrival'))`;
 
+// Not asked yet: the truck left less than 5 minutes ago (truck-left-stop.js).
+const LEFT_STOP_WAITING_SQL = "(tech_notifications.type = 'truck_left_stop' AND COALESCE(tech_notifications.payload->>'waiting', '') = 'true')";
+
 // Apply exactly the same live rules to Today and to the space available
 // for a milestone. A disabled detector no longer clears old tracking cards.
 function scopeRouteNotices(q, conn, today, unreadOnly = true) {
@@ -56,6 +59,8 @@ function scopeRouteNotices(q, conn, today, unreadOnly = true) {
   for (const type of ['storm_watch_alert', 'weather_safety_advisory']) {
     q = q.where(function fresh() { this.whereNot({ type }).orWhereRaw("created_at >= now() - interval '6 hours'"); });
   }
+  // Four days covers a weekend off (tech-win-alerts.js recent).
+  q = q.whereRaw("(type NOT IN ('scoreboard_win', 'tech_win') OR created_at >= now() - interval '96 hours')");
   const photos = require('./visit-prep-tech-alert');
   if (!require('../config/feature-gates').gateEnvValue('GATE_NOSHOW_DETECTOR')) {
     q = q.whereNot({ type: 'follow_through_tracking' });
@@ -64,7 +69,7 @@ function scopeRouteNotices(q, conn, today, unreadOnly = true) {
   const hidden = hiddenVisitCardSql('tech_notifications', today);
   const past = pastDayRouteNoticeSql('tech_notifications', today);
   q = q.whereRaw('NOT ' + hidden.sql, hidden.bindings).whereRaw('NOT ' + past.sql, past.bindings);
-  q = q.whereRaw('NOT ' + LEFT_STOP_CLOSED_SQL);
+  q = q.whereRaw('NOT ' + LEFT_STOP_CLOSED_SQL).whereRaw(`NOT ${LEFT_STOP_WAITING_SQL}`);
   return unreadOnly ? q.where({ read: false }) : q;
 }
 module.exports = { scopeRouteNotices, arrivalSql, UUID_PATTERN, FEED_LIMIT };

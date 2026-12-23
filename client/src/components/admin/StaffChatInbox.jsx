@@ -48,7 +48,7 @@ export function useStaffChatInbox({ active, customer, isAdmin, hash, pile = "all
 }
 
 // The office writes first: pick a technician, and their thread opens on a new message.
-// On a phone it stands beside New text (`phone`), and on a computer over the list.
+// On a phone it stands beside Text (`phone`), and on a computer over the list.
 export function MessageTechnicianButton({ chat, phone = false }) {
   const [open, setOpen] = useState(false);
   const onPhone = useIsMobile();

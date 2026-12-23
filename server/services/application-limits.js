@@ -689,7 +689,8 @@ class ApplicationLimitChecker {
     const product = await database('products_catalog').where({ id: productId }).first();
     if (!product) return { allowed: true, warnings: [], blocks: [] };
 
-    const results = { allowed: true, warnings: [], blocks: [] };
+    // `uses`: every limit judged, with how much of it is used, whether or not it was reached (the job card's yearly use).
+    const results = { allowed: true, warnings: [], blocks: [], uses: [] };
     const customer = await database('customers').where({ id: customerId }).first();
     const jurisdictions = this.getJurisdictions(customer);
     const yearStart = this.getYearStart(proposedDate);
@@ -750,6 +751,7 @@ class ApplicationLimitChecker {
       // A bermuda removal row is judged on the step's own history, never the product's own rows.
       const { limitHistory, counted } = isBermudaProgramRow(limit) ? await this.bermudaLimitInputs(database, limit, bermudaCtx) : own;
       const check = await this.evaluateLimit(limit, limitHistory, moaHistory, proposedDate, product, database, { customerId, yearStart, window, ...counted, ...opts });
+      results.uses.push({ type: limit.limit_type, limit: Number(limit.limit_value), current: check.current, max: check.max, violated: check.violated === true, when: window.when });
 
       if (check.violated) {
         const entry = {

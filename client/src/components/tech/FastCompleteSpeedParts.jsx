@@ -175,7 +175,7 @@ function UndoBarActions({ failed, locked, canOpenNext, driveway, staged, onCance
         </Button>
       )}
       <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={onCancel}>
-        {failed ? 'Back' : 'Undo / Edit'}
+        {failed ? 'Back' : 'Undo'}
       </Button>
       {!failed && (
         <Button type="button" variant={canOpenNext ? 'secondary' : 'primary'} className="tech-visit-action" loading={locked} disabled={locked} onClick={onFlush}>
@@ -363,7 +363,7 @@ export function VisitContextStrips({ enabled, ctx, suppressCustomerRequest = fal
   );
 }
 
-// Send an estimate, then the Wrap-up. The sheets stand them in the Extras row (CloseoutExtras).
+// Send an estimate, then the Wrap-up. The sheets stand them last (CloseoutExtras).
 export function CollapsibleWrapUp({ wrapUp, hideComposer }) {
   if (!wrapUp?.enabled) return null;
   return (

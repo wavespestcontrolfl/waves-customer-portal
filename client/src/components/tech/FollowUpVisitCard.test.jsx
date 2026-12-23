@@ -30,7 +30,7 @@ function Harness({ meta = META, request }) {
 const body = () => visitComposerBodyFields({ composerMeta: META, willReview: false, followups: latest.followups });
 
 async function bookVisit() {
-  fireEvent.click(screen.getByRole('button', { name: '+ Add a follow-up visit' }));
+  fireEvent.click(screen.getByRole('button', { name: '+ Visit' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Save appointment for Sarah' }));
   await screen.findByText(/Booked · Mon, Dec 28/);
 }
@@ -72,7 +72,7 @@ describe('Follow-up visit in the Wrap-up composer', () => {
 
   test('a visit that cannot be read back says so and leaves the switch off', async () => {
     render(<Harness request={vi.fn().mockRejectedValue(new Error('Not found'))} />);
-    fireEvent.click(screen.getByRole('button', { name: '+ Add a follow-up visit' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Visit' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save appointment for Sarah' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/could not be read back/));
     typeFollowUp('Thanks');

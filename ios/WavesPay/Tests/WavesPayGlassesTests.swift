@@ -626,6 +626,7 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertEqual(info["UISupportedExternalAccessoryProtocols"] as? [String], ["com.meta.ar.wearable"])
         let modes = info["UIBackgroundModes"] as? [String] ?? []
         XCTAssertTrue(modes.contains("external-accessory") && modes.contains("location") && modes.contains("audio"))
+        XCTAssertTrue(modes.contains("remote-notification"), "Handled alerts leave the screen in the background.")
         for key in ["WiFiAwareServices", "NSAccessorySetupKitSupports", "NSBonjourServices", "NSLocalNetworkUsageDescription"] {
             XCTAssertNil(info[key], key)
         }

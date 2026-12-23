@@ -76,10 +76,10 @@ describe('staged photo changes (main #5590-era routes, #5568 sweep)', () => {
 });
 
 describe('codex #5568 r13', () => {
-  test('a technician rewrite needs a resolved, authorized customer before the model chain', () => {
+  test('a technician rewrite needs a resolved, authorized customer or visit contact before the model chain', () => {
     const src = read('routes/admin-communications.js');
     const handler = src.slice(src.indexOf("router.post('/rewrite-sms'"));
-    const guardAt = handler.indexOf("if (ownRouteOnly(req) && !customer) {");
+    const guardAt = handler.indexOf("if (!customer && await technicianMayNotRewrite(req)) {");
     expect(guardAt).toBeGreaterThan(-1);
     expect(guardAt).toBeLessThan(handler.indexOf('buildSmsRewritePrompt('));
   });

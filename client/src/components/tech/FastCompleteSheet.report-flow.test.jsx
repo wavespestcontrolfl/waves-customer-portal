@@ -200,9 +200,9 @@ describe('the visit step', () => {
     expect(lineOf('LESCO Crosscheck Plus')).toBe('LESCO Crosscheck Plus1.25 fl oz');
     expect(screen.getByLabelText('Search products')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.getByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Taurus SC — ¾ gal · 1¾ tsp/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
-    expect(screen.queryByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Taurus SC — ¾ gal · 1¾ tsp/ })).toBeNull();
   });
 
   test('a product tapped in the folded section\'s search opens on its amount', async () => {
@@ -495,7 +495,7 @@ describe('generate and read', () => {
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/generate-report')[1]).toMatchObject({ customerInteraction: 'Customer not home — full access', fresh: true });
     expect(await screen.findByRole('button', { name: 'Send and finish' })).toBeTruthy();
@@ -507,7 +507,7 @@ describe('generate and read', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: `${NOTE} Also the garage.` } });
     // The visit step offers to write again rather than go back to the old report.
-    expect(screen.getByRole('button', { name: 'Write it again' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Rewrite' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Back to the report' })).toBeNull();
   });
 
@@ -518,7 +518,7 @@ describe('generate and read', () => {
     });
     await openSheet(request);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Taurus SC rate'), { target: { value: '0.5' } });
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
@@ -534,9 +534,9 @@ describe('generate and read', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByRole('button', { name: 'Back to the report' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Taurus SC rate'), { target: { value: '0.5' } });
-    expect(screen.getByRole('button', { name: 'Write it again' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Rewrite' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Back to the report' })).toBeNull();
   });
 
@@ -557,9 +557,9 @@ describe('generate and read', () => {
     expect(request.bodies('/generate-report')[0].photoCaptions).toEqual(['Counter edge']);
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     list = [...list, { id: 'p2', url: 'https://example.test/p2.jpg', caption: 'Slider track' }];
-    fireEvent.click(screen.getByRole('button', { name: 'Add or view photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Photos' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Done with photos' }));
-    expect(await screen.findByRole('button', { name: 'Write it again' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Rewrite' })).toBeTruthy();
   });
 
   test('gate off: a failed later read counts as no photos, never a hold, as before', async () => {
@@ -569,10 +569,10 @@ describe('generate and read', () => {
     });
     await openSheet(request);
     expect(await screen.findByText('1 added')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Add or view photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Photos' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Done with photos' }));
     await waitFor(() => expect(screen.queryByText('1 added')).toBeNull());
-    expect(screen.getByRole('button', { name: 'Add photos' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Photos' })).toBeTruthy();
     expect(screen.queryByText('Read the photos again first.')).toBeNull();
   });
 
@@ -767,7 +767,7 @@ describe('generate and read', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add or view photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Photos' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Done with photos' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back to the report' }));
     // The refresh has not landed: nothing is current, so nothing can go.
@@ -900,7 +900,7 @@ describe('complete and send', () => {
     expect(body.products[0]).not.toHaveProperty('areaValue');
     expect(body.products[0]).not.toHaveProperty('applicationArea');
     expect(screen.getByRole('heading', { name: 'Service complete' })).toBeTruthy();
-    expect(screen.getByText('The report went to the customer.')).toBeTruthy();
+    expect(screen.queryByText(/report went to the customer/)).toBeNull(); // only what needs someone is said
     expect(screen.getByText('Bill: $95.00 due.')).toBeTruthy();
   });
 
@@ -928,7 +928,7 @@ describe('complete and send', () => {
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
-    expect(screen.getByText('Bill: covered by the annual prepay.')).toBeTruthy();
+    expect(screen.queryByText(/^Bill:/)).toBeNull();
     expect(screen.queryByText(/Take payment now/)).toBeNull();
   });
 
@@ -1058,7 +1058,7 @@ describe('complete and send', () => {
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
     // The tracer opens in the page, under the trace section, not over the sheet.
     expect(screen.queryByRole('region', { name: 'Tracer' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Trace where we sprayed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Trace' }));
     const tracer = await screen.findByRole('region', { name: 'Tracer' });
     expect(screen.queryByRole('dialog', { name: 'Tracer' })).toBeNull();
     expect(tracer.getAttribute('data-inline')).toBe('true');
@@ -1098,7 +1098,7 @@ describe('complete and send', () => {
     const request = makeRequest({ facts: { ...FACTS, spray: 'perimeter' } });
     await openSheet(request);
     await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Trace where we sprayed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Trace' }));
     await screen.findByRole('region', { name: 'Tracer' });
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     expect(screen.getByText('Finish the trace first.')).toBeTruthy();
@@ -1116,7 +1116,7 @@ describe('complete and send', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Trace where we sprayed' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Trace' }));
     await screen.findByRole('region', { name: 'Tracer' });
     expect(screen.getByRole('button', { name: 'Back to the report' }).disabled).toBe(true);
     expect(screen.getByText('Finish the trace first.')).toBeTruthy();
@@ -1132,21 +1132,21 @@ describe('complete and send', () => {
   test('a spot visit is offered no trace on either step', async () => {
     const request = makeRequest({ facts: { ...FACTS, spray: 'spot' } });
     await openSheet(request);
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
     await generate();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
   });
 
   test('the visit step offers the trace as optional once a perimeter spray is known, and the tracer opens in the same page', async () => {
     const request = makeRequest({ facts: { ...FACTS, spray: 'perimeter' } });
     await openSheet(request);
     // Before the report is written the spray's method is unknown: no trace yet.
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    const traceButton = await screen.findByRole('button', { name: 'Trace where we sprayed' });
+    const traceButton = await screen.findByRole('button', { name: 'Trace' });
     expect(within(traceButton.closest('section')).getByText('Optional')).toBeTruthy();
     fireEvent.click(traceButton);
     expect((await screen.findByRole('region', { name: 'Tracer' })).getAttribute('data-inline')).toBe('true');
@@ -1251,7 +1251,7 @@ describe('complete and send', () => {
     fireEvent.click(within(within(editor).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.change(within(editor).getByLabelText('How much?'), { target: { value: '1' } });
     await generate();
-    expect(screen.getByRole('button', { name: 'Trace where we sprayed' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Trace' })).toBeTruthy();
     // offered, never required (owner 2026-10-22)
     expect(screen.queryByText('Trace where you sprayed: Gentrol IGR is a perimeter spray.')).toBeNull();
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
@@ -1311,7 +1311,7 @@ describe('complete and send', () => {
     const request = makeRequest();
     await openSheet(request);
     await generate();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');
@@ -1337,7 +1337,7 @@ describe('complete and send', () => {
     await generate();
     expect(screen.queryByText(/is a perimeter spray and this visit can’t be traced here/)).toBeNull();
     expect(screen.queryByText(/Use the Full form/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
@@ -1347,11 +1347,11 @@ describe('complete and send', () => {
   test('the trace step is left out when the map is off or the visit takes no trace', async () => {
     await openSheet(makeRequest({ trace: { enabled: false, treatmentZone: null } }));
     await generate();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
     cleanup();
     await openSheet(makeRequest(), { ...SERVICE, traceEligible: false });
     await generate();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
   });
 
   test('an edited report goes as the notes, with what was written as its base', async () => {
@@ -1633,7 +1633,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     expect(await screen.findByText('Read the photos again first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
     online = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Read the photos again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
     await generate({ rating: null });
     const [payload] = request.bodies('/generate-report');
@@ -1680,10 +1680,10 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     online = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Read the photos again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     // The added photo landed: the report is stale and is written again.
     expect(await screen.findByText('Kitchen counter')).toBeTruthy();
-    expect(await screen.findByRole('button', { name: 'Write it again' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Rewrite' })).toBeTruthy();
   });
 
   test('a first read that fails holds the report too, with a way to read again (pre-push P1 on #5624)', async () => {
@@ -1699,7 +1699,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     expect(screen.getByText('Read the photos again first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
     online = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Read the photos again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Counter edge')).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
   });

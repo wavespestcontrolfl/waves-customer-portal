@@ -4,6 +4,7 @@ const router = express.Router();
 const db = require('../models/db');
 const multer = require('multer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { categoryGroup } = require('../services/product-category-groups');
 const productPhotos = require('../services/product-photos');
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
@@ -57,7 +58,7 @@ const STAFF_INVENTORY_REQUEST = (req) => {
     // projection on GET / (codex P0). Techs use /tech/protocols for
     // protocol reference.
     return p === '/' || p === '/stats' || p === '/waveguard-forecast'
-      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog' || p === '/tech-cart';
+      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog' || p === '/photos' || p === '/tech-cart';
     // NOTE: /restock-requests/:id/order-evidence (adapter checkout
     // screenshots — billing account, totals) is owner-only, like every
     // other cost-bearing read here; the tab shows its button to admins only.
@@ -704,9 +705,10 @@ function mapProduct(product, vendorPricing = []) {
     || null;
   return {
     id: product.id,
-    name: product.name,
+    // displayName is what staff read; name is the identity that protocols and records match on.
+    name: product.name, displayName: product.display_name,
     active: product.active !== false,
-    category: product.category,
+    category: product.category, categoryGroup: categoryGroup(product),
     subcategory: product.subcategory || null,
     activeIngredient: product.active_ingredient,
     moaGroup: product.moa_group,
@@ -983,7 +985,7 @@ function hidePlaceholderPrices() {
 
 // One search word matches any of these. SKU and vendor are the owner's
 // (stripOwnerPricing hides both), so they never decide what a technician finds.
-const PRODUCT_SEARCH_COLUMNS = ['name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
+const PRODUCT_SEARCH_COLUMNS = ['name', 'display_name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
 function productMatchesWord(word, isAdminRequest) {
   const like = `%${word}%`;
   return function matchesWord() {
@@ -3212,12 +3214,19 @@ router.get('/order-catalog', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /photos — product pictures by id, and nothing else about a product (both roles).
+router.get('/photos', async (_req, res, next) => {
+  try {
+    res.json({ photos: await productPhotos.allProductPhotos() });
+  } catch (err) { next(err); }
+});
+
 // GET /order-cart — the open order list by store, with prices; /low adds what else is low (admin-only, read-only).
 router.get('/order-cart', requireAdmin, async (req, res, next) => {
   try {
-    const { techCartOrdersLive, readOfficeApprovals } = require('../services/procurement/tech-cart');
+    const { techCartOrdersLive, readOfficeApprovals, readOfficeOrders } = require('../services/procurement/tech-cart');
     const cart = await require('../services/procurement/order-cart').buildOrderCart();
-    res.json({ ...cart, ...(techCartOrdersLive() ? { techs: await readOfficeApprovals() } : {}) });
+    res.json({ ...cart, ...(techCartOrdersLive() ? { techs: await readOfficeApprovals() } : {}), ...await readOfficeOrders({ lines: cart.lines }) });
   } catch (err) { next(err); }
 });
 router.get('/order-cart/low', requireAdmin, async (req, res, next) => {
@@ -3228,10 +3237,10 @@ router.get('/order-cart/low', requireAdmin, async (req, res, next) => {
 
 // The technician's own cart (services/procurement/tech-cart.js), behind GATE_TECH_CART_ORDERS. Each route acts on the
 // signed-in technician's lines only; Approve and Decline are the office's.
-const techCartRoute = (work) => async (req, res, next) => {
+const techCartRoute = (work, live = 'techCartOrdersLive') => async (req, res, next) => {
   try {
     const techCart = require('../services/procurement/tech-cart');
-    if (!techCart.techCartOrdersLive()) return res.status(404).json({ enabled: false });
+    if (!techCart[live]()) return res.status(404).json({ enabled: false });
     const requestIds = Array.isArray(req.body?.requestIds) ? req.body.requestIds : [];
     if (requestIds.length > 50 || !requestIds.every((id) => UUID_RE.test(id))) return res.status(400).json({ error: 'Invalid cart' });
     return res.json(await work(techCart, req, requestIds));
@@ -3240,13 +3249,15 @@ const techCartRoute = (work) => async (req, res, next) => {
     return next(err);
   }
 };
+// The office's own Order, behind GATE_OFFICE_CART_ORDERS: one store's lines at the total on the button.
+router.post('/order-cart/order', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.orderOfficeCart({ requestIds, shownCents: req.body.shownCents, branchId: req.body.branchId, adminId: req.technicianId }), 'officeCartOrdersLive'));
 router.get('/tech-cart', (req, res, next) => (require('../config/feature-gates').techCartOrdersLive() ? next() : res.json({ enabled: false })), techCartRoute((techCart, req) => techCart.readTechCart({ techId: req.technicianId })));
 // A line in the technician's own cart is not an ask yet, so the office hears nothing.
 router.post('/tech-cart/lines', techCartRoute((techCart, req) => require('../services/inventory-order-sizes').createOrderScreenRequest({
   db, inventoryOperations, withoutOrderDetails, body: req.body, isAdmin: false,
   actorId: req.technicianId, actorName: req.technician?.name, techSource: techCart.SOURCE_TECH_CART,
 })));
-router.post('/tech-cart/order', techCartRoute((techCart, req, requestIds) => techCart.orderCart({ requestIds, techId: req.technicianId, techName: req.technician?.name })));
+router.post('/tech-cart/order', techCartRoute((techCart, req, requestIds) => techCart.orderCart({ requestIds, branchId: req.body.branchId, techId: req.technicianId, techName: req.technician?.name })));
 router.post('/tech-cart/decide', requireAdmin, techCartRoute((techCart, req, requestIds) => techCart.decideCart({ requestIds, approve: req.body.approve === true, adminId: req.technicianId })));
 router.post('/tech-cart/:id/count', techCartRoute((techCart, req) => techCart.changeTechLine({
   requestId: req.params.id, techId: req.technicianId, count: req.body?.count, sizeKey: req.body?.sizeKey, expectedQuantity: req.body?.expectedQuantity,
@@ -4158,7 +4169,7 @@ router.put('/:id', async (req, res, next) => {
     if (!product) return res.status(404).json({ error: 'Product not found' });
 
     const allowed = {
-      name: 'name', category: 'category', subcategory: 'subcategory',
+      name: 'name', displayName: 'display_name', category: 'category', subcategory: 'subcategory',
       activeIngredient: 'active_ingredient', moaGroup: 'moa_group',
       containerSize: 'container_size', formulation: 'formulation',
       defaultUnit: 'default_unit', defaultRate: 'default_rate', sku: 'sku',

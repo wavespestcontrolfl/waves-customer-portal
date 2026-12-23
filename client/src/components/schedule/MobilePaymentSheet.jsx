@@ -38,6 +38,7 @@ import { createPortal } from 'react-dom';
 import { Banknote, ChevronRight, CreditCard, Keyboard, Nfc, Receipt, Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { launchTapToPay } from '../../lib/tapToPay';
+import { markPaidByTap } from '../../lib/tap-paid-visits';
 import { getAdminUser } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import { isBrowserOffline, offlineBlockMessage, useOfflineStatus } from '../../lib/adminOfflineCore';
@@ -111,14 +112,21 @@ function isInvoicePaidStatus(inv) {
   return status === 'paid' || status === 'prepaid';
 }
 
+// A Tap to Pay that went through, in the app or back from Safari: the visit is marked, so its review code can show.
+function finishTap({ service, onChargeSuccess, onClose }, paymentIntentId) {
+  markPaidByTap(service?.id);
+  onChargeSuccess?.({ paymentIntentId });
+  onClose?.();
+}
+
 function useSafariTapToPayReturnPoll({
-  API_BASE, awaitingSafariReturn, setAwaitingSafariReturn, invoiceId, chargingRef, setCharging, setError, onChargeSuccess, onClose,
+  API_BASE, awaitingSafariReturn, setAwaitingSafariReturn, invoiceId, service, chargingRef, setCharging, setError, onChargeSuccess, onClose,
 }) {
   const [checkingSafariPayment, setCheckingSafariPayment] = useState(false);
   const checkingSafariRef = useRef(false);
   const settledInvoiceRef = useRef(null);
-  const latestRef = useRef({ API_BASE, chargingRef, setAwaitingSafariReturn, setCharging, setError, onChargeSuccess, onClose });
-  latestRef.current = { API_BASE, chargingRef, setAwaitingSafariReturn, setCharging, setError, onChargeSuccess, onClose };
+  const latestRef = useRef({ API_BASE, service, chargingRef, setAwaitingSafariReturn, setCharging, setError, onChargeSuccess, onClose });
+  latestRef.current = { API_BASE, service, chargingRef, setAwaitingSafariReturn, setCharging, setError, onChargeSuccess, onClose };
 
   useEffect(() => {
     if (!awaitingSafariReturn || !invoiceId) return undefined;
@@ -137,9 +145,7 @@ function useSafariTapToPayReturnPoll({
       clearLocks();
       if (settledInvoiceRef.current === targetKey) return;
       settledInvoiceRef.current = targetKey;
-      const cur = latestRef.current;
-      cur.onChargeSuccess?.({ paymentIntentId: inv?.stripe_payment_intent_id || null });
-      cur.onClose?.();
+      finishTap(latestRef.current, inv?.stripe_payment_intent_id || null);
     };
     const step = async (idx) => {
       const inv = await fetchSafariReturnInvoice(latestRef.current.API_BASE, invoiceId);
@@ -280,7 +286,7 @@ export default function MobilePaymentSheet({
 
   const API_BASE = import.meta.env.VITE_API_URL || '/api';
   const { checkingSafariPayment, checkingSafariRef } = useSafariTapToPayReturnPoll({
-    API_BASE, awaitingSafariReturn, setAwaitingSafariReturn, invoiceId, chargingRef, setCharging, setError, onChargeSuccess, onClose,
+    API_BASE, awaitingSafariReturn, setAwaitingSafariReturn, invoiceId, service, chargingRef, setCharging, setError, onChargeSuccess, onClose,
   });
   // Missing or unknown role fails closed to the card-only list; the server decides.
   const isAdmin = useIsStaffAdmin();
@@ -375,8 +381,7 @@ export default function MobilePaymentSheet({
         chargingRef.current = false;
         setCharging(false);
         if (outcome.status === 'succeeded') {
-          onChargeSuccess?.({ paymentIntentId: outcome.paymentIntentId });
-          onClose?.();
+          finishTap({ service, onChargeSuccess, onClose }, outcome.paymentIntentId);
           return;
         }
         if (outcome.status === 'failed') {

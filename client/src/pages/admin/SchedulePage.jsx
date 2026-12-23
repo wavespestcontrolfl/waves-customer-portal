@@ -1,3 +1,4 @@
+import { ProductPhotoById } from "../../components/ProductPhoto";
 import AdminLink from "../../components/admin/AdminLink";
 import { isAdminLogin } from "../../lib/adminAuth";
 import { useVisitDialogs } from "../../hooks/useVisitDialogs";
@@ -99,11 +100,16 @@ import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
+import StopLookFor from "../../components/admin/StopLookFor";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
 import { shownTanks } from "../../lib/pest-tanks";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
+import { ProductFacts } from "../../components/admin/YearUse";
+import StopSheet from "../../components/admin/StopSheet";
+import { OpenProductContext, stockWord } from "../../components/admin/ProductName";
+import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
 import CustomerInfoCard from "../../components/visit/CustomerInfoCard";
@@ -157,6 +163,7 @@ import {
 } from "../../lib/discountStack";
 import { useDiscountStackingState, ensureStackingFresh } from "../../hooks/useDiscountStacking";
 import { normalizeApplicationMethod } from "@application-method";
+import { fullFormMethods } from "../../lib/full-form-methods";
 import {
   defaultApplicationMethodForLine,
   isPerBasisUnit,
@@ -7111,13 +7118,11 @@ function JobCardCollapsible({ title, right = null, aside = null, summary = null,
 function JobCardStrip({ strip, D }) {
   const [shown, setShown] = useState({});
   const phoneHref = strip?.phone ? strip.phone.replace(/[^\d+]/g, "") : "";
-  const btn = { ...D.action, flex: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
+  const btn = { ...D.action, flex: 1, boxSizing: "border-box", display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
   return (
     <div style={{ marginBottom: 12 }}>
-      <div style={{ fontSize: 16, fontWeight: 500, color: D.heading }}>{strip?.name || "Customer"}</div>
-      {strip?.program && <div style={{ fontSize: 13, color: D.muted, marginTop: 2 }}>{strip.program}</div>}
       {phoneHref && (
-        <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+        <div style={{ display: "flex", gap: 8 }}>
           <a href={`tel:${phoneHref}`} style={btn}>Call</a>
           <a href={`sms:${phoneHref}`} style={btn}>Text</a>
         </div>
@@ -7237,20 +7242,7 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D }) {
         type="button"
         onClick={submit}
         disabled={!ready || state === "sending" || state === "done"}
-        style={{
-          minHeight: 44,
-          padding: "0 12px",
-          borderRadius: 2,
-          border: `1px solid ${D.heading}`,
-          background: state === "confirm" ? D.heading : D.card,
-          color: state === "confirm" ? D.white : D.heading,
-          fontSize: 14,
-          fontWeight: 500,
-          textTransform: "uppercase",
-          letterSpacing: "0.06em",
-          cursor: state === "done" ? "default" : "pointer",
-          opacity: state === "done" ? 0.6 : 1,
-        }}
+        style={{ ...D.action, opacity: !ready || state === "done" ? 0.6 : 1 }}
       >
         {state === "confirm" ? "Tap again to add" : state === "sending" ? "Adding…" : state === "done" ? "On the order list" : "Add to order list"}
       </button>
@@ -7336,7 +7328,7 @@ function JobCardMixingOrder({ title, steps, D }) {
       <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
         {steps.map((step) => (
           <div key={`${step.step}-${step.productId}`} style={{ display: "flex", gap: 10, fontSize: 14, color: D.text }}>
-            <span style={{ width: 22, height: 22, borderRadius: 2, background: D.heading, color: D.white, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{step.step}</span>
+            <span style={{ width: 22, height: 22, borderRadius: 8, background: D.heading, color: D.white, fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{step.step}</span>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontWeight: 500 }}>{step.productName}</div>
               <div style={{ color: D.muted }}>{step.instruction}</div>
@@ -7353,7 +7345,7 @@ function JobCardMixingOrder({ title, steps, D }) {
 function JobCardRequired({ title, notes, D }) {
   if (!notes?.length) return null;
   return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, background: D.card, padding: "10px 14px", marginBottom: 8, fontSize: 14, color: D.text, display: "grid", gap: 4 }}>
+    <div style={{ border: `1px solid ${D.border}`, borderRadius: 14, background: D.card, padding: "10px 14px", marginBottom: 8, fontSize: 14, color: D.text, display: "grid", gap: 4 }}>
       <div style={{ fontWeight: 500 }}>{title}</div>
       {notes.map((note) => (
         <div key={note.text}>{note.products?.length ? `${note.products.join(", ")}: ` : ""}{note.text}</div>
@@ -7367,13 +7359,6 @@ function JobCardRequired({ title, notes, D }) {
 function JobCardSpreader({ spreader, pending, D }) {
   if (pending || !spreader?.text) return null;
   return <div style={{ fontSize: 14, color: D.text }}>{spreader.text}</div>;
-}
-
-// The schedule bar's words for company stock. Never an amount: an amount on the closed row is the dose.
-function jobCardStock(p) {
-  if (p.onHand != null && Number(p.onHand) <= 0) return { tone: "hold", label: "Out" };
-  if (p.short) return { tone: "hold", label: "Short" };
-  return p.lowStock ? { tone: "caution", label: "Low stock" } : null;
 }
 
 // The protocol's rates for a product no plan has sized for this visit (tree & shrub, pest): one line per place it goes.
@@ -7398,13 +7383,24 @@ function JobCardRateDetails({ rates, pending }) {
   return rates.map((rate, i) => rate.detail && <div key={i}>{rates.length > 1 ? `${rate.where}: ` : ""}{rate.detail}</div>);
 }
 
+function ProductSheetBody({ right, aside, summary, children }) {
+  return (
+    <>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>{aside}{right}</div>
+      {summary}
+      {children}
+    </>
+  );
+}
+
 // `pending`: a "Use" tick is being read again; the amounts on this card belong to the old selection, so none shows.
-function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, sprayCheck }) {
+// `Frame`: a card in the list, or a product's own sheet, which already names it.
+function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, sprayCheck, Frame }) {
   const weatherIssue = sprayIssue(p, sprayCheck);
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
   // What a short row is short of: the plan's amount, even when no dose is stated, or one full backpack when none is planned.
   const shortOf = p.tankNeed ? `. One 4-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : ` vs ${fmtAmount(p.demand?.amount, p.demand?.unit)} planned.`;
-  const stock = pending ? null : jobCardStock(p);
+  const stock = pending ? null : stockWord(p);
   const right = (
     <>
       {p.conditional && <span style={{ fontSize: 11, color: D.muted, textTransform: "uppercase", letterSpacing: "0.06em" }}>If needed</span>}
@@ -7416,9 +7412,10 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
       {pending && <span style={{ fontSize: 14, color: D.muted }}>Checking the amounts…</span>}
     </>
   );
+  const docLink = { ...D.action, flex: 1, boxSizing: "border-box", display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
   return (
-    <JobCardCollapsible title={jobCardProductTitle(p)} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
-      <div style={{ fontSize: 13, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
+    <Frame title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
+      <div style={{ fontSize: 16, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
         {p.line && <div style={{ color: D.muted }}>{p.line}</div>}
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
         <JobCardRateDetails rates={rates} pending={pending} />
@@ -7427,6 +7424,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
           <div style={{ color: p.verdict === "hold" ? D.red : D.muted }}>Spray check: {p.verdictReason}</div>
         )}
         {p.verdictAction && <div style={{ fontSize: 14, color: D.text }}>{p.verdictAction}</div>}
+        <ProductFacts product={p} D={D} />
         {p.precautions && <div>{p.precautions}</div>}
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
         {!pending && p.onHand != null && (
@@ -7435,16 +7433,16 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
         {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
         {(p.labelUrl || p.sdsUrl) && (
-          <div style={{ display: "flex", gap: 12 }}>
-            {p.labelUrl && <a href={p.labelUrl} target="_blank" rel="noreferrer" style={{ color: D.heading }}>Label</a>}
-            {p.sdsUrl && <a href={p.sdsUrl} target="_blank" rel="noreferrer" style={{ color: D.heading }}>SDS</a>}
+          <div style={{ display: "flex", gap: 8 }}>
+            {p.labelUrl && <a href={p.labelUrl} target="_blank" rel="noreferrer" style={docLink}>Label</a>}
+            {p.sdsUrl && <a href={p.sdsUrl} target="_blank" rel="noreferrer" style={docLink}>Safety sheet</a>}
           </div>
         )}
         {/* While a tick is re-read the order is sized for the old selection, so there is no order button; it comes
             back idle (any open confirmation gone) with the new quantity. */}
         {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} />}
       </div>
-    </JobCardCollapsible>
+    </Frame>
   );
 }
 
@@ -7507,13 +7505,10 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
     border: `1px solid ${selected ? D.teal : D.inputBorder}`,
     background: selected ? "var(--waves-ice, #e3f5fd)" : D.card,
     color: selected ? D.teal : D.text,
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: 500,
-    textTransform: "uppercase",
-    letterSpacing: "0.06em",
     cursor: "pointer",
   });
-  // A rig row carries the rig's full name, so it reads in sentence case.
   const rigRow = (selected) => ({
     ...pill(selected),
     display: "flex",
@@ -7521,20 +7516,11 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
     alignItems: "center",
     gap: 12,
     padding: "0 12px",
-    fontSize: 14,
-    textTransform: "none",
-    letterSpacing: 0,
     textAlign: "left",
   });
 
   return (
-    <JobCardCollapsible
-      title="Tank"
-      defaultOpen
-      D={D}
-      right={tank && !tank.calibrated ? <JobCardChip tone="hold" label="No carrier" D={D} /> : null}
-    >
-      <div style={{ marginTop: 10, display: "grid", gap: 10 }}>
+      <div style={{ display: "grid", gap: 10, marginBottom: 20 }}>
         {tank && !tank.calibrated && (
           <div style={{ fontSize: 13, color: D.red }}>{tank.reason}. Per-1,000 sq ft amounts for a searched product need a rig calibration or protocol carrier on file to be worked out; per-gallon dilutions still mix.</div>
         )}
@@ -7544,7 +7530,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
         </div>
         {rigs.length > 0 && (
           <div style={{ display: "grid", gap: 8 }}>
-            <div style={{ fontSize: 14, color: D.muted, textTransform: "uppercase", letterSpacing: "0.06em" }}>Rigs · full tank</div>
+            <div style={{ fontSize: 14, color: D.muted }}>Rigs · full tank</div>
             {rigs.map((r) => (
               <button key={r.equipmentSystemId} type="button" style={rigRow(r.equipmentSystemId === pickedRigId)} onClick={() => setRigId(r.equipmentSystemId)}>
                 <span>{r.name}</span>
@@ -7561,17 +7547,17 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
           style={{
             width: "100%",
             boxSizing: "border-box",
-            minHeight: 44,
+            minHeight: 48,
             padding: "0 12px",
-            borderRadius: 2,
+            borderRadius: 8,
             border: `1px solid ${D.inputBorder}`,
             background: D.input,
             color: D.text,
-            fontSize: 14,
+            fontSize: 16,
           }}
         />
         {!picked && results.length > 0 && (
-          <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, overflow: "hidden" }}>
+          <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, overflow: "hidden" }}>
             {results.map((r) => (
               <button
                 key={r.id}
@@ -7596,7 +7582,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
           </div>
         )}
         {picked && (
-          <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, padding: 12, display: "grid", gap: 8 }}>
+          <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: 12, display: "grid", gap: 8 }}>
             <div style={{ fontSize: 14, fontWeight: 500, color: D.heading, display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
               <span>{picked.name}</span>
               {mix?.sprayCheck && <JobCardChip tone={mix.sprayCheck.level === "warning" ? "warning" : mix.sprayCheck.verdict} D={D} />}
@@ -7634,7 +7620,6 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
           </div>
         )}
       </div>
-    </JobCardCollapsible>
   );
 }
 
@@ -7652,7 +7637,7 @@ export function JobCardCustomerRequest({ request, D }) {
   if (!request || (!request.text && !request.pests?.length)) return null;
   const how = JOB_CARD_REQUEST_LABELS[request.source] || { label: "Why they booked", quoted: false };
   return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
+    <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
       <div style={{ fontWeight: 500, marginBottom: 4 }}>Why they booked</div>
       {request.text && (
         <div>
@@ -7685,7 +7670,7 @@ export function JobCardCustomerTexts({ texts, card = null, visitTextsRequest = a
   }
   if (texts === undefined || (Array.isArray(texts) && texts.length === 0)) return null;
   return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
+    <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
       <div style={{ fontWeight: 500, marginBottom: 4 }}>Customer texts (last 14 days)</div>
       {texts === null
         ? <div style={{ color: D.muted }}>Text history unavailable right now.</div>
@@ -7711,7 +7696,7 @@ export function JobCardPrepPhotos({ serviceId, submissions, D, request = adminFe
   const { urls, failed, retry } = useVisitPrepPhotoState(serviceId, !!photoSignature, request, photoSignature, { retryOnFailure: true });
   if (!submissions?.length) return null;
   return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
+    <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: "10px 12px", margin: "0 0 14px", fontSize: 14, lineHeight: 1.5, color: D.text }}>
       <div style={{ fontWeight: 500, marginBottom: 4 }}>Photos the customer sent</div>
       {failed && (
         <div style={{ color: D.muted, marginBottom: 6 }}>
@@ -7728,8 +7713,8 @@ export function JobCardPrepPhotos({ serviceId, submissions, D, request = adminFe
             {s.photoIds?.length > 0 && (
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
                 {s.photoIds.map((id, n) => (urls[id]
-                  ? <a key={id} href={urls[id]} target="_blank" rel="noopener noreferrer"><img src={urls[id]} alt={`Customer photo ${n + 1}`} style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 2, border: `1px solid ${D.border}` }} /></a>
-                  : <div key={id} aria-label={`Customer photo ${n + 1} ${failed ? "unavailable" : "loading"}`} style={{ width: 64, height: 64, borderRadius: 2, border: `1px solid ${D.border}` }} />))}
+                  ? <a key={id} href={urls[id]} target="_blank" rel="noopener noreferrer"><img src={urls[id]} alt={`Customer photo ${n + 1}`} style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 8, border: `1px solid ${D.border}` }} /></a>
+                  : <div key={id} aria-label={`Customer photo ${n + 1} ${failed ? "unavailable" : "loading"}`} style={{ width: 64, height: 64, borderRadius: 8, border: `1px solid ${D.border}` }} />))}
               </div>
             )}
           </div>
@@ -7757,10 +7742,10 @@ function JobCardWeatherSection({ card, products, D }) {
       data-testid="job-card-heat-safety"
       style={{
         border: `1px solid ${D.border}`,
-        borderRadius: 2,
+        borderRadius: 14,
         padding: "10px 12px",
         marginBottom: 10,
-        fontSize: 13,
+        fontSize: 16,
         color: D.amber,
         fontWeight: heat.level === "extreme" ? 600 : 500,
       }}
@@ -7771,7 +7756,7 @@ function JobCardWeatherSection({ card, products, D }) {
 }
 
 function JobCardMixSection({ card, lawn, D }) {
-  if (lawn?.pending) return null;
+  if (lawn?.pending) return <p role="status">Checking the amounts…</p>;
   const ticks = lawn?.ticks || "";
   const primaryGallons = !card.serviceLine || card.serviceLine === "lawn" || card.serviceLine === "tree_shrub" ? 110 : 4;
   return (
@@ -7794,12 +7779,31 @@ function JobCardMixSection({ card, lawn, D }) {
   );
 }
 
-// `lawn` (lawn visits): { selectedIds, ticks, pending, onSet(productIds, wanted), onOpenPlan() } from the panel, which
-// holds the "Use" ticks. Only a card the server marks `planOption` (the primary lawn plan's "if needed" line) gets a
+// The "Use" tick of a line the primary lawn plan lets a technician pick, or null.
+function tickFor(p, products, lawn) {
+  if (!lawn || !p.planOption) return null;
+  // The bermuda removal step is one selection: its lines tick together.
+  // A tick is matched by the id the engine selects by (`selectionId`: the original product's when a substitution swaps it).
+  const ids = (p.bermudaStep ? products.filter((c) => c.bermudaStep) : [p]).map((c) => String(c.selectionId || c.id));
+  return {
+    checked: lawn.pending ? lawn.selectedIds.includes(String(p.selectionId || p.id)) : !p.conditional,
+    disabled: lawn.pending,
+    onSet: (wanted) => lawn.onSet(ids, wanted),
+  };
+}
+
+const JOB_CARD_NOTES = [["chemicalSensitivity", "Chemical sensitivity"], ["petsSecured", "Pets"], ["instructions", "Instructions"], ["visitNotes", "Visit note"]];
+
+// The stop's one screen (owner 2026-12-23): how to reach them, what to check, amounts, then what to know. A product's name,
+// Tank and SOP open over it.
+// `lawn` (lawn visits): { selectedIds, ticks, pending, onSet(productIds, wanted), plan } from the panel, which holds the
+// "Use" ticks; `plan` is the lawn plan's read ({ data, error, retry }). Only a card the server marks `planOption` (the primary lawn plan's "if needed" line) gets a
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
 // `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
 export function JobCardTab({ card, customerId, loading, error, D, lawn = null, pestSize, grassBox, visitTextsRequest, onInfoChanged }) {
+  // By row id, so an open product shows the card's newest read.
+  const [openSheet, setOpenSheet] = useState(null);
   if (loading) {
     return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
   }
@@ -7807,8 +7811,17 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, p
     return <div style={{ padding: 24, textAlign: "center", color: D.muted }}>Job card unavailable right now.</div>;
   }
   const products = card.products || [];
+  const notes = card.notes || {};
+  const pending = Boolean(lawn?.pending);
   // The grass and size box says these plan blocks in plain words, so the warnings below it list only the others.
   const planBlocks = (card.planBlocks || []).filter((b) => !card.lawnGrass?.covers.includes(b.code));
+  const closeSheet = () => setOpenSheet(null);
+  const openProduct = (product) => setOpenSheet(jobCardRowId(product));
+  const opened = products.find((p) => jobCardRowId(p) === openSheet);
+  const tankButton = !card.hideTank && <button type="button" onClick={() => setOpenSheet("tank")} style={{ ...D.action, flex: 1 }}>Tank</button>;
+  const productCard = (p, Frame = JobCardCollapsible) => (
+    <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={tickFor(p, products, lawn)} pending={pending} sprayCheck={card.sprayCheck} rates={visitProductRates(card.protocol, p)} Frame={Frame} />
+  );
   return (
     <div>
       <JobCardStrip strip={card.strip} D={D} />
@@ -7817,35 +7830,13 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, p
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
       )}
       <JobCardAwayWatch lines={card.awayWatch?.lines} D={D} />
-      <JobCardCustomerRequest request={card.notes?.customerRequest} D={D} />
-      {card.notes?.chemicalSensitivity && (
-        <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 8px" }}>Chemical sensitivity: {card.notes.chemicalSensitivity}</p>
-      )}
-      {card.notes?.petsSecured && (
-        <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 8px" }}>Pets: {card.notes.petsSecured}</p>
-      )}
-      {card.notes?.instructions && (
-        <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 8px" }}>Instructions: {card.notes.instructions}</p>
-      )}
-      {card.notes?.visitNotes && (
-        <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>Visit note: {card.notes.visitNotes}</p>
-      )}
+      <JobCardCustomerRequest request={notes.customerRequest} D={D} />
+      {JOB_CARD_NOTES.filter(([key]) => notes[key]).map(([key, label]) => (
+        <p key={key} style={{ fontSize: 16, lineHeight: 1.5, color: D.text, margin: "0 0 8px" }}>{label}: {notes[key]}</p>
+      ))}
       <JobCardWeatherSection card={card} products={products} D={D} />
-      {!lawn?.pending && planBlocks.length > 0 && (
-        <div style={{ border: `1px solid ${D.red}`, borderRadius: 2, padding: "10px 12px", margin: "14px 0 0", fontSize: 14, color: D.text }}>
-          <div style={{ fontWeight: 500, color: D.red, marginBottom: 4 }}>Lawn plan warnings — amounts shown, check these first</div>
-          {planBlocks.map((b, i) => <div key={b.code || i}>{b.message}</div>)}
-          {lawn?.onOpenPlan && (
-            <button
-              type="button"
-              onClick={lawn.onOpenPlan}
-              style={{ marginTop: 8, minHeight: 44, padding: "0 12px", border: `1px solid ${D.inputBorder}`, borderRadius: 2, background: D.card, color: D.heading, fontSize: 14, fontWeight: 500, cursor: "pointer" }}
-            >
-              See Plan tab
-            </button>
-          )}
-        </div>
-      )}
+      {!pending && <LawnPlanWarnings blocks={planBlocks} products={products} plan={lawn && lawn.plan} D={D} />}
+      <OpenProductContext.Provider value={openProduct}>
       <PestMixSheet card={card} colors={D} {...pestSize}>
       <LawnMixSheet card={card} colors={D} lawn={lawn}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
@@ -7857,28 +7848,26 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, p
       {(card.addons || []).filter((a) => a.note).map((a) => (
         <div key={a.name} style={{ fontSize: 13, color: D.muted, marginBottom: 6 }}>{a.name}: {a.note}</div>
       ))}
-      {products.map((p) => {
-        // The bermuda removal step is one selection: its lines tick together.
-        // A tick is matched by the id the engine selects by (`selectionId`: the original product's when a substitution swaps it).
-        const ids = (p.bermudaStep ? products.filter((c) => c.bermudaStep) : [p]).map((c) => String(c.selectionId || c.id));
-        const use = lawn && p.planOption ? {
-          checked: lawn.pending ? lawn.selectedIds.includes(String(p.selectionId || p.id)) : !p.conditional,
-          disabled: lawn.pending,
-          onSet: (wanted) => lawn.onSet(ids, wanted),
-        } : null;
-        return <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={use} pending={Boolean(lawn?.pending)} sprayCheck={card.sprayCheck} rates={visitProductRates(card.protocol, p)} />;
-      })}
+      {products.map((p) => productCard(p))}
       {products.length === 0 && (
         <div style={{ fontSize: 13, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>
       )}
-      <JobCardMixSection card={card} lawn={lawn} D={D} />
       </TreeShrubMixSheet>
       </LawnMixSheet>
       </PestMixSheet>
+      </OpenProductContext.Provider>
+      {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
+      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : tankButton && <div style={{ display: "flex", marginBottom: 20 }}>{tankButton}</div>}
       <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} />
       <CustomerInfoCard key={`customer-info:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} customerId={customerId} onChanged={onInfoChanged} />
-      <JobCardCustomerTexts texts={card.notes?.customerTexts} card={card} visitTextsRequest={visitTextsRequest} D={D} />
-      <JobCardPrepPhotos serviceId={card.serviceId} submissions={card.notes?.prepPhotos} D={D} />
+      <JobCardCustomerTexts texts={notes.customerTexts} card={card} visitTextsRequest={visitTextsRequest} D={D} />
+      <JobCardPrepPhotos serviceId={card.serviceId} submissions={notes.prepPhotos} D={D} />
+      {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
+      {openSheet === "tank" && (
+        <StopSheet title="Tank" onClose={closeSheet} D={D}>
+          <JobCardMixSection card={card} lawn={lawn} D={D} />
+        </StopSheet>
+      )}
     </div>
   );
 }
@@ -7947,7 +7936,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
   const [protocolMatchReason, setProtocolMatchReason] = useState(null);
   const [productLabels, setProductLabels] = useState([]);
   const [loading, setLoading] = useState(true);
-  // Job card (GATE_JOB_CARD): { enabled:false } from the server hides the tab.
+  // Job card (GATE_JOB_CARD): { enabled:false } from the server shows the older tabs instead of the one screen.
   const [jobCard, setJobCard] = useState(null);
   const [jobCardLoading, setJobCardLoading] = useState(true);
   const [jobCardError, setJobCardError] = useState(false);
@@ -7960,17 +7949,17 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
   const selectedQuery = selectedConditionalIds.length
     ? `?selectedConditionalProductIds=${encodeURIComponent(selectedConditionalIds.join(","))}`
     : "";
-  // The lawn plan (GET /admin/treatment-plans), read with the same ticks. It feeds only the Plan tab, so it is read
-  // from the first time that tab opens (the server builds a full plan for it).
+  // The lawn plan (GET /admin/treatment-plans), read with the same ticks: a lawn stop's warnings and nitrogen, and the
+  // Plan tab shown without a job card (read from the first time that tab opens).
   const [planSeenFor, setPlanSeenFor] = useState(null);
   const [lawnPlan, setLawnPlan] = useState(null);
   // The tick query the shown plan was read with: a plan read with other ticks is not shown as current.
   const [lawnPlanQuery, setLawnPlanQuery] = useState("");
   const [lawnPlanLoading, setLawnPlanLoading] = useState(false);
   const [lawnPlanError, setLawnPlanError] = useState("");
-  // The Plan tab's Refresh re-reads the plan AND the job card, so the two tabs never show two reads.
+  // A re-read takes the plan AND the job card, so the screen never mixes two reads.
   const [refreshKey, setRefreshKey] = useState(0);
-  // Until the card's re-read lands the Job tab is pending: no amount from the old read shows.
+  // Until the card's re-read lands the screen is pending: no amount from the old read shows.
   const rereadCard = () => { setJobCardQuery(null); setRefreshKey((k) => k + 1); };
   // A saved grass type or lawn size changes the card, the turf profile and mix read below, and the schedule's bar.
   const onLawnGrassSaved = () => { rereadCard(); setLoadAttempt((attempt) => attempt + 1); onLawnSaved?.(); };
@@ -7987,16 +7976,11 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
   // Fail closed: only an affirmative { enabled: true } opens the gated tab and
   // ask bar. A failed request is shown as a notice under the header instead.
   const jobCardEnabled = Boolean(jobCard?.enabled);
-  const protocolEnabled = Boolean(jobCard?.protocol?.enabled);
   // The shown card was read with other ticks, or a Refresh is out: nothing that card says about amounts, blocks or
-  // mixes shows as current on the Job or Protocol tab until the new read lands.
+  // mixes shows as current until the new read lands.
   const cardPending = Boolean(jobCard) && jobCardQuery !== selectedQuery;
   const wantedSection = initialSection === "lawn_plan" && !isLawn ? null : initialSection;
-  const defaultSection = wantedSection || (jobCardEnabled
-    ? "job_card"
-    : isLawn
-      ? "lawn_protocol"
-      : "service_protocol");
+  const defaultSection = wantedSection || (isLawn ? "lawn_protocol" : "service_protocol");
   const [requestedSection, setActiveSection] = useState(defaultSection);
   const userPickedSectionRef = useRef(false);
   const selectSection = useCallback((sectionId) => {
@@ -8057,7 +8041,8 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
     setLawnPlan(null);
   }, [service?.id]);
 
-  const planTabOpen = isLawn && requestedSection === "lawn_plan";
+  // The one screen shows the plan's warnings and nitrogen; without a job card, the Plan tab reads the plan when it opens.
+  const planTabOpen = isLawn && (jobCardEnabled || requestedSection === "lawn_plan");
   useEffect(() => {
     if (planTabOpen) setPlanSeenFor(service?.id);
   }, [planTabOpen, service?.id]);
@@ -8073,6 +8058,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         if (cancelled) return;
         setLawnPlanQuery(selectedQuery);
         setLawnPlan(data?.plan || null);
+        if (!data?.plan) setLawnPlanError("No lawn plan came back");
       })
       .catch((err) => {
         if (!cancelled) setLawnPlanError(err?.message || "Failed to load treatment plan");
@@ -8198,11 +8184,10 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
     loadAttempt,
   ]);
 
+  // Only without a job card (its gate off, or its read failed): the one screen has no tabs.
   const SECTIONS = [
-    ...(jobCardEnabled ? [{ id: "job_card", label: "Job", count: null }] : []),
     ...(isLawn ? [{ id: "lawn_plan", label: "Plan", count: null }] : []),
-    ...(protocolEnabled ? [{ id: "visit_protocol", label: " Protocol", count: null }] : []),
-    ...(!protocolEnabled && isLawn
+    ...(isLawn
       ? [
           {
             id: "lawn_protocol",
@@ -8211,7 +8196,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
           },
         ]
       : []),
-    ...(!protocolEnabled && !isLawn && serviceProtocol
+    ...(!isLawn && serviceProtocol
       ? [
           {
             id: "service_protocol",
@@ -8249,7 +8234,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="service-protocol-title"
+        aria-label="Service Protocol"
         style={{
           width: isMobile ? "100%" : "60%",
           maxWidth: isMobile ? "100%" : 600,
@@ -8289,9 +8274,10 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         {" "}
         <div>
           {" "}
-          <h2 id="service-protocol-title" style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
-            Service Protocol
+          <h2 style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
+            {jobCard?.strip?.name || "Service Protocol"}
           </h2>{" "}
+          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted }}>{jobCard.strip.program}</div>}
           {!jobCardEnabled && service && (
             <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
               {service.serviceType} — {service.customerName}
@@ -8306,19 +8292,9 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close service protocol"
-          style={{
-            background: "none",
-            border: "none",
-            color: D.muted,
-            fontSize: 20,
-            cursor: "pointer",
-            width: 48,
-            height: 48,
-            flexShrink: 0,
-          }}
+          style={{ minHeight: 48, padding: "8px 12px", border: "none", background: "transparent", color: D.heading, fontSize: 16, fontWeight: 500, cursor: "pointer" }}
         >
-          <span aria-hidden="true">×</span>
+          Close
         </button>{" "}
       </div>
       {/* One scroll for the whole panel: the ask box and its answer, then the sections. The section row stays in reach. */}
@@ -8340,7 +8316,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
           />
         </div>
       )}
-      <div
+      {!jobCardEnabled && !jobCardLoading && <div
         role="group"
         aria-label="Service sections"
         style={{
@@ -8377,10 +8353,10 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             </button>
           );
         })}
-      </div>
+      </div>}
       {/* Content */}
       <div style={{ padding: "16px 20px" }}>
-        {loadErrors.length > 0 && activeSection !== "job_card" && activeSection !== "visit_protocol" && activeSection !== "lawn_plan" && (
+        {loadErrors.length > 0 && !jobCardEnabled && !jobCardLoading && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>
             <div style={{ marginTop: 4 }}>Available guidance is shown below.</div>
@@ -8393,7 +8369,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             </button>
           </div>
         )}
-        {activeSection === "job_card" && jobCardEnabled ? (
+        {jobCardEnabled || jobCardLoading ? (
           <JobCardTab
             card={jobCard} customerId={service.customerId}
             loading={jobCardLoading} error={jobCardError}
@@ -8409,23 +8385,17 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
                   ? [...new Set([...selectedConditionalIds, ...productIds])]
                   : selectedConditionalIds.filter((id) => !productIds.includes(id)),
               }),
-              onOpenPlan: () => setActiveSection("lawn_plan"),
+              plan: { data: lawnPlanQuery === selectedQuery ? lawnPlan : null, loading: lawnPlanLoading, error: lawnPlanError, retry: rereadCard },
             } : null}
           />
         ) : activeSection === "lawn_plan" && isLawn ? (
           <LawnPlanTab
-            jobTab={jobCard ? jobCardEnabled : null}
+            jobTab={jobCard ? false : null}
             plan={lawnPlanQuery === selectedQuery ? lawnPlan : null}
             loading={lawnPlanLoading || (Boolean(lawnPlan) && lawnPlanQuery !== selectedQuery)}
             error={lawnPlanError}
             onRefresh={rereadCard}
           />
-        ) : activeSection === "visit_protocol" && protocolEnabled ? (
-          cardPending ? (
-            <div style={{ padding: 40, textAlign: "center", color: D.muted, fontSize: 14 }}>Checking the amounts…</div>
-          ) : (
-            <VisitProtocol key={jobCard.serviceId} card={jobCard} D={D} />
-          )
         ) : loading ? (
           <div style={{ padding: 40, textAlign: "center", color: D.muted }}>
             Loading protocol...
@@ -8534,7 +8504,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
                         while the card loads, after a failed read (503, a failed tick re-read), or while a Refresh is out. */}
                     {lawnMix && (jobCard?.enabled !== false || cardPending ? (
                       <div style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}>
-                        {jobCardEnabled ? "Amounts show on the Job tab." : "Amounts show once the job card loads."}
+                        Amounts show once the job card loads.
                       </div>
                     ) : (
                       <div
@@ -10441,6 +10411,12 @@ function productApplicationMethod(product = {}, serviceType = "") {
   if (product.lawnPlanDefaults && product.applicationMethod === "") return "";
   return normalizeApplicationMethod(product.applicationMethod) ||
     defaultApplicationMethod(product, serviceType);
+}
+
+// The ways this product can go down on the full form (lib/full-form-methods.js), read from its catalog row (none: every way).
+function fullFormMethodChoices(row, serviceType, products) {
+  const product = (products || []).find((p) => String(p.id) === String(row.productId));
+  return fullFormMethods(product, { line: serviceLineFromType(serviceType), serviceType, current: productApplicationMethod(row, serviceType) });
 }
 
 function normalizeProductArea(product = {}, serviceType = "", treeShrubWork = false) {
@@ -21603,17 +21579,7 @@ export function CompletionPanel({
                         }}
                       >
                         <option value="" disabled>Application method</option>
-                        <option value="perimeter_spray">Perimeter spray</option>
-                        <option value="broadcast_spray">Broadcast spray</option>
-                        <option value="spot_treatment">Spot treatment</option>
-                        <option value="granular_broadcast">Granular</option>
-                        <option value="soil_drench">Soil drench</option>
-                        <option value="bait_placement">Bait</option>
-                        <option value="station_check">Station check</option>
-                        <option value="fog_ulv">Fog/ULV</option>
-                        <option value="foliar_spray">Foliar spray</option>
-                        <option value="trunk_injection">Trunk injection</option>
-                        <option value="pin_stream">Pin stream</option>
+                        {fullFormMethodChoices(sp, typeFor(sp), products).map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
                       </select>
                       {(() => {
                         const areaRequirement = requiredApplicationArea(
@@ -24016,17 +23982,7 @@ export function CompletionPanel({
                     }}
                   >
                     <option value="" disabled>Application method</option>
-                    <option value="perimeter_spray">Perimeter spray</option>
-                    <option value="broadcast_spray">Broadcast spray</option>
-                    <option value="spot_treatment">Spot treatment</option>
-                    <option value="granular_broadcast">Granular</option>
-                    <option value="soil_drench">Soil drench</option>
-                    <option value="bait_placement">Bait</option>
-                    <option value="station_check">Station check</option>
-                    <option value="fog_ulv">Fog/ULV</option>
-                    <option value="foliar_spray">Foliar spray</option>
-                    <option value="trunk_injection">Trunk injection</option>
-                    <option value="pin_stream">Pin stream</option>
+                    {fullFormMethodChoices(sp, typeFor(sp), products).map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
                   </select>
                   {(() => {
                     const areaRequirement = requiredApplicationArea(

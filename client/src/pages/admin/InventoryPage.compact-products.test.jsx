@@ -166,6 +166,27 @@ describe('Inventory compact layout and products controls', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument());
   });
 
+  it('lists the short name and group, keeps the full name in the details, and saves an edited short name', async () => {
+    const full = 'Synthetic 24-0-10 75% Coated Turfgrass Granular Fertilizer 50 lb. Bag';
+    PRODUCTS.push({ ...PRODUCTS[0], id: 'p-3', name: full, displayName: 'Synthetic 24-0-10', category: 'soil_surfactant', categoryGroup: 'Soil & spray additives' });
+    try {
+      mount('tab=products', 'admin');
+      const toggle = await screen.findByRole('button', { name: 'Synthetic 24-0-10' });
+      const row = toggle.closest('tr');
+      expect(row).toHaveTextContent('Soil & spray additives');
+      expect(row).not.toHaveTextContent('soil_surfactant');
+      fireEvent.click(toggle);
+      expect(await screen.findByText(full)).toBeInTheDocument();
+      fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
+      expect(screen.getByLabelText('Category')).toHaveValue('soil_surfactant');
+      fireEvent.change(screen.getByLabelText('Short name'), { target: { value: 'Synthetic 24' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(fetch.mock.calls.find(([, opts]) => opts?.method === 'PUT')?.[1].body).toBe('{"displayName":"Synthetic 24"}'));
+    } finally {
+      PRODUCTS.pop();
+    }
+  });
+
   it('edits category and size in a form that replaces the row, and Cancel brings the row back', async () => {
     mount('tab=products', 'admin');
     const toggle = await screen.findByRole('button', { name: 'Synthetic barrier concentrate' });

@@ -5,7 +5,7 @@
 // actually rendered — never the raw query value.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // header (same spot as Schedule's Add Appointment), so exercise that wiring.
 const mockAddAssessment = vi.fn();
 vi.mock("./PhotoAssessmentsPage", () => ({
+  stageOf: () => ({ key: "analyzed", label: "Analyzed" }),
   default: ({ embedded, onSecondaryNav }) => {
     React.useEffect(() => {
       if (!embedded || !onSecondaryNav) return undefined;
@@ -33,12 +34,14 @@ vi.mock("./PhotoAssessmentsPage", () => ({
 vi.mock("./LawnAssessmentPanel", () => ({
   default: () => <div>Field workspace</div>,
 }));
+vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminUsage", () => ({
   trackAdminPageView: vi.fn(),
 }));
 
 import AssessmentsHubPage from "./AssessmentsHubPage";
 import { trackAdminPageView } from "../../lib/adminUsage";
+import { adminFetch } from "../../lib/adminFetch";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -159,6 +162,25 @@ describe("AssessmentsHubPage tabs by staff role", () => {
 
     expect(await screen.findByText("Field workspace")).toBeInTheDocument();
     expect(screen.queryByText("Lead magnets workspace")).not.toBeInTheDocument();
+  });
+
+  it("opens one assessment for a technician to read, with no office actions, and closes back to Field", async () => {
+    signIn("technician");
+    // Even a server answer that would allow a send shows none of the actions.
+    adminFetch.mockResolvedValue({ ok: true, json: async () => ({
+      assessment: { id: "a1", status: "analyzed", headline: "Chinch bug damage", can_release: true, report_url: "https://example.test/r", contact: { first_name: "Pat" } },
+      photos: [], tech_view: null, edits: null,
+    }) });
+    renderHub("/admin/lawn-assessments?open=lawn:a1");
+
+    expect(await screen.findByText("Chinch bug damage")).toBeInTheDocument();
+    expect(adminFetch).toHaveBeenCalledWith("/admin/photo-assessments/lawn/a1");
+    for (const name of ["Send", "Copy", "Get link", "Link…", "Edit"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByText("Chinch bug damage")).not.toBeInTheDocument());
+    expect(screen.getByText("Field workspace")).toBeInTheDocument();
   });
 
   it("keeps Leads as the default with both tabs for an admin", () => {

@@ -3,7 +3,7 @@
  *
  * Step 3 PR 1 (schedule day-view N+1 batching): verifies exact parity between
  * the batched loaders and single-row authorities, fail-safe wallet/autopay
- * parity, technician redaction preservation, and O(1) query-count scaling as
+ * parity, technician scoping, and O(1) query-count scaling as
  * stop count grows from 2 to 6.
  */
 const queryHits = { tables: {}, raw: [] };
@@ -391,13 +391,13 @@ postgres('schedule day-view N+1 batching parity and query scaling (PostgreSQL)',
     expect(r4.billingLane.autopayActive).toBe(false);
     expect(r4.propertyAlerts.some((a) => a.type === 'no_card_on_file')).toBe(true);
 
-    // Technician role preserves money redaction while keeping batched balance/wallet facts.
+    // A technician reads the same prices and billing lane, without the lead score (owner 2026-12-23).
     const techPayload = await invokeDay({ techRole: 'technician', technicianId: techId });
     const techR1 = techPayload.services.find((row) => row.id === fx.s1Pest.id);
     expect(techR1).toBeTruthy();
-    expect(techR1).not.toHaveProperty('monthlyRate');
+    expect(techR1.monthlyRate).toBe(r1Pest.monthlyRate);
     expect(techR1).not.toHaveProperty('leadScore');
-    expect(techR1.billingLane).not.toHaveProperty('monthlyRate');
+    expect(techR1.billingLane).toEqual(r1Pest.billingLane);
     expect(techR1.billingLane.openBalance).toBe(125);
     expect(techR1.estimatedPrice).toBe(125);
   });

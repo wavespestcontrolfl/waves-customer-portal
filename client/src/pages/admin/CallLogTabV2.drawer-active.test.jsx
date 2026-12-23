@@ -201,7 +201,7 @@ describe("CallLogTabV2 Customer 360 drawer deactivation and router hash sync", (
     expect(await screen.findByText("First Caller")).toBeInTheDocument();
     expect(listCallsCount).toBe(1);
 
-    fireEvent.click(screen.getByRole("button", { name: /Load call recording/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Listen/ }));
     await waitFor(() => expect(document.querySelector("audio")?.getAttribute("src")).toBe("blob:call-rec"));
 
     rerender(

@@ -106,11 +106,10 @@ function breakdownLines(prediction) {
     .map((item) => `${item.serviceType} ${money(item.amount)}`);
 }
 
-function adminMoneyState(billingLane, adminActions) {
+function planMoneyState(billingLane) {
   const balance = Number(billingLane.openBalance);
   const invoiceCount = Number(billingLane.openInvoiceCount);
   const showBalance = Number.isFinite(balance) && balance > 0 && invoiceCount > 0;
-  if (!adminActions) return { showRate: false, duesLine: null, showBalance };
   const isMember = billingLane.mode === 'monthly_membership';
   const rate = Number(billingLane.monthlyRate);
   let duesLine = null;
@@ -126,12 +125,12 @@ function adminMoneyState(billingLane, adminActions) {
   };
 }
 
-export default function BillingLaneCard({ billingLane, style, onSendCardLink, sendingCardLink, adminActions = true }) {
+export default function BillingLaneCard({ billingLane, style, onSendCardLink, sendingCardLink }) {
   if (!billingLane || !billingLane.mode) return null;
   const laneLabel = LANE_LABEL[billingLane.mode] || billingLane.mode;
   const rate = Number(billingLane.monthlyRate);
   const isMember = billingLane.mode === 'monthly_membership';
-  const { showRate, duesLine, showBalance } = adminMoneyState(billingLane, adminActions);
+  const { showRate, duesLine, showBalance } = planMoneyState(billingLane);
   const line = predictionLine(billingLane.prediction, billingLane.siblingCoverage);
   const conflict = !!billingLane.prediction?.conflictStampedPrice;
   const breakdown = breakdownLines(billingLane.prediction);

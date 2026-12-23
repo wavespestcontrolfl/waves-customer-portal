@@ -1,8 +1,8 @@
 import { adminFetch } from "../utils/admin-fetch";
 import { stopPhone } from "../components/schedule/customerMessageHref";
 
-// Pages with prices: the office texts them, and no code is offered (owner 2026-12-21).
-export const PRICE_LINK_KEYS = ["estimate", "receipt", "statement", "contract", "card_request"];
+// Pages with prices go out by text only: no code is offered (owner 2026-12-21).
+export const TEXT_ONLY_LINK_KEYS = ["estimate", "receipt", "statement", "contract", "card_request"];
 
 // The customer reads the title above the code, so a personal link gets its own words there.
 const CODE_TITLES = {
@@ -21,7 +21,7 @@ const CODE_TITLES = {
 };
 export const codeTitle = ({ key, name }) => CODE_TITLES[key] || name;
 
-const OWN_ROUTES = { reschedule: "reschedule-link", reservice: "reservice-link", moving: "moving-link" };
+export const OWN_ROUTES = { reschedule: "reschedule-link", reservice: "reservice-link", moving: "moving-link" };
 
 // Makes one customer's link to show as a code. Nothing is sent, and the server answers with the link alone.
 export async function customerLinkForCode({ key, phone, customerId, serviceId }) {

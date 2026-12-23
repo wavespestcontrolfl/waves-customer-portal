@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Technician Customer 360 dead ends (owner 2026-11-04, "the dead ends get fixed"): a technician's copy has no
-// Billing or Contracts tab, no Invoice or Book link, a Text link that names the customer, a conversation read from
+// Contracts tab, no Invoice or Book link, a Text link that names the customer, a conversation read from
 // the SMS log (texts only), and no block that states a stripped field as a fact. Admins keep every one of them.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -90,17 +90,17 @@ const urls = () => fetch.mock.calls.map(([url]) => String(url));
 describe('popup tabs', () => {
   const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
 
-  it('gives a technician no Billing or Documents tab, and an admin both', async () => {
+  it('gives a technician Billing but no Documents tab, and an admin both', async () => {
     mount('technician');
     await screen.findByRole('heading', { name: /Avery/ });
-    expect(tabs()).toEqual(['Summary', 'Activity', 'Property', 'Contacts']);
+    expect(tabs()).toEqual(['Summary', 'Activity', 'Billing', 'Property', 'Contacts']);
     cleanup();
     mount('admin');
     await screen.findByRole('heading', { name: /Avery/ });
     expect(tabs()).toEqual(['Summary', 'Activity', 'Billing', 'Property', 'Contacts', 'Documents']);
   });
 
-  it.each(['billing', 'contracts', 'compliance'])('opens a technician on Summary when a link asks for %s', async (initialTab) => {
+  it.each(['contracts', 'compliance'])('opens a technician on Summary when a link asks for %s', async (initialTab) => {
     mount('technician', { initialTab });
     await screen.findByRole('heading', { name: /Avery/ });
     expect(screen.getByRole('tab', { name: 'Summary', selected: true })).toBeInTheDocument();
@@ -142,13 +142,13 @@ describe('popup actions', () => {
 });
 
 describe('summary facts', () => {
-  it('shows a technician the pet warning and no gate code, balance or review switch', async () => {
+  it('shows a technician the pet warning and the balance, and no gate code or review switch', async () => {
     mount('technician');
     await screen.findByRole('heading', { name: /Avery/ });
     expect(screen.getByText(/Pet: Small dog/)).toBeInTheDocument();
     expect(screen.queryByText(/Property gate/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Neighborhood gate/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/overdue|Balance could not/)).not.toBeInTheDocument();
+    expect(screen.getByText(/overdue|owed|Balance unverified/)).toBeInTheDocument();
     expect(screen.queryByText('Already left a Google review')).not.toBeInTheDocument();
   });
 

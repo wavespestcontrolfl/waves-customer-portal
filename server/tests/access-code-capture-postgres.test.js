@@ -27,6 +27,7 @@ const numbers = require('../config/twilio-numbers');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const access = require('../services/access-code-capture');
 const router = require('../routes/admin-access-codes');
+const { withoutIds } = require('./helpers/without-ids');
 
 jest.setTimeout(30000);
 postgres('access codes section', () => {
@@ -487,7 +488,7 @@ postgres('access codes section', () => {
       expect(await rows(c.id)).toEqual([]);
       const logged = JSON.stringify([...logger.warn.mock.calls, ...logger.error.mock.calls]);
       expect(logged).toContain(messageId);
-      expect(logged).not.toContain('4821');
+      expect(withoutIds(logged)).not.toContain('4821');
       expect(logged).not.toContain('gate code');
       // The next pass retries it (failed is not terminal), up to the retry cap.
       await expect(sweep(read)).rejects.toMatchObject({ tally: { scanned: 1, failed: 1 } });
@@ -636,7 +637,7 @@ postgres('access codes section', () => {
       const events = await trx('audit_log').where({ resource_id: row.id, action: 'access_code.accepted' });
       expect(events).toHaveLength(1);
       expect(events[0]).toMatchObject({ actor_type: 'admin', actor_id: ADMIN_ID, resource_type: 'customer_access_codes' });
-      expect(JSON.stringify(events[0])).not.toMatch(/6543|press two/);
+      expect(withoutIds(events[0])).not.toMatch(/6543|press two/);
       expect(events[0].metadata).toMatchObject({ customer_id: c.id, kind: 'neighborhood_gate', profile_field: 'neighborhood_gate_code', edited: false });
     });
   });
@@ -1334,7 +1335,7 @@ postgres('access codes section', () => {
       const pass = await access.addByStaff(trx, { customerId: c.id, kind: 'pass', life: 'standing', instructions: 'Show the QR from the HOA email' });
       expect(pass.row).toMatchObject({ kind: 'pass', code: null });
       const events = await trx('audit_log').where({ action: 'access_code.added' }).whereIn('resource_id', [gate.row.id, door.row.id]);
-      expect(JSON.stringify(events)).not.toMatch(/2468|9090|Back door/);
+      expect(withoutIds(events)).not.toMatch(/2468|9090|Back door/);
     });
 
     test.each([
@@ -1407,7 +1408,7 @@ postgres('access codes section', () => {
       expect([res.status, res.body.code]).toEqual([500, 'server_error']);
       const logged = JSON.stringify(logger.error.mock.calls);
       expect(logged).toContain('XX000');
-      expect(logged).not.toContain('4821');
+      expect(withoutIds(logged)).not.toContain('4821');
     });
   });
 
@@ -1452,7 +1453,7 @@ postgres('access codes section', () => {
       const events = await trx('audit_log').where({ action: 'access_code.profile_mirrored' }).whereIn('resource_id', filed.map((r) => r.id));
       expect(events).toHaveLength(2);
       expect(events.every((e) => e.actor_type === 'system')).toBe(true);
-      expect(JSON.stringify(events)).not.toMatch(/4821|2468/);
+      expect(withoutIds(events)).not.toMatch(/4821|2468/);
     });
 
     test('an edit of the field retires the old row and adds the new one', async () => {
@@ -1466,7 +1467,7 @@ postgres('access codes section', () => {
       expect((await profile(c.id)).garage_code).toBe('1357');
       const ev = await trx('audit_log').where({ action: 'access_code.profile_superseded', resource_id: old.id }).first('actor_type', 'metadata');
       expect(ev.actor_type).toBe('system');
-      expect(JSON.stringify(ev.metadata)).not.toContain('2468');
+      expect(withoutIds(ev.metadata)).not.toContain('2468');
     });
 
     test('clearing the field retires the mirrored row only', async () => {
@@ -2736,7 +2737,7 @@ postgres('access codes section', () => {
         // nothing readable is logged: ids and error codes only
         const logged = JSON.stringify([...logger.warn.mock.calls, ...logger.error.mock.calls]);
         expect(logged).toContain(callId);
-        expect(logged).not.toContain('4417');
+        expect(withoutIds(logged)).not.toContain('4417');
         expect(logged).not.toContain('gate');
         expect(logged).not.toContain('Sam');
         // retried up to the cap, then left alone

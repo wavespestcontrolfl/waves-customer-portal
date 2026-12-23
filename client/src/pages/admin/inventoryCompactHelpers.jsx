@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { MakerName } from "../../components/admin/BrandLogo";
+import ProductPhoto from "../../components/ProductPhoto";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, X } from "lucide-react";
 import {
@@ -64,6 +65,7 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) 
       <h2 className="inv-detail-title">{title}</h2>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Field label="Product name" required className="col-span-2"><Input value={form.name} onChange={set("name")} /></Field>
+        {"displayName" in form && <Field label="Short name" className="col-span-2"><Input value={form.displayName} maxLength={80} onChange={(e) => setForm((f) => ({ ...f, displayName: e.target.value.trimStart() }))} /></Field>}
         {box("category", "Category")}
         {box("activeIngredient", "Active ingredient")}
         {box("moaGroup", "MOA/FRAC group")}
@@ -103,17 +105,22 @@ const formatStockText = (p) =>
   p.inventoryOnHand == null ? "—" : `${p.inventoryOnHand} ${unitText(p.inventoryUnit)}`.trim();
 
 export function ProductNameButton({ product, expanded, canAuthor }) {
+  const label = product.displayName || product.name;
   return (
-    <button type="button" aria-label={product.name} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
-      <span className="inv-row-name">
-        <MakerName of={product.manufacturer} product={product.name}>{product.name}</MakerName>
-        {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
-      </span>
-      <span className="inv-row-meta">
-        {[product.category, product.containerSize].filter(Boolean).join(" · ") || "—"}
-        {canAuthor && product.needsPricing && <span className="inv-meta-warn"> · Needs price</span>}
-      </span>
-    </button>
+    <div className="flex items-center gap-[10px]">
+      {/* The picture's space stays when there is none, so the names line up. */}
+      <span className="w-[40px] shrink-0"><ProductPhoto url={product.photoUrl} size={40} /></span>
+      <button type="button" aria-label={label} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
+        <span className="inv-row-name">
+          <MakerName of={product.manufacturer} product={product.name}>{label}</MakerName>
+          {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
+        </span>
+        <span className="inv-row-meta">
+          {[product.categoryGroup || product.category, product.containerSize].filter(Boolean).join(" · ") || "—"}
+          {canAuthor && product.needsPricing && <span className="inv-meta-warn"> · Needs price</span>}
+        </span>
+      </button>
+    </div>
   );
 }
 

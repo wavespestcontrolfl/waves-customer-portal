@@ -31,7 +31,8 @@ const guard = require('../services/call-billing-payer-guard');
 
 const GATES = { GATE_CALL_CRM_ADDRESS_LINK: 'true', GATE_CALL_NEW_NUMBER_BOOKING: 'true' };
 const saved = Object.fromEntries(Object.keys(GATES).map((k) => [k, process.env[k]]));
-const NEW_NUMBER = '+19415550188';
+// Not 941 numbers: other suites share this database and leave customers on random +1941555NNNN numbers.
+const NEW_NUMBER = '+12395550188';
 const EXACT = { first_name: 'Morgan', last_name: 'Brooks' };
 
 afterAll(() => Object.entries(saved).forEach(([k, v]) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; }));
@@ -40,7 +41,7 @@ beforeEach(() => Object.assign(process.env, GATES));
 describe('what a strong link may do before the number is confirmed', () => {
   const call = { metadata: { crm_address_link: { linked: true, tier: 'strong_full_name' } } };
   const state = (bookingAllowed) => crmLink.resolvePendingCrmLinkState({
-    call, customerId: 'cust-1', callSecondaryContacts: [{ phone: '+19415550177' }], bookingAllowed,
+    call, customerId: 'cust-1', callSecondaryContacts: [{ phone: '+12395550177' }], bookingAllowed,
   });
   const gateArgs = { v2SmsBlocked: false, v2EmailBlocked: false, genericBookingUnbookable: false, inboundCanCreate: true, outboundCanCreate: false, isOutbound: false, serviceResolution: { reason: null } };
 
@@ -105,8 +106,8 @@ describe('what a strong link may do before the number is confirmed', () => {
     trx = await database.transaction();
     mockConn = trx;
     [customerId, callId, visitId] = [randomUUID(), randomUUID(), randomUUID()];
-    await trx('customers').insert({ id: customerId, ...EXACT, phone: '+19415550101', address_line1: '2401 Cedar Creek Ln', city: 'Bradenton', state: 'FL', zip: '34203', active: true });
-    await trx('call_log').insert({ id: callId, twilio_call_sid: `CA${randomUUID()}`, direction: 'inbound', from_phone: NEW_NUMBER, to_phone: '+19415550100', processing_token: 'tok' });
+    await trx('customers').insert({ id: customerId, ...EXACT, phone: '+12395550101', address_line1: '2401 Cedar Creek Ln', city: 'Bradenton', state: 'FL', zip: '34203', active: true });
+    await trx('call_log').insert({ id: callId, twilio_call_sid: `CA${randomUUID()}`, direction: 'inbound', from_phone: NEW_NUMBER, to_phone: '+12395550100', processing_token: 'tok' });
     link = await runLink(callId);
     await trx('scheduled_services').insert({ id: visitId, customer_id: customerId, scheduled_date: '2027-01-12', service_type: 'Pest Control Service', status: 'pending', source_call_log_id: callId });
   });
@@ -151,7 +152,7 @@ describe('what a strong link may do before the number is confirmed', () => {
     const retry = (over) => mayBook({ link: { linked: false }, crmArgs: crmArgs(callId, EXACT, { call: stamped, ...over }) });
     expect(await retry()).toBe(true);
     expect(await retry({ v2CanonicalExtraction: { call_nature: 'existing_customer_service', caller: { relationship_to_property: 'owner', caller_id_disclaimed: true } } })).toBe(false);
-    await trx('customers').insert({ id: randomUUID(), ...EXACT, phone: '+19415550103', address_line1: '2401 Cedar Creek Ln', city: 'Bradenton', state: 'FL', zip: '34203', active: true });
+    await trx('customers').insert({ id: randomUUID(), ...EXACT, phone: '+12395550103', address_line1: '2401 Cedar Creek Ln', city: 'Bradenton', state: 'FL', zip: '34203', active: true });
     expect(await retry()).toBe(false);
   });
 
@@ -183,7 +184,7 @@ describe('what a strong link may do before the number is confirmed', () => {
     await file();
     expect((await office('unlink')).code).toBe(200);
     const other = randomUUID();
-    await trx('customers').insert({ id: other, first_name: 'Dana', last_name: 'Reed', phone: '+19415550102', active: true });
+    await trx('customers').insert({ id: other, first_name: 'Dana', last_name: 'Reed', phone: '+12395550102', active: true });
     for (const customer of [other, customerId]) await booking.settleNewNumberCards(trx, { phone: NEW_NUMBER, customerId: customer, action: 'confirm', actorId: 'admin' });
     expect(await card()).toMatchObject({ status: 'open' });
     expect(await held()).toBe('unresolved_billing_party_hold');
@@ -207,7 +208,7 @@ describe('what a strong link may do before the number is confirmed', () => {
     await file();
     expect((await office('unlink')).code).toBe(200);
     const later = randomUUID();
-    await trx('call_log').insert({ id: later, twilio_call_sid: `CA${randomUUID()}`, direction: 'inbound', from_phone: NEW_NUMBER, to_phone: '+19415550100', processing_token: 'tok' });
+    await trx('call_log').insert({ id: later, twilio_call_sid: `CA${randomUUID()}`, direction: 'inbound', from_phone: NEW_NUMBER, to_phone: '+12395550100', processing_token: 'tok' });
     expect(await runLink(later)).toMatchObject({ linked: true });
     expect(await mayBook({ crmArgs: crmArgs(later) })).toBe(true);
     // Nor does the old card act on the new link.
@@ -360,7 +361,7 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect([row.phone, row.secondary_phone, row.service_contact_phone, row.service_contact2_phone, row.service_contact3_phone]).not.toContain(NEW_NUMBER);
     expect(row.service_preferences.auto_linked_sms_contacts).toEqual([expect.objectContaining({ phone: NEW_NUMBER, source: crmLink.AUTO_LINK_SOURCE })]);
     const second = randomUUID();
-    await trx('call_log').insert({ id: second, twilio_call_sid: `CA${randomUUID()}`, direction: 'inbound', from_phone: NEW_NUMBER, to_phone: '+19415550100', processing_token: 'tok' });
+    await trx('call_log').insert({ id: second, twilio_call_sid: `CA${randomUUID()}`, direction: 'inbound', from_phone: NEW_NUMBER, to_phone: '+12395550100', processing_token: 'tok' });
     expect(await runLink(second, { first_name: 'Dana', last_name: 'Reed' })).toMatchObject({ linked: false });
     expect(await runLink(second)).toMatchObject({ linked: true, tier: 'strong_full_name' });
   });

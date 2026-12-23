@@ -1,4 +1,4 @@
-// Shared call-outcome predicates for CallLogTabV2 and WorkQueue.
+// Shared call-outcome predicates for CallLogTabV2.
 export function hadConversation(c) {
   return Number(c?.duration_seconds) > 5 || !!c?.recording_available || !!c?.transcription;
 }
