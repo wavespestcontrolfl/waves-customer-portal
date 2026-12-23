@@ -161,7 +161,7 @@ Keep labels short, specific and in sentence case. Omit decorative icons, emojis,
 
 - Desktop, mobile tabs, and mobile Menu navigation must derive from one registry.
 - Every destination has one canonical ID, label, route, group, icon, role policy, and search keywords. Surface-specific overrides must be explicit.
-- The [desktop sidebar](../admin-sidebar-navigation.md#desktop) keeps Daily open. Under Manage, use Money, Field, Growth and Team & System. Follow the [phone directory](../admin-sidebar-navigation.md#phone) for grouping outside the five tabs.
+- The [desktop sidebar](../admin-sidebar-navigation.md#desktop) keeps Daily open. Under Manage, use Money, Field, Growth and Company. Follow the [phone directory](../admin-sidebar-navigation.md#phone) for grouping outside the five tabs.
 - Owner phones open on the last active `/admin/*` screen (4-hour TTL) or `/admin/schedule`, with five primary bottom tabs: Schedule, Messages, Quotes, Customers, and Menu (`/admin/more`, compact grouped list). Technician logins, and an admin in Field view, open on Schedule with Schedule, Messages, Customers, Inventory and Menu. Mobile `/admin/settings` opens directly rather than redirecting back to `/admin/more`.
 - A destination cannot be removed from either surface until usage and replacement-route checks are documented. Retired URLs must redirect during their deprecation window.
 - Active navigation uses both a visible state and `aria-current="page"`.

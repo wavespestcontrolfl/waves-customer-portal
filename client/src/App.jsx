@@ -520,7 +520,6 @@ const TechProtocolsPage = lazyWithRetry(() => import('./pages/tech/TechProtocols
 const LawnReportViewPage = lazyWithRetry(() => import('./pages/LawnReportViewPage'));
 const PestReportViewPage = lazyWithRetry(() => import('./pages/PestReportViewPage'));
 const AdminAssessmentsHubPage = lazyWithRetry(() => import('./pages/admin/AssessmentsHubPage'));
-const AdminRecruitingPage = lazyWithRetry(() => import('./pages/admin/RecruitingPage'));
 const TechLawnDiagnosticPage = lazyWithRetry(() => import('./pages/tech/TechLawnDiagnosticPage'));
 const TechSocialPostPage = lazyWithRetry(() => import('./pages/tech/TechSocialPostPage'));
 const TechTruckCheckPage = lazyWithRetry(() => import('./pages/tech/TechTruckCheckPage'));
@@ -542,7 +541,6 @@ const AdminSocialMediaPage = lazyWithRetry(() => import('./pages/admin/SocialMed
 const AdminTaxPage = lazyWithRetry(() => import('./pages/admin/TaxPage'));
 const AdminAccountingPage = lazyWithRetry(() => import('./pages/admin/AccountingPage'));
 const AdminToolHealthPage = lazyWithRetry(() => import('./pages/admin/ToolHealthPage'));
-const AdminPriceMatchPage = lazyWithRetry(() => import('./pages/admin/PriceMatchPage'));
 const AdminDuplicateCustomersPage = lazyWithRetry(() => import('./pages/admin/DuplicateCustomersPage'));
 const AdminBidsPage = lazyWithRetry(() => import('./pages/admin/BidsPage'));
 const AdminEquipmentPage = lazyWithRetry(() => import('./pages/admin/EquipmentPage'));
@@ -907,7 +905,7 @@ export default function App() {
                 bookmarks and internal links keep working. */}
             <Route path="lawn-assessment" element={<LawnAssessmentRedirect />} />
             <Route path="lawn-assessments" element={<Suspense fallback={<RouteFallback label="Loading assessments..." />}><AdminAssessmentsHubPage /></Suspense>} />
-            <Route path="recruiting" element={<Suspense fallback={<RouteFallback label="Loading recruiting..." />}><AdminRecruitingPage /></Suspense>} />
+            <Route path="recruiting" element={<AdminTabRedirect to="/admin/timetracking" tab="recruiting" remapQuery={{ from: 'tab', to: 'stage' }} />} />
             <Route
               path="lawn-protocol"
               element={(
@@ -967,7 +965,7 @@ export default function App() {
             <Route path="pricing-reality-check" element={<Navigate to="/admin/pricing-logic" replace />} />
             <Route path="tool-health" element={<Suspense fallback={<RouteFallback label="Loading tool health..." />}><AdminToolHealthPage /></Suspense>} />
             <Route path="auto-dispatch" element={<AdminTabRedirect to="/admin/agents" tab="dispatch" />} />
-            <Route path="price-match" element={<Suspense fallback={<RouteFallback label="Loading price match..." />}><AdminPriceMatchPage /></Suspense>} />
+            <Route path="price-match" element={<AdminTabRedirect to="/admin/inventory" tab="price-match" />} />
             <Route path="price-change" element={<AdminTabRedirect to="/admin/pricing-logic" queryKey="area" tab="notices" />} />
             {/* The rate-review ops email links ?area=rate-review&batch=<key>; the alias keeps the batch param. */}
             <Route path="rate-review" element={<AdminTabRedirect to="/admin/pricing-logic" queryKey="area" tab="rate-review" />} />

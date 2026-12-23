@@ -1,4 +1,4 @@
-// Inventory > Product usage: what each service line needs, and one card per service with a short row per product.
+// Inventory > Usage: what each service line needs, and one card per service with a short row per product.
 import { Fragment, useState } from "react";
 import { Badge, Button, Card, Checkbox, Field, Input, Select, cn } from "../../components/ui";
 import { unitText } from "./inventoryCompactHelpers";

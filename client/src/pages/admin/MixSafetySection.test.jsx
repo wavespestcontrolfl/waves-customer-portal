@@ -86,7 +86,7 @@ describe("MixSafetySection", () => {
     renderScreen();
     const rules = await screen.findByRole("region", { name: "Mix safety rules" });
     expect(within(rules).queryByRole("table")).not.toBeInTheDocument();
-    const group = within(rules).getByRole("button", { name: GROUP_ROW });
+    const group = await within(rules).findByRole("button", { name: GROUP_ROW });
     expect(within(group).getByText("Never")).toBeInTheDocument();
     expect(within(group).getByText("Catalog")).toHaveAttribute("title", "Catalog row Celsius WG");
     const pair = within(rules).getByRole("button", { name: PAIR_ROW });

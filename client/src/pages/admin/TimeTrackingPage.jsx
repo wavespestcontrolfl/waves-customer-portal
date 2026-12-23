@@ -1,7 +1,8 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
+import { lazyPanel } from "../../components/LazyPanel";
 import StaffDocumentLibrary from "../../components/staffDocuments/Library";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import PayrollSettings from "../../components/payroll/PayrollSettings";
@@ -19,25 +20,28 @@ import "./TimeTrackingPage.css";
 import { cn } from "../../components/ui";
 import { isErrorToastText, readStaffProfile } from "./staff/staffShared";
 import { DashboardTab } from "./staff/DashboardTab";
-import { TimesheetTab } from "./staff/TimesheetTab";
 import { EntriesTab } from "./staff/EntriesTab";
 import { AnalyticsTab } from "./staff/AnalyticsTab";
 import { TeamTab } from "./staff/TeamTab";
 import { DocumentsTab } from "./staff/DocumentsTab";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
+import { staffMondayET } from "../../lib/staffTimeDate";
+
+// Its own chunk: a technician's Staff page never loads it.
+const RecruitingPage = lazyPanel(() => import("./RecruitingPage"));
 
 const STAFF_SECTIONS = [
   { key: "dashboard", label: "Dashboard" },
-  { key: "timesheet", label: "Timesheet" },
-  { key: "approvals", label: "Approvals" },
+  { key: "approvals", label: "Timesheets" },
   { key: "entries", label: "Entries" },
   { key: "analytics", label: "Analytics" },
   { key: "team", label: "Roster" },
   { key: "documents", label: "Documents" },
-  { key: "protocol-audit", label: "Protocol audit" },
+  { key: "protocol-audit", label: "Audit" },
   { key: "payroll", label: "Payroll" },
-  { key: "pay-stubs", label: "Pay stubs" },
-  { key: "scoreboard-preview", label: "Scoreboard preview" },
+  { key: "pay-stubs", label: "Paystubs" },
+  { key: "scoreboard-preview", label: "Rewards" },
+  { key: "recruiting", label: "Recruiting" },
 ];
 
 // Grouped by operational responsibility so Staff never nests "Team > Staff > Team > Team"
@@ -48,18 +52,19 @@ const TIMETRACKING_TAB_GROUPS = [
   {
     key: "time",
     label: "Time",
-    tabs: ["timesheet", "entries", "approvals", "analytics"],
+    tabs: ["approvals", "entries", "analytics"],
   },
   {
     key: "roster",
-    label: "Roster & Docs",
+    label: "Team",
     tabs: ["team", "documents"],
   },
   {
     key: "pay-rewards",
-    label: "Pay & Rewards",
+    label: "Pay",
     tabs: ["payroll", "pay-stubs", "protocol-audit", "scoreboard-preview"],
   },
+  { key: "recruiting", label: "Recruiting", tabs: ["recruiting"] },
 ];
 
 const STAFF_LEAF_BY_KEY = Object.fromEntries(
@@ -70,11 +75,11 @@ const STAFF_LEAF_BY_KEY = Object.fromEntries(
 // (docs/technician-reachable-routes.md), so a technician never sees them: its
 // Staff page is Dashboard, its own pay stubs and the roster.
 const OFFICE_ONLY_STAFF_TABS = new Set([
-  "timesheet",
   "entries",
   "approvals",
   "analytics",
   "documents",
+  "recruiting",
   "protocol-audit",
   "scoreboard-preview",
 ]);
@@ -85,7 +90,7 @@ export function resolveStaffTab(rawTab, role, payrollAvailable = false, payStubs
   if (rawTab === "pay-stubs") {
     if (payStubsStatus === "ready") return rawTab;
     if (payStubsStatus === "loading") return null;
-    return role === "admin" ? "timesheet" : "dashboard";
+    return role === "admin" ? "approvals" : "dashboard";
   }
   if (rawTab === "payroll") {
     if (role !== "admin" || payrollAvailable === false) return "team";
@@ -107,13 +112,13 @@ const LEGACY_TABS = new Set(["analytics", "team"]);
 // The tabs drawn with the new admin parts, outside the legacy styles. Each takes what it needs of the same props.
 const MODERN_TABS = {
   dashboard: DashboardTab,
-  timesheet: TimesheetTab,
   approvals: ApprovalsTab,
   entries: EntriesTab,
   "protocol-audit": ProtocolAudit,
   "scoreboard-preview": ScoreboardPreview,
   payroll: PayrollSettings,
   "pay-stubs": TechPayStubs,
+  recruiting: RecruitingPage,
 };
 
 function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showToast, mobileActionTarget }) {
@@ -196,6 +201,12 @@ function StaffToast({ toast }) {
   );
 }
 
+// Links already sent or saved still open the right screen.
+const MOVED_TABS = new Map([
+  ["scoreboard", () => "/admin/dispatch?tab=scoreboard"],
+  ["timesheet", () => `/admin/timetracking?tab=approvals&weekStart=${staffMondayET(new Date())}`],
+]);
+
 export default function TimeTrackingPage() {
   const outletContext = useOutletContext();
   const staffProfile = useMemo(() => outletContext?.user || readStaffProfile(), [outletContext?.user]);
@@ -208,10 +219,7 @@ export default function TimeTrackingPage() {
   const payrollGateOpen = payrollAvailable === true && staffRole === "admin";
   const tab = resolveStaffTab(rawTab, staffRole, payrollAvailable, payStubs.status);
   const ModernTab = MODERN_TABS[tab];
-  const leafOpen = {
-    payroll: payrollGateOpen,
-    "pay-stubs": payStubs.status === "ready",
-  };
+  const leafOpen = { payroll: payrollGateOpen, "pay-stubs": payStubs.status === "ready" };
   const visibleLeaves = (group) => openStaffLeaves(group, leafOpen, staffRole);
   const setTab = (value, weekStart = null) => {
     const next = new URLSearchParams(searchParams);
@@ -219,6 +227,7 @@ export default function TimeTrackingPage() {
     if (weekStart) next.set("weekStart", weekStart);
     else if (value !== "approvals") next.delete("weekStart");
     if (value !== "documents") { next.delete("document"); next.delete("version"); }
+    if (value !== "recruiting") next.delete("stage");
     setSearchParams(next);
   };
   const activeGroup = TIMETRACKING_TAB_GROUPS.find((g) => g.tabs.includes(tab ?? rawTab)) || TIMETRACKING_TAB_GROUPS[0];
@@ -247,8 +256,8 @@ export default function TimeTrackingPage() {
     .map((g) => ({ key: g.key, label: g.label }));
   const secondaryLeaves = visibleLeaves(activeGroup);
 
-  // The scoreboard lives on Schedule; pushes already sent still link here.
-  if (searchParams.get("tab") === "scoreboard") return <Navigate to="/admin/dispatch?tab=scoreboard" replace />;
+  const movedTo = MOVED_TABS.get(searchParams.get("tab"));
+  if (movedTo) return <Navigate to={movedTo()} replace />;
   return (
     <div className="staff-foundation mx-auto max-w-[1500px]">
       <AdminMobileActionSlot slotRef={setMobileActionSlot} />
@@ -287,7 +296,7 @@ export default function TimeTrackingPage() {
           mobileActionTarget={mobileActionSlot}
         />
       )}
-      {ModernTab && <ModernTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} stubs={payStubs} weekStartParam={searchParams.get("weekStart")} mobileActionTarget={mobileActionSlot} />}
+      {ModernTab && <Suspense fallback={<p role="status" className="m-0 text-ui-body text-ink-secondary">Loading…</p>}><ModernTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} stubs={payStubs} weekStartParam={searchParams.get("weekStart")} mobileActionTarget={mobileActionSlot} /></Suspense>}
       {tab === null && <p role="status" className="m-0 text-ui-body text-ink-secondary">{AVAILABILITY_WORDS[rawTab] || "Checking availability…"}</p>}
       <StaffToast toast={toast} />
     </div>

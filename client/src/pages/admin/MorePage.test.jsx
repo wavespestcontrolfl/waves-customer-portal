@@ -82,7 +82,7 @@ describe("MorePage — the compact phone Menu", () => {
     expect(screen.queryByRole('link', { name: 'Gate codes', exact: true })).not.toBeInTheDocument();
   });
 
-  it("shows plain group headings with no descriptions, keeps Recruiting in Team with tree connectors, and leaves Settings unselected on Menu", () => {
+  it("shows plain group headings with no descriptions, keeps Staff in Team with tree connectors, and leaves Settings unselected on Menu", () => {
     renderMore();
     expect(screen.queryByRole("region", { name: "Quick access" })).toBeNull();
     expect(screen.getByRole("link", { name: "Settings" })).not.toHaveAttribute("aria-current");
@@ -100,12 +100,12 @@ describe("MorePage — the compact phone Menu", () => {
     fireEvent.click(team);
     expect(team).toHaveAttribute("aria-expanded", "true");
     expect(team.closest(".admin-nav-group-header")).toHaveClass("admin-nav-group-open");
-    const teamRecruiting = groups.getByRole("link", { name: "Recruiting" });
-    expect(teamRecruiting).toHaveAttribute("href", "/admin/recruiting");
-    expect(teamRecruiting.closest("li")).toHaveClass("admin-nav-child-item");
-    expect(teamRecruiting.querySelector("svg.admin-nav-child-icon")).toHaveAttribute("aria-hidden", "true");
+    const teamStaff = groups.getByRole("link", { name: "Staff" });
+    expect(teamStaff).toHaveAttribute("href", "/admin/timetracking");
+    expect(teamStaff.closest("li")).toHaveClass("admin-nav-child-item");
+    expect(teamStaff.querySelector("svg.admin-nav-child-icon")).toHaveAttribute("aria-hidden", "true");
     fireEvent.click(team);
-    expect(groups.queryByRole("link", { name: "Recruiting" })).toBeNull();
+    expect(groups.queryByRole("link", { name: "Staff" })).toBeNull();
   });
 
   it("does not highlight pinned Settings while Menu is current", () => {
@@ -116,14 +116,14 @@ describe("MorePage — the compact phone Menu", () => {
   });
 
   it("renders saved pins in order inside Pinned pages without a Quick access section or changing stored pins", () => {
-    const pins = ["assessments", "invoices", "recruiting"];
+    const pins = ["assessments", "invoices", "referrals"];
     localStorage.setItem("waves_admin_navigation:fixture", JSON.stringify({ version: 2, pins }));
     renderMore();
     expect(screen.queryByRole("region", { name: "Quick access" })).toBeNull();
     const pinned = within(screen.getByRole("group", { name: "Pinned pages" }));
     const links = pinned.getAllByRole("link");
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/admin/lawn-assessments?tab=field", "/admin/invoices", "/admin/recruiting",
+      "/admin/lawn-assessments?tab=field", "/admin/invoices", "/admin/referrals",
     ]);
     expect(JSON.parse(localStorage.getItem("waves_admin_navigation:fixture")).pins).toEqual(pins);
   });

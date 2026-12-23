@@ -39371,7 +39371,7 @@
       "module": "staff",
       "ui": {
         "file": "client/src/pages/admin/staff/ApprovalsTab.jsx",
-        "line": 266,
+        "line": 276,
         "handler": "exportCsv"
       },
       "operation": {
@@ -39380,10 +39380,10 @@
         "resolution": "local_export"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "SBMez_bNgaPgcTlUQWo4ounE4KQHdOHvoPee8nefTL4",
+      "reviewedFingerprint": "jtkOJY0xbeMYtuZDdEWQCH2ffyZWOAglrBZL3egLcCk",
       "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (17339d7eb6a96ab23c1d9c38) to client/src/pages/admin/staff/ApprovalsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
+        "review": "client/src/pages/admin/TimeTrackingPage.auto-close.test.jsx; docs/design/decisions/2026-12-22-staff-inventory-combined.md",
+        "reason": "The same payroll-week CSV download the Approvals tab made, from the same read-only GET. Changes nothing."
       }
     },
     {
