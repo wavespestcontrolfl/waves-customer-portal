@@ -16,6 +16,7 @@ import { Button, SearchInput, cn } from '../ui';
 import {
   byName, categoryLabel, isOutOfStock, lawnProductGroup, productGroup, rankProducts, usualAmountText,
 } from '../../lib/fast-complete-products';
+import CatalogPhoto from './CatalogPhoto';
 
 const iconProps = {
   width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -69,6 +70,7 @@ function ProductOption({ product, common, onSheet, onPick, waitingNote = null })
       disabled={onSheet || waiting}
       onClick={() => { if (!waiting) onPick(product); }}
     >
+      <CatalogPhoto productId={product.id} />
       <span className="tech-product-option-text">
         <span className="tech-product-option-name">{product.name}</span>
         {' '}

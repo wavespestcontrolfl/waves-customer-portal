@@ -7,3 +7,5 @@
 - Granules, gels, dusts, baits and stations are not measured in gallons.
 - General pest is sized by the first floor: the building's outline, else living area over floors.
 - Feet, gallons and quick amounts are one line that swipes (`SlideRow`), never two lines.
+- General exterior pest is sized at a target of 1.5 gallons per 1,000 sq ft (owner 2026-12-23). It is a target until a sprayer test is recorded, and equipment records do not change a product's rate.
+- Each product shows its staff picture on the Complete sheets and in the product search. No picture, no gap.
