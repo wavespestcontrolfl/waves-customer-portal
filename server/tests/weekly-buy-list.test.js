@@ -33,6 +33,15 @@ const group = (entries, over = {}) => ({ demand: new Map(entries), firstAt: '202
 const techs = new Map([['a', { name: 'Alex Sample', supplyStore: 'Synthetic Supply North' }], ['b', { name: 'Blake Sample', supplyStore: null }]]);
 const run = (groups, products, techMap = techs) => planGroups({ groups, products: new Map(products.map((p) => [p.id, p])), techs: techMap });
 
+describe('a low product outside the week', () => {
+  const low = (over) => require('../services/procurement/weekly-buy-list').lowItem({ product: plan(over), need: 200, short: 200, size: { isPack: true, amountPerUnit: 100, label: '100 fl oz' } });
+  test('a pack on the price row is priced; the catalog container stands in for the count, and for the price only at the same size', () => {
+    expect(low()).toMatchObject({ packs: 2, packLabel: '1 gal', estCostCents: 20000 });
+    expect(low({ pack: { pack: null, message: 'unreadable' } })).toMatchObject({ packs: 2, packLabel: '100 fl oz', estCostCents: null, plusShipping: false });
+    expect(low({ pack: { pack: null, message: 'unreadable' }, packLabel: '100 fl oz' })).toMatchObject({ packs: 2, estCostCents: 20000 });
+  });
+});
+
 describe('the ET week', () => {
   const week = (iso) => weekBounds(new Date(iso));
   test('a Monday 7:00 AM run is the whole Monday to Saturday week', () => {
