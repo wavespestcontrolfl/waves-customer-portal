@@ -111,6 +111,18 @@ describe('the order cart', () => {
     expect(screen.getByRole('region', { name: 'North Supply' })).toBeTruthy();
   });
 
+  it('an amount someone else changed is read again, so the next tap works', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    mount({ at: '/admin/schedule?cart=1' });
+    await screen.findByRole('region', { name: 'North Supply' });
+    const reads = () => adminFetch.mock.calls.filter(([path]) => path.endsWith('/order-cart')).length;
+    const before = reads();
+    adminFetch.mockRejectedValueOnce(Object.assign(new Error('Someone else just changed this amount.'), { status: 409 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Take Synthetic spray off the order list' }));
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    expect(screen.getByText('Someone else just changed this amount.')).toBeTruthy();
+  });
+
   it('a failed read says so and offers Retry, never an empty cart', async () => {
     adminFetch.mockRejectedValue(new Error('No connection'));
     mount({ at: '/admin/schedule?cart=1' });

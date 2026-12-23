@@ -58,7 +58,10 @@ export function StockOrdersProvider({ isAdmin, onStale, children }) {
       setSaves((n) => n + 1);
     } catch (err) {
       save({ busy: false, order: null, error: err.message || 'Not saved. Try again.' });
-      if (err.status === 409) onStale?.();
+      if (err.status === 409) {
+        onStale?.();
+        setSaves((n) => n + 1); // the cart shows the old amount too
+      }
     } finally {
       sending.current.delete(id);
     }
@@ -67,7 +70,7 @@ export function StockOrdersProvider({ isAdmin, onStale, children }) {
   const value = useMemo(() => ({
     isAdmin,
     setCount,
-    // Goes up with every saved change, so the cart reads itself again. `reread`: the day's checks too.
+    // Goes up with every saved change, and with one refused as out of date, so the cart reads itself again. `reread`: the day's checks too.
     saves,
     reread: () => onStale?.(),
     stateOf: (item) => {
