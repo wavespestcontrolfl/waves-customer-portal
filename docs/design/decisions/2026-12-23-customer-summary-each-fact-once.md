@@ -14,3 +14,8 @@ which is a tab above it. Open conversation stays: it sits right under the latest
 **Given up:** the three-line view of next visit, last service and balance together.
 
 **Revisit if:** the office misses seeing the last service date without scrolling on a phone.
+
+**Later the same day:** the owner approved shorter words and buttons for this tab (#10610). What changed: the balance is a
+line with a Billing button instead of a button with the amount in it, a waiting text shows under Needs attention with
+Reply, and the last message has its own section only when none waits. What this decision set stays: the balance always
+shows, each fact shows once, access notes follow the next visit, and Account holds discounts and the referral code.
