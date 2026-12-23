@@ -25,11 +25,12 @@ const APPLICATION_PAGE_SIZE = 25;
 const titleCaseCounty = (value) => String(value || "").split("_").filter(Boolean)
   .map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 
+// What needs attention, above the application records it is counted from.
 function DashboardTab({ token }) {
   const { data, loading, error, reload } = useFetch(`${API}/dashboard`, token);
   const { data: nitrogenData, loading: nitrogenLoading, error: nitrogenError, reload: reloadNitrogen } = useFetch(`${API}/nitrogen-status`, token);
-  if (error) return <ErrorState onRetry={reload} className="min-h-20">Couldn't load the dashboard: {error}</ErrorState>;
-  if (loading || !data) return <ActionFeedback className="min-h-20">Loading dashboard…</ActionFeedback>;
+  if (error) return <ErrorState onRetry={reload} className="min-h-20">Couldn't load totals and warnings: {error}</ErrorState>;
+  if (loading || !data) return <ActionFeedback className="min-h-20">Loading totals and warnings…</ActionFeedback>;
   const blackoutActive = nitrogenData?.activeBlackoutCount > 0;
   // A failed or pending read is unknown, never "no blackout".
   const nitrogenTitle = nitrogenError ? "Nitrogen blackout status unknown"
@@ -447,13 +448,12 @@ function LicensesTab({ token }) {
 }
 
 const COMPLIANCE_TABS = [
-  { key: "dashboard", label: "Dashboard" },
   { key: "log", label: "Applications" },
   { key: "limits", label: "Limits" },
   { key: "licenses", label: "Licenses" },
-  { key: "work-alone", label: "Work alone", adminOnly: true },
+  { key: "work-alone", label: "Clearance", adminOnly: true },
   { key: "credentials", label: "Credentials", adminOnly: true },
-  { key: "field-ai", label: "Field AI", adminOnly: true },
+  { key: "field-ai", label: "Scoring", adminOnly: true },
 ];
 
 export default function CompliancePage() {
@@ -462,21 +462,21 @@ export default function CompliancePage() {
   const visibleTabs = COMPLIANCE_TABS.filter(({ adminOnly }) => !adminOnly || isAdmin);
   const visibleTabKeys = new Set(visibleTabs.map(({ key }) => key));
   const requestedTab = searchParams.get("tab");
-  const tab = visibleTabKeys.has(requestedTab) ? requestedTab : "dashboard";
+  // Applications opens first, and for links to the old Dashboard tab.
+  const tab = visibleTabKeys.has(requestedTab) ? requestedTab : "log";
   const token = getAdminAuthToken();
   useRenderedTabBeacon("/admin/compliance", tab, [searchParams]);
   const selectTab = (nextTab) => {
     if (nextTab === tab) return;
     const nextParams = new URLSearchParams(searchParams);
-    if (nextTab === "dashboard") nextParams.delete("tab"); else nextParams.set("tab", nextTab);
+    if (nextTab === "log") nextParams.delete("tab"); else nextParams.set("tab", nextTab);
     setSearchParams(nextParams);
   };
   return <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"><MobileActionScope>
     <AdminCommandHeader variant="workspace" title="Compliance" icon={ShieldCheck} sections={visibleTabs}
       activeKey={tab} onSectionChange={selectTab} ariaLabel="Compliance section"
-      navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-7" : "grid-cols-2 lg:grid-cols-4"} />
-    {tab === "dashboard" && <DashboardTab token={token} />}
-    {tab === "log" && <ApplicationLogTab token={token} />}
+      navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-6" : "grid-cols-2 lg:grid-cols-3"} />
+    {tab === "log" && <div className="space-y-5"><DashboardTab token={token} /><ApplicationLogTab token={token} /></div>}
     {tab === "limits" && <ProductLimitsTab token={token} />}
     {tab === "licenses" && <LicensesTab token={token} />}
     {tab === "work-alone" && isAdmin && <SoloClearanceTab token={token} />}

@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "../../../components/admin/AdminLink";
 import { ActionFeedback, Badge, Card, CardBody, CardHeader, CardTitle, buttonStyles } from "../../../components/ui";
 import { formatETDateTime } from "../../../lib/timezone";
 
@@ -14,8 +15,8 @@ function CallbackList({ items }) {
             <span className="text-ink-secondary">Due {formatETDateTime(dueAt, dueFormat)} ET</span>
             {possible && <div className="text-ink-secondary">Possible match · verify the lead</div>}
           </div>
-          <a className={buttonStyles({ variant: "primary", density: "comfortable" })}
-            href={`/admin/communications#tab=calls&call=${encodeURIComponent(callId)}`}>Review call</a>
+          <AdminLink className={buttonStyles({ variant: "primary", density: "comfortable" })}
+            href={`/admin/communications#tab=calls&call=${encodeURIComponent(callId)}`}>Review call</AdminLink>
         </li>
       ))}
     </ul>
@@ -47,7 +48,7 @@ export default function PaidCallbacksCard({ items, error, pending, onRetry }) {
             )}
           </>
         )}
-        <a href="/admin/communications#tab=owed" className={buttonStyles({ density: "comfortable", className: "mt-3 w-full no-underline md:w-auto" })}>Open promises</a>
+        <AdminLink href="/admin/communications#tab=owed" className={buttonStyles({ density: "comfortable", className: "mt-3 w-full no-underline md:w-auto" })}>Open promises</AdminLink>
       </CardBody>
     </Card>
   );

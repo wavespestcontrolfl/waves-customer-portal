@@ -728,6 +728,10 @@
             "unit": "oz",
             "amountMax": 0.16
           },
+          "smallSprayer": {
+            "tsp": 1,
+            "tspMax": 2
+          },
           "sprayers": [
             "bg",
             "flowzone",

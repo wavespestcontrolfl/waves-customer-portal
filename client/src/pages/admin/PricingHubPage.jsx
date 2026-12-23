@@ -17,7 +17,7 @@ export const PRICING_AREAS = [
   { key: "margins", label: "Margins" },
   // Dark behind GATE_RATE_REVIEW: /api/admin/rate-review answers 404 while
   // the gate is off, so the area exists only once the probe says enabled.
-  { key: "rate-review", label: "Rate review", adminOnly: true, gated: true },
+  { key: "rate-review", label: "Review", adminOnly: true, gated: true },
   { key: "notices", label: "Notices" },
 ];
 

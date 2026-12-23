@@ -528,7 +528,7 @@ function useDirectoryState(options, {
 // An alert counts its whole list: no earlier search may hide one of those customers.
 const openLinkedList = (state, section) => ({ ...state, search: "", section, page: 1, scrollTop: 0 });
 
-// A phone has no sort or column control, so nothing saved there may hide a column or reverse the names.
+// A phone has no sort or column control, so a choice made on a wider screen waits for one.
 const PHONE_TABLE = { sortBy: "lastName", sortDir: "asc", visibleColumns: ALL_CUSTOMER_TABLE_COLUMNS };
 
 function withoutFilterLinks(current) {
@@ -597,8 +597,7 @@ export default function CustomersPageV2() {
     defaults: CUSTOMER_TABLE_VIEW_DEFAULTS,
     normalize: normalizeCustomerTableViewState,
     initialState: (loaded) => {
-      const saved = savedList?.options.tableState ?? loaded;
-      const next = isMobile ? { ...saved, ...PHONE_TABLE } : saved;
+      const next = savedList?.options.tableState ?? loaded;
       return linkedSection ? openLinkedList(next, linkedSection) : next;
     },
   });
@@ -611,7 +610,7 @@ export default function CustomersPageV2() {
     page,
     pageSize: selectedPageSize,
     visibleColumns,
-  } = tableState;
+  } = isMobile ? { ...tableState, ...PHONE_TABLE } : tableState;
   const setTableField = (field, value, { resetPage = true } = {}) => {
     setTableState((current) => ({
       ...current,

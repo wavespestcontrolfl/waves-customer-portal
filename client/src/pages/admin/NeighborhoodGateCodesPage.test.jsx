@@ -96,11 +96,11 @@ it("the Needs confirm toggle re-queries with the filter", async () => {
   rawAdminFetch.mockImplementation((path) => response(path.includes("filter=needs_confirm") ? NEEDS : ALL));
   renderPage();
   await screen.findByText("Synthetic Oaks");
-  fireEvent.click(screen.getByRole("button", { name: "Needs confirm" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
   await waitFor(() => expect(screen.queryByText("Synthetic Oaks")).not.toBeInTheDocument());
   expect(screen.getByText("Sample Pines")).toBeInTheDocument();
   expect(rawAdminFetch.mock.calls.some(([p]) => p.includes("filter=needs_confirm"))).toBe(true);
-  expect(screen.getByRole("button", { name: "Needs confirm" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("button", { name: "Review" })).toHaveAttribute("aria-current", "page");
 });
 
 it("Confirm sends the confirm action and reloads", async () => {
@@ -174,7 +174,7 @@ it("a linked neighborhood opens on its own: a filter set before never narrows it
   rawAdminFetch.mockImplementation((path) => response(path.includes("neighborhood=") ? { total: 1, neighborhoods: [ALL.neighborhoods[0]] } : ALL));
   renderPage(`/?neighborhood=${ONE_ID}`);
   expect(await screen.findByText("Synthetic Oaks")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Needs confirm" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
   const nbCalls = rawAdminFetch.mock.calls.filter(([u]) => u.includes("neighborhood="));
   expect(nbCalls.length).toBeGreaterThan(0);
   for (const [url] of nbCalls) {
@@ -234,7 +234,7 @@ it("has no Found in messages tab when the found list answers 404", async () => {
   renderPage();
   expect(await screen.findByText("Synthetic Oaks")).toBeInTheDocument();
   await waitFor(() => expect(rawAdminFetch.mock.calls.some(([p]) => p.startsWith("/admin/access-codes/found"))).toBe(true));
-  expect(screen.queryByRole("button", { name: /Found in messages/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Found/ })).toBeNull();
 });
 
 it("lists found codes with the customer linked, the client sentence and the code; Save posts accept", async () => {
@@ -245,7 +245,7 @@ it("lists found codes with the customer linked, the client sentence and the code
     return foundRoutes()(path, init);
   });
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found in messages (1)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
   expect(await screen.findByText("Door code is 9876")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Pat Sample" })).toHaveAttribute("href", "/admin/customers?customerId=cust-1");
   expect(screen.getByLabelText("Code")).toHaveValue("9876");
@@ -260,7 +260,7 @@ it("lists found codes with the customer linked, the client sentence and the code
 it("Dismiss posts dismiss, and a one-visit code offers the visits that came with the list", async () => {
   rawAdminFetch.mockImplementation(foundRoutes());
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found in messages (1)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
   await screen.findByText("Door code is 9876");
   fireEvent.click(screen.getByRole("button", { name: "This visit only" }));
   expect(await screen.findByRole("option", { name: "Thu, Oct 8 · Pest control" })).toBeInTheDocument();
@@ -276,7 +276,7 @@ it("a failed first load keeps the tab with a retry", async () => {
     ? (++calls === 1 ? response({ error: "Server error" }, { ok: false, status: 500 }) : response({ total: 1, items: [FOUND_ROW] }))
     : foundRoutes()(path, init)));
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: /Found in messages/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Found/ }));
   fireEvent.click(await screen.findByRole("button", { name: /Try again|Retry/ }));
   expect(await screen.findByText("Door code is 9876")).toBeInTheDocument();
 });
@@ -287,7 +287,7 @@ it("a row the server changed starts a fresh draft, so Save never sends the old l
     ? response({ total: 1, items: [version === 1 ? FOUND_ROW : { ...FOUND_ROW, life: "visit", updatedAt: "2026-10-04T10:00:00.000Z" }] })
     : foundRoutes()(path, init)));
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: /Found in messages/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Found/ }));
   await screen.findByText("Door code is 9876");
   version = 2;
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -299,7 +299,7 @@ it("shows the server's message when a save is refused", async () => {
     ? response({ error: "That customer already has this code", code: "duplicate_active" }, { ok: false, status: 409 })
     : foundRoutes()(path, init)));
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found in messages (1)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
   fireEvent.click(await screen.findByRole("button", { name: "Save" }));
   expect(await screen.findByText("That customer already has this code")).toBeInTheDocument();
 });
@@ -331,7 +331,7 @@ function unlinkedRoutes({ linkedAfter = true } = {}) {
 it("a code from an unknown number shows the sender and a one-tap link to the suggested customer, with no Save until linked", async () => {
   rawAdminFetch.mockImplementation(unlinkedRoutes());
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found in messages (1)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
   expect(await screen.findByText(/From \(941\) 555-0188, a number with no customer record/)).toBeInTheDocument();
   expect(screen.getByText("No customer yet")).toBeInTheDocument();
   expect(screen.getByText("4455 Example Lane, Lakewood Ranch")).toBeInTheDocument();
@@ -353,7 +353,7 @@ it("a code from an email address with no customer shows the address, and the row
       sourceQuote: "the gate code is #4821", suggestedCustomer: null }] })
     : unlinkedRoutes()(path, init)));
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found in messages (1)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
   expect(await screen.findByText(/From stranger@example.invalid, an address with no customer record/)).toBeInTheDocument();
   expect(screen.queryByText(/a number with no customer record/)).toBeNull();
   expect(screen.getByText(/^Email, /)).toBeInTheDocument();
@@ -365,7 +365,7 @@ it("with no suggestion the office finds a customer and links the one it picks", 
     ? response({ total: 1, items: [{ ...UNLINKED_ROW, suggestedCustomer: null }] })
     : unlinkedRoutes()(path, init)));
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found in messages (1)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
   expect(screen.queryByRole("button", { name: /^Link to / })).toBeNull();
   fireEvent.change(await screen.findByLabelText("Find a customer"), { target: { value: "Example" } });
   const pick = await screen.findByRole("button", { name: "Lee Example · 12 Other Court · +19415550142" });
@@ -381,7 +381,7 @@ it("an unlinked code can be dismissed, and a refused link shows the server's mes
     ? response({ error: "That code already belongs to a customer", code: "not_unlinked" }, { ok: false, status: 409 })
     : unlinkedRoutes()(path, init)));
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found in messages (1)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
   fireEvent.click(await screen.findByRole("button", { name: "Link to Pat Sample" }));
   expect(await screen.findByText("That code already belongs to a customer")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -400,7 +400,7 @@ it("a new search term clears the old results at once and no result can be picked
     return unlinkedRoutes()(path, init);
   });
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found in messages (1)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
   const box = await screen.findByLabelText("Find a customer");
   fireEvent.change(box, { target: { value: "Example" } });
   expect(await screen.findByRole("button", { name: /Lee Example/ })).toBeEnabled();
@@ -424,7 +424,7 @@ it("a failed customer search says so with Try again, which reruns the same term"
     return unlinkedRoutes()(path, init);
   }));
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found in messages (1)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
   fireEvent.change(await screen.findByLabelText("Find a customer"), { target: { value: "Example" } });
   // A failure never reads as "no one matched".
   expect(await screen.findByText("Could not search customers")).toBeInTheDocument();
@@ -441,7 +441,7 @@ it("a search that finds no one says No customer matches, with no error", async (
     ? response({ customers: [] })
     : unlinkedRoutes()(path, init))));
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found in messages (1)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
   fireEvent.change(await screen.findByLabelText("Find a customer"), { target: { value: "Nobody" } });
   expect(await screen.findByText("No customer matches.")).toBeInTheDocument();
   expect(screen.queryByText("Could not search customers")).toBeNull();
@@ -457,7 +457,7 @@ it("a failure that answers after the term changed never shows over the new term'
     return unlinkedRoutes()(path, init);
   }));
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Found in messages (1)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Found (1)" }));
   const box = await screen.findByLabelText("Find a customer");
   fireEvent.change(box, { target: { value: "Exam" } });
   await waitFor(() => expect(rawAdminFetch.mock.calls.some(([p]) => p === "/admin/customers?search=Exam&limit=8&sort=name")).toBe(true));
@@ -475,7 +475,7 @@ it("a bell link (?view=found) opens Found in messages without a click", async ()
   rawAdminFetch.mockImplementation(foundRoutes());
   renderPage("/?view=found");
   expect(await screen.findByText("Door code is 9876")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Found in messages (1)" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("button", { name: "Found (1)" })).toHaveAttribute("aria-current", "page");
   expect(screen.queryByText("Synthetic Oaks")).toBeNull();
 });
 
@@ -485,7 +485,7 @@ it("a bell link when the found list answers 404 shows the neighborhoods", async 
     : response(ALL)));
   renderPage("/?view=found");
   expect(await screen.findByText("Synthetic Oaks")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: /Found in messages/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Found/ })).toBeNull();
 });
 
 it("a bell link on a page already open switches to Found in messages with a fresh read, and works again", async () => {
@@ -669,7 +669,7 @@ it("Homes not placed lists each home with why; Link asks first, then links it to
     return response(UNPLACED_LIST);
   });
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Homes not placed (2)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Unplaced (2)" }));
   expect(screen.getByText(
     "ZIP 34211 here, 34201 on the county's lot; the county puts it in Heron Pointe at Sample Place. Its saved gate code reaches only this customer's stops.",
   )).toBeInTheDocument();
@@ -692,7 +692,7 @@ it("Homes not placed lets staff manually pick a neighborhood for any uncertain h
     return response(UNPLACED_LIST);
   });
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Homes not placed (2)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Unplaced (2)" }));
   // Nothing auto-links on load.
   expect(rawAdminFetch.mock.calls.some(([, o]) => o?.method === "PUT")).toBe(false);
   fireEvent.click(screen.getAllByRole("button", { name: "Pick neighborhood" })[1]);
@@ -785,7 +785,7 @@ it("neighborhood picker clears stale results on term change, clear, loading, or 
     return response(UNPLACED_LIST);
   });
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Homes not placed (2)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Unplaced (2)" }));
   fireEvent.click(screen.getAllByRole("button", { name: "Pick neighborhood" })[1]);
   expect(screen.getByText("Search neighborhoods")).toBeInTheDocument();
   const pickerInput = screen.getByLabelText("Search neighborhoods");
@@ -813,7 +813,7 @@ it("Add entry offers 'I have not seen this work' only with the switch on, and se
   });
   renderPage();
   await screen.findByText("Synthetic Oaks");
-  expect(screen.queryByText(/^Homes not placed/)).toBeNull();
+  expect(screen.queryByText(/^Unplaced/)).toBeNull();
   fireEvent.click(screen.getAllByRole("button", { name: "Add entry" })[0]);
   fireEvent.change(screen.getByLabelText("Code"), { target: { value: "6413" } });
   fireEvent.click(screen.getByLabelText("I have not seen this work (file it as Needs confirm)"));
@@ -843,10 +843,10 @@ it("a help list whose first read fails says it could not load, with Try again, n
   failing = false;
   fireEvent.click(within(panelOf("Possible duplicates")).getByRole("button", { name: "Try again" }));
   expect(await screen.findByText("Possible duplicates (1)")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Homes not placed" }));
+  fireEvent.click(screen.getByRole("button", { name: "Unplaced" }));
   expect(await screen.findByText("Could not load this list.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect(await screen.findByRole("button", { name: "Homes not placed (2)" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Unplaced (2)" })).toBeInTheDocument();
   expect(screen.queryByText("Could not load this list.")).toBeNull();
 });
 
@@ -860,13 +860,13 @@ it("a help list whose refresh fails after a write keeps its rows and says they m
   });
   renderPage();
   expect(await screen.findByText("Possible duplicates (1)")).toBeInTheDocument();
-  expect(await screen.findByRole("button", { name: "Homes not placed (2)" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Unplaced (2)" })).toBeInTheDocument();
   fireEvent.click(screen.getAllByRole("button", { name: "Confirm" })[0]);
   // The write worked and says so; each list it could not read again stays, marked.
   expect(await screen.findByText("Confirmed")).toBeInTheDocument();
   expect(within(panelOf("Possible duplicates (1)")).getByText("Could not refresh this list. It may be out of date.")).toBeInTheDocument();
   expect(screen.getByText("Synthetic Oaks Lwr · 2 properties → Synthetic Oaks · 3 properties")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Homes not placed (2)" }));
+  fireEvent.click(screen.getByRole("button", { name: "Unplaced (2)" }));
   expect(screen.getByText("Could not refresh this list. It may be out of date.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Link to Heron Pointe at Sample Place" })).toBeInTheDocument();
 });
@@ -885,7 +885,7 @@ it("a refused home link shows the server's message in that home's row, and a ret
     return response(BOTH_LISTS);
   });
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Homes not placed (2)" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Unplaced (2)" }));
   const link = await screen.findByRole("button", { name: "Link to Heron Pointe at Sample Place" });
   fireEvent.click(link);
   fireEvent.click(screen.getByRole("button", { name: "Link home" }));
@@ -896,7 +896,7 @@ it("a refused home link shows the server's message in that home's row, and a ret
   fireEvent.click(link);
   fireEvent.click(screen.getByRole("button", { name: "Link home" }));
   expect(await screen.findByText("Linked 100 Synthetic Way, Lakewood Ranch to Heron Pointe at Sample Place")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Homes not placed (1)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Unplaced (1)" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Link to Heron Pointe at Sample Place" })).toBeNull();
   expect(screen.queryByText("That neighborhood is switched off")).toBeNull();
 });
@@ -947,10 +947,10 @@ it("Missing codes filter resets pagination, combines with search, and lets staff
   fireEvent.click(screen.getByRole("button", { name: "Show more (1 left)" }));
   await screen.findByText("Third Grove");
 
-  fireEvent.click(screen.getByRole("button", { name: "Missing codes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Missing" }));
   expect(await screen.findByText("Missing Palms")).toBeInTheDocument();
   expect(screen.getByText("No gate entry on file yet.")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Missing codes" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("button", { name: "Missing" })).toHaveAttribute("aria-current", "page");
   const missingCall = rawAdminFetch.mock.calls.filter(([p]) => p.startsWith("/admin/neighborhood-access?")).at(-1)[0];
   expect(missingCall).toContain("filter=missing_codes");
   expect(missingCall).toContain("offset=0");

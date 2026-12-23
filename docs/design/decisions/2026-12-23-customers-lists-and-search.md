@@ -1,7 +1,7 @@
 # 2026-12-23: Customers narrows by its lists and the search, with no Filters button
 
-**Decision:** The Customers list has one row of lists (All, Active, Leads, Owes, At risk, Past) and the search. The
-Filters button and its popup are removed for the office and for technicians, and so is the No house note list.
+**Decision:** The Customers list has one row of lists (All, Active, Leads, Owes, Risk, Past) and the search. The
+Filters button and its popup are removed for the office and for technicians, and so is the No house note (Unnoted) list.
 
 **Context:** The owner saw the lists, the search and the Filters button do the same job and called it "redundant and
 messy".

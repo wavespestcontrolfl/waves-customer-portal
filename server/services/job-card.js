@@ -2047,7 +2047,7 @@ const stockItem = (line) => {
 const lineRowId = (line) => (line.hosted && line.addOnKey ? `${line.product.id}::${line.addOnKey}` : String(line.product.id));
 // What a card says about its identity: `rowId` (lineRowId) keys the React list, the DOM ids and every client lookup of a card;
 // `addOnKey` is the add-on whose governed text it carries (hosted or the visit itself), `source` the name of a hosted add-on.
-const cardIdentity = (line) => ({ rowId: lineRowId(line), addOnKey: line.addOnKey || null, source: line.hosted ? line.source || null : null });
+const cardIdentity = (line) => ({ rowId: lineRowId(line), addOnKey: line.addOnKey || null, source: line.hosted ? line.source || null : null, service: line.source || null });
 // What a merged card keeps from either line: the add-on's governed text, its sold scope and its key.
 const SHARED_LINE_FIELDS = ['governed', 'scope', 'addOnKey'];
 
@@ -2173,6 +2173,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       verdictReason: verdict.reason,
       // Step 2: the Warning level and the one action, only when the check sets them.
       ...(verdict.level ? { verdictLevel: verdict.level } : {}),
+      forecastGap: verdict.forecastGap,
       ...(verdict.action ? { verdictAction: verdict.action } : {}),
       planned,
       // A chemical area add-on's label text (rate, area, limit, safety).
@@ -2508,6 +2509,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     sprayCheck: { ...sprayCheck, coordsSource: facts.coords.source, window: isToday ? 'today' : 'not_today', heatSafety: heatSafetyAt({ hourly, now: serviceInstant, isToday }) },
     tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId }) },
     products: cards,
+    ...(await require('./tree-shrub-dose-plan').dosePlanForCard(facts, cards, dbh)),
     mixingOrder: mixingOrderForCards(mixingOrder, cards),
     bermudaMixingOrder: bermudaMixOrderForCards(bermudaMixingOrder, cards),
     mixRequired,
