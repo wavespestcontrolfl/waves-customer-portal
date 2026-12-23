@@ -63,9 +63,8 @@ html.admin-app .route-focus [data-testid="schedule-access-line"].bg-zinc-50 .tex
 html.admin-app .route-focus .route-focus-step { min-height: 56px !important; font-size: 18px; border-radius: 10px; }
 html.admin-app .route-focus .route-focus-quiet { color: #ffffff; background: rgba(4, 57, 94, 0.72); border: 1px solid rgba(186, 230, 253, 0.24); border-radius: 10px; font-size: 15px; font-weight: 600; justify-content: center; }
 html.admin-app .route-focus .route-focus-quiet:is(:hover, :active) { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
-html.admin-app .route-focus .phone-drive-line { margin-top: 0; padding: 0; border: 0; justify-content: flex-start; text-align: left; background: transparent; }
-html.admin-app .route-focus .phone-drive-line:not([data-drive-late]) { color: #ffffff; }
-html.admin-app .route-focus .phone-drive-line[data-drive-late="true"] { order: 1; flex: 1 1 100%; margin-top: 2px; padding: 6px 10px; border-radius: 8px; background: var(--surface-primary); }
+html.admin-app .route-focus .phone-drive-line { margin-top: 0; padding: 0; border: 0; justify-content: flex-start; text-align: left; background: transparent; color: #ffffff; }
+html.admin-app .route-focus .phone-drive-late { order: 1; flex: 1 1 100%; margin-top: 2px; padding: 8px 12px; border-radius: 10px; background: var(--surface-primary); color: var(--text-primary); }
 
 .route-focus-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 6px; font-size: 14px; font-weight: 500; line-height: 1.35; }
 .route-focus-facts:empty { display: none; }

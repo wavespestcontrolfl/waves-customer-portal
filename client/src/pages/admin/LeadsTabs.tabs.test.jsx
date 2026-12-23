@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EstimatesPageV2 from './EstimatesPageV2';
 
@@ -15,10 +15,6 @@ vi.mock('../../components/admin/customer360/CustomerSmsPanel', () => ({
 const lead = {
   id: 'lead-qa', first_name: 'QA', last_name: 'Prospect', status: 'new', phone: '+19415550123',
   service_interest: 'Mosquito', source_name: 'Synthetic source', first_contact_at: new Date().toISOString(),
-};
-const hotClick = {
-  bucket: 'hot_click', leadId: 'lead-qa', hotClickId: 'click-qa', name: 'QA Prospect', firstName: 'QA', lastName: 'Prospect', phone: '+19415550123',
-  serviceLabel: 'Mosquito', city: 'Bradenton', ctaKind: 'quote', clickedAt: new Date().toISOString(), suggestedSms: 'Hi QA, this is Waves.',
 };
 let calls;
 const queueCalls = () => calls.filter((path) => path.includes('/admin/leads?'));
@@ -40,9 +36,7 @@ beforeEach(() => {
     const path = String(url);
     calls.push(path);
     const body = path.includes('/admin/leads?') ? { leads: [lead], total: 63 }
-      : path.includes('/followup-queue')
-        ? { hotClicks: [hotClick], staleDrafts: [], quietCallers: [], winback: [], counts: { winbackTotalPool: 0 }, winbackGateLive: false }
-        : path.includes('/admin/estimates') ? { estimates: [] } : {};
+      : path.includes('/admin/estimates') ? { estimates: [] } : {};
     const answer = { ok: true, status: 200, json: async () => body };
     return { ...answer, clone: () => answer };
   }));
@@ -54,50 +48,44 @@ describe('Quotes tab row', () => {
     vi.stubGlobal('innerWidth', width);
     mount();
     await screen.findByRole('button', { name: 'QA Prospect' });
-    expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Leads', 'Followup', 'Estimates', 'Sources']);
+    expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Leads', 'Estimates']);
     expect(tabs().getByRole('button', { name: 'Leads' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('button', { name: /Work queue|Tools|Filters/ })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Lead tools' })).toBeNull();
   });
 
-  it('keeps the chosen part in the address, so Back returns to the list', async () => {
+  it('offers one action in each section: New lead on Leads, Create estimate on Estimates', async () => {
+    mount();
+    await screen.findByRole('button', { name: 'QA Prospect' });
+    expect(screen.getByRole('button', { name: 'New lead' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create estimate' })).toBeNull();
+    fireEvent.click(tabs().getByRole('button', { name: 'Estimates' }));
+    expect(screen.getByRole('button', { name: 'Create estimate' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New lead' })).toBeNull();
+  });
+
+  it('keeps the chosen section in the address, so Back returns to the list as it was', async () => {
     mount('?leadSearch=mosquito');
     await screen.findByRole('button', { name: 'QA Prospect' });
-    fireEvent.click(tabs().getByRole('button', { name: 'Followup' }));
-    expect(await screen.findByTestId('hot-click-row-lead-qa')).toBeInTheDocument();
-    expect(Object.fromEntries(route())).toEqual({ tab: 'leads', leadsTab: 'followup', leadSearch: 'mosquito' });
-    expect(tabs().getByRole('button', { name: 'Followup' })).toHaveAttribute('aria-current', 'page');
-    expect(tabs().getByRole('button', { name: 'Leads' })).not.toHaveAttribute('aria-current');
+    fireEvent.click(tabs().getByRole('button', { name: 'Estimates' }));
+    expect(Object.fromEntries(route())).toEqual({ tab: 'estimates', leadSearch: 'mosquito' });
+    expect(tabs().getByRole('button', { name: 'Estimates' })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
     expect(await screen.findByRole('searchbox', { name: 'Search' })).toHaveValue('mosquito');
   });
 
-  it.each(['?tab=leads&leadsTab=followup&lead=lead-qa', '?followup=1'])('opens a Follow-Up link on Follow-Up, and Leads then shows the whole list: %s', async (link) => {
-    mount(link);
-    expect(await screen.findByTestId('hot-click-row-lead-qa')).toBeInTheDocument();
-    expect(tabs().getByRole('button', { name: 'Followup' })).toHaveAttribute('aria-current', 'page');
-    expect(queueCalls()).toHaveLength(0);
-    fireEvent.click(tabs().getByRole('button', { name: 'Leads' }));
-    await screen.findByRole('button', { name: 'QA Prospect' });
-    expect(lastRequest().get('id')).toBeNull();
-    expect(lastRequest().get('status')).toBe('open');
-    expect(route().toString()).toBe('');
-  });
-
-  it('opens the lead behind a Follow-Up row, and Back returns to Follow-Up', async () => {
-    mount('?tab=leads&leadsTab=followup');
-    fireEvent.click(await screen.findByRole('button', { name: 'Open lead' }));
+  // Bells sent before the Follow-Up tab went away still carry its link.
+  it('opens the lead an old Follow-Up link names', async () => {
+    mount('?tab=leads&leadsTab=followup&lead=lead-qa');
     expect(await screen.findByRole('button', { name: 'QA Prospect' })).toHaveAttribute('aria-expanded', 'true');
     expect(lastRequest().get('id')).toBe('lead-qa');
-    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
-    expect(await screen.findByTestId('hot-click-row-lead-qa')).toBeInTheDocument();
   });
 
-  it('leaves the lead part out of the address on Estimates', async () => {
-    mount('?tab=leads&leadsTab=sources');
-    await waitFor(() => expect(tabs().getByRole('button', { name: 'Sources' })).toHaveAttribute('aria-current', 'page'));
+  it.each(['?followup=1', '?tab=leads&leadsTab=sources', '?leadsTab=analytics'])('opens the leads list for an old link to a tab that is gone: %s', async (link) => {
+    mount(link);
+    await screen.findByRole('button', { name: 'QA Prospect' });
+    expect(tabs().getByRole('button', { name: 'Leads' })).toHaveAttribute('aria-current', 'page');
     fireEvent.click(tabs().getByRole('button', { name: 'Estimates' }));
     expect(Object.fromEntries(route())).toEqual({ tab: 'estimates' });
-    expect(tabs().getByRole('button', { name: 'Estimates' })).toHaveAttribute('aria-current', 'page');
   });
 });

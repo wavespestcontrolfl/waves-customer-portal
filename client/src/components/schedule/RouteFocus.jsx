@@ -3,13 +3,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, buttonStyles } from '../ui';
 import { CalendarDays, Check, ChevronRight, ClipboardCheck, MapPin, MessageCircle, MoreHorizontal, Navigation } from 'lucide-react';
 import { formatETDateOnly, formatETTime, isETToday } from '../../lib/timezone';
-import { DriveLine, formatWindow, RainCloud, sortByWindow, VisitFactTags } from './MobileDispatchList';
+import { formatWindow, RainCloud, sortByWindow, VisitFactTags } from './MobileDispatchList';
 import { onSiteTimeOf } from '../../lib/on-site-time';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import { groupServicesIntoStops } from '../../pages/tech/routeStops';
 import { shortAddress } from '../../pages/tech/visitBrief';
 import StopBrief from './StopBrief';
+import DriveLine, { lateMessageVisit } from './DriveLine';
 import StockOrderRow from './StockOrderRow';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import VisitNotes, { visitNoteRows } from './VisitNotes';
@@ -293,14 +294,13 @@ function streetOf(stop) {
 
 // What the list row said about payment, the rain, the drive and the products, now that the visit shows once. Another visit at the same door
 // keeps its own row, with its own actions.
-function PhoneStopFacts({ focus, services, onProtocol }) {
-  const { stop } = focus;
+function PhoneStopFacts({ stop, visitsById, onLate, onProtocol }) {
   const rain = stop.rainAtStop;
   return (
     <>
       <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null }} /></div>
       <div className="route-focus-facts">
-        <DriveLine service={stop} statusById={new Map(services.map((s) => [s.id, s.status]))} />
+        <DriveLine service={stop} visitsById={visitsById} onMessage={onLate} />
         {Number.isFinite(rain) && rain >= 40 && <span className="route-focus-rain">{rain}% rain<RainCloud rain={rain} /></span>}
       </div>
       <StockOrderRow readiness={stop.readiness} onOpen={onProtocol ? () => onProtocol(stop) : null} />
@@ -318,6 +318,9 @@ function StopCard({ focus, ...props }) {
   const statusMeta = stopStatusMeta(kind, stop);
   // Today holds the signed-in person's own stops only.
   const ownStop = String(stop.technicianId ?? '') === staffId;
+  const visitsById = new Map(services.map((s) => [s.id, s]));
+  // The late line texts its own customer, so the row under the button does not repeat Message.
+  const lateVisit = isMobile && props.onMessageLate ? lateMessageVisit(stop, visitsById, { requireCustomerId: !isAdmin }) : null;
   return (
     <div className="route-focus-body">
       <div className="route-focus-main">
@@ -327,11 +330,11 @@ function StopCard({ focus, ...props }) {
         </div>
         <h2 className="route-focus-address">{streetOf(stop)}</h2>
         {subtitle && <div className="route-focus-sub">{subtitle}</div>}
-        {isMobile && <PhoneStopFacts focus={focus} services={services} onProtocol={onProtocol} />}
+        {isMobile && <PhoneStopFacts stop={stop} visitsById={visitsById} onLate={lateVisit && (() => props.onMessageLate(lateVisit, stop))} onProtocol={onProtocol} />}
         {!isMobile && <FocusAccess stop={stop} />}
       </div>
       {isMobile
-        ? <PhoneStopActions {...props} stop={stop} rawName={rawName} isAdmin={isAdmin} />
+        ? <PhoneStopActions {...props} onMessage={lateVisit === stop ? undefined : props.onMessage} stop={stop} rawName={rawName} isAdmin={isAdmin} />
         : <FocusActions {...props} stop={stop} rawName={rawName} isAdmin={isAdmin} />}
       {/* Below the button, so a brief that loads late or opens never moves it. */}
       {isMobile && <StopBrief key={stop.id} services={members} onOpenDetails={onOpenDetails}
