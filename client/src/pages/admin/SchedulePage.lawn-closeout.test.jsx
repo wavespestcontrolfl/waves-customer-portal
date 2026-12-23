@@ -527,7 +527,7 @@ it('keeps the existing defaults when the server flag is disabled, even with a qu
   await refetchFlags();
   window.history.replaceState({}, '', '/?completionImprovements=1');
   mount();
-  await screen.findByText('Assessment confirmed');
+  await screen.findByText('Photos confirmed');
   expect(screen.queryByPlaceholderText('Total')).toBeNull();
   expect(screen.queryByRole('group', { name: 'Lawn findings' })).toBeNull();
 });
@@ -543,7 +543,7 @@ it('preserves an intentionally empty product list restored before the plan arriv
   await waitFor(() => expect(planResolvers.length).toBeGreaterThan(0));
   delayPlan = false;
   await act(async () => { planResolvers.forEach((resolve) => resolve()); });
-  await screen.findByText('Assessment confirmed');
+  await screen.findByText('Photos confirmed');
   await waitFor(() => expect(screen.queryByText('Loading treatment plan…')).toBeNull());
   expect(screen.queryByPlaceholderText('Total')).toBeNull();
 });
@@ -561,7 +561,7 @@ it.each([false, true])('refreshes untouched plan defaults while preserving edits
 
 it.each(['Commercial', 'One-Time', null])('does not seed residential products for a %s lawn visit', async (waveguardTier) => {
   render(<CompletionPanel service={{ ...service, waveguardTier }} products={products} onClose={() => {}} onSubmit={submit} />);
-  await screen.findByText('Assessment confirmed');
+  await screen.findByText('Photos confirmed');
   await waitFor(() => expect(screen.queryByText('Loading treatment plan…')).toBeNull());
   expect(screen.queryByPlaceholderText('Total')).toBeNull();
 });
@@ -576,7 +576,7 @@ it('prunes an out-of-line tip restored after the current lawn library has loaded
   mount();
   await waitFor(() => { const box = screen.getByLabelText('Search tips'); if (box.placeholder) throw new Error('tips still loading'); return box; });
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
-  await screen.findByText('Assessment confirmed');
+  await screen.findByText('Photos confirmed');
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());
   expect(submit.mock.calls[0][1].techTips.ids).toEqual(['lawn_water_morning']);
@@ -711,12 +711,12 @@ it('a draft restored after its completion list failed keeps its protocol action'
 const enableDefaults = () => { defaultsEnabled = true; catalog = [...products, secondProduct]; };
 const totals = () => screen.getAllByPlaceholderText('Total');
 
-it('uses the appointment plan and scoped progress without fetching static actions or customer-wide scores', async () => {
+it('uses the appointment plan, with no score, and fetches no static actions or customer-wide history', async () => {
   enableDefaults();
   mount();
   await waitFor(() => expect(totals().map(input => input.value)).toEqual(['15', '10']));
   expect(screen.getByLabelText('Area for this visit (sq ft)').value).toBe('5000');
-  expect(screen.getByLabelText('Lawn visit plan').textContent).toContain('+21 points from baseline');
+  expect(screen.getByLabelText('Lawn visit plan').textContent).not.toMatch(/\/100|points|score|baseline/i);
   expect(fetch.mock.calls.some(([url]) => /completion-actions|lawn-assessment\/history/.test(url))).toBe(false);
 });
 
