@@ -131,17 +131,30 @@ describe("Prices search", () => {
     ["st. augustine 10000", "Monthly lawn prices", ["10,000"]],
     ["applications per year", "Monthly lawn prices", ["5,000", "10,000"]], // the words before the look
     ["$6", "Monthly lawn prices", ["5,000"]], // a dollar amount: Bermuda's $64, never the 6 visits a year
+    ["6 visits", "Monthly lawn prices", ["5,000", "10,000"]], // the words above the column
     ["6 times a year", "Monthly lawn prices", ["5,000", "10,000"]], // a visit count picks the tier, not a price that starts with 6
-    ["palm discount", "Service discount rules", ["palm injection"]],
-    ["10%", "Service discount rules", ["palm injection"]],
-    ["waveguard discount", "Service discount rules", ["palm injection", "mosquito"]],
-    ["counts toward tier", "Service discount rules", ["palm injection", "mosquito"]],
   ])("finds %s in the table that holds it, and shows only the rows that match", async (text, name, rows) => {
     renderPanel();
     search(text);
     const table = await screen.findByRole("table", { name });
     expect(within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[0].textContent)).toEqual(rows);
     expect(screen.getAllByRole("table")).toHaveLength(1);
+  });
+
+  it.each([
+    ["palm discount", ["Palm injection"]],
+    ["10%", ["Palm injection"]],
+    ["waveguard discount", ["Palm injection", "Mosquito"]],
+    ["counts toward tier", ["Palm injection", "Mosquito"]],
+    ["up to 10% off", ["Palm injection"]], // as the row reads
+    ["full tier discount", ["Mosquito"]],
+  ])("finds %s in the discounts, and shows only the services that match", async (text, names) => {
+    renderPanel();
+    search(text);
+    const title = await screen.findByRole("heading", { name: "Discounts by service" });
+    const rows = within(title.parentElement).getAllByRole("button", { expanded: names.length === 1 });
+    expect(rows.map((row) => row.querySelector("span > span").textContent)).toEqual(names);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("reads a visit count as a lawn tier, so with no 9-visit price it finds nothing", async () => {
@@ -166,7 +179,7 @@ describe("Prices search", () => {
   it("opens the lawn table on the grass that has the price, and says so when nothing matches", async () => {
     renderPanel();
     search("64");
-    expect(await screen.findByRole("button", { name: "Bermuda", pressed: true })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: "Bermuda", selected: true })).toBeInTheDocument();
     search("zzz");
     expect(await screen.findByText("No prices match.")).toBeInTheDocument();
     search("");
@@ -177,23 +190,32 @@ describe("Prices search", () => {
 describe("Price history search", () => {
   it("reads a typed date as the day shown, so \"sep 1\" is not Sep 12", async () => {
     renderPanel("?service=history");
-    await screen.findAllByText("pest base");
+    await screen.findAllByText("Regular visit");
     search("sep 1");
-    expect(screen.queryAllByText("pest base")).toHaveLength(0);
+    expect(screen.queryAllByText("Regular visit")).toHaveLength(0);
     expect(screen.getByText("No rule changes match.")).toBeInTheDocument();
     search("pest sep 12, 2026");
-    expect(screen.getAllByText("pest base")).toHaveLength(30);
+    expect(screen.getAllByText("Regular visit")).toHaveLength(30);
     search("sep 12, 2025");
-    expect(screen.queryAllByText("pest base")).toHaveLength(0);
+    expect(screen.queryAllByText("Regular visit")).toHaveLength(0);
+  });
+
+  it("finds an edit by the names it shows, not only by the stored ones", async () => {
+    renderPanel("?service=history");
+    await screen.findAllByText("Regular visit");
+    search("regular visit");
+    expect(screen.getAllByText("Regular visit")).toHaveLength(30);
+    search("app update");
+    expect(screen.queryAllByText("Regular visit")).toHaveLength(0);
   });
 
   it("finds an edit by the Eastern date it shows, not by the UTC one", async () => {
     renderPanel("?service=history");
-    await screen.findAllByText("pest base");
+    await screen.findAllByText("Regular visit");
     search("aug 3");
     expect(screen.getByText(/Aug 3, 2026/)).toBeInTheDocument();
     search("aug 4");
-    expect(screen.queryByText("rodent trapping")).not.toBeInTheDocument();
+    expect(screen.queryByText("Trapping")).not.toBeInTheDocument();
   });
 
   it("finds every category the old dropdown listed and every edit, also those older than the newest ones", async () => {
@@ -205,10 +227,10 @@ describe("Price history search", () => {
       expect(within(changes).getAllByText(/^Entry \d$/)).toHaveLength(1);
     }
     search("");
-    expect(screen.getAllByText("pest base")).toHaveLength(30);
-    expect(screen.queryByText("rodent trapping")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Regular visit")).toHaveLength(30);
+    expect(screen.queryByText("Trapping")).not.toBeInTheDocument();
     search("rodent trapping");
-    expect(screen.getByText("rodent trapping")).toBeInTheDocument();
+    expect(screen.getByText("Trapping")).toBeInTheDocument();
     expect(screen.getByText("No rule changes match.")).toBeInTheDocument();
   });
 });

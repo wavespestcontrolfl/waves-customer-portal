@@ -71,6 +71,7 @@ import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorTrapsSet';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
+import { shownFeetByStop } from '../../lib/pest-tanks';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
@@ -323,7 +324,7 @@ function rowRate(row, sprayMethod) {
   // The house mix's Taurus row is mixed at the house concentration (1.6 fl oz in 4 gal = 0.4 fl oz/gal, 0.03%,
   // owner ruling 2026-11-19): a per-gallon catalog rate (0.8, the 0.06% rate) would record a stronger mix than
   // went out, and the yearly label count reads the recorded concentration. The 0.4 is inferred from the house
-  // amount, so it holds only while the amount is still 1.6 fl oz: an edited amount sends no inferred rate, and
+  // amount, so it holds only while the amount is still the house amount: an edited amount sends no inferred rate, and
   // the count (and the warning) read the amount.
   const houseTaurus = !row.added && isTaurusProduct(row.product) && isFlOzPerGal(rateUnit);
   const seedRate = houseTaurus
@@ -527,12 +528,12 @@ const isNoChemicalTypedVisit = (typedType) => isMechanicalTrappingVisit(typedTyp
 
 function initialSheetRows({
   houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
-  propertySizedAutofill = false, dosageHints = null, topchoiceYearly = null,
+  propertySizedAutofill = false, dosageHints = null, topchoiceYearly = null, serviceId = null,
 }) {
   if (houseMix) {
     const baseRows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
       .map(({ product, totalAmount }) => productRow(product, { serviceType, totalAmount }));
-    return propertySizedAutofill ? applyPropertySizedPestRows(baseRows, dosageHints) : baseRows;
+    return applyPropertySizedPestRows(baseRows, { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints });
   }
   if (!shouldApplyProtocolCompletionDefaults(cardDefaults)) return [];
   const rowLane = typedType ? (typedType === 'mosquito_event' ? 'mosquito' : 'typed') : laneKey;
@@ -608,7 +609,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
   const autofill = autofillContextFrom(data);
   const initialRows = isNoChemicalTypedVisit(typedType)
     ? []
-    : initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType, ...autofill });
+    : initialSheetRows({ houseMix, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType, serviceId: visit.id, ...autofill });
   return {
     loading: false,
     loadError: '',

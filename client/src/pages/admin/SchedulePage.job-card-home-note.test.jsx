@@ -94,4 +94,18 @@ describe('Job tab Customer info integration', () => {
     // The card stayed in place while the tab read itself again.
     expect(card.getByText('Saved.')).toBeInTheDocument();
   });
+
+  it('shows no customer facts when the visit now belongs to another customer than the tab names', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = new URL(String(url), 'http://localhost').pathname;
+      const answer = (body) => ({ ok: true, status: 200, json: async () => body });
+      if (path.endsWith('/admin/visit-customer-info/svc-42')) return answer({ info: { customerId: 'cust-99', editable: true, pets: { pets: [], petsSecuredPlan: 'Other dogs inside', petDetails: '', version: 'p1' } } });
+      if (path.endsWith('/admin/protocols/job-card/svc-42')) return answer({ ...CARD, addons: [], planBlocks: [] });
+      return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
+    });
+    render(<MemoryRouter><ProtocolPanel service={{ id: 'svc-42', customerId: 'cust-42', serviceType: 'Quarterly Pest Control', customerName: 'Fixture account' }} onClose={() => {}} /></MemoryRouter>);
+    const card = within(await screen.findByTestId('customer-info-card'));
+    expect(await card.findByText(/now belongs to another customer/)).toBeInTheDocument();
+    expect(card.queryByText('Other dogs inside')).toBeNull();
+  });
 });

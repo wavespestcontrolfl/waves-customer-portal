@@ -4,7 +4,7 @@
 // every save still sends the stored shape. A name with no entry here reads as its stored words.
 const TITLES = {
   pest_base: "Regular visit", pest_footprint: "Home size", pest_features: "Yard and pool", pest_property_type: "Home type",
-  pest_service_costs: "Our cost per visit", pest_roach: "Old roach settings", pest_membership: "Membership fee",
+  pest_service_costs: "Our cost per visit", pest_roach: "Old roach settings", pest_membership: "Membership fee", waveguard_membership: "Membership fee",
   lawn_pricing_v2: "Lawn price rules",
   ts_material_rates: "Material cost, a year", ts_monthly_floors: "Lowest monthly price", ts_access_time: "Extra time for access", ts_frequencies: "Visits a year",
   palm_pricing: "Palm injections",
@@ -17,7 +17,7 @@ const TITLES = {
   onetime_trenching: "Trenching", onetime_boracare: "Bora-Care", onetime_preslab: "Pre-slab termite treatment", onetime_exclusion: "Exclusion", onetime_german_roach: "German roach",
   onetime_bed_bug: "Bed bugs", onetime_flea: "Fleas", onetime_wdo: "WDO inspection", onetime_foam: "Termite foam", onetime_plugging: "Lawn plugs", onetime_topdress: "Top dressing",
   onetime_dethatch: "Dethatching", area_addon_pricing: "Area add-ons",
-  waveguard_tiers: "Tiers", waveguard_caps: "Most a discount can be", waveguard_qualifying: "Services that count", waveguard_ach: "Bank payment discount",
+  waveguard_tiers: "Tiers", waveguard_caps: "Most a discount can be", waveguard_discount_caps: "Most a discount can be", ach_discount: "Bank payment discount, retired", waveguard_qualifying: "Services that count", waveguard_ach: "Bank payment discount",
   global_labor_rate: "Labor", global_drive_time: "Drive time", global_admin_annual: "Office cost", global_margin_floor: "Lowest margin", global_margin_target_ts: "Trees & shrubs margin",
   global_conditional_ceiling: "Extra material limit", global_processing: "Card processing", estimate_deposit: "Deposit", estimate_card_hold: "No-show fee", inspection_credit: "Inspection credit",
 };
@@ -25,6 +25,11 @@ export const settingTitle = (config) => TITLES[config.config_key] || config.name
 
 // By full path first, then by the last name in it.
 const LABELS = {
+  "mosquito_visits.seasonal9": "Seasonal plan", "mosquito_visits.monthly12": "Monthly plan",
+  "pest_service_costs.direct_service_cost": "On site", "pest_service_costs.fully_allocated_cost": "With drive time",
+  "waveguard_caps.composite_cap": "All discounts together", "waveguard_discount_caps.composite_cap": "All discounts together", "ach_discount.percentage": "Discount", "waveguard_ach.percentage": "Discount",
+  "onetime_boracare.bc_gal": "Cost per gallon", "onetime_boracare.bc_cov": "Sq ft per gallon", "onetime_boracare.bc_equip": "Equipment", "onetime_preslab.ps_equip": "Equipment", "onetime_preslab.warranty_extended": "Longer warranty",
+  "onetime_lawn.fungicide_floor": "Lowest price, fungus", "onetime_lawn.recurringPerAppMultiplier": "Times the regular price",
   "pest_base.base": "Starting price", "pest_base.floor": "Lowest price", "pest_base.enforce_floor_post_discount": "Keep the lowest price after discounts",
   "pest_base.initial_roach": "", // its three lists name themselves
   "pest_base.initial_roach.german": "German roach, first visit", "pest_base.initial_roach.regular": "Other roaches, first visit",
@@ -46,12 +51,14 @@ const LABELS = {
   "onetime_preslab.minimums_standalone": "Lowest price, on its own", "onetime_preslab.minimums_builderBatch": "Lowest price, builder batch", "onetime_preslab.minimums_sameTripAddOn": "Lowest price, same trip",
 };
 const NAMES = {
+  trees_heavy: "Heavy trees", trees_moderate: "Some trees", shrubs_heavy: "Heavy shrubs", shrubs_moderate: "Some shrubs", shrubs_light: "Few shrubs", townhome_end: "End townhome", townhome_interior: "Inside townhome",
+  included_followups: "Follow-ups included", emergency_minimum_surcharge: "Emergency, at least", emergency_multiplier: "Emergency", exclude_from_pct_discount: "No percent off", flat_credit_per_palm: "Credit per palm", flat_credit_min_tier: "Credit starts at",
   minFootprintExclusive: "Over, sq ft", maxFootprintExclusive: "Under, sq ft",
   base: "Starting price", floor: "Lowest price", minimum: "Lowest price", min_job_price: "Lowest price", minimumPerVisit: "Lowest price per visit", min_per_visit: "Lowest price per visit",
   monthly12: "12 visits a year", seasonal9: "9 visits a year", per_visit: "Per visit", price: "Price", adj: "Change", term_1yr: "1 year", term_5yr: "5 years", term_10yr: "10 years",
   bracket_stations: "Stations per step", min_services: "Services needed", tier_qualifier: "Tier qualifier", waived_with_prepay: "Free when paid for the year", visits_per_year: "Visits a year", visitsPerYear: "Visits a year",
   extra_callback_rate: "Extra visit", serviceCallNoPlan: "Service call without a plan", alone: "On its own", on_site_min: "On site", setupMin: "Setup", minPer1000: "Per 1,000 sq ft", materialPer1000: "Material per 1,000 sq ft", material_per_1k: "Material per 1,000 sq ft",
-  SMALL: "Small", QUARTER: "Quarter acre", THIRD: "Third of an acre", HALF: "Half acre", ACRE: "Acre", rate_per_linear_foot: "Per foot", per_lf_dirt: "Per foot, dirt", per_lf_concrete: "Per foot, concrete",
+  XL: "Extra large", SMALL: "Small", QUARTER: "Quarter acre", THIRD: "Third of an acre", HALF: "Half acre", ACRE: "Acre", rate_per_linear_foot: "Per foot", per_lf_dirt: "Per foot, dirt", per_lf_concrete: "Per foot, concrete",
   margin_divisor: "Cost share of the price", setup_charge: "Setup", setup_fee: "Setup", max_sqft: "Up to, sq ft", max_sq_ft: "Up to, sq ft", maxSqFt: "Up to, sq ft",
 };
 const words = (key) => {
@@ -70,6 +77,7 @@ const MONEY = /price|fee|floor|minimum|cost|amount|charge|credit|surcharge|^base
 const NOT_MONEY = /multiplier|factor|divisor|percent|pct|(?<!dis)count|_oz|minutes|hours|hrs|days|warranty|margin|link_|semantics|base_tank|bracket_floor|min_tier|usage_step|within|temp|depth|ratio|stations_per/i;
 const ALL_MONEY = ["pest_features", "pest_property_type", "mosquito_base_prices", "rodent_guarantee", "rodent_bird_boxes", "termite_bond"];
 const SOME_MONEY = {
+  onetime_boracare: /^bc_gal$/,
   ts_monthly_floors: /^(light|standard)$/, onetime_mosquito: /^(XL|LARGE|SMALL|ESTATE|STANDARD|OVER_ACRE|ACRE_CLASS|dunkAddOn|stationAddOn)$/, onetime_exclusion: /^(simple|moderate|advanced|inspection)$/,
   palm_pricing: /^(nutrition|insecticide_\w+|min_per_visit|v2_min_per_visit_\w+)$/, global_labor_rate: /^value$/, global_admin_annual: /^value$/, global_conditional_ceiling: /^value$/, rodent_setup_fee: /^value$/,
   rodent_inspection: /^waive_if_approved_total_over$/, ts_material_rates: /^(fixed|per_tree|palm_per_palm_annual|callback_reserve_per_visit)$/, onetime_preslab: /^warranty_extended$/, pest_service_costs: /^rate_per_hour$/,
@@ -77,7 +85,7 @@ const SOME_MONEY = {
   lawn_pricing_v2: /^(6|9|12|laborRateLoaded|adminAnnualDefault|(fusilade|surfactant|recognition)Per1000|perApp\w+|\w+ReservePerVisit\w*)$/, onetime_bed_bug: /^(laborRate|roomMaterialAllowance)$/,
 };
 const MONEY_GROUPS = /^(floors|minimums|roomRates|sqftRates|inHouseEquipmentFee|residualAddOn|additionalFollowUpPrice)$/;
-const TIMES_ONLY = ["onetime_urgency", "termite_perimeter", "mosquito_pressure", "ts_access_time", "waveguard_caps"];
+const TIMES_ONLY = ["onetime_urgency", "termite_perimeter", "mosquito_pressure", "ts_access_time", "waveguard_caps", "waveguard_discount_caps"];
 const isMoney = (configKey, path) => {
   const key = String(path.at(-1));
   if (TIMES_ONLY.includes(configKey) || path.some((part) => /multipliers|volume_discounts/.test(part))) return false;
@@ -86,17 +94,19 @@ const isMoney = (configKey, path) => {
 
 // The unit beside a number: dollars, minutes, a multiple, or a share, which also reads as a percent.
 // Hours, days, ounces, feet and counts are in the label.
+const SIZES = ["sqft", "max_sqft", "max_sq_ft", "maxSqFt"];
 const MINUTES = /minutes|[a-z](_min|Min)$|^minPer1000$/i;
 const TIMES = /multiplier|factor|markup|^density_|^cap$/i;
 const SHARE = /discount$|^percentage$|margin|ratio$|_cap$|pct$|replacement_rate$|_per_half_ft$/i;
 const UNITS = {
-  global_drive_time: "min", ts_access_time: "min", onetime_urgency: "times", termite_perimeter: "times",
+  waveguard_caps: "share", waveguard_discount_caps: "share", global_drive_time: "min", ts_access_time: "min", onetime_urgency: "times", termite_perimeter: "times",
   global_margin_floor: "share", global_margin_target_ts: "share", global_processing: "share", pest_roach: "share",
 };
 export const unitOf = (configKey, path) => {
   const key = String(path.at(-1));
   if (isMoney(configKey, path)) return "money";
   if (UNITS[configKey]) return UNITS[configKey];
+  if (SIZES.includes(key)) return "limit";
   if (MINUTES.test(key) || path.some((part) => /minutes$/i.test(part))) return "min";
   if (TIMES.test(key) || path.some((part) => /multipliers|volume_discounts/i.test(part))) return "times";
   return configKey === "mosquito_pressure" || SHARE.test(key) ? "share" : "";
@@ -105,8 +115,23 @@ const numberText = (value) => value.toLocaleString("en-US", { minimumFractionDig
 // The stored number comes first, because it is the one typed.
 export const valueText = (value, unit) => {
   if (unit === "money") return `${value < 0 ? "-" : ""}$${numberText(Math.abs(value))}`;
+  if (unit === "limit") return value >= 999999 ? "Any size" : `${numberText(value)} sq ft`;
   if (unit === "percent") return `${numberText(Number((value * 100).toFixed(4)))}%`;
   return numberText(value) + ({ min: " min", times: "×", share: ` (${numberText(Number((value * 100).toFixed(4)))}%)` }[unit] || "");
+};
+
+// The first prices of a setting, for its closed row: "Starting price $112 · Lowest price $89".
+export const settingFacts = ({ config_key: configKey, data }) => Object.entries(data && !Array.isArray(data) ? data : {})
+  .map(([key, value]) => [key, value, unitOf(configKey, [key])])
+  .filter(([key, value, unit]) => isShown(key) && typeof value === "number" && unit).slice(0, 2)
+  .map(([key, value, unit]) => `${fieldLabel(configKey, [key])} ${valueText(value, unit === "share" ? "percent" : unit)}`).join(" · ");
+
+// Groups that all hold the same one or two numbers read as one table: a row for each group.
+export const sharedColumns = (groups) => {
+  const keys = groups.map((group) => Object.entries(group).filter(([key]) => isShown(key)));
+  const names = keys[0]?.map(([key]) => key) || [];
+  const same = keys.every((entries) => entries.length === names.length && entries.every(([key, value], index) => key === names[index] && typeof value !== "object"));
+  return groups.length > 1 && names.length > 0 && names.length < 3 && same ? names : null;
 };
 
 // Every label a setting shows, for search.
@@ -119,7 +144,6 @@ export const labelsIn = (configKey, value, path = []) => value && typeof value =
 export const rowCount = (value) => value && typeof value === "object" ? (sizeKey([value]) ? 1 : Object.entries(value).reduce((sum, [key, inner]) => sum + (isShown(key) ? rowCount(inner) : 0), 0)) : 1;
 export const listText = (list) => list.map((item) => typeof item === "number" ? item.toLocaleString("en-US") : words(item)).join(", ");
 
-const SIZES = ["sqft", "max_sqft", "max_sq_ft", "maxSqFt"];
 export const sizeKey = (rows) => SIZES.find((key) => rows.every((row) => row && typeof row === "object" && key in row));
 const limitOf = (row, key) => { const limit = row[key] === null || row[key] === "Infinity" ? Infinity : Number(row[key]); return limit >= 999999 ? Infinity : limit; };
 const feet = (value) => value.toLocaleString("en-US");

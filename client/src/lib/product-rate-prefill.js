@@ -269,13 +269,13 @@ export function prefillRateCeiling(resolved, product = {}) {
 }
 
 // The pest perimeter house default's rate: a product in the house mix starts at
-// that mix's own amount (Taurus 1.6, Crosscheck 2.5) so its rate and total agree;
+// that mix's own amount (Taurus 0.292, Crosscheck 1.25) so its rate and total agree;
 // every other liquid pest product starts at 4.
 const PEST_HOUSE_RATE_DEFAULT = 4;
 function pestHouseRate(product) {
   const name = String(product?.name || "").trim();
   const entry = PEST_DEFAULT_MIX.find((e) => e.pattern.test(name));
-  return entry ? entry.totalAmount : PEST_HOUSE_RATE_DEFAULT;
+  return product?.houseAmount ?? entry?.totalAmount ?? PEST_HOUSE_RATE_DEFAULT;
 }
 
 // The rate-prefill decision. Returns everything the caller needs to build

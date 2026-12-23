@@ -351,7 +351,7 @@ describe('Customer360ProfileV2 profile state', () => {
     const { container } = render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
     container.querySelector('.c360-panel').scrollTo = vi.fn();
-    fireEvent.click(screen.getByRole('button', { name: 'Message', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text', exact: true }));
     const field = await screen.findByRole('textbox', { name: 'Text message' }, { timeout: 5000 });
     fireEvent.change(field, { target: { value: 'Service update' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeEnabled(), { timeout: 5000 });
@@ -395,7 +395,7 @@ describe('Customer360ProfileV2 profile state', () => {
     const { container } = render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
     container.querySelector('.c360-panel').scrollTo = vi.fn();
-    fireEvent.click(screen.getByRole('button', { name: 'Message', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text', exact: true }));
     const field = await screen.findByRole('textbox', { name: 'Text message' }, { timeout: 5000 });
     const sender = screen.getByRole('combobox', { name: 'Send from' });
     fireEvent.change(sender, { target: { value: [...sender.options].find(option => option.value).value } });
@@ -430,13 +430,13 @@ describe('Customer360ProfileV2 profile state', () => {
       return response({ comms: [], timeline: [], commitments: [], enabled: true, has_more: false });
     }));
     const view = render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Message' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Text' }));
     fireEvent.change(await screen.findByRole('textbox', { name: 'Text message' }), { target: { value: 'Draft for Avery' } });
 
     view.rerender(<Customer360ProfileV2 customerId="customer-b" onClose={vi.fn()} />);
     await screen.findByRole('heading', { name: 'Blair Customer' });
     expect(screen.queryByRole('dialog', { name: /^Conversation with/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
     const field = await screen.findByRole('textbox', { name: 'Text message' });
     expect(field).toHaveValue('');
     const sender = screen.getByRole('combobox', { name: 'Send from' });
@@ -470,14 +470,14 @@ describe('Customer360ProfileV2 profile state', () => {
     await screen.findByLabelText('2 conversations needing a reply');
     const historySizes = () => fetch.mock.calls.filter(([url]) => String(url).includes('/customer-a/comms?'))
       .map(([url]) => new URL(String(url), 'https://example.test').searchParams.get('limit'));
-    await waitFor(() => expect(historySizes()).toEqual(['1']));
+    await waitFor(() => expect(historySizes()).toEqual(['10']));
     expect(read).toBe(false);
     container.querySelector('.c360-panel').scrollTo = vi.fn();
-    fireEvent.click(screen.getByRole('button', { name: /Message.*2 conversations needing a reply/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Text.*2 conversations needing a reply/ }));
     await screen.findByRole('textbox', { name: 'Text message' }, { timeout: 5000 });
     await waitFor(() => expect(screen.queryByLabelText('2 conversations needing a reply')).not.toBeInTheDocument());
     expect(read).toBe(true);
-    expect(historySizes()).toEqual(['1', '50']);
+    expect(historySizes()).toEqual(['10', '50']);
     const readCall = fetch.mock.calls.find(([url]) => String(url).endsWith('/messages/read'));
     expect(JSON.parse(readCall[1].body)).toEqual({ messageIds: ['message-a'], ...readScope });
     const draft = screen.getByRole('textbox', { name: 'Text message' });
@@ -485,7 +485,7 @@ describe('Customer360ProfileV2 profile state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.queryByRole('dialog', { name: 'Conversation with Avery Customer' })).not.toBeInTheDocument();
     expect(screen.getByRole('tabpanel', { name: 'Summary' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Message', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text', exact: true }));
     expect(screen.getByRole('textbox', { name: 'Text message' })).toHaveValue('Keep this draft');
     expect(screen.getByRole('heading', { name: 'Avery Customer' })).toBeInTheDocument();
   });
@@ -593,9 +593,9 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(screen.getByText('Per application', { exact: true })).toBeInTheDocument();
     expect(screen.queryByText('Monthly Rate', { exact: true })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Contacts', exact: true }));
-    expect(screen.getByRole('button', { name: 'Recipients saved' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Saved' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Billing recipient email'), { target: { value: 'new-billing@example.invalid' } });
-    expect(screen.getByRole('button', { name: 'Save recipients' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 
   it('renders the workspace in its parent and keeps older activity available', async () => {
@@ -616,7 +616,7 @@ describe('Customer360ProfileV2 profile state', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Activity', exact: true }));
     expect(screen.getByText('History entry 46')).toBeInTheDocument();
     expect(screen.getAllByRole('region', { name: 'Customer activity history' })).toHaveLength(1);
-    const estimateLink = screen.getByRole('link', { name: 'Create estimate', exact: true });
+    const estimateLink = screen.getByRole('link', { name: 'Quote', exact: true });
     const estimateParams = new URL(estimateLink.href).searchParams;
     expect(estimateParams.get('customerId')).toBe('customer-a');
     expect(estimateParams.get('customerName')).toBe('Avery Customer');
@@ -637,13 +637,13 @@ describe('Customer360ProfileV2 profile state', () => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).endsWith('/customer-a') ? response(detail) : response({})));
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
-    expect(screen.queryByRole('link', { name: 'Create estimate', exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByText('Balance could not be verified.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Quote', exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Balance/)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Book appointment', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Billing', exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole('tabpanel', { name: 'Summary', exact: true })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^(Manage invoices|All invoices)$/ })).not.toBeInTheDocument();
-    expect(within(screen.getByRole('group', { name: 'Customer actions' })).getAllByRole('button').map((button) => button.textContent)).toEqual(['Message']);
+    expect(within(screen.getByRole('group', { name: 'Customer actions' })).getAllByRole('button').map((button) => button.textContent)).toEqual(['Text']);
     expect(screen.queryByRole('tab', { name: 'Documents', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Invoices', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
@@ -830,7 +830,7 @@ describe('Customer360ProfileV2 profile state', () => {
       return response({});
     }));
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Message' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Text' }));
     expect(await within(await screen.findByRole('dialog', { name: 'Conversation with Avery Customer' })).findByText('SMS fixture body')).toBeInTheDocument();
     expect(screen.getByText('Available call summary')).toBeInTheDocument();
     expect(screen.getByText('Unavailable call summary')).toBeInTheDocument();
@@ -844,6 +844,7 @@ describe('Customer360ProfileV2 profile state', () => {
     const oldComms = deferred();
     vi.stubGlobal('fetch', vi.fn((url) => {
       const path = String(url);
+      if (path.includes('/unread-count?customerId=')) return response({ conversations: 1, messages: 1 });
       if (path.split('?')[0].endsWith('/customer-a/comms')) return oldComms.promise;
       if (path.split('?')[0].endsWith('/customer-b/comms')) return response({ comms: [{ id: 'new-message', channel: 'sms', direction: 'inbound', body: 'Current customer message' }] });
       if (path.endsWith('/customer-a')) return response(customerDetail('customer-a', 'Avery'));
@@ -1562,7 +1563,7 @@ describe('Customer360ProfileV2 profile state', () => {
     await screen.findByRole('heading', { name: 'Avery Customer' });
     await waitFor(() => expect(reads).toBe(1));
     container.querySelector('.c360-panel').scrollTo = vi.fn();
-    fireEvent.click(screen.getByRole('button', { name: 'Message', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text', exact: true }));
     await waitFor(() => expect(reads).toBe(2));
     await screen.findByText('Messages unavailable');
     await act(async () => {});
@@ -1602,7 +1603,7 @@ describe('Customer360ProfileV2 profile state', () => {
     await waitFor(() => expect(reads).toBe(1));
     await act(async () => prefetched.resolve(await response(thread)));
     container.querySelector('.c360-panel').scrollTo = vi.fn();
-    fireEvent.click(screen.getByRole('button', { name: 'Message', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text', exact: true }));
     await waitFor(() => expect(reads).toBe(2));
     expect(await screen.findByRole('combobox', { name: 'Send from' })).toHaveValue('+12025550199');
     fireEvent.change(screen.getByRole('textbox', { name: 'Text message' }), { target: { value: 'Keep this draft and sender' } });
@@ -1617,7 +1618,7 @@ describe('Customer360ProfileV2 profile state', () => {
     // Closing drops the filter, so the Summary behind the window reads the full thread again.
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(reads).toBe(3));
-    fireEvent.click(screen.getByRole('button', { name: 'Message', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text', exact: true }));
     await waitFor(() => expect(reads).toBe(4));
     expect(screen.getByRole('combobox', { name: 'Filter communication history' })).toHaveValue('all');
     expect(screen.getByRole('textbox', { name: 'Text message' })).toHaveValue('Keep this draft and sender');
@@ -1632,6 +1633,7 @@ describe('Customer360ProfileV2 profile state', () => {
     vi.stubGlobal('fetch', vi.fn((url) => {
       const parsed = new URL(String(url), 'https://fixture.invalid');
       if (parsed.pathname.endsWith('/customer-a')) return response(detail);
+      if (parsed.pathname.endsWith('/unread-count')) return response({ conversations: 1, messages: 1 });
       if (parsed.pathname.endsWith('/comms')) {
         requests.push(parsed.searchParams);
         const cursor = parsed.searchParams.get('cursor');
@@ -1644,7 +1646,7 @@ describe('Customer360ProfileV2 profile state', () => {
       return response({ timeline: [], commitments: [], enabled: true, has_more: false });
     }));
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Message' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Text/ }));
     await screen.findByText('Historical text 50');
     fireEvent.click(screen.getByRole('button', { name: 'Load older messages' }));
     await screen.findByText('Older messages unavailable');
@@ -1661,7 +1663,7 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(requests.at(-1).has('cursor')).toBe(false);
     // The Summary behind the window reads the same list: it must not keep the window's filter.
     fireEvent.click(within(messages).getByRole('button', { name: 'Back' }));
-    const latest = screen.getByRole('heading', { name: 'Latest communication' }).closest('section');
+    const latest = screen.getByRole('heading', { name: 'Needs attention' }).closest('section');
     expect(await within(latest).findByText('Historical text 1')).toBeInTheDocument();
   });
 

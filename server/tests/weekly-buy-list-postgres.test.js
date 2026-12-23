@@ -39,7 +39,7 @@ jest.setTimeout(60000);
     // The DB-side defaults a LIKE copy loses on columns the app fills; ids are given in the inserts.
     [{ id: techId }] = await mockConn('technicians').insert({ id: randomUUID(), name: 'Alex Sample', email: 'alex@example.test', supply_store: 'Synthetic Supply North', role: 'technician' }).returning('id');
     const [vendor, other] = await mockConn('vendors').insert([{ id: randomUUID(), name: 'Synthetic Supply', code: 9998 }, { id: randomUUID(), name: 'Other Supply', code: 9999 }]).returning('id');
-    const [cross] = await mockConn('products_catalog').insert({ id: randomUUID(), name: 'LESCO CrossCheck Plus', active: true, inventory_unit: 'gal', inventory_on_hand: '0.01' }).returning('id');
+    const [cross] = await mockConn('products_catalog').insert({ id: randomUUID(), name: 'LESCO CrossCheck Plus', active: true, inventory_unit: 'gal', inventory_on_hand: '0.005' }).returning('id');
     await mockConn('products_catalog').insert({ id: randomUUID(), name: 'Synthetic Yard Sign', active: true, inventory_unit: 'each', inventory_on_hand: 0, per_completion_usage: 1, per_completion_service_lines: JSON.stringify(['pest']) });
     // A kit product (one per pest visit) with orders in every state the list must read: marked ordered by hand,
     // a placing automatic order on a still-open request, an ordered request whose order was revoked (its own
@@ -90,19 +90,19 @@ jest.setTimeout(60000);
     const [tech] = list.technicians;
     expect(tech).toMatchObject({ technicianId: techId, technicianName: 'Alex Sample', supplyStore: 'Synthetic Supply North' });
     // Three booked pest visits (cancelled, completed, moved, no-show, skipped, hold, past and next-week ones are not counted;
-    // the pending booking with a customer is): 7.5 fl oz of CrossCheck.
+    // the pending booking with a customer is): 3.75 fl oz of CrossCheck.
     expect(tech.warnings).toEqual([
       '1 visit of types this list does not plan yet', // the roach job; the assessment applies nothing
       'The pest house mix is missing from the catalog (surfactant, taurus sc), so it is left out', // only CrossCheck is in this fixture catalog
       'An order is being placed or waiting for review and is not confirmed yet: it is counted as on order for now.', // the placing stake order
     ]);
     const cross = tech.items.find((i) => i.name === 'LESCO CrossCheck Plus');
-    // 0.01 gal on hand: the technician and the unassigned visit each buy a 2.5 gal pack; about 4.9 gal is left of
+    // 0.005 gal on hand: the technician and the unassigned visit each buy a 2.5 gal pack; about 4.9 gal is left of
     // the 5 gal bought, which is over one pack, so no spare is added. 100.00 + the price comparison's 15.00 shipping
     // estimate for a vendor it has no rule for.
     expect(cross).toMatchObject({ unit: 'gal', packs: 1, packLabel: '2.5 gal', estCostCents: 11500, reasons: ['pest_mix'], otherBranch: false }); // the row's branch "North" is a word of the store "Synthetic Supply North"
     expect(list.unassigned.items.find((i) => i.name === 'LESCO CrossCheck Plus')).toMatchObject({ packs: 1, reasons: ['pest_mix'] });
-    expect(cross.needQty).toBeCloseTo(7.5 / 128, 4);
+    expect(cross.needQty).toBeCloseTo(3.75 / 128, 4);
     // The pending row at one dollar is not eligible: the approved 2.5 gal row decides the pack and the price.
     expect(list.unassigned.items.find((i) => i.name === 'Synthetic Yard Sign')).toMatchObject({ needQty: 1, shortQty: 1, packs: null }); // no price on file
     // 1 (marked ordered) + 1 (placing order) + 1 (revoked order: the request's own figure) = 3 on order for the 4 stakes needed
