@@ -7,6 +7,7 @@
  * POST /truck-photo-checks/:checkId/resolve     resolve a flagged payday truck photo check (owner-only)
  * GET  /:technicianId?month=YYYY-MM             { scoreboard } (Scoreboard v2, same service & numbers as tech view)
  * PUT  /:technicianId/season-prize-choice       set Cash ($500) vs 2 paid days off for busy-season top prize (owner-only)
+ * POST /:technicianId/perks { title }           send a perk; it pops up on the technician's scoreboard (owner-only)
  * GET  /:technicianId/year-statement?year=YYYY  { statement } (yearly pay statement)
  *
  * Owner monthly rating was removed per owner 2026-11-27 ruling. No-store.
@@ -21,6 +22,7 @@ const { MonthlyScorecardError, setMonthlySafetyCap } = require('../services/tech
 const { setSeasonPrizeChoice } = require('../services/tech-rewards-pay-lines');
 const { PayrollError } = require('../services/payroll-w4');
 const truckPhotoCheck = require('../services/tech-truck-photo-check');
+const { sendPerk } = require('../services/tech-scoreboard-game');
 const { getYearStatement } = require('../services/tech-rewards-year-statement');
 
 const router = express.Router();
@@ -76,6 +78,12 @@ router.put('/:technicianId/season-prize-choice', requireFullAccess, async (req, 
     );
     res.json({ choice: saved });
   } catch (err) { fail(res, err, 'save the busy-season prize choice'); }
+});
+
+router.post('/:technicianId/perks', requireFullAccess, async (req, res) => {
+  try {
+    res.json({ perk: await sendPerk(req.params.technicianId, req.body?.title, { actorId: req.technicianId || null }) });
+  } catch (err) { fail(res, err, 'send the perk'); }
 });
 
 router.put('/:technicianId/safety-cap', requireFullAccess, async (req, res) => {

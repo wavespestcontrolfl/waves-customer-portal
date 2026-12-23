@@ -49,6 +49,7 @@ const STANDING_OWNERSHIP = Object.freeze({
   // Wave 1: Warm buyers (leads, quotes, callbacks, portal escalations/requests).
   leads_awaiting_contact: { who: 'either', slaHours: 1, defaultAction: 'escalate_to_person', holdReason: null },
   estimate_drafts_unsent: { who: 'either', slaHours: 4, defaultAction: 'escalate_to_person', holdReason: null },
+  quiet_callers: { who: 'either', slaHours: 24, defaultAction: 'escalate_to_person', holdReason: null },
   estimates_expiring: { who: 'either', slaHours: 4, defaultAction: 'escalate_to_person', holdReason: null },
   calls_unmapped_today: { who: 'either', slaHours: 4, defaultAction: 'escalate_to_person', holdReason: null },
   ai_escalations_pending: { who: 'either', slaHours: 4, defaultAction: 'escalate_to_person', holdReason: null },

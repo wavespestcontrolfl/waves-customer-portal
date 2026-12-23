@@ -8,7 +8,7 @@
 ---
 
 ## General Pest Control
-- **Who:** Adam today; the second tech after hire (pest is the second tech's line)
+- **Who:** Adam today; the second tech first once he runs his own route (January 18, 2027), Adam for overflow
 - **License required:** Pest control
 - **Estimated time:** 30–45 min residential, 45–60 min commercial
 - **Recurring:** Yes — backbone of route
@@ -16,7 +16,7 @@
 - **Callback rule:** Route to original tech when available same day
 
 ## Termite (Bora-Care / Termidor / Foam Drill)
-- **Who:** Adam today; the second tech after hire (termite is the second tech's line; needs the license category)
+- **Who:** Adam today; the second tech first once he runs his own route (January 18, 2027), Adam for overflow, with the license category
 - **License required:** Termite treatment license
 - **Estimated time:** 2–4 hours (Bora-Care full install), 60–90 min (spot/foam)
 - **Recurring:** Bora-Care is one-time + annual renewal; Termidor pre-slab is pre-construction only
@@ -24,7 +24,7 @@
 - **Hard limit:** Max 2 termite jobs per day — never schedule back-to-back with full route day
 
 ## WDO Inspection
-- **Who:** Adam today; the second tech after hire, once licensed for WDO
+- **Who:** Adam today; the second tech once he is licensed for WDO, Adam for overflow
 - **License required:** WDO license (only Adam holds it today)
 - **Estimated time:** 45–90 min depending on property size
 - **Recurring:** No — pre-sale or annual
@@ -32,7 +32,7 @@
 - **Priority:** High revenue + high upsell conversion — protect slot, never bump
 
 ## Lawn Care (Fertilization / Weed / Fungicide)
-- **Who:** Adam (lawn stays with Adam after the second tech is hired)
+- **Who:** Adam today; the second tech first once he runs his own route (January 18, 2027), Adam for overflow
 - **License required:** Lawn & Ornamental (FDACS)
 - **Estimated time:** 20–45 min by sq footage
 - **Recurring:** Yes — 9x or 12x per year programs (6-visit retired for new sales; owner 2026-10-01)
@@ -57,15 +57,15 @@
 - **Protocol:** See `wiki/protocols/mosquito-misting-systems.md`.
 
 ## Tree & Shrub Care
-- **Who:** Adam (tree & shrub stays with Adam; Arborjet injection is Adam only)
+- **Who:** Adam today; the second tech first once he runs his own route (January 18, 2027), Adam for overflow. Arborjet injection needs its training first
 - **License required:** Lawn & Ornamental; Arborjet cert for injections
 - **Estimated time:** 45–90 min
 - **Recurring:** 6x (Standard default) or 9x (Enhanced upsell) per year (4x Light retired for new sales; owner 2026-09-24)
 - **Upsell flags:** Palm trunk injections (assessment-only for public requests; read live pricing settings — never quote prices from this page), whitefly treatment, fungicide rotation
-- **Hard rule:** Arborjet palm injection is Adam only — no exceptions
+- **Hard rule:** Arborjet palm injection is for a trained tech only (Adam today)
 
 ## German Roach Treatment
-- **Who:** Adam today; the second tech after hire (pest is the second tech's line), Adam as backup
+- **Who:** Adam today; the second tech first once he runs his own route (January 18, 2027), Adam for overflow
 - **License required:** Pest control
 - **Estimated time:** 60–90 min (full protocol — gel, IGR, crack/crevice)
 - **Recurring:** Book 14-day and 30-day follow-ups immediately at time of first service
@@ -73,14 +73,14 @@
 - **Flag:** Auto-schedule follow-up slot at booking
 
 ## Stinging Insect Removal
-- **Who:** Adam today; after the second tech is hired, the second tech for standard nests and Adam for Aggressive Colony Surcharge jobs
+- **Who:** Adam today; the second tech first once he runs his own route (January 18, 2027), Adam for overflow
 - **License required:** Pest control
 - **Estimated time:** 30–60 min
 - **Recurring:** No — one-time
 - **Upsell flags:** Quarterly perimeter pest program, exclusion
 
 ## Rodent Bait Stations (Contrac + Protecta Evo)
-- **Who:** Adam only for the first rodent visit, rodent inspection, and sealing/exclusion; after hire, the second tech handles ongoing monitoring/trapping visits after the first visit (owner 2026-11-22)
+- **Who:** Adam today; the second tech first once he runs his own route (January 18, 2027), including the first rodent visit, the rodent inspection and sealing/exclusion (owner 2026-12-22), Adam for overflow
 - **License required:** Pest control
 - **Estimated time:** 30–45 min (setup), 20 min (monitoring visit)
 - **Recurring:** Quarterly monitoring, billed per application. Code-default footprint ladder: up to 1,750 sqft $79/4 stations; 2,750 $89/5; 3,750 $99/6; 4,750 $109/7; 5,750 $119/8; 6,750 $129/9. Above 6,750 sqft, add one station and $10 per application for each additional 1,000 sqft.

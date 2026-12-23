@@ -896,30 +896,12 @@ function withEstimatePreview(rows = []) {
 // FOLLOW-UP QUEUE (must be before /:id)
 // ═══════════════════════════════════════════════════════════════════════════
 
-// GET /api/admin/leads/followup-queue — ranked daily Follow-Up workspace
+// GET /api/admin/leads/followup-queue — ranked daily follow-ups (Messages -> Queue)
 router.get('/followup-queue', async (req, res, next) => {
   try {
     const { getFollowUpQueue } = require('../services/lead-followup-queue');
     res.json(await getFollowUpQueue({ includeWinback: false }));
   } catch (err) { next(err); }
-});
-
-// POST /api/admin/leads/followup-queue/dismiss — dismiss/resolve one item
-router.post('/followup-queue/dismiss', async (req, res, next) => {
-  try {
-    const { dismissFollowUpItem } = require('../services/lead-followup-queue');
-    const actor = req.technician?.name || req.user?.email || 'admin';
-    const result = await dismissFollowUpItem({
-      leadId: req.body?.leadId,
-      bucket: req.body?.bucket,
-      reason: req.body?.reason,
-      actor,
-    });
-    res.json(result);
-  } catch (err) {
-    if (err?.status) return res.status(err.status).json({ error: err.message, code: err.code });
-    next(err);
-  }
 });
 
 // ═══════════════════════════════════════════════════════════════════════════

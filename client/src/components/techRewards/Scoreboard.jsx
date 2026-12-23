@@ -10,6 +10,7 @@ import { adminFetch } from '../../lib/adminFetch';
 import useTechScoreboard from '../../hooks/useTechScoreboard';
 import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
 import { FridayPayCard, LeanScoreboardTopCards } from './TechLeanScoreboardCards';
+import { GameCards, SendPerk } from './ScoreboardGame';
 import PersonalScorecard from './PersonalScorecard';
 import YearStatement from './YearStatement';
 
@@ -224,6 +225,7 @@ function StayBonusCard({ stayBonus }) {
 export function ScoreboardView({ scoreboard, onMonthChange }) {
   return <UiSurface density="comfortable" className="grid gap-4" aria-label={`Scoreboard for ${scoreboard.technician.name}`}>
     <LeanScoreboardTopCards scoreboard={scoreboard} />
+    <GameCards game={scoreboard.game} ladder={scoreboard.leanV3?.salesLadder} />
     <Card className="grid gap-4 p-4" aria-label="Monthly score summary">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -432,6 +434,7 @@ export function ScoreboardPreview() {
       {notice && <p role="status" className="m-0 text-ui-caption text-ink-primary">{notice}</p>}
       {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
       {technicianId && !board && !error && <p role="status" className="m-0">Loading…</p>}
+      {board?.game && <SendPerk key={`perks:${technicianId}`} technician={board.technician} perks={board.game.perks} onSent={() => { setNotice('Perk sent.'); setReloadTick(t => t + 1); }} />}
       {board && <ScoreboardView
         scoreboard={board}
         onMonthChange={setSelectedMonth}

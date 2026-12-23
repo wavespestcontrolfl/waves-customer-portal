@@ -44,6 +44,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const MODELS = require('../config/models');
 const { callAnthropic } = require('./llm/call');
+const { normalizeApplicationMethod } = require('../../shared/application-method.cjs');
 const { resolveEligibility, loadRecapCatalogProducts, loadCommonProducts, sheetRecordFor } = require('./pest-recap');
 
 // The model tier for the fill. One constant: the bake-off (FAST vs FLAGSHIP)
@@ -385,20 +386,8 @@ async function loadNoteContext(serviceId, knex = db, opts = {}) {
 
 // The method a product's row offers on the pest sheet, derived EXACTLY as the
 // sheet does (client product-rate-prefill.js defaultApplicationMethodForLine on
-// the pest line + normalizeApplicationMethod, then FastCompleteSheet
+// the pest line, then FastCompleteSheet
 // catalogMethodOf's form rules), so the model can return what the row offers.
-const KNOWN_METHODS = ['perimeter_spray', 'broadcast_spray', 'spot_treatment', 'granular_broadcast', 'soil_drench', 'bait_placement', 'station_check', 'fog_ulv', 'foliar_spray', 'trunk_injection', 'pin_stream'];
-function normalizeApplicationMethod(value) {
-  const n = String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-  if (!n || KNOWN_METHODS.includes(n)) return n;
-  const rules = [
-    [['trunk', 'inject'], 'trunk_injection'], [['foliar'], 'foliar_spray'], [['pin'], 'pin_stream'], [['granular'], 'granular_broadcast'],
-    [['bait', 'gel', 'glue'], 'bait_placement'], [['station'], 'station_check'], [['fog', 'ulv'], 'fog_ulv'], [['spot'], 'spot_treatment'],
-    [['broadcast'], 'broadcast_spray'], [['perimeter', 'band'], 'perimeter_spray'],
-  ];
-  const hit = rules.find(([words]) => words.some((w) => n.includes(w)));
-  return hit ? hit[1] : n;
-}
 const SHEET_SPRAY_METHODS = new Set(['spot_treatment', 'perimeter_spray']);
 function catalogMethodOf(row) {
   const explicit = row?.application_method || row?.method;
