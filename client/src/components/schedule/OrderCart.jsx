@@ -103,7 +103,7 @@ function LowGroup({ alone, stockOrders }) {
   if (!data) return <ActionFeedback>Checking stock...</ActionFeedback>;
   const waiting = data.low.map((item) => ({ ...item, ordersReadAt: data.readAt })).filter((item) => !stockOrders.stateOf(item).order?.onList);
   if (!waiting.length) return alone ? <div className="text-ink-secondary">Nothing to buy.</div> : null;
-  const add = (item) => stockOrders.setCount(item, item.order, item.count);
+  const add = (item) => stockOrders.setCount(item, stockOrders.stateOf(item).order, item.count);
   const addAll = async () => {
     setAdding(true);
     for (const item of waiting) await add(item);
@@ -189,7 +189,7 @@ function OfficeCart({ stockOrders }) {
   return (
     <>
       {lines.length > 0 && (
-        <div className="order-cart-bar md:hidden">
+        <div className="order-cart-bar">
           <Button variant="primary" className="w-full" onClick={() => setOpen(true)}>{titled(`Cart ${lines.length}`, totalText(lines))}</Button>
         </div>
       )}

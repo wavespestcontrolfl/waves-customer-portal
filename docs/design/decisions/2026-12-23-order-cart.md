@@ -1,6 +1,6 @@
 # 2026-12-23 — One cart over the schedule for everything to buy
 
-**Decision:** The office's order list opens as a cart popup over Schedule: lines by store with a cost, then what else is low with Add and Add all. A low product on a visit card says Add too: Order is kept for the tap that orders. A Cart button shows above the phone's tab bar only while the list has lines. The weekly buy alert opens the same cart. Open goes to the store's site; Bought marks that store's lines. Nothing in the cart places an order.
+**Decision:** The office's order list opens as a cart popup over Schedule: lines by store with a cost, then what else is low with Add and Add all. A low product on a visit card says Add too: Order is kept for the tap that orders. A Cart button shows above the phone's tab bar, and in the bottom corner of a wider screen, only while the list has lines. The weekly buy alert opens the same cart. Open goes to the store's site; Bought marks that store's lines. Nothing in the cart places an order.
 
 **Context:** The owner asked for low stock to be bought "just from this screen", for several products and stores at once, and said "less clicks is always better".
 

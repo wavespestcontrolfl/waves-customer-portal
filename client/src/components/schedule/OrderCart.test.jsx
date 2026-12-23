@@ -67,6 +67,16 @@ describe('the order cart', () => {
     expect(none.queryByRole('link')).toBeNull();
   });
 
+  it('a product taken off the cart is offered again without closing it', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    low = [{ ...lowItem('a', 'Synthetic spray', 2), order: lines[0].order }];
+    mount({ at: '/admin/schedule?cart=1' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Take Synthetic spray off the order list' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Synthetic spray' }));
+    // A new line for all it needs, not a change to the one just taken off.
+    await waitFor(() => expect(posts().at(-1)).toEqual(['', { productId: 'a', count: 2, sizeKey: size.key }]));
+  });
+
   it('opens from the alert link, adds everything low, and one product opens on its own page', async () => {
     low = [lowItem('a', 'Synthetic spray', 2), lowItem('b', 'Synthetic dust')];
     mount({ at: '/admin/schedule?cart=1' });

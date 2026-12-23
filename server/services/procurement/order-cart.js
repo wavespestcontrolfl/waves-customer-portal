@@ -13,7 +13,6 @@ const { orderStateFor } = require('../inventory-restock-queue');
 const { buildWeeklyBuyList, lowItem, readPlanProducts } = require('./weekly-buy-list');
 const { buildLowStock } = require('./low-stock-list');
 const { DISPATCHABLE_SOURCES } = require('./order-dispatch');
-const { LIVE_RESTOCK_STATUSES } = require('./live-restock-request');
 
 const MAX_COUNT = 500; // the Order screen's own limit for the office
 const OFFICE = { isAdmin: true, actorId: null };
@@ -73,37 +72,36 @@ async function buildOrderCart({ now = new Date() } = {}) {
 const amount = (n, unit) => `${Number(Number(n).toFixed(2))} ${unitLabel(unit)}`;
 const noteOf = (item) => {
   if (!(item.onHand > 0)) return 'Out of stock';
-  return item.why ? `${amount(item.onHand, item.unit)} left` : `${amount(item.onHand, item.unit)} left, this week needs ${amount(item.needQty, item.unit)}`;
+  return item.why || !(item.shortQty > 0) ? `${amount(item.onHand, item.unit)} left` : `${amount(item.onHand, item.unit)} left, this week needs ${amount(item.needQty, item.unit)}`;
 };
 
-// The week's lists are per technician; the cart buys once, so one product's shortages add up.
-function mergeByProduct(items) {
+// The week's lists are per technician; the cart buys once, so what each list buys of a product adds up.
+function suggestedItems(groups) {
   const merged = new Map();
-  for (const item of items.filter((i) => i.packs !== 0 && i.shortQty > 0)) {
+  for (const item of groups.flatMap((group) => group.items).filter((i) => i.packs !== 0 && i.buyQty > 0)) {
     const had = merged.get(String(item.productId));
-    merged.set(String(item.productId), had ? { ...had, shortQty: had.shortQty + item.shortQty, needQty: had.needQty + item.needQty } : item);
+    merged.set(String(item.productId), had ? { ...had, shortQty: had.shortQty + item.shortQty, buyQty: had.buyQty + item.buyQty, needQty: had.needQty + item.needQty } : item);
   }
   return [...merged.values()];
 }
 
-/** What else to buy: everything the weekly alert counts that is not on the order list yet, with how many containers. */
+/**
+ * What else to buy: everything the weekly alert counts, with how many containers. `order` says when it is on the list
+ * already; the cart leaves those out, and offers one again when its line is taken off.
+ */
 async function buildCartSuggestions({ now = new Date() } = {}) {
   const readAt = now.toISOString();
   const list = await buildWeeklyBuyList({ now });
   const { lowStock } = await buildLowStock({ now, list });
-  const items = mergeByProduct([...list.technicians, list.unassigned, lowStock].flatMap((group) => group.items));
+  const items = suggestedItems([...list.technicians, list.unassigned, lowStock]);
   const ids = items.map((item) => String(item.productId));
-  const [orders, asked] = await Promise.all([
-    orderStateFor(ids, OFFICE),
-    ids.length ? db('product_restock_requests').whereIn('product_id', ids).whereIn('status', LIVE_RESTOCK_STATUSES).pluck('product_id') : [],
-  ]);
-  const onList = new Set(asked.map(String));
-  const low = items.filter((item) => !onList.has(String(item.productId)) && orders.get(String(item.productId))?.orderSize).map((item) => {
+  const orders = await orderStateFor(ids, OFFICE);
+  const low = items.filter((item) => orders.get(String(item.productId))?.orderSize).map((item) => {
     const order = orders.get(String(item.productId));
-    const count = Math.max(1, Math.ceil(item.shortQty / order.orderSize.amountPerUnit - 1e-6));
+    const count = Math.max(1, Math.ceil(item.buyQty / order.orderSize.amountPerUnit - 1e-6));
     return { productId: String(item.productId), name: item.name, note: noteOf(item), out: !(item.onHand > 0), count: Math.min(MAX_COUNT, count), order };
   });
   return { readAt, low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }
 
-module.exports = { buildOrderCart, buildCartSuggestions };
+module.exports = { buildOrderCart, buildCartSuggestions, suggestedItems };

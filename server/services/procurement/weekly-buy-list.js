@@ -388,7 +388,10 @@ function itemOf(l, cents) {
   return {
     productId: l.pid, name: l.product.name, needQty: l.need, unit: l.product.unit,
     onHand: Math.max(0, l.product.onHand ?? 0), onOrder: l.product.onOrder, shortQty: l.short,
-    packs: l.packs, packLabel: l.label, estCostCents: cents, plusShipping: Boolean(cents != null && l.product.plusShipping), otherBranch: Boolean(l.product.picked?.row && l.product.otherBranch),
+    packs: l.packs, packLabel: l.label,
+    // What those packs hold, in the stock unit: a spare container is bought with nothing short.
+    buyQty: Math.max(l.short, (l.packs || 0) * (l.product.pack?.pack || 0)),
+    estCostCents: cents, plusShipping: Boolean(cents != null && l.product.plusShipping), otherBranch: Boolean(l.product.picked?.row && l.product.otherBranch),
     vendorName: l.product.picked?.row?.vendor_name || l.product.picked?.vendorName || null, reasons: l.reasons,
     activeDeal: l.product.activeDeal || null,
   };
