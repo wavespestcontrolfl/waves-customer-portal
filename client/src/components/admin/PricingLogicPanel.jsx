@@ -25,7 +25,7 @@ import {
 import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-search";
 import { formatETDateTime } from "../../lib/timezone";
 import { cn } from "../ui/cn";
-import { fieldLabel, isMoney, isShown, listText, rowCount, settingTitle, sizeKey, sizeLabel } from "./pricingWords";
+import { fieldLabel, isShown, labelsIn, listText, rowCount, settingTitle, sizeKey, sizeLabel, unitOf, valueText } from "./pricingWords";
 
 const canEditPricing = () => getAdminUser()?.role === "admin";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -99,7 +99,7 @@ const inSearch = (row, query) => {
   return row.prices[tier] != null && matchesSearch(row.text, query.replace(VISITS, (phrase, count) => phrase.slice(count.length)));
 };
 const settingRows = (data) => (data.configs || []).filter((config) => SERVICE_LABELS[config.category]).map((config) => ({
-  ...config, name: settingTitle(config), id: config.config_key, text: rowText(settingTitle(config), config.name, config.config_key, config.description, SERVICE_LABELS[config.category], JSON.stringify(config.data)),
+  ...config, name: settingTitle(config), id: config.config_key, text: rowText(settingTitle(config), config.name, config.config_key, config.description, SERVICE_LABELS[config.category], JSON.stringify(config.data), ...labelsIn(config.config_key, config.data)),
 }));
 const lawnRows = (data) => Object.entries(data.tracks || {}).flatMap(([track, cells]) => [...new Set(cells.map((cell) => cell.sqft_bracket))].sort((a, b) => a - b).map((sqft) => {
   const prices = Object.fromEntries(cells.filter((cell) => cell.sqft_bracket === sqft).map((cell) => [cell.tier, cell.monthly_price]));
@@ -211,13 +211,9 @@ function JsonBlock({ title, value }) {
   return <div><div className="mb-1 font-medium text-zinc-900">{title}</div><pre className="max-h-48 overflow-auto rounded-md border-hairline border-zinc-200 bg-white p-3 text-ui-body text-zinc-700 u-nums">{value == null ? "—" : prettyJson(value)}</pre></div>;
 }
 
-// The number shown is the number stored and typed: 0.35 reads 0.35, because some
-// of these are minutes or multipliers. `percent` is for the one column that only
-// holds a share.
-const showMoney = (value) => `${value < 0 ? "-" : ""}$${showNumber(Math.abs(value))}`;
-const showNumber = (value) => value.toLocaleString("en-US", { minimumFractionDigits: value % 1 ? 2 : 0, maximumFractionDigits: 6 });
-
-function EditCell({ value, percent, money, disabled, locked, onSave }) {
+// The number shown is the number stored and typed, with its unit: 0.35 reads "0.35 (35%)". The
+// unit "percent" is for the one column that shows only the percent.
+function EditCell({ value, unit, disabled, locked, onSave }) {
   const [draft, setDraft] = useState(null); // the typed text, or null while closed
   useEffect(() => { if (locked) setDraft(null); }, [locked]); // prices can change while locked
   const type = typeof value === "number" ? "number" : "text";
@@ -228,12 +224,12 @@ function EditCell({ value, percent, money, disabled, locked, onSave }) {
     if (draft.trim() !== "" && !Number.isNaN(next) && next !== value) onSave(next);
   };
   if (draft !== null) return <Input autoFocus type={type} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={finish} onKeyDown={(event) => { if (event.key === "Enter") finish(); if (event.key === "Escape") setDraft(null); }} className="w-20 text-right u-nums" />;
-  return <button type="button" disabled={disabled} aria-busy={locked} onClick={() => setDraft(String(value))} className="min-h-11 min-w-11 rounded-sm px-2 text-right text-ui-body text-zinc-900 u-focus-ring u-nums enabled:hover:bg-zinc-100 disabled:cursor-default aria-busy:opacity-50" title={canEditPricing() ? "Click to edit" : "Read-only — pricing edits are admin-only"}>{percent ? `${showNumber(Number((value * 100).toFixed(4)))}%` : type === "number" ? (money ? showMoney : showNumber)(value) : value}</button>;
+  return <button type="button" disabled={disabled} aria-busy={locked} onClick={() => setDraft(String(value))} className="min-h-11 min-w-11 rounded-sm px-2 text-right text-ui-body text-zinc-900 u-focus-ring u-nums enabled:hover:bg-zinc-100 disabled:cursor-default aria-busy:opacity-50" title={canEditPricing() ? "Click to edit" : "Read-only — pricing edits are admin-only"}>{type === "number" ? valueText(value, unit) : value}</button>;
 }
 
 // One stored value: a switch for yes or no, a box for a number or a word, a dash
 // where nothing is stored. `locked` while prices are being read or saved.
-function ValueCell({ value: stored, label, percent, money, locked, onSave }) {
+function ValueCell({ value: stored, label, unit, locked, onSave }) {
   const [sending, setSending] = useState(null);
   const value = sending ?? stored;
   if (value == null || typeof value === "object") return formatValue(value);
@@ -241,7 +237,7 @@ function ValueCell({ value: stored, label, percent, money, locked, onSave }) {
   const save = async (next) => { setSending(next); await onSave(next); setSending(null); };
   return typeof value === "boolean"
     ? <Switch checked={value} disabled={disabled} aria-label={label} onChange={save} className="justify-self-end" />
-    : <EditCell value={value} percent={percent} money={money} disabled={disabled} locked={locked} onSave={save} />;
+    : <EditCell value={value} unit={unit} disabled={disabled} locked={locked} onSave={save} />;
 }
 
 const OPEN_ROWS = 20;
@@ -300,7 +296,7 @@ function ConfigCard({ config, locked, onSave, draft, onDraft, only }) {
     if (await onSave(config, () => JSON.parse(draft.text), draft.from)) onDraft(null);
   };
 
-  const cell = (path, value, label) => <ValueCell value={value} label={label} money={isMoney(config.config_key, path)} locked={locked} onSave={(next) => handlePathUpdate(path, next)} />;
+  const cell = (path, value, label) => <ValueCell value={value} label={label} unit={unitOf(config.config_key, path)} locked={locked} onSave={(next) => handlePathUpdate(path, next)} />;
   const values = Array.isArray(data) ? <SettingList config={config} list={data} path={[]} cell={cell} />
     : data && typeof data === "object" ? <SettingValues config={config} value={data} cell={cell} /> : <p className={plainRow}>{formatValue(data)}</p>;
   return <Card className="overflow-hidden">
@@ -337,7 +333,7 @@ function DiscountRulesTab({ rows, save, locked }) {
         body: JSON.stringify({ [field]: value }),
       }));
   if (rows.length === 0) return <ActionFeedback>No discount rules found.</ActionFeedback>;
-  return <Card><CardHeader><CardTitle className="text-16">Service discount rules</CardTitle></CardHeader><CardBody><Table layout="records" className="[&_td]:items-center [&_td]:!align-middle" aria-label="Service discount rules"><THead><TR><TH>Service</TH><TH>Counts toward tier</TH><TH>Max discount</TH><TH>No percent discount</TH><TH>Flat credit</TH><TH>Min tier</TH><TH>Notes</TH></TR></THead><TBody>{rows.map((rule) => { const name = splitWords(rule.service_key); return <TR key={rule.id}><TD className="font-medium capitalize">{name}</TD><TD data-label="Counts toward tier"><ValueCell value={rule.tier_qualifier} label={`${name} counts toward tier`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "tier_qualifier", value)} /></TD><TD data-label="Max discount"><ValueCell percent value={numberOrNull(rule.max_discount_pct)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "max_discount_pct", value)} /></TD><TD data-label="No percent discount"><ValueCell value={rule.exclude_from_pct_discount} label={`${name} no percent discount`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "exclude_from_pct_discount", value)} /></TD><TD data-label="Flat credit"><ValueCell value={numberOrNull(rule.flat_credit)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "flat_credit", value)} /></TD><TD data-label="Min tier" className="capitalize max-[1100px]:text-right">{rule.flat_credit_min_tier || "—"}</TD><TD data-label="Notes" className="text-ink-secondary">{rule.notes || "—"}</TD></TR>; })}</TBody></Table></CardBody></Card>;
+  return <Card><CardHeader><CardTitle className="text-16">Service discount rules</CardTitle></CardHeader><CardBody><Table layout="records" className="[&_td]:items-center [&_td]:!align-middle" aria-label="Service discount rules"><THead><TR><TH>Service</TH><TH>Counts toward tier</TH><TH>Max discount</TH><TH>No percent discount</TH><TH>Flat credit</TH><TH>Min tier</TH><TH>Notes</TH></TR></THead><TBody>{rows.map((rule) => { const name = splitWords(rule.service_key); return <TR key={rule.id}><TD className="font-medium capitalize">{name}</TD><TD data-label="Counts toward tier"><ValueCell value={rule.tier_qualifier} label={`${name} counts toward tier`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "tier_qualifier", value)} /></TD><TD data-label="Max discount"><ValueCell unit="percent" value={numberOrNull(rule.max_discount_pct)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "max_discount_pct", value)} /></TD><TD data-label="No percent discount"><ValueCell value={rule.exclude_from_pct_discount} label={`${name} no unit="percent" discount`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "exclude_from_pct_discount", value)} /></TD><TD data-label="Flat credit"><ValueCell value={numberOrNull(rule.flat_credit)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "flat_credit", value)} /></TD><TD data-label="Min tier" className="capitalize max-[1100px]:text-right">{rule.flat_credit_min_tier || "—"}</TD><TD data-label="Notes" className="text-ink-secondary">{rule.notes || "—"}</TD></TR>; })}</TBody></Table></CardBody></Card>;
 }
 
 function AuditLog({ query, read }) {

@@ -62,6 +62,13 @@ const search = (text) => fireEvent.change(screen.getByRole("searchbox", { name: 
 const cards = () => CONFIGS.map(settingTitle).filter((name) => screen.queryByText(name));
 
 describe("Prices list", () => {
+  it("finds a setting by the label on its row, not only by its stored name", async () => {
+    renderPanel();
+    search("starting price");
+    expect(await screen.findByText("Regular visit")).toBeInTheDocument();
+    expect(cards()).toEqual(["Regular visit"]);
+  });
+
   it("opens every service from one list, and goes back to it", async () => {
     renderPanel();
     expect(screen.getByRole("searchbox")).not.toHaveAttribute("placeholder");

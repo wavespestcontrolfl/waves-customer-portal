@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fieldLabel, isMoney, rowCount, settingTitle, sizeLabel } from "./pricingWords";
+import { fieldLabel, labelsIn, rowCount, settingTitle, sizeLabel, unitOf, valueText } from "./pricingWords";
 
 const ranges = (key, limits, name) => limits.map((limit, index) => sizeLabel(key, limits.map((value) => ({ [name]: value })), index, name));
 
@@ -17,16 +17,29 @@ describe("price sizes read as the price engine reads them", () => {
   });
 });
 
-describe("dollars", () => {
+describe("units", () => {
   it.each([
     ["pest_base", ["base"]], ["pest_base", ["initial_roach", "german", 0, "price"]], ["pest_features", ["pool_cage"]], ["rodent_bait_brackets", ["brackets", 0, "per_visit"]],
     ["rodent_bundles", ["full_remediation", "floors", "heavy"]], ["onetime_mosquito", ["LARGE"]], ["termite_annual_plan", ["annual_step"]],
-  ])("%s %j is money", (key, path) => expect(isMoney(key, path)).toBe(true));
+    ["onetime_bed_bug", ["heat", "roomRates", "oneRoom"]], ["onetime_bed_bug", ["heat", "inHouseEquipmentFee", "perExtraRoom"]], ["ts_material_rates", ["per_tree"]], ["lawn_pricing_v2", ["minimumPerVisitAfterDiscount"]],
+    ["lawn_pricing_v2", ["costPlusList", "materialPer1000SqftPerYear", "9"]], ["termite_install", ["misc_per_station"]], ["onetime_topdress", ["eighth_delivery_rate"]],
+  ])("%s %j is money", (key, path) => expect(unitOf(key, path)).toBe("money"));
   it.each([
     ["rodent_bait_brackets", ["extension", "stations_per_step"]], ["onetime_bed_bug", ["heat", "protocol", "requiredMinimumTempF"]], ["onetime_trenching", ["baseline_trench_depth_ft"]],
     ["onetime_boracare", ["base_tank_count"]], ["onetime_bed_bug", ["targetCostRatio"]], ["onetime_foam", ["margin_divisor"]], ["waveguard_tiers", ["gold", "discount"]],
     ["mosquito_visits", ["monthly12"]], ["termite_annual_plan", ["bracket_floor"]], ["onetime_urgency", ["soon"]], ["global_drive_time", ["value"]],
-  ])("%s %j is not", (key, path) => expect(isMoney(key, path)).toBe(false));
+  ])("%s %j is not", (key, path) => expect(unitOf(key, path)).not.toBe("money"));
+  it.each([
+    ["global_drive_time", ["value"], 20, "20 min"], ["ts_access_time", ["moderate"], 8, "8 min"], ["area_addon_pricing", ["items", "web_sweep", "setupMin"], 25, "25 min"],
+    ["onetime_bed_bug", ["chemical", "visitMinutes", "visit1", "perExtraRoom"], 30, "30 min"], ["lawn_pricing_v2", ["routeDensityMinutes", "DENSE"], 5, "5 min"],
+    ["onetime_pest", ["multiplier"], 2.2, "2.20×"], ["onetime_urgency", ["soon"], 1.25, "1.25×"], ["onetime_exclusion", ["roof_multipliers", "tile"], 1.25, "1.25×"], ["mosquito_pressure", ["cap"], 2, "2×"],
+    ["waveguard_tiers", ["gold", "discount"], 0.15, "0.15 (15%)"], ["global_margin_floor", ["value"], 0.35, "0.35 (35%)"], ["mosquito_pressure", ["pool"], 0.05, "0.05 (5%)"],
+    ["pest_footprint", ["breakpoints", 0, "adj"], -15, "-$15"], ["waveguard_tiers", ["gold", "min_services"], 3, "3"], ["estimate_card_hold", ["cancelWindowHours"], 24, "24"],
+  ])("%s %j: %s reads %s", (key, path, value, text) => expect(valueText(value, unitOf(key, path))).toBe(text));
+});
+
+it("lists every label a setting shows, for search", () => {
+  expect(labelsIn("pest_base", { base: 1, floor: 2, note: "x", initial_roach: { german: [{ sqft: 1, price: 2 }] } })).toEqual(expect.arrayContaining(["Starting price", "Lowest price", "German roach, first visit", "Price"]));
 });
 
 it("names a known setting in plain words and leaves an unknown one as stored", () => {
