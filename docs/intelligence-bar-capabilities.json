@@ -3371,26 +3371,6 @@
       "status": "unmapped"
     },
     {
-      "id": "137dd4829c9e80fba08368db",
-      "module": "EstimatesPageV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/EstimatesPageV2.jsx",
-        "line": 513,
-        "handler": "AcceptanceRecordDialog"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/estimates/:param/acceptance",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "9qkr5ziuyaZtimy0p-1t0awJ3urspwio3LYMoWA3RBQ",
-      "exception": {
-        "review": "PR #6432 Estimates cards: per-application price and a view action for every status. Request sites traced in-session; server tests admin-estimates-card-view.test.js and client tests EstimatesPageV2.mobile-row.test.jsx.",
-        "reason": "Read-only staff dialog that shows the recorded customer acceptance (time, terms version and text, device) for an accepted estimate from GET /admin/estimates/:id/acceptance (owner-only, 404 when none). A display affordance on the Pipeline card menu, not an operation for the Intelligence Bar to map; parity remains unsupported and unverified."
-      }
-    },
-    {
       "id": "13b556e66148d25e653f04c7",
       "module": "KnowledgeBasePage.jsx",
       "ui": {
