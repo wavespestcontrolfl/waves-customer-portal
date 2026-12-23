@@ -1,7 +1,7 @@
 /**
  * The termite treatment short form's body through the real completeScheduledService transaction: a foam visit
  * with no termite type, no feet and no activity score completes, writes no activity point, and keeps its typed
- * findings; a trench visit still needs its feet and the posted notice. Runs against a migrated, private Postgres.
+ * findings; a trench visit still needs its feet and the posted notice; an inspection completes from its four taps. Runs against a migrated, private Postgres.
  *
  * Wiring copied from complete-scheduled-service-invoiced-visit-postgres.test.js.
  */
@@ -99,15 +99,15 @@ async function cleanup(f) {
   await mockPg('customers').where({ id: f.customerId }).del().catch(() => {});
 }
 
-const complete = (f, values, products = []) => require('../services/complete-scheduled-service').completeScheduledService({
+const complete = (f, values, products = [], type = 'termite_treatment') => require('../services/complete-scheduled-service').completeScheduledService({
   serviceId: f.serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null },
   body: {
     visitOutcome: 'completed', technicianNotes: 'Foamed the void.', products, completionPhotos: [], customerInteraction: 'not_home', techTips: [],
-    structuredFindings: { type: 'termite_treatment', values }, sendCompletionSms: false, requestReview: false,
+    structuredFindings: { type, values }, sendCompletionSms: false, requestReview: false,
   },
 });
 
-postgres('the termite treatment short form, through the real completion', () => {
+postgres('the termite short forms, through the real completion', () => {
   beforeAll(() => {
     process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
     mockPg = knex({ client: 'pg', connection, pool: { min: 0, max: 4 } });
@@ -141,6 +141,21 @@ postgres('the termite treatment short form, through the real completion', () => 
       const [stored] = await mockPg('service_products').where({ service_record_id: record.id });
       expect(stored).toMatchObject({ application_method: 'soil_drench', area_unit: 'linear_ft' });
       expect([Number(stored.total_amount), Number(stored.area_value ?? stored.linear_ft)]).toEqual([51.2, 160]);
+    } finally { await cleanup(f); }
+  });
+
+  test('an inspection completes from its taps with an unknown type, and is refused without the posted notice', async () => {
+    const f = await seedVisit('termite_inspection');
+    const values = { areas_inspected: 'Garage, Attic', areas_not_inspected: 'None', termite_type: 'Unknown', activity_status: 'Active infestation', inspection_notice_affixed: 'Yes' };
+    try {
+      expect((await complete(f, { ...values, inspection_notice_affixed: 'No' }, [], 'termite_inspection')).status).toBe(400);
+      expect(await mockPg('service_records').where({ scheduled_service_id: f.serviceId })).toEqual([]);
+      const out = await complete(f, values, [], 'termite_inspection');
+      expect(out.body).not.toHaveProperty('code');
+      expect(out.status).toBe(200);
+      const record = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first();
+      expect(JSON.stringify(record)).toContain('Garage, Attic');
+      expect(await mockPg('service_products').where({ service_record_id: record.id })).toEqual([]);
     } finally { await cleanup(f); }
   });
 });

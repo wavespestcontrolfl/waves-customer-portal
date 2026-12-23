@@ -2,6 +2,8 @@ import { describe, expect, test } from 'vitest';
 import {
   epaOf, readTermiteNote, rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts,
 } from './termite-short-form';
+import { validateTypedFindings } from '../../../server/services/service-report/activity-indicators.js';
+import { INSPECTION_RESULTS, INSPECTION_TERMITES, inspectionFindings, readInspectionNote } from './termite-short-form';
 import { PROJECT_TYPES } from '../../../server/services/project-types.js';
 
 const TERMIDOR = { id: 'sc', name: 'Termidor SC', epa_reg_number: '7969-210', active_ingredient: 'Fipronil 9.1%' };
@@ -145,5 +147,42 @@ describe('the note', () => {
     for (const name of all.evidence) expect(optionsOf('termite_evidence')).toContain(name);
     for (const name of all.areas) expect(optionsOf('areas_treated')).toContain(name);
     expect(optionsOf('target_termite')).toEqual(expect.arrayContaining([all.termite, 'Unknown / preventive', 'Drywood termites', 'Subterranean termites']));
+  });
+});
+
+describe('termite inspection note and record', () => {
+  const looked = (note) => readInspectionNote(note).areas;
+
+  test('the places the tech looked, listed or named one by one', () => {
+    expect(looked('Walked the outside, the garage and under the sinks. No tubes or damage.')).toEqual(['Outside of the home', 'Garage', 'Plumbing']);
+    expect(looked('Checked the outside, garage and attic. Live subterranean termites on the back garage wall.')).toEqual(['Outside of the home', 'Garage', 'Attic']);
+    expect(looked('Went around the house, then inspected the crawl space and eaves.')).toEqual(['Outside of the home', 'Crawlspace', 'Eaves / soffits']);
+    expect(looked('Looked inside the garage.')).toEqual(['Garage']);
+    expect(looked('')).toEqual([]);
+  });
+
+  test.each([
+    'Couldn’t get into the attic.', 'Did not inspect the attic.', 'Attic was not checked.', 'Haven’t checked the attic.', 'Never checked the attic.',
+    'Recommend having the attic checked.', 'Will check the attic next visit.', 'Attic was inspected last year.', 'Customer saw swarmers in the attic.', 'Attic is decked over.',
+  ])('a place not looked at today stays blank: %j', (extra) => {
+    expect(looked(`Checked the garage. ${extra}`)).toEqual(['Garage']);
+    expect(looked(`Checked the garage, ${extra}`)).toEqual(['Garage']);
+  });
+
+  test('checked all but one place leaves that one out, and a chip tapped off is not recorded', () => {
+    expect(looked('Checked the garage but not the attic.')).toEqual(['Garage']);
+    expect(looked('Checked everything except the attic.')).toEqual([]);
+    expect(readInspectionNote('Checked the garage and attic.', new Set(['Attic'])).areas).toEqual(['Garage']);
+  });
+
+  test('every result and termite type is one the typed form accepts', () => {
+    const accepted = (values) => validateTypedFindings({ type: 'termite_inspection', values, expectedType: 'termite_inspection', enforceRequired: true });
+    for (const { value: result } of INSPECTION_RESULTS) for (const { value: termite } of INSPECTION_TERMITES) {
+      expect(accepted(inspectionFindings({ result, termite, checkedAll: 'No', notChecked: 'Attic, decked over', notice: 'Yes', areas: ['Garage'] }))).toEqual({ ok: true, errors: [], missing: [] });
+    }
+    // A type tapped before the result changed to Nothing is dropped, and so is a stale reason.
+    expect(inspectionFindings({ result: 'No activity', termite: 'Drywood', checkedAll: 'Yes', notChecked: 'Attic', notice: 'Yes', areas: [] })).toEqual({
+      areas_not_inspected: 'None', termite_type: 'None observed', activity_status: 'No activity', inspection_notice_affixed: 'Yes',
+    });
   });
 });
