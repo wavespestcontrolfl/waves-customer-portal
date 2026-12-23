@@ -22,7 +22,7 @@ describe("the lawn mix sheet", () => {
     show([MICROS]);
     const spray = section("Spray the lawn");
     expect(spray.getByText("8,800 sq ft")).toBeInTheDocument();
-    expect(spray.getByText("This lawn takes 18 gal of water.")).toBeInTheDocument();
+    expect(spray.getByText("This lawn takes 17.6 gal of water.")).toBeInTheDocument();
     expect(spray.getByText("Micros").nextSibling).toHaveTextContent("52 fl oz");
     expect(spray.getByText("In a full 110 gal tank: 2 gal + 74 fl oz")).toBeInTheDocument();
     expect(screen.queryByText("Full cards")).toBeNull();
@@ -35,6 +35,11 @@ describe("the lawn mix sheet", () => {
     expect(screen.getByText("Fill 100 gal, 2 times. Same amounts each time.")).toBeInTheDocument();
     expect(screen.getByText("Micros").nextSibling).toHaveTextContent("2 gal + 44 fl oz");
     expect(screen.queryByText(/In a full/)).toBeNull();
+  });
+
+  it("keeps the part of a gallon a small lawn takes", () => {
+    show([{ ...MICROS, planned: { amount: 1.2, unit: "fl oz" }, lawnDose: dose({ sqft: 200, waterGal: 0.4 }) }]);
+    expect(screen.getByText("This lawn takes 0.4 gal of water.")).toBeInTheDocument();
   });
 
   it("does not put products sprayed at different volumes in one tank", () => {

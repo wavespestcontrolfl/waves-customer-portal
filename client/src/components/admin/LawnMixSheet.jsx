@@ -54,7 +54,7 @@ function sprayTanks(products) {
 
 function SprayTank({ waterGal, sqft, products }) {
   const fills = Math.max(1, Math.ceil((waterGal || 0) / RIG_GAL));
-  const gallons = Math.round(waterGal / fills);
+  const gallons = Math.max(0.1, Math.round((waterGal / fills) * 10) / 10);
   return (
     <Section title="Spray the lawn" aside={sqft && `${Math.round(sqft).toLocaleString("en-US")} sq ft`}>
       {waterGal > 0 && <Row><div style={{ fontWeight: 500 }}>{fills > 1 ? `Fill ${gallons} gal, ${fills} times. Same amounts each time.` : `This lawn takes ${gallons} gal of water.`}</div></Row>}
