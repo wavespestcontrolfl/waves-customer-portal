@@ -545,7 +545,7 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
       serviceId, programKey: resolved.programKey, matchedVisit: resolved.matchedVisit,
       source: resolved.source, products, unresolved, holds,
       ...(cardRates.length && { cardRates }),
-      ...(cardSprayers.length && { cardSprayers }),
+      cardSprayers,
       ...(pickerProducts.length && { pickerProducts }),
     };
   } catch (err) {
