@@ -15,7 +15,7 @@
  * Left to a person: a product with two live requests, and a request with an automatic order behind it (that order's
  * own invoice closes it: siteone-request-close.js).
  */
-const { LIVE_RESTOCK_STATUSES } = require('../procurement/live-restock-request');
+const { LIVE_RESTOCK_STATUSES, exceptDrafts } = require('../procurement/live-restock-request');
 const { restockMeta } = require('../inventory-restock-queue');
 const { convertInventoryQuantity } = require('../inventory-units');
 const inventoryOperations = require('../inventory-operations');
@@ -26,7 +26,7 @@ const { etDateString } = require('../../utils/datetime-et');
 const ROUNDING_SLACK = 0.001;
 const round4 = (value) => Math.round(value * 10000) / 10000;
 const requests = (conn) => conn('product_restock_requests');
-const liveForProduct = (conn, productId) => requests(conn).where({ product_id: productId }).whereIn('status', LIVE_RESTOCK_STATUSES).select('id');
+const liveForProduct = (conn, productId) => exceptDrafts(requests(conn).where({ product_id: productId }).whereIn('status', LIVE_RESTOCK_STATUSES)).select('id');
 
 /**
  * What the invoices brought for this request, in its own unit: { quantity, unit, on, enough, covered }. `enough`: all

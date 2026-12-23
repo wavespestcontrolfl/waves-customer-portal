@@ -62,11 +62,11 @@ async function completeVisitInBrowser(page, ctx) {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id, name: 'QA Technician', role: 'technician' }));
   }, { token: ctx.techToken, id: fixture.technicianId });
 
-  // Deep link to admin-only /admin/dashboard must bounce to the technician's first screen, the
-  // Scoreboard tab of Schedule (owner 2026-12-21).
+  // Deep link to admin-only /admin/dashboard must bounce to the technician's first screen, their
+  // stops on Schedule (owner 2026-12-23).
   await page.goto(`${baseUrl}/admin/dashboard`);
-  await page.waitForURL((url) => url.pathname === '/admin/dispatch' && url.searchParams.get('tab') === 'scoreboard');
-  await page.getByLabel('Ask Waves AI', { exact: true }).waitFor();
+  await page.waitForURL((url) => url.pathname === '/admin/dispatch' && url.searchParams.get('tab') === 'schedule');
+  await page.getByRole('button', { name: /QA Sibling/ }).first().waitFor();
   assert.equal(await page.getByText('QA Unrelated').count(), 0, 'Owner tech customer must not appear on Tech #2 first screen');
 
   await page.goto(`${baseUrl}/admin/today`);

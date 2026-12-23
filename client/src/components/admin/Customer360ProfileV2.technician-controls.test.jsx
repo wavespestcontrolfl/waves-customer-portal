@@ -108,8 +108,8 @@ describe('Billing for a technician', () => {
   it('one who handles billing sees the payments and can open Refund, without the office billing panels', async () => {
     const requests = mountTech({ canManageBilling: true });
     fireEvent.click(await screen.findByRole('tab', { name: 'Billing' }));
-    expect(await screen.findByText('Payment History (1)')).toBeInTheDocument();
-    expect(screen.queryByText('Lifetime Revenue')).not.toBeInTheDocument();
+    expect(await screen.findByText('Payments')).toBeInTheDocument();
+    expect(screen.queryByText('Lifetime revenue')).not.toBeInTheDocument();
     expect(requests.filter((path) => /autopay|credits|collection-hold/.test(path))).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Refund' }));
     expect(await screen.findByLabelText('Refund amount')).toHaveValue(120);

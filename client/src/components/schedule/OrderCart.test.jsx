@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
+vi.mock('../../utils/admin-fetch', () => ({ adminFetch }));
+import OrderCart from './OrderCart';
+import { StockOrdersProvider } from './StockOrders';
+
+const size = { key: 'pack:78:fl_oz', label: '78 fl oz', unit: 'fl_oz', amountPerUnit: 78, isPack: true };
+const NORTH = { id: 's1', name: 'North Supply', website: 'https://north.example.com' };
+const line = (id, name, rest = {}) => ({
+  requestId: `r-${id}`, productId: id, name, store: NORTH, amountText: '1 \u00d7 78 fl oz', costCents: 9400, plusShipping: false, url: `https://north.example.com/${id}`,
+  order: { orderSize: size, onList: 'On the list', request: { id: `r-${id}`, quantity: 78, count: 1 } }, ...rest,
+});
+const lowItem = (id, name, count = 1) => ({ productId: id, name, note: 'Out of stock', out: true, count, order: { orderSize: size, onList: null, request: null } });
+let lines;
+let low;
+let clock;
+const onStale = vi.fn();
+const posts = () => adminFetch.mock.calls.filter(([, init]) => init).map(([path, init]) => [path.replace('/admin/inventory/restock-requests', ''), JSON.parse(init.body)]);
+
+beforeEach(() => {
+  lines = [];
+  low = [];
+  clock = 0;
+  const now = () => new Date(Date.UTC(2026, 11, 23, 10, 0, (clock += 1))).toISOString();
+  onStale.mockReset();
+  adminFetch.mockReset();
+  adminFetch.mockImplementation(async (path, init) => {
+    if (path.endsWith('/order-cart')) return { readAt: now(), lines };
+    if (path.endsWith('/low')) return { readAt: now(), low };
+    if (path.endsWith('/action')) { lines = lines.filter((l) => !path.includes(l.requestId)); return { request: { updated_at: now() } }; }
+    const body = JSON.parse(init.body);
+    lines = [...lines, line(body.productId, body.productId)];
+    return { success: true, restockRequest: { id: `r-${body.productId}`, status: 'open', source: 'admin_order_screen', unit: 'fl_oz', requested_quantity: 78 * body.count, updated_at: now() } };
+  });
+});
+afterEach(cleanup);
+const mount = ({ isAdmin = true, at = '/admin/schedule' } = {}) => render(
+  <MemoryRouter initialEntries={[at]}><StockOrdersProvider isAdmin={isAdmin} onStale={onStale}><OrderCart /></StockOrdersProvider></MemoryRouter>,
+);
+
+describe('the order cart', () => {
+  it('shows no button with nothing on the list, and nothing at all to a technician', async () => {
+    mount();
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button')).toBeNull();
+    cleanup();
+    adminFetch.mockClear();
+    mount({ isAdmin: false, at: '/admin/schedule?cart=1' });
+    expect(adminFetch).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('groups lines by store, says when a total leaves something out, and opens the store', async () => {
+    lines = [line('a', 'Synthetic spray'), line('b', 'Synthetic dust', { store: null, costCents: null, url: null }), line('c', 'Synthetic gel')];
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 3, from $188.00' }));
+    const store = within(screen.getByRole('region', { name: 'North Supply' }));
+    expect(store.getByText('$188.00')).toBeTruthy();
+    expect(store.getByRole('link', { name: 'Open North Supply' }).getAttribute('href')).toBe('https://north.example.com');
+    expect(store.getByRole('link', { name: 'Synthetic gel' }).getAttribute('href')).toBe('https://north.example.com/c');
+    const none = within(screen.getByRole('region', { name: 'No store set' }));
+    expect(none.getByText('78 fl oz, no price')).toBeTruthy();
+    expect(none.queryByRole('link')).toBeNull();
+  });
+
+  it('a product taken off the cart is offered again without closing it', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    low = [{ ...lowItem('a', 'Synthetic spray', 2), order: lines[0].order }];
+    mount({ at: '/admin/schedule?cart=1' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Take Synthetic spray off the order list' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Synthetic spray' }));
+    // A new line for all it needs, not a change to the one just taken off.
+    await waitFor(() => expect(posts().at(-1)).toEqual(['', { productId: 'a', count: 2, sizeKey: size.key }]));
+  });
+
+  it('opens from the alert link, adds everything low, and one product opens on its own page', async () => {
+    low = [lowItem('a', 'Synthetic spray', 2), lowItem('b', 'Synthetic dust')];
+    mount({ at: '/admin/schedule?cart=1' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Add all' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Also low' })).toBeNull());
+    expect(posts()).toEqual([
+      ['', { productId: 'a', count: 2, sizeKey: size.key }],
+      ['', { productId: 'b', count: 1, sizeKey: size.key }],
+    ]);
+    expect(await screen.findByRole('region', { name: 'North Supply' })).toBeTruthy();
+  });
+
+  it('Bought marks every line of that store and only that store', async () => {
+    lines = [line('a', 'Synthetic spray'), line('c', 'Synthetic gel'), line('b', 'Synthetic dust', { store: null })];
+    mount({ at: '/admin/schedule?cart=1' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Bought from North Supply' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'North Supply' })).toBeNull());
+    expect(posts()).toEqual([['/r-a/action', { action: 'mark_ordered' }], ['/r-c/action', { action: 'mark_ordered' }]]);
+    expect(screen.getByRole('region', { name: 'No store set' })).toBeTruthy();
+    expect(onStale).toHaveBeenCalled();
+  });
+
+  it('says why when a line could not be marked, and keeps it', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    const answer = adminFetch.getMockImplementation();
+    adminFetch.mockImplementation(async (path, init) => { if (path.endsWith('/action')) throw new Error('This request is already cancelled.'); return answer(path, init); });
+    mount({ at: '/admin/schedule?cart=1' });
+    const open = await screen.findByRole('link', { name: 'Open North Supply' });
+    expect(open.getAttribute('href')).toBe('https://north.example.com/a');
+    fireEvent.click(screen.getByRole('button', { name: 'Bought from North Supply' }));
+    expect(await screen.findByText('This request is already cancelled.')).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'North Supply' })).toBeTruthy();
+  });
+
+  it('an amount someone else changed is read again, so the next tap works', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    mount({ at: '/admin/schedule?cart=1' });
+    await screen.findByRole('region', { name: 'North Supply' });
+    const reads = () => adminFetch.mock.calls.filter(([path]) => path.endsWith('/order-cart')).length;
+    const before = reads();
+    adminFetch.mockRejectedValueOnce(Object.assign(new Error('Someone else just changed this amount.'), { status: 409 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Take Synthetic spray off the order list' }));
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    expect(screen.getByText('Someone else just changed this amount.')).toBeTruthy();
+  });
+
+  it('a failed read says so and offers Retry, never an empty cart', async () => {
+    adminFetch.mockRejectedValue(new Error('No connection'));
+    mount({ at: '/admin/schedule?cart=1' });
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(screen.queryByText('Nothing to buy.')).toBeNull();
+  });
+
+  it('a first read that fails with the cart closed can be tried again', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    adminFetch.mockRejectedValueOnce(new Error('No connection'));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: /^Cart 1/ })).toBeTruthy();
+    expect(screen.queryByText('The cart did not load.')).toBeNull();
+  });
+
+  it('a container size that changed is read again, so Add works on the next tap', async () => {
+    low = [lowItem('a', 'Synthetic spray')];
+    mount({ at: '/admin/schedule?cart=1' });
+    const add = await screen.findByRole('button', { name: 'Add Synthetic spray' });
+    const bigger = { ...size, key: 'pack:128:fl_oz', label: '128 fl oz', amountPerUnit: 128 };
+    low = [{ ...low[0], order: { ...low[0].order, orderSize: bigger } }];
+    adminFetch.mockRejectedValueOnce(Object.assign(new Error('The size of this product changed.'), { status: 409 }));
+    fireEvent.click(add);
+    await waitFor(() => expect(adminFetch.mock.calls.filter(([path]) => path.endsWith('/low'))).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add Synthetic spray' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Synthetic spray' }));
+    await waitFor(() => expect(posts().at(-1)[1].sizeKey).toBe('pack:128:fl_oz'));
+  });
+});

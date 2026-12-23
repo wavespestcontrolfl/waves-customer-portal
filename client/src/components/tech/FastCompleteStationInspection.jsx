@@ -7,11 +7,9 @@
 // rare outcomes the sheet does not have ("Customer declined").
 import React, { useId } from 'react';
 import { Button } from '../ui';
-import { attachedVisitInvoice } from '../schedule/visitInvoice';
+import InspectionNotBilledNote from '../schedule/InspectionNotBilledNote';
 import { Chip } from './FastCompleteParts';
 import { checkedStatuses, stationStatusLabel } from '../../lib/station-checks';
-
-const carriesMoney = (service) => !!attachedVisitInvoice(service) || Number(service?.prepaidAmount) > 0;
 
 export function VisitOutcomeChoice({ service, inspectionOnly, onChange, locked = false }) {
   const titleId = useId();
@@ -22,11 +20,7 @@ export function VisitOutcomeChoice({ service, inspectionOnly, onChange, locked =
         <Chip label="Completed" pressed={!inspectionOnly} disabled={locked} onClick={() => onChange(false)} />
         <Chip label="Inspection only" pressed={inspectionOnly} disabled={locked} onClick={() => onChange(true)} />
       </div>
-      {inspectionOnly && (
-        <p className="tech-visit-muted" role="status">
-          This visit won’t be billed.{carriesMoney(service) ? ' An invoice or payment already on it isn’t removed.' : ''}
-        </p>
-      )}
+      {inspectionOnly && <InspectionNotBilledNote service={service} className="tech-visit-muted" />}
     </section>
   );
 }

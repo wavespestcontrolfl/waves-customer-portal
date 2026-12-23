@@ -221,8 +221,8 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
           if (!updated) {
             clearHold(hold.serviceId);
             if (next?.status === 'committed') {
+              onCommittedRef.current?.(hold.serviceId); // with the clear above, so the stop never reads as open in between
               await clearSettledBackgroundAttempt(hold.serviceId, operatorId, next?.idempotencyKey || hold.idempotencyKey);
-              onCommittedRef.current?.(hold.serviceId);
             }
           } else setHoldsById((prev) => (prev[hold.serviceId] ? { ...prev, [hold.serviceId]: updated } : prev));
         } catch (err) {

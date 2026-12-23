@@ -110,7 +110,7 @@ describe('LawnPreSprayPhotoCard', () => {
     expect(screen.getByTestId('lawn-prespray-signal-overwatering').textContent).toContain('Purple valve box lid');
 
     // Retake opens uploader, Cancel returns to existing brief cleanly.
-    fireEvent.click(screen.getByRole('button', { name: 'Retake photos' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retake' }));
     expect(screen.getByTestId('lawn-prespray-photo-uploader')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByTestId('lawn-prespray-photo-brief')).toBeTruthy();

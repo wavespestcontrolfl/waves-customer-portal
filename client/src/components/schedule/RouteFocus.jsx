@@ -13,6 +13,7 @@ import StopBrief from './StopBrief';
 import DriveLine, { lateMessageVisit } from './DriveLine';
 import StockOrderRow from './StockOrderRow';
 import { ScheduleAccessLine } from './ScheduleAccess';
+import TechServicePhotosModal from '../tech/TechServicePhotosModal';
 import VisitNotes, { visitNoteRows } from './VisitNotes';
 import { customerMessageHref } from './customerMessageHref';
 import { canMarkEnRoute } from './visitActions';
@@ -251,6 +252,16 @@ function StopMainButton({ stop, onGo, onArrive, onReviewVisit }) {
   return <Button density="touch" className={className} disabled={busy} onClick={run}>{content}</Button>;
 }
 
+function StopPhotosButton({ stop, className }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={className} onClick={() => setOpen(true)} aria-haspopup="dialog">Photos</button>
+      {open && <TechServicePhotosModal serviceId={stop.id} customerName={stop.customerName} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 function PhoneStopActions({ stop, rawName, isAdmin, onGo, onArrive, onReviewVisit, onMessage, onProtocol, onOpenStopMenu }) {
   const canMessage = Boolean(onMessage && customerMessageHref(stop, { requireCustomerId: !isAdmin }));
   const onSite = normStatus(stop) === 'on_site';
@@ -261,6 +272,7 @@ function PhoneStopActions({ stop, rawName, isAdmin, onGo, onArrive, onReviewVisi
       <StopMainButton key={stop.id} stop={stop} onGo={onGo} onArrive={onArrive} onReviewVisit={onReviewVisit} />
       <div className="route-focus-actions u-mobile-slider">
         {!onSite && stop.address && <a className={quietStyle} href={stopDirectionsHref(stop)} target="_blank" rel="noopener noreferrer">{canMarkEnRoute(stop) ? 'Map only' : 'Map'}</a>}
+        {onSite && <StopPhotosButton key={stop.id} stop={stop} className={quietStyle} />}
         {onSite && onProtocol && <button type="button" className={quietStyle} onClick={() => onProtocol(stop)}>Protocol</button>}
         {canMessage && <button type="button" className={quietStyle} onClick={() => onMessage(stop)} aria-label={rawName ? `Message ${rawName}` : 'Message customer'}>Message</button>}
         {onOpenStopMenu && <button type="button" className={quietStyle} onClick={() => onOpenStopMenu(stop)} aria-haspopup="dialog" aria-label={rawName ? `More actions for ${rawName}` : 'More actions'}>More</button>}
@@ -298,7 +310,7 @@ function PhoneStopFacts({ stop, visitsById, onLate, onProtocol }) {
   const rain = stop.rainAtStop;
   return (
     <>
-      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null }} /></div>
+      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null, ...(stop.prepaidYearEnds && { prepaidAmount: null, checkoutPrepaidCredit: null }) }} /></div>
       <div className="route-focus-facts">
         <DriveLine service={stop} visitsById={visitsById} onMessage={onLate} />
         {Number.isFinite(rain) && rain >= 40 && <span className="route-focus-rain">{rain}% rain<RainCloud rain={rain} /></span>}
@@ -315,6 +327,7 @@ function StopCard({ focus, ...props }) {
   const rawName = String(stop.customerName || '').trim();
   const types = [...new Set(members.map((s) => String(s.serviceTypeDisplay || s.serviceType || '').trim()))];
   const subtitle = [stopCity(stop), ...types].filter(Boolean).join(' · ');
+  const yearEnds = members.find((s) => s.prepaidYearEnds)?.prepaidYearEnds;
   const statusMeta = stopStatusMeta(kind, stop);
   // Today holds the signed-in person's own stops only.
   const ownStop = String(stop.technicianId ?? '') === staffId;
@@ -330,8 +343,10 @@ function StopCard({ focus, ...props }) {
         </div>
         <h2 className="route-focus-address">{streetOf(stop)}</h2>
         {subtitle && <div className="route-focus-sub">{subtitle}</div>}
-        {isMobile && <PhoneStopFacts stop={stop} visitsById={visitsById} onLate={lateVisit && (() => props.onMessageLate(lateVisit, stop))} onProtocol={onProtocol} />}
-        {!isMobile && <FocusAccess stop={stop} />}
+        {yearEnds && <div className="route-focus-sub">Prepaid year ends {formatETDateOnly(yearEnds, { month: 'short', day: 'numeric' })}. Ask about next year.</div>}
+        {isMobile
+          ? <PhoneStopFacts stop={stop} visitsById={visitsById} onLate={lateVisit && (() => props.onMessageLate(lateVisit, stop))} onProtocol={onProtocol} />
+          : <FocusAccess stop={stop} />}
       </div>
       {isMobile
         ? <PhoneStopActions {...props} onMessage={lateVisit === stop ? undefined : props.onMessage} stop={stop} rawName={rawName} isAdmin={isAdmin} />

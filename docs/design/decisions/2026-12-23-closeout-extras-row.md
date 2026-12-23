@@ -1,0 +1,6 @@
+# 2026-12-23 — The closeout is one screen, with its optional parts in an Extras row
+
+**Decision** On every Fast Complete sheet the promises, tip, blog post, estimate and Wrap-up stand in one closed row, "Extras", at the end of the form. It opens itself only when something needs an answer: an open promise, a same-day exclusion prompt, or a problem the send check found. Closed, it still says who pays, what happens to the saved card, and a time on site already filled in. Texts or review turned off stay as warnings above the button. The button reads "Send and finish" on every sheet, and while the send is held a line above it says "Sends the report. You have 60 seconds to undo."
+**Why** The owner approved the mockup "The whole form on one screen" (Dec 22, screens 6a and 6b): the defaults are right on almost every visit, and the open Wrap-up doubled the scroll.
+**Superseded** The always-open Wrap-up (owner 2026-12-19), promises at the top of the pest form, and the labels Complete & send, Complete service, Complete tree & shrub, Complete re-service, Complete lawn re-service and Complete termite treatment / inspection. A termite pretreatment keeps the open layout.
+**Revisit if** Techs miss a payment or review choice they used to see.

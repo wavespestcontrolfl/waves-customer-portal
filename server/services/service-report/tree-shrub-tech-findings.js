@@ -173,7 +173,7 @@ function rejectedTechFindingEdits(review) {
  * from signals that included it is dropped. Edit: the prose is dropped too (it
  * would contradict the technician's text). The input is not mutated.
  */
-// Hidden decisions applied to one visit's formatted scores (the history path).
+// Hidden decisions applied to one visit's formatted scores.
 // formatAssessmentScores() only knows decisions stored in composite_scores
 // (the accepted-preview path); a visit whose preview was rejected and re-scored
 // keeps its hides only in structured_notes.treeShrubTechFindings.
@@ -185,18 +185,9 @@ function hideFrozenFindingsInScores(scores, findings) {
   return next;
 }
 
-// Every score of a visit whose decisions could not be loaded: withheld, because
-// a hide we cannot see must not be republished as a healthy read.
-function withholdScores(scores) {
-  if (!scores) return scores;
-  const next = { ...scores };
-  for (const field of ['overallScore', ...Object.values(KEY_TO_SCORE)]) next[field] = null;
-  return next;
-}
-
 // Frozen decisions for a set of assessment rows, keyed by service_record_id.
 // One read. Returns null when the read FAILED (decisions unavailable — callers
-// withhold the affected scores and refuse to cache); an empty Map means the
+// refuse to cache); an empty Map means the
 // decisions were read and there are none.
 async function loadFrozenTechFindingsByRecord(rows, knex) {
   const ids = [...new Set((Array.isArray(rows) ? rows : []).map((r) => r && r.service_record_id).filter(Boolean))];
@@ -248,15 +239,6 @@ function applyTechFindingsToAssessment(assessment, findings) {
   if (hidden.length) {
     for (const f of hidden) next.scores[KEY_TO_SCORE[f.key]] = null;
     next.scores.overallScore = null;
-    if (Array.isArray(assessment.trend) && assessment.trend.length) {
-      // The last trend point IS this visit; earlier visits keep their own reads.
-      const last = { ...assessment.trend[assessment.trend.length - 1], overallScore: null };
-      for (const f of hidden) {
-        const field = KEY_TO_SCORE[f.key];
-        if (Object.hasOwn(last, field)) last[field] = null;
-      }
-      next.trend = [...assessment.trend.slice(0, -1), last];
-    }
   }
   if (hidden.length || edited.length) {
     // Every photo-read caption goes too (see filterCaptionsForCustomer); the
@@ -342,7 +324,6 @@ function hasTechFindingLines(findings) {
 
 module.exports = {
   rejectedTechFindingEdits,
-  withholdScores,
   summaryForCustomer,
   filterCaptionsForCustomer,
   hasTechFindingLines,

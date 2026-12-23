@@ -33,6 +33,8 @@ const SERVER_OWNED_PREF_KEYS = [
   // stored only in server-owned prefs (never written to service_contact*_phone until
   // staff confirm), preserved across portal preference saves and estimate acceptance.
   'auto_linked_sms_contacts',
+  // Who in the office saved the second phone, and when (services/call-second-phone.js): what lets it name the customer.
+  'staff_saved_second_phone',
 ];
 
 // `next` with every server-owned key carried over from `raw` (the stored blob).

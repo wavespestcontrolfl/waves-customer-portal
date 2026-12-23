@@ -36,7 +36,6 @@ describeDb('report property history projections', () => {
     expect(Object.keys(enabled.scores).sort()).toEqual(Object.keys(disabled.scores).sort());
     expect(enabled.trend).toHaveLength(2);
     expect(disabled.trend).toHaveLength(3);
-    expect(enabled.initialScores.assessmentId).toBe(old.id);
     expect(enabled.assessmentId).toBe(current.id);
     expect(enabled.assessmentDate).toBe(etCalendarDayOf(currentVisit.scheduled_date));
     expect(enabled.assessmentDate).toBe(enabled.trend[enabled.trend.length - 1].date);

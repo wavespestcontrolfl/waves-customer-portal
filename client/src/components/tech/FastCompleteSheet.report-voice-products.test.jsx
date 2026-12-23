@@ -6,7 +6,7 @@
 //  - the read rides beside the note's facts, before the report is written, and
 //    the report is written from the rows as the read leaves them;
 //  - every row the read set waits on a ✓, and every Check on a tap, before
-//    Complete & send;
+//    Send and finish;
 //  - a failed read fills nothing and holds nothing;
 //  - the note's mic hands its clip to the sheet (our transcriber), not the
 //    browser's speech recognition.
@@ -84,7 +84,7 @@ const SERVICE = {
 
 async function openSheet(request, props = { voiceFillEnabled: true }) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
-  await screen.findByText('1.6 fl oz');
+  await screen.findByText('1¾ tsp');
 }
 async function generate(label = 'Generate AI report') {
   if (label === 'Generate AI report') {
@@ -98,7 +98,7 @@ async function generate(label = 'Generate AI report') {
   fireEvent.click(screen.getByRole('button', { name: label }));
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 }
-const completeButton = () => screen.getByRole('button', { name: 'Complete & send' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const confirmList = () => screen.getByRole('region', { name: 'Confirm what I filled' });
 const sent = (request) => request.bodies('/complete')[0];
 
@@ -141,7 +141,7 @@ describe('report flow, voice fill on: products from the note', () => {
     const taurus = sent(request).products.find((p) => p.productId === 'taurus');
     expect(taurus).toMatchObject({ totalAmount: 6, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
     // a product the note did not name keeps the amount it opened with
-    expect(sent(request).products.find((p) => p.productId === 'talstar')).toMatchObject({ totalAmount: 2.5, amountUnit: 'fl_oz' });
+    expect(sent(request).products.find((p) => p.productId === 'talstar')).toMatchObject({ totalAmount: 1.25, amountUnit: 'fl_oz' });
   });
 
   test('a product the note names that is not on the sheet is added, and the report is written with it', async () => {
@@ -243,7 +243,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
     await screen.findByTestId('fast-complete-sent');
-    expect(sent(request).products.find((p) => p.productId === 'taurus')).toMatchObject({ totalAmount: 1.6 });
+    expect(sent(request).products.find((p) => p.productId === 'taurus')).toMatchObject({ totalAmount: 0.292 });
   });
 
   test('the gate going off since the sheet opened (404) stops the read, and the report is still written', async () => {

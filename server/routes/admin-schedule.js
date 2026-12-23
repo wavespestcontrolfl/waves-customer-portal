@@ -1967,8 +1967,17 @@ async function attachOfficeToldFields(req, rows) {
   }
 }
 
+// The last visit of a prepaid year, not asked about yet: the stop card says to ask. A failed read shows no line.
+async function attachPrepaidYearEnds(rows) {
+  try {
+    const ends = await require('../services/prepaid-year-ask').yearEndsByVisit(db, rows.map((row) => row.id));
+    for (const row of rows) if (ends.has(String(row.id))) row.prepaidYearEnds = ends.get(String(row.id));
+  } catch (err) { logger.warn(`[admin-schedule] prepaid year read failed (${err.code || err.name || 'error'})`); }
+}
+
 async function attachScheduleFeedExtras(req, rows) {
   await attachOfficeToldFields(req, rows);
+  await attachPrepaidYearEnds(rows);
   await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req);
 }
 
@@ -29220,7 +29229,7 @@ router.post('/generate-report', async (req, res) => {
     const crypto = require('crypto');
     const { buildReportCopyContext } = require('../services/service-report/report-copy-context');
     const {
-      scheduledServiceId, lawnAssessmentId, customerName, serviceType, technicianName, serviceDate, arrivalTime,
+      scheduledServiceId, customerName, serviceType, technicianName, serviceDate, arrivalTime,
       serviceNotes: rawServiceNotes, productsApplied, products,
       areasServiced, actionsCompleted, observations: rawObservations, recommendations: rawRecommendations,
       customerInteraction, customerConcern, pestActivityRating, photoCount,
@@ -29306,27 +29315,6 @@ router.post('/generate-report', async (req, res) => {
     // visit input and may open generation (never the summary alone, and
     // never without at least one caption — matches the labeled grounding
     // block below, which only renders with captions present).
-    // A confirmed photo-scored lawn assessment is substantive input on its
-    // own — but only a VALIDATED one (exists, tech-confirmed, linked to the
-    // authorized visit). A stale/crafted id must not open the gate for an
-    // otherwise-empty request the grounding would later reject fail-soft.
-    let hasValidLawnAssessment = false;
-    if (scheduledServiceId && lawnAssessmentId !== null) {
-      try {
-        // Explicit id → validate that exact row. Absent field (failed client
-        // lookup / legacy caller / scores-only visit) → validate the same
-        // visit-linked row the grounding fallback will use, so the documented
-        // fallback stays reachable. Explicit null (retake pending) counts as
-        // no assessment.
-        hasValidLawnAssessment = !!(await db('lawn_assessments')
-          .where({
-            ...(lawnAssessmentId ? { id: lawnAssessmentId } : {}),
-            service_id: scheduledServiceId,
-            confirmed_by_tech: true,
-          })
-          .first('id'));
-      } catch { /* fail toward not-substantive */ }
-    }
     // Typed completion findings (unified Generate action, owner 2026-08-15 —
     // the recommendations-only findings-recap draft is retired). Shape-check
     // only here; the prompt block is assembled further down ONLY after the
@@ -29411,7 +29399,6 @@ router.post('/generate-report', async (req, res) => {
       || concernText.length > 0
       || ratingNum !== null
       || typedHasFindingInput
-      || hasValidLawnAssessment
       // Provisional, like companion input: submitted promise marks keep the
       // request alive to grounding, and only marks that resolve against the
       // customer's open promises open generation (re-checked below).
@@ -29460,8 +29447,8 @@ router.post('/generate-report', async (req, res) => {
     // below restore the EXACT prior wording when the gate is off; only the
     // gate-on branch mentions TECHNICIAN PHOTO OBSERVATIONS.
     const invalidObservationsProvenanceClause = photoContentLive
-      ? 'Three narrowly scoped sources may also be used, each with its own limited provenance: tech-confirmed LAWN ASSESSMENT scores (from GROUNDING CONTEXT) are verified findings for this visit and may support their supplied deltas; TREE & SHRUB REVIEWED PHOTO SIGNALS (from GROUNDING CONTEXT) may describe reviewed visual appearances only; TECHNICIAN PHOTO OBSERVATIONS below may reference what a specific photo shows ("the photo under the kitchen sink shows droppings") but never upgrades that observation into a confirmed finding, diagnosis, or completed work beyond what the photo visibly shows. None of these three establish a diagnosis, confirmed cause, observed pest species, or completed work.'
-      : 'Two narrowly scoped sources may also be used from GROUNDING CONTEXT: tech-confirmed LAWN ASSESSMENT scores are verified findings for this visit and may support their supplied deltas; TREE & SHRUB REVIEWED PHOTO SIGNALS may describe reviewed visual appearances only, with their photo-signal provenance. Tree photo signals never establish a diagnosis, confirmed cause, observed pest species, or completed work.';
+      ? 'Two narrowly scoped sources may also be used, each with its own limited provenance: TREE & SHRUB REVIEWED PHOTO SIGNALS (from GROUNDING CONTEXT) may describe reviewed visual appearances only; TECHNICIAN PHOTO OBSERVATIONS below may reference what a specific photo shows ("the photo under the kitchen sink shows droppings") but never upgrades that observation into a confirmed finding, diagnosis, or completed work beyond what the photo visibly shows. Neither establishes a diagnosis, confirmed cause, observed pest species, or completed work.'
+      : 'One narrowly scoped source may also be used from GROUNDING CONTEXT: TREE & SHRUB REVIEWED PHOTO SIGNALS may describe reviewed visual appearances only, with their photo-signal provenance. Tree photo signals never establish a diagnosis, confirmed cause, observed pest species, or completed work.';
     const photoCountProvenanceNote = photoContentLive
       ? 'use only separately supplied TREE & SHRUB REVIEWED PHOTO SIGNALS or a TECHNICIAN PHOTO OBSERVATIONS block below, each with its own limited provenance — never infer unseen photo contents'
       : 'use only separately supplied TREE & SHRUB REVIEWED PHOTO SIGNALS with their limited provenance, never infer unseen photo contents';
@@ -30000,9 +29987,8 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
       // gate open for callers the ownership branch refused, generating a
       // generic report with none of the submitted findings.
       || primaryTypedConfirmed
-      || hasValidLawnAssessment
       || treeShrubTechFindingsGrounded
-      || Object.keys(treeShrubReviewGrounding?.scores || {}).length > 0
+      || Object.keys(treeShrubReviewGrounding?.signs || {}).length > 0
       || promptPhotoCaptions.length > 0;
     // The technician's promise marks, resolved against this customer's open
     // promises (owner "ok yes add these" 2026-10-01): with the writer rules
@@ -30033,14 +30019,6 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
     try {
       const ctx = await buildReportCopyContext({
         customerId: groundingCustomerId,
-        // Only pass the visit linkage when the caller was authorized for
-        // service grounding (groundingCustomerId is set on that same path).
-        scheduledServiceId: groundingCustomerId ? scheduledServiceId : null,
-        // The closeout sends its CURRENT confirmation state: an id grounds
-        // exactly that row; explicit null means a retake is pending (the old
-        // confirmed row is superseded — no today section); absent (legacy
-        // caller) falls back to the visit-linked lookup.
-        lawnAssessmentId: groundingCustomerId ? lawnAssessmentId : undefined,
         treeShrubReviewGrounding,
         serviceType: groundingServiceType,
         serviceLine: null, // derived from the server-side service type, not the body
@@ -30077,7 +30055,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
       });
     }
 
-    if (Object.keys(treeShrubReviewGrounding?.scores || {}).length > 0
+    if (Object.keys(treeShrubReviewGrounding?.signs || {}).length > 0
       && !contextSignals.hasTreeShrubReviewedPhotoSignals) {
       return res.status(503).json({
         error: 'Tree & shrub photo review grounding is unavailable right now — try Generate again in a moment.',
@@ -30091,37 +30069,6 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
         error: 'Tree & shrub photo review grounding is unavailable right now — try Generate again in a moment.',
         code: 'tree_shrub_review_grounding_unavailable',
         retryable: true,
-      });
-    }
-
-    // Scores-only requests live or die by the assessment grounding: when the
-    // validated assessment was the ONLY substantive input and the grounding
-    // load then failed (or resolved to retake-pending), there is nothing real
-    // to write from — reject instead of returning generic copy the closeout
-    // would cache as this visit's report.
-    const assessmentWasOnlyInput = hasValidLawnAssessment
-      && !(serviceNotes || '').trim()
-      && !productsText.length
-      && !areas.length && !actions.length && !obs.length && !recs.length
-      && !concernText.length
-      && ratingNum === null
-      // Only PROFILE-AUTHORIZED customer-facing typed input counts here —
-      // internal_only companion facts never reach the prompt, so they must
-      // not defeat the assessment-only retryable 503 (codex r30; the
-      // primary term is the confirmed flag for the same reason, r72).
-      && !(primaryTypedConfirmed || companionCustomerInput)
-      // Reviewed photo captions are substantive on their own (pre-push P2,
-      // Codex #5145 r2) — cappedPhotoCaptions is only ever non-empty when
-      // the gate is on AND at least one caption survived capping, so a gate
-      // check here would be redundant. A request grounded by captions must
-      // proceed on the photo block even when the assessment load itself
-      // fails; only a TRUE assessment-only request (no captions either)
-      // still 503s retryable.
-      && !promptPhotoCaptions.length;
-    if (assessmentWasOnlyInput && !contextSignals.hasCurrentLawnAssessment) {
-      return res.status(503).json({
-        error: 'Lawn assessment grounding is unavailable right now — try again in a moment.',
-        code: 'lawn_assessment_grounding_unavailable',
       });
     }
 
@@ -30378,18 +30325,6 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
       ...(writerRulesOn ? { maxTokens: 2000, requireSections: true, repairNote } : {}),
     });
     if (!generated.ok) {
-      // Assessment-only requests carry no structured facts the deterministic
-      // fallback can echo — generic completed-service prose without the
-      // scores must not become this visit's report. Fail retryable instead.
-      if (assessmentWasOnlyInput) {
-        logger.warn('[generate-report] both AI providers missed on an assessment-only request; refusing deterministic fallback', {
-          failures: generated.failures,
-        });
-        return res.status(503).json({
-          error: 'AI report generation is temporarily unavailable. Your existing service notes were not changed.',
-          retryable: true,
-        });
-      }
       // Under the writer rules the last-resort copy echoes only recorded
       // items the rules allow: an item with a timeframe, price, amount or
       // other forbidden term is left out rather than published, and free-text

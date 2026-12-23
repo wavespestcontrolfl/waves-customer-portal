@@ -4,7 +4,7 @@ import {
   invoicedSheetResponse,
   isProjectBackedCompletion,
   mergePostPaymentService,
-  fastCompleteSheetFor, opensTermiteInspection,
+  fastCompleteSheetFor, shortFormKindOf,
   projectReportClosed,
   shouldOpenLawnReserviceFastComplete,
   shouldOpenPestFastComplete,
@@ -250,7 +250,8 @@ describe("the invoiced-visit gate on every sheet rule", () => {
   };
   FIXTURES.termite_treatment = { ...base, completionProfile: { category: "termite", serviceKey: "termite_trenching", findingsType: "termite_treatment" } };
   FIXTURES.termite_inspection = { ...base, completionProfile: { category: "termite", serviceKey: "termite_inspection", findingsType: "termite_inspection" } };
-  const SHEET = { termite_inspection: "termite_inspection", termite_treatment: "termite_treatment", pest: "pest", specialty_typed: "pest", specialty_lane: "pest", lawn: "lawn", lawn_reservice: "lawn_reservice", tree_shrub: "tree_shrub" };
+  FIXTURES.rodent_trapping = { ...base, completionProfile: { category: "rodent", serviceKey: "rodent_trapping", findingsType: "rodent_trapping" } };
+  const SHEET = { rodent_trapping: "rodent_trapping", termite_inspection: "termite_inspection", termite_treatment: "termite_treatment", pest: "pest", specialty_typed: "pest", specialty_lane: "pest", lawn: "lawn", lawn_reservice: "lawn_reservice", tree_shrub: "tree_shrub" };
   const MARKERS = {
     completionInvoiceAlreadySent: true,
     checkoutInvoiceId: "inv-fixture",
@@ -306,9 +307,23 @@ describe("the termite short forms (owner 2026-12-23)", () => {
     expect(fastCompleteSheetFor(inspection)).toBe("termite_inspection");
     expect(fastCompleteSheetFor({ ...inspection, status: "completed" })).toBeNull();
     expect(fastCompleteSheetFor({ ...inspection, visitId: "v1" })).toBeNull();
-    expect([inspection, termite(), null].map(opensTermiteInspection)).toEqual([true, false, false]);
+    expect([inspection, termite(), null].map(shortFormKindOf)).toEqual(["termite_inspection", "termite_treatment", null]);
     // A saved attempt off today's route has no profile: the sheet that made it.
-    expect(opensTermiteInspection({ id: "svc", savedCompletionKind: "termite_inspection" })).toBe(true);
+    expect(shortFormKindOf({ id: "svc", savedCompletionKind: "termite_inspection" })).toBe("termite_inspection");
+  });
+
+  it("takes a trapping visit ahead of the report-flow sheet; one with sealing or cleanup, or in a group, keeps that sheet", () => {
+    const trapping = (serviceKey, row = {}) => termite(
+      { typedReportFlowEnabled: true, findingsSchema: { type: "rodent_trapping" }, ...row }, { category: "rodent", serviceKey, findingsType: "rodent_trapping" },
+    );
+    for (const key of ["rodent_trapping", "rodent_trapping_followup", "rodent_trap_check_additional", "trap_only_retainer_monthly", "trap_only_retainer_standard", "trap_only_retainer_plus"]) {
+      expect(fastCompleteSheetFor(trapping(key)), key).toBe("rodent_trapping");
+    }
+    for (const key of ["rodent_trapping_exclusion", "rodent_trapping_sanitation", "rodent_trapping_exclusion_sanitation"]) {
+      expect(fastCompleteSheetFor(trapping(key)), key).toBe("pest");
+    }
+    expect(fastCompleteSheetFor(trapping("rodent_trapping", { visitId: "v1" }))).toBe("pest");
+    expect(fastCompleteSheetFor(trapping("rodent_trapping", { status: "completed" }))).toBeNull();
   });
 
   it("leaves pre-treats, WDO, the slab certificate and grouped, project or companion visits on the full form", () => {

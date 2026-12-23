@@ -5412,23 +5412,6 @@ router.get('/', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/estimates/:id/acceptance — the recorded customer acceptance
-// (terms version + text, time, device, masked IP) for an accepted estimate.
-// Owner-only: the router's allowlist above only lets /:id and
-// /:id/schedule-source through to staff. 404 when there is no record
-// (staff "Mark Won" writes none).
-router.get('/:id/acceptance', async (req, res, next) => {
-  try {
-    const estimate = await db('estimates').where({ id: req.params.id }).first();
-    if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
-    // Strict: a failed read (or a record terms_version promises but the table lacks) is a server
-    // error, never the 404 that means no acceptance record was ever committed.
-    const record = await require('../services/estimate-acceptance-record').acceptanceRecordForEstimate(estimate, { strict: true });
-    if (!record) return res.status(404).json({ error: 'No acceptance record for this estimate' });
-    res.json({ acceptance: record });
-  } catch (err) { next(err); }
-});
-
 // GET /api/admin/estimates/:id/pricing-audit — explain stored price, protocol,
 // inventory COGS, and margin by estimate line.
 router.get('/:id/pricing-audit', async (req, res, next) => {
@@ -6341,6 +6324,21 @@ router.get('/:id/proposal.pdf', async (req, res, next) => {
       // accepted document is never produced without its record).
       acceptance: await acceptanceRecordForEstimate(estimate, { strict: true }),
     });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/estimates/:id/accepted — what the customer agreed to, how it was accepted and what they are billed
+// now (services/accepted-estimate-view.js). Prices read the lane the staff PDF reads: as sent, when a send froze one.
+router.get('/:id/accepted', async (req, res, next) => {
+  try {
+    const estimate = await db('estimates').where({ id: req.params.id }).first();
+    if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
+    if (estimate.status !== 'accepted') return res.status(409).json({ error: 'This estimate has not been accepted.' });
+    const billing = require('../services/estimate-proposal-billing');
+    const sent = parseEstimateData(estimate.estimate_data)?.sendSnapshot?.pricingBundle;
+    const context = await (sent ? billing.resolveFrozenBillingContext : billing.resolveProposalBillingContext)(estimate);
+    const { acceptedEstimateView } = require('../services/accepted-estimate-view');
+    res.json(await acceptedEstimateView(estimate, await adminPdfBillingOptions(billing, estimate, context)));
   } catch (err) { next(err); }
 });
 
