@@ -63,7 +63,7 @@ Set his "Ramp extra minutes" on the Team row (added to each stop while he is new
 - It refuses to write until he is bookable. If he is made bookable before Jan 18, mark him out for the remaining ride-along days first.
 
 ## Hold Until the Owner Approves
-- `GATE_DYNAMIC_SALES_LADDER` (5–15% sales commission ladder, owner flip only): decide before Jan 1. While it is off, a checked sale accepted on or after Jan 1, 2027 locks a flat 5%, and existing sales never reprice. Flip it only after the shadow checks pass, the annual prepayment split is reconciled, and the written start date and notice reference are saved in `tech_rewards.sales_pilot` (see "Commission pilot" in `docs/gates-and-env.md`).
+- `GATE_DYNAMIC_SALES_LADDER` (5–15% sales commission ladder, owner flip only): the owner chose the ladder over a flat 5% on 2026-12-23. Not flipped yet. While it is off, a checked sale accepted on or after Jan 1, 2027 locks a flat 5%, and existing sales never reprice. Check sales on Staff > Pay > Rewards. Do not check a technician's third recurring sale while it is off. Flip it only after the shadow checks pass, the owner confirms the yearly prepaid split matches the offer letter, and the written start date and notice reference are saved in `tech_rewards.sales_pilot` (see "Commission pilot" in `docs/gates-and-env.md`).
 - `GATE_TECH_ESTIMATES`: off until paid property-lookup spend is explicitly approved for Tech #2 field quoting.
 - `GATE_TECH_BILLING`: off until the owner turns it on and ticks "Can handle billing".
 - `GATE_TECH_TRUCK_PHOTO_CHECK`: paid AI vision spend.
