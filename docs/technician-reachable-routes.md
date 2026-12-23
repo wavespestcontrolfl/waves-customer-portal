@@ -123,6 +123,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/dispatch/:serviceId/status` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tech-rating-allowed` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tech-tips` | admin-dispatch |
+| GET | `/api/admin/dispatch/:serviceId/termite-treatment/fast-context` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/tree-shrub/assess-preview` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tree-shrub/fast-context` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/typed-facts` | admin-dispatch |
