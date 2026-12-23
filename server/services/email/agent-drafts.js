@@ -17,7 +17,7 @@ const IN_GMAIL_SQL = "emails.draft_gmail_id !~ '^(pending|reconciled_|refused_|a
 // We wrote back to this sender after their email. A forward to a colleague is no answer.
 const ANSWERED_SQL = `EXISTS (SELECT 1 FROM emails AS sent WHERE sent.gmail_thread_id = emails.gmail_thread_id
   AND sent.received_at > emails.received_at AND ${hasLabelSql('SENT').replace('label_ids', 'sent.label_ids')}
-  AND ARRAY[NULLIF(lower(emails.from_address), ''), NULLIF(lower(emails.reply_to), '')] && regexp_split_to_array(lower(sent.to_address), '[\\s<>,;"()]+'))`;
+  AND ARRAY[NULLIF(lower(emails.from_address), ''), NULLIF(lower(emails.reply_to), '')] && regexp_split_to_array(lower(concat_ws(' ', sent.to_address, sent.cc_address, sent.bcc_address)), '[\\s<>,;"()]+'))`;
 const OLD_SQL = `emails.draft_claimed_at < now() - interval '${KEEP_DAYS} days'`;
 const QUEUED_SQL = "EXISTS (SELECT 1 FROM scheduled_emails AS queued WHERE queued.reply_email_id = emails.id AND queued.status IN ('scheduled', 'sending'))";
 const DRAFT_READY_SQL = `COALESCE(${IN_GMAIL_SQL} AND NOT ${OLD_SQL} AND NOT ${ANSWERED_SQL} AND NOT ${QUEUED_SQL}, false)`;
@@ -36,16 +36,18 @@ async function liveDraft(draftId) {
 // The reply box gets the words alone, with a blank line between paragraphs: the signature goes on when the reply is sent.
 const SIGNATURE_ON_RE = /<div[^>]*class="[^"]*gmail_(?:signature|quote)[\s\S]*$/i;
 
-// The waiting draft's text, with any edit made in Gmail. '' when there is none, or Gmail cannot be read.
-async function readyDraftText(emailId) {
+// The waiting draft's text, with any edit made in Gmail, and the names of files a person added there, which stay there.
+// No text when there is no draft, or Gmail cannot be read.
+async function readyDraft(emailId) {
   try {
     const row = await db('emails').where({ id: emailId }).whereRaw(DRAFT_READY_SQL).first('draft_gmail_id');
     const draft = row && await liveDraft(row.draft_gmail_id);
-    if (!draft) return '';
-    return (draft.body_html ? htmlToPlainText(draft.body_html.replace(SIGNATURE_ON_RE, '').replace(/<\/p>/gi, '<br><br></p>')) : draft.body_text).trim();
+    if (!draft) return { text: '', files: [] };
+    const text = (draft.body_html ? htmlToPlainText(draft.body_html.replace(SIGNATURE_ON_RE, '').replace(/<\/p>/gi, '<br><br></p>')) : draft.body_text).trim();
+    return { text, files: draft.attachments.map((file) => file.filename) };
   } catch (err) {
     logger.warn(`[agent-drafts] waiting draft not read (email ${emailId}): ${err.message}`);
-    return '';
+    return { text: '', files: [] };
   }
 }
 
@@ -89,4 +91,4 @@ async function sweepAgentDrafts() {
   return counts;
 }
 
-module.exports = { DRAFT_READY_SQL, readyDraftText, sweepAgentDrafts };
+module.exports = { DRAFT_READY_SQL, readyDraft, sweepAgentDrafts };

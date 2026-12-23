@@ -88,7 +88,7 @@ async function main() {
         else if (api.endsWith('/star')) { if (mail && !state.fail.has(api)) mail.is_starred = !mail.is_starred; body = { is_starred: mail?.is_starred }; }
         else if (/\/(archive|trash)$/.test(api)) { if (!state.fail.has(api)) state.emails = state.emails.filter((message) => message.id !== id); body = { success: true }; }
         else if (api.endsWith('/reclassify')) body = { classification: { category: 'customer_request', person_name: 'Avery Sample', urgency: 'normal' } };
-        else if (api.endsWith('/ai-draft')) { await state.draftHold; body = { reply_draft: 'Thanks for checking. We will review the access notes before your appointment.', check: ['$39', 'Jan 2'] }; }
+        else if (api.endsWith('/ai-draft')) { await state.draftHold; body = { reply_draft: 'Thanks for checking. We will review the access notes before your appointment.', check: ['$39', 'Jan 2'], files_in_gmail: ['Access notes.pdf'] }; }
         else if (api.includes('/attachment/')) return route.fulfill({ contentType: 'application/pdf', body: 'Synthetic attachment' });
         else { if (mail) mail.is_read = true; body = mail || { error: 'Message not found' }; status = mail ? 200 : 404; }
       }
@@ -757,6 +757,7 @@ async function main() {
             await shot(page, `theme-reply-${width}-${theme}`);
             await page.getByRole('button', { name: 'AI draft', exact: true }).click();
             await page.getByText(/records: \$39, Jan 2\./).waitFor();
+            await page.getByText('Only in the Gmail draft, not in this reply: Access notes.pdf').waitFor();
             await geometry(page, `AI draft ${width} ${theme}`);
             await shot(page, `theme-ai-draft-${width}-${theme}`);
             await page.getByRole('button', { name: 'Undo AI draft', exact: true }).click();

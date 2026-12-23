@@ -16,12 +16,12 @@ jest.mock('../services/email/gmail-client', () => ({
   getDraft: jest.fn(async (id) => {
     if (id === 'r-down') throw new Error('Gmail is down');
     if (!mockDrafts.has(id)) throw Object.assign(new Error('Not found'), { code: 404 });
-    return { label_ids: ['DRAFT'], gmail_id: `${id}-message`, mime_type: 'text/html', received_at: new Date(), body_html: '', body_text: '', ...mockDrafts.get(id) };
+    return { label_ids: ['DRAFT'], gmail_id: `${id}-message`, mime_type: 'text/html', received_at: new Date(), body_html: '', body_text: '', attachments: [], ...mockDrafts.get(id) };
   }),
   deleteDraft: jest.fn(async (id) => { mockDrafts.delete(id); }),
 }));
 
-const { DRAFT_READY_SQL, readyDraftText, sweepAgentDrafts } = require('../services/email/agent-drafts');
+const { DRAFT_READY_SQL, readyDraft, sweepAgentDrafts } = require('../services/email/agent-drafts');
 
 const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
@@ -32,7 +32,7 @@ const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
     await mockConn.raw('CREATE SCHEMA ??', [schema]);
     await mockConn.schema.createTable('emails', (t) => {
       t.uuid('id').primary().defaultTo(mockConn.raw('gen_random_uuid()'));
-      t.string('gmail_thread_id'); t.string('from_address'); t.string('reply_to'); t.string('to_address'); t.jsonb('label_ids');
+      t.string('gmail_thread_id'); t.string('from_address'); t.string('reply_to'); t.string('to_address'); t.string('cc_address'); t.string('bcc_address'); t.jsonb('label_ids');
       t.text('draft_gmail_id'); t.timestamp('draft_claimed_at', { useTz: true }); t.timestamp('received_at', { useTz: true }); t.timestamp('updated_at', { useTz: true });
     });
     await require('../models/migrations/20261223150000_emails_draft_message_id').up(mockConn);
@@ -54,7 +54,7 @@ const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
     }).returning('*');
     return email;
   };
-  const wrote = (email, to) => mockConn('emails').insert({ gmail_thread_id: email.gmail_thread_id, from_address: 'us@waves.example', to_address: to, label_ids: JSON.stringify(['SENT']), received_at: new Date() });
+  const wrote = (email, to, cc = '') => mockConn('emails').insert({ gmail_thread_id: email.gmail_thread_id, from_address: 'us@waves.example', to_address: to, cc_address: cc, label_ids: JSON.stringify(['SENT']), received_at: new Date() });
   const ready = async (email) => (await mockConn('emails').where({ id: email.id }).first(mockConn.raw(`${DRAFT_READY_SQL} AS ready`))).ready;
   const stateOf = async (email) => (await mockConn('emails').where({ id: email.id }).first('draft_gmail_id')).draft_gmail_id;
 
@@ -73,7 +73,8 @@ const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
     const answered = await drafted(); await wrote(answered, 'Pat <PAT@sender.example>');
     const relayed = await drafted({ from_address: 'form@relay.example', reply_to: 'lee@home.example' }); await wrote(relayed, 'lee@home.example');
     const forwarded = await drafted({ from_address: 'ann@home.example', reply_to: '' }); await wrote(forwarded, 'Jo Ann <joann@home.example>, ');
-    expect([await ready(answered), await ready(relayed), await ready(forwarded)]).toEqual([false, false, true]);
+    const copied = await drafted(); await wrote(copied, 'new@other.example', 'Pat <pat@sender.example>');
+    expect([await ready(answered), await ready(relayed), await ready(copied), await ready(forwarded)]).toEqual([false, false, false, true]);
     await sweepAgentDrafts();
     expect([await stateOf(answered), await stateOf(relayed), await stateOf(forwarded)]).toEqual(['draft_removed', 'draft_removed', forwarded.draft_gmail_id]);
     expect([...mockDrafts.keys()]).toEqual([forwarded.draft_gmail_id]);
@@ -109,14 +110,14 @@ const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
     const email = await drafted({ draft_gmail_id: 'r-down', draft_claimed_at: daysAgo(31) });
     await expect(sweepAgentDrafts()).rejects.toThrow('1 draft(s) not checked');
     expect(await stateOf(email)).toBe('r-down');
-    expect(await readyDraftText(email.id)).toBe('');
+    expect(await readyDraft(email.id)).toEqual({ text: '', files: [] });
   });
 
-  test('the reply box gets the words, with a Gmail edit, and not the signature', async () => {
+  test('the reply box gets the words, with a Gmail edit and the names of files added there, and not the signature', async () => {
     const signature = '<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><b>Waves Pest Control</b></div>';
-    const email = await drafted({}, { gmail_id: 'changed-by-a-person', body_html: `<p>Hi Pat,</p><p>We&#39;ll call you.<br/>Thanks</p>${signature}` });
-    expect(await readyDraftText(email.id)).toBe("Hi Pat,\n\nWe'll call you.\nThanks");
+    const email = await drafted({}, { gmail_id: 'changed-by-a-person', body_html: `<p>Hi Pat,</p><p>We&#39;ll call you.<br/>Thanks</p>${signature}`, attachments: [{ filename: 'Quote.pdf' }] });
+    expect(await readyDraft(email.id)).toEqual({ text: "Hi Pat,\n\nWe'll call you.\nThanks", files: ['Quote.pdf'] });
     await wrote(email, 'pat@sender.example');
-    expect(await readyDraftText(email.id)).toBe('');
+    expect(await readyDraft(email.id)).toEqual({ text: '', files: [] });
   });
 });

@@ -20,8 +20,9 @@ import ScheduleSendMenu from "./ScheduleSendMenu";
 import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 
 // What the AI wrote replaces the text in the box, so words typed before it can come back.
-function DraftLoaded({ draft: { check, replyId, typed }, editor, disabled }) {
+function DraftLoaded({ draft: { check, replyId, typed, files_in_gmail: files }, editor, disabled }) {
   return <>
+    {files?.length > 0 && <ActionFeedback error className="mt-2">Only in the Gmail draft, not in this reply: {files.join(", ")}. Attach it here, or send the draft from Gmail.</ActionFeedback>}
     <ActionFeedback className="mt-2">
       AI draft loaded. {check?.length > 0 ? `Check before sending, not in this conversation or our records: ${check.join(", ")}.` : "Review and edit it before sending."}
     </ActionFeedback>

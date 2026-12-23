@@ -48,7 +48,7 @@ jest.setTimeout(30000);
     await database.schema.createTable('emails', (t) => {
       t.uuid('id').primary().defaultTo(database.raw('gen_random_uuid()'));
       ['gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'reply_to', 'subject', 'snippet', 'classification', 'auto_action', 'draft_gmail_id'].forEach((name) => t.string(name));
-      ['to_address', 'cc_address', 'body_text', 'body_html'].forEach((name) => t.text(name));
+      ['to_address', 'cc_address', 'bcc_address', 'body_text', 'body_html'].forEach((name) => t.text(name));
       ['has_attachments', 'is_read', 'is_starred', 'is_archived'].forEach((name) => t.boolean(name).defaultTo(false));
       ['extracted_data', 'label_ids'].forEach((name) => t.jsonb(name));
       ['customer_id', 'expense_id'].forEach((name) => t.uuid(name));

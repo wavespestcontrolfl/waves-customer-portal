@@ -14,7 +14,7 @@ const { receiveFile, storeFile, chosenFiles } = require('../services/email/email
 const { applyListSearch } = require('../services/list-search-sql');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { hasLabelSql, NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
-const { DRAFT_READY_SQL, readyDraftText } = require('../services/email/agent-drafts');
+const { DRAFT_READY_SQL, readyDraft } = require('../services/email/agent-drafts');
 const logger = require('../services/logger');
 const { publicPortalUrl } = require('../utils/portal-url');
 const { parseETDateTime, etParts, etDateString, etWallClockOccurrences } = require('../utils/datetime-et');
@@ -713,11 +713,13 @@ router.get('/stats', async (req, res) => {
 // ============================================
 
 // `useReady`: the draft the email agent already saved for this email, if one waits, instead of a new one.
+// `files_in_gmail` names the files added to that draft in Gmail: the reply does not carry them.
 router.post('/message/:id/ai-draft', async (req, res) => {
   try {
     const { draftEmailReply } = require('../services/intelligence-bar/email-tools');
-    const result = await draftEmailReply(req.params.id, null, null, req.body.instructions, [], req.body.useReady === true ? await readyDraftText(req.params.id) : '');
-    res.json(result);
+    const ready = req.body.useReady === true ? await readyDraft(req.params.id) : { text: '', files: [] };
+    const result = await draftEmailReply(req.params.id, null, null, req.body.instructions, [], ready.text);
+    res.json({ ...result, files_in_gmail: ready.files });
   } catch (err) {
     logger.error(`[email] AI draft error: ${err.message}`);
     res.status(500).json({ error: err.message });
