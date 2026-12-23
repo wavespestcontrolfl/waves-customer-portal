@@ -27,7 +27,8 @@ const CUSTOMER_ANSWERED_SQL = 'bridged_at IS NOT NULL AND ('
   + "(metadata->'customer_leg'->>'status' = 'completed' AND CASE WHEN metadata->'customer_leg'->>'duration_seconds' ~ '^[0-9]+$'"
   + " THEN (metadata->'customer_leg'->>'duration_seconds')::numeric > 0 ELSE FALSE END)"
   + " OR (metadata->'customer_leg' IS NULL AND recording_duration_seconds > 0 AND (recording_sid IS NOT NULL OR recording_url IS NOT NULL)))";
-// The list only compares a call with an open of the last 48 h; 30 days bounds the scan.
+// How far back a call is read: 30 days, or back to the send of the oldest open quote on the page. A quote can stay open
+// for months, and the call that answered it must not age out and bring its Follow up button back.
 const CALL_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
 
 // The phone a call_log.to_phone would hold for this estimate's customer, or null.
@@ -43,7 +44,7 @@ function callLogPhoneFor(estimate) {
  * @param {Array} estimates    estimates rows (snake_case columns)
  * @param {number} [nowMs]    clock, for tests
  * @returns {Promise<Map<string, Date|string|null>>} estimate id -> newest connected outbound call
- *   time in the last 30 days; only SENT and VIEWED rows with a callable phone are looked up, others are absent.
+ *   time (CALL_LOOKBACK_MS says how far back); only SENT and VIEWED rows with a callable phone are looked up, others are absent.
  */
 async function lastCalledAtByEstimateId(database, estimates, nowMs = Date.now()) {
   const out = new Map();
@@ -55,12 +56,13 @@ async function lastCalledAtByEstimateId(database, estimates, nowMs = Date.now())
   }
   if (!phoneByEstimate.size) return out;
   const phones = [...new Set(phoneByEstimate.values())];
+  const sentTimes = estimates.filter((e) => phoneByEstimate.has(e.id) && e.sent_at).map((e) => new Date(e.sent_at).getTime());
   // A voice-agent sandbox call is a test, never a call to the customer.
   const rows = await whereNotSandboxCall(database('call_log'))
     .where({ direction: 'outbound' })
     .whereIn('to_phone', phones)
     .whereRaw(CUSTOMER_ANSWERED_SQL)
-    .where('created_at', '>=', new Date(nowMs - CALL_LOOKBACK_MS))
+    .where('created_at', '>=', new Date(Math.min(nowMs - CALL_LOOKBACK_MS, ...sentTimes)))
     .groupBy('to_phone')
     .select('to_phone')
     .max({ last_called_at: 'created_at' });
@@ -76,7 +78,8 @@ const STAFF_FOLLOW_UP_ENTRY_POINTS = ['admin_estimate_follow_up', 'admin_estimat
 /**
  * What staff already did about each estimate, for the page's "is this handled" rules (owner 2026-12-23): the newest
  * follow-up text staff sent from it, and whether its own visit is booked. A booked visit is one that names the
- * estimate (either link), is on the calendar or done, and is not a Waves Assessment, which sells nothing.
+ * estimate (either link), is on the calendar or done, and is not a Waves Assessment, which sells nothing. A pending
+ * visit with no time is not booked: accepting a quote creates one, and it still needs scheduling.
  *
  * @param {Function} database  knex-like handle
  * @param {Array<{id: string, estimate_data?: object|string}>} estimates  estimates rows
@@ -101,6 +104,7 @@ async function handledByEstimateId(database, estimates) {
       database('scheduled_services as ss')
         .leftJoin('services as sv', 'sv.id', 'ss.service_id')
         .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', TERMINAL_UNBOOKED_STATUSES))
+        .where((s) => s.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start'))
         .where((s) => s.whereIn('ss.source_estimate_id', ids).orWhereIn('ss.id', [...estimateByVisitId.keys()])),
       'ss',
       'sv',

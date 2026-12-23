@@ -613,7 +613,7 @@ describe('what would help a still-deciding customer', () => {
     expect(onList(stored(0.2, { status: 'accepted' }), { stillDeciding: told })).toBe(false);
   });
 
-  // The call read goes back 30 days, so an old reason can look unanswered. It must not skip the wait for a new open.
+  // Nobody may have logged how an old reason was answered. It must not skip the wait for a new open.
   test('the skip lasts 48 h from the reason: after that a new open follows the plain rule', () => {
     const old = { reason: 'person', at: ago(60) };
     expect(onList(stored(0.5), { stillDeciding: old })).toBe(false);

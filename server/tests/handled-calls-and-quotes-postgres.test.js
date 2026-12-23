@@ -15,7 +15,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const logger = require('../services/logger');
 const { listHeldVisits } = require('../services/call-held-visits');
-const { handledByEstimateId } = require('../services/estimate-call-list');
+const { handledByEstimateId, lastCalledAtByEstimateId } = require('../services/estimate-call-list');
 const { etDateString } = require('../utils/datetime-et');
 
 const SKIP = !process.env.DATABASE_URL;
@@ -133,9 +133,28 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
     const cancelled = await quote(id, { status: 'accepted' });
     const assessed = await quote(id, { status: 'accepted', data: { scheduled_service_id: await visit(id, { service_type: 'Waves Assessment' }) } });
     const none = await quote(id, { status: 'accepted' });
+    const [noTime, timed] = [await quote(id, { status: 'accepted' }), await quote(id, { status: 'accepted' })];
     await visit(id, { source_estimate_id: booked });
     await visit(id, { source_estimate_id: cancelled, status: 'cancelled' });
+    await visit(id, { source_estimate_id: noTime, status: 'pending' });
+    await visit(id, { source_estimate_id: timed, status: 'pending', window_start: '09:00' });
     const handled = await handledByEstimateId(mockTrx, await mockTrx('estimates').where({ customer_id: id }));
-    expect([booked, done, cancelled, assessed, none].map((q) => handled.get(q).visitBooked)).toEqual([true, true, false, false, false]);
+    expect([booked, done, cancelled, assessed, none, noTime, timed].map((q) => handled.get(q).visitBooked))
+      .toEqual([true, true, false, false, false, false, true]);
+  });
+
+  test('an answered call after a quote sent months ago is still found; one before every send is not', async () => {
+    const id = await customer();
+    const answered = (daysAgo) => mockTrx('call_log').insert({
+      id: randomUUID(), customer_id: id, direction: 'outbound', from_phone: '+12025550100', to_phone: '+12025550123',
+      created_at: hours(-24 * daysAgo), bridged_at: hours(-24 * daysAgo),
+      metadata: JSON.stringify({ customer_leg: { status: 'completed', duration_seconds: 90 } }),
+    });
+    const old = await quote(id, { sent_at: hours(-24 * 90), customer_phone: '+12025550123' });
+    const read = async () => (await lastCalledAtByEstimateId(mockTrx, await mockTrx('estimates').where({ id: old }), now.getTime())).get(old);
+    await answered(120);
+    expect(await read()).toBeNull();
+    await answered(60);
+    expect(await read()).toEqual(hours(-24 * 60));
   });
 });

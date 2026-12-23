@@ -75,8 +75,8 @@ function isCallableEstimate(estimate) {
 // A customer who sent a reason under "What would help you decide?" (stillDeciding) skips the 2h wait: that wait gives
 // a customer time to book alone, and this one has said what they need. The row shows at once and stays until someone
 // answers the reason (a call, a follow-up or an outcome after it) or 48h pass since the last touch. The skip itself
-// lasts 48h from the reason: an older reason is not a pending request (the call read goes back 30 days only, so an
-// old reason could look unanswered), and a later open then follows the plain 2h rule.
+// lasts 48h from the reason: an older reason is not a pending request (nobody may have logged how it was
+// answered), and a later open then follows the plain 2h rule.
 function isCallTodayEstimate(estimate, nowMs = Date.now()) {
   if (!isCallableEstimate(estimate) || estimate.callOutcomeUnknown) return false;
   const last = lastEngagementMs(estimate);
