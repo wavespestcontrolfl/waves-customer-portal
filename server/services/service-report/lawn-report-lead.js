@@ -81,7 +81,7 @@ const TECH_PARAGRAPH_LABEL_WORDS = 3;
 const LEAD_FIELDS = {
   headline: (lead) => [lead.headline],
   why: (lead) => [lead.why],
-  sinceLast: (lead) => lead.sinceLastBudgetLines || (lead.sinceLast && Array.isArray(lead.sinceLast.lines) ? lead.sinceLast.lines : []),
+  sinceLast: (lead) => (lead.sinceLast && Array.isArray(lead.sinceLast.lines) ? lead.sinceLast.lines : []),
   applied: (lead) => [lead.applied],
   techParagraph: (lead) => [lead.techParagraph],
   whatToExpect: (lead) => [lead.whatToExpect],
@@ -171,21 +171,14 @@ function deriveNext(reportV2, topIssue, bannerPresent) {
 function deriveSinceLast(copy) {
   const priorDate = copy && /^\d{4}-\d{2}-\d{2}$/.test(String(copy.priorDate || '')) ? copy.priorDate : null;
   if (!priorDate) return null;
-  const clipped = (list) => (Array.isArray(list) ? list : []).map(clean).filter(Boolean);
-  const lines = clipped(copy.lines);
-  // Lighting: `budgetLines` is the block gate-off would have printed. The
-  // word cap runs over IT, so withheld lines still take their room and the lines
-  // that survive are exactly gate-off's survivors minus the withheld ones.
-  const budget = copy.budgetLines ? clipped(copy.budgetLines) : [...lines];
-  while (budget.length && budget.reduce((sum, line) => sum + countWords(line), 0) > FIELD_WORD_CAPS.sinceLast) budget.pop();
-  const kept = lines.filter((line) => budget.includes(line));
-  return { priorDate, lines: kept, budget };
+  const lines = (Array.isArray(copy.lines) ? copy.lines : []).map(clean).filter(Boolean);
+  while (lines.length && lines.reduce((sum, line) => sum + countWords(line), 0) > FIELD_WORD_CAPS.sinceLast) lines.pop();
+  return lines.length ? { priorDate, lines } : null;
 }
 
 function dropField(lead, field) {
   if (OPTIONAL_FIELDS.has(field)) {
     delete lead[field];
-    if (field === 'sinceLast') delete lead.sinceLastBudgetLines;
   } else {
     lead[field] = null;
   }
@@ -222,8 +215,8 @@ function deriveLawnLead(reportV2, { sinceLast = null, copyV6 = null, rainfastWat
   const topIssue = topIssueOf(reportV2);
   const v6 = v6CopyOf(copyV6);
   const lead = {
-    headline: pick([v6 && v6.headline, snapshot.statusHeadline], bannerPresent),
-    why: pick([snapshot.rootCause, snapshot.scoreExplanation], bannerPresent),
+    headline: pick([snapshot.statusHeadline], bannerPresent),
+    why: pick([snapshot.rootCause], bannerPresent),
     // What Waves applied is a statement of record, not watering advice: a
     // product summary that says "watered in" keeps its place in the lead.
     // With the v6 copy the applied line is ONLY its fixed sentence: the
@@ -238,12 +231,7 @@ function deriveLawnLead(reportV2, { sinceLast = null, copyV6 = null, rainfastWat
   }
   lead.yourPart = lead.yourPart.filter((task) => countWords(task) <= FIELD_WORD_CAPS.yourPart);
   const since = deriveSinceLast(sinceLast);
-  if (since && since.lines.length) lead.sinceLast = { priorDate: since.priorDate, lines: since.lines };
-  // The region budget counts the block gate-off would have printed (see deriveSinceLast).
-  // Non-enumerable: no payload key, and it is absent unless the light rules withheld a line.
-  if (since && since.budget.length !== since.lines.length) {
-    Object.defineProperty(lead, 'sinceLastBudgetLines', { value: since.budget, writable: true, configurable: true, enumerable: false });
-  }
+  if (since) lead.sinceLast = since;
   // Approved expectation sentences and the fixed watching line: under a
   // banner the same wording test that guards every lead field applies, and a
   // field over its cap is left out whole.

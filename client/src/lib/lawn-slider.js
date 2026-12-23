@@ -1,5 +1,4 @@
-// Pure frame selection helpers shared by LawnProgressionSlider (web report)
-// and BeforeAfterSlider (customer portal).
+// Pure frame selection helpers for ProgressSliderCard (web reports and customer portal).
 
 export function pickFrameSrc(frame, fallbackUrl, showLightMatched) {
   if (!frame) return fallbackUrl || null;
@@ -13,17 +12,17 @@ export function formatFrameMeta(frame, includeLabel = false) {
   return parts.filter(Boolean).join(' · ');
 }
 
-export function resolveProgressionSelection(frames, { selectedBeforeIdx = null, defaultBeforeIndex = null, showLightMatched = true, print = false } = {}) {
+export function resolveProgressionSelection(frames, { selectedBeforeIdx = null, showLightMatched = true, print = false } = {}) {
   const list = Array.isArray(frames) ? frames.filter((f) => f && f.url) : [];
   if (list.length < 2) return null;
   const priors = list.slice(0, -1);
   const flaggedIdx = priors.findIndex((f) => f.isDefaultBaseline);
-  const rawDefault = defaultBeforeIndex != null ? defaultBeforeIndex : (flaggedIdx >= 0 ? flaggedIdx : 0);
-  const defaultIdx = Math.min(Math.max(0, rawDefault), priors.length - 1);
+  const defaultIdx = Math.max(0, flaggedIdx);
   const activeIdx = selectedBeforeIdx != null && selectedBeforeIdx >= 0 && selectedBeforeIdx < priors.length ? selectedBeforeIdx : defaultIdx;
-  const before = print ? list[0] : priors[activeIdx];
+  const before = priors[activeIdx];
   const after = list[list.length - 1];
-  const hasLightMatch = !print && Boolean(before.lightMatchedUrl || after.lightMatchedUrl);
+  // Both photos corrected or neither: one corrected beside one untouched is not a fair comparison (owner 2026-12-22).
+  const hasLightMatch = !print && Boolean(before.lightMatchedUrl && after.lightMatchedUrl);
   const useLm = hasLightMatch && showLightMatched;
   return {
     priors,
@@ -34,4 +33,9 @@ export function resolveProgressionSelection(frames, { selectedBeforeIdx = null, 
     beforeSrc: pickFrameSrc(before, null, useLm),
     afterSrc: pickFrameSrc(after, null, useLm),
   };
+}
+
+// A report photo list without the photo the slider above already shows (the server flags it), so it is not shown twice.
+export function outsideSlider(photos) {
+  return (Array.isArray(photos) ? photos : []).filter((p) => p && p.url && !p.inSlider);
 }

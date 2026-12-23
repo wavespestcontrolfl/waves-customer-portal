@@ -80,124 +80,24 @@ const PRIOR_ROW = {
   stress_damage: 80, fungus_control: 88, thatch_level: 70,
 };
 
-describe('buildReportCopyContext lawn assessment grounding', () => {
-  test('visit-linked assessment renders the four reviewed categories with deltas', async () => {
-    const knex = makeKnexStub({ customers: [CUSTOMER], linked: TODAY_ROW, prior: PRIOR_ROW });
+describe('the report writer is given no lawn score (owner 2026-12-22)', () => {
+  test.each([
+    ['this visit and the last one were scored', { linked: TODAY_ROW, prior: PRIOR_ROW }],
+    ['only an earlier visit was scored', { prior: PRIOR_ROW }],
+  ])('%s: no score, change or saved observation is read or sent', async (_name, rows) => {
+    const linked = rows.linked && { ...rows.linked, observations: 'Possible gray leaf spot near the mailbox.' };
+    const knex = makeKnexStub({ customers: [CUSTOMER], ...rows, linked });
     const { contextText, signals } = await buildReportCopyContext({
       customerId: 'c1',
-      scheduledServiceId: 'svc-1',
       serviceType: 'Monthly Lawn Care Service',
-      serviceDate: '2026-07-28',
-      knex,
-    });
-    expect(contextText).toContain('LAWN ASSESSMENT (photo-scored for THIS VISIT');
-    expect(contextText).toContain('turf density 72/100 (+8 vs Jun 20, 2026)');
-    expect(contextText).toContain('color health 64/100 (+6 vs Jun 20, 2026)');
-    // stress/damage comes from the tech-reviewed consolidated score, not the
-    // raw fungus/thatch sub-reads.
-    expect(contextText).toContain('stress/damage control 85/100 (+5 vs Jun 20, 2026)');
-    expect(contextText).not.toContain('fungus control');
-    expect(contextText).not.toContain('thatch');
-    // Unchanged categories carry no delta suffix.
-    expect(contextText).toContain('weed control 81/100,');
-    expect(signals.hasLawnAssessment).toBe(true);
-  });
-
-  test('without a scheduledServiceId there is no today section — prior renders as history', async () => {
-    const knex = makeKnexStub({ customers: [CUSTOMER], prior: PRIOR_ROW });
-    const { contextText } = await buildReportCopyContext({
-      customerId: 'c1',
-      serviceType: 'Monthly Lawn Care Service',
-      serviceDate: '2026-07-28',
-      knex,
-    });
-    expect(contextText).toContain('LAST LAWN ASSESSMENT (photo-scored Jun 20, 2026');
-    expect(contextText).toContain('NOT this visit');
-    expect(contextText).not.toContain('photo-scored for THIS VISIT');
-  });
-
-  test('a baseline visit suppresses deltas against superseded history', async () => {
-    const knex = makeKnexStub({ customers: [CUSTOMER], linked: { ...TODAY_ROW, is_baseline: true }, prior: PRIOR_ROW });
-    const { contextText } = await buildReportCopyContext({
-      customerId: 'c1',
-      scheduledServiceId: 'svc-1',
-      serviceType: 'Monthly Lawn Care Service',
-      serviceDate: '2026-07-28',
-      knex,
-    });
-    expect(contextText).toContain('baseline visit — no comparison');
-    expect(contextText).toContain('turf density 72/100');
-    expect(contextText).not.toContain('vs Jun 20, 2026');
-  });
-
-  test('unscored categories are omitted, never rendered as 0/100', async () => {
-    const knex = makeKnexStub({ customers: [CUSTOMER], linked: { service_date: '2026-07-28', is_baseline: false, turf_density: 72, weed_suppression: null, color_health: '', stress_damage: null, fungus_control: null, thatch_level: null } });
-    const { contextText } = await buildReportCopyContext({
-      customerId: 'c1',
-      scheduledServiceId: 'svc-1',
-      serviceType: 'Monthly Lawn Care Service',
-      serviceDate: '2026-07-28',
-      knex,
-    });
-    expect(contextText).toContain('turf density 72/100');
-    expect(contextText).not.toContain('0/100');
-    expect(contextText).not.toContain('weed control');
-    expect(contextText).not.toContain('stress/damage');
-  });
-
-  test('unreviewed vision observations never reach the grounding text', async () => {
-    const knex = makeKnexStub({ customers: [CUSTOMER], linked: { ...TODAY_ROW, observations: 'Possible gray leaf spot near the mailbox.' } });
-    const { contextText } = await buildReportCopyContext({
-      customerId: 'c1',
-      scheduledServiceId: 'svc-1',
-      serviceType: 'Monthly Lawn Care Service',
-      serviceDate: '2026-07-28',
-      knex,
-    });
-    expect(contextText).not.toContain('gray leaf spot');
-    expect(contextText).not.toContain('OBSERVATIONS');
-  });
-
-  test('explicit null lawnAssessmentId (retake pending) suppresses the today section', async () => {
-    const knex = makeKnexStub({ customers: [CUSTOMER], linked: TODAY_ROW, prior: PRIOR_ROW });
-    const { contextText } = await buildReportCopyContext({
-      customerId: 'c1',
-      scheduledServiceId: 'svc-1',
-      lawnAssessmentId: null,
-      serviceType: 'Monthly Lawn Care Service',
-      serviceDate: '2026-07-28',
-      knex,
-    });
-    expect(contextText).not.toContain('photo-scored for THIS VISIT');
-    expect(contextText).toContain('LAST LAWN ASSESSMENT');
-  });
-
-  test('an explicit lawnAssessmentId grounds that confirmed row as today', async () => {
-    const knex = makeKnexStub({ customers: [CUSTOMER], linked: TODAY_ROW, prior: PRIOR_ROW });
-    const { contextText } = await buildReportCopyContext({
-      customerId: 'c1',
-      scheduledServiceId: 'svc-1',
-      lawnAssessmentId: 'la-9',
-      serviceType: 'Monthly Lawn Care Service',
-      serviceDate: '2026-07-28',
-      knex,
-    });
-    expect(contextText).toContain('photo-scored for THIS VISIT');
-    expect(contextText).toContain('turf density 72/100');
-  });
-
-  test('non-lawn service lines never query lawn_assessments', async () => {
-    const knex = makeKnexStub({ customers: [CUSTOMER] });
-    const { contextText, signals } = await buildReportCopyContext({
-      customerId: 'c1',
-      scheduledServiceId: 'svc-1',
-      serviceType: 'Quarterly Pest Control Service',
       serviceDate: '2026-07-28',
       knex,
     });
     expect(knex.calls).not.toContain('lawn_assessments');
-    expect(contextText).not.toContain('LAWN ASSESSMENT');
-    expect(signals.hasLawnAssessment).toBe(false);
+    expect(contextText).toContain('SEASON (SW Florida, July)');
+    expect(contextText).not.toMatch(/LAWN ASSESSMENT|\/100|0–100|photo-scored|gray leaf spot/);
+    expect(signals).not.toHaveProperty('hasLawnAssessment');
+    expect(signals).not.toHaveProperty('hasCurrentLawnAssessment');
   });
 });
 
@@ -298,7 +198,7 @@ describe('buildReportCopyContext deterministic application evidence', () => {
 });
 
 describe('buildReportCopyContext reviewed tree/shrub photo grounding', () => {
-  test('labels signed scores as reviewed photo signals without promoting a diagnosis or completed work', async () => {
+  test('labels signed signs as reviewed photo signals, in words, without promoting a diagnosis or completed work', async () => {
     const knex = makeKnexStub({ customers: [CUSTOMER] });
     const result = await buildReportCopyContext({
       customerId: 'c1',
@@ -307,13 +207,12 @@ describe('buildReportCopyContext reviewed tree/shrub photo grounding', () => {
       treeShrubReviewGrounding: {
         source: 'reviewed_photo_signals',
         photoCount: 3,
-        scores: {
-          foliageFullness: 84,
-          leafColorVigor: 76,
-          pestActivity: 58,
-          diseaseLeafSpot: 88,
-          waterHeatStress: 72,
-          overallScore: 76,
+        signs: {
+          foliageFullness: 'minor',
+          leafColorVigor: 'minor',
+          pestActivity: 'moderate',
+          diseaseLeafSpot: 'none',
+          waterHeatStress: 'minor',
         },
         observations: 'Visible foliage appears thin with some pale leaves.',
       },
@@ -322,7 +221,9 @@ describe('buildReportCopyContext reviewed tree/shrub photo grounding', () => {
 
     expect(result.contextText).toContain('TREE & SHRUB REVIEWED PHOTO SIGNALS');
     expect(result.contextText).toContain('source: reviewed_photo_signals');
-    expect(result.contextText).toContain('pest-pressure appearance 58/100');
+    expect(result.contextText).toContain('pest-pressure appearance: moderate');
+    expect(result.contextText).toContain('Never turn them into a score, grade or overall rating.');
+    expect(result.contextText).not.toMatch(/\/100|0–100/);
     expect(result.contextText).toContain('Visible foliage appears thin with some pale leaves.');
     expect(result.contextText).toContain('never a confirmed pest, disease, deficiency, cause, or diagnosis');
     expect(result.contextText).toContain('never proof of completed work');

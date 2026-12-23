@@ -23,8 +23,8 @@ const FULL = ['front', 'back', 'side', 'close_up', 'blade_crown', 'hot_edge', 's
 
 describe('gate off / legacy capture is unchanged', () => {
   test('prompt, schema, version, digest, user text and hash are the legacy values (pinned)', () => {
-    expect(input.PROMPT_VERSION).toBe('lawn-visit-v1');
-    expect(input.promptFor()).toEqual({ version: 'lawn-visit-v1', system: input.SYSTEM_PROMPT, schema: input.RESPONSE_SCHEMA, digest: input.PROMPT_DIGEST });
+    expect(input.PROMPT_VERSION).toBe('lawn-visit-v2');
+    expect(input.promptFor()).toEqual({ version: 'lawn-visit-v2', system: input.SYSTEM_PROMPT, schema: input.RESPONSE_SCHEMA, digest: input.PROMPT_DIGEST });
     expect(input.promptFor({ shotList: false }).system).toBe(input.SYSTEM_PROMPT);
     expect(input.SYSTEM_PROMPT).not.toMatch(/SHOT GUIDE/);
     expect(input.SYSTEM_PROMPT).toContain('(front / close_up / trouble)');
@@ -42,9 +42,9 @@ describe('gate off / legacy capture is unchanged', () => {
     dispatchWithFallback.mockResolvedValue({ ok: true, json: answer({ findings: [finding({ name: 'Chinch bug damage', confidence: 'high', photo_refs: [1] })] }), provider: 'gemini', model: MODELS.GEMINI_VISION_BEST, fallbackUsed: false, usage: null, failures: [] });
     const out = await analyzeVisit({ photos: [photo('YQ==', 'front'), photo('Yg==')] });
     const payload = dispatchWithFallback.mock.calls[0][1];
-    expect(payload).toMatchObject({ system: input.SYSTEM_PROMPT, jsonSchema: input.RESPONSE_SCHEMA, promptVersion: 'lawn-visit-v1' });
+    expect(payload).toMatchObject({ system: input.SYSTEM_PROMPT, jsonSchema: input.RESPONSE_SCHEMA, promptVersion: 'lawn-visit-v2' });
     expect(payload.text).toBe('Assess the lawn in the 2 numbered photos of this visit.');
-    expect(out.promptVersion).toBe('lawn-visit-v1');
+    expect(out.promptVersion).toBe('lawn-visit-v2');
     expect(out.findings[0].confidence).toBe('high');
     expect(Object.keys(out.findings[0])).not.toEqual(expect.arrayContaining(['localized']));
     expect(out.findings[0].confidence_cap).toBeUndefined();
@@ -55,7 +55,7 @@ describe('shot guide (shot-list captures)', () => {
   const variant = input.promptFor({ shotList: true });
 
   test('own version; prompt, schema, digest and hash differ from legacy', () => {
-    expect(input.SHOT_LIST_PROMPT_VERSION).toBe('lawn-visit-v1-shot-list');
+    expect(input.SHOT_LIST_PROMPT_VERSION).toBe('lawn-visit-v2-shot-list');
     expect(variant.version).toBe(input.SHOT_LIST_PROMPT_VERSION);
     expect(variant.version).not.toBe(input.PROMPT_VERSION);
     expect(variant.system).not.toBe(input.SYSTEM_PROMPT);
@@ -94,8 +94,8 @@ describe('shot guide (shot-list captures)', () => {
 
   test('the guide states the compositing rules', () => {
     const guide = shots.shotGuideText();
-    expect(guide).toContain('come from the overview shots (front, back and side). hot_edge and shade count at half weight.');
-    expect(guide).toContain('Detail shots (close_up, blade_crown and trouble) never raise or lower an area score on their own.');
+    expect(guide).toContain('from the overview shots (front, back and side). hot_edge and shade count at half weight.');
+    expect(guide).toContain('Detail shots (close_up, blade_crown and trouble) never decide a whole-lawn condition on their own.');
     expect(guide).toContain('worst level across all photos');
     expect(guide).toContain('LOCALIZED');
     expect(guide).toContain('unless a blade_crown or trouble photo is among its photo_refs');
@@ -119,7 +119,7 @@ describe('shot guide (shot-list captures)', () => {
     expect(text).toContain('Minimum shots NOT in this set: blade_crown');
     expect(text).toContain('KNOWN VISIT CONTEXT');
     expect(text).not.toMatch(/Celsius/);
-    expect(variant.system).not.toMatch(/prior score|last visit.s score/i);
+    expect(variant.system.replace('no score, grade, rating or percentage', '')).not.toMatch(/score/i);
   });
 
   test('analyzeVisit with shotList sends the variant, the missing-shot text, its own version and hash', async () => {
@@ -128,10 +128,10 @@ describe('shot guide (shot-list captures)', () => {
     const photos = [photo('YQ==', 'front'), photo('Yg==', 'close_up'), photo('Yw==', 'hot_edge')];
     const out = await analyzeVisit({ photos, shotList: true, visionContext: { season: 'peak' } });
     const payload = dispatchWithFallback.mock.calls[0][1];
-    expect(payload).toMatchObject({ system: variant.system, jsonSchema: variant.schema, promptVersion: 'lawn-visit-v1-shot-list' });
+    expect(payload).toMatchObject({ system: variant.system, jsonSchema: variant.schema, promptVersion: 'lawn-visit-v2-shot-list' });
     expect(payload.text).toContain('Minimum shots NOT in this set: back or side (Back overview or Side overview); blade_crown (Blade and crown).');
     expect(payload.images.map((i) => i.label)).toEqual(['Photo 1 (front)', 'Photo 2 (close_up)', 'Photo 3 (hot_edge)']);
-    expect(out.promptVersion).toBe('lawn-visit-v1-shot-list');
+    expect(out.promptVersion).toBe('lawn-visit-v2-shot-list');
     expect(out.contextHash).toBe(input.contextHash({ photos, photoZones: ['front', 'close_up', 'hot_edge'], visionContext: { season: 'peak' }, shotList: true }));
     expect(out.contextHash).not.toBe(input.contextHash({ photos, photoZones: ['front', 'close_up', 'hot_edge'], visionContext: { season: 'peak' } }));
   });
@@ -255,15 +255,15 @@ describe('eval replay picks the prompt variant from the stored capture mode', ()
   test('a marked shot-list capture replays under the shot-list prompt, version and hash', async () => {
     const meta = [{ photoVocabulary: 'shot_list_v1' }, { photoVocabulary: 'shot_list_v1' }, { photoVocabulary: 'shot_list_v1' }];
     const { out, payload } = await replay(evalLib.fixtureCase(stored('marked', meta), rows(['front', 'back', 'close_up']), {}));
-    expect(payload).toMatchObject({ system: input.promptFor({ shotList: true }).system, promptVersion: 'lawn-visit-v1-shot-list' });
-    expect(out.results[0].promptVersion).toBe('lawn-visit-v1-shot-list');
+    expect(payload).toMatchObject({ system: input.promptFor({ shotList: true }).system, promptVersion: 'lawn-visit-v2-shot-list' });
+    expect(out.results[0].promptVersion).toBe('lawn-visit-v2-shot-list');
     expect(out.results[0].inputHash).toBe(out.results[0].contextHash);
   });
 
   test('a legacy capture replays under the legacy prompt, version and hash', async () => {
     const { out, payload } = await replay(evalLib.fixtureCase(stored('legacy', [{}, {}]), rows(['front', 'close_up']), {}));
-    expect(payload).toMatchObject({ system: input.SYSTEM_PROMPT, promptVersion: 'lawn-visit-v1' });
-    expect(out.results[0].promptVersion).toBe('lawn-visit-v1');
+    expect(payload).toMatchObject({ system: input.SYSTEM_PROMPT, promptVersion: 'lawn-visit-v2' });
+    expect(out.results[0].promptVersion).toBe('lawn-visit-v2');
     expect(out.results[0].inputHash).toBe(out.results[0].contextHash);
   });
 });
@@ -286,9 +286,9 @@ describe('eval report provenance follows the prompt variants actually run', () =
     const results = await run([legacy('l1'), legacy('l2')]);
     const report = evalLib.renderReport(results, { titleSuffix: ' · thinking LOW', propertyHistory: true });
     expect(report).toBe(evalLib.renderMarkdown(evalLib.summarize(results), results, {
-      title: 'Lawn visit assessment eval — lawn-visit-v1 · thinking LOW', promptVersion: 'lawn-visit-v1', promptDigest: legacyDigest, propertyHistory: true,
+      title: 'Lawn visit assessment eval — lawn-visit-v2 · thinking LOW', promptVersion: 'lawn-visit-v2', promptDigest: legacyDigest, propertyHistory: true,
     }));
-    expect(report).toContain(`prompt lawn-visit-v1 · digest ${legacyDigest} · fixture property history on`);
+    expect(report).toContain(`prompt lawn-visit-v2 · digest ${legacyDigest} · fixture property history on`);
     expect(report).not.toMatch(/\| prompt \|/);
     // A result with no recorded version (an older run) is a legacy result.
     const bare = results.map(({ promptVersion, ...rest }) => rest);
@@ -298,11 +298,11 @@ describe('eval report provenance follows the prompt variants actually run', () =
   test('shot-list only: the shot-list version and digest, and the variant on every row', async () => {
     const results = await run([marked('s1'), marked('s2')]);
     const report = evalLib.renderReport(results, { propertyHistory: false });
-    expect(report).toContain('## Lawn visit assessment eval — lawn-visit-v1-shot-list');
-    expect(report).toContain(`prompt lawn-visit-v1-shot-list · digest ${shotDigest} · fixture property history off`);
+    expect(report).toContain('## Lawn visit assessment eval — lawn-visit-v2-shot-list');
+    expect(report).toContain(`prompt lawn-visit-v2-shot-list · digest ${shotDigest} · fixture property history off`);
     expect(report).not.toContain(legacyDigest);
     expect(report).not.toMatch(/MIXED/);
-    expect(report.match(/\| lawn-visit-v1-shot-list \|$/gm)).toHaveLength(4); // two result rows + two hash rows
+    expect(report.match(/\| lawn-visit-v2-shot-list \|$/gm)).toHaveLength(4); // two result rows + two hash rows
     expect(report).toMatch(/\| prompt \|\n/);
   });
 
@@ -310,18 +310,18 @@ describe('eval report provenance follows the prompt variants actually run', () =
     const results = await run([legacy('l1'), marked('s1'), marked('s2')]);
     const report = evalLib.renderReport(results, { propertyHistory: true });
     expect(report).toContain('MIXED prompt variants');
-    expect(report).toContain('lawn-visit-v1 (1 run), lawn-visit-v1-shot-list (2 runs)');
-    const sections = report.split(/\n(?=## Lawn visit assessment eval — lawn-visit-v1)/);
+    expect(report).toContain('lawn-visit-v2 (1 run), lawn-visit-v2-shot-list (2 runs)');
+    const sections = report.split(/\n(?=## Lawn visit assessment eval — lawn-visit-v2)/);
     expect(sections).toHaveLength(3); // intro + two sections
     const [, legacySection, shotSection] = sections;
-    expect(legacySection).toContain(`prompt lawn-visit-v1 · digest ${legacyDigest}`);
+    expect(legacySection).toContain(`prompt lawn-visit-v2 · digest ${legacyDigest}`);
     expect(legacySection).toContain('runs 1 ·');
     expect(legacySection).not.toContain('shot-list');
-    expect(shotSection).toContain(`prompt lawn-visit-v1-shot-list · digest ${shotDigest}`);
+    expect(shotSection).toContain(`prompt lawn-visit-v2-shot-list · digest ${shotDigest}`);
     expect(shotSection).toContain('runs 2 ·');
     expect(shotSection).not.toContain(legacyDigest);
-    expect(report.match(/\| lawn-visit-v1 \|$/gm)).toHaveLength(2);
-    expect(report.match(/\| lawn-visit-v1-shot-list \|$/gm)).toHaveLength(4);
-    expect(evalLib.promptVariants(results).map((v) => [v.promptVersion, v.results.length, v.summary.runs])).toEqual([['lawn-visit-v1', 1, 1], ['lawn-visit-v1-shot-list', 2, 2]]);
+    expect(report.match(/\| lawn-visit-v2 \|$/gm)).toHaveLength(2);
+    expect(report.match(/\| lawn-visit-v2-shot-list \|$/gm)).toHaveLength(4);
+    expect(evalLib.promptVariants(results).map((v) => [v.promptVersion, v.results.length, v.summary.runs])).toEqual([['lawn-visit-v2', 1, 1], ['lawn-visit-v2-shot-list', 2, 2]]);
   });
 });
