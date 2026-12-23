@@ -58,6 +58,10 @@ describe('a staff 4x quote', () => {
     expect(lines(quote).map((entry) => entry.price)).toEqual([66, 91.35]);
     expect(lines(staffQuote('standard')).map((entry) => entry.price)).toEqual([73.33, 80]);
     expect(line(staffQuote('standard'))).not.toHaveProperty('officeFourVisit');
+    // Without the quarterly catalog row, the 6-visit row never stands in for it.
+    const sixOnly = indexServicesForSchedule([{ id: 'svc-6', service_key: 'tree_shrub_program', name: 'Bi-Monthly Tree & Shrub Care Service', category: 'tree_shrub', frequency: 'bimonthly', visits_per_year: 6 }]);
+    expect(scheduleLinesFromEstimate({ id: 'est-1', status: 'sent', monthly_total: 80, onetime_total: 0, estimate_data: quote }, sixOnly)[1])
+      .toMatchObject({ serviceId: null, cadence: 'quarterly', visitsPerYear: 4, officeFourVisit: true, price: 91.35 });
     // No provable quoted price: blank for staff, never the quote's monthly or one-time total.
     const { annualAfterDiscount: _net, ...unproven } = shrubRow(quote);
     expect(lines({ result: { recurring: { discount: 0.1, services: [unproven] } } })).toEqual([expect.objectContaining({ officeFourVisit: true, price: null })]);

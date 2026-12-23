@@ -1132,12 +1132,14 @@ function sellsOfficeFourVisitShrubs(estimate) {
 function bookingLinesFromEstimate(estimate, serviceIndex, options = {}) {
   const lines = scheduleLinesFromEstimate(estimate, serviceIndex, options);
   if (!sellsOfficeFourVisitShrubs(estimate)) return lines;
+  const { recurringServiceKey } = require('./estimate-public');
   return lines.map((line) => {
     if (line.source !== 'recurring') return line;
     const quoted = line.perApplicationPrice ?? null;
-    return ['tree_shrub_quarterly', 'tree_shrub'].includes(line.serviceKey)
-      ? { ...line, officeFourVisit: true, price: quoted }
-      : { ...line, price: quoted ?? line.price };
+    if (recurringServiceKey({ service: line.serviceKey, name: line.estimateLabel }) !== 'tree_shrub') return { ...line, price: quoted ?? line.price };
+    // Without the quarterly catalog row, no other shrub program's row stands in for it.
+    const exact = line.serviceKey === 'tree_shrub_quarterly' ? {} : { serviceId: null, serviceKey: null, name: line.estimateLabel, cadence: 'quarterly', visitsPerYear: 4 };
+    return { ...line, ...exact, officeFourVisit: true, price: quoted };
   });
 }
 

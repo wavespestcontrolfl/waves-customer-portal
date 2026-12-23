@@ -188,6 +188,40 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     expect(posts(fetcher)[0].sourceEstimateId).toBe('est-1');
   });
 
+  // Owner 2026-12-22: the office 4x shrub program.
+  const officeFourVisitQuote = (shrubPrice) => quote({
+    lines: [
+      { name: 'Every 6 Weeks Lawn Care Service', serviceKey: 'lawn_care_6week', serviceId: 'svc-lawn', price: 66, cadence: 'custom', intervalDays: 42, duration: 30 },
+      { name: 'Quarterly Pest Control Service', serviceKey: 'pest_quarterly', serviceId: 'svc-pestq', price: 95.2, cadence: 'quarterly', duration: 30 },
+      { name: 'Quarterly Tree & Shrub Care Service', serviceKey: 'tree_shrub_quarterly', serviceId: 'svc-4x', price: shrubPrice, cadence: 'quarterly', duration: 30, officeFourVisit: true },
+    ],
+  });
+  async function linkAndSubmit(estimates) {
+    const fetcher = installFetch({ estimates });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Link it' }));
+    const submit = screen.getByRole('button', { name: 'Schedule appointment' });
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    return fetcher;
+  }
+
+  it('an office 4x shrub line books its own quarterly series beside a 9-visit lawn plan', async () => {
+    const fetcher = await linkAndSubmit([officeFourVisitQuote(103.91)]);
+    await waitFor(() => expect(posts(fetcher)).toHaveLength(2));
+    const [rest, shrubs] = posts(fetcher);
+    expect(rest.serviceId).toBe('svc-lawn');
+    expect(rest.serviceAddons.map((line) => line.serviceId)).toEqual(['svc-pestq']);
+    expect(shrubs).toMatchObject({ serviceId: 'svc-4x', recurringPattern: 'quarterly', sourceEstimateId: 'est-1', estimatedPrice: 103.91 });
+    expect(shrubs.serviceAddons || []).toEqual([]);
+  });
+
+  it('an office 4x quote with a blank price is not booked until staff enter it', async () => {
+    const fetcher = await linkAndSubmit([officeFourVisitQuote(null)]);
+    expect(await screen.findByText('Enter a price for every service on this quote')).toBeTruthy();
+    expect(posts(fetcher)).toHaveLength(0);
+  });
+
   it('the notice goes away once a service is added, and a booking made without the tap sends no estimate link', async () => {
     const fetcher = installFetch();
     mount();

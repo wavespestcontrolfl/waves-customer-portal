@@ -3737,7 +3737,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       const primary = group.lines?.[0] || {};
       return `seasonal_feb_oct:${primary.lineId || primary.id || primary.serviceKey || primary.name || ''}`;
     }
-    return group.cadence;
+    return group.lines?.[0]?.officeFourVisit ? 'office_four_visit_shrubs' : group.cadence;
   };
   const groupLabel = (group) => {
     if (group.cadence === 'custom') return `Every ${group.intervalDays} days`;
@@ -3815,14 +3815,16 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // whichever group carries the first visit as add-ons — the server's
     // lineDueOnRecurringDate already excludes one_time add-ons from
     // follow-ups — so a seasonal + one-time save stays ONE dispatch job.
-    const seasonalRows = rows.filter((s) => s.cadence === 'seasonal_feb_oct');
+    // An office 4x shrub line books its own series too: riding a faster service it
+    // would keep only the visits whose dates happen to match (none beside 9 lawn visits).
+    const seasonalRows = [...rows.filter((s) => s.cadence === 'seasonal_feb_oct'), ...rows.filter((s) => s.officeFourVisit)];
     if (!seasonalRows.length) {
       const solo = buildGroup(rows);
       return solo ? [solo] : [];
     }
     const oneTimeRows = rows.filter((s) => (s.cadence || 'one_time') === 'one_time');
     const yearRoundRecurring = rows.filter(
-      (s) => s.cadence !== 'seasonal_feb_oct' && (s.cadence || 'one_time') !== 'one_time',
+      (s) => !seasonalRows.includes(s) && (s.cadence || 'one_time') !== 'one_time',
     );
     const groups = [];
     if (yearRoundRecurring.length) {
@@ -3839,7 +3841,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     if (firstGroup) groups.push({ ...firstGroup, seasonalIndex: 0 });
     restSeasonal.forEach((row, i) => {
       const g = buildGroup([row]);
-      if (g) groups.push({ ...g, seasonalIndex: i + 1 });
+      if (g) groups.push({ ...g, seasonalIndex: row.officeFourVisit ? 0 : i + 1 });
     });
     return groups.filter(Boolean);
   }
@@ -5383,6 +5385,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     if (createSaveBlocked({ tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked })) return;
     if (!canSubmitAppointments({ ...bookingFields, alreadySubmitting: submitLockRef.current })) return;
     if (dialog || discountEntry.open) return;
+    if (services.some((s) => s.officeFourVisit) && services.some((s) => s.sourceEstimateId && !lineHasEnteredPrice(s))) {
+      setToast('Enter a price for every service on this quote');
+      return;
+    }
     clearError();
     submitLockRef.current = true;
     // Codex review round 1 (PR #4656): the freshness re-check used to live
