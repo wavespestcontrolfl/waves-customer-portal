@@ -4,6 +4,7 @@
 // When a test is over the target the app lowers the mix and says why; it never blocks the visit.
 const db = require('../models/db');
 const logger = require('./logger');
+const protocols = require('../config/protocols.json');
 
 const TABLE = 'sprayer_method_tests';
 const METHOD = 'pest_band';
@@ -86,17 +87,13 @@ function bandMixRow(row, band) {
   };
 }
 
-/** The close-out's product defaults with the band's numbers, and Crosscheck's starting rate at the strength the Job tab gave. */
+// Whether the visit's own card sprays Crosscheck on this band (general pest, the cockroach perimeter); a tick visit's does not.
+const cardSpraysBand = ({ programKey, matchedVisit }) => Boolean(protocols[programKey]?.visits
+  ?.find((card) => card.visit === matchedVisit?.visit)?.mixRates?.some(isBandRow));
+
+/** The close-out's product defaults with the band's numbers, so both forms start Crosscheck at the strength the Job tab gave. */
 async function withPestBand(defaults, visit, knex = db) {
-  if (defaults?.programKey !== 'pest') return defaults;
-  const pestBand = await pestBandForVisit(visit, knex);
-  const atBand = (rate) => (Number(rate.cardStartRate) === HOUSE_FL_OZ_PER_GAL ? { ...rate, cardStartRate: pestBand.crosscheckPerGal } : rate);
-  return {
-    ...defaults,
-    pestBand,
-    ...(defaults.cardRates && { cardRates: defaults.cardRates.map(atBand) }),
-    ...(defaults.pickerProducts && { pickerProducts: defaults.pickerProducts.map(atBand) }),
-  };
+  return cardSpraysBand(defaults) ? { ...defaults, pestBand: await pestBandForVisit(visit, knex) } : defaults;
 }
 
 // ---- Recording a test (Equipment > Calibration) ----

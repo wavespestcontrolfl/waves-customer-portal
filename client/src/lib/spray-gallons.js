@@ -6,6 +6,7 @@ import { measureUnit } from './fast-complete-products';
 import { houseMixKey } from './fast-complete-dosage';
 import { convertAmount, gallonsOf } from './lawn-weed-gallons';
 import { PER_GALLON } from './pest-tanks';
+import { testedBandRate } from './protocol-completion-defaults';
 import { SPRAYERS } from './protocol-mix-amounts';
 import { isPerGallonUnit, resolveRatePrefill } from './product-rate-prefill';
 
@@ -16,11 +17,10 @@ const SPRAYED = new Set(['spot_treatment', 'perimeter_spray', 'broadcast_spray']
  * carpenter bees), else the pest house mix, else undefined for the catalog's. '' when two booked cards mix it differently.
  */
 export function mixRateFor(product, { cardDefaults, houseMix, dosageHints }) {
-  const card = cardDefaults?.cardRates?.find((rate) => String(rate.id) === String(product.id));
+  const band = cardDefaults?.pestBand || (houseMix && dosageHints?.pestBand);
+  const card = testedBandRate(band, product) || cardDefaults?.cardRates?.find((rate) => String(rate.id) === String(product.id));
   if (card) return card.cardStartRate;
-  const band = cardDefaults?.pestBand || dosageHints?.pestBand;
-  const mix = { ...PER_GALLON, ...(band && { crosscheck: band.crosscheckPerGal }) };
-  return houseMix || cardDefaults?.programKey === 'pest' ? mix[houseMixKey(product.name)] : undefined;
+  return houseMix || cardDefaults?.programKey === 'pest' ? PER_GALLON[houseMixKey(product.name)] : undefined;
 }
 
 /** What goes in each gallon, `{ amount, unit }`, or null when the product is not measured by the gallon or its strength is not known. */

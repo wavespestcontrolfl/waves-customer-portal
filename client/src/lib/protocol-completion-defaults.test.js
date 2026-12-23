@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cardRateRow, labelUseItemFor, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates } from './protocol-completion-defaults';
 import { resolveRatePrefill } from './product-rate-prefill';
+import { mixRateFor } from './spray-gallons';
 
 // The home cockroach card mixes Tekko Pro at its label's cockroach rate, 2 fl oz per gallon, while the catalog row keeps the
 // label's flea rate, 1 (server/utils/protocol-label-rate.js). The server marks the card's rate with labelUseRate; the seeded row
@@ -125,5 +126,25 @@ describe('cardRateRow', () => {
     expect(shouldApplyProtocolCompletionDefaults({ ...base, matchedVisit: { visit: 1, reason: 'general_pest' } })).toBe(false);
     expect(shouldApplyProtocolCompletionDefaults(base)).toBe(false);
     expect(shouldApplyProtocolCompletionDefaults({ ...base, programKey: 'lawn', matchedVisit: { visit: 2 } })).toBe(false);
+  });
+});
+
+describe("Crosscheck at a tested sprayer's output", () => {
+  const crosscheck = { id: 'x', name: 'LESCO Crosscheck Plus' };
+  const pest = (pestBand) => ({ programKey: 'pest', source: 'none', products: [], matchedVisit: { visit: 1, reason: 'general_pest' }, pestBand });
+  const tested = pest({ status: 'tested', crosscheckPerGal: 0.5 });
+
+  it('starts at the lowered strength on both forms, and no other product moves', () => {
+    expect(cardRateRow(tested, crosscheck).startRate).toBe(0.5);
+    expect(cardRateRow(tested, { id: 't', name: 'Taurus SC' }).startRate).toBeUndefined();
+    expect(mixRateFor(crosscheck, { cardDefaults: tested })).toBe(0.5);
+    expect(mixRateFor({ id: 't', name: 'Taurus SC' }, { cardDefaults: tested })).toBe(0.4);
+    // The defaults read failed: the close-out's own hints carry the same band.
+    expect(mixRateFor(crosscheck, { houseMix: true, dosageHints: { pestBand: tested.pestBand } })).toBe(0.5);
+  });
+
+  it('untested, or a card that does not spray the band: as before', () => {
+    expect(cardRateRow(pest({ status: 'target', crosscheckPerGal: 0.625 }), crosscheck).startRate).toBeUndefined();
+    expect(mixRateFor(crosscheck, { cardDefaults: pest(undefined) })).toBe(0.625);
   });
 });

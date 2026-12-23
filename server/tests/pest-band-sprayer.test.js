@@ -71,14 +71,12 @@ describe('the visit card and the close-out', () => {
     expect(bandMixRow(crosscheckRow, undefined)).toBe(crosscheckRow);
   });
 
-  test("the close-out starts Crosscheck at the Job tab's strength, on pest only", async () => {
-    const rows = [test1({ gal_per_1000: '2.000' })];
-    const rates = [{ id: 'x', cardStartRate: 0.625 }, { id: 'taurus', cardStartRate: 0.4 }];
-    expect(await withPestBand({ programKey: 'pest', cardRates: rates }, { id: 'v1' }, dbWith(rows))).toMatchObject({
-      pestBand: { crosscheckPerGal: 0.5 }, cardRates: [{ id: 'x', cardStartRate: 0.5 }, { id: 'taurus', cardStartRate: 0.4 }],
-    });
-    const lawn = { programKey: 'lawn', cardRates: rates };
-    expect(await withPestBand(lawn, { id: 'v1' }, dbWith(rows))).toBe(lawn);
+  test('the close-out gets the band only when its card sprays Crosscheck there', async () => {
+    const at = (programKey, visit) => withPestBand({ programKey, matchedVisit: { visit } }, { id: 'v1' }, dbWith([test1({ gal_per_1000: '2.000' })]));
+    expect(await at('pest', 1)).toMatchObject({ pestBand: { crosscheckPerGal: 0.5 } });
+    expect(await at('cockroach', 2)).toMatchObject({ pestBand: { crosscheckPerGal: 0.5 } });
+    // Ticks mix it at their own 1 fl oz per gallon; a visit with no card, or another program, has no band.
+    for (const other of [['pest', 4], ['pest', null], ['lawn', 1], [null, null]]) expect(await at(...other)).not.toHaveProperty('pestBand');
   });
 });
 

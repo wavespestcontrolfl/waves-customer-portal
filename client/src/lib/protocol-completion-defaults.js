@@ -1,3 +1,6 @@
+import { houseMixKey } from './fast-complete-dosage';
+import { isTested } from './pest-tanks';
+
 // client/src/lib/protocol-completion-defaults.js
 //
 // Owner ruling 2026-09-26: the Complete Service drawer's product list
@@ -93,12 +96,17 @@ function cardRateFor(response, productId) {
   return response.cardRates.find((row) => String(row?.id) === String(productId)) || null;
 }
 
+// Crosscheck's own rate at a tested sprayer's output on the pest band (server/services/pest-band-sprayer.js), or null.
+export function testedBandRate(band, product) {
+  return isTested(band) && houseMixKey(product.name) === 'crosscheck' ? { cardStartRate: band.crosscheckPerGal } : null;
+}
+
 // `startRate`: where the form starts the row's per-gallon rate instead of the bottom of the catalog band: the card's rate, or
 // '' (blank) when a booked add-on's card mixes the product at another rate. Undefined: the catalog decides, as before. The
 // band's top stays the review ceiling. The method is the card's too, for a seeded product the tech removes and adds again.
 export function cardRateRow(response, product, methodOverride) {
   const item = labelUseItemFor(response, product.id);
-  const rate = cardRateFor(response, product.id);
+  const rate = testedBandRate(response?.pestBand, product) || cardRateFor(response, product.id);
   const seeded = shouldApplyProtocolCompletionDefaults(response)
     ? response.products.find((row) => String(row?.id) === String(product.id)) : null;
   const start = rate?.cardStartRate === '' ? '' : Number(rate?.cardStartRate);
