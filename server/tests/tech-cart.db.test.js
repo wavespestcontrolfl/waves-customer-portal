@@ -148,6 +148,11 @@ const SKIP = !process.env.DATABASE_URL;
     expect([await listed(), await countActiveRestockRequests()]).toEqual([1, before + 1]);
     expect((await findLiveRestockRequest(mockTrx, productId)).id).toBe(mine);
     expect(await techCart.orderCart({ requestIds: [theirs], techId: other, techName: 'Jo Example' })).toEqual({ state: 'asked', why: 'on_order' });
+    const comingOf = async () => (await techCart.readOfficeApprovals()).asked.find((line) => line.requestId === theirs).coming;
+    expect(await comingOf()).toBe(true);
+    await mockTrx('product_restock_requests').where({ id: mine }).update({ status: 'cancelled' });
+    expect(await comingOf()).toBe(false);
+    await mockTrx('product_restock_requests').where({ id: mine }).update({ status: 'open' });
     expect(await techCart.decideCart({ requestIds: [theirs], approve: true, adminId: tech })).toEqual({ state: 'approved', byPortal: false });
   });
 
