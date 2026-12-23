@@ -19,7 +19,7 @@ describe('applyFieldView', () => {
     localStorage.setItem('waves_admin_user', JSON.stringify(ADMIN));
     expect(getAdminUser()).toEqual(ADMIN);
     turn(true);
-    expect(getAdminUser()).toEqual({ ...ADMIN, role: 'technician', canManageBilling: false, fieldView: true });
+    expect(getAdminUser()).toEqual({ ...ADMIN, role: 'technician', canManageBilling: false, canUseOfficeMessages: true, fieldView: true });
     expect(JSON.parse(localStorage.getItem('waves_admin_user')).role).toBe('admin');
   });
   it('leaves every other login alone', () => {

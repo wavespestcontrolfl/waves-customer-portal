@@ -1391,7 +1391,7 @@ async function fungicideHolds({ svc, knex }) {
 }
 
 /**
- * GET /:serviceId/lawn-fast/treatment-guide?assessmentId=: the "Suggested from this lawn" cards for
+ * GET /:serviceId/lawn-fast/treatment-guide?assessmentId=&weeds=: (`weeds`: the known weed keys the note names) the "Suggested from this lawn" cards for
  * the visit's CONFIRMED assessment (GATE_LAWN_TREATMENT_GUIDE, lawn-treatment-guide.js). The sheet
  * asks once the technician confirms; the plan is read again here so the cards name the same add-ons
  * the sheet lists, each one's limits read fresh. Read-only; nothing is added or recorded.
@@ -1406,7 +1406,7 @@ async function fungicideHolds({ svc, knex }) {
  * not_found, not_eligible, not_confirmed, not_usable. A plan or limit read that fails throws (a 500:
  * the sheet then shows no cards and works as before).
  */
-async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, productIds = null, confirmedChinchNymphs }) {
+async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, productIds = null, confirmedChinchNymphs, namedWeeds }) {
   if (!featureGates.lawnTreatmentGuideLive()) return { ok: false, reason: 'disabled' };
   if (!isUuid(assessmentId)) return { ok: false, reason: 'invalid_assessment' };
   const base = await resolveLawnFastEligibility(serviceId, knex);
@@ -1452,6 +1452,7 @@ async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, pro
     month: visitMonthOf(svc),
     offers: { ...offers, chinch },
     weeds: guide.weedOffer(weedMix, sheet.addOns),
+    namedWeeds,
     // GATE_LAWN_TROUBLE_AREAS: the lawn's take-all areas on file (server-confirmed, active).
     troubleAreas: await takeAllAreasOn({ svc, knex }),
   }), weedMix, chinch, guideIds);

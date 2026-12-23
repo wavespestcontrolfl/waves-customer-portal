@@ -111,7 +111,7 @@ describe('DispatchPageV2 RouteFocus integration', () => {
 
     const hero = await screen.findByTestId('route-focus');
     expect(within(hero).getByRole('heading', { name: '5518 Tidewater Loop' })).toBeInTheDocument();
-    expect(within(hero).getByTestId('schedule-access-line')).toHaveTextContent('#4812');
+    expect(within(hero).getByTestId('stop-brief')).toHaveTextContent('#4812');
 
     // Close out opens CompletionPanel for an active stop (shouldOpenMobileCompletion = true)
     fireEvent.click(within(hero).getByRole('button', { name: 'Close out' }));

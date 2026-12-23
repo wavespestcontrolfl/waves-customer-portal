@@ -121,12 +121,13 @@ import {
 } from "../../lib/timezone";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
-import { reportFlowFields, stationMapKnownOff, stationMapKnownOn } from "../../lib/pest-fast-complete";
+import { offersInspectionCredit, reportFlowFields, stationMapKnownOff, stationMapKnownOn } from "../../lib/pest-fast-complete";
 import {
   mergePostPaymentService,
   fastCompleteSheetFor,
   invoicedSheetResponse,
   isProjectBackedCompletion,
+  opensTermiteInspection,
   shouldReopenCompletionAfterPayment,
   TERMINAL_VISIT_STATUSES,
 } from "../../lib/dispatchCompletionRouting";
@@ -219,6 +220,11 @@ const FastCompleteTermiteTreatmentSheet = lazyPanel(
   () => import("../../components/tech/FastCompleteTermiteTreatmentSheet"),
   { dialog: "Complete termite treatment" },
 );
+const FastCompleteTermiteInspectionSheet = lazyPanel(
+  () => import("../../components/tech/FastCompleteTermiteInspectionSheet"),
+  { dialog: "Complete termite inspection" },
+);
+const termiteSheetFor = (row) => (opensTermiteInspection(row) ? FastCompleteTermiteInspectionSheet : FastCompleteTermiteTreatmentSheet);
 const FastCompleteSheet = lazyPanel(
   () => import("../../components/tech/FastCompleteSheet"),
   { dialog: "Complete visit" },
@@ -365,7 +371,7 @@ const NO_SCHEDULE_ACTIONS = new URLSearchParams();
 // Tech Home scopes them (staffIdForDevice), so either page finds them: the
 // profile AdminLayout verified, the stored copy only as a fallback (a failed
 // cache write can leave it missing; GitHub Codex P2 on #6001).
-// What the lawn re-service and termite treatment sheets read from the schedule row: its labels, and
+// What the lawn re-service and termite sheets read from the schedule row: its labels, and
 // the visit the user opened, checked against the live context (the same fields
 // TechHomePage routes the sheet with).
 function onSiteAtOf(row) {
@@ -393,6 +399,7 @@ function lawnReserviceSheetService(row) {
     completionInvoiceAlreadySent: !!row.completionInvoiceAlreadySent,
     // GATE_RESERVICE_ASKS rides the same row: only an exact true shows "They told us" on the sheet.
     reserviceAsksEnabled: row.reserviceAsksEnabled === true,
+    inspectionCredit: offersInspectionCredit(row),
   };
 }
 
@@ -1472,7 +1479,7 @@ export default function DispatchPageV2({
     const openSheet = fullForm ? null : {
       lawn_reservice: setLawnReserviceFastService,
       tree_shrub: setTreeShrubFastService,
-      termite_treatment: setTermiteFastService,
+      termite_treatment: setTermiteFastService, termite_inspection: setTermiteFastService,
       lawn: setLawnFastService,
       assessment: setAssessmentFastService,
       pest: setPestFastService,
@@ -1798,10 +1805,10 @@ export default function DispatchPageV2({
 
       {!isMobile && totals}
       <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
-      <RouteFocus focus={routeFocus} verifiedRole={verifiedRole}
+      <RouteFocus focus={routeFocus} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}
         isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop}
         {...stopStepsOf({ data, staffId: fastCompleteOperatorId, markEnRoute: handleEnRoute, onStatus: handleStatusChange, onRefresh: refreshScheduleSilently })}
-        onProtocol={setProtocolService} owesCompletion={completionResumeMarked}
+        onProtocol={setProtocolService} onOpenDetails={setDetailService} owesCompletion={completionResumeMarked}
         onViewStop={editBoardVisit} onMessage={openCustomerMessages} onMessageLate={messageLate} onOpenStopMenu={setStopMenuService}>
       {(!isMobile || activeTab !== "protocols") && <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
         activeTab={activeTab} viewMode={viewMode} setViewMode={setViewMode}
@@ -2192,7 +2199,7 @@ export default function DispatchPageV2({
       />
       {/* An unpaid invoice opens the payment step, as on tree & shrub. */}
       <RoutedFastSheet
-        sheet={FastCompleteTermiteTreatmentSheet}
+        sheet={termiteSheetFor(termiteFastService)}
         row={termiteFastService}
         setRow={setTermiteFastService}
         onClose={closeFastSheet(setTermiteFastService)}

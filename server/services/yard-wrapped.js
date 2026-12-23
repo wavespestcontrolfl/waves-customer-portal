@@ -28,7 +28,6 @@ const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const { parseJsonObject, isServiceRecordArtifactSuppressed, scopeRecordsToProperty } = require('./portal-service-history');
-const { lawnOverall } = require('./lawn-health-shared');
 
 const MIN_VISITS = 3;
 const MAX_TREATED_FOR = 5;
@@ -201,13 +200,11 @@ async function buildYardWrapped({ customerId, year, scope = null, database = db 
     safely('lawn-assessments', () => readYearAssessments(database, customerId, year, scope), []),
   ]);
   const photoUrl = await safely('photo', () => readLawnPhotoUrl(database, assessments), null);
-  const scores = assessments.map((row) => lawnOverall(row));
 
   return {
     enabled: true,
     year,
     visits: { total: visits.total, byLine: visits.byLine },
-    ...(scores.length >= 2 ? { lawnScore: { first: scores[0], last: scores[scores.length - 1] } } : {}),
     treatedFor,
     ...(visits.technicianFirstName ? { technicianFirstName: visits.technicianFirstName } : {}),
     ...(photoUrl ? { photoUrl } : {}),
