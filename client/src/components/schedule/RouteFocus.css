@@ -28,13 +28,13 @@
 
 .route-focus-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .route-focus-main { min-width: 0; }
-.route-focus-head { display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.route-focus-head { display: flex; align-items: center; justify-content: space-between; gap: 4px 10px; flex-wrap: wrap; margin-bottom: 4px; }
 .route-focus-customer { font-size: 16px; font-weight: 700; line-height: 1.25; color: #ffffff; min-width: 0; overflow-wrap: anywhere; }
 .route-focus-status { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; line-height: 1.25; color: #e0f2fe; max-width: 100%; }
 .route-focus-dot { width: 8px; height: 8px; border-radius: 999px; flex: 0 0 8px; background: #7dd3fc; box-shadow: 0 0 0 3px rgba(125, 211, 252, 0.28); }
 .route-focus-dot--en-route { background: var(--waves-gold, #ffd700); box-shadow: 0 0 0 3px rgba(255, 215, 0, 0.26); }
 .route-focus-dot--next { background: #ffffff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.22); }
-.route-focus-address { margin: 0; font-size: 26px; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em; color: #ffffff; overflow-wrap: anywhere; }
+.route-focus-address { margin: 0; font-size: 25px; font-weight: 800; line-height: 1.15; letter-spacing: -0.02em; color: #ffffff; overflow-wrap: anywhere; }
 .route-focus-sub { margin-top: 4px; font-size: 14px; font-weight: 500; line-height: 1.35; color: rgba(255, 255, 255, 0.88); overflow-wrap: anywhere; }
 
 /* Reused ScheduleAccessLine forced readable on ocean blue in light & dark themes */
@@ -64,10 +64,10 @@ html.admin-app .route-focus .route-focus-step { min-height: 56px; font-size: 18p
 html.admin-app .route-focus .route-focus-quiet { color: #ffffff; background: rgba(4, 57, 94, 0.72); border: 1px solid rgba(186, 230, 253, 0.24); border-radius: 10px; font-size: 15px; font-weight: 600; justify-content: center; }
 html.admin-app .route-focus .route-focus-quiet:is(:hover, :active) { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
 html.admin-app .route-focus .phone-drive-line { margin-top: 0; padding: 0; border: 0; justify-content: flex-start; text-align: left; background: transparent; }
-html.admin-app .route-focus .phone-drive-line:not([data-drive-late]) { color: inherit; }
+html.admin-app .route-focus .phone-drive-line:not([data-drive-late]) { color: #ffffff; }
 html.admin-app .route-focus .phone-drive-line[data-drive-late="true"] { order: 1; flex: 1 1 100%; margin-top: 2px; padding: 6px 10px; border-radius: 8px; background: var(--surface-primary); }
 
-.route-focus-facts { color: rgba(255, 255, 255, 0.88); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 6px; font-size: 14px; font-weight: 500; line-height: 1.35; }
+.route-focus-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 6px; font-size: 14px; font-weight: 500; line-height: 1.35; }
 .route-focus-facts:empty { display: none; }
 .route-focus-rain { display: inline-flex; align-items: center; }
 
