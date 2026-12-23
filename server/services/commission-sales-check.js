@@ -85,10 +85,11 @@ async function readOpenSales(conn, today) {
 const PLAN_VISIT = `ss.is_callback IS NOT TRUE AND ss.followup_included IS NOT TRUE
   AND (ss.is_recurring OR (ss.is_recurring IS NULL AND ss.recurring_parent_id IS NOT NULL))`;
 
-// The first two plan visit days on record for each plan, and the day each was paid: its own invoice, the shared invoice of a
-// same-day visit or first application, or money taken ahead that covers the whole price (complete-scheduled-service.js
+// The first two plan visit days on record for each plan, and the day each was paid: its own invoice, the shared invoice of
+// visits finished together, or money taken ahead that covers the whole price (complete-scheduled-service.js
 // prepaidCovered; a yearly prepay stamp is judged by its plan instead). Monthly dues come after, in addDuesPayments.
-// Offered to the admin, never saved alone.
+// Offered to the admin, never saved alone. A combined first-application invoice is for the first visit, whose payment
+// is not a milestone, so it is not read.
 async function readVisitDays(conn, estimateIds) {
   if (!estimateIds.length) return new Map();
   const { rows } = await conn.raw(`
@@ -97,7 +98,7 @@ async function readVisitDays(conn, estimateIds) {
              (COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date AS done_on,
              ss.is_recurring, ss.payer_id, COALESCE(ss.estimated_price, 0) > 0 AS priced,
              COALESCE((SELECT MIN(COALESCE(i.paid_at, i.prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date FROM invoices i
-               WHERE i.status IN ('paid', 'prepaid') AND (i.scheduled_service_id = ss.id OR i.id = ss.first_application_invoice_id
+               WHERE i.status IN ('paid', 'prepaid') AND (i.scheduled_service_id = ss.id
                  OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id))),
                CASE WHEN COALESCE(ss.payer_id, c.payer_id) IS NULL AND ss.prepaid_method IS DISTINCT FROM ?
                  AND ss.estimated_price > 0 AND ss.prepaid_amount >= ss.estimated_price

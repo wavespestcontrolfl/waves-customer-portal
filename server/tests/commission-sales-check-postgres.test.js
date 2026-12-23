@@ -189,7 +189,15 @@ postgres('sales check', () => {
       subtotal: '80.00', total: '80.00', line_items: '[]',
     }).returning('id'))[0]);
     expect(await itemFor('2027-01-20', id)).toMatchObject(waiting);
-    await change({ first_application_invoice_id: invoiceId });
+    const visitId = idOf((await trx('service_visits').insert({
+      customer_id: second.customerId, scheduled_date: '2027-01-14', stop_base_key: `sample-${randomUUID()}`, created_by: 'fixture',
+    }).returning('id'))[0]);
+    const packetId = idOf((await trx('visit_completion_packets').insert({
+      visit_id: visitId, idempotency_key: randomUUID(), request_hash: 'sample', payload: '{}', status: 'done',
+    }).returning('id'))[0]);
+    await trx('visit_completion_packet_items').insert({
+      packet_id: packetId, scheduled_service_id: second.id, derived_idempotency_key: randomUUID(), status: 'done', invoice_id: invoiceId,
+    });
     expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-15' });
   });
 
