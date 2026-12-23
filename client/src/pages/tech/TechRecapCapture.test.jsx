@@ -91,7 +91,7 @@ describe('TechRecapCapture upload recovery', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Connection closed before confirmation arrived');
     expect(screen.getByRole('alert')).toHaveTextContent('retry-me.jpg · Spray — perimeter');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry upload' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
     expect(await screen.findByText('Uploaded')).toBeInTheDocument();
     expect(pathsMatching(request, '/presign')).toHaveLength(1);
@@ -130,7 +130,7 @@ describe('TechRecapCapture upload recovery', () => {
     await tagPerimeter('expired-link.jpg');
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Upload link expired, but cleanup failed.');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry upload' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
     await waitFor(() => expect(pathsMatching(request, '/media-expired-2/confirm')).toHaveLength(1));
     expect(pathsMatching(request, '/presign')).toHaveLength(2);
@@ -172,7 +172,7 @@ describe('TechRecapCapture upload recovery', () => {
     render(<TechRecapCapture service={SERVICE_ONE} request={request} />);
     await tagPerimeter('missing-row.jpg');
     await screen.findByRole('alert');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry upload' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
     await waitFor(() => expect(confirmCount).toBe(2));
     expect(pathsMatching(request, '/presign')).toHaveLength(2);
@@ -194,7 +194,7 @@ describe('TechRecapCapture upload recovery', () => {
     render(<TechRecapCapture service={SERVICE_ONE} request={request} />);
     await tagPerimeter('uncertain-row.jpg');
     await screen.findByRole('alert');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry upload' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t verify the pending upload');
     expect(pathsMatching(request, '/presign')).toHaveLength(1);
@@ -222,7 +222,7 @@ describe('TechRecapCapture upload recovery', () => {
     await tagPerimeter('bad-duration.jpg');
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Clip too large');
-    expect(screen.queryByRole('button', { name: 'Retry upload' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Discard' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
@@ -243,7 +243,7 @@ describe('TechRecapCapture upload recovery', () => {
     await tagPerimeter('unsupported.gif');
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Photo must be JPEG');
-    expect(screen.queryByRole('button', { name: 'Retry upload' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Discard' })).toBeEnabled();
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -263,7 +263,7 @@ describe('TechRecapCapture upload recovery', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('put-retry.jpg · Spray — perimeter');
     expect(screen.getByRole('button', { name: 'Resolve pending clip' })).toBeDisabled();
     expect(reloadHoldNames()).toContain('recap-upload');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry upload' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
     await waitFor(() => expect(pathsMatching(request, '/media-two/confirm')).toHaveLength(1));
     expect(pathsMatching(request, '/presign')).toHaveLength(1);
@@ -293,7 +293,7 @@ describe('TechRecapCapture upload recovery', () => {
     view.rerender(<TechRecapCapture service={SERVICE_ONE} request={request} />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Network unavailable');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry upload' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(pathsMatching(request, '/retained-media/confirm')).toHaveLength(1));
     expect(pathsMatching(request, '/presign')).toHaveLength(1);
     expect(fetch.mock.calls[1][0]).toBe('https://upload.test/retained-media');
@@ -382,7 +382,7 @@ describe('TechRecapCapture upload recovery', () => {
     view.rerender(<TechRecapCapture service={SERVICE_ONE} request={request} />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t discard this clip from the visit');
-    expect(screen.queryByRole('button', { name: 'Retry upload' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry discard' })).toBeEnabled();
     expect(pathsMatching(request, '/presign')).toHaveLength(1);
     expect(pathsMatching(request, '/confirm')).toHaveLength(1);
@@ -473,7 +473,7 @@ describe('TechRecapCapture upload recovery', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Old upload failed');
     expect(screen.getByRole('alert')).toHaveTextContent('old-attempt.jpg');
-    expect(screen.getByRole('button', { name: 'Retry upload' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
   });
 
   it('finishes the original service pipeline when navigation occurs during presign', async () => {

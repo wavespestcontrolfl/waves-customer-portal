@@ -37,7 +37,8 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
   let server;
   let base;
 
-  const phone = () => `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
+  // Eight million numbers: the database is shared with other suites, and a thread's number must be its own.
+  const phone = () => `+1941${Math.floor(Math.random() * 8e6) + 2e6}`;
   async function add(table, fields) {
     const [row] = await db(table).insert(fields).returning('*');
     made.push([table, row.id]);

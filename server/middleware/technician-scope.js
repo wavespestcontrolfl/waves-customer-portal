@@ -270,6 +270,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // vehicle assigned to req.technicianId), never from the body. Marking a tool
   // lost or retired stays an admin write on the alert.
   { bucket: 'own-truck', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/truck-check$/ },
+  // The Truck page: the route gives a technician only their own truck and visits.
+  { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-day$/ },
   // Sprayer calibration stays admin-only for now (owner 2026-10-03: not set
   // up yet; revisit when it is).
 ];

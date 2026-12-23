@@ -243,7 +243,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
       />,
     );
 
-    await screen.findByRole('button', { name: 'Undo / Edit' });
+    await screen.findByRole('button', { name: 'Undo' });
     expect(screen.getByRole('button', { name: 'Send now' })).toBeTruthy();
     expect(onOneTapStaged).not.toHaveBeenCalled();
   });

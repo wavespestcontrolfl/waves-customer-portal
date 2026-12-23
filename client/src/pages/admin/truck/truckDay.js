@@ -1,0 +1,99 @@
+// What the Truck page says, worked out from the day's visits, their readiness checks (the ones Schedule shows) and the
+// truck read. Pure. Nothing is guessed: a stop is Ready only when every check on it answered.
+import { TERMINAL_STATUSES, groupServicesIntoStops, stopWindow } from '../../tech/routeStops';
+
+const unique = (list) => [...new Set(list)];
+
+function mergeProducts(checks) {
+  const byId = new Map();
+  for (const product of checks.flatMap((check) => check?.products || [])) {
+    byId.set(product.productId, [...(byId.get(product.productId) || []), product]);
+  }
+  return [...byId.values()].map(addAmounts);
+}
+
+// One total only when every visit states an amount in the same unit.
+function addAmounts(uses) {
+  const [{ productId, name, unit }] = uses;
+  const summed = uses.every((use) => use.need > 0 && use.unit === unit);
+  return { productId, name, unit, need: summed ? uses.reduce((sum, use) => sum + use.need, 0) : null };
+}
+
+export function amountText({ need, unit }) {
+  if (!need) return '';
+  return [need.toLocaleString('en-US', { maximumFractionDigits: 2 }), unit === 'each' ? '' : unit].filter(Boolean).join(' ');
+}
+
+// Each product with a stock problem once, its worst first, carrying when its order state was read.
+function stockOf(checks) {
+  const byId = new Map();
+  for (const check of checks) {
+    for (const item of check?.stock || []) {
+      const had = byId.get(item.productId);
+      if (!had || (item.status === 'hold' && had.status !== 'hold')) byId.set(item.productId, { ...item, ordersReadAt: check.ordersReadAt });
+    }
+  }
+  return [...byId.values()].sort((a, b) => (b.status === 'hold') - (a.status === 'hold'));
+}
+
+const answered = (check) => Boolean(check) && !check.pending && Boolean(check.checkedAt);
+const hasGap = (check) => !check.products?.length || check.issues.some((issue) => issue.kind === 'stock' && issue.status === 'unknown');
+
+function stopState({ checks, short, toolsListed }) {
+  if (short) return 'short';
+  if (checks.some((check) => check?.pending)) return 'checking';
+  if (!checks.every(answered) || checks.some(hasGap) || !toolsListed) return 'open';
+  return 'ready';
+}
+
+function buildStop(stop, number, { visits, truck, missingGateCodes }) {
+  const live = stop.services.filter((service) => !TERMINAL_STATUSES.has(service.status));
+  const ids = new Set(live.map((service) => service.id));
+  const checks = live.map((service) => visits?.[service.id]);
+  const stock = stockOf(checks);
+  const tools = unique((truck?.missingTools || []).filter((gap) => ids.has(gap.serviceId)).flatMap((gap) => gap.tools));
+  const gateCode = (missingGateCodes || []).some((id) => ids.has(id));
+  const short = stock.filter((item) => item.status === 'hold').length + tools.length + Number(gateCode);
+  return {
+    key: stop.key, number, customer: stop.primary, services: unique(live.map((service) => service.serviceType).filter(Boolean)),
+    windowStart: stopWindow({ ...stop, services: live, primary: live[0], isVisit: live.length > 1 }).windowStart,
+    products: mergeProducts(checks), stock, tools, gateCode, short, checks,
+    state: stopState({ checks, short, toolsListed: truck?.toolsListed === true }),
+  };
+}
+
+function rowState(stops, short) {
+  if (short) return 'short';
+  if (stops.some((stop) => stop.state === 'checking')) return 'checking';
+  return stops.length > 0 && stops.every((stop) => stop.state === 'ready') ? 'ready' : 'open';
+}
+
+// One technician's truck: their stops still to do, numbered as the day started, and what those need.
+function buildRow({ technicianId, name, services, truck, gas }, day) {
+  const stops = groupServicesIntoStops(services).map((stop, index) => (stop.liveCount ? buildStop(stop, index + 1, { ...day, truck }) : null)).filter(Boolean);
+  const checks = stops.flatMap((stop) => stop.checks);
+  const stock = stockOf(checks);
+  const forStops = (test) => stops.filter(test).map((stop) => stop.number);
+  const tools = unique(stops.flatMap((stop) => stop.tools)).map((tool) => ({ tool, stops: forStops((stop) => stop.tools.includes(tool)) }));
+  const gates = stops.filter((stop) => stop.gateCode);
+  const short = stock.filter((item) => item.status === 'hold').length + tools.length + gates.length;
+  const products = mergeProducts(checks).map((product) => ({ ...product, stops: forStops((stop) => stop.products.some((p) => p.productId === product.productId)) }));
+  return { technicianId, name, truck, gas, stops, stock, tools, gates, products, short, state: rowState(stops, short) };
+}
+
+/** One row per technician with a visit today or a truck. `visits`: readiness by visit id. `truckDay`: GET /tech/truck-day. */
+export function buildTruckRows({ services, visits, truckDay }) {
+  const people = new Map();
+  const add = (technicianId, name) => {
+    if (technicianId && !people.has(technicianId)) people.set(technicianId, { technicianId, name: name || 'Technician', services: [], truck: null });
+    return people.get(technicianId);
+  };
+  for (const service of services || []) add(service.technicianId, service.technicianName)?.services.push(service);
+  for (const truck of truckDay?.trucks || []) {
+    const person = add(truck.technicianId, truck.technicianName);
+    if (person && !person.truck) person.truck = truck;
+  }
+  return [...people.values()]
+    .map((person) => buildRow({ ...person, gas: truckDay?.gas?.[person.technicianId] || null }, { visits, missingGateCodes: truckDay?.missingGateCodes }))
+    .sort((a, b) => b.short - a.short || a.name.localeCompare(b.name));
+}

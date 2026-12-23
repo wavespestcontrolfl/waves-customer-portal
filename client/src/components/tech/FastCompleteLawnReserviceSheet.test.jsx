@@ -706,7 +706,7 @@ describe('+ Other product is lawn-aware', () => {
     expect(within(group('Lawn products')).getByRole('button', { name: /Wetting Agent X/ })).toBeTruthy();
     expect(within(picker).queryByText('Ant Bait Station')).toBeNull();
     expect(within(picker).queryByText('Yard Sign')).toBeNull();
-    fireEvent.click(within(picker).getByRole('button', { name: 'Show other products' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'More' }));
     expect(within(group('Other products')).getByRole('button', { name: /Ant Bait Station/ })).toBeTruthy();
     expect(within(picker).queryByText('Yard Sign')).toBeNull();
   });
@@ -1028,7 +1028,7 @@ describe('Phase 1 handoff, 60-second Undo Send, and Tech #2 30-day preview guard
 
     fireEvent.click(completeBtn);
     await screen.findByRole('status', { name: 'Undo send countdown' });
-    expect(screen.getByRole('button', { name: 'Undo / Edit' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Send now' })).toBeTruthy();
     expect(request.calls.filter((c) => c.path.endsWith('/stage-complete'))).toHaveLength(1);
     expect(request.calls.filter((c) => c.path.endsWith('/complete'))).toHaveLength(0);

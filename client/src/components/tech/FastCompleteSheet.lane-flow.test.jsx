@@ -147,7 +147,7 @@ describe('the lane record on the sheet', () => {
     expect(within(fieldRow('Evidence observed')).getByText('“live ones on the couch seams”')).toBeTruthy();
     // No pest facts line, no trace step.
     expect(screen.queryByTestId('fast-complete-heard')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
@@ -193,7 +193,7 @@ describe('the lane record on the sheet', () => {
     // A stale report is written again before it can be sent.
     expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('/lane-facts')).toHaveLength(2);
     expect(request.bodies('generate-report')[1].observations).toEqual(['Scheduled follow-up treatment', 'Live nymphs', 'Preparation complete']);
@@ -241,7 +241,7 @@ describe('the lane record on the sheet', () => {
     fireEvent.click(within(within(recordCard()).getByRole('group', { name: 'Where' })).getByRole('button', { name: 'Furniture / upholstery' }));
     // Places take several: the list stays open.
     expect(within(recordCard()).getByRole('group', { name: 'Where' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('generate-report')[1].areasServiced).toEqual(['Primary bedroom']);
   });
@@ -273,7 +273,7 @@ describe('the lane record on the sheet', () => {
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     fireEvent.click(within(recordCard()).getByRole('button', { name: 'Change Where' }));
     fireEvent.click(within(within(recordCard()).getByRole('group', { name: 'Where' })).getByRole('button', { name: 'Primary bedroom' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('generate-report')[1].areasServiced).toEqual(['Primary bedroom']);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
@@ -319,7 +319,7 @@ describe('what holds a lane visit\'s send', () => {
     expect(screen.queryByText(/Use the Full form/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
     // this visit can't be traced here, so no trace is offered either
-    expect(screen.queryByRole('button', { name: 'Trace where we sprayed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace' })).toBeNull();
   });
 
   test('a saved perimeter trace no perimeter spray backs would show on the customer\'s report: remove it or use the Full form', async () => {
@@ -740,7 +740,7 @@ describe('hidden exterior-only lane cards refresh extracted findings when the no
     // Tech goes back, corrects the note, and regenerates the report.
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Broadcast treated around the foundation. No active fire ants observed today.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
@@ -772,7 +772,7 @@ describe('hidden exterior-only lane cards refresh extracted findings when the no
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'No active fire ants observed around the property.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));

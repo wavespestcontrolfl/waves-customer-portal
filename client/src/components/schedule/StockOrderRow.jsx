@@ -10,7 +10,7 @@ import CountButtons from './CountButtons';
 import SegmentBar, { SEGMENTS } from './SegmentBar';
 import { useStockOrders } from './StockOrders';
 
-function OrderControl({ item, state, stockOrders }) {
+export function OrderControl({ item, state, stockOrders }) {
   const { order, busy } = state;
   const { isAdmin, setCount } = stockOrders;
   if (order?.request) return <CountButtons item={item} order={order} busy={busy} setCount={setCount} />;
@@ -22,7 +22,7 @@ function OrderControl({ item, state, stockOrders }) {
 }
 
 // Anything left shows at least one segment; only an empty shelf shows none.
-const segmentsLeft = (share) => (share > 0 ? Math.max(1, Math.round(share * SEGMENTS)) : 0);
+export const segmentsLeft = (share) => (share > 0 ? Math.max(1, Math.round(share * SEGMENTS)) : 0);
 
 // Name, bar and note on the left open the Job Card; the order button on the right never does.
 function StockSlide({ item, stockOrders, onOpen }) {
