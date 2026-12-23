@@ -84,6 +84,10 @@ async function deleteOldFiles(limit = 200) {
     .whereNotExists(db('scheduled_emails as s').select(db.raw('1')).whereRaw("s.files @> jsonb_build_array(jsonb_build_object('id', f.id))")
       .where((q) => q.whereNotIn('s.status', ['sent', 'cancelled']).orWhere('s.updated_at', '>=', cutoff)))
     .orderBy('f.created_at').limit(limit).select('f.id', 'f.s3_key');
+  return deleteStored(rows);
+}
+
+async function deleteStored(rows) {
   let deleted = 0;
   for (const row of rows) {
     try {
@@ -94,5 +98,6 @@ async function deleteOldFiles(limit = 200) {
   if (deleted < rows.length) throw new Error(`${rows.length - deleted} of ${rows.length} email file(s) could not be deleted`);
   return deleted;
 }
+const deleteFiles = async (ids) => deleteStored(await db('email_files').whereIn('id', ids).select('id', 's3_key'));
 
-module.exports = { deleteOldFiles, MAX_BYTES, receiveFile, storeFile, chosenFiles, totalSize, loadFiles };
+module.exports = { deleteOldFiles, deleteFiles, UUID_RE, MAX_BYTES, receiveFile, storeFile, chosenFiles, totalSize, loadFiles };
