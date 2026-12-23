@@ -1,24 +1,9 @@
-// The office-only 4x tree & shrub quote (four_x, owner 2026-12-22): when it is still
-// consistent, and what one visit costs.
+// The office-only 4x tree & shrub quote (four_x, owner 2026-12-22): what one visit costs.
 const db = require('../models/db');
 
 // Read when called: the quote page and this file use each other.
 const quotePage = () => require('../routes/estimate-public');
 const roundCents = (value) => Math.round(Number(value || 0) * 100) / 100;
-
-// Every saved shrub row, repeats included, says 4x on every key.
-function soldFourVisits(estData) {
-  const { acceptanceServiceLists, isOfficeFourVisitTreeShrubRow, recurringServiceKey } = quotePage();
-  const shrubs = (acceptanceServiceLists(estData, { preserveDuplicates: true }).recurringSvcList || []).filter((svc) => recurringServiceKey(svc) === 'tree_shrub');
-  return shrubs.length > 0 && shrubs.every(isOfficeFourVisitTreeShrubRow);
-}
-
-// An office 4x quote is current only while 4x is its one program. A 4x choice beside
-// 6x or 9x, or one also named as another tier, was never sold: requote.
-function quoteInconsistent(estData, [row, ...others]) {
-  const tiers = [row.key, row.tier].filter(Boolean);
-  return others.length > 0 || Number(row.v) !== 4 || tiers.some((tier) => tier !== 'four_x') || !soldFourVisits(estData);
-}
 
 // One visit of each recurring service as an online accept of this quote bills it, for the
 // cadences the quote was saved with. The accept's own row amounts and discount slices, so
@@ -50,4 +35,4 @@ async function acceptedVisitPrices(estimateId) {
   return new Map();
 }
 
-module.exports = { acceptedVisitPrices, quoteInconsistent, soldFourVisits };
+module.exports = { acceptedVisitPrices };

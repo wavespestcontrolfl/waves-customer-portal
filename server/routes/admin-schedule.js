@@ -15444,13 +15444,12 @@ function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
   // matcher over each recurring T&S or Lawn row's identity fields, so an
   // accepted legacy 12x Premium T&S quote vouches for nothing while accepted
   // retired T&S or 4x/6x Lawn quotes vouch only for their exact retired key.
-  const { acceptanceServiceLists, recurringServiceKey } = require('./estimate-public');
+  const { acceptanceServiceLists, recurringServiceKey, soldOfficeFourVisits } = require('./estimate-public');
   const { retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
   const activeRetired = retiredSaleServiceKeys();
   const vouched = new Set();
   const rows = acceptanceServiceLists(data).recurringSvcList || [];
-  const { soldFourVisits } = require('../services/office-four-visit-quote');
-  for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter((row) => recurringServiceKey(row) === 'tree_shrub' && soldFourVisits(data))) {
+  for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter((row) => recurringServiceKey(row) === 'tree_shrub' && soldOfficeFourVisits(data))) {
     const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
     if (!prefix) continue;
     for (const key of [svc?.service, svc?.serviceKey, svc?.service_key]) {

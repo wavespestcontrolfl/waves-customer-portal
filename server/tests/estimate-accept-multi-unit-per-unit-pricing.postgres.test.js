@@ -427,6 +427,17 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
       expect(await prices((await acceptOnline(['PEST', 'TREE_SHRUB'], 'bi_monthly')).estimateId)).toEqual([null, null]);
     });
 
+    test('a one-time service on the quote is booked at its discounted price', async () => {
+      const { scheduleLinesFromEstimate, priceLikeOnlineAccept, indexServicesForSchedule } = require('../routes/admin-customers')._private;
+      const { estimateId } = await staffQuote(['TREE_SHRUB', 'OT_MOSQUITO'], null, { type: 'PERCENT', value: 10 });
+      const row = await mockTransaction('estimates').where({ id: estimateId }).first();
+      const lines = scheduleLinesFromEstimate(row, indexServicesForSchedule([]));
+      const [oneTime] = lines.filter((line) => line.source === 'one_time');
+      const booked = (await priceLikeOnlineAccept(row, lines)).find((line) => line.source === 'one_time').price;
+      expect(booked).toBeLessThan(oneTime.price);
+      expect(booked).toBe(oneTime.acceptedOneTimePrice);
+    });
+
     test('when the visit prices cannot be read, staff get blanks, not a guess', async () => {
       const { scheduleLinesFromEstimate, priceLikeOnlineAccept, indexServicesForSchedule } = require('../routes/admin-customers')._private;
       const { estimateId } = await staffQuote(['LAWN', 'TREE_SHRUB']);

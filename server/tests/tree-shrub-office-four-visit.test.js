@@ -121,8 +121,8 @@ describe('everything else is unchanged', () => {
     // Staff booking and phone acceptance refuse a retired row behind a 4x one too.
     const retiredBehind = staffQuote('four_x');
     retiredBehind.result.recurring.services.push({ ...shrubRow(retiredBehind), tier: 'light' });
-    const { soldFourVisits } = require('../services/office-four-visit-quote');
-    expect([soldFourVisits(staffQuote('four_x')), soldFourVisits(retiredBehind), soldFourVisits(staffQuote('standard'))]).toEqual([true, false, false]);
+    const { soldOfficeFourVisits } = require('../routes/estimate-public');
+    expect([soldOfficeFourVisits(staffQuote('four_x')), soldOfficeFourVisits(retiredBehind), soldOfficeFourVisits(staffQuote('standard'))]).toEqual([true, false, false]);
     expect(recurringTreeShrubRowAtRetiredCadence(retiredBehind)).toBe(true);
     const twoNames = staffQuote('four_x');
     Object.assign(twoNames.result.results.ts[0], { key: 'four_x', tier: 'light' });

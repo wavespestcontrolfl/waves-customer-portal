@@ -22334,6 +22334,19 @@ function retiredLawnRequoteNeeded(estData = null) {
   return recurringKeys.includes('lawn_care');
 }
 
+// Every saved shrub row, repeats included, says 4x on every key.
+function soldOfficeFourVisits(estData) {
+  const shrubs = (acceptanceServiceLists(estData, { preserveDuplicates: true }).recurringSvcList || []).filter((svc) => recurringServiceKey(svc) === 'tree_shrub');
+  return shrubs.length > 0 && shrubs.every(isOfficeFourVisitTreeShrubRow);
+}
+
+// An office 4x quote is current only while 4x is its one program. A 4x choice beside
+// 6x or 9x, or one also named as another tier, was never sold: requote.
+function officeFourVisitQuoteInconsistent(estData, [row, ...others]) {
+  const tiers = [row.key, row.tier].filter(Boolean);
+  return others.length > 0 || Number(row.v) !== 4 || tiers.some((tier) => tier !== 'four_x') || !soldOfficeFourVisits(estData);
+}
+
 // Tree & Shrub twin of retiredLawnRequoteNeeded (codex P1 r4): the retired
 // 4x Light / 12x Premium T&S condition must be part of the SHARED quote
 // requirement, not only the accept-time 409 — /data (canAccept),
@@ -22352,7 +22365,7 @@ function retiredTreeShrubRequoteNeeded(estData = null) {
   const tierKeys = rows
     .map((row) => treeShrubTierKey(row))
     .filter((key) => ['light', 'standard', 'enhanced', 'premium', 'four_x'].includes(key));
-  if (tierKeys.includes('four_x')) return require('../services/office-four-visit-quote').quoteInconsistent(estData, rows);
+  if (tierKeys.includes('four_x')) return officeFourVisitQuoteInconsistent(estData, rows);
   if (tierKeys.length) {
     // enhanced (9x) is a live tier again as of 2026-07-23 (owner upsell
     // directive); a ladder with a current standard/enhanced tier keeps
@@ -22497,7 +22510,7 @@ function isOfficeFourVisitTreeShrubRow(svc = {}) {
 // cadence, never scheduled_services rows.
 function recurringTreeShrubRowAtRetiredCadence(estDataLike = null) {
   if (!estDataLike || typeof estDataLike !== 'object') return false;
-  if (require('../services/office-four-visit-quote').soldFourVisits(estDataLike)) return false;
+  if (soldOfficeFourVisits(estDataLike)) return false;
   const { recurringSvcList } = acceptanceServiceLists(estDataLike);
   const converter = require('../services/estimate-converter');
   return (recurringSvcList || []).some((svc) => {
@@ -35204,6 +35217,7 @@ module.exports.applySelectedLawnTierToEstimateData = applySelectedLawnTierToEsti
 module.exports.acceptedEstimateDataForSelection = acceptedEstimateDataForSelection;
 module.exports.recurringLawnRowAtRetiredCadence = recurringLawnRowAtRetiredCadence;
 module.exports.recurringTreeShrubRowAtRetiredCadence = recurringTreeShrubRowAtRetiredCadence;
+module.exports.soldOfficeFourVisits = soldOfficeFourVisits;
 module.exports.isOfficeFourVisitTreeShrubRow = isOfficeFourVisitTreeShrubRow;
 module.exports.retiredTreeShrubRequoteNeeded = retiredTreeShrubRequoteNeeded;
 module.exports.treeShrubTierCatalogStamp = treeShrubTierCatalogStamp;

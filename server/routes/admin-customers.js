@@ -1120,7 +1120,7 @@ function authoredProposalScheduleLines(estimate) {
 
 function sellsOfficeFourVisitShrubs(estimate) {
   try {
-    return require('../services/office-four-visit-quote').soldFourVisits(parseJsonObject(estimate.estimate_data));
+    return require('./estimate-public').soldOfficeFourVisits(parseJsonObject(estimate.estimate_data));
   } catch { return false; } // unreadable quote data: the list below already fails soft on it
 }
 
@@ -1154,7 +1154,7 @@ async function priceLikeOnlineAccept(estimate, lines) {
   });
   const keyOf = (line) => recurringServiceKey({ service: line.serviceKey, name: line.estimateLabel });
   return lines.map((line) => {
-    if (line.source !== 'recurring') return line;
+    if (line.source !== 'recurring') return { ...line, price: line.acceptedOneTimePrice ?? line.price };
     const price = prices.get(keyOf(line)) ?? null;
     return { ...line, price, perApplicationPrice: price, priceRequired: true };
   });
