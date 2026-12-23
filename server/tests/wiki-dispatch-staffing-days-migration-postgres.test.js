@@ -81,22 +81,22 @@ describe('wiki files and 20261130010000_wiki_dispatch_staffing_days agree (no da
     }
   });
 
-  test('technician-readable routing-rules.md states weekly overflow gating without exposing coworker stop counts or admin-only techs links', () => {
+  test('technician-readable routing-rules.md states who takes the overflow without exposing coworker stop counts or admin-only techs links', () => {
     const routing = readWiki('wiki/protocols/routing-rules.md');
-    expect(routing).toContain('weekly target is filled and within Adam\'s remaining weekly capacity');
+    expect(routing).toContain('he takes all visits, for every service, in every served ZIP, and Adam takes the overflow');
     expect(routing).not.toContain('wiki/techs/');
     expect(routing).not.toContain('technician-profiles');
     expect(routing).not.toMatch(/\b48\b/);
     expect(routing).not.toMatch(/60\s+total\s+stops|60\s+stops/i);
   });
 
-  test('technician-profiles.md distinguishes Adam total capacity from pest overflow and states the 2026-11-26 schedule', () => {
+  test('technician-profiles.md states the overflow rule and the 2026-11-26 schedule', () => {
     const profiles = readWiki('wiki/techs/technician-profiles.md');
-    expect(profiles).toContain('Wed–Sun, Mon–Tue off');
+    expect(profiles).toContain('5 days a week, Wed–Sun');
     expect(profiles).toContain('4 days a week, Mon–Thu');
-    expect(profiles).toContain('~60 total stops/week across all of Adam\'s service lines');
-    expect(profiles).toContain('48-stop weekly target');
-    expect(profiles).toContain('within his remaining weekly capacity');
+    expect(profiles).toContain('about 60 stops at 12 a day');
+    expect(profiles).toContain('12 stops (48/week');
+    expect(profiles).toContain('He takes the overflow: visits past the second tech\'s day');
   });
 });
 

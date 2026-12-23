@@ -7,9 +7,11 @@
  * GET /year-statement?year=YYYY { statement }: the signed-in technician's pay statement for one calendar year,
  *                               from their finalized paychecks (services/tech-rewards-year-statement.js).
  * GET /availability             { available }: light check for showing the Scoreboard tab.
+ * POST /challenge { key }       pick this week's challenge (once a week; 409 after that). Points only, never pay.
+ * POST /perks/:perkId/seen      close one of the caller's own perk pop-ups.
  *
  * Own numbers only (owner ruling 2026-11-04): a technician sees their own numbers, never another technician's.
- * Off answers 404 { enabled: false } after staff login check and before any query. Read only. No-store.
+ * Off answers 404 { enabled: false } after staff login check and before any query. No-store.
  */
 const express = require('express');
 const logger = require('../services/logger');
@@ -17,6 +19,7 @@ const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-a
 const { techRewardsScoreboardLive } = require('../config/feature-gates');
 const scoreboard = require('../services/tech-rewards-scoreboard');
 const scoreboardV2 = require('../services/tech-scorecard-v2-scoreboard');
+const { pickChallenge, markPerkSeen } = require('../services/tech-scoreboard-game');
 const { getYearStatement } = require('../services/tech-rewards-year-statement');
 
 const router = express.Router();
@@ -45,7 +48,7 @@ router.use((req, res, next) => {
 
 function fail(res, err, what) {
   if (err instanceof scoreboard.ScoreboardError) return res.status(err.status).json({ error: err.message });
-  logger.error(`[tech-rewards-scoreboard] ${what} read failed (${err.code || err.name || 'error'})`);
+  logger.error(`[tech-rewards-scoreboard] ${what} request failed (${err.code || err.name || 'error'})`);
   return res.status(500).json({ error: `The ${what} failed to load. Try again.` });
 }
 
@@ -59,6 +62,20 @@ router.get('/year-statement', async (req, res) => {
   try {
     return res.json({ statement: await getYearStatement(req.technicianId, req.query.year) });
   } catch (err) { return fail(res, err, 'pay statement'); }
+});
+
+router.post('/challenge', async (req, res) => {
+  try {
+    await pickChallenge(req.technicianId, req.body?.key);
+    return res.json({ ok: true });
+  } catch (err) { return fail(res, err, 'challenge'); }
+});
+
+router.post('/perks/:perkId/seen', async (req, res) => {
+  try {
+    await markPerkSeen(req.technicianId, req.params.perkId);
+    return res.json({ ok: true });
+  } catch (err) { return fail(res, err, 'perk'); }
 });
 
 module.exports = router;

@@ -2,10 +2,12 @@
 import React from 'react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as rtlRender, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { etDateString, addETDays } from '../../lib/timezone';
-import RouteFocus, { PendingDayControls, selectRouteFocus, selectRouteLayout } from './RouteFocus';
+import RouteFocus, { PendingDayControls, selectRouteFocus } from './RouteFocus';
+
+const render = (ui) => rtlRender(ui, { wrapper: MemoryRouter });
 
 const TODAY = etDateString(new Date());
 const YESTERDAY = etDateString(addETDays(new Date(), -1));
@@ -39,6 +41,9 @@ const BASE_PROPS = {
   onViewStop: vi.fn(),
   onMessage: vi.fn(),
   onOpenStopMenu: vi.fn(),
+  onGo: vi.fn(),
+  onArrive: vi.fn(),
+  onProtocol: vi.fn(),
 };
 
 afterEach(() => {
@@ -79,7 +84,7 @@ describe('RouteFocus selection rules', () => {
       { ...BASE_STOP, id: 'active-1', status: 'en_route', technicianId: 'tech-2', windowStart: '09:00', windowEnd: '11:00' },
       { ...BASE_STOP, id: 'later-1', status: 'confirmed', technicianId: 'tech-1', windowStart: '11:00', windowEnd: '12:00' },
     ];
-    render(<RouteFocus {...BASE_PROPS} verifiedRole="admin" services={services} />);
+    render(<RouteFocus {...BASE_PROPS} isMobile={false} verifiedRole="admin" services={services} />);
 
     expect(screen.getByTestId('route-focus')).toBeInTheDocument();
     expect(screen.getByText('1 of 3 done')).toBeInTheDocument();
@@ -89,12 +94,12 @@ describe('RouteFocus selection rules', () => {
     expect(screen.getByText('Parrish · Pest + mosquito')).toBeInTheDocument();
   });
 
-  it('shows count/summary instead of silently picking one when multiple visits are active', () => {
+  it('shows count/summary on the desktop instead of silently picking one when multiple visits are active', () => {
     const services = [
       { ...BASE_STOP, id: 'a1', customerName: 'Jordan Brooks', status: 'on_site', technicianId: 'tech-1' },
       { ...BASE_STOP, id: 'a2', customerName: 'Taylor Grant', status: 'en_route', technicianId: 'tech-2' },
     ];
-    render(<RouteFocus {...BASE_PROPS} verifiedRole="admin" services={services} />);
+    render(<RouteFocus {...BASE_PROPS} isMobile={false} verifiedRole="admin" services={services} />);
 
     expect(screen.getByRole('heading', { name: '2 active visits' })).toBeInTheDocument();
     expect(screen.getByText('1 on site · 1 en route')).toBeInTheDocument();
@@ -117,33 +122,56 @@ describe('RouteFocus selection rules', () => {
     expect(screen.getByRole('heading', { name: '100 First St' })).toBeInTheDocument();
   });
 
-  it('hides Next visit when multiple technicians have stops or any eligible stop is unassigned', () => {
-    const multiTech = selectRouteFocus({
-      ...BASE_PROPS,
-      verifiedRole: 'admin',
-      services: [
-        { ...BASE_STOP, id: 's1', status: 'confirmed', technicianId: 'tech-1' },
-        { ...BASE_STOP, id: 's2', status: 'confirmed', technicianId: 'tech-2' },
-      ],
-    });
-    expect(multiTech).toBeNull();
-
-    const unassigned = selectRouteFocus({
-      ...BASE_PROPS,
-      verifiedRole: 'admin',
-      services: [
-        { ...BASE_STOP, id: 's1', status: 'confirmed', technicianId: 'tech-1' },
-        { ...BASE_STOP, id: 's2', status: 'confirmed', technicianId: null },
-      ],
-    });
-    expect(unassigned).toBeNull();
+  it.each([['two technicians', 'tech-2'], ['an unassigned stop', null]])('picks no next stop on the desktop with %s', (_label, technicianId) => {
+    const services = [{ ...BASE_STOP, status: 'confirmed' }, { ...BASE_STOP, id: 's2', status: 'confirmed', technicianId }];
+    expect(selectRouteFocus({ ...BASE_PROPS, isMobile: false, verifiedRole: 'admin', services })).toBeNull();
   });
-});
 
-// Owner 2026-12-19: the technician's screens mirror the office's.
-it.each(['admin', 'technician'])('puts the first visit of the phone day inline for %s', (verifiedRole) => {
-  const stop = { ...BASE_STOP, status: 'confirmed', technicianName: 'Taylor Sample', scheduledDate: TODAY };
-  expect(selectRouteLayout({ ...BASE_PROPS, verifiedRole, compactDay: true, services: [stop] }).inlineVisit?.stop).toBe(stop);
+  it('shows each person once on a mixed phone day, unassigned stops included', () => {
+    render(<RouteFocus {...BASE_PROPS} verifiedRole="admin" services={[
+      { ...BASE_STOP, id: 'open', customerName: 'Pat Open', status: 'confirmed', technicianId: null, windowStart: '08:00' },
+      { ...BASE_STOP, id: 'a0', status: 'completed', technicianName: 'Alex' },
+      { ...BASE_STOP, technicianName: 'Alex' },
+      { ...BASE_STOP, id: 'b1', customerName: 'Lee Grant', status: 'confirmed', technicianId: 'tech-2', technicianName: 'Sam' },
+      { ...BASE_STOP, id: 'b2', status: 'cancelled', technicianId: 'tech-2', technicianName: 'Sam' },
+    ]} />);
+    expect(screen.getByRole('button', { name: /Alex\s*1 of 2 done\s*On site.*Jordan Brooks/ })).toBeInTheDocument();
+    expect(screen.getByText('Sam').closest('.route-focus-team-row')).toHaveTextContent(/0 of 1 done.*Lee Grant/);
+    expect(screen.getByText('No technician').closest('.route-focus-team-row')).toHaveTextContent('Pat Open');
+    expect(screen.queryByRole('button', { name: 'Close out' })).toBeNull();
+  });
+
+  it.each([
+    ['both en route', { enRouteAt: `${TODAY}T14:00:00Z` }, { enRouteAt: `${TODAY}T15:00:00Z` }],
+    ['the later one on site by now', { enRouteAt: `${TODAY}T14:00:00Z` }, { status: 'on_site', checkInTime: `${TODAY}T15:30:00Z` }],
+    ['the later one just tapped, its time not here yet', { enRouteAt: `${TODAY}T14:00:00Z` }, {}],
+  ])('shows the stop tapped last, wherever it is in the route: %s', (_, first, last) => {
+    const older = { ...BASE_STOP, id: 'older', status: 'en_route', ...first };
+    const current = { ...BASE_STOP, id: 'current', customerId: 'c2', address: '9 Elm St, Parrish, FL', status: 'en_route', ...last };
+    for (const [early, late] of [[older, current], [current, older]]) {
+      const services = [{ ...early, windowStart: '08:00' }, { ...late, windowStart: '13:00' }];
+      expect(selectRouteFocus({ ...BASE_PROPS, services })).toMatchObject({ stop: { id: 'current' }, unclosed: [{ id: 'older' }] });
+      const everyone = [...services, { ...BASE_STOP, id: 'b1', technicianId: 'tech-2', status: 'confirmed' }];
+      expect(selectRouteFocus({ ...BASE_PROPS, services: everyone }).team[0]).toMatchObject({ id: 'tech-1', stop: { id: 'current' } });
+    }
+  });
+
+  it('keeps what the list row said about payment', () => {
+    render(<RouteFocus {...BASE_PROPS} services={[{ ...BASE_STOP, tier: 'Gold', reportAfterPayHeld: true, prepaidAmount: 80 }]} />);
+    const card = screen.getByTestId('route-focus');
+    expect(card).toHaveTextContent('Paid, report not sent');
+    expect(card).toHaveTextContent('Prepaid');
+    expect(card).not.toHaveTextContent('Gold');
+  });
+
+  it('follows a tech who drove on, and keeps the unclosed stop under Needs attention', () => {
+    const onReviewVisit = vi.fn();
+    const ahead = { ...BASE_STOP, id: 's2', customerId: 'c2', customerName: 'Lee Grant', status: 'en_route', windowStart: '11:00' };
+    render(<RouteFocus {...BASE_PROPS} services={[BASE_STOP, ahead]} onReviewVisit={onReviewVisit}><div>Day strip</div></RouteFocus>);
+    expect(within(screen.getByTestId('route-focus')).getByText('Lee Grant')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Finish closeout/ }));
+    expect(onReviewVisit).toHaveBeenCalledWith(BASE_STOP);
+  });
 });
 
 describe('RouteFocus access rendering and action callbacks', () => {
@@ -155,14 +183,14 @@ describe('RouteFocus access rendering and action callbacks', () => {
         { type: 'pet', text: 'Dog in backyard. Text before entering.' },
       ],
     };
-    render(<RouteFocus {...BASE_PROPS} services={[stop]} />);
+    render(<RouteFocus {...BASE_PROPS} isMobile={false} services={[stop]} />);
 
     expect(screen.getByTestId('schedule-access-line')).toHaveTextContent('#4812');
     expect(screen.getByTestId('schedule-access-line')).toHaveTextContent('confirm on site');
     expect(screen.getByText('Dog in backyard. Text before entering.')).toBeInTheDocument();
   });
 
-  it('wires mobile Review visit, desktop View stop, Message (with role/phone rules), and More menu', () => {
+  it('wires mobile Close out, desktop View stop, Message (with role/phone rules), and More menu', () => {
     const onReviewVisit = vi.fn();
     const onViewStop = vi.fn();
     const onMessage = vi.fn();
@@ -180,7 +208,7 @@ describe('RouteFocus access rendering and action callbacks', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Message Jordan Brooks' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Review visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close out' }));
     fireEvent.click(screen.getByRole('button', { name: 'More actions for Jordan Brooks' }));
     expect(onMessage).toHaveBeenCalledWith(BASE_STOP);
     expect(onReviewVisit).toHaveBeenCalledWith(BASE_STOP);
@@ -215,13 +243,59 @@ describe('RouteFocus access rendering and action callbacks', () => {
   });
 });
 
+describe('the phone card has one main button', () => {
+  const NEXT = { ...BASE_STOP, status: 'confirmed' };
+  const mainButton = () => document.querySelector('.route-focus-step');
+
+  it('Go opens Maps and marks the stop en route once, however often it is tapped', async () => {
+    let finish;
+    const onGo = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    render(<RouteFocus {...BASE_PROPS} services={[NEXT]} onGo={onGo} />);
+    const go = screen.getByRole('link', { name: 'Go' });
+    expect(decodeURIComponent(go.href)).toContain('5518 Tidewater Loop');
+    expect(fireEvent.click(go)).toBe(true);
+    expect(fireEvent.click(go)).toBe(false);
+    expect(onGo).toHaveBeenCalledExactlyOnceWith(NEXT, expect.anything());
+    expect(screen.getByRole('link', { name: 'Map only' })).toBeInTheDocument();
+    await act(async () => finish(true));
+  });
+
+  it('changes to On site, then Close out, and ignores a second tap meant for the step before', async () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(5000);
+    const onArrive = vi.fn(async () => {});
+    const onReviewVisit = vi.fn();
+    const props = { ...BASE_PROPS, onArrive, onReviewVisit };
+    const { rerender } = render(<RouteFocus {...props} services={[NEXT]} />);
+    const enRoute = { ...BASE_STOP, status: 'en_route' };
+    rerender(<RouteFocus {...props} services={[enRoute]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'On site' }));
+    expect(onArrive).not.toHaveBeenCalled();
+    now.mockReturnValue(6500);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'On site' })); });
+    expect(onArrive).toHaveBeenCalledExactlyOnceWith(enRoute);
+    rerender(<RouteFocus {...props} services={[BASE_STOP]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Close out' }));
+    expect(onReviewVisit).not.toHaveBeenCalled();
+    now.mockReturnValue(8000);
+    fireEvent.click(screen.getByRole('button', { name: 'Close out' }));
+    expect(onReviewVisit).toHaveBeenCalledExactlyOnceWith(BASE_STOP);
+    expect(document.querySelectorAll('.route-focus-step')).toHaveLength(1);
+  });
+
+  it('offers Go as a plain button when the stop has no address', () => {
+    render(<RouteFocus {...BASE_PROPS} services={[{ ...NEXT, address: '' }]} />);
+    expect(mainButton().tagName).toBe('BUTTON');
+    expect(screen.queryByRole('link', { name: 'Map only' })).toBeNull();
+  });
+});
+
 describe('Phone schedule shortcuts', () => {
   it('keeps marked closeouts and day controls without reply or next-stop shortcuts', () => {
     const closed = { ...BASE_STOP, id: 'closed', status: 'completed', address: '7 Pine St' };
     const owed = { ...closed, id: 'owed', address: '8 Pine St' };
     const next = { ...BASE_STOP, id: 'next', status: 'confirmed', windowStart: '11:00', premise: { line1: '73 Lake St', line2: 'Unit 6' } };
     const review = vi.fn();
-    render(
+    rtlRender(
       <MemoryRouter>
         <RouteFocus {...BASE_PROPS} services={[closed, owed, next, BASE_STOP]} unread={2}
           owesCompletion={(s) => s === owed} onReviewVisit={review}>
@@ -277,7 +351,7 @@ describe('phone Schedule reply shortcut', () => {
     { verifiedRole: 'technician', unread: 1 },
     { isMobile: false, needsReply: 6 },
   ])('leaves conversations in Messages for %o', (counts) => {
-    render(schedule(counts));
+    rtlRender(schedule(counts));
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByText('Needs attention')).toBeNull();
     expect(screen.getByText('Day controls')).toBeVisible();

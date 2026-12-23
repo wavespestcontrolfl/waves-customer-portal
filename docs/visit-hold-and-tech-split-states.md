@@ -5,8 +5,8 @@ between code, tests, and operations before Tech #2 starts full routes:
 
 1. **Visit Hold ("customer will call")** — `scheduled_services.held_at` / `hold_released_at`
    (owner ruling 2026-11-27, `GATE_VISIT_HOLD`).
-2. **Tech #2 Service-Line Split** — which work routes to Tech #2 versus Adam
-   (owner rulings 2026-11-21 / 2026-11-22, `GATE_SERVICE_LINE_MAP`).
+2. **Tech #2 Service-Line Split** — the split built into the code, NOT in use
+   (owner rulings 2026-11-21 / 2026-11-22, `GATE_SERVICE_LINE_MAP`; replaced 2026-12-04).
 
 The guard test `server/tests/visit-hold-and-tech-split-states.test.js` pins the
 allowed states, writer files, and service-line maps below directly to code.
@@ -58,6 +58,10 @@ Only three production files under `server/` may write `held_at` or
 ---
 
 ## Part 2 — Tech #2 Service-Line Split (Base Service-Line Map)
+
+> **Not in use.** On 2026-12-04 the owner replaced this split: Tech #2 covers every service.
+> `GATE_SERVICE_LINE_MAP` was removed from production on 2026-12-14. The split below is what the
+> code and handover script were built for. From Jan 18 the map is planned to name Tech #2 on every line. For the plan, read `docs/tech2-jan1-switchboard.md`.
 
 The table below is the **base service-line map** across served ZIPs.
 Adam covers gaps on Tech #2's days off (Fri–Sun) or absences.
