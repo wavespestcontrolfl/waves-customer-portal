@@ -274,6 +274,45 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
     expect(edit).toHaveAttribute('data-ui-density', 'comfortable');
   });
 
+  describe('second phone', () => {
+    const editWith = async (overrides) => {
+      const calls = installFetch({ customer: overrides }).calls;
+      await openOverlay('overview');
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+      await screen.findByRole('dialog', { name: 'Edit customer' });
+      return async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+        return JSON.parse(calls.find((c) => c.method === 'PUT').body);
+      };
+    };
+    const ask = () => screen.queryByRole('checkbox', { name: /This is their number/ });
+
+    it('sends a typed number, and never sends one nobody touched', async () => {
+      const save = await editWith({ secondaryPhone: '+19415550188', secondaryPhoneSavedByStaff: true });
+      expect(ask()).not.toBeInTheDocument();
+      expect(await save()).not.toHaveProperty('secondaryPhone');
+      cleanup();
+      const saveTyped = await editWith({});
+      fireEvent.change(screen.getByLabelText('Second phone'), { target: { value: '941-555-0177' } });
+      expect(await saveTyped()).toMatchObject({ secondaryPhone: '941-555-0177' });
+    });
+    it('asks about a number the office did not save, and sends it only when ticked', async () => {
+      const save = await editWith({ secondaryPhone: '+19415550188', secondaryPhoneSavedByStaff: false });
+      expect(ask()).not.toBeChecked();
+      fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Bradenton' } });
+      const untouched = await save();
+      expect(untouched).not.toHaveProperty('secondaryPhone');
+      expect(untouched).not.toHaveProperty('confirmSecondPhone');
+      cleanup();
+      const saveTicked = await editWith({ secondaryPhone: '+19415550188', secondaryPhoneSavedByStaff: false });
+      fireEvent.click(ask());
+      const ticked = await saveTicked();
+      expect(ticked).toMatchObject({ secondaryPhone: '+19415550188' });
+      expect(ticked).not.toHaveProperty('confirmSecondPhone');
+    });
+  });
+
   it('gives the Google review switch the visible label as its name (C09)', async () => {
     installFetch();
     await openOverlay('contacts');

@@ -61,7 +61,8 @@ const {
   stampCallSmsClearanceAndRequestCard,
   runSuppressedDeliveryCardAutoSecure,
 } = require('./call-billing-payer-guard');
-const { strongLinkMayBook, visitOfCall, newNumberBooking, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
+const { strongLinkMayBook, visitOfCall, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
+const { callerLookup, linkCallBySecondPhone, secondPhoneState, callerBooking, isSecondPhoneLinked } = require('./call-second-phone');
 const {
   REBINDABLE_PENDING_SQL,
   rethrowIfAbort,
@@ -6185,7 +6186,7 @@ async function closeDayBeforeAfterBookingText({ scheduledServiceId, scheduledDat
   }
 }
 
-async function registerScheduleSideEffects({ scheduledServiceId, customerId, scheduledDate, windowStart, serviceType, closeReminderWindows = false, callbackNumberHoldActive = false, disclaimedPhone = null, callLogId = null }) {
+async function registerScheduleSideEffects({ scheduledServiceId, customerId, scheduledDate, windowStart, serviceType, sendConfirmation, closeReminderWindows = false, callbackNumberHoldActive = false, disclaimedPhone = null, callLogId = null }) {
   // Codex round-2 finding #4 (PR #4807), tightened round 3: the AUTHORITATIVE
   // stamp for the two main call-booking paths (fresh insert, idempotency-
   // conflict reuse) now lands INSIDE the booking transaction itself
@@ -6264,7 +6265,8 @@ async function registerScheduleSideEffects({ scheduledServiceId, customerId, sch
         // reminder at a fabricated start — the cron must never text a time
         // nobody chose (Codex #3361 r24 P1; same rule the confirm hook's
         // registration leg applies).
-        { sendConfirmation: false, closeReminderWindows }
+        // sendConfirmation: only a second-phone booking (call-second-phone.js), which sends no text of its own below.
+        { sendConfirmation: !!sendConfirmation, closeReminderWindows }
       );
     } catch (err) {
       logger.error(`[call-proc] Appointment reminder registration failed: ${err.message}`);
@@ -12488,12 +12490,14 @@ async function resolveStep3LinksForCall(opts) {
   }
   const promotedBuyer = await createOrLinkPromotedBuyerCustomer(opts.buyerArgs);
   if (promotedBuyer.claimLost) return { promotedBuyer, crmAddrLink: { linked: false, claimLost: false } };
-  const crmAddrLink = await runCallCrmAddressLink({
+  const linkArgs = {
     ...opts.crmArgs,
     customerId: promotedBuyer.promoted ? promotedBuyer.customerId : opts.crmArgs.customerId,
     buyerPromotedAsCustomer: promotedBuyer.promoted,
-  });
-  return { promotedBuyer, crmAddrLink };
+  };
+  const secondPhoneLink = await linkCallBySecondPhone(db, linkArgs);
+  if (secondPhoneLink.linked || secondPhoneLink.claimLost) return { promotedBuyer, crmAddrLink: secondPhoneLink };
+  return { promotedBuyer, crmAddrLink: await runCallCrmAddressLink(linkArgs) };
 }
 
 function isStep6NonMarinEarlySkip({ skipCustomerForAiOrTollFree, pendingCrmLink }) {
@@ -13729,7 +13733,7 @@ const CallRecordingProcessor = {
         ? (customerLinkOverride.customer_id
           ? await db('customers').where({ id: customerLinkOverride.customer_id }).whereNull('deleted_at').first()
           : null)
-        : await findCustomerForCallContact(contactPhone, {});
+        : await callerLookup(findCustomerForCallContact, db, call)(contactPhone, {});
       knownCaller = await summarizeKnownCallerWithPropertyCount(knownCustomer, contactPhone);
       knownCallerLastNameOnFile = !!knownCustomer
         && !require('./call-commitments').isMissingName(knownCustomer.last_name);
@@ -13767,9 +13771,7 @@ const CallRecordingProcessor = {
           knownCaller: bound,
           callCustomerId: call.customer_id,
           hasLinkOverride: !!customerLinkOverride,
-          resolveCustomer: (multiMatchOut) => findCustomerForCallContact(
-            resolveCallContactPhone(call, extractedNow?.phone), extractedNow || {}, { multiMatchOut },
-          ),
+          resolveCustomer: (multiMatchOut) => callerLookup(findCustomerForCallContact, db, call)(resolveCallContactPhone(call, extractedNow?.phone), extractedNow || {}, { multiMatchOut }),
         });
         if (!bound) return null;
       }
@@ -14552,7 +14554,7 @@ const CallRecordingProcessor = {
       // verdicts + terminal dispositions — it's the population the live
       // accrual exists to measure. Customer resolution hasn't run on this
       // path; enrichment keys on the webhook's pre-linked customer if any.
-      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, customerId: call.customer_id || null, transcript: transcription, spoofCallback: spoofCallbackVoicemail, procGeneration });
+      await applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, customerId: call.customer_id || null, pendingCrmAddressLink: isSecondPhoneLinked(call), transcript: transcription, spoofCallback: spoofCallbackVoicemail, procGeneration });
 
       // An applicant's voicemail (name + callback
       // number, no service ask) ends on this path too; the step skips spam and
@@ -17586,7 +17588,7 @@ const CallRecordingProcessor = {
     // side effects (a fresh booking, a follow-up, a default technician,
     // a card-request text, reminder repairs) are held while the dispute
     // stands.
-    const pendingCrmLink = resolvePendingCrmLinkState({ call, customerId, linkedThisPass: crmAddrLink.linked, callerPhoneUnverified, callSecondaryContacts, bookingAllowed: await strongLinkMayBook(db, { customerId, link: crmAddrLink, crmArgs }) });
+    const pendingCrmLink = resolvePendingCrmLinkState({ call, customerId, linkedThisPass: crmAddrLink.linked, secondPhone: await secondPhoneState(db, { call, customerId, linkedThisPass: crmAddrLink.secondPhone, v2: v2ApprovedExtraction }), callerPhoneUnverified, callSecondaryContacts, bookingAllowed: await strongLinkMayBook(db, { customerId, link: crmAddrLink, crmArgs }) });
     ({ callerPhoneUnverified, callSecondaryContacts } = pendingCrmLink);
     if (customerId && crmArgs.callerAni && !createdCustomerFromCall && !isOutboundCall(call)) {
       try {
@@ -18475,6 +18477,7 @@ const CallRecordingProcessor = {
     });
     if (!checkpointRows) return abandonToPeer('the customer checkpoint write');
 
+    const smsBlockedBeforeHold = v2SmsBlocked;
     ({ v2SmsBlocked, v2EmailBlocked } = pendingCrmLink.applyCommsHold(v2SmsBlocked, v2EmailBlocked));
     // GATE_NEW_CALLER_BOOKING (booking/new-caller-link-from-call.js): a visit
     // the office booked by address for this call, before the customer existed,
@@ -20484,7 +20487,7 @@ const CallRecordingProcessor = {
             const unitOwed = !!unitCard && !unitCard.answered;
             const streetCheck = await resolveStreetClarifyOwed({ clarifyUnitOwed, hasStreet, customerId, createdCustomerFromCall, leadId, callSid, callQuotePromised, callQuoteRequested, callAgreedPrice, extracted, v2CanonicalExtraction, voicemailLeadPath, v2DoNotContact });
             const streetOwed = streetCheck.owed;
-            deferredStreetClarifyPhone = buildDeferredStreetClarify({ unitOwed, streetCheck, clarifyAni, leadId, customerId, extracted });
+            deferredStreetClarifyPhone = buildDeferredStreetClarify({ unitOwed, streetCheck, clarifyAni, leadId, customerId: pendingCrmLink.verifiedCustomerId, extracted });
             const clarifyMissing = unitOwed ? ['unit_number'] : (streetOwed ? ['street_address'] : []);
             if (clarifyUnitOwed && !unitOwed) {
               logger.info(`[call-proc] clarify unit ask skipped for ${maskSid(callSid)}: ${unitCard ? 'customer already replied on the card' : 'no active card'}`);
@@ -20505,7 +20508,7 @@ const CallRecordingProcessor = {
                 missing: clarifyMissing,
                 phone: clarifyAni,
                 firstName: extracted.first_name || null,
-                customerId: customerId || null,
+                customerId: pendingCrmLink.verifiedCustomerId,
                 leadId,
                 callLogId: call.id,
                 source: unitOwed ? 'call_missing_unit_number' : 'call_missing_service_address',
@@ -21978,7 +21981,7 @@ const CallRecordingProcessor = {
                 customerId,
                 resolveLinkage: () => resolveCallBookingPropertyLinkage(customerId, callBookingLinkageInput, db, onFileAuthority),
               });
-              const newNumber = newNumberBooking({ pending: pendingCrmLink.pending, customerId, link: crmAddrLink, crmArgs });
+              const newNumber = callerBooking({ secondPhone: pendingCrmLink.secondPhone, pending: pendingCrmLink.pending, customerId, link: crmAddrLink, crmArgs, followUpPlan: callFollowUpPlan });
               const svc = await db.transaction(async (trx) => {
                 const commitBillingHoldInTrx = (row) => persistUnresolvedBillingHoldInTrx({
                   trx, scheduledServiceId: row?.id, isMarinTranscriptOnlyCall,
@@ -24141,6 +24144,7 @@ const CallRecordingProcessor = {
                   scheduledDate,
                   windowStart: windowStart || '09:00',
                   serviceType: svc.service_type,
+                  sendConfirmation: pendingCrmLink.secondPhone.confirms({ smsBlocked: smsBlockedBeforeHold, impliedYes: v2SmsClearedByImpliedConsent, doNotContact: v2DoNotContact, numberHold: callbackNumberNeededHoldActive, aiAnswered: isMarinTranscriptOnlyCall }),
                   callbackNumberHoldActive: callbackNumberNeededHoldActive,
                   disclaimedPhone: contactPhone,
                   callLogId: call.id,
@@ -25486,7 +25490,7 @@ const CallRecordingProcessor = {
       appointmentResult,
       extracted,
       procToken,
-      customerId,
+      customerId: pendingCrmLink.verifiedCustomerId,
       isOutbound: isOutboundCall(call),
       conn: db,
       call,
