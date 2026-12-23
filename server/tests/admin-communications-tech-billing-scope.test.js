@@ -88,4 +88,25 @@ describe('technician billing-SMS privacy filter (owner 2026-11-29)', () => {
     const rows = [msg(1, A, '4242', '01'), msg(3, A, 'See you soon', '03'), msg(4, B, '4521', '02'), msg(5, A, '4521', '59')];
     expect((await messagesForTechnician(() => read, rows)).map((row) => row.id)).toEqual([3, 4, 5]);
   });
+
+  test('a technician\'s AI draft never reads a piece of a card number, and the office\'s draft reads every text', async () => {
+    const { draftHistory } = router._techBillingPrivacy;
+    const row = (sid, message_body, minute) => ({ from_phone: '+19415550101', direction: 'inbound', message_type: 'inbound', message_body, twilio_sid: sid, created_at: `2026-12-22T15:${minute}:00Z` });
+    const rows = [row('SM3', 'See you soon', '03'), row('SM2', '4343', '02'), row('SM1', '4242', '01')];
+    const read = { select: async () => rows };
+    for (const m of ['where', 'whereIn', 'whereBetween']) read[m] = () => read;
+    require('../models/db').mockImplementation(() => read);
+    expect((await draftHistory({ techRole: 'technician', technicianId: 't1' }, rows)).map((r) => r.message_body)).toEqual(['See you soon']);
+    expect(await draftHistory({ techRole: 'admin' }, rows)).toEqual(rows);
+  });
+
+  test('a card number typed one digit per text is a piece at both ends, among many other numbers', async () => {
+    const { numberPieces } = require('../services/tech-visit-texts');
+    const texts = [...Array.from({ length: 60 }, () => 'gate 1'), ...'4242424242424242'.split('').map((d) => `then ${d}`)]
+      .map((message_body, i) => ({ from_phone: '+19415550101', message_body, created_at: new Date(Date.UTC(2026, 11, 22, 15, 0, i)), twilio_sid: `SM${i}` }));
+    const read = { select: async () => texts };
+    for (const m of ['where', 'whereIn', 'whereBetween']) read[m] = () => read;
+    const ask = [60, 75].map((i) => ({ from: texts[i].from_phone, body: texts[i].message_body, at: texts[i].created_at, sid: texts[i].twilio_sid }));
+    expect(await numberPieces(() => read, ask)).toEqual([true, true]);
+  });
 });

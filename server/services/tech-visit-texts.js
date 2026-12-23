@@ -196,14 +196,19 @@ function nearbyTexts(text, logged) {
   return near.filter((_row, i) => i !== own);
 }
 
-// The digits of consecutive number-carrying texts, this one among them, make a card number.
+// The digits of consecutive number-carrying texts, this one among them, make a card number (19 digits at most).
 function digitsJoinToCard(rows) {
   const digits = rows.map((row) => ({ own: row.id === 'this', text: normalizedBody(row.message_body).replace(/\D/g, '') })).filter((row) => row.text);
-  return digits.some((_first, from) => digits.some((_last, to) => {
-    const run = digits.slice(from, to + 1);
-    const joined = run.map((row) => row.text).join('');
-    return run.length > 1 && run.some((row) => row.own) && /^[2-6]\d{12,18}$/.test(joined) && luhnValid(joined);
-  }));
+  const own = digits.findIndex((row) => row.own);
+  if (own < 0) return false;
+  for (let from = Math.max(0, own - 18); from <= own; from += 1) {
+    let joined = '';
+    for (let to = from; to < digits.length && joined.length < 19; to += 1) {
+      joined += digits[to].text;
+      if (to > from && to >= own && /^[2-6]\d{12,18}$/.test(joined) && luhnValid(joined)) return true;
+    }
+  }
+  return false;
 }
 
 function isPieceNear(text, logged) {

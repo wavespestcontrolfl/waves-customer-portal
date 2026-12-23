@@ -2831,9 +2831,11 @@ router.get('/agent-draft', async (req, res, next) => {
 });
 
 // The sms_log rows a reply draft may read.
-function draftHistory(req, rows) {
+async function draftHistory(req, rows) {
   if (!isTechnicianRequest(req)) return rows;
-  return rows.filter((s) => !isTechnicianHiddenBillingMessage({ message_type: s.message_type, body: s.message_body, metadata: s.metadata }));
+  const pieces = await require('../services/tech-visit-texts').numberPieces(db, rows.map((s) => ({
+    from: s.direction === 'inbound' ? s.from_phone : null, body: s.message_body, at: s.created_at, sid: s.twilio_sid })));
+  return rows.filter((s, i) => !pieces[i] && !isTechnicianHiddenBillingMessage({ message_type: s.message_type, body: s.message_body, metadata: s.metadata }));
 }
 
 // A technician who may use office messages reads the texts their inbox shows. A text about a bill or an applicant in the
@@ -3123,7 +3125,7 @@ router.post('/ai-draft', async (req, res, next) => {
       .limit(5);
 
     // A technician's draft never repeats a text about a bill.
-    const conversationContext = draftHistory(req, recentSms).reverse().map(s =>
+    const conversationContext = (await draftHistory(req, recentSms)).reverse().map(s =>
       `${s.direction === 'inbound' ? 'Customer' : 'Waves'}: ${s.message_body}`
     ).join('\n');
 
@@ -5324,6 +5326,6 @@ router._technicianAllowedFromNumber = technicianAllowedFromNumber;
 router._pickedSender = pickedSender;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
-router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage, messagesForTechnician };
+router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage, messagesForTechnician, draftHistory };
 module.exports.soonestUpcomingVisit = soonestUpcomingVisit;
 module.exports.customerIdsForAccount = customerIdsForAccount;
