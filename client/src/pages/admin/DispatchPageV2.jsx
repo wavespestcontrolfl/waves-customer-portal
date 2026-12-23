@@ -816,7 +816,7 @@ export default function DispatchPageV2({
   const verifiedRole = (outlet?.user?.id ? outlet.user : getAdminUser())?.role || null;
   const isAdminRole = verifiedRole === "admin";
   const { messageTarget, setMessageTarget, openCustomerMessages, openOnSiteMessages, openLateMessage, closeCustomerMessages } = useScheduleMessages(isAdminRole);
-  const [closingVisitId, setClosingVisitId] = useState(null);
+  const [closingVisit, setClosingVisit] = useState(null);
   const [projectService, setProjectService] = useState(null);
   // In-place project editor (owner ask 2026-07-13): a project-backed visit's
   // report opens right here in the schedule — the same interaction as the
@@ -941,7 +941,7 @@ export default function DispatchPageV2({
   const [checkoutService, setCheckoutService] = useState(null);
   const [paymentData, setPaymentData] = useState(null);
   useDispatchVisitStepReloadHold([
-    closingVisitId,
+    closingVisit,
     completingService,
     treeShrubFastService,
     lawnFastService,
@@ -1457,7 +1457,7 @@ export default function DispatchPageV2({
       return;
     }
     if (service.visitId && (data?.visitCloseout === true || service.visitCloseoutEnabled === true || service.visitCloseoutPacket)) {
-      setClosingVisitId(service.visitId);
+      setClosingVisit(service);
       return;
     }
     if (isProjectBackedCompletion(service)) {
@@ -2081,9 +2081,9 @@ export default function DispatchPageV2({
 
       {/* Modals — V1 components, unchanged */}
       <Suspense fallback={null}>
-      {closingVisitId && <VisitCloseoutSheet
-        key={closingVisitId} visitId={closingVisitId} operatorId={fastCompleteOperatorId}
-        onClose={() => setClosingVisitId(null)}
+      {closingVisit && <VisitCloseoutSheet
+        key={closingVisit.visitId} visitId={closingVisit.visitId} openedFrom={closingVisit} operatorId={fastCompleteOperatorId}
+        onClose={() => setClosingVisit(null)}
         onSaved={() => {
           setScheduleRefreshKey((value) => value + 1);
           void fetchSchedule(date, { silent: true });

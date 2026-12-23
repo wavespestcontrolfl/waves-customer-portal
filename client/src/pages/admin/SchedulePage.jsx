@@ -114,7 +114,7 @@ import RescheduleDialogView from "../../components/schedule/RescheduleDialogView
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
 import AutoDispatchLockBox, { autoDispatchLockSaveValue, autoDispatchLockSeed, isCoveredByAskedTime } from "../../components/schedule/AutoDispatchLockBox";
-import { elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
+import { onSiteMinutesOf, elapsedSince, onSiteTimeOf } from "../../lib/on-site-time";
 import {
   MAX_REVIEW_DELAY_MS,
   FIRST_ASK_OPT_OUT_REASONS,
@@ -12695,7 +12695,7 @@ export function CompletionPanel({
   // inflated). Starts EMPTY — blank records the timer exactly as before.
   // Admin-only server-side (403 for a tech token), so like backfill the
   // input never renders for technician users.
-  const [adjustedTimeOnSite, setAdjustedTimeOnSite] = useState("");
+  const [adjustedTimeOnSite, setAdjustedTimeOnSite] = useState(() => onSiteMinutesOf(service));
   // A backdated quiet closeout suppresses every customer send server-side —
   // the client-side flags must agree, or the success overlay and CTA
   // sub-label claim sends for a completion that texted nobody. Derived here,

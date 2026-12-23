@@ -256,6 +256,21 @@ it('the 7 PM alert lists each visit with its own Finish, and only counts what Un
   expect(where()).toBe(url('&completeService=v2&completeSheet=1'));
 });
 
+it('the truck left an open stop: Close out opens that closeout with its minutes', async () => {
+  show({ ...card('truck_left_stop', { visit_id: 'v1', minutes: 34 }, [{ ...VISIT, status: 'on_site' }]), message: 'Finish Avery E.?' });
+  expect(await screen.findByTestId('truck-left-stop')).toHaveTextContent('Finish Avery E.?On site 34 min');
+  expect(await buttons('truck-left-stop')).toEqual(['Close out', "I'm coming back"]);
+  await tap('Close out');
+  expect(where()).toBe(url('&completeService=v1&completeSheet=1&onSiteMinutes=34'));
+});
+
+it("I'm coming back puts the question away and changes nothing on the visit", async () => {
+  show(card('truck_left_stop', { visit_id: 'v1', minutes: 34 }));
+  await tap("I'm coming back");
+  await waitFor(() => expect(screen.queryByTestId('truck-left-stop')).toBeNull());
+  expect(calls.filter((c) => c.method !== 'GET').map((c) => c.url)).toEqual([expect.stringContaining('/tech/notifications/n-truck_left_stop/dismiss')]);
+});
+
 it('a poll that finds the visit reassigned takes its buttons away', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   show(card('visit_assigned'));
