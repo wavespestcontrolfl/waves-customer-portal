@@ -73,13 +73,26 @@ async function closedCallIds(callIds) {
   return new Set(ids.filter((id) => !shown.has(id)));
 }
 
+// What the call list draws from a call's metadata. The rest (how staff sounded, the lead record, review marks) is not sent.
+const CALL_METADATA = ['preconnect_screen', 'live_transcription', 'relay_handoff', 'bridgeCallerId', 'customerPhone', 'leadPhone',
+  'lead_phone', 'customerNumber', 'customer_number', 'phone'];
+function callMetadata(raw) {
+  let metadata = raw;
+  if (typeof raw === 'string') { try { metadata = JSON.parse(raw); } catch { metadata = null; } }
+  const visit = metadata?.scheduled_service_id || metadata?.auto_booking?.scheduled_service_id;
+  return {
+    ...Object.fromEntries(CALL_METADATA.filter((key) => metadata?.[key] !== undefined).map((key) => [key, metadata[key]])),
+    ...(visit ? { scheduled_service_id: visit } : {}),
+  };
+}
+
 // The call list without what only an admin works: the routing review, the lead record, and the provider's call id
 // that Process and Reprocess need. Profiles this login cannot open are marked.
 async function callsForLogin(req, calls) {
   if (!isTechnicianRequest(req)) return calls;
   const closed = await closedProfiles(req, calls.map((call) => call.customer_id));
   return calls.map(({ twilio_call_sid, related_lead, ...call }) => ({
-    ...call, routeDecision: null, routeFeedback: null,
+    ...call, metadata: callMetadata(call.metadata), routeDecision: null, routeFeedback: null,
     ...(closed.has(String(call.customer_id)) ? { profile_closed: true } : {}),
   }));
 }

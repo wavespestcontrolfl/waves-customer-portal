@@ -2839,13 +2839,12 @@ async function officeTextWaiting(req, res, next) {
   if (!isTechnicianRequest(req)) return next();
   try {
     const threads = (Array.isArray(req.body?.conversationIds) ? req.body.conversationIds : []).filter((id) => UUID_RE.test(String(id)));
-    // Done follows the phone number across the lines it texted, so those threads count too.
-    const phones = phoneMatchDigits(String(req.body?.contactPhone || ''));
+    // Done follows the person across every thread they texted in, so ask the same reader Done itself uses.
+    const { conversationIds: reached } = await require('../services/sms-inbox-triage').resolvePeerInboundTargets(db, {
+      conversationIds: threads, phone: typeof req.body?.contactPhone === 'string' ? req.body.contactPhone : null, readBefore: new Date(),
+    });
     const rows = threads.length ? await db('messages')
-      .whereIn('messages.conversation_id', db('conversations').select('id').where((peer) => {
-        peer.whereIn('id', threads);
-        if (phones.length) peer.orWhereRaw("regexp_replace(COALESCE(contact_phone, ''), '[^0-9]', '', 'g') = ANY (?::text[])", [phones]);
-      }))
+      .whereIn('messages.conversation_id', reached)
       .where({ 'messages.channel': 'sms', 'messages.direction': 'inbound' })
       .where((waiting) => waiting.where('messages.is_read', false).orWhereNull('messages.is_read')
         .orWhereRaw(`messages.created_at > COALESCE((SELECT max(o.created_at) FROM messages o

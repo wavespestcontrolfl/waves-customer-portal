@@ -568,6 +568,7 @@ module.exports = {
   INBOX_NEEDS_REPLY_SINCE,
   HUMAN_CLEAR_SOURCES,
   effectiveNeedsReplyCutoff,
+  resolvePeerInboundTargets,
   clearThreadAfterHumanReply,
   setConversationInboxTriage,
   handleConversationTriagePost,

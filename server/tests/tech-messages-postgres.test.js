@@ -79,7 +79,9 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     at.billThread = await thread(at.bill.id, at.billPhone, [['inbound', 'My credit card was charged twice'], ['inbound', 'Also wasps by the door']]);
     at.applicantPhone = phone();
     await add('job_applications', { status: 'new', contact_snapshot: JSON.stringify({ phone: at.applicantPhone }) });
-    at.otherCall = await call({ customer_id: at.other.id, from_phone: at.other.phone });
+    at.otherCall = await call({ customer_id: at.other.id, from_phone: at.other.phone, metadata: JSON.stringify({
+      preconnect_screen: 'passed', auto_booking: { scheduled_service_id: 'visit-1' }, sound_check: { tone: 'flat' }, sound_check_recovery: {}, lead_id: 'x',
+    }) });
     at.applicantCall = await call({ from_phone: at.applicantPhone });
     at.promise = await add('call_commitments', { call_log_id: at.otherCall.id, commitment_key: `k-${RUN}`, party: 'waves', kind: 'callback', description: `Call back ${RUN}`, evidence: JSON.stringify([{ quote: 'please call me' }]) });
     at.request = await add('service_requests', { customer_id: at.other.id, category: 'general', subject: `Wasps ${RUN}`, description: 'By the door', status: 'new' });
@@ -142,6 +144,14 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     const second = await thread(at.bill.id, at.billPhone, [['inbound', 'Thanks']], '+19413187612');
     expect((await hit('on', 'POST', '/comms/conversations/triage', { ...ids, conversationIds: [second.conv.id] })).status).toBe(409);
 
+    // Or in a thread kept under another number, where only the text itself names this phone.
+    const shared = phone();
+    const plain = await thread(null, shared, [['inbound', 'See you then']]);
+    const apart = await thread(null, phone(), [['inbound', 'My credit card was charged twice']], '+19413187612');
+    await db('messages').where({ id: apart.rows[0].id }).update({ metadata: JSON.stringify({ sms_contact_phone: shared }) });
+    expect((await hit('on', 'POST', '/comms/conversations/triage', { conversationIds: [plain.conv.id], contactPhone: shared, action: 'done' })).status).toBe(409);
+    expect(await isRead(apart.rows[0])).toBe(false);
+
     const read = await hit('on', 'POST', '/comms/messages/read', { conversationIds: [at.billThread.conv.id], readBefore: new Date().toISOString() });
     expect(read.status).toBe(200);
     expect(await Promise.all(at.billThread.rows.map(isRead))).toEqual([false, true]);
@@ -161,6 +171,8 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect(listed).toContain(at.otherCall.id);
     expect(listed).not.toContain(at.applicantCall.id);
     expect(on.body.calls.find((c) => c.id === at.otherCall.id)).toMatchObject({ profile_closed: true, routeDecision: null });
+    // How staff sounded and the lead record stay with the admin; what a row draws comes through.
+    expect(on.body.calls.find((c) => c.id === at.otherCall.id).metadata).toEqual({ preconnect_screen: 'passed', scheduled_service_id: 'visit-1' });
     for (const key of ['twilio_call_sid', 'related_lead']) expect(on.body.calls.find((c) => c.id === at.otherCall.id)).not.toHaveProperty(key);
     expect(on.body.current_month ?? null).toBeNull();
     expect((await hit('admin', 'GET', '/ai/admin/calls?limit=200')).body.calls.map((c) => c.id)).toContain(at.applicantCall.id);
@@ -184,9 +196,23 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect(JSON.stringify(mockRing.mock.calls[0])).toContain('9415550188');
   });
 
+  test('a reschedule request is listed for the technician\'s own customers only', async () => {
+    const asked = async (customer) => {
+      const from = await call({ customer_id: customer.id, from_phone: customer.phone });
+      return add('triage_items', { call_log_id: from.id, status: 'open', category: 'scheduling', reason_code: 'reschedule', severity: 'low', payload: JSON.stringify({ reschedule_proposal: {} }) });
+    };
+    const [mine, other] = [await asked(at.mine), await asked(at.other)];
+    const listed = async (as) => (await hit(as, 'GET', '/recordings/proposals')).body.proposals.map((p) => p.id).filter((id) => [mine.id, other.id].includes(id));
+    expect(await listed('on')).toEqual([mine.id]);
+    expect((await listed('admin')).sort()).toEqual([mine.id, other.id].sort());
+  });
+
   test('voicemail, the Queue and promises open with the switch', async () => {
     expect((await hit('off', 'GET', '/voicemail/summary')).status).toBe(403);
-    expect((await hit('on', 'GET', '/voicemail/summary')).status).toBe(200);
+    const [mine, office] = [await hit('on', 'GET', '/voicemail/summary'), await hit('admin', 'GET', '/voicemail/summary')];
+    expect(office.body.count - mine.body.count).toBe(1); // the applicant's voicemail is the admin's
+    for (const method of ['POST', 'DELETE']) expect((await hit('on', method, `/voicemail/${at.applicantCall.id}/done`)).status).toBe(404);
+    expect((await hit('on', 'GET', `/voicemail/returned?ids=${at.applicantCall.id}`)).body.returned).toEqual([]);
     expect((await hit('on', 'POST', `/voicemail/${at.otherCall.id}/done`)).status).toBe(200);
     expect((await hit('off', 'GET', '/leads/followup-queue')).status).toBe(403);
     const queue = await hit('on', 'GET', '/leads/followup-queue');

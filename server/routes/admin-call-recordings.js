@@ -27,9 +27,10 @@ function techPrivacyOn(req) {
 function promisesScoped(req) {
   return techPrivacyOn(req) && !readsAllMessages(req);
 }
-// Subquery of the technician's own customer ids, or null when unscoped.
-function ownCustomerScope(req) {
-  return promisesScoped(req) ? require('../services/technician-visit-scope').technicianCustomerIdsSubquery(req, db) : null;
+// Subquery of the technician's own customer ids, or null when unscoped: `scoped` is promisesScoped or, for
+// proposals, techPrivacyOn.
+function ownCustomerScope(req, scoped = promisesScoped) {
+  return scoped(req) ? require('../services/technician-visit-scope').technicianCustomerIdsSubquery(req, db) : null;
 }
 // A technician reads a promise in plain words, with no transcript quote, no
 // phone number and no call SID (owner 2026-11-04, D1 A). By role, no gate.
@@ -437,7 +438,7 @@ router.get('/proposals', async (req, res, next) => {
     const rows = await proposals.listProposals(db, {
       limit: 101,
       offset,
-      customerScope: ownCustomerScope(req),
+      customerScope: ownCustomerScope(req, techPrivacyOn),
       ...(techPrivacyOn(req) ? { technicianId: req.technicianId } : {}),
       ...(req.techRole !== 'admin' ? { includeCancelProposals: false } : {}),
     });
