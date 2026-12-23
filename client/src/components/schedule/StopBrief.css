@@ -6,7 +6,7 @@
   background: var(--surface-primary); color: var(--text-primary); font-size: 15px; line-height: 1.35;
 }
 .stop-brief dl { margin: 0; padding: 2px 12px; }
-.stop-brief-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; padding: 9px 0; }
+.stop-brief-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; padding: 6px 0; }
 .stop-brief-row + .stop-brief-row { border-top: 1px solid var(--border-subtle); }
 .stop-brief-row dt { color: var(--text-secondary); overflow-wrap: anywhere; }
 .stop-brief-row dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; white-space: pre-line; }
