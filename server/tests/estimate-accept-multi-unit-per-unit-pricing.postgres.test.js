@@ -337,14 +337,13 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
       return { rows, gaps: days.slice(1).map((day, i) => Math.round(day - days[i])) };
     }
 
-    async function acceptOnline(selectedServices, pestCadence, manualDiscount = null, preferences = undefined, picked = {}) {
+    async function acceptOnline(selectedServices, pestCadence, manualDiscount = null, preferences = undefined) {
       const { estimateId, token } = await staffQuote(selectedServices, null, manualDiscount, preferences);
       const page = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
       // What the page sends: its pest cadence, and each picker's own default program.
       const [combo] = page.pricing.serviceCadenceCombos || [];
       const serviceCadences = combo && Object.fromEntries(Object.keys(combo.selection).filter((key) => key !== 'pest_control')
         .map((key) => [key, page.pricing.services.find((section) => section.key === key).defaultFrequencyKey]));
-      Object.assign(serviceCadences || {}, picked);
       const res = await putAccept(token, { ...(pestCadence ? { selectedFrequency: pestCadence } : {}), ...(serviceCadences ? { serviceCadences } : {}) });
       const body = await res.json();
       expect([res.status, body.error]).toEqual([200, undefined]);
@@ -389,15 +388,13 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
       }
     });
 
-    // Staff booking the open quote by hand and the customer accepting it online land on one price, whatever the staff discount.
+    // Staff booking the open quote by hand and the customer accepting it online land on one price.
     test.each([
       ['shrubs alone', ['TREE_SHRUB'], null, null],
       ['shrubs alone, 10% off', ['TREE_SHRUB'], { type: 'PERCENT', value: 10 }, null],
       ['shrubs alone, $50 off', ['TREE_SHRUB'], { type: 'FIXED', value: 50 }, null],
       ['lawn + shrubs', ['LAWN', 'TREE_SHRUB'], null, null],
       ['lawn + shrubs, 10% off', ['LAWN', 'TREE_SHRUB'], { type: 'PERCENT', value: 10 }, null],
-      ['lawn + shrubs, $50 off', ['LAWN', 'TREE_SHRUB'], { type: 'FIXED', value: 50 }, null],
-      ['pest + lawn + shrubs, $50 off', ['PEST', 'LAWN', 'TREE_SHRUB'], { type: 'FIXED', value: 50 }, null],
       ['pest + shrubs, both pest extras declined', ['PEST', 'TREE_SHRUB'], null, { interior_spray: false, exterior_sweep: false }],
     ])('%s: staff booking fills in what an online accept books', async (_name, selected, manualDiscount, preferences) => {
       const { scheduleLinesFromEstimate, priceLikeOnlineAccept, indexServicesForSchedule } = require('../routes/admin-customers')._private;
@@ -419,24 +416,15 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
       if (!preferences) expect(Math.abs(year - saved.annualAfterDiscount)).toBeLessThan(0.2);
     });
 
-    // The customer can pick another program for pest or mosquito; the staff discount and staff booking follow it.
-    test.each([
-      ['pest every 2 months, $50 off', ['PEST', 'LAWN', 'TREE_SHRUB'], 'bi_monthly', {}],
-      ['seasonal mosquito, $50 off', ['PEST', 'TREE_SHRUB', 'MOSQUITO'], 'quarterly', { mosquito: 'seasonal9' }],
-    ])('%s: the accepted year keeps the discount and staff booking shows the booked prices', async (_name, selected, pestCadence, picked) => {
+    // No certain visit price: a dollar discount on a bundle is a plan-level credit, and an online accept may have picked another program.
+    test('a bundle with $50 off, and a quote already accepted online, leave the visit prices blank for staff', async () => {
       const { scheduleLinesFromEstimate, priceLikeOnlineAccept, indexServicesForSchedule } = require('../routes/admin-customers')._private;
-      const { page, estimateId, invoices } = await acceptOnline(selected, pestCadence, { type: 'FIXED', value: 50 }, undefined, picked);
-      const chosen = page.pricing.serviceCadenceCombos.find(({ selection }) => selection.pest_control === pestCadence
-        && Object.entries(picked).every(([key, value]) => selection[key] === value));
-      const visits = await mockTransaction('scheduled_services').where({ source_estimate_id: estimateId });
-      const later = visits.filter((visit) => visit.estimated_price != null);
-      const year = Number(invoices[0].total) + later.reduce((sum, visit) => sum + Number(visit.estimated_price), 0);
-      expect(chosen.manualDiscount.recurringAmount).toBe(50);
-      expect(Math.abs(year - chosen.annual)).toBeLessThan(0.2);
-
-      const row = await mockTransaction('estimates').where({ id: estimateId }).first();
-      const lines = await priceLikeOnlineAccept(row, scheduleLinesFromEstimate(row, indexServicesForSchedule([])));
-      expect(lines.map((line) => line.price).sort()).toEqual([...new Set(later.map((visit) => Number(visit.estimated_price)))].sort());
+      const prices = async (estimateId) => {
+        const row = await mockTransaction('estimates').where({ id: estimateId }).first();
+        return (await priceLikeOnlineAccept(row, scheduleLinesFromEstimate(row, indexServicesForSchedule([])))).map((line) => line.price);
+      };
+      expect(await prices((await staffQuote(['LAWN', 'TREE_SHRUB'], null, { type: 'FIXED', value: 50 })).estimateId)).toEqual([null, null]);
+      expect(await prices((await acceptOnline(['PEST', 'TREE_SHRUB'], 'bi_monthly')).estimateId)).toEqual([null, null]);
     });
 
     test('when the visit prices cannot be read, staff get blanks, not a guess', async () => {

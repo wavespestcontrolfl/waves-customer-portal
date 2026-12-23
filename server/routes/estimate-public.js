@@ -28920,7 +28920,7 @@ function stampPerServiceManualDiscountSlices(services = [], payload = {}, estDat
 function planCreditFirstVisitSlice(frequency = {}, { preferences = null, services = null } = {}) {
   const md = frequency?.manualDiscount;
   if (!md || frequency?.manualDiscountSuppressed === true) return null;
-  if (md.type !== 'PERCENT') return require('../services/office-four-visit-quote').fixedCreditSlice(frequency, { preferences, services });
+  if (md.type !== 'PERCENT') return null;
   const pct = Number(md.value);
   const round2 = (n) => Math.round(Number(n) * 100) / 100;
   const recurringAnnual = round2(Number(md.recurringAmount ?? md.amount) || 0);
