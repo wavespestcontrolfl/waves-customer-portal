@@ -149,6 +149,22 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await techCart.decideCart({ requestIds: [theirs], approve: true, adminId: tech })).toEqual({ state: 'approved', byPortal: false });
   });
 
+  test('rows are locked in the order a count change locks them, and the store is checked outside the transaction', async () => {
+    const { canAutoOrder } = require('../services/procurement/order-dispatch');
+    const ids = [await put(50), await put(700)];
+    const locks = [];
+    mockTrx.on('query', ({ sql }) => { if (/for update/.test(sql)) locks.push(/from "(\w+)"/.exec(sql)[1]); });
+    const taken = async (run) => { locks.length = 0; await run(); return locks.filter((table) => /requests|catalog/.test(table)); };
+    canAutoOrder.mockClear();
+    const inOrder = ['product_restock_requests', 'products_catalog'];
+    expect(await taken(() => techCart.changeTechLine({ requestId: ids[0], techId: tech, count: 1, sizeKey: 'pack:10:fl_oz', expectedQuantity: 10 }))).toEqual(inOrder);
+    expect(await taken(() => order(ids[0]))).toEqual(inOrder);
+    await order(ids[1]);
+    expect(await taken(() => techCart.decideCart({ requestIds: [ids[1]], approve: true, adminId: other }))).toEqual(inOrder);
+    expect(canAutoOrder.mock.calls).toHaveLength(3);
+    expect(canAutoOrder.mock.calls.every(([given]) => given.conn === undefined)).toBe(true);
+  });
+
   test("a second tap, someone else's line, or a mix of stores is refused", async () => {
     const id = await put(50);
     await order(id);

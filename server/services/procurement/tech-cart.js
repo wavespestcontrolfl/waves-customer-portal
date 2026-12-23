@@ -62,6 +62,10 @@ const approvedCart = (line, by, maxCents = roomFor(line)) => ({ state: 'approved
 // On the technician's own tap the lines share what is left of the week, so their checkouts together never pass the limit.
 const withinWeek = (lines, held) => (line) => Math.min(roomFor(line), Math.floor((line.costCents * (WEEK_LIMIT_CENTS - held)) / total(lines)));
 
+// Read before the transaction too: trying a store login's older key fails inside one and would end it. The dispatcher checks
+// the store again before it orders.
+const portalOrders = (lines) => canAutoOrder({ vendorId: lines[0].store?.id, adapters: cartAdapters() });
+
 // Priced before the transaction (the reads need their own connections), on our numbers and never the screen's.
 async function priceShown({ ids, scope, now }) {
   const lines = await readCartLines(scope(requests(db).whereIn('prr.id', ids)), { now });
@@ -84,7 +88,8 @@ async function comingFrom(conn, lines, { decidedOnly = false } = {}) {
   if (decidedOnly) query.whereRaw('source IS DISTINCT FROM ?', [SOURCE_TECH_CART]);
   return new Set((await exceptDrafts(query).whereNotIn('id', lines.map((line) => line.requestId)).pluck('product_id')).map(String));
 }
-// Two people sending the same product are judged one at a time.
+// Two people sending the same product are judged one at a time. Taken after the request rows, the order a count change and
+// the dispatcher take them in, so none of these ever waits on another in a circle.
 const lockProducts = (trx, lines) => trx('products_catalog').whereIn('id', lines.map((line) => line.productId)).orderBy('id').forUpdate().select('id');
 
 async function save(trx, { lines, rowOf }, cartFor, source) {
@@ -108,13 +113,13 @@ async function tellOffice(trx, { lines, techName, why }) {
 async function orderCart({ requestIds, techId, techName, now = new Date() }) {
   const scope = (query) => notAsked(inCart(query)).where('prr.created_by', techId);
   const lines = await priceShown({ ids: [...new Set(requestIds)], scope, now });
+  const storeOrders = await portalOrders(lines);
   return db.transaction(async (trx) => {
     // One technician's orders are judged one at a time, so two taps never both see the same money left.
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`tech-cart:${techId}`]);
-    await lockProducts(trx, lines);
     const shown = await lockShown(trx, { lines, scope });
+    await lockProducts(trx, lines);
     const held = (await spentThisWeek(trx, { techId, now })).get(String(techId))?.held || 0;
-    const storeOrders = await canAutoOrder({ conn: trx, vendorId: shown.lines[0].store?.id, adapters: cartAdapters() });
     const why = whyAsk({ lines: shown.lines, held, storeOrders, coming: await comingFrom(trx, shown.lines) });
     if (!why) {
       const most = withinWeek(shown.lines, held);
@@ -146,16 +151,16 @@ async function decideCart({ requestIds, approve, adminId, now = new Date() }) {
   const ids = [...new Set(requestIds)];
   const scope = (query) => asked(inCart(query));
   const lines = await priceShown({ ids, scope, now });
+  const storeOrders = approve && await portalOrders(lines);
   return db.transaction(async (trx) => {
-    await lockProducts(trx, lines);
     const shown = await lockShown(trx, { lines, scope });
+    await lockProducts(trx, lines);
     await closeDecidedAlerts(trx, ids, approve ? 'Approved' : 'Declined');
     if (!approve) {
       await trx('product_restock_requests').whereIn('id', ids).update({ status: 'cancelled', closed_by: adminId, closed_at: now, updated_at: now });
       return { state: 'declined' };
     }
-    const byPortal = shown.lines.every(isBuyable) && !(await comingFrom(trx, shown.lines, { decidedOnly: true })).size
-      && await canAutoOrder({ conn: trx, vendorId: shown.lines[0].store.id, adapters: cartAdapters() });
+    const byPortal = storeOrders && shown.lines.every(isBuyable) && !(await comingFrom(trx, shown.lines, { decidedOnly: true })).size;
     await save(trx, shown, (line) => approvedCart(line, adminId), byPortal ? SOURCE_CART_ORDER : 'tech_order_ask');
     return { state: 'approved', byPortal };
   });
