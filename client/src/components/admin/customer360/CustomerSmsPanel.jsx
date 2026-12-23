@@ -15,7 +15,7 @@
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { captureDialogSession, showAdminDialog } from "../showAdminDialog";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { X } from "lucide-react";
 import { Button } from "../../ui";
 import { cn } from "../../ui/cn";
@@ -503,9 +503,11 @@ function useKeepListAtBottom(open, identity) {
 }
 
 // The message box's own parts: photos, made links, Rewrite, Quick Links and the mic.
-function useSmsTextBox({ identity, leadId, onSiteVisitId, reviewAsk, draftRef, onDraftChange, setSendError, setSentNote, ...rest }) {
+function useSmsTextBox({ identity, onClose, leadId, onSiteVisitId, reviewAsk, draftRef, onDraftChange, setSendError, setSentNote, ...rest }) {
   const { photos, links, setPhotos, setLinks } = useDraftParts(identity);
+  const navigate = useNavigate();
   const box = useTextBox({
+    onAnalyzed: (type, id) => { onClose?.(); navigate(`/admin/lawn-assessments?open=${type}:${id}`); },
     ...rest, photos, setPhotos, setLinks, leadId, onSiteVisitId, layer: SHEET_LAYER,
     audience: textAudience(onSiteVisitId, leadId),
     getBody: () => draftRef.current, setBody: onDraftChange,
@@ -793,7 +795,7 @@ export default function CustomerSmsPanel({
   };
 
   const box = useSmsTextBox({
-    identity, open, phone, customerId, leadId, onSiteVisitId, messages, reviewAsk, sending, joinConsultation, onDraftChange,
+    identity, customerName: name, onClose, open, phone, customerId, leadId, onSiteVisitId, messages, reviewAsk, sending, joinConsultation, onDraftChange,
     isAdmin: useAdminComms, draft, draftRef, setSendError, setSentNote,
   });
 

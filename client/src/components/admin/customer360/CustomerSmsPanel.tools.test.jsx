@@ -143,6 +143,27 @@ describe("the pop-up's message box", () => {
     expect(bodyOf("/admin/communications/rewrite-sms")).toEqual({ body: "omw", onSiteVisitId: "visit-1", lastInboundMessage: "", recentMessages: [] });
   });
 
+  const RECEIVED = { id: "m1", channel: "sms", direction: "inbound", body: "", isRead: true, createdAt: "2026-12-01T14:00:00Z", media: [{ key: "k", url: "https://example.invalid/ants.jpg", fileName: "ants.jpg", contentType: "image/jpeg" }] };
+
+  it("analyzes the customer's photos for the office: the assessment is theirs, and opens", async () => {
+    const onClose = vi.fn();
+    adminFetch.mockImplementation(async (path) => (path === "/admin/photo-assessments/lawn" ? { id: "a1" } : { ...LIBRARY, comms: [RECEIVED] }));
+    open({ onClose });
+    await screen.findByRole("img", { name: "ants.jpg" });
+    fireEvent.focus(await box());
+    fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Run analysis" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bodyOf("/admin/photo-assessments/lawn")).toEqual({ message_photos: [{ message_id: "m1", key: "k" }], customer_id: "cust-a" });
+  });
+
+  it("does not offer a technician Analyze photos", async () => {
+    adminFetch.mockResolvedValue({ comms: [RECEIVED], messages: [RECEIVED] });
+    open({ isAdmin: false });
+    await screen.findByRole("img", { name: "ants.jpg" });
+    expect(screen.queryByRole("button", { name: "Analyze photos" })).not.toBeInTheDocument();
+  });
+
   it("shows a received photo as a picture", async () => {
     adminFetch.mockResolvedValue({ comms: [{ id: "m1", channel: "sms", direction: "inbound", body: "", isRead: true, createdAt: "2026-12-01T14:00:00Z", media: [{ key: "k", url: "https://example.invalid/ants.jpg", fileName: "ants.jpg" }] }] });
     open();
