@@ -1493,7 +1493,7 @@ function reportReadyHolds({ draft, writing, traceRead }) {
     report: [
       [writing, 'Writing the report…'],
       [!draft, 'Generate the report first.'],
-      [draft && !draft.text.trim(), 'The report is empty. Tap Rewrite.'],
+      [draft && !draft.text.trim(), 'The report is empty. Write it again.'],
     ],
     trace: [
       [!traceRead.loaded, 'Checking for a saved trace…'],
