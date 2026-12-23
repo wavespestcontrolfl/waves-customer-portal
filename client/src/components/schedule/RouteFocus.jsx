@@ -266,8 +266,11 @@ function TeamBody({ team, onSelectStop }) {
   return (
     <div className="route-focus-team">
       {team.map(({ id, name, done, total, stop }) => {
-        const where = stop && `${stopStatusMeta(ACTIVE_STATUSES.has(normStatus(stop)) ? 'active' : 'next', stop).label} · ${String(stop.customerName || '').trim() || 'Unassigned'}`;
-        const text = <><span className="route-focus-team-head u-nums"><strong>{name}</strong><span>{done} of {total} done</span></span><span>{where || 'All done'}</span></>;
+        const meta = stop && stopStatusMeta(ACTIVE_STATUSES.has(normStatus(stop)) ? 'active' : 'next', stop);
+        const where = meta
+          ? <span className="route-focus-team-where"><span className={`route-focus-dot ${meta.dot}`} aria-hidden="true" /><span>{`${meta.label} · ${String(stop.customerName || '').trim() || 'Unassigned'}`}</span></span>
+          : <span>All done</span>;
+        const text = <><span className="route-focus-team-head u-nums"><strong>{name}</strong><span>{done} of {total} done</span></span>{where}</>;
         return stop && ACTIVE_STATUSES.has(normStatus(stop))
           ? <button key={id} type="button" className="route-focus-team-row u-focus-ring" onClick={() => onSelectStop(stop)}>{text}</button>
           : <div key={id || 'none'} className="route-focus-team-row">{text}</div>;
@@ -290,8 +293,10 @@ function PhoneStopFacts({ focus, services, onProtocol }) {
   return (
     <>
       <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null }} /></div>
-      {Number.isFinite(rain) && rain >= 40 && <div className="route-focus-sub">{rain}% rain<RainCloud rain={rain} /></div>}
-      <DriveLine service={stop} statusById={new Map(services.map((s) => [s.id, s.status]))} />
+      <div className="route-focus-facts">
+        <DriveLine service={stop} statusById={new Map(services.map((s) => [s.id, s.status]))} />
+        {Number.isFinite(rain) && rain >= 40 && <span className="route-focus-rain">{rain}% rain<RainCloud rain={rain} /></span>}
+      </div>
       <DispatchReadinessStrip readiness={stop.readiness} onOpen={onProtocol ? () => onProtocol(stop) : null} className="mt-2" />
     </>
   );
