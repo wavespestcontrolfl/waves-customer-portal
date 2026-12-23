@@ -1702,9 +1702,6 @@ export default function DispatchPageV2({
   if (!data && !isReferencePanel) return null;
 
   const safeData = data || {};
-  // GATE_TECH_PRICE_CHANGES: a technician's Edit is the visit's price; the office's is the whole appointment.
-  const priceOnly = verifiedRole !== "admin";
-  const canEditPrice = [priceOnly, safeData.techPriceChanges].every((is) => is === true);
   const services = dayServices;
   const compactDay = phoneDay && dayReady && !offlineSnapshotAt;
   const scoped = stopScopeOf({ scope: stopScope, compactDay, isAdminRole, services, staffId: fastCompleteOperatorId });
@@ -2564,13 +2561,13 @@ export default function DispatchPageV2({
           service={detailService}
           // A technician login (the tech portal's Edit / Book next hand-off
           // lands here too) sees no office-only controls the server refuses.
-          adminActions={verifiedRole === "admin"}
+          adminActions={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges}
           openCancelPanel={cancelPanelFor === detailService}
           onClose={() => setDetailService(null)}
           onMessage={(svc) => { closeFastSheetsBehindDetails(); openCustomerMessages(svc); }}
           onMessageOnSite={(svc, contact) => { closeFastSheetsBehindDetails(); openOnSiteMessages(svc, contact); }}
-          canEditPrice={canEditPrice}
-          onEdit={leaveVisitDetails(priceOnly ? setEditingLineService : setEditingService)}
+          // GATE_TECH_PRICE_CHANGES: a technician's Edit is the visit's price; the office's is the whole appointment.
+          onEdit={leaveVisitDetails((svc) => (isAdminRole ? setEditingService : setEditingLineService)(svc))}
           onTreatmentPlan={leaveVisitDetails(openTreatmentPlan)}
           onReviewCheckout={leaveVisitDetails(setCheckoutService)}
           onCompleteService={(svc) => {
@@ -2697,8 +2694,7 @@ export default function DispatchPageV2({
         <MobileCheckoutSheet
           key={checkoutService.id}
           service={checkoutService}
-          isAdmin={verifiedRole === "admin"}
-          canEditPrice={canEditPrice}
+          isAdmin={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges}
           desktopVisible
           onClose={() => setCheckoutService(null)}
           onChargeSuccess={({
@@ -2736,8 +2732,7 @@ export default function DispatchPageV2({
       )}
       {editingLineService && (
         <MobileServiceEditModal
-          priceOnly={priceOnly}
-          desktopVisible
+          desktopVisible priceOnly={!isAdminRole}
           service={editingLineService}
           technicians={technicians}
           onClose={() => setEditingLineService(null)}

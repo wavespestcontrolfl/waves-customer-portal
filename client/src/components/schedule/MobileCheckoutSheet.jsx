@@ -267,9 +267,8 @@ export default function MobileCheckoutSheet({
   onChargeSuccess,
   onEditServiceLine,
   desktopVisible = false,
-  isAdmin: isAdminProp,
-  // GATE_TECH_PRICE_CHANGES: a technician may change the visit's price.
-  canEditPrice = false,
+  // canEditPrice (GATE_TECH_PRICE_CHANGES): a technician may change the visit's price.
+  isAdmin: isAdminProp, canEditPrice,
 }) {
   const [minting, setMinting] = useState(false);
   const mintingRef = useRef(false);
@@ -1006,7 +1005,7 @@ export default function MobileCheckoutSheet({
           <>
           {/* Base appointment service: the office edits it, a technician its price */}
           <CheckoutPrimaryServiceRow
-            canEdit={isAdmin || canEditPrice}
+            canEdit={[isAdmin, canEditPrice].includes(true)}
             onEditServiceLine={onEditServiceLine}
             service={service}
             baseServiceLabel={baseServiceLabel}

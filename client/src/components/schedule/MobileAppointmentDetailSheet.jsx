@@ -354,9 +354,8 @@ export default function MobileAppointmentDetailSheet({
   // card-request send, Edit and Book next, which /admin/dispatch/:id/status,
   // /rain-out, POST /card-request, PUT /update-details and POST
   // /admin/schedule answer with 403 for a non-admin.
-  adminActions = true,
-  // GATE_TECH_PRICE_CHANGES: Edit opens the price for a technician.
-  canEditPrice = false,
+  // canEditPrice (GATE_TECH_PRICE_CHANGES): Edit opens the price for a technician.
+  adminActions = true, canEditPrice,
   // GATE_NEW_CALLER_BOOKING (the day view's newCallerBooking): a visit booked by
   // address offers Link customer; onCustomerLinked refetches the day.
   newCallerBooking = false,
