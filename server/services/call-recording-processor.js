@@ -10449,7 +10449,7 @@ async function contactDecoderGate(args) {
     const trigger = await lateContactPassTrigger(args);
     if (!trigger) return off;
     logCollapseTrigger(trigger, callSid, 'decoder');
-    const late = await lateContactPass(call, args.relay ? null : transcription);
+    const late = await lateContactPass(call, args.recordedText || transcription);
     if (late?.pan) return { ...off, panCount: await quarantineLatePanPass(call, late.panCount) };
     if (late?.text) return { ...off, run: true, lateContactPass: late.text, late };
     return late?.failure ? { ...off, failure: late.failure } : off;
@@ -14849,7 +14849,7 @@ const CallRecordingProcessor = {
     // processing-failure path instead of marking the call processed with the late transcript
     // neither saved nor decoded.
     const decoderGate = transcription
-      ? await contactDecoderGate({ call, contactPhone, transcription, contactPassTranscript, contactPassAttempted, extracted, callSid, relay: Boolean(recordedSegmentText) })
+      ? await contactDecoderGate({ call, contactPhone, transcription, contactPassTranscript, contactPassAttempted, extracted, callSid, recordedText: recordedSegmentText })
       : null;
     if (decoderGate?.lateContactPass) contactPassTranscript = decoderGate.lateContactPass;
     const lost = decoderGate

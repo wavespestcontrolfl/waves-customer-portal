@@ -166,12 +166,13 @@ describe('which engine listens', () => {
     expect(result.contactPassTranscript).toBeUndefined();
   });
 
-  test('a late pass on a call Sandy opened is not compared with the longer combined transcript', async () => {
+  test('a late pass on a call Sandy opened is compared with the recorded part, not the longer combined transcript', async () => {
     google = () => googleSays('My last name is Serov.');
     const longer = { transcription: `Caller: hello there. ${'We talked a while. '.repeat(20)}` };
     openaiSecond = () => json({ text: longer.transcription });
     expect((await late(mkCall(), longer)).late.model).toBe('gpt-transcribe');
-    expect((await late(mkCall(), { ...longer, relay: true })).late.model).toBe('gemini-transcribe-1');
+    expect((await late(mkCall(), { ...longer, recordedText: 'My last name is Serof.' })).late.model).toBe('gemini-transcribe-1');
+    expect((await late(mkCall(), { ...longer, recordedText: longer.transcription })).late.model).toBe('gpt-transcribe');
   });
 
   test('a late fallback keeps its reason on the call', async () => {

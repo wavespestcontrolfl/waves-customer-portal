@@ -365,16 +365,20 @@ function scrubNumericRun(run) {
 // time, often pass the card check when joined, and a hit deletes the recording. Matches may overlap, so a
 // false start ("4111, uh, 4111 1111 uh 1111 1111") does not hide the card after it.
 const PAUSE = '[\\s,./-]{0,5}(?:\\b(?:um+|uh+m*|erm|ah|hm+)\\b[\\s,./-]{1,5}){0,2}';
-const PAUSED_CARD_RE = new RegExp(`(?<!\\d)(?=(\\d{4}${PAUSE}\\d{4}${PAUSE}\\d{4}${PAUSE}\\d{4}|3[47]\\d\\d${PAUSE}\\d{6}${PAUSE}\\d{5})(?=(?:\\d{3,4}|\\d\\d[\\s/-]{1,3}\\d{2,4})?(?!\\d)))`, 'gi');
+const PAUSED_CARD_RE = new RegExp(`(?<!\\d)(?=(\\d{4}${PAUSE}\\d{4}${PAUSE}\\d{4}${PAUSE}\\d{4}|3[47]\\d\\d${PAUSE}\\d{6}${PAUSE}\\d{5})(?=(?:\\d{3,4}|\\d\\d[\\s/-]{1,3}\\d{2,8})?(?!\\d)))`, 'gi');
 // The expiry and code read after one more pause: ", um, 12/28 123".
-const PAUSED_CODE_RE = new RegExp(`^${PAUSE}\\d{1,2}[\\s/-]{1,3}\\d{2,4}${PAUSE}\\d{3,4}(?!\\d)`, 'i');
+const PAUSED_CODE_RE = new RegExp(`^${PAUSE}\\d{1,2}[\\s/-]{1,3}\\d{2,4}${PAUSE}\\d(?:[\\s,-]{0,2}\\d){2,3}(?!\\d)`, 'i');
 const PAUSE_GAP_RE = /[^\d/]*[a-z.][^\d/]*|[^\d/]{2,}/gi;
+
+// "40755501, uh, 40755501 00": the caller started the same phone number again.
+const restartedPhone = (digits) => digits.slice(0, 6) === digits.slice(8, 14) && digits.slice(0, 4) !== digits.slice(4, 8);
 
 function joinPausedCards(tracker) {
   const edits = [];
   let joinedTo = 0;
   for (const { 1: card, index } of tracker.text.matchAll(PAUSED_CARD_RE)) {
-    if (index < joinedTo || !panCandidateValid(card.replace(/\D/g, ''))) continue;
+    const digits = card.replace(/\D/g, '');
+    if (index < joinedTo || !panCandidateValid(digits) || restartedPhone(digits)) continue;
     const [code = ''] = tracker.text.slice(index + card.length, index + card.length + 60).match(PAUSED_CODE_RE) || [];
     const read = card + code;
     for (const pause of read.matchAll(PAUSE_GAP_RE)) {
