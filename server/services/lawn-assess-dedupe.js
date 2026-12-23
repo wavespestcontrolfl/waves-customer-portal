@@ -92,7 +92,7 @@ function extractRecentAssessParams(req, { parseAssessModes, visitAssessmentLive,
 
 async function findRecentMatchingPendingAssess(deps, req, params) {
   const {
-    db, visitInput, shotList, shotListLive, labelPickLive, scoreScaleV2Live,
+    db, visitInput, shotList, shotListLive, labelPickLive,
     technicianServicesCustomer, technicianCurrentVisitFilter,
   } = deps;
   const {
@@ -109,7 +109,7 @@ async function findRecentMatchingPendingAssess(deps, req, params) {
   if (checked.error) return null;
   const fingerprint = visitPhotoFingerprint(photos, checked.zones);
   const notesHash = notesFingerprint(technicianNotes);
-  const promptVersion = promptFor({ shotList: shotListEnabled, lighting: true, scale2: scoreScaleV2Live() }).version;
+  const promptVersion = promptFor({ shotList: shotListEnabled, lighting: true }).version;
   const cutoff = new Date(Date.now() - RECENT_ASSESS_DEDUPE_MS);
   const latest = await db('lawn_assessments').where({ customer_id: customerId, service_id: serviceId })
     .orderBy('created_at', 'desc').orderBy('updated_at', 'desc').first('id', 'confirmed_by_tech');

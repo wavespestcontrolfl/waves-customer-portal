@@ -37,6 +37,18 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(screen.queryByRole('link', { name: 'Preview report' })).toBeNull();
   });
 
+  it('the photo step shows the last visit\'s photo and none of its scores', async () => {
+    const request = vi.fn(async () => ({
+      assessment: null,
+      lastVisit: { date: '2026-09-20', overall: 74, scores: { turf_density: 71, weed_suppression: 73, color_health: 78, stress_damage: 72 } },
+      lastVisitPhotos: [{ id: 'p1', url: 'https://photos.test/front.jpg', zone: 'front', label: 'Front', date: '2026-09-20' }],
+    }));
+    mount({ compact: true, request });
+    expect(await screen.findByTestId('lawn-prior-front-thumb')).toBeTruthy();
+    expect(screen.queryByLabelText('Last visit scores')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/\b7[1-48]\/100/);
+  });
+
   it('sets no text under 14px (portal brand rule), with or without the gauge reading', async () => {
     mount();
     await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());

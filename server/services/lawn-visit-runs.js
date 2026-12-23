@@ -60,7 +60,6 @@ function runRowFor({ assessment, analysis, photoRecords = [] }) {
     photo_quality: JSON.stringify(analysis.photoQuality || []),
     findings: JSON.stringify(response.findings || []),
     severities: whenComplete(analysis.severities),
-    scores_raw: whenComplete(analysis.scores),
     // Missing provenance stays NULL; {} means a known, empty prompt context.
     vision_context: context ? JSON.stringify(storedContext(context)) : null,
     technician_notes_present: !!(analysis.technicianNotesPresent || context?.technicianNotes),

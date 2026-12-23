@@ -23,12 +23,13 @@ const { decodedBase64Bytes } = require('../utils/request-photo-validation');
 const shotListLive = () => require('../config/feature-gates').gateEnvValue('GATE_LAWN_SHOT_LIST');
 // GATE_LAWN_PHOTO_LABEL_PICK: the technician's customer-facing label for a photo (shot-list captures only).
 const labelPickLive = () => shotListLive() && require('../config/feature-gates').lawnPhotoLabelPickLive();
-// GATE_LAWN_SCORE_SCALE_V2 (owner 2026-10-24): the scale a new lawn read uses. A
-// partial gates module (route test doubles) reads as off.
+// GATE_LAWN_SCORE_SCALE_V2: the history a new assessment row joins. A partial
+// gates module (route test doubles) reads as off.
 const scoreScaleV2Live = () => {
   const gates = require('../config/feature-gates');
   return typeof gates.lawnScoreScaleV2Live === 'function' && gates.lawnScoreScaleV2Live();
 };
+const scoreScaleStamp = () => (scoreScaleV2Live() ? { score_scale: 2 } : {});
 const lightMatchLive = () => Boolean(require('../config/feature-gates').lawnPhotoLightMatchLive());
 const visitResult = require('../services/lawn-visit-result');
 const visitScores = require('../services/lawn-visit-scores');
@@ -51,7 +52,7 @@ const {
   notesFingerprint,
 } = require('../services/lawn-assess-dedupe');
 
-function buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled, scale2 }) {
+function buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled }) {
   const promptVersion = shotListEnabled ? 'lawn-visit-v1-shot-list-lighting-scale2' : 'lawn-visit-v1-lighting-scale2';
   const contextHash = crypto.createHash('sha256')
     .update(`tech-scored:${customerId}:${serviceId || ''}:${photos.length}:${promptVersion}`)
@@ -72,10 +73,8 @@ function buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnable
     photoQuality: photos.map((_, idx) => ({ photo: idx + 1, quality: 'adequate', issue: 'none' })),
     findings: [],
     severities: null,
-    scores: {},
     grassType: null,
     observations: NO_OBSERVATIONS,
-    ...(scale2 ? { scoreScale: 2 } : {}),
   };
 }
 
@@ -109,14 +108,6 @@ function storedRead({ visitAnalysis, techScoringMode, validResults, composite })
   };
 }
 
-async function resolveScaleStamp({ db, scale2Live, visitAnalysis, techScoringMode }) {
-  if (visitAnalysis?.scoreScale === 2) return { score_scale: 2 };
-  if (techScoringMode && scale2Live && await db.schema.hasColumn('lawn_assessments', 'score_scale')) {
-    return { score_scale: 2 };
-  }
-  return {};
-}
-
 function parseAssessModes(body = {}) {
   const preSprayMode = body.preSpray === true;
   return { preSprayMode, techScoringMode: !preSprayMode && body.scoringMode === 'tech' };
@@ -127,10 +118,9 @@ function preSprayPhotoBriefField(visitRun, assessment) {
   return brief ? { preSprayPhotoBrief: brief } : {};
 }
 
-async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, scheduledService = null, propertyHistoryEnabled = false, photos, shotListEnabled, techScoringMode, visionContext, timeoutMs, skipReferee = false }) {
-  const scale2 = scale2Live && await db.schema.hasColumn('lawn_assessments', 'score_scale');
+async function analyzeOrBuildTechVisit({ db, customerId, serviceId, scheduledService = null, propertyHistoryEnabled = false, photos, shotListEnabled, techScoringMode, visionContext, timeoutMs, skipReferee = false }) {
   if (techScoringMode) {
-    const visitAnalysis = buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled, scale2 });
+    const visitAnalysis = buildTechManualAnalysis({ customerId, serviceId, photos, shotListEnabled });
     return { visitAnalysis, ...visitResult.photoRowInputs(visitAnalysis) };
   }
   const priorPhotos = scheduledService
@@ -143,7 +133,7 @@ async function analyzeOrBuildTechVisit({ db, scale2Live, customerId, serviceId, 
     })
     : [];
   const visitAnalysis = await visitAssessment.analyzeVisit({
-    photos, priorPhotos, visionContext, shotList: shotListEnabled, scale2, timeoutMs, skipReferee,
+    photos, priorPhotos, visionContext, shotList: shotListEnabled, timeoutMs, skipReferee,
   });
   const checked = visitInput.validateVisitPhotos(photos, { shotList: shotListEnabled });
   const enrichedAnalysis = {
@@ -615,7 +605,6 @@ const recentAssessDedupe = createRecentAssessDedupeMiddleware({
   refereeLive: () => Boolean(require('../config/feature-gates').lawnAssessmentRefereeLive?.()),
   shotListLive,
   labelPickLive,
-  scoreScaleV2Live,
   parseAssessModes,
   technicianServicesCustomer,
   technicianCurrentVisitFilter,
@@ -966,7 +955,7 @@ router.post('/assess', async (req, res, next) => {
     if (visitAssessmentEnabled) {
       let allPoor;
       ({ visitAnalysis, qualityResults, resultByPhotoIndex, allPoor } = await analyzeOrBuildTechVisit({
-        db, scale2Live: scoreScaleV2Live(), customerId, serviceId, scheduledService, propertyHistoryEnabled,
+        db, customerId, serviceId, scheduledService, propertyHistoryEnabled,
         photos, shotListEnabled, techScoringMode, visionContext, timeoutMs: aiTimeoutMs(), skipReferee: preSprayMode,
       }));
       if (allPoor) return allPhotosFailed(qualityResults);
@@ -997,7 +986,8 @@ router.post('/assess', async (req, res, next) => {
       isBaseline = (await visitRuns.priorAssessmentCount(customerId, db)) === 0;
     }
     const canStampProperty = await db.schema.hasColumn('lawn_assessments', 'property_id');
-    const scaleStamp = await resolveScaleStamp({ db, scale2Live: scoreScaleV2Live(), visitAnalysis, techScoringMode });
+    // The stamp keeps new rows in the same history as the rows before scores ended.
+    const scaleStamp = scoreScaleStamp();
 
     const { mergedComposite, divergenceFlags, analyzedCount, readFields } = storedRead({ visitAnalysis, techScoringMode, validResults, composite: legacyComposite });
 
