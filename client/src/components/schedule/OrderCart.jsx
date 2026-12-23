@@ -97,7 +97,7 @@ function StoreGroup({ group, readAt, stockOrders, onBought, buying }) {
 
 // What else is low and not on the list yet. `alone`: the cart has no lines, so this is all there is to say.
 function LowGroup({ alone, stockOrders }) {
-  const { data, error, reload } = useCart('/admin/inventory/order-cart/low', true, 0);
+  const { data, error, reload } = useCart('/admin/inventory/order-cart/low', true, stockOrders.refused);
   const [adding, setAdding] = useState(false);
   if (error) return <ReadFailed error={error} onRetry={reload} />;
   if (!data) return <ActionFeedback>Checking stock...</ActionFeedback>;
@@ -188,6 +188,8 @@ function OfficeCart({ stockOrders }) {
   const lines = cart.data?.lines || [];
   return (
     <>
+      {/* No lines were read, so there is no button to open the cart with: it says so here. */}
+      {!open && !cart.data && cart.error && <ReadFailed error="The cart did not load." onRetry={cart.reload} />}
       {lines.length > 0 && (
         <div className="order-cart-bar">
           <Button variant="primary" className="w-full" onClick={() => setOpen(true)}>{titled(`Cart ${lines.length}`, totalText(lines))}</Button>

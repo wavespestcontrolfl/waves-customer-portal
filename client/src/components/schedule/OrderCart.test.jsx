@@ -129,4 +129,27 @@ describe('the order cart', () => {
     expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy();
     expect(screen.queryByText('Nothing to buy.')).toBeNull();
   });
+
+  it('a first read that fails with the cart closed can be tried again', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    adminFetch.mockRejectedValueOnce(new Error('No connection'));
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('button', { name: /^Cart 1/ })).toBeTruthy();
+    expect(screen.queryByText('The cart did not load.')).toBeNull();
+  });
+
+  it('a container size that changed is read again, so Add works on the next tap', async () => {
+    low = [lowItem('a', 'Synthetic spray')];
+    mount({ at: '/admin/schedule?cart=1' });
+    const add = await screen.findByRole('button', { name: 'Add Synthetic spray' });
+    const bigger = { ...size, key: 'pack:128:fl_oz', label: '128 fl oz', amountPerUnit: 128 };
+    low = [{ ...low[0], order: { ...low[0].order, orderSize: bigger } }];
+    adminFetch.mockRejectedValueOnce(Object.assign(new Error('The size of this product changed.'), { status: 409 }));
+    fireEvent.click(add);
+    await waitFor(() => expect(adminFetch.mock.calls.filter(([path]) => path.endsWith('/low'))).toHaveLength(2));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add Synthetic spray' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Synthetic spray' }));
+    await waitFor(() => expect(posts().at(-1)[1].sizeKey).toBe('pack:128:fl_oz'));
+  });
 });
