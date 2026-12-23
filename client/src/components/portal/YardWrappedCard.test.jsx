@@ -12,7 +12,6 @@ const FULL = {
   enabled: true,
   year: 2026,
   visits: { total: 9, byLine: [{ line: 'pest', count: 6 }, { line: 'lawn', count: 3 }, { line: 'mystery', count: 1 }] },
-  lawnScore: { first: 61, last: 78 },
   treatedFor: ['Ghost ants', 'Chinch bugs'],
   technicianFirstName: 'Jordan',
   photoUrl: 'https://signed.example/lawn.jpg?sig=1',

@@ -323,21 +323,21 @@ const FawnWeather = {
     if (m >= 5 && m <= 9) {
       seasonName = 'Summer peak season';
       explanation = 'This is prime growing season for St. Augustine grass in Southwest Florida.';
-      expectation = 'Expect the highest scores of the year. Rapid growth means more mowing but also faster recovery from treatments.';
+      expectation = 'Rapid growth means more mowing but also faster recovery from treatments.';
       if (temp && temp > 95) explanation += ` Current temps of ${Math.round(temp)}°F may cause some heat stress — this is normal.`;
     } else if (m >= 3 && m <= 4) {
       seasonName = 'Spring green-up';
       explanation = 'Your lawn is transitioning out of dormancy. Green-up typically takes 4-6 weeks.';
-      expectation = 'Scores will improve rapidly over the next few visits as the turf fills in. Some patchiness is normal during this transition.';
+      expectation = 'Some patchiness is normal during this transition.';
       if (soil && soil < 65) explanation += ` Soil temp is ${Math.round(soil)}°F — full green-up starts above 65°F.`;
     } else if (m >= 10 && m <= 11) {
       seasonName = 'Fall transition';
       explanation = 'Growth is slowing as temperatures cool. This is the ideal window for fall pre-emergent applications.';
-      expectation = 'Slight score decreases are normal. Focus shifts from growth to root strength and weed prevention.';
+      expectation = 'Focus shifts from growth to root strength and weed prevention.';
     } else {
       seasonName = 'Winter dormancy';
       explanation = 'St. Augustine grass naturally slows or goes semi-dormant in SWFL winters.';
-      expectation = 'Lower scores are completely normal and expected. Your lawn will bounce back in spring.';
+      expectation = 'Your lawn will bounce back in spring.';
       if (temp && temp < 50) explanation += ` At ${Math.round(temp)}°F, some browning is expected — this is not damage.`;
     }
 
