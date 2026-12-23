@@ -229,6 +229,38 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect(JSON.stringify(mockRing.mock.calls[0])).toContain('9415550188');
   });
 
+  test('an applicant is the owner\'s to call, unless the number is a customer\'s own', async () => {
+    await db('technicians').where({ id: at.tech.id }).update({ phone: '+19415550188' });
+    expect((await hit('on', 'POST', '/comms/call', { to: at.applicantPhone })).status).toBe(403);
+    expect(mockRing).not.toHaveBeenCalled();
+    const both = await add('customers', { first_name: 'Both', last_name: RUN, phone: phone() });
+    await add('job_applications', { status: 'new', contact_snapshot: JSON.stringify({ phone: both.phone }) });
+    await hit('on', 'POST', '/comms/call', { to: both.phone, customerId: both.id });
+    await hit('on', 'POST', '/comms/call', { to: at.unknownPhone });
+    expect(mockRing).toHaveBeenCalledTimes(2);
+    await hit('admin', 'POST', '/comms/call', { to: at.applicantPhone });
+    expect(mockRing).toHaveBeenCalledTimes(3);
+  });
+
+  test('a reply reads and unpins the thread as an admin\'s does, but never past a billing text', async () => {
+    const { maybeClearInboxAfterRouteSend } = require('../services/sms-inbox-triage');
+    const reply = (as, to) => maybeClearInboxAfterRouteSend({
+      body: {}, technicianId: at.tech.id, techRole: 'technician', technician: { can_use_office_messages: as === 'on' },
+    }, { realProviderSend: true, to, sendStartedAt: new Date(), isTechnician: true });
+    const pinned = async (id) => Boolean((await db('conversations').where({ id }).first('inbox_pinned_at')).inbox_pinned_at);
+    const pin = (id) => db('conversations').where({ id }).update({ inbox_pinned_at: new Date(Date.now() - 1000) });
+    const [plainPhone, billPhone] = [phone(), phone()];
+    const plain = await thread(null, plainPhone, [['inbound', 'Wasps are back']]);
+    const bill = await thread(null, billPhone, [['inbound', 'I was charged twice'], ['inbound', 'Wasps are back']]);
+    for (const t of [plain, bill]) await pin(t.conv.id);
+    await reply('off', plainPhone);
+    expect([await pinned(plain.conv.id), await isRead(plain.rows[0])]).toEqual([true, false]);
+    await reply('on', plainPhone);
+    expect([await pinned(plain.conv.id), await isRead(plain.rows[0])]).toEqual([false, true]);
+    await reply('on', billPhone);
+    expect([await pinned(bill.conv.id), await isRead(bill.rows[0]), await isRead(bill.rows[1])]).toEqual([true, false, true]);
+  });
+
   test('a reschedule request is listed for the technician\'s own customers only', async () => {
     const asked = async (customer) => {
       const from = await call({ customer_id: customer.id, from_phone: customer.phone });

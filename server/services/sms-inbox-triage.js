@@ -179,7 +179,7 @@ async function clearThreadAfterHumanReply(opts = {}) {
   const cfg = {
     conversationIds: [], phone: null, replyToCreatedAt: null,
     sendStartedAt: new Date(), adminUserId: null, role: 'admin', isTechnician: false,
-    db: defaultDb, markInboundSmsRead: defaultMarkInboundSmsRead,
+    db: defaultDb, markInboundSmsRead: defaultMarkInboundSmsRead, limitTarget: (_db, target) => target,
     ...opts,
   };
   if (!HUMAN_CLEAR_SOURCES.has(String(cfg.source || ''))) {
@@ -189,9 +189,9 @@ async function clearThreadAfterHumanReply(opts = {}) {
   const isTech = cfg.isTechnician === true || cfg.role === 'technician';
   const started = parseBoundaryDate(cfg.sendStartedAt, new Date());
   const readBefore = inclusiveScreenBoundary(cfg.replyToCreatedAt, started);
-  const target = await resolvePeerInboundTargets(cfg.db, {
+  const target = await cfg.limitTarget(cfg.db, await resolvePeerInboundTargets(cfg.db, {
     conversationIds: cfg.conversationIds, phone: cfg.phone, readBefore, isTechnician: isTech, standaloneOnly: cfg.standaloneOnly === true,
-  });
+  }));
   const peerKey = cfg.phone ? phoneIdentityKey(cfg.phone) : '';
   const pinnedConvIds = (!isTech && peerKey)
     ? await resolvePinnedConversationIdsForPeer(cfg.db, peerKey, started, cfg.standaloneOnly === true)
@@ -205,7 +205,7 @@ async function clearThreadAfterHumanReply(opts = {}) {
   const readRes = await markInboundForHumanReply({
     phone: cfg.phone, target, targetConvIds, readBefore, actorId, role: cfg.role, markInboundSmsRead: cfg.markInboundSmsRead,
   });
-  await clearPinsBefore(cfg.db, targetConvIds, peerKey, started);
+  await clearPinsBefore(cfg.db, target.keepPin ? [] : targetConvIds, peerKey, started);
 
   return {
     cleared: true,
@@ -537,6 +537,8 @@ async function handleConversationTriagePost(req, res, next) {
 async function maybeClearInboxAfterRouteSend(req, {
   realProviderSend, likeTarget, barPins, to, customerId, sendStartedAt, isTechnician, standaloneOnly = false, logger,
 } = {}) {
+  const { readsAllMessages, bellRole, clearedByReply } = require('./tech-messages');
+  const officeTechnician = readsAllMessages(req);
   return maybeClearAfterHumanSend({
     realProviderSend: Boolean(realProviderSend && !likeTarget),
     source: barPins ? 'intelligence_bar_comms_send_sms' : 'admin_communications_manual_sms',
@@ -545,8 +547,10 @@ async function maybeClearInboxAfterRouteSend(req, {
     replyToCreatedAt: req.body?.replyToCreatedAt || null,
     sendStartedAt,
     adminUserId: req.technicianId || null,
-    role: req.techRole,
-    isTechnician: Boolean(isTechnician),
+    role: bellRole(req),
+    // A technician who may use office messages clears as the office does, except for texts they are not shown.
+    ...(officeTechnician ? { limitTarget: clearedByReply } : {}),
+    isTechnician: Boolean(isTechnician) && !officeTechnician,
     standaloneOnly: Boolean(standaloneOnly),
     logger,
   });

@@ -42,6 +42,20 @@ async function closedProfiles(req, customerIds) {
   return new Set(ids.filter((id) => !own.has(id)));
 }
 
+// After this technician's reply: the texts of `target` it may mark read, and whether the thread keeps its pin because
+// a recent text they are not shown may be why the office pinned it.
+async function clearedByReply(dbi, target) {
+  const { messageIds, peerMessageIds = [] } = target;
+  const { isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
+  const { isTechnicianHiddenBillingMessage } = require('./tech-visit-texts');
+  const { OFFICE_NEEDS_REPLY_READ_MAX_DAYS } = require('./sms-pending-conversations');
+  const rows = peerMessageIds.length ? await dbi('messages').whereIn('id', peerMessageIds).select('id', 'created_at', 'body', 'message_type', 'metadata') : [];
+  const hidden = rows.filter((row) => isRecruitingMessageType(row.message_type) || isTechnicianHiddenBillingMessage(row));
+  const hiddenIds = new Set(hidden.map((row) => row.id));
+  const since = Date.now() - OFFICE_NEEDS_REPLY_READ_MAX_DAYS * 86400000;
+  return { ...target, messageIds: messageIds.filter((id) => !hiddenIds.has(id)), keepPin: hidden.some((row) => new Date(row.created_at) >= since) };
+}
+
 const LAST10_SQL = (column) => `right(regexp_replace(COALESCE(${column}, ''), '[^0-9]', '', 'g'), 10)`;
 
 // A call with an open job applicant who is no customer is the owner's (utils/recruiting-thread-scope.js has the same
@@ -134,4 +148,5 @@ function followUpsForLogin(req, queue) {
 module.exports = {
   readsAllMessages, ownRouteOnly, officeMessagesAccess, bellRole, mayMessageCustomer, closedProfiles,
   hideApplicantCalls, mayOpenCall, closedCallIds, callsForLogin, callDetailsForLogin, followUpsForLogin, anyStillWaiting,
+  clearedByReply,
 };

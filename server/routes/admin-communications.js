@@ -9,7 +9,9 @@ const { findKnownCallerCustomer } = require('../utils/known-caller-phone');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { isTechnicianRequest, technicianCustomerIdsSubquery } = require('../services/technician-visit-scope');
-const { ownRouteOnly, readsAllMessages, officeMessagesAccess, mayMessageCustomer, closedProfiles, anyStillWaiting } = require('../services/tech-messages');
+const {
+  ownRouteOnly, readsAllMessages, officeMessagesAccess, mayMessageCustomer, closedProfiles, anyStillWaiting,
+} = require('../services/tech-messages');
 const { technicianLinkStep, technicianTextLinkRefusal, ownRouteCustomerIds, productLabelLinks } = require('../services/tech-quick-links');
 const { TECH_HIDDEN_BILLING_TYPE_RE, isTechnicianHiddenBillingMessage, isBillingDraft } = require('../services/tech-visit-texts');
 const { hideRecruitingThreadsFromNonAdmin, isRecruitingPhone, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
@@ -2444,7 +2446,17 @@ async function callHandler(req, res, next) {
     next(err);
   }
 }
-router.post('/call', officeMessagesAccess, onSiteCallMiddleware, callHandler);
+// An applicant's number is the owner's to call, as it is to text (sendSmsHandler). A customer's own number is not:
+// callHandler checks that a named customer owns it.
+async function applicantCallGuard(req, res, next) {
+  try {
+    const { to, customerId } = req.body || {};
+    if (!isTechnicianRequest(req) || customerId || !(await isRecruitingPhone(to, undefined, { activeOnly: true }))) return next();
+    if (await findSingleCustomerForPhone(to)) return next();
+    return res.status(403).json({ error: 'The office calls this number.', code: 'TECHNICIAN_SCOPE' });
+  } catch (err) { return next(err); }
+}
+router.post('/call', officeMessagesAccess, applicantCallGuard, onSiteCallMiddleware, callHandler);
 
 // The phone Needs reply list must drop Done peers and read threads older than 14 days before search or paging.
 async function inboxPendingRows(req, customerId) {

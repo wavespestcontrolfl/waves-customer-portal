@@ -67,14 +67,14 @@
     },
     {
       "endpoint": "/admin/communications/blocked-numbers",
-      "reviewed": "Handler: blocked_numbers select mapped to number, type, reason, auto flag, time; read end to end. Re-read 2026-11-04 (technician visibility B15): a non-admin caller now gets the numbers without the reason an admin typed; an admin read, the bar's, is unchanged. Re-reviewed 2026-11-29 (2nd tech Day-1 privacy): a technician caller is now scoped to blocked numbers matching customers or conversations on their own route (without reason); an admin read, the bar's, is unchanged. Re-reviewed 2026-12-23 (office messages switch): the new followed file, tech-messages.js, reads only the caller's role and the can_use_office_messages flag already on the request; a technician with it on gets every blocked number, still without the reason. An admin read, the bar's, is unchanged.",
+      "reviewed": "Handler: blocked_numbers select mapped to number, type, reason, auto flag, time; read end to end. Re-read 2026-11-04 (technician visibility B15): a non-admin caller now gets the numbers without the reason an admin typed; an admin read, the bar's, is unchanged. Re-reviewed 2026-11-29 (2nd tech Day-1 privacy): a technician caller is now scoped to blocked numbers matching customers or conversations on their own route (without reason); an admin read, the bar's, is unchanged. Re-reviewed 2026-12-23 (office messages switch): the new followed file, tech-messages.js, reads only the caller's role and the can_use_office_messages flag already on the request; a technician with it on gets every blocked number, still without the reason. Later the same day that file also took the reply-clearing rule, which this read does not use. An admin read, the bar's, is unchanged.",
       "scope": "broad",
       "freeText": {
         "reason": "note"
       },
       "signals": [],
       "unresolved": [],
-      "hash": "2876548f4f6b14989eddee114c0dc501"
+      "hash": "7c3c8cd17adfd7c87564d7c7b7233e08"
     },
     {
       "endpoint": "/admin/csr/overview",
