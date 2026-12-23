@@ -18,7 +18,7 @@ Use [Customer360Sections](../../client/src/components/admin/Customer360Sections.
 
 | Section | What belongs here |
 | --- | --- |
-| Summary | What needs attention (a waiting reply, overdue money, alerts), the next and last visit, access and notes |
+| Summary | What needs attention (a waiting reply, the balance, alerts), next visit, access and notes, last message and visit, then discounts and referral. Each fact appears once; membership and "Customer since" stay in the header |
 | Activity | Searchable timeline, messages, permitted calls, notes, service history and photos |
 | Billing (admin only) | Invoices, payments, saved methods, account credit and historical estimates |
 | Property | Property details, service information and site notes |

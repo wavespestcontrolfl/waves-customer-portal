@@ -5246,6 +5246,8 @@ function CustomerProfileOverview({
   openMessages,
   changeWorkspaceTab,
   viewServiceRecords,
+  discounts,
+  referral,
   customerId,
   accountProperties,
   onSelectCustomer,
@@ -5269,6 +5271,8 @@ function CustomerProfileOverview({
         onMessage={openMessages}
         onTab={changeWorkspaceTab}
         onViewServices={viewServiceRecords}
+        discounts={discounts}
+        referral={referral}
       />
       {addressReview}
       {/* GET/PATCH /admin/requests are owner-only: a technician would only
@@ -5456,25 +5460,6 @@ function CustomerPaymentHistory({ payments, setRefundPayment }) {
   );
 }
 
-// Facts that are read, not acted on, so they close the tab.
-function BillingFacts({ c, discounts, referral }) {
-  const rows = [
-    ...discounts.map((d) => [d.discount_name || "Discount", d.discount_type === "percentage" ? `${d.discount_value}%` : fmtCurrency(d.discount_value)]),
-    ["Referral code", c.referralCode],
-    ["Referrals", referral?.total_referrals],
-  ].filter(([, value]) => value);
-  return (
-    <div className="mb-4 divide-y divide-zinc-200">
-      {rows.map(([label, value], i) => (
-        <div key={i} className="flex justify-between gap-3 py-2 text-14">
-          <span className="text-ink-secondary">{label}</span>
-          <span className="u-nums text-ink-primary">{value}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function CustomerProfileBilling({
   balanceOwed,
   overdueBalance,
@@ -5495,8 +5480,6 @@ function CustomerProfileBilling({
   setCancelPlanOpen,
   onRefresh,
   reloadCustomer,
-  discounts,
-  referral,
 }) {
   // Whoever sees this tab may refund; a technician who handles billing sees nothing else on it.
   const paymentHistory = <CustomerPaymentHistory payments={payments} setRefundPayment={setRefundPayment} />;
@@ -5651,7 +5634,6 @@ function CustomerProfileBilling({
         onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
       />
       <Customer360Estimates estimates={data.estimates || []} />
-      <BillingFacts c={c} discounts={discounts} referral={referral} />
       {isAdmin && (
         <div className="mt-6 grid grid-cols-2 gap-2 sm:flex">
           <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setCancelSignupOpen(true)}>Cancel signup…</Button>
@@ -10134,6 +10116,8 @@ export default function Customer360ProfileV2({
         openMessages={openMessages}
         changeWorkspaceTab={changeWorkspaceTab}
         viewServiceRecords={viewServiceRecords}
+        discounts={discounts}
+        referral={referral}
         customerId={customerId}
         accountProperties={accountProperties}
         onSelectCustomer={guardedSelectCustomer}
@@ -10171,8 +10155,6 @@ export default function Customer360ProfileV2({
         setCancelPlanOpen={setCancelPlanOpen}
         onRefresh={refreshAfterSave}
         reloadCustomer={reloadCustomer}
-        discounts={discounts}
-        referral={referral}
       />
     ),
     services: (

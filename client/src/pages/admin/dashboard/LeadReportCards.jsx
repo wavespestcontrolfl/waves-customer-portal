@@ -1,11 +1,12 @@
 // admin-ui-standard: v1
 import ConsultationStatsPanel from "../ConsultationStatsPanel";
 import QuotePathPanel from "../QuotePathPanel";
+import { CallProcessingCard } from "./CallReports";
 import DashboardFeed from "./DashboardFeed";
 import FoldCard from "./FoldCard";
 import LostReasonsCard from "./LostReasonsCard";
 
-// The lead reports that came from the Quotes Analytics tab. Each has its own dates, so the period buttons do not move them.
+// The lead reports that came from the Quotes Analytics tab, then call processing from the Calls tab. Each has its own dates, so the period buttons do not move them.
 export default function LeadReportCards({ reports = {}, feed }) {
   const { lostReasons, quotePaths, consultations } = reports;
   return (
@@ -25,6 +26,7 @@ export default function LeadReportCards({ reports = {}, feed }) {
           <ConsultationStatsPanel stats={consultations} />
         </DashboardFeed>
       </FoldCard>
+      <CallProcessingCard reports={reports} feed={feed} />
     </>
   );
 }

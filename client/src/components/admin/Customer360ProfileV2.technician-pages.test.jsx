@@ -156,7 +156,7 @@ describe('summary facts', () => {
     mount('admin');
     await screen.findByRole('heading', { name: /Avery/ });
     expect(await screen.findByText(/Property gate: 0000/)).toBeInTheDocument();
-    expect(screen.getByText(/overdue|Balance could not/)).toBeInTheDocument();
+    expect(screen.getByText(/overdue|owed|Balance unverified/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Contacts' }));
     expect(await screen.findByText('Already left a Google review')).toBeInTheDocument();
   });

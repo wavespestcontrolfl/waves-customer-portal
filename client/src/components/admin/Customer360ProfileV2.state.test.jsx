@@ -638,7 +638,7 @@ describe('Customer360ProfileV2 profile state', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
     expect(screen.queryByRole('link', { name: 'Quote', exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByText('Balance could not be verified.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Balance/)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Book appointment', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Billing', exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole('tabpanel', { name: 'Summary', exact: true })).toBeInTheDocument();

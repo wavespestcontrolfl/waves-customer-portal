@@ -43,7 +43,6 @@ function renderSummary(props) {
       commsError={null}
       balance={null}
       unread={0}
-      preferences={{}}
       alerts={[]}
       onMessage={vi.fn()}
       onTab={vi.fn()}
@@ -59,9 +58,14 @@ describe("Customer360Summary needs attention", () => {
   const inbound = { id: "m1", channel: "sms", direction: "inbound", body: "Gate is open", createdAt: "2026-11-03T15:00:00Z" };
   const clear = { complete: true, openBalance: 0, overdueCount: 0, overdueBalance: 0 };
 
-  it("is not there when nothing waits", () => {
+  it("leaves only the balance when nothing waits, and nothing for a technician", () => {
     renderSummary({ isAdmin: true, comms: [inbound], balance: clear });
     expect(screen.queryByRole("heading", { name: "Needs attention" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Balance" })).toBeInTheDocument();
+    expect(screen.getByText("$0.00 owed")).toBeInTheDocument();
+    cleanup();
+    renderSummary({ comms: [inbound], balance: clear });
+    expect(screen.queryByRole("heading", { name: /Needs attention|Balance/ })).not.toBeInTheDocument();
   });
 
   it("shows a technician the customer's own latest text, past our newer one, with Reply", () => {
@@ -93,6 +97,13 @@ describe("Customer360Summary needs attention", () => {
     renderSummary({ isAdmin: true, balance: { complete: true, openBalance: 80, overdueCount: 0, overdueBalance: 0 } });
     expect(screen.getByText("$80.00 owed")).not.toHaveClass("text-alert-fg");
     expect(screen.getByRole("button", { name: "Billing" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Needs attention" })).not.toBeInTheDocument();
+  });
+
+  it("says one amount when all of it is late", () => {
+    renderSummary({ isAdmin: true, balance: { complete: true, openBalance: 129, overdueCount: 1, overdueBalance: 129 } });
+    expect(screen.getByText("$129.00 overdue")).toHaveClass("text-alert-fg");
+    expect(screen.getByRole("heading", { name: "Needs attention" })).toBeInTheDocument();
   });
 
   it("lists overdue money, a pause and account alerts for the office, and opens Billing", () => {
@@ -110,15 +121,52 @@ describe("Customer360Summary needs attention", () => {
     expect(onTab).toHaveBeenCalledWith("billing");
   });
 
-  it("says a balance could not be verified, and never calls it zero", () => {
-    renderSummary({ isAdmin: true, balance: { complete: false, openBalance: 0 } });
-    expect(screen.getByText("Balance could not be verified")).toBeInTheDocument();
-    expect(screen.queryByText("$0.00")).not.toBeInTheDocument();
+  it.each([null, { complete: false, openBalance: 0 }, { complete: true }])("never calls an unverified balance zero (%j)", (balance) => {
+    renderSummary({ isAdmin: true, balance });
+    expect(screen.getByText("Balance unverified")).toBeInTheDocument();
+    expect(screen.queryByText(/\$0\.00/)).not.toBeInTheDocument();
   });
 
   it("shows a technician no money, even when it is passed", () => {
     renderSummary({ balance: { complete: true, openBalance: 145.5, overdueCount: 1, overdueBalance: 145.5 }, alerts: [{ alert: true, label: "CARD", text: "Card ending 4242" }] });
     expect(screen.queryByText(/145\.50|Card ending/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Customer360Summary order, last message and account", () => {
+  const text = { id: "m1", channel: "sms", direction: "inbound", body: "Gate is open", createdAt: "2026-11-03T15:00:00Z" };
+  const headings = () => screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+
+  it("reads attention, next visit, access, message, last visit, then account", () => {
+    renderSummary({
+      isAdmin: true, comms: [text], alerts: [{ alert: false, text: "Ring first" }], customer: { id: "customer-a", phone: "+19415550100", referralCode: "AVERY1" },
+      balance: { complete: true, openBalance: 5, overdueCount: 1, overdueBalance: 5 }, referral: { total_referrals: 2 },
+      discounts: [{ discount_name: "Referral credit", discount_type: "percentage", discount_value: 10 }],
+    });
+    expect(headings()).toEqual(["Needs attention", "Next visit", "Access and notes", "Last message", "Last visit", "Account"]);
+    expect(screen.getByText("Referral credit: 10%")).toBeInTheDocument();
+    expect(screen.getByText("Referral code: AVERY1 · 2 referred")).toBeInTheDocument();
+  });
+
+  it("shows the last message once: here, or under Needs attention while it waits", () => {
+    const onMessage = vi.fn();
+    renderSummary({ comms: [text], onMessage });
+    expect(screen.getByText("Gate is open")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open conversation" }));
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    cleanup();
+    renderSummary({ comms: [text], unread: 1 });
+    expect(screen.getAllByText("Gate is open")).toHaveLength(1);
+    expect(headings()).not.toContain("Last message");
+  });
+
+  it("says when the history failed to load, and leaves out what is not on file", () => {
+    renderSummary({ commsError: "Network error" });
+    expect(screen.getByText("Could not load.")).toBeInTheDocument();
+    cleanup();
+    renderSummary({ isAdmin: true, customer: { id: "customer-a", tier: "Gold", memberSince: "2024-03-05" }, referral: { total_referrals: 0 } });
+    expect(headings()).toEqual(["Balance", "Next visit", "Last visit"]);
+    expect(screen.queryByText(/Gold|Customer since/)).not.toBeInTheDocument();
   });
 });
 
@@ -226,6 +274,8 @@ function stubEmbeddedCustomerFetch() {
       return jsonResponse({
         customer: {
           id: "customer-a",
+          tier: "Gold",
+          memberSince: "2024-03-05",
           firstName: "Avery",
           lastName: "Customer",
           phone: "+19415550100",
@@ -237,7 +287,7 @@ function stubEmbeddedCustomerFetch() {
         estimates: [{ id: "est-1", estimate_slug: "EST-100", service_interest: "Quarterly Pest", status: "sent" }],
         invoices: [{ id: "inv-1", invoice_number: "INV-100", amount_due: 120, amount_paid: 0, status: "sent", created_at: "2026-12-01T12:00:00Z" }],
         notificationPrefs: {},
-        preferences: {},
+        preferences: { special_instructions: "Please ring first." },
         healthScore: {},
         cards: [],
         paymentMethodConsents: [],
@@ -285,7 +335,10 @@ describe("Customer360ProfileV2 embedded summary to Billing", () => {
         <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Billing" }));
+    const billing = await screen.findByRole("button", { name: "Billing" });
+    // The summary leaves these to one place each: the header, and the access notes.
+    for (const once of ["Customer since Mar 2024", "Please ring first."]) expect(screen.getAllByText(once)).toHaveLength(1);
+    fireEvent.click(billing);
     await waitFor(() => expect(Element.prototype.scrollTo).toHaveBeenCalled());
     expect(screen.getByRole("tab", { name: "Billing" })).toHaveAttribute("aria-selected", "true");
   });
