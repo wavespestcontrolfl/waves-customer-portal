@@ -42,6 +42,9 @@ describe('the note', () => {
     ['Sprayed around the toys and buckets.', [], []],
     ['Didn’t spray the lanai. No standing water in the bird bath. Dumped nothing.', [], []],
     ['Will spray the shrubs next time. Recommend emptying the bird bath.', [], []],
+    ['Dumped plant saucers. No standing water in buckets and bird baths.', [], ['Plant saucers']],
+    ['No water in the buckets, toys, and bird baths.', [], []],
+    ['No water in the buckets and dumped the bird bath.', [], ['Bird baths']],
     ['', [], []],
   ])('%s', (note, zones, sources) => {
     expect(readMosquitoNote(note)).toMatchObject({ zones, sources });

@@ -8,7 +8,7 @@
 import shortForm from '../../../shared/mosquito-short-form.json';
 import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
-import { clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
+import { DENIED_BEFORE, clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
 
 export const MOSQUITO_SHORT_FORM = 'mosquito';
 export const MOSQUITO_EVENT_TYPE = 'mosquito_event';
@@ -99,10 +99,20 @@ const WATER_SOURCES = [
 // what was dumped or holding water, and that carries until another piece of work.
 const ABOUT_WATER = /\b(?:dumped|tipped|emptied|drained|flipped|poured|water|larva[el]?|wigglers?|dunks?)\b/i;
 const OTHER_WORK = /\b(?:sprayed|treated|misted|fogged|applied|checked|inspected|looked|moved|cleaned|told|talked|spoke)\b/i;
+const WATER_WORK = /\b(?:dumped|tipped|emptied|drained|flipped|poured|found|saw)\b/i;
+// "No water in buckets and bird baths" denies both: a "no" carries along the list until the next piece of work.
+function listParts(clause) {
+  let denied = false;
+  return clause.split(/\b(?:and|then)\b/i).map((part) => {
+    const carried = denied && !WATER_WORK.test(part) && !OTHER_WORK.test(part);
+    denied = carried || DENIED_BEFORE.test(part);
+    return carried ? `no ${part}` : part;
+  });
+}
 function waterClauses(note) {
   return sentencesOf(note).flatMap((sentence) => {
     let about = false;
-    return clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then)\b/i)).filter((part) => {
+    return clausesOf(sentence).flatMap(listParts).filter((part) => {
       about = ABOUT_WATER.test(part) || (about && !OTHER_WORK.test(part));
       return about;
     });
