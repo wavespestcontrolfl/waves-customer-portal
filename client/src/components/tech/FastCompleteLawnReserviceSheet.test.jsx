@@ -861,7 +861,7 @@ describe('the /complete body', () => {
     expect(body.products[1]).toMatchObject({ productId: 'talak', totalAmount: 0.5, amountUnit: 'fl_oz', applicationMethod: 'broadcast_spray' });
   });
 
-  test('after Complete the saved view shows the summary, and Next stop closes the sheet', async () => {
+  test('after Complete the saved view lists no products, and Next stop closes the sheet', async () => {
     const onCompleted = vi.fn();
     const request = makeRequest();
     await openSheet(request, { onCompleted });
@@ -872,8 +872,8 @@ describe('the /complete body', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
     where('Celsius WG');
     fireEvent.click(completeButton());
-    expect(await screen.findByText('Celsius WG · Dollarweed')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Lawn re-service complete' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Lawn re-service complete' })).toBeTruthy();
+    expect(screen.queryByText('Celsius WG · Dollarweed')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalled();
   });

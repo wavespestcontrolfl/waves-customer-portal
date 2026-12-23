@@ -215,8 +215,8 @@ describe('FastCompleteSheet', () => {
 
     // Done view.
     expect(await screen.findByText('Re-service complete')).toBeTruthy();
-    // The done card names the visit (the header also shows its live address).
-    expect(screen.getByText('123 Main St · 2:00 PM')).toBeTruthy();
+    // The header names the visit, so no card repeats its address and time.
+    expect(screen.queryByText('123 Main St · 2:00 PM')).toBeNull();
     // The saved sheet can simply be dismissed, not only moved on from, and
     // dismissing it refreshes the schedule the same way Next stop does.
     expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(false);
@@ -621,28 +621,12 @@ describe('FastCompleteSheet', () => {
     expect(body.products.find((p) => p.productId === 'taurus').applicationMethod).toBe('spot_treatment');
   });
 
-  test('recap gate on: shows the exact text the server sent after Complete', async () => {
-    const sent = 'Your re-service at 123 Main St is done. We treated inside for ants. Keep kids and pets off treated areas until dry. Details: https://example.test/r/abc';
-    const request = makeRequest({ completeResponse: { success: true, customerText: { sent: true, body: sent, reason: null } } });
+  test('recap gate on: a text that went out needs no line on the done view (owner 2026-12-23)', async () => {
+    const request = makeRequest({ completeResponse: { success: true, customerText: { sent: true, body: 'Your re-service is done.', reason: null } } });
     await completeRe({ ...SERVICE, recapEnabled: true }, request);
-
     expect(await screen.findByText('Re-service complete')).toBeTruthy();
-    expect(screen.getByText('Text sent to the customer:')).toBeTruthy();
-    expect(screen.getByTestId('fast-complete-text-body').textContent).toBe(sent);
+    expect(screen.queryByTestId('fast-complete-text-result')).toBeNull();
   });
-
-  test('recap gate on: the recorded channel decides the wording (app vs text)', async () => {
-    const body = 'Your re-service is done. Details: x.test/r/1';
-    const request = makeRequest({ completeResponse: { success: true, customerText: { sent: true, channel: 'push', body, reason: null } } });
-    await completeRe({ ...SERVICE, recapEnabled: true }, request);
-    expect(await screen.findByText("Sent to the customer's app:")).toBeTruthy();
-    expect(screen.queryByText('Text sent to the customer:')).toBeNull();
-    expect(screen.getByTestId('fast-complete-text-body').textContent).toBe(body);
-    cleanup();
-    const sms = makeRequest({ completeResponse: { success: true, customerText: { sent: true, channel: 'sms', body, reason: null } } });
-    await completeRe({ ...SERVICE, recapEnabled: true }, sms);
-    expect(await screen.findByText('Text sent to the customer:')).toBeTruthy();
-  }, 20000);
 
   test('recap gate on: says why no text went (no phone, opted out, gate off)', async () => {
     for (const reason of ['no phone number on file', "the customer can't be texted (opted out or blocked)", 'the customer text is turned off for this visit']) {

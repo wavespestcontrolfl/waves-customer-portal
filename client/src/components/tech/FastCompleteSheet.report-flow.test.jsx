@@ -900,7 +900,7 @@ describe('complete and send', () => {
     expect(body.products[0]).not.toHaveProperty('areaValue');
     expect(body.products[0]).not.toHaveProperty('applicationArea');
     expect(screen.getByRole('heading', { name: 'Service complete' })).toBeTruthy();
-    expect(screen.getByText('The report went to the customer.')).toBeTruthy();
+    expect(screen.queryByText(/report went to the customer/)).toBeNull(); // only what needs someone is said
     expect(screen.getByText('Bill: $95.00 due.')).toBeTruthy();
   });
 
@@ -928,7 +928,7 @@ describe('complete and send', () => {
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
-    expect(screen.getByText('Bill: covered by the annual prepay.')).toBeTruthy();
+    expect(screen.queryByText(/^Bill:/)).toBeNull();
     expect(screen.queryByText(/Take payment now/)).toBeNull();
   });
 

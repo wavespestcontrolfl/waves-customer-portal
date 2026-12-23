@@ -72,7 +72,7 @@ function QuickLinksGroup({ service, office, href, settled, onQuickLink, linkPend
         <SheetBody>
           <Button variant="ghost" className="mb-4" onClick={texting ? () => setTexting(false) : closeCode}>Back</Button>
           {code && texting && <ReviewTextCompose visitId={service.id} onShowCode={() => setTexting(false)} onDone={closeCode} />}
-          {code && !texting && <LinkCode name={codeTitle(code)} getUrl={() => visitLinkForCode(service, code.key)} />}
+          {code && !texting && <LinkCode name={codeTitle(code)} getUrl={() => visitLinkForCode(service, code.key)} branded={code.key === REVIEW_REQUEST} />}
           {code?.key === REVIEW_REQUEST && !texting && canTextReview && (
             <Button variant="primary" className="mt-4 w-full" onClick={() => setTexting(true)}>Text the link</Button>
           )}

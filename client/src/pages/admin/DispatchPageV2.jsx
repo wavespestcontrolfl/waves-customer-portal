@@ -87,6 +87,7 @@ import MobileDispatchList, { formatWindow, sortByWindow } from "../../components
 import RouteFocus, { PendingDayControls, selectRouteFocus } from "../../components/schedule/RouteFocus";
 import BetweenStops from "../../components/schedule/BetweenStops";
 import StopScope, { stopScopeOf } from "../../components/schedule/StopScope";
+import { TapPaidReviewCode } from "../../components/tech/VisitReviewCode";
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
@@ -1025,6 +1026,7 @@ export default function DispatchPageV2({
     }
   }, [completingService, deliverPaymentHandoff]);
   const [editingLineService, setEditingLineService] = useState(null);
+  const [paidVisit, setPaidVisit] = useState(null); // paid after its finish: its review code
   const [prepaidService, setPrepaidService] = useState(null);
   // When MarkPrepaidModal is opened from inside EditServiceModal we want to
   // return to the edit view (with fresh prepaid state) instead of punching
@@ -1575,6 +1577,26 @@ export default function DispatchPageV2({
     },
     [completingService, handleStatusChange, isMobile, data, deliverPaymentHandoff],
   );
+
+  // After any payment: the visit still open goes on to its completion; one already finished offers its review code.
+  const resumeAfterPayment = async (svc) => {
+    setCheckoutService(null);
+    setDetailService(null);
+    const serviceDate = String(svc.scheduledDate || date).split("T")[0];
+    const fresh = await fetchSchedule(serviceDate, {
+      silent: true,
+      updateState: serviceDate === String(date).split("T")[0],
+    });
+    const updated = fresh?.services?.find((s) => s.id === svc.id);
+    // Same project-backed routing as the primary Complete action
+    // (Codex r7 P1).
+    const completionService = mergePostPaymentService(updated, svc);
+    if (shouldReopenCompletionAfterPayment(completionService)) {
+      handleComplete(completionService);
+    } else setPaidVisit(completionService);
+    setScheduleRefreshKey((k) => k + 1);
+    setProjectReloadKey((k) => k + 1);
+  };
 
   // What opening a visit on a desktop grid does (grid block or route
   // line): a block wearing the "Closeout owed" chip must open the completion
@@ -2764,22 +2786,7 @@ export default function DispatchPageV2({
             // itself or the sheet stays mounted and the queue stalls
             // (codex P1 #3187 r18).
             releasePaymentSheet();
-            setCheckoutService(null);
-            setDetailService(null);
-            const serviceDate = String(svc.scheduledDate || date).split("T")[0];
-            const fresh = await fetchSchedule(serviceDate, {
-              silent: true,
-              updateState: serviceDate === String(date).split("T")[0],
-            });
-            const updated = fresh?.services?.find((s) => s.id === svc.id);
-            // Same project-backed routing as the primary Complete action
-            // (Codex r7 P1).
-            const completionService = mergePostPaymentService(updated, svc);
-            if (shouldReopenCompletionAfterPayment(completionService)) {
-              handleComplete(completionService);
-            }
-            setScheduleRefreshKey((k) => k + 1);
-            setProjectReloadKey((k) => k + 1);
+            await resumeAfterPayment(svc);
           }}
           onChargeSuccess={async (result) => {
             // Card paths reopen completion like the invoice/cash/check
@@ -2797,22 +2804,7 @@ export default function DispatchPageV2({
             // after this callback, and releasing twice would shift TWO queue
             // entries and lose one (codex P1 #3187 r17) — onClose is the
             // sheet's single release point.
-            setCheckoutService(null);
-            setDetailService(null);
-            const serviceDate = String(svc.scheduledDate || date).split("T")[0];
-            const fresh = await fetchSchedule(serviceDate, {
-              silent: true,
-              updateState: serviceDate === String(date).split("T")[0],
-            });
-            const updated = fresh?.services?.find((s) => s.id === svc.id);
-            // Same project-backed routing as the primary Complete action
-            // (Codex r7 P1).
-            const completionService = mergePostPaymentService(updated, svc);
-            if (shouldReopenCompletionAfterPayment(completionService)) {
-              handleComplete(completionService);
-            }
-            setScheduleRefreshKey((k) => k + 1);
-            setProjectReloadKey((k) => k + 1);
+            await resumeAfterPayment(svc);
           }}
           onPrepaidRecorded={async ({ invoice } = {}) => {
             // Cash / Check tender marked the pre-minted invoice paid server-side;
@@ -2827,25 +2819,11 @@ export default function DispatchPageV2({
             // after this callback, and releasing twice would shift TWO queue
             // entries and lose one (codex P1 #3187 r17) — onClose is the
             // sheet's single release point.
-            setCheckoutService(null);
-            setDetailService(null);
-            const serviceDate = String(svc.scheduledDate || date).split("T")[0];
-            const fresh = await fetchSchedule(serviceDate, {
-              silent: true,
-              updateState: serviceDate === String(date).split("T")[0],
-            });
-            const updated = fresh?.services?.find((s) => s.id === svc.id);
-            // Same project-backed routing as the primary Complete action
-            // (Codex r7 P1).
-            const completionService = mergePostPaymentService(updated, svc);
-            if (shouldReopenCompletionAfterPayment(completionService)) {
-              handleComplete(completionService);
-            }
-            setScheduleRefreshKey((k) => k + 1);
-            setProjectReloadKey((k) => k + 1);
+            await resumeAfterPayment(svc);
           }}
         />
       )}
+      <TapPaidReviewCode visit={paidVisit} onClose={() => setPaidVisit(null)} />
       {prepaidService && (
         <MarkPrepaidModal
           service={prepaidService}

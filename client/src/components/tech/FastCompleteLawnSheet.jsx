@@ -1749,7 +1749,7 @@ function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx
   const savedRef = useClearLawnDraftOnSave(service, submission);
   if (submission.done) {
     return (
-      <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         {collectOnSheet && <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />}
       </SavedView>
     );

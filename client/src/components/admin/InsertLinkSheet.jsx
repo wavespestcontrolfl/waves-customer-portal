@@ -239,7 +239,7 @@ export default function InsertLinkSheet({
   // Full width: the customer looks at the code, so it covers the inbox behind it.
   const showCode = (link) => setScreen({
     className: "!max-w-none",
-    content: <LinkCode name={codeTitle(link)} getUrl={() => link.url || onCode(link)} />,
+    content: <LinkCode name={codeTitle(link)} getUrl={() => link.url || onCode(link)} branded={link.key === "review_request"} />,
   });
   const showEmergency = () => setScreen({
     className: "!max-w-3xl",

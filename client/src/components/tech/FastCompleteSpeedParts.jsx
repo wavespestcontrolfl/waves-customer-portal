@@ -363,7 +363,7 @@ export function VisitContextStrips({ enabled, ctx, suppressCustomerRequest = fal
   );
 }
 
-// Send an estimate, then the Wrap-up. The sheets stand them in the Extras row (CloseoutExtras).
+// Send an estimate, then the Wrap-up. The sheets stand them last (CloseoutExtras).
 export function CollapsibleWrapUp({ wrapUp, hideComposer }) {
   if (!wrapUp?.enabled) return null;
   return (

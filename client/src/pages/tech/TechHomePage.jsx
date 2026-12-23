@@ -70,7 +70,7 @@ import FastCompleteRodentTrappingSheet from '../../components/tech/FastCompleteR
 import FastCompleteLawnSheet from '../../components/tech/FastCompleteLawnSheet';
 import FastCompleteAssessmentSheet from '../../components/tech/FastCompleteAssessmentSheet';
 import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
-import { SentVisitCode } from '../../components/tech/VisitReviewCode';
+import { TapPaidReviewCode } from '../../components/tech/VisitReviewCode';
 import { useDrivewaySheetBridge } from './sameDrivewayFlow';
 import {
   fastCompleteSheetFor, isProjectBackedCompletion, projectReportClosed, shortFormKindOf,
@@ -516,6 +516,29 @@ function routedSheetService(service, drivewayFields) {
     reserviceAsksEnabled: service.reserviceAsksEnabled === true,
     inspectionCredit: offersInspectionCredit(service),
   };
+}
+
+// Take payment from the day's open stop; a Tap to Pay on a finished visit then opens its review code.
+function DayPayment({ target, onClose, onPaid }) {
+  const [paidVisit, setPaidVisit] = useState(null);
+  const paid = () => { setPaidVisit(target.service); onClose(); onPaid(); };
+  return (
+    <>
+      <TapPaidReviewCode visit={paidVisit} onClose={() => setPaidVisit(null)} />
+      {target && (
+        <MobilePaymentSheet
+          desktopVisible
+          hideInvoiceTender
+          service={target.service}
+          invoiceId={target.invoiceId}
+          amount={target.amount}
+          onClose={onClose}
+          onChargeSuccess={paid}
+          onPrepaidRecorded={paid}
+        />
+      )}
+    </>
+  );
 }
 
 export default function TechHomePage({ section = 'today' }) {
@@ -1232,7 +1255,7 @@ export default function TechHomePage({ section = 'today' }) {
     fetchSchedule,
   });
   const backgroundHoldsStrip = (
-    <><BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} /><SentVisitCode visit={drivewayBridge.sentVisit} onClose={drivewayBridge.clearSentVisit} /></>
+    <BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} />
   );
   const { rescanIfUnread } = saved;
   const handleProjectQuickAction = useCallback(() => {
@@ -1665,18 +1688,7 @@ export default function TechHomePage({ section = 'today' }) {
         />
       )}
 
-      {paymentTarget && (
-        <MobilePaymentSheet
-          desktopVisible
-          hideInvoiceTender
-          service={paymentTarget.service}
-          invoiceId={paymentTarget.invoiceId}
-          amount={paymentTarget.amount}
-          onClose={() => setPaymentTarget(null)}
-          onChargeSuccess={() => { setPaymentTarget(null); fetchSchedule(); }}
-          onPrepaidRecorded={() => { setPaymentTarget(null); fetchSchedule(); }}
-        />
-      )}
+      <DayPayment target={paymentTarget} onClose={() => setPaymentTarget(null)} onPaid={fetchSchedule} />
 
       {zoneTarget && (
         <TechTreatmentZoneModal
