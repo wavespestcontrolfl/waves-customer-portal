@@ -863,8 +863,7 @@ describe('keep mode: only the listed fields reach the model, and a new column ne
     expect(KEEP_ENTRIES.map(entry => entry.endpoint).sort()).toEqual([
       '/admin/ads/campaigns', '/admin/customers', '/admin/customers/:id/cards', '/admin/customers/:id/collection-holds', '/admin/customers/:id/comms', '/admin/customers/:id/deposit-credit',
       '/admin/customers/:id/estimates-summary', '/admin/customers/:id/latest-scheduled-service', '/admin/customers/:id/timeline',
-      // '/admin/dispatch/:serviceId/tech-tips' (keep mode too) is out until its changed handler chain is re-reviewed.
-      '/admin/dispatch/alerts', '/admin/dispatch/board', '/admin/dispatch/jobs/:id', '/admin/dispatch/techs/:id', '/admin/email-templates', '/admin/estimates',
+      '/admin/dispatch/:serviceId/tech-tips', '/admin/dispatch/alerts', '/admin/dispatch/board', '/admin/dispatch/jobs/:id', '/admin/dispatch/techs/:id', '/admin/email-templates', '/admin/estimates',
       '/admin/health/scores/:customerId', '/admin/invoices', '/admin/invoices/:id', '/admin/invoices/:id/recipients', '/admin/leads', '/admin/leads/:id',
       '/admin/leads/analytics/by-source', '/admin/leads/analytics/overview', '/admin/prospects/mail', '/admin/schedule/list', '/admin/sms-templates',
       '/admin/timetracking/daily', '/admin/timetracking/entries',

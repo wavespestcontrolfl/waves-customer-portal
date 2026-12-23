@@ -107,7 +107,7 @@ describe('Customer record faults (audit 2026-12-19)', () => {
   it('keeps a Negotiating customer on that stage in the edit form', async () => {
     installFetch({ over: { customer: { pipelineStage: 'negotiating' } } });
     await openRecord('overview');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
     expect(within(dialog).getByLabelText('Stage')).toHaveDisplayValue('Negotiating');
   });
@@ -116,7 +116,7 @@ describe('Customer record faults (audit 2026-12-19)', () => {
     let refuse;
     installFetch({ routes: { 'DELETE /customer-a': () => new Promise((resolve) => { refuse = () => resolve(new Response(JSON.stringify({ error: 'customer_still_billing_or_scheduled', message: 'This customer still has a visit.' }), { status: 409, headers: { 'Content-Type': 'application/json' } })); }) } });
     await openRecord('overview');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete customer' }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete customer' })).getByRole('button', { name: 'Delete customer' }));

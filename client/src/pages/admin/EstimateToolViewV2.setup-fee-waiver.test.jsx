@@ -163,7 +163,7 @@ describe("EstimateToolViewV2 $99 setup-fee waiver and preset list", () => {
     });
     expect(calcBody.options.waiveSetupFee).toBeUndefined();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Save draft$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
     await waitFor(() => {
       const saveCall = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith("/api/admin/estimates") && init?.method === "POST");
       expect(saveCall).toBeTruthy();
@@ -234,7 +234,7 @@ describe("EstimateToolViewV2 $99 setup-fee waiver and preset list", () => {
     });
 
     const commits = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT" && !JSON.parse(init.body).dryRun);
-    const save = () => fireEvent.click(screen.getByRole("button", { name: /^Save draft$/i }));
+    const save = () => fireEvent.click(screen.getByRole("button", { name: /^Save$/i }));
     save();
     const question = await screen.findByRole("dialog", { name: "Confirmation" });
     expect(question).toHaveTextContent(/server recomputed the final price/i);

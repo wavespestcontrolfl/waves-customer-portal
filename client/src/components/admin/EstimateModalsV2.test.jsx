@@ -24,7 +24,7 @@ describe('DeclineModalV2 error surfacing', () => {
     const onSaved = vi.fn();
     render(<DeclineModalV2 estimate={{ id: 'e1', customerName: 'Pat Customer' }} onClose={() => {}} onSaved={onSaved} />);
     fireEvent.click(screen.getAllByRole('radio')[0]);
-    fireEvent.click(screen.getByRole('button', { name: /mark as lost|save/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^(lost|save reason)$/i }));
     const error = await screen.findByRole('alert');
     expect(screen.getByRole('dialog')).toContainElement(error);
     expect(error).toHaveTextContent(reason);

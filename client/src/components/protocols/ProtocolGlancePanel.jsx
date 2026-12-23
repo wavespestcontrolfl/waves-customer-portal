@@ -251,7 +251,7 @@ function SearchStatus({ search, found }) {
   if (search.failed) return (
     <div role="alert" className="pg-tile p-3">
       <p>Some protocols did not load, so results may be missing.</p>
-      <button type="button" onClick={search.retry} className="pg-btn mt-2 px-3">Try again</button>
+      <button type="button" onClick={search.retry} className="pg-btn mt-2 px-3">Retry</button>
     </div>
   );
   if (!search.complete) return <div role="status" className="pg-tile p-3 pg-muted">Searching…</div>;
@@ -463,7 +463,7 @@ function CatalogBody({ state, trackData }) {
     return (
       <div role="alert" className="pg-danger p-4 space-y-3 text-[14px]">
         <div className="font-bold pg-danger-text">Could not load protocols: {state.catalogError}</div>
-        <Button variant="primary" density="comfortable" onClick={state.retryCatalog} className="w-full min-h-12">Try again</Button>
+        <Button variant="primary" density="comfortable" onClick={state.retryCatalog} className="w-full min-h-12">Retry</Button>
       </div>
     );
   }

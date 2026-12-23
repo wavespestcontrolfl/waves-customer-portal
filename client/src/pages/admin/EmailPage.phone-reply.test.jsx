@@ -67,7 +67,7 @@ it("adds spoken words to the text as it is when they arrive, and sends them", as
   fireEvent.change(box, { target: { value: "Hi Avery, yes." } });
   act(() => spokenBeforeTyping("See you tomorrow."));
   expect(box).toHaveValue("Hi Avery, yes. See you tomorrow.");
-  fireEvent.click(dialog.getByRole("button", { name: "Send reply" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Send" }));
   skipUndo();
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(await screen.findByText("Reply sent.")).toBeInTheDocument();
@@ -78,11 +78,11 @@ it("holds Send, Close, Discard and AI draft while spoken words are on their way"
   const dialog = within(await openReply());
   fireEvent.change(dialog.getByRole("textbox", { name: "Reply" }), { target: { value: "Typed first" } });
   act(() => setDictationPending("fixture", true));
-  for (const name of ["Send reply", "Close reply", "Discard reply", "AI draft"]) expect(dialog.getByRole("button", { name })).toBeDisabled();
+  for (const name of ["Send", "Close reply", "Discard", "AI draft"]) expect(dialog.getByRole("button", { name })).toBeDisabled();
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.getByRole("dialog")).toBeInTheDocument();
   act(() => setDictationPending("fixture", false));
-  expect(dialog.getByRole("button", { name: "Send reply" })).toBeEnabled();
+  expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled();
 });
 
 it("keeps the reply when the screen is closed, and offers to resume it", async () => {
@@ -99,7 +99,7 @@ it("keeps the reply open with its text when the send is refused", async () => {
   const dialog = within(await openReply());
   fireEvent.change(dialog.getByRole("textbox", { name: "Reply" }), { target: { value: "Keep me" } });
   fetch.mockImplementationOnce(() => response({ status: "failed", error: "Fixture refused" }, 502));
-  fireEvent.click(dialog.getByRole("button", { name: "Send reply" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Send" }));
   skipUndo();
   const back = within(await screen.findByRole("dialog"));
   expect(back.getByText(/Fixture refused/)).toBeInTheDocument();
@@ -166,7 +166,7 @@ it("puts the reply away for ten seconds, and Undo brings it back unsent", async 
   fireEvent.change(dialog.getByRole("textbox", { name: "Reply" }), { target: { value: "Wrong person" } });
   vi.useFakeTimers();
   try {
-    fireEvent.click(dialog.getByRole("button", { name: "Send reply" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Send" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Resume reply" })).toBeDisabled();
     act(() => vi.advanceTimersByTime(9900));
@@ -178,7 +178,7 @@ it("puts the reply away for ten seconds, and Undo brings it back unsent", async 
     act(() => vi.advanceTimersByTime(60000));
     expect(sends).toEqual([]);
     // The second tap goes out by itself.
-    fireEvent.click(screen.getByRole("button", { name: "Send reply" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await act(() => vi.advanceTimersByTimeAsync(10100));
     expect(sends.map((sent) => sent.body)).toEqual(["Wrong person"]);
     expect(screen.getByText("Reply sent.")).toBeInTheDocument();

@@ -252,7 +252,7 @@ describe("ReportsTab", () => {
     render(<Income />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Statement unavailable");
     getJson.mockResolvedValueOnce(pnl("2026-11-01", "2026-11-30"));
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Gross profit")).toBeVisible();
     fireEvent.change(screen.getByLabelText("Period"), { target: { value: "custom" } });
     const calls = getJson.mock.calls.length;

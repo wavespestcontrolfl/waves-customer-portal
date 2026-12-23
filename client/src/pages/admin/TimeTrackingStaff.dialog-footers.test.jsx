@@ -29,7 +29,7 @@ describe('Staff dialogs on a phone', () => {
   it('Edit time entry keeps its buttons clear of the bottom 140 px', () => {
     const entry = { id: 'e1', entry_type: 'shift', clock_in: '2026-12-15T12:02:00.000Z', clock_out: '2026-12-15T21:15:00.000Z' };
     render(<EditEntryDialog entry={entry} onClose={vi.fn()} onSave={vi.fn()} />);
-    expect(footerOf('Save changes')).toHaveClass(PHONE_FOOTER);
+    expect(footerOf('Save')).toHaveClass(PHONE_FOOTER);
   });
 
   it('Add missed shift keeps its buttons clear of the bottom 140 px', () => {

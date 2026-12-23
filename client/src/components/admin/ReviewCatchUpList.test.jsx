@@ -28,7 +28,7 @@ afterEach(cleanup);
 it('one tap opens one text, nothing goes until Send, and a sent customer leaves the list', async () => {
   render(<ReviewCatchUpList />);
   fireEvent.click(await screen.findByRole('button', { name: 'Text Morgan Price' }));
-  const send = await screen.findByRole('button', { name: 'Send text' });
+  const send = await screen.findByRole('button', { name: 'Send' });
   expect(sends()).toHaveLength(0);
   fireEvent.click(send);
   fireEvent.click(await screen.findByRole('button', { name: 'Done' }));

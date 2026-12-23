@@ -1,0 +1,290 @@
+/**
+ * A technician's Messages against live Postgres, through the real routes: with "Can use office messages" off, only
+ * their own route and no calls; with it on, every customer, unknown numbers, calls, voicemail, Portal, Queue and
+ * promises, while texts and portal items about bills, job applicants and admin-only actions stay closed. Every row
+ * is synthetic and removed afterwards. It refuses any database but a private QA one or CI's.
+ */
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'tech-messages-postgres-only';
+
+const { randomUUID } = require('crypto');
+
+const SKIP = !process.env.DATABASE_URL;
+const maybeDescribe = SKIP ? describe.skip : describe;
+
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+let mockTechId = null;
+jest.mock('../middleware/admin-auth', () => ({
+  ...jest.requireActual('../middleware/admin-auth'),
+  adminAuthenticate: (req, res, next) => {
+    const as = req.headers['x-as'];
+    req.technicianId = mockTechId;
+    req.techRole = as === 'admin' ? 'admin' : 'technician';
+    req.technician = { id: mockTechId, role: req.techRole, can_use_office_messages: as === 'on' };
+    next();
+  },
+}));
+const mockRing = jest.fn(async () => ({ success: true, callSid: 'CA-test' }));
+jest.mock('../services/call-bridge', () => ({ ...jest.requireActual('../services/call-bridge'), placeBridgeCall: (...a) => mockRing(...a) }));
+
+afterAll(async () => { if (!SKIP) await require('../models/db').destroy(); });
+
+maybeDescribe('a technician in Messages (live Postgres)', () => {
+  const RUN = randomUUID().slice(0, 8);
+  const made = []; // [table, id], removed newest first
+  const at = {};
+  let db;
+  let server;
+  let base;
+
+  const phone = () => `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
+  async function add(table, fields) {
+    const [row] = await db(table).insert(fields).returning('*');
+    made.push([table, row.id]);
+    return row;
+  }
+  async function thread(customerId, contactPhone, texts, line = '+19412975749') {
+    const conv = await add('conversations', { channel: 'sms', customer_id: customerId, contact_phone: contactPhone, our_endpoint_id: line, last_message_at: new Date() });
+    const rows = [];
+    for (const [i, [direction, body, type]] of texts.entries()) {
+      rows.push(await add('messages', {
+        conversation_id: conv.id, channel: 'sms', direction, author_type: direction === 'inbound' ? 'customer' : 'admin', body: `${body} ${RUN}`,
+        message_type: type || null, is_read: direction === 'outbound', created_at: new Date(Date.now() - (texts.length - i) * 60000),
+      }));
+    }
+    return { conv, rows };
+  }
+  const call = (fields) => add('call_log', { direction: 'inbound', answered_by: 'voicemail', to_phone: '+19412975749', transcription: `Please call me about ants ${RUN}`, recording_url: 'https://example.invalid/r', ...fields });
+  async function hit(as, method, path, body) {
+    const res = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', 'x-as': as }, body: body && JSON.stringify(body) });
+    return { status: res.status, body: await res.json().catch(() => ({})) };
+  }
+  const isRead = async (row) => (await db('messages').where({ id: row.id }).first('is_read')).is_read;
+
+  beforeAll(async () => {
+    const target = new URL(process.env.DATABASE_URL);
+    const ci = process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(target.hostname) && target.pathname === '/waves_test';
+    if (!/^\/waves_qa_[a-f0-9]{32}$/.test(target.pathname) && !ci) throw new Error('Use a private QA or isolated CI database');
+    db = require('../models/db');
+    at.tech = await add('technicians', { name: `Tech ${RUN}`, role: 'technician', phone: null });
+    mockTechId = at.tech.id;
+    at.mine = await add('customers', { first_name: 'Mine', last_name: RUN, phone: phone() });
+    at.other = await add('customers', { first_name: 'Other', last_name: RUN, phone: phone() });
+    await add('scheduled_services', { customer_id: at.mine.id, technician_id: at.tech.id, scheduled_date: new Date().toISOString().slice(0, 10), service_type: 'Pest Control' });
+    at.unknownPhone = phone();
+    at.mineThread = await thread(at.mine.id, at.mine.phone, [['inbound', 'Ants are back']]);
+    at.otherThread = await thread(at.other.id, at.other.phone, [['inbound', 'Is the gate code needed?']]);
+    at.unknownThread = await thread(null, at.unknownPhone, [['inbound', 'Do you treat for roaches?']]);
+    at.billPhone = phone();
+    at.bill = await add('customers', { first_name: 'Bill', last_name: RUN, phone: at.billPhone });
+    at.billThread = await thread(at.bill.id, at.billPhone, [['inbound', 'My credit card was charged twice'], ['inbound', 'Also wasps by the door']]);
+    at.applicantPhone = phone();
+    await add('job_applications', { status: 'new', contact_snapshot: JSON.stringify({ phone: at.applicantPhone }) });
+    at.otherCall = await call({ customer_id: at.other.id, from_phone: at.other.phone, metadata: JSON.stringify({
+      preconnect_screen: 'passed', auto_booking: { scheduled_service_id: 'visit-1' }, sound_check: { tone: 'flat' }, sound_check_recovery: {}, lead_id: 'x',
+    }) });
+    at.applicantCall = await call({ from_phone: at.applicantPhone });
+    at.promise = await add('call_commitments', { call_log_id: at.otherCall.id, commitment_key: `k-${RUN}`, party: 'waves', kind: 'callback', description: `Call back ${RUN}`, evidence: JSON.stringify([{ quote: 'please call me' }]) });
+    at.request = await add('service_requests', { customer_id: at.other.id, category: 'general', subject: `Wasps ${RUN}`, description: 'By the door', status: 'new' });
+    at.billRequest = await add('service_requests', { customer_id: at.bill.id, category: 'billing', subject: `Refund ${RUN}`, description: 'My payment was charged twice', status: 'new' });
+
+    const express = require('express');
+    const app = express();
+    app.use(express.json());
+    app.use('/comms', require('../routes/admin-communications'));
+    app.use('/voicemail', require('../routes/admin-voicemail'));
+    app.use('/portal', require('../routes/admin-portal-inbox'));
+    app.use('/requests', require('../routes/admin-requests'));
+    app.use('/leads', require('../routes/admin-leads'));
+    app.use('/recordings', require('../routes/admin-call-recordings'));
+    app.use('/customers', require('../routes/admin-customers'));
+    app.use('/ai', require('../routes/ai-assistant'));
+    app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message, stack: err.stack }));
+    server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    base = `http://127.0.0.1:${server.address().port}`;
+  }, 60000);
+
+  beforeEach(() => mockRing.mockClear());
+
+  afterAll(async () => {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    if (!db) return;
+    for (const [table, id] of made.reverse()) await db(table).where({ id }).del();
+  }, 60000);
+
+  const bodies = (res) => (res.body.messages || []).map((m) => m.body).filter((b) => b?.includes(RUN)).join('|');
+
+  test('texts: own route with the switch off, everyone with it on, never a billing text', async () => {
+    const off = bodies(await hit('off', 'GET', '/comms/log?limit=200'));
+    expect(off).toContain('Ants are back');
+    expect(off).not.toMatch(/gate code|roaches|wasps/);
+    const on = await hit('on', 'GET', '/comms/log?limit=200');
+    expect(bodies(on)).toMatch(/Ants are back/);
+    expect(bodies(on)).toMatch(/gate code/);
+    expect(bodies(on)).toMatch(/roaches/);
+    expect(bodies(on)).toMatch(/wasps/);
+    expect(bodies(on)).not.toMatch(/charged twice/);
+    const closed = (id) => on.body.messages.find((m) => m.customerId === id)?.profileClosed;
+    expect([closed(at.mine.id), closed(at.other.id)]).toEqual([false, true]);
+    expect(bodies(await hit('admin', 'GET', '/comms/log?limit=200'))).toMatch(/charged twice/);
+  });
+
+  test('the recipient search finds every customer only with the switch on, and never lists the whole base', async () => {
+    const names = async (as, q) => (await hit(as, 'GET', `/customers?${q}`)).body.customers.map((c) => c.id);
+    expect(await names('off', `search=${RUN}&limit=8&suggest=1`)).toEqual([at.mine.id]);
+    expect((await names('on', `search=${RUN}&limit=8&suggest=1`)).sort()).toEqual([at.mine.id, at.other.id, at.bill.id].sort());
+    expect(await names('on', 'limit=100&suggest=1')).toEqual([at.mine.id]);
+    expect(await names('on', `search=${RUN}&limit=100`)).toEqual([at.mine.id]);
+  });
+
+  test('Done is refused while a billing text waits, reading leaves that text unread, and another thread closes', async () => {
+    const ids = { conversationIds: [at.billThread.conv.id], contactPhone: at.billPhone, action: 'done' };
+    expect((await hit('off', 'POST', '/comms/conversations/triage', ids)).status).toBe(403);
+    expect((await hit('on', 'POST', '/comms/conversations/triage', ids)).status).toBe(409);
+    // The billing text can also sit on another line of the same phone.
+    const second = await thread(at.bill.id, at.billPhone, [['inbound', 'Thanks']], '+19413187612');
+    expect((await hit('on', 'POST', '/comms/conversations/triage', { ...ids, conversationIds: [second.conv.id] })).status).toBe(409);
+
+    // Or in a thread kept under another number, where only the text itself names this phone.
+    const shared = phone();
+    const plain = await thread(null, shared, [['inbound', 'See you then']]);
+    const apart = await thread(null, phone(), [['inbound', 'My credit card was charged twice']], '+19413187612');
+    await db('messages').where({ id: apart.rows[0].id }).update({ metadata: JSON.stringify({ sms_contact_phone: shared }) });
+    expect((await hit('on', 'POST', '/comms/conversations/triage', { conversationIds: [plain.conv.id], contactPhone: shared, action: 'done' })).status).toBe(409);
+    expect(await isRead(apart.rows[0])).toBe(false);
+
+    // Two people text in one thread: a bill from one does not hold the other's texts open.
+    const [payer, neighbor] = [phone(), phone()];
+    const both = await thread(null, payer, [['inbound', 'My credit card was charged twice'], ['inbound', 'The gate is open']], '+19413187612');
+    await db('messages').where({ id: both.rows[1].id }).update({ metadata: JSON.stringify({ sms_contact_phone: neighbor }) });
+    const theirs = { conversationIds: [both.conv.id], action: 'done', readBefore: new Date().toISOString() };
+    expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: payer })).status).toBe(409);
+    expect((await hit('on', 'POST', '/comms/conversations/triage', theirs)).status).toBe(409);
+    expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: neighbor, messageIds: [both.rows[0].id] })).status).toBe(409);
+    expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: neighbor, messageIds: [both.rows[1].id] })).status).toBe(200);
+    expect(await Promise.all(both.rows.map(isRead))).toEqual([false, true]);
+
+    // The office read a bill and has not answered it. A reminder is no answer; a person's reply is, and so is Done.
+    const owed = async () => {
+      const from = phone();
+      const { conv, rows } = await thread(null, from, [['inbound', 'My credit card was charged twice'], ['outbound', 'See you tomorrow', 'appointment_reminder']]);
+      await db('messages').where({ id: rows[0].id }).update({ is_read: true });
+      await db('messages').where({ id: rows[1].id }).update({ delivery_status: 'delivered' });
+      return { conv, done: () => hit('on', 'POST', '/comms/conversations/triage', { conversationIds: [conv.id], contactPhone: from, action: 'done' }) };
+    };
+    const [replied, closed] = [await owed(), await owed()];
+    expect((await replied.done()).status).toBe(409);
+    await add('messages', { conversation_id: replied.conv.id, channel: 'sms', direction: 'outbound', author_type: 'admin', body: `Refunded ${RUN}`, message_type: 'manual', delivery_status: 'delivered', is_read: true });
+    expect((await replied.done()).status).toBe(200);
+    expect((await closed.done()).status).toBe(409);
+    await db('conversations').where({ id: closed.conv.id }).update({ inbox_handled_at: new Date() });
+    expect((await closed.done()).status).toBe(200);
+
+    const read = await hit('on', 'POST', '/comms/messages/read', { conversationIds: [at.billThread.conv.id], readBefore: new Date().toISOString() });
+    expect(read.status).toBe(200);
+    expect(await Promise.all(at.billThread.rows.map(isRead))).toEqual([false, true]);
+
+    const done = await hit('on', 'POST', '/comms/conversations/triage', { conversationIds: [at.otherThread.conv.id], contactPhone: at.other.phone, action: 'done', readBefore: new Date().toISOString() });
+    expect(done.status).toBe(200);
+    expect(await isRead(at.otherThread.rows[0])).toBe(true);
+    expect((await hit('on', 'POST', '/comms/messages/read-all', { readBefore: new Date().toISOString() })).status).toBe(403);
+  });
+
+  test('calls: closed with the switch off; on, the list and details without applicants, routing or money', async () => {
+    for (const path of ['/ai/admin/calls', `/recordings/calls/${at.otherCall.id}/intelligence`, `/recordings/audio/${at.otherCall.id}`]) {
+      expect((await hit('off', 'GET', path)).status).toBe(403);
+    }
+    const on = await hit('on', 'GET', '/ai/admin/calls?limit=200');
+    const listed = on.body.calls.map((c) => c.id);
+    expect(listed).toContain(at.otherCall.id);
+    expect(listed).not.toContain(at.applicantCall.id);
+    expect(on.body.calls.find((c) => c.id === at.otherCall.id)).toMatchObject({ profile_closed: true, routeDecision: null });
+    // How staff sounded and the lead record stay with the admin; what a row draws comes through.
+    expect(on.body.calls.find((c) => c.id === at.otherCall.id).metadata).toEqual({ preconnect_screen: 'passed', scheduled_service_id: 'visit-1' });
+    for (const key of ['twilio_call_sid', 'related_lead']) expect(on.body.calls.find((c) => c.id === at.otherCall.id)).not.toHaveProperty(key);
+    expect(on.body.current_month ?? null).toBeNull();
+    expect((await hit('admin', 'GET', '/ai/admin/calls?limit=200')).body.calls.map((c) => c.id)).toContain(at.applicantCall.id);
+    expect((await hit('on', 'GET', `/recordings/calls/${at.applicantCall.id}/intelligence`)).status).toBe(404);
+    expect((await hit('on', 'GET', `/recordings/audio/${at.applicantCall.id}`)).status).toBe(404);
+    // The visit a call led to comes through; what was billed for it does not.
+    const visit = await add('scheduled_services', { customer_id: at.other.id, source_call_log_id: at.otherCall.id, scheduled_date: new Date().toISOString().slice(0, 10), service_type: 'Pest Control' });
+    await add('invoices', { customer_id: at.other.id, scheduled_service_id: visit.id, token: `t-${RUN}`, invoice_number: `I-${RUN}` });
+    const visitsOf = async (as) => (await hit(as, 'GET', `/ai/admin/calls?id=${at.otherCall.id}&include_outcomes=1`)).body.calls[0].related_visits;
+    expect((await visitsOf('admin'))[0].invoices).toHaveLength(1);
+    expect(await visitsOf('on')).toEqual([expect.objectContaining({ id: visit.id, invoices: [] })]);
+    const details = await hit('on', 'GET', `/recordings/calls/${at.otherCall.id}/intelligence`);
+    expect(details.status).toBe(200);
+    expect(details.body.features.admin).toBe(false);
+    expect((await hit('on', 'GET', '/recordings/stats')).status).toBe(403);
+    expect((await hit('on', 'POST', '/recordings/process/CA1')).status).toBe(403);
+  });
+
+  test('calling back rings the technician\'s own cell, and never the office phone', async () => {
+    const dial = (as) => hit(as, 'POST', '/comms/call', { to: at.other.phone, customerId: at.other.id });
+    expect((await dial('off')).status).toBe(403);
+    expect((await dial('on')).status).toBe(409);
+    expect(mockRing).not.toHaveBeenCalled();
+    await db('technicians').where({ id: at.tech.id }).update({ phone: '+19415550188' });
+    await dial('on');
+    expect(mockRing).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mockRing.mock.calls[0])).toContain('9415550188');
+  });
+
+  test('an applicant is the owner\'s to call, unless the number is a customer\'s own', async () => {
+    await db('technicians').where({ id: at.tech.id }).update({ phone: '+19415550188' });
+    expect((await hit('on', 'POST', '/comms/call', { to: at.applicantPhone })).status).toBe(403);
+    expect(mockRing).not.toHaveBeenCalled();
+    const both = await add('customers', { first_name: 'Both', last_name: RUN, phone: phone() });
+    await add('job_applications', { status: 'new', contact_snapshot: JSON.stringify({ phone: both.phone }) });
+    await hit('on', 'POST', '/comms/call', { to: both.phone, customerId: both.id });
+    await hit('on', 'POST', '/comms/call', { to: at.unknownPhone });
+    expect(mockRing).toHaveBeenCalledTimes(2);
+    await hit('admin', 'POST', '/comms/call', { to: at.applicantPhone });
+    expect(mockRing).toHaveBeenCalledTimes(3);
+  });
+
+  test('a reply reads and unpins the thread as an admin\'s does, but never past a billing text', async () => {
+    const { maybeClearInboxAfterRouteSend } = require('../services/sms-inbox-triage');
+    const reply = (as, to) => maybeClearInboxAfterRouteSend({
+      body: {}, technicianId: at.tech.id, techRole: 'technician', technician: { can_use_office_messages: as === 'on' },
+    }, { realProviderSend: true, to, sendStartedAt: new Date(), isTechnician: true });
+    const pinned = async (id) => Boolean((await db('conversations').where({ id }).first('inbox_pinned_at')).inbox_pinned_at);
+    const pin = (id) => db('conversations').where({ id }).update({ inbox_pinned_at: new Date(Date.now() - 1000) });
+    const [plainPhone, billPhone] = [phone(), phone()];
+    const plain = await thread(null, plainPhone, [['inbound', 'Wasps are back']]);
+    const bill = await thread(null, billPhone, [['inbound', 'I was charged twice'], ['inbound', 'Wasps are back']]);
+    for (const t of [plain, bill]) await pin(t.conv.id);
+    await reply('off', plainPhone);
+    expect([await pinned(plain.conv.id), await isRead(plain.rows[0])]).toEqual([true, false]);
+    await reply('on', plainPhone);
+    expect([await pinned(plain.conv.id), await isRead(plain.rows[0])]).toEqual([false, true]);
+    await reply('on', billPhone);
+    expect([await pinned(bill.conv.id), await isRead(bill.rows[0]), await isRead(bill.rows[1])]).toEqual([true, false, true]);
+  });
+
+  test('a reschedule request is listed for the technician\'s own customers only', async () => {
+    const asked = async (customer) => {
+      const from = await call({ customer_id: customer.id, from_phone: customer.phone });
+      return add('triage_items', { call_log_id: from.id, status: 'open', category: 'scheduling', reason_code: 'reschedule', severity: 'low', payload: JSON.stringify({ reschedule_proposal: {} }) });
+    };
+    const [mine, other] = [await asked(at.mine), await asked(at.other)];
+    const listed = async (as) => (await hit(as, 'GET', '/recordings/proposals')).body.proposals.map((p) => p.id).filter((id) => [mine.id, other.id].includes(id));
+    expect(await listed('on')).toEqual([mine.id]);
+    expect((await listed('admin')).sort()).toEqual([mine.id, other.id].sort());
+  });
+
+  test('voicemail, the Queue and promises open with the switch', async () => {
+    expect((await hit('off', 'GET', '/voicemail/summary')).status).toBe(403);
+    const [mine, office] = [await hit('on', 'GET', '/voicemail/summary'), await hit('admin', 'GET', '/voicemail/summary')];
+    expect(office.body.count - mine.body.count).toBe(1); // the applicant's voicemail is the admin's
+    for (const method of ['POST', 'DELETE']) expect((await hit('on', method, `/voicemail/${at.applicantCall.id}/done`)).status).toBe(404);
+    expect((await hit('on', 'GET', `/voicemail/returned?ids=${at.applicantCall.id}`)).body.returned).toEqual([]);
+    expect((await hit('on', 'POST', `/voicemail/${at.otherCall.id}/done`)).status).toBe(200);
+    expect((await hit('off', 'GET', '/leads/followup-queue')).status).toBe(403);
+    const queue = await hit('on', 'GET', '/leads/followup-queue');
+    expect(Object.keys(queue.body).sort()).toEqual(['hotClicks', 'quietCallers', 'staleDrafts']);
+    expect((await hit('on', 'GET', '/leads')).status).toBe(403);
+    const promises = async (as) => (await hit(as, 'GET', '/recordings/commitments/open')).body.commitments.find((c) => c.id === at.promise.id);
+    expect(await promises('off')).toBeUndefined();
+    expect(await promises('on')).toMatchObject({ profile_closed: true, evidence: [{ quote: 'please call me' }] });
+  });
+});

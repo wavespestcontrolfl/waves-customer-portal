@@ -31,7 +31,7 @@ it('keeps independent growth panels usable when the main feed fails', () => {
     expect(screen.getByText(label)).toBeInTheDocument();
   }
   expect(screen.queryByText('Active Customers')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(retry).toHaveBeenCalledOnce();
 });
 
@@ -46,7 +46,7 @@ it('labels retained growth and channel data as stale without removing it', () =>
   const alerts = screen.getAllByRole('alert');
   expect(alerts).toHaveLength(2);
   for (const alert of alerts) expect(alert).toHaveTextContent('Showing last loaded data');
-  for (const button of screen.getAllByRole('button', { name: 'Try again' })) fireEvent.click(button);
+  for (const button of screen.getAllByRole('button', { name: 'Retry' })) fireEvent.click(button);
   expect(retry).toHaveBeenCalledTimes(2);
 });
 
@@ -62,7 +62,7 @@ it('says a marketing card is unavailable, with a retry, instead of showing an em
     expect(screen.getByText(`Could not load ${label}.`)).toBeInTheDocument();
   }
   expect(screen.queryByText('No attribution data in this window')).not.toBeInTheDocument();
-  fireEvent.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0]);
   expect(retry).toHaveBeenCalledOnce();
 });
 

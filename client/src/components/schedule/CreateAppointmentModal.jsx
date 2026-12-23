@@ -6188,7 +6188,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                         <div role="alert" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, color: D.red }}>
                           <span>The calls did not load. Book waits until they do.</span>
                           <button type="button" onClick={() => setNewCallerCallsAttempt((n) => n + 1)} style={{ minHeight: 44, padding: '8px 14px', background: 'none', color: D.text, border: `1px solid ${D.border}`, borderRadius: 6, fontSize: 14, cursor: 'pointer' }}>
-                            Try again
+                            Retry
                           </button>
                         </div>
                       ) : newCallerCalls === null ? (

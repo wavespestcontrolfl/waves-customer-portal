@@ -1162,7 +1162,7 @@ export function SubscribersView({ mobileActionTarget }) {
                 className="mr-2"
                 aria-hidden
               />
-              Export CSV
+              Export
             </Button>{" "}
             <SectionCreateButton target={mobileActionTarget} icon={UserPlus} className="gap-2"
               onClick={(event) => {

@@ -88,7 +88,7 @@ describe("OfferTimeline", () => {
   it("closes the Discard question when the draft it was opened for changes, and discards nothing", async () => {
     const draft = record({ id: "offer-2", status: "draft", draftHash: "hash-2" });
     const { rerender } = render(card({ draft }));
-    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(await screen.findByRole("dialog", { name: "Discard draft" })).toBeInTheDocument();
     rerender(card({ draft: { ...draft, hourlyRate: 26, draftHash: "hash-3" } }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Discard draft" })).toBeNull());
@@ -219,7 +219,7 @@ describe("OfferTimeline", () => {
       expect(within(rowOf("Driving record copy")).getByText(/^Done .*Dec 14.* by Sam Carter$/)).toBeInTheDocument();
       expect(within(rowOf("Driving record copy")).queryByText(/Due before/)).toBeNull();
 
-      fireEvent.click(screen.getByRole("button", { name: "Mark done: Form I-9" }));
+      fireEvent.click(screen.getByRole("button", { name: "Done: Form I-9" }));
       await waitFor(() => expect(setChecklistItem).toHaveBeenCalledWith("app-1", "offer-1", "i9", true, null));
       await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
       fireEvent.click(screen.getByRole("button", { name: "Undo: Driving record copy" }));
@@ -232,7 +232,7 @@ describe("OfferTimeline", () => {
       setChecklistItem.mockRejectedValueOnce(Object.assign(new Error("This checklist is closed."), { status: 409, body: { code: "CHECKLIST_CLOSED" } }));
       const onChanged = vi.fn(async () => null);
       render(card({ offer: signed(), firstDays: firstDays(), onChanged }));
-      fireEvent.click(screen.getByRole("button", { name: "Mark done: Form I-9" }));
+      fireEvent.click(screen.getByRole("button", { name: "Done: Form I-9" }));
       expect(await screen.findByText("This checklist is closed.")).toBeInTheDocument();
       expect(onChanged).toHaveBeenCalledTimes(1);
     });
@@ -244,7 +244,7 @@ describe("OfferTimeline", () => {
       render(card({ offer: signed(), firstDays: firstDays(), ...change }));
       expect(screen.getByTestId("offer-first-days")).toBeInTheDocument();
       expect(screen.getByText("Form I-9")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: /^(Mark done|Undo):/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^(Done|Undo):/ })).toBeNull();
     });
 
     it("shows an open item's note (what to do), and not once the item is done", () => {
@@ -256,7 +256,7 @@ describe("OfferTimeline", () => {
       const row = () => within(rowOf("Waves Google login"));
       expect(row().getByText("Due before the first day, Mon, Jan 4, 2027")).toBeInTheDocument();
       expect(row().getByText("On the Team tab, link the Waves Google address, and press Hired if the row shows it.")).toBeInTheDocument();
-      expect(row().getByRole("button", { name: "Mark done: Waves Google login" })).toBeInTheDocument();
+      expect(row().getByRole("button", { name: "Done: Waves Google login" })).toBeInTheDocument();
 
       rerender(card({ offer: signed(), firstDays: firstDays({ items: [login({ doneAt: "2026-12-20T15:00:00Z", doneByName: "Sam Carter" }), ...firstDays().items] }) }));
       expect(row().getByText(/^Done .*Dec 20.* by Sam Carter$/)).toBeInTheDocument();
@@ -272,7 +272,7 @@ describe("OfferTimeline", () => {
     it("shows the hire's checklist on a card whose offer is not the signed one, and a write names the checklist's offer", async () => {
       setChecklistItem.mockResolvedValue({ firstDays: firstDays({ offerId: "offer-9" }) });
       render(card({ offer: record({ status: "withdrawn" }), firstDays: firstDays({ offerId: "offer-9" }) }));
-      fireEvent.click(screen.getByRole("button", { name: "Mark done: Form I-9" }));
+      fireEvent.click(screen.getByRole("button", { name: "Done: Form I-9" }));
       await waitFor(() => expect(setChecklistItem).toHaveBeenCalledWith("app-1", "offer-9", "i9", true, null));
     });
   });

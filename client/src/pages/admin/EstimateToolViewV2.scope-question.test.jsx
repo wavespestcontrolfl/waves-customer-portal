@@ -216,7 +216,7 @@ describe("scope question", { timeout: 20000 }, () => {
     pickPest();
     await waitFor(() => expect(screen.getByRole("button", { name: "Generate Estimate", exact: true })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Generate Estimate", exact: true }));
-    fireEvent.click(await screen.findByRole("button", { name: "Save draft" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith("/api/admin/estimates") && init?.method === "POST")).toBe(true));
     const [, init] = fetchMock.mock.calls.find(([url, i]) => String(url).endsWith("/api/admin/estimates") && i?.method === "POST");
     const saved = JSON.parse(init.body).estimateData;

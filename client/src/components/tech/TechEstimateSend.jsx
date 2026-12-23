@@ -72,7 +72,7 @@ export default function TechEstimateSend({ id, who, needsTextRequest, onOutcome 
         </label>
       )}
       <button type="button" style={{ ...s.primary, opacity: busy || (box && !asked) ? 0.5 : 1 }} disabled={busy || (box && !asked)} onClick={send}>
-        {busy ? 'Sending…' : 'Send text'}
+        {busy ? 'Sending…' : 'Send'}
       </button>
       <button type="button" style={{ ...s.secondary, marginBottom: 0 }} disabled={busy} onClick={() => setConfirming(false)}>Not now</button>
     </div>

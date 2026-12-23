@@ -463,7 +463,7 @@ describe("BillingRecoveryPage unsent drafts section", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     openTab("Drafts");
     expect(await screen.findByRole("alert")).toHaveTextContent("Unsent drafts couldn't be loaded.");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/unsent-drafts?")).length).toBe(2));
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/leaks?"))).toHaveLength(1);
   });
@@ -481,7 +481,7 @@ describe("BillingRecoveryPage section reads", () => {
     openTab("Risk");
     expect(screen.getByText("Risk Account")).toBeInTheDocument();
     openTab("Visits");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Queue Customer")).toBeInTheDocument();
     expect(tabNames()[0]).toBe("Visits 2");
     const reads = (path) => fetchMock.mock.calls.filter(([url]) => String(url).includes(path));
@@ -557,7 +557,7 @@ describe("BillingRecoveryPage section reads", () => {
     // The total still counts the visit just billed, so it is not stated as fact.
     expect(screen.queryByText("1 visit · 1 customer · $129.00")).not.toBeInTheDocument();
     expect(tabNames()[0]).toBe("Visits");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(leakCalls).toBe(3));
     rowActions().forEach((button) => expect(button).toBeDisabled());
     await act(async () => { retry.resolve(response(payloads.leaks)); await retry.promise; });

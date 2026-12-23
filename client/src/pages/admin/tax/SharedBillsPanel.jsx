@@ -378,7 +378,7 @@ function HomeOfficeBox({ ask }) {
           <div className="u-mobile-slider flex flex-wrap items-center gap-2">
             <Button type="submit" variant="primary" disabled={busy || loading}>Save home office</Button>
             {saved && <Button variant="ghost" disabled={busy || loading} onClick={remove}>Remove {year}</Button>}
-            {loading && error && <Button onClick={load}>Try again</Button>}
+            {loading && error && <Button onClick={load}>Retry</Button>}
           </div>
         </form>
         {notice && <div className="text-sm text-ink-secondary">{notice}</div>}

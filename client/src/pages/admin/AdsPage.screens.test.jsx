@@ -116,6 +116,6 @@ it("Call Bridge sub-view stays reachable via ?tab=call-bridge and renders stacke
   expect(await screen.findByText("Bridge Queue")).toBeInTheDocument();
   expect(screen.getByText("Pest Search")).toBeInTheDocument();
   expect(screen.getByText("Ready · 95%")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Back to Dashboard" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });

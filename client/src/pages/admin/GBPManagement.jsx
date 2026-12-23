@@ -852,7 +852,7 @@ function BusinessInfoTab({ loc, gbp, unread, onSave, showToast }) {
         <div className="flex gap-[8px]">
           {" "}
           <Button onClick={handleSave} disabled={saving || unread} variant="primary">
-            {saving ? "Saving..." : "Save Changes"}
+            {saving ? "Saving..." : "Save"}
           </Button>{" "}
           {unread && (
             <span role="status" className="text-ui-body text-ink-secondary">
@@ -1038,7 +1038,7 @@ function HoursTab({ loc, gbp, unread, onSave, showToast }) {
         </div>
       )}
       <Button onClick={handleSave} disabled={saving || unread} variant="primary">
-        {saving ? "Saving..." : "Save Hours"}
+        {saving ? "Saving..." : "Save"}
       </Button>{" "}
     </div>
   );
@@ -1145,7 +1145,7 @@ function ServicesTab({ loc, gbp, unread, onSave, showToast }) {
           variant="primary"
           className="mt-[16px]"
         >
-          {saving ? "Saving..." : "Save Services"}
+          {saving ? "Saving..." : "Save"}
         </Button>{" "}
       </Card>
       {/* Suggested services */}

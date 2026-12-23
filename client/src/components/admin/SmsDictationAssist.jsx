@@ -481,7 +481,7 @@ export function DictationRetryBar({ failedClip, busy, onRetry, onDiscard, testId
       <div className={failedClip.retryable ? "grid grid-cols-2 gap-2 sm:flex sm:items-center" : "flex items-center justify-end"}>
         {failedClip.retryable && (
           <Button type="button" size="sm" variant="primary" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onRetry}>
-            Try again
+            Retry
           </Button>
         )}
         <Button type="button" size="sm" variant="ghost" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onDiscard}>

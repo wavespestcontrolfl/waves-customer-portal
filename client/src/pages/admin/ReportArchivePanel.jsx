@@ -75,6 +75,6 @@ export default function ReportArchivePanel() {
     </ul>}
     {status === "moreError" && <p role="alert" className="text-ink-primary">Could not load more reports.</p>}
     {hasMore && status !== "loading" && <Button variant="primary" density="comfortable" className="min-h-12 w-full"
-      disabled={status === "more"} onClick={more}>{status === "more" ? "Loading…" : "Show more"}</Button>}
+      disabled={status === "more"} onClick={more}>{status === "more" ? "Loading…" : "Load"}</Button>}
   </div>;
 }

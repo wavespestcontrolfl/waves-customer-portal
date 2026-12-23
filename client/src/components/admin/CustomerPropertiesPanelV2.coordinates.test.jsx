@@ -35,7 +35,7 @@ async function openAndPick(pick, list = LIST) {
 }
 const posted = (fetchMock) => JSON.parse(fetchMock.mock.calls.find(([, o]) => o?.method === 'POST')[1].body);
 const save = async (fetchMock) => {
-  fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(true));
   return posted(fetchMock);
 };

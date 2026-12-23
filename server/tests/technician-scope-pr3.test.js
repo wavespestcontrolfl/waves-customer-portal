@@ -71,12 +71,12 @@ describe('sender-line lookup is scoped for a technician (codex #5683 r1)', () =>
   test('a technician needs their own customer and that customer\'s own number before the lookup runs', () => {
     const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes/admin-communications.js'), 'utf8');
     const handler = src.slice(src.indexOf("router.get('/sender'"));
-    const guard = handler.indexOf('if (isTechnicianRequest(req)) {');
+    const guard = handler.indexOf('if (ownRouteOnly(req)) {');
     const lookup = handler.indexOf("require('../services/home-line').staffTextSender(");
     expect(guard).toBeGreaterThan(-1);
     expect(guard).toBeLessThan(lookup);
     const block = handler.slice(guard, lookup);
-    expect(block).toMatch(/!customerId \|\| !\(await technicianServicesCustomer\(req, customerId\)\)\) return res\.json\(\{ fromNumber: null \}\)/);
+    expect(block).toMatch(/!customerId \|\| !\(await mayMessageCustomer\(req, customerId\)\)\) return res\.json\(\{ fromNumber: null \}\)/);
     expect(block).toMatch(/ownKey !== phoneIdentityKey\(phone\)\) return res\.json\(\{ fromNumber: null \}\)/);
     // Full-number identity for non-NANP numbers, last-10 for NANP (codex #5733 r1).
     const { phoneIdentityKey } = require('../utils/phone');
