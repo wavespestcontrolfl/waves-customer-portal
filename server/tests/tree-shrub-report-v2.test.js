@@ -147,9 +147,9 @@ describe('reviewed tree scores — missing evidence stays unknown', () => {
       scores: partialScores, observations: '', photos: [],
     }) });
     expect(report.snapshot).toMatchObject({
-      overallScore: null, status: 'tracking', noActionNeeded: false,
-      statusHeadline: 'Some plant-health scores are available',
-      peaceOfMind: 'Recorded plant-health scores are shown below. An overall score is unavailable for this visit.',
+      noActionNeeded: false,
+      statusHeadline: null,
+      peaceOfMind: 'We checked your plants on this visit.',
     });
     expect(report.diagnosis.find((category) => category.key === 'pest_activity'))
       .toMatchObject({ score: null, status: 'tracking', explanation: '' });
@@ -162,8 +162,8 @@ describe('reviewed tree scores — missing evidence stays unknown', () => {
     const scores = Object.fromEntries(Object.keys(partialScores).map((key) => [key, null]));
     const report = buildTreeShrubReportV2({ treeShrubAssessment: assessment({ scores, observations: '', photos: [] }) });
     expect(report.snapshot).toMatchObject({
-      overallScore: null, status: 'tracking', noActionNeeded: false,
-      statusHeadline: 'Plant-health details unavailable',
+      noActionNeeded: false,
+      statusHeadline: null,
     });
     expect(report.insights).toEqual([]);
     expect(JSON.stringify(report)).not.toMatch(/healthy|good shape|full inspection|no action needed|protected/i);
@@ -173,8 +173,8 @@ describe('reviewed tree scores — missing evidence stays unknown', () => {
     const report = buildTreeShrubReportV2({ treeShrubAssessment: assessment({
       scores: { ...partialScores, pestActivity, leafColorVigor: null }, observations: '', photos: [],
     }) });
-    expect(report.snapshot.overallScore).toBeNull();
-    expect(report.snapshot.statusHeadline).toMatch(/pest pressure/);
+    expect(report.snapshot).not.toHaveProperty('overallScore');
+    expect(report.snapshot.statusHeadline).toMatch(/pest[- ]pressure/i);
     expect(report.snapshot.statusHeadline).not.toMatch(/healthy/i);
     expect(report.snapshot.noActionNeeded).toBe(false);
     expect(report.insights.some((item) => item.category === 'pest_pressure')).toBe(true);
@@ -296,8 +296,9 @@ describe('buildTreeShrubReportV2 — aggregator', () => {
   it('builds the snapshot headline from the most severe insight (spec example)', () => {
     const v2 = buildTreeShrubReportV2({ treeShrubAssessment: assessment() });
     expect(v2).toBeTruthy();
-    expect(v2.snapshot.statusHeadline).toBe('Healthy — monitoring pest pressure');
-    expect(v2.snapshot.status).toBe('healthy');
+    expect(v2.snapshot.statusHeadline).toBe('Light pest-pressure signals to monitor');
+    // No score, rating or trend reaches the page (owner 2026-12-22).
+    expect(JSON.stringify(v2)).not.toMatch(/score|trend|"diagnosis"/i);
     expect(v2.diagnosis).toHaveLength(5);
     expect(v2.snapshot.peaceOfMind).toMatch(/No urgent plant decline/);
   });
@@ -312,7 +313,7 @@ describe('buildTreeShrubReportV2 — aggregator', () => {
       }),
     });
     expect(v2.snapshot.noActionNeeded).toBe(true);
-    expect(v2.snapshot.statusHeadline).toBe('Landscape looking great');
+    expect(v2.snapshot.statusHeadline).toBeNull();
     expect(v2.snapshot.peaceOfMind).toMatch(/No urgent plant decline/);
     expect(v2.snapshot.peaceOfMind).toMatch(/inspection/);
     expect(v2.snapshot.peaceOfMind).not.toMatch(/treatment is complete|protected/);
@@ -418,15 +419,6 @@ describe('buildTreeShrubReportV2 — aggregator', () => {
     const healthy = { foliageFullness: 90, leafColorVigor: 88, pestActivity: 92, diseaseLeafSpot: 92, waterHeatStress: 90, overallScore: 90 };
     const v2 = buildTreeShrubReportV2({ treeShrubAssessment: assessment({ scores: healthy, observations: 'Some dry margins on the east bed.' }) });
     expect(v2.diagnosis.find((c) => c.key === 'water_heat_mechanical_stress').status).toBe('watch');
-  });
-
-  it('suppresses the "stable overall" line for a genuinely poor visit (multi-low / low overall)', () => {
-    const v2 = buildTreeShrubReportV2({ treeShrubAssessment: assessment({ scores: { foliageFullness: 40, leafColorVigor: 35, pestActivity: 45, diseaseLeafSpot: 50, waterHeatStress: 48, overallScore: 30 } }) });
-    expect(v2.snapshot.scoreExplanation).toBeNull();
-  });
-  it('emits the "stable overall" line only when overall is healthy and a single category is low', () => {
-    const v2 = buildTreeShrubReportV2({ treeShrubAssessment: assessment({ scores: { foliageFullness: 88, leafColorVigor: 85, pestActivity: 50, diseaseLeafSpot: 90, waterHeatStress: 86, overallScore: 78 } }) });
-    expect(v2.snapshot.scoreExplanation).toMatch(/stable overall/);
   });
 
   it('emits an SMS summary under 280 chars', () => {

@@ -128,22 +128,6 @@ function storedVisitLight(compositeScores) {
   return LIGHTING.includes(light) || light === lawnLighting.MIXED_LIGHT ? light : 'unknown';
 }
 
-/**
- * Whether the Leaf Color & Vigor trend may stay: the two latest visits that carry
- * a color score (same-month readings collapsed to the later one, as the chart
- * draws them) are in known, compatible light.
- * @param {Array<{date:*, leafColorVigor:*, light?:string}>} trend history, oldest first
- * @param {(date:*) => string} labelOf the chart's own point label
- */
-function colorTrendComparable(trend, labelOf) {
-  const score = (value) => (value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value));
-  const rows = (Array.isArray(trend) ? trend : []).map((t, i) => ({ id: i, date: t.date, colorHealth: score(t.leafColorVigor) }));
-  const tail = lawnLighting.colorTrendTail(rows, labelOf);
-  if (!tail) return true; // fewer than two readings: no series to hide
-  const light = (i) => trend[i].light || 'unknown';
-  return lawnLighting.colorComparability(light(tail.latestId), light(tail.previousId)).comparable;
-}
-
 module.exports = {
   lightingLive,
   withLightPrompt,
@@ -153,6 +137,5 @@ module.exports = {
   lightSignature,
   verifiedLightFromReview,
   storedVisitLight,
-  colorTrendComparable,
   LIGHT_PROMPT_RULE,
 };

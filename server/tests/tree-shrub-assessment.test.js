@@ -270,7 +270,8 @@ describe('applyReviewDecisions — tech confirm/hide (signal-only)', () => {
     const report = require('../services/service-report/tree-shrub-report-v2').buildTreeShrubReportV2({
       treeShrubAssessment: { scores: reviewed },
     });
-    expect(report.snapshot).toMatchObject({ overallScore: null, status: 'tracking' });
+    expect(report.snapshot).toMatchObject({ statusHeadline: null, noActionNeeded: false });
+    expect(report.snapshot).not.toHaveProperty('overallScore');
     expect(report.diagnosis).toHaveLength(5);
     for (const category of report.diagnosis) {
       expect(category).toMatchObject({ score: null, status: 'tracking', customerExplanation: '' });
@@ -395,7 +396,7 @@ describe('buildTreeShrubAssessmentReportData — loader', () => {
     expect(out.plantGroups).toHaveLength(1);
     expect(out.assessmentDate).toBe('2026-06-24');
   });
-  it('keeps hidden scores and aggregates out of current and historical trend readings', async () => {
+  it('keeps hidden scores and aggregates out of the current reading, and sends no trend', async () => {
     const hidden = { ...assessment, pest_activity: 78,
       composite_scores: { reviewed: [{ key: 'pest_activity', action: 'hidden' }] } };
     const knex = (table) => {
@@ -406,7 +407,7 @@ describe('buildTreeShrubAssessmentReportData — loader', () => {
     };
     const out = await buildTreeShrubAssessmentReportData({ id: 'sr1', customer_id: 'c1' }, 'tree_shrub', knex);
     expect(out.scores).toMatchObject({ pestActivity: null, overallScore: null, foliageFullness: 84 });
-    expect(out.trend).toEqual([expect.objectContaining({ pestActivity: null, overallScore: null })]);
+    expect(out).not.toHaveProperty('trend');
   });
 });
 

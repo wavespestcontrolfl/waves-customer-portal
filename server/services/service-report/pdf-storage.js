@@ -125,7 +125,8 @@ function treeShrubReviewPdfSignature(service = {}) {
   if (line !== 'tree_shrub') return '';
   // tsreview3 (2026-10-05): the PDF drops the clean-visit row beside a watch,
   // needs-attention or urgent V2 item; cached tree and shrub PDFs re-render once.
-  return `-tsreview3${techFindingsCopyLive() ? `-tsfind${TS_TECH_FINDINGS_PDF_REVISION}` : ''}`;
+  // tsreview4 (2026-12-23): no score, score bar or score trend in the document.
+  return `-tsreview4${techFindingsCopyLive() ? `-tsfind${TS_TECH_FINDINGS_PDF_REVISION}` : ''}`;
 }
 
 // Time-on-site correction key component (codex P2 #3152): nulling
