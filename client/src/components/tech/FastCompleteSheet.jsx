@@ -3047,12 +3047,24 @@ function followHint(row, sticky) {
   return row.lane ? 'Spot treatment until you pick another way' : 'Goes the way your note says until you pick one';
 }
 
+// PROTOTYPE for owner UI review, not the final rule.
+function protoWays(row) {
+  const p = row.product;
+  const form = `${p.name} ${p.category || ''} ${p.formulation || ''}`;
+  const pick = (...keys) => LANE_METHOD_CHOICES.filter((c) => keys.includes(c.value));
+  if (/bait|gel|blox|station/i.test(form)) return pick('bait_placement');
+  if (/granular/i.test(form)) return pick('granular_broadcast');
+  if (/fert/i.test(form)) return pick('broadcast_spray');
+  if (/herbicide|fungicide/i.test(form)) return pick('spot_treatment', 'broadcast_spray');
+  return pick('spot_treatment', 'perimeter_spray');
+}
+
 function RowMethodPicker({ row, method, sticky = false, locked, onChange }) {
   const labelId = useId();
   const current = rowMethod(row, method);
   const standard = SPRAY_METHODS.has(row.catalogMethod) ? method : row.catalogMethod;
-  const ways = row.lane ? LANE_METHOD_CHOICES : ROW_METHOD_CHOICES;
-  const ownMethod = row.catalogMethod && !ways.some((choice) => choice.value === row.catalogMethod);
+  const ways = protoWays(row);
+  const ownMethod = (row.product.application_method || row.product.method) && row.catalogMethod && !ways.some((choice) => choice.value === row.catalogMethod);
   const choices = ownMethod ? [...ways, { value: row.catalogMethod, label: methodLabel(row.catalogMethod) }] : ways;
   const pick = (value) => onChange({
     // the tech's own pick, even when it is the row's standard way (voice fill never replaces it)
