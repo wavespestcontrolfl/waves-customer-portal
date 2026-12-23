@@ -7,8 +7,10 @@
  */
 import '../index.css';
 import '../styles/brand-tokens.css';
+import '../styles/admin-waves.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { AdminPortalShellContext } from '../components/tech/fieldPortal';
 import FastCompleteSheet from '../components/tech/FastCompleteSheet';
 
 document.documentElement.classList.add('admin-app');
@@ -155,4 +157,4 @@ function Preview() {
   );
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(<Preview />);
+ReactDOM.createRoot(document.getElementById('root')).render(<AdminPortalShellContext.Provider value="admin-shell-v2"><div className="admin-shell-v2"><Preview /></div></AdminPortalShellContext.Provider>);
