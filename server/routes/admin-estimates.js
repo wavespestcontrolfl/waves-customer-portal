@@ -6327,6 +6327,21 @@ router.get('/:id/proposal.pdf', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/estimates/:id/accepted — what the customer agreed to, how it was accepted and what they are billed
+// now (services/accepted-estimate-view.js). Prices read the lane the staff PDF reads: as sent, when a send froze one.
+router.get('/:id/accepted', async (req, res, next) => {
+  try {
+    const estimate = await db('estimates').where({ id: req.params.id }).first();
+    if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
+    if (estimate.status !== 'accepted') return res.status(409).json({ error: 'This estimate has not been accepted.' });
+    const billing = require('../services/estimate-proposal-billing');
+    const sent = parseEstimateData(estimate.estimate_data)?.sendSnapshot?.pricingBundle;
+    const context = await (sent ? billing.resolveFrozenBillingContext : billing.resolveProposalBillingContext)(estimate);
+    const { acceptedEstimateView } = require('../services/accepted-estimate-view');
+    res.json(await acceptedEstimateView(estimate, await adminPdfBillingOptions(billing, estimate, context)));
+  } catch (err) { next(err); }
+});
+
 // GET /:id/schedule-source — one estimate formatted exactly like a
 // /admin/customers/:id/schedule-estimates row, so the New Appointment modal can
 // surface a quote that has NO customer yet (a lead's estimate). This lets the

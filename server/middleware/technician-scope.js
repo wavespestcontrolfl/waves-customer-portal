@@ -288,6 +288,12 @@ const OFFICE_MESSAGES_ALLOW_LIST = [
   { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/call-recordings\/(audio\/[^/]+|calls\/[^/]+\/intelligence)$/ },
   { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/voicemail\/(summary|returned)$/ },
   { bucket: 'office-messages', methods: ['POST', 'DELETE'], pattern: /^\/api\/admin\/voicemail\/[^/]+\/done$/ },
+  // The Portal tab: its list, a thread, an answer and Mark handled (one route for each kind of item).
+  { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/portal-inbox(\/summary|\/messages\/[^/]+)?$/ },
+  { bucket: 'office-messages', methods: ['POST'], pattern: /^\/api\/admin\/portal-inbox\/(reply|messages\/[^/]+\/handled)$/ },
+  { bucket: 'office-messages', methods: ['PUT'], pattern: /^\/api\/ai\/admin\/escalations\/[^/]+$/ },
+  { bucket: 'office-messages', methods: ['PATCH'], pattern: /^\/api\/admin\/requests\/[^/]+$/ },
+  { bucket: 'office-messages', methods: ['PUT'], pattern: /^\/api\/admin\/notifications\/[^/]+\/done$/ },
   // The Queue's lead follow-ups.
   { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/leads\/followup-queue$/ },
 ];

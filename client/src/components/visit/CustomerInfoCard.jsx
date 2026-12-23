@@ -282,9 +282,15 @@ function InfoSection({ name, info, locked, save }) {
 
 const ALL_SECTIONS = ['sprinklers', 'pets', 'contact'];
 
+function viewOf(status, info, customerId) {
+  const moved = customerId && info?.customerId && String(info.customerId) !== String(customerId);
+  return status === 'ready' && moved ? 'moved' : status;
+}
+
 // Mount it with key={serviceId}: another visit is another card, and a draft never follows to it. `onChanged` runs when
 // the facts on file are newer than what the screen around the card was read with, so its own pet lines can be read again.
-export default function CustomerInfoCard({ request, serviceId, sections = ALL_SECTIONS, locked = false, onChanged, style }) {
+// `customerId` is the customer that screen names: a visit since moved to another customer shows and saves nothing here.
+export default function CustomerInfoCard({ request, serviceId, customerId, sections = ALL_SECTIONS, locked = false, onChanged, style }) {
   const [info, setInfo] = useState(null);
   const [status, setStatus] = useState('loading');
   const load = useCallback(async () => {
@@ -297,7 +303,7 @@ export default function CustomerInfoCard({ request, serviceId, sections = ALL_SE
       setStatus([403, 404].includes(err?.status) ? 'none' : 'error');
     }
   }, [request, serviceId]);
-  useEffect(() => { if (request && serviceId) load(); }, [request, serviceId, load]);
+  useEffect(() => { if (request && serviceId) load(); }, [request, serviceId, customerId, load]);
 
   // null when saved; { changed } when the facts moved underneath (the card then shows the current ones); else { error }.
   const sendSave = useCallback(async (body) => {
@@ -326,16 +332,18 @@ export default function CustomerInfoCard({ request, serviceId, sections = ALL_SE
   }, [sendSave]);
 
   if (!request || !serviceId || status === 'none') return null;
+  const view = viewOf(status, info, customerId);
   return (
     <div data-testid="customer-info-card" style={{ ...frameStyle, ...style }}>
       <div style={{ ...headingStyle, fontSize: 16, fontWeight: 600 }}>Customer info</div>
-      {status === 'loading' && <p style={mutedStyle}>Loading…</p>}
-      {status === 'error' && (
+      {view === 'loading' && <p style={mutedStyle}>Loading…</p>}
+      {view === 'error' && (
         <p style={{ ...mutedStyle, color: C.amber }}>
           Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...primaryBtn, marginLeft: 8 }}>Load again</button>
         </p>
       )}
-      {status === 'ready' && (
+      {view === 'moved' && <p role="alert" style={{ ...mutedStyle, color: C.amber }}>This visit now belongs to another customer. Reload the page and open it again.</p>}
+      {view === 'ready' && (
         <>
           {info.reason && <p style={mutedStyle}>{info.reason}</p>}
           {info.secondHome && <p style={mutedStyle}>Sprinklers and pets here are for this home only, not the customer&apos;s main home.{sections.includes('contact') && ' The second contact is for the whole account.'}</p>}

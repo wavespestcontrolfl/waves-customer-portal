@@ -137,11 +137,11 @@ describe('VisitBriefPanel', () => {
     const onRetry = vi.fn();
     render(
       <VisitBriefPanel
-        stop={stopOf(BASE_SERVICE)} detail={detailFor({})} request={vi.fn(async () => ({}))}
+        stop={stopOf({ ...BASE_SERVICE, customer_id: 'cust-1' })} detail={detailFor({})} request={vi.fn(async () => ({}))}
         onRetry={onRetry} onPhotos={vi.fn()} onProject={vi.fn()} onZone={vi.fn()} onLead={vi.fn()}
       />,
     );
-    expect(infoCard.props).toMatchObject({ serviceId: 'svc-1' });
+    expect(infoCard.props).toMatchObject({ serviceId: 'svc-1', customerId: 'cust-1' });
     infoCard.props.onChanged();
     expect(onRetry).toHaveBeenCalledOnce();
   });

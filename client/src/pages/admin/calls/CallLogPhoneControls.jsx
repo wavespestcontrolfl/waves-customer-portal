@@ -10,15 +10,13 @@ export function defaultDesktopOpen() {
 }
 
 export function CallLogFilterBars({
-  callFilter, setCallFilter, total, answered, missed, callsError,
+  callFilter, setCallFilter, missed, unavailable,
 }) {
-  const emptyOnError = callsError && total === 0;
-  const value = (n) => (emptyOnError ? "—" : n);
   const toggle = (key) => setCallFilter((prev) => (key === "all" || prev === key ? "all" : key));
   const pills = [
-    { key: "all", label: "All", count: value(total) },
-    { key: "missed", label: "Missed", count: value(missed) },
-    { key: "answered", label: "Answered", count: value(answered) },
+    { key: "all", label: "All" },
+    { key: "missed", label: "Missed", count: unavailable ? "—" : missed },
+    { key: "answered", label: "Answered" },
   ];
   return (
     <div
@@ -28,14 +26,14 @@ export function CallLogFilterBars({
     >
       {pills.map((pill) => (
         <Button key={pill.key} aria-pressed={callFilter === pill.key} onClick={() => toggle(pill.key)}>
-          {pill.label}<span className="ml-1.5 font-mono u-nums">{pill.count}</span>
+          {pill.label}{pill.count != null && <span className="ml-1.5 font-mono u-nums">{pill.count}</span>}
         </Button>
       ))}
     </div>
   );
 }
 
-export function PhoneSectionDisclosure({ title, meta, currentMonth, mobileActionTarget, children }) {
+export function PhoneSectionDisclosure({ title, meta, mobileActionTarget, children }) {
   const [open, setOpen] = useState(defaultDesktopOpen);
   const panelId = useId();
   useEffect(() => {
@@ -48,7 +46,6 @@ export function PhoneSectionDisclosure({ title, meta, currentMonth, mobileAction
     }
     return undefined;
   }, []);
-  const closedLabel = meta || (currentMonth ? `${currentMonth.total} this mo` : "Show");
   const hasTarget = Boolean(mobileActionTarget);
   return (
     <>
@@ -76,7 +73,7 @@ export function PhoneSectionDisclosure({ title, meta, currentMonth, mobileAction
         >
           <span>{title}</span>
           <span className="text-14 font-normal text-ink-secondary u-nums">
-            {open ? "Hide" : closedLabel}
+            {open ? "Hide" : meta}
           </span>
         </summary>
         <div id={panelId} className={cn("space-y-4", !hasTarget && "mt-3 md:mt-0")}>{children}</div>

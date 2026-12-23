@@ -35,10 +35,11 @@ export function reloadAdmin(target = window.location) {
   target.assign('/admin');
 }
 
-// The profile the screens read. Billing is a per-technician extra, off for a new technician.
+// The profile the screens read. Billing is a per-technician extra, off for a new technician. Office messages show:
+// the admin reads them anyway, and it is how the owner checks what that switch gives.
 export function applyFieldView(profile) {
   if (profile?.role !== 'admin' || !fieldViewActive(profile.id)) return profile;
-  return { ...profile, role: 'technician', canManageBilling: false, fieldView: true };
+  return { ...profile, role: 'technician', canManageBilling: false, canUseOfficeMessages: true, fieldView: true };
 }
 
 function tokenStaff(token) {

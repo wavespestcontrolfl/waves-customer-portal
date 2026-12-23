@@ -28,6 +28,7 @@
 @media (max-width: 767px) {
   .c360-workspace-header { padding: 12px 16px; }
   .c360-workspace-contact { display: grid; gap: 0; }
+  .c360-workspace-contact > * { text-decoration: none; }
 }
 .c360-embedded { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .c360-embedded > .c360-panel { container: customer360 / inline-size; position: relative; width: 100%; max-width: none; min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; scroll-padding-top: 65px; }
@@ -148,17 +149,14 @@
 .c360-operational-summary { order: -1; display: grid; grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr); gap: 0 32px; margin-bottom: 24px; }
 .c360-operational-summary > section { min-width: 0; padding: 22px 0; border-bottom: 1px solid var(--border-default); font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
 .c360-operational-summary h2 { font-size: 14px; font-weight: 500; color: var(--text-secondary); margin-bottom: 10px; }
-.c360-operational-summary h3 { font-size: 22px; font-weight: 500; line-height: 1.35; margin-bottom: 10px; letter-spacing: -.4px; }
-.c360-operational-summary p { margin: 8px 0; }
-.c360-operational-summary ul { list-style: disc; padding-left: 18px; }
-.c360-operational-summary details { margin-top: 14px; font-size: 14px; color: var(--text-secondary); }
-.c360-operational-summary summary { cursor: pointer; color: var(--text-primary); }
-.c360-next-service { grid-column: 1; grid-row: 1; }
-.c360-latest-message { grid-column: 1; grid-row: 2; }
-.c360-latest-service { grid-column: 1; grid-row: 3; }
-.c360-attention-summary { grid-column: 2; grid-row: 1; }
-.c360-access-summary { grid-column: 2; grid-row: 2; }
-.c360-account-summary { grid-column: 2; grid-row: 3; }
+.c360-operational-summary h3 { font-size: 22px; font-weight: 500; line-height: 1.35; margin-bottom: 4px; letter-spacing: -.4px; }
+.c360-operational-summary p { margin: 4px 0; }
+.c360-summary-needs { grid-column: 1 / -1; }
+.c360-summary-access { grid-column: 2; grid-row: 2 / span 2; }
+.c360-summary-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.c360-summary-item + .c360-summary-item { margin-top: 12px; }
+.c360-summary-item > button { flex-shrink: 0; }
+.c360-summary-buttons { display: flex; gap: 8px; margin-top: 12px; }
 .c360-summary-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 16px; }
 .c360-summary-excerpt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .c360-message-sheet .c360-conversation { font-size: 14px; }
@@ -189,17 +187,15 @@
 
 .c360-embedded > .c360-panel { overflow-anchor: none; }
 
-/* Staff V2 Waves tokens; the summary (embedded .c360-workspace only). */
+/* Staff V2 Waves tokens (embedded .c360-workspace only). */
 .c360-workspace .ui-record-title { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; color: var(--waves-navy); }
 .c360-workspace .c360-section-navigation { background: var(--surface-primary); border-color: var(--border-default); color: var(--waves-navy); }
 .c360-workspace .c360-unread-count { background: var(--waves-gold-ink); color: var(--waves-gold); font-weight: 600; }
 .c360-workspace .c360-operational-summary > section { border-bottom-color: var(--border-subtle); color: var(--text-primary); }
 .c360-workspace .c360-operational-summary h2 { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
 .c360-workspace .c360-operational-summary h2 > svg { color: var(--waves-ocean); flex-shrink: 0; }
-.c360-workspace .c360-operational-summary h3 { color: var(--waves-navy); }
-.c360-workspace .c360-operational-summary a,
-.c360-workspace .c360-operational-summary summary { color: var(--waves-ocean); }
-.c360-workspace .c360-operational-summary details { color: var(--text-secondary); }
+.c360-workspace .c360-operational-summary h3:not(.text-alert-fg) { color: var(--waves-navy); }
+.c360-workspace .c360-operational-summary a { color: var(--waves-ocean); }
 @media (max-width: 767px) {
   .c360-billing-actions,
   .c360-summary-actions {
