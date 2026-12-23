@@ -192,14 +192,16 @@ describe('the New Appointment form for a customer with an open estimate', () => 
   const officeFourVisitQuote = (shrubPrice, lawnPrice = 66) => quote({
     lines: [
       { name: 'Every 6 Weeks Lawn Care Service', serviceKey: 'lawn_care_6week', serviceId: 'svc-lawn', price: lawnPrice, priceRequired: true, cadence: 'custom', intervalDays: 42, duration: 30 },
-      { name: 'Quarterly Pest Control Service', serviceKey: 'pest_quarterly', serviceId: 'svc-pestq', price: 95.2, cadence: 'quarterly', duration: 30 },
+      { name: 'Quarterly Pest Control Service', serviceKey: 'pest_quarterly', serviceId: 'svc-pestq', price: 95.2, cadence: 'quarterly', duration: 30, priceRequired: true },
       { name: 'Quarterly Tree & Shrub Care Service', serviceKey: 'tree_shrub_quarterly', serviceId: 'svc-4x', price: shrubPrice, priceRequired: true, cadence: 'quarterly', duration: 30, officeFourVisit: true },
     ],
   });
-  async function linkAndSubmit(estimates) {
+  async function linkAndSubmit(estimates, edit = () => {}) {
     const fetcher = installFetch({ estimates });
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Link it' }));
+    await waitFor(() => expect(pickerValue()).toBe('est-1'));
+    edit();
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
@@ -214,6 +216,12 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     expect(lawn.serviceAddons || []).toEqual([]);
     expect(quarterly).toMatchObject({ serviceId: 'svc-pestq', recurringPattern: 'quarterly', sourceEstimateId: 'est-1', estimatedPrice: 199.11 });
     expect(quarterly.serviceAddons).toEqual([expect.objectContaining({ serviceId: 'svc-4x', price: 103.91, recurringPattern: 'quarterly' })]);
+  });
+
+  it('keeps pest on its own dates when staff remove the shrubs from an office 4x quote', async () => {
+    const fetcher = await linkAndSubmit([officeFourVisitQuote(103.91)], () => fireEvent.click(screen.getAllByRole('button', { name: /^Remove/ }).at(-1)));
+    await waitFor(() => expect(posts(fetcher)).toHaveLength(2));
+    expect(posts(fetcher).map((body) => [body.serviceId, body.recurringPattern, body.serviceAddons || []])).toEqual([['svc-lawn', 'custom', []], ['svc-pestq', 'quarterly', []]]);
   });
 
   it.each([['shrub', null, 66], ['lawn', 103.91, null]])('an office 4x quote with a blank %s price is not booked until staff enter it', async (_line, shrubPrice, lawnPrice) => {

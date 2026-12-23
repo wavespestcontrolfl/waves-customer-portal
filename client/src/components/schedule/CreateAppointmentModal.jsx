@@ -3817,7 +3817,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // follow-ups — so a seasonal + one-time save stays ONE dispatch job.
     // An office 4x quote books one series per cadence: riding a faster service, a line
     // keeps only the visits whose dates happen to match (none beside 9 lawn visits).
-    const oneSeriesPerCadence = rows.some((s) => s.officeFourVisit);
+    // Its lines carry priceRequired, so this holds when staff remove the shrubs.
+    const oneSeriesPerCadence = rows.some((s) => s.priceRequired);
     const seasonalRows = rows.filter((s) => s.cadence === 'seasonal_feb_oct');
     if (!seasonalRows.length && !oneSeriesPerCadence) {
       const solo = buildGroup(rows);
