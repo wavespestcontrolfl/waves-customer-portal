@@ -7,12 +7,12 @@ import { adminFetch } from "./emailApi";
 
 const MAX_BYTES = 18 * 1024 * 1024;
 const MAX_FILES = 20;
-// Fills any screen and keeps a photographed page readable, in well under half of a phone photo's size.
 // A video over 2 MB is made smaller by the server. It goes up in parts, because the hosting refuses a big upload.
 const isBigVideo = (file) => file.size > 2 * 1024 * 1024 && /\.(mp4|mov|m4v|3gp)$/i.test(file.name);
 const PART_BYTES = 16 * 1024 * 1024;
 const MAX_PARTS = 20;
 const OVER_LIMIT = { error: "Attachments can add up to 18 MB at most." };
+// Fills any screen and keeps a photographed page readable, in well under half of a phone photo's size.
 const PHOTO = { maxEdge: 2048, quality: 0.82 };
 
 export const fileSize = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
@@ -59,8 +59,6 @@ async function uploadVideo(file, room, signal) {
 
 function send(entry, file, room) {
   if (entry.video) return uploadVideo(file, room, entry.controller.signal);
-  // Counted from here on: only now is its size known.
-  entry.size = file.size;
   return file.size > room ? OVER_LIMIT : uploadFile(file, file.name, entry.controller.signal);
 }
 
@@ -73,21 +71,27 @@ export default function emailFiles(session, { setReplyDraft, setComposeForm }) {
   };
   const attachFiles = async (replyId, picked) => {
     const slot = slotOf(replyId), waiting = uploadsIn(session, slot);
-    const live = () => uploadsIn(session, slot).filter((entry) => !entry.error);
-    if (filesOf(replyId).length + live().length + picked.length > MAX_FILES) {
+    if (filesOf(replyId).length + waiting.filter((entry) => !entry.error).length + picked.length > MAX_FILES) {
       const error = `An email can carry up to ${MAX_FILES} files.`;
       setEmailUploads(session, slot, [...waiting, { key: crypto.randomUUID(), name: picked.length > 1 ? `${picked.length} files` : picked[0].name, error }]);
       return;
     }
-    const entries = picked.map((file) => ({ key: crypto.randomUUID(), name: file.name, size: 0, file, video: isBigVideo(file), controller: new AbortController() }));
+    const entries = picked.map((file) => ({ key: crypto.randomUUID(), name: file.name, file, video: isBigVideo(file), controller: new AbortController() }));
     setEmailUploads(session, slot, [...waiting, ...entries]);
-    // One at a time, so they stay in the order picked.
+    const uploading = uploadInTurn(replyId, entries, waiting);
+    entries.forEach((entry) => { entry.done = uploading; });
+    await uploading;
+  };
+  // One at a time, after any picked earlier: they stay in order, and each one's room counts every file before it.
+  const uploadInTurn = async (replyId, entries, earlier) => {
+    const slot = slotOf(replyId);
+    await Promise.allSettled(earlier.map(({ done }) => done));
     for (const entry of entries) {
       const present = () => uploadsIn(session, slot).includes(entry);
       if (!present()) continue;
       const file = await smaller(entry.file);
       if (!present()) continue;
-      const room = MAX_BYTES - [...filesOf(replyId), ...live()].reduce((sum, { size }) => sum + size, 0);
+      const room = MAX_BYTES - filesOf(replyId).reduce((sum, { size }) => sum + size, 0);
       const result = await send(entry, file, room);
       // Removed, or the draft discarded or sent, while it uploaded.
       if (!present()) continue;

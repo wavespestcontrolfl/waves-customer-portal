@@ -90,6 +90,7 @@ it("two picks in a row share one limit", async () => {
   render(<Screen />);
   await pick(file("a.zip", 10e6));
   await pick(file("b.zip", 10e6));
+  await finish(0, reply(201, { file: { ...stored, size: 10e6 } }));
   expect(screen.getByRole("alert").textContent).toContain("Not attached: b.zip.");
   expect(uploads).toHaveLength(1);
 });
@@ -143,6 +144,18 @@ it("a big video goes up in parts, comes back smaller, and leaves room for what i
   await edit(() => editor.setReplyDraft("e1", "Here"));
   await edit(() => skipUndo(editor.handleReply(email, async () => {})));
   expect(sent("send").fileIds).toEqual(["f1", "v1"]);
+});
+
+it("a file picked while a video is made smaller waits, then gets only the room the video left", async () => {
+  render(<Screen replyId="e1" />);
+  await pick(file("clip.mov", 5e6));
+  await finish(0, reply(201, { file: { id: "part1", name: "clip.mov", size: 1 } }));
+  await pick(file("plan.pdf", 10e6));
+  expect(uploads).toHaveLength(2);
+  await finish(1, reply(200, { file: { id: "v1", name: "clip.mp4", size: 10e6 } }));
+  expect(uploads).toHaveLength(2);
+  expect(screen.getByRole("alert").textContent).toMatch(/plan.pdf. Attachments can add up to 18 MB/);
+  expect(editor.filesOf("e1").map(({ id }) => id)).toEqual(["v1"]);
 });
 
 it("a video refused or cut off says why, and one over the limit never uploads", async () => {
