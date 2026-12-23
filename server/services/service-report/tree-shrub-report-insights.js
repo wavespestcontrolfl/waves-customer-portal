@@ -145,10 +145,8 @@ function buildTreeShrubInsightCards({
       status: 'watch',
       confidence: 'area_estimated',
       headline: 'The beds may be staying a little wet',
-      whatWeSaw: [
-        'Wet-bed clues with the weekly water running above what the planting needs.',
-        ...flaggedOf(categories, 'water_heat_mechanical_stress').map((c) => c.customerExplanation),
-      ].join(' '),
+      whatWeSaw: ['Wet-bed clues with the weekly water running above what the planting needs.',
+        ...flaggedOf(categories, 'water_heat_mechanical_stress').map((c) => c.customerExplanation)].join(' '),
       whyItMatters: 'Staying too wet can drive leaf spot and root stress in landscape beds.',
       wavesAction: 'Documented the moisture and noted it for the next visit.',
       customerAction: 'Ease back on irrigation in that area and let us know if it stays soggy.',
