@@ -6,12 +6,18 @@ const db = require('../models/db');
 const quotePage = () => require('../routes/estimate-public');
 const roundCents = (value) => Math.round(Number(value || 0) * 100) / 100;
 
-// An office 4x quote is current only while 4x is its one program and its saved shrub row
-// says 4x on every key. A 4x choice beside 6x or 9x was never sold: requote.
-function quoteInconsistent(estData, rows) {
+// Every saved shrub row, repeats included, says 4x on every key.
+function soldFourVisits(estData) {
   const { acceptanceServiceLists, isOfficeFourVisitTreeShrubRow, recurringServiceKey } = quotePage();
   const shrubs = (acceptanceServiceLists(estData, { preserveDuplicates: true }).recurringSvcList || []).filter((svc) => recurringServiceKey(svc) === 'tree_shrub');
-  return rows.length !== 1 || Number(rows[0].v) !== 4 || !shrubs.length || !shrubs.every(isOfficeFourVisitTreeShrubRow);
+  return shrubs.length > 0 && shrubs.every(isOfficeFourVisitTreeShrubRow);
+}
+
+// An office 4x quote is current only while 4x is its one program. A 4x choice beside
+// 6x or 9x, or one also named as another tier, was never sold: requote.
+function quoteInconsistent(estData, [row, ...others]) {
+  const tiers = [row.key, row.tier].filter(Boolean);
+  return others.length > 0 || Number(row.v) !== 4 || tiers.some((tier) => tier !== 'four_x') || !soldFourVisits(estData);
 }
 
 // One visit of each recurring service as an online accept of this quote bills it, for the
@@ -44,4 +50,4 @@ async function acceptedVisitPrices(estimateId) {
   return new Map();
 }
 
-module.exports = { acceptedVisitPrices, quoteInconsistent };
+module.exports = { acceptedVisitPrices, quoteInconsistent, soldFourVisits };

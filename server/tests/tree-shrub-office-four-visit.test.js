@@ -118,6 +118,15 @@ describe('everything else is unchanged', () => {
     const twoShrubRows = staffQuote('four_x');
     twoShrubRows.result.recurring.services.push({ ...shrubRow(twoShrubRows), tier: 'standard', frequency: 'bimonthly', serviceKey: 'tree_shrub_program', visitsPerYear: 6 });
     expect(retiredTreeShrubRequoteNeeded(twoShrubRows)).toBe(true);
+    // Staff booking and phone acceptance refuse a retired row behind a 4x one too.
+    const retiredBehind = staffQuote('four_x');
+    retiredBehind.result.recurring.services.push({ ...shrubRow(retiredBehind), tier: 'light' });
+    const { soldFourVisits } = require('../services/office-four-visit-quote');
+    expect([soldFourVisits(staffQuote('four_x')), soldFourVisits(retiredBehind), soldFourVisits(staffQuote('standard'))]).toEqual([true, false, false]);
+    expect(recurringTreeShrubRowAtRetiredCadence(retiredBehind)).toBe(true);
+    const twoNames = staffQuote('four_x');
+    Object.assign(twoNames.result.results.ts[0], { key: 'four_x', tier: 'light' });
+    expect(retiredTreeShrubRequoteNeeded(twoNames)).toBe(true);
     const sixOnTheLadder = staffQuote('four_x');
     sixOnTheLadder.result.results.ts[0].v = 6;
     expect(retiredTreeShrubRequoteNeeded(sixOnTheLadder)).toBe(true);

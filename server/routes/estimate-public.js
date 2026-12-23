@@ -22497,8 +22497,8 @@ function isOfficeFourVisitTreeShrubRow(svc = {}) {
 // cadence, never scheduled_services rows.
 function recurringTreeShrubRowAtRetiredCadence(estDataLike = null) {
   if (!estDataLike || typeof estDataLike !== 'object') return false;
-  const recurringSvcList = acceptanceServiceLists(estDataLike).recurringSvcList
-    ?.filter((svc) => !isOfficeFourVisitTreeShrubRow(svc));
+  if (require('../services/office-four-visit-quote').soldFourVisits(estDataLike)) return false;
+  const { recurringSvcList } = acceptanceServiceLists(estDataLike);
   const converter = require('../services/estimate-converter');
   return (recurringSvcList || []).some((svc) => {
     if (recurringServiceKey(svc) !== 'tree_shrub') return false;

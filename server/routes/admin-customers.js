@@ -1120,8 +1120,7 @@ function authoredProposalScheduleLines(estimate) {
 
 function sellsOfficeFourVisitShrubs(estimate) {
   try {
-    const { recurringSvcList } = acceptanceServiceLists(parseJsonObject(estimate.estimate_data));
-    return (recurringSvcList || []).some(require('./estimate-public').isOfficeFourVisitTreeShrubRow);
+    return require('../services/office-four-visit-quote').soldFourVisits(parseJsonObject(estimate.estimate_data));
   } catch { return false; } // unreadable quote data: the list below already fails soft on it
 }
 
