@@ -28,9 +28,11 @@ const { dispatchWithFallback } = require('./llm/call');
 const { fastFlashRetryOptions } = require('./lawn-visit-assessment');
 const {
   TECH_FINDING_LABELS, PALM_CROWN_PROMPT_RULE, techFindingsCopyLive, normalizeTechFindings, editText,
-  hideFrozenFindingsInScores, loadFrozenTechFindingsByRecord, withholdScores,
+  hideFrozenFindingsInScores, loadFrozenTechFindingsByRecord,
 } = require('./service-report/tree-shrub-tech-findings');
 const tsLighting = require('./tree-shrub-lighting');
+const { withoutScoreText, ratesAnything } = require('./service-report/report-without-scores');
+const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const {
   validMonth: validWatchMonth, normalizeWatchSignals, watchListPromptBlock,
 } = require('../config/tree-shrub-watch-list');
@@ -67,7 +69,24 @@ const TREE_SHRUB_REVIEW_SCORE_KEYS = [
   'waterHeatStress',
   'overallScore',
 ];
-const TREE_SHRUB_REVIEW_SCORE_KEYSET = [...TREE_SHRUB_REVIEW_SCORE_KEYS].sort().join('|');
+const keysetOf = (keys) => [...keys].sort().join('|');
+const TREE_SHRUB_REVIEW_SCORE_KEYSET = keysetOf(TREE_SHRUB_REVIEW_SCORE_KEYS);
+const SIGN_KEYS = TREE_SHRUB_REVIEW_SCORE_KEYS.filter((key) => key !== 'overallScore');
+
+// What the signed preview said about each sign. `scores` is a preview taken before the visit read
+// stopped rating plants (an open tab, or a saved visit packet that replays): its numbers are checked
+// as they were signed, then read as words.
+const reviewedRead = (review) => review?.signs || review?.scores || null;
+function reviewedReadProblem(review) {
+  const read = reviewedRead(review);
+  if (Object.prototype.toString.call(read) !== '[object Object]') return 'signs_invalid';
+  const words = Boolean(review.signs);
+  if (keysetOf(Object.keys(read)) !== (words ? keysetOf(SIGN_KEYS) : TREE_SHRUB_REVIEW_SCORE_KEYSET)) return 'sign_keys_invalid';
+  const valid = words
+    ? (value) => Object.hasOwn(SEVERITY_INDEX, value)
+    : (value) => Number.isFinite(value) && value >= 0 && value <= 100;
+  return Object.values(read).every(valid) ? null : 'sign_values_invalid';
+}
 
 const TREE_SHRUB_REVIEW_DECISION_KEYS = {
   foliage_fullness: 'foliageFullness',
@@ -88,7 +107,7 @@ const validateReviewDecisions = new Ajv().compile({
 });
 
 // Validate the signed preview contract used by Generate. The HMAC proves only
-// that these photo-model scores and observations came from this server's
+// that these photo-model signs and observations came from this server's
 // preview for this service and photo-set hash. It never converts a visual
 // signal into a technician-confirmed pest, disease, deficiency, or diagnosis.
 function validateTreeShrubReviewForReport(review, { serviceId } = {}) {
@@ -104,12 +123,8 @@ function validateTreeShrubReviewForReport(review, { serviceId } = {}) {
   if (!/^[a-f0-9]{64}$/.test(String(review.signature))) return invalid('signature_invalid');
   if (typeof review.observations !== 'string') return invalid('observations_invalid');
 
-  const scores = review.scores;
-  if (Object.prototype.toString.call(scores) !== '[object Object]') return invalid('scores_invalid');
-  if (Object.keys(scores).sort().join('|') !== TREE_SHRUB_REVIEW_SCORE_KEYSET) return invalid('score_keys_invalid');
-  if (!TREE_SHRUB_REVIEW_SCORE_KEYS.every((key) => (
-    Number.isFinite(scores[key]) && scores[key] >= 0 && scores[key] <= 100
-  ))) return invalid('score_values_invalid');
+  const problem = reviewedReadProblem(review);
+  if (problem) return invalid(problem);
 
   const decisions = review.decisions;
   if (!validateReviewDecisions(decisions)
@@ -118,7 +133,7 @@ function validateTreeShrubReviewForReport(review, { serviceId } = {}) {
   }
 
   const expected = treeShrubReviewSignature(
-    scores,
+    reviewedRead(review),
     scoredCount,
     serviceId,
     review.photosHash,
@@ -126,41 +141,34 @@ function validateTreeShrubReviewForReport(review, { serviceId } = {}) {
   );
   if (review.signature !== expected) return invalid('signature_mismatch');
 
-  const hiddenScoreKeys = new Set(decisions
+  const hiddenSigns = new Set(decisions
     .filter((decision) => decision.action === 'hidden')
     .map((decision) => TREE_SHRUB_REVIEW_DECISION_KEYS[decision.key]));
-  const includedScores = {};
-  // The original overall includes every category, including a hidden false
-  // read. Omit that aggregate whenever anything was hidden rather than
-  // presenting a score still influenced by the rejected signal.
-  const includedKeys = hiddenScoreKeys.size
-    ? TREE_SHRUB_REVIEW_SCORE_KEYS.filter((key) => key !== 'overallScore' && !hiddenScoreKeys.has(key))
-    : TREE_SHRUB_REVIEW_SCORE_KEYS;
-  for (const key of includedKeys) includedScores[key] = scores[key];
+  const signs = signWords(reviewedRead(review));
+  for (const key of hiddenSigns) delete signs[key];
 
   const grounding = {
     source: 'reviewed_photo_signals',
-    scores: includedScores,
+    signs,
     scoredCount,
     photoCount,
     photosHash: review.photosHash,
     // Any hidden signal can make the aggregate prose contradict the
     // technician's review, so drop it whole.
-    observations: hiddenScoreKeys.size ? '' : review.observations.trim(),
-    hasHidden: hiddenScoreKeys.size > 0,
+    observations: hiddenSigns.size ? '' : review.observations.trim(),
+    hasHidden: hiddenSigns.size > 0,
   };
   if (techFindingsCopyLive()) {
     // GATE_TS_TECH_FINDINGS_COPY: the writer also hears the technician's own
-    // confirmed / edited findings. An edited category's photo-read score and the
+    // confirmed / edited findings. An edited category's photo-read sign and the
     // aggregate prose (written from the read the edit replaces) stay out.
     // Normalized: an edit with nothing printable left reads as a hide, so its
-    // score goes like any hide's.
+    // sign goes like any hide's.
     const techFindings = normalizeTechFindings(decisions);
     const replaced = techFindings.filter((f) => f.action === 'hidden' || editText(f));
-    for (const f of replaced) delete grounding.scores[TREE_SHRUB_REVIEW_DECISION_KEYS[f.key]];
+    for (const f of replaced) delete grounding.signs[TREE_SHRUB_REVIEW_DECISION_KEYS[f.key]];
     if (replaced.length) {
       grounding.hasHidden = grounding.hasHidden || techFindings.some((f) => f.action === 'hidden');
-      delete grounding.scores.overallScore;
       grounding.observations = '';
     }
     grounding.techFindings = techFindings;
@@ -180,6 +188,25 @@ const VISION_MAX_OUTPUT_TOKENS = 2048; // thinking/reasoning spend counts agains
 const SEVERITY_DISPLAY = { none: 95, minor: 75, moderate: 50, severe: 20 };
 const SEVERITY_INDEX = { none: 0, minor: 1, moderate: 2, severe: 3 };
 const SEVERITY_REVERSE = ['none', 'minor', 'moderate', 'severe'];
+
+// The two leaf signs reach the report's "watch" copy ("minor thinning") at minor; its "needs attention" copy
+// ("noticeable bare stems") starts at moderate.
+const LEAF_DISPLAY = { ...SEVERITY_DISPLAY, minor: 62 };
+const LEAF_SIGN_KEYS = new Set(['foliageFullness', 'leafColorVigor']);
+
+// A visit's signs in words. A number is an older signed preview's reading: it becomes the word whose report
+// band it was reviewed in.
+function signWord(value, key) {
+  if (Object.hasOwn(SEVERITY_INDEX, value)) return value;
+  const n = tsScoreValue(value);
+  if (n == null) return null;
+  const floors = LEAF_SIGN_KEYS.has(key) ? [70, 55, 35] : [85, 70, 35];
+  return SEVERITY_REVERSE[floors.findIndex((floor) => n >= floor)] || 'severe';
+}
+const signWords = (read) => Object.fromEntries(SIGN_KEYS.map((key) => [key, signWord(read?.[key], key)]));
+// The report's copy tables are banded, so a word stands in at its band. In memory only: never
+// stored, sent or shown.
+const signBands = (signs) => Object.fromEntries(SIGN_KEYS.map((key) => [key, (LEAF_SIGN_KEYS.has(key) ? LEAF_DISPLAY : SEVERITY_DISPLAY)[signs?.[key]] ?? null]));
 
 // Shortest observation paragraph accepted as a real read. The prompt asks for
 // 2-3 homeowner sentences; 20 characters is below any real sentence and above
@@ -203,10 +230,20 @@ const VISION_RESULT_SCHEMA = {
   observations: { kind: 'text', minLength: OBSERVATIONS_MIN_LENGTH },
 };
 
+// A visit's read names what is visible and rates nothing (owner 2026-12-22: no score of any kind).
+// Photo ID and the staff photo assessment keep the read above.
+const { foliage_fullness: _fullness, leaf_color_vigor: _vigor, ...SHARED_RESULT_FIELDS } = VISION_RESULT_SCHEMA;
+const VISIT_RESULT_SCHEMA = {
+  thin_foliage: { kind: 'severity', values: SEVERITY_REVERSE },
+  off_color_foliage: { kind: 'severity', values: SEVERITY_REVERSE },
+  ...SHARED_RESULT_FIELDS,
+};
+
 const schemaFieldsOfKind = (kind) => Object.keys(VISION_RESULT_SCHEMA)
   .filter((field) => VISION_RESULT_SCHEMA[field].kind === kind);
 const NUMERIC_SCORE_FIELDS = schemaFieldsOfKind('score');
 const SEVERITY_SCORE_FIELDS = schemaFieldsOfKind('severity');
+const LEAF_SIGN_FIELDS = ['thin_foliage', 'off_color_foliage'];
 
 // Per-kind rendering of a schema field in the prompt's JSON block, and the
 // per-kind validator for a provider's value. Every kind in the schema has one
@@ -230,11 +267,11 @@ const SCHEMA_VALIDATORS = {
   text: (value, spec) => typeof value === 'string' && value.trim().length >= spec.minLength,
 };
 
-const VISION_JSON_SHAPE = `{\n${Object.entries(VISION_RESULT_SCHEMA)
+const jsonShape = (schema) => `{\n${Object.entries(schema)
   .map(([field, spec]) => `  "${field}": ${SCHEMA_PROMPT_SHAPES[spec.kind](spec)}`)
   .join(',\n')}\n}`;
 
-const VISION_PROMPT = `You are a tree & shrub (landscape ornamental) plant-health assessment tool for a professional lawn & pest company in Southwest Florida. Analyze the provided photo of shrubs, hedges, palms, trees, or landscape beds and return ONLY a JSON object with the scores below. Base your analysis strictly on what is visible.
+const buildVisionPrompt = ({ fields, leafTells, rule, schema }) => `You are a tree & shrub (landscape ornamental) plant-health assessment tool for a professional lawn & pest company in Southwest Florida. Analyze the provided photo of shrubs, hedges, palms, trees, or landscape beds and return ONLY a JSON object with the ${fields} below. Base your analysis strictly on what is visible.
 
 You flag SIGNALS, never a confirmed diagnosis. Report pest-pressure and disease-like SIGNALS — never assert an "infestation" or a confirmed "disease".
 
@@ -251,17 +288,29 @@ DO NOT FLAG NORMAL PLANT ANATOMY. Many palms carry a natural reddish-brown wooll
 "A nutrient-related pattern" or "some pest activity" is too vague to act on — say WHICH one the pattern is consistent with, while keeping it a signal, not a confirmed diagnosis.
 
 Agronomic tells to weigh:
-- Foliage fullness: dense, full canopy with even coverage scores high; thin/sparse areas, bare stems, hedge gaps, or dieback score low.
-- Leaf color & vigor: vibrant, even color and healthy new growth score high; yellowing, browning, bronzing, pale new growth, dull/uneven color, or leaf scorch score low.
+${leafTells}
 - Pest-pressure SIGNALS: chewed leaves, stippling, webbing, scale-like bumps, sooty mold, whitefly-like residue, or distorted growth.
 - Disease / leaf-spot SIGNALS: leaf spots, blight-like patterns, mildew-like residue, blackened foliage, spotting clusters, or disease-like discoloration.
 - Water / heat / mechanical stress: wilt, crispy leaf margins, leaf drop, sun scorch, over-pruning, hedge scalping, broken branches, storm/mechanical damage, or standing water / wet-bed clues.
 
-Write "observations" as ONE concise, plain-English paragraph for a homeowner — 2-3 sentences, no contradictions, no lists.
+Write "observations" as ONE concise, plain-English paragraph for a homeowner — 2-3 sentences, no contradictions, no lists.${rule}
 
 Return this exact JSON structure and nothing else — no markdown, no backticks, no preamble:
-${VISION_JSON_SHAPE}`;
-
+${jsonShape(schema)}`;
+const VISION_PROMPT = buildVisionPrompt({
+  fields: 'scores',
+  leafTells: `- Foliage fullness: dense, full canopy with even coverage scores high; thin/sparse areas, bare stems, hedge gaps, or dieback score low.
+- Leaf color & vigor: vibrant, even color and healthy new growth score high; yellowing, browning, bronzing, pale new growth, dull/uneven color, or leaf scorch score low.`,
+  rule: '',
+  schema: VISION_RESULT_SCHEMA,
+});
+const VISIT_PROMPT = buildVisionPrompt({
+  fields: 'fields',
+  leafTells: `- Thin foliage: thin or sparse areas, bare stems, hedge gaps, or dieback. "none" when the canopy is full and even.
+- Off-color foliage: yellowing, browning, bronzing, pale new growth, dull or uneven color, or leaf scorch. "none" when the color is even and healthy.`,
+  rule: ' Never rate the plants: no number, percent, grade or overall verdict.',
+  schema: VISIT_RESULT_SCHEMA,
+});
 
 function num(v) {
   if (v === null || v === undefined || v === '') return null;
@@ -300,7 +349,7 @@ function normalizeTreeShrubScores(parsed) {
     const v = parsed[field];
     if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) parsed[field] = Number(v);
   }
-  for (const field of SEVERITY_SCORE_FIELDS) {
+  for (const field of [...SEVERITY_SCORE_FIELDS, ...LEAF_SIGN_FIELDS]) {
     if (typeof parsed[field] === 'string') parsed[field] = parsed[field].trim().toLowerCase();
   }
   // GATE_TS_LIGHTING: the light answer becomes a closed word (a missing or invalid
@@ -314,9 +363,9 @@ function normalizeTreeShrubScores(parsed) {
 // (which decides the Claude fallback) and the admin lane's completeness gate
 // can never disagree about what a valid reply is. Every schema field must be
 // present and valid, including a real observations paragraph.
-function isValidTreeShrubScores(parsed) {
+function isValidTreeShrubScores(parsed, schema = VISION_RESULT_SCHEMA) {
   if (!parsed || typeof parsed !== 'object') return false;
-  return Object.entries(VISION_RESULT_SCHEMA)
+  return Object.entries(schema)
     .every(([field, spec]) => SCHEMA_VALIDATORS[spec.kind](parsed[field], spec));
 }
 
@@ -337,6 +386,19 @@ function toCategoryScores(raw = {}) {
   };
 }
 
+// The merged read of a visit's photos → its signs in words.
+function visitSigns(raw = {}) {
+  const worse = [raw.water_heat_stress, raw.pruning_mechanical].map(normalizeSeverity)
+    .sort((a, b) => SEVERITY_INDEX[b] - SEVERITY_INDEX[a])[0];
+  return {
+    foliageFullness: normalizeSeverity(raw.thin_foliage),
+    leafColorVigor: normalizeSeverity(raw.off_color_foliage),
+    pestActivity: normalizeSeverity(raw.pest_signals),
+    diseaseLeafSpot: normalizeSeverity(raw.disease_signals),
+    waterHeatStress: worse,
+  };
+}
+
 // Weighted overall — foliage + color carry the "is it thriving" read; the three
 // signal categories pull it down when present. Average of available categories.
 function calculateOverall(scores = {}) {
@@ -344,15 +406,6 @@ function calculateOverall(scores = {}) {
     .map((k) => num(scores[k])).filter((v) => v != null);
   if (!vals.length) return null;
   return Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
-}
-
-// The typed form's landscape_condition suggested from the preview's 0-100
-// overall, on the same 85/70/55 bands the customer report uses. Only the four
-// score-derivable options are ever suggested — Declining / Recovering need
-// visit history — and a visit with no score suggests nothing.
-const LANDSCAPE_CONDITION_BY_BAND = { strong: 'Excellent', healthy: 'Good', watch: 'Fair', needs_attention: 'Poor' };
-function suggestLandscapeCondition(overallScore) {
-  return LANDSCAPE_CONDITION_BY_BAND[scoreStatus(overallScore)] || null;
 }
 
 // ── Vision API calls (mirror lawn-assessment.js) ────────────────────────────────
@@ -363,16 +416,16 @@ function suggestLandscapeCondition(overallScore) {
 // The watch list (GATE_TS_WATCH_LIST) is NEVER in this prompt: the main read
 // writes the observations that reach customer copy, so it depends only on the
 // tech-findings gate. Watch signals come from their own call (readWatchSignals).
-function visionPromptText() {
+function visionPromptText({ visit = false } = {}) {
   // GATE_TS_LIGHTING: the same prompt plus the light ask; gate off = the text below, unchanged.
-  const prompt = techFindingsPromptText();
+  const prompt = techFindingsPromptText(visit ? VISIT_PROMPT : VISION_PROMPT);
   return tsLighting.lightingLive() ? tsLighting.withLightPrompt(prompt) : prompt;
 }
-function techFindingsPromptText() {
-  if (!techFindingsCopyLive()) return VISION_PROMPT;
+function techFindingsPromptText(base) {
+  if (!techFindingsCopyLive()) return base;
   const rule = `${PALM_CROWN_PROMPT_RULE} In "observations", never call a palm's crown, spear leaf or newest fronds healthy, fine or normal; if only the crown is in view, say it is not clearly visible.`;
   const marker = 'Return this exact JSON structure';
-  return VISION_PROMPT.replace(marker, `${rule}\n\n${marker}`);
+  return base.replace(marker, `${rule}\n\n${marker}`);
 }
 
 // GATE_TS_WATCH_LIST read at call time (strict opt-in, dark by default).
@@ -385,22 +438,23 @@ function watchListLive() {
 function activeWatchMonth(month) {
   return watchListLive() ? validWatchMonth(month) : null;
 }
-function parseValidTreeShrubRead(json) {
+function parseValidTreeShrubRead(json, schema) {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
   const copy = { ...json };
   normalizeTreeShrubScores(copy);
-  return isValidTreeShrubScores(copy) ? copy : null;
+  return isValidTreeShrubScores(copy, schema) ? copy : null;
 }
 
 // Guarded cross-provider vision chain (owner 2026-12-18 "go neon"):
 // Gemini 4 Neon primary (30s hard cap -> Gemini 3.8 Flash retry) -> GPT-6.2 Sol
 // cross-provider backup via shared dispatchWithFallback (preserving circuit
 // breaker, call ledger, and schema-validation retry semantics).
-async function callVisionChain(base64Image, mimeType) {
+async function callVisionChain(base64Image, mimeType, { visit = false } = {}) {
+  const schema = visit ? VISIT_RESULT_SCHEMA : VISION_RESULT_SCHEMA;
   const policy = MODELS.TEXT_POLICIES.treeShrubAssessment;
   try {
     const outcome = await dispatchWithFallback(policy, {
-      text: visionPromptText(),
+      text: visionPromptText({ visit }),
       images: [{ data: base64Image, mimeType: mimeType || 'image/jpeg' }],
       jsonMode: true,
       maxTokens: VISION_MAX_OUTPUT_TOKENS,
@@ -409,7 +463,7 @@ async function callVisionChain(base64Image, mimeType) {
       timeoutMs: VISION_READ_TIMEOUT_MS,
       laneId: 'tree_shrub',
     }, {
-      validate: (candidate) => (parseValidTreeShrubRead(candidate.json) ? null : 'schema_invalid:tree_shrub'),
+      validate: (candidate) => (parseValidTreeShrubRead(candidate.json, schema) ? null : 'schema_invalid:tree_shrub'),
       reserveFallbackBudget: true,
       hardDeadline: true,
       ...fastFlashRetryOptions(policy),
@@ -418,7 +472,7 @@ async function callVisionChain(base64Image, mimeType) {
       logger.warn(`[tree-shrub-assessment] vision chain unavailable (${(outcome && outcome.reason) || 'error'})`);
       return { gemini: null, openai: null, claude: null };
     }
-    const parsed = parseValidTreeShrubRead(outcome.json);
+    const parsed = parseValidTreeShrubRead(outcome.json, schema);
     if (!parsed) {
       logger.warn('[tree-shrub-assessment] vision chain response failed schema validation');
       return { gemini: null, openai: null, claude: null };
@@ -583,7 +637,7 @@ function isCompleteVisionResult(result) {
  */
 async function analyzePhoto(base64Image, mimeType = 'image/jpeg', options = {}) {
   const watchMonth = activeWatchMonth(options && options.month);
-  const mainRead = () => callVisionChain(base64Image, mimeType);
+  const mainRead = () => callVisionChain(base64Image, mimeType, { visit: options?.visit === true });
   if (!watchMonth) {
     const { gemini, openai, claude } = await mainRead();
     const fallback = openai || claude;
@@ -604,7 +658,7 @@ async function analyzePhoto(base64Image, mimeType = 'image/jpeg', options = {}) 
 
 // ── Tech-facing findings (exception-based closeout) ─────────────────────────────
 
-const { buildTreeShrubVisualCategories, scoreStatus } = require('./service-report/tree-shrub-visual-categories');
+const { buildTreeShrubVisualCategories } = require('./service-report/tree-shrub-visual-categories');
 
 // Per-category tech-facing copy for a FLAGGED (watch/attention) signal. Stays in
 // "signals" language — the tech confirms before we ever assert a pest/disease.
@@ -703,7 +757,7 @@ function buildCustomerTreeShrubReport(assessmentLike = {}) {
   };
 }
 
-// ── Scoring + persistence (auto-score at completion) ────────────────────────────
+// ── Reading + persistence (at completion, when no reviewed preview came with it) ────────────────────────────
 
 // Merge several per-photo raw composites into ONE assessment-level raw result.
 // Numeric fields (foliage/color) average; signal severities take the WORST across
@@ -721,7 +775,14 @@ function mergePhotoComposites(composites = []) {
     const worst = Math.max(...list.map((c) => SEVERITY_INDEX[normalizeSeverity(c[f])]));
     merged[f] = SEVERITY_REVERSE[worst];
   }
-  merged.observations = (list.map((c) => (c.observations || '').trim()).find(Boolean)) || '';
+  for (const f of LEAF_SIGN_FIELDS.filter((field) => list.some((c) => c[field] != null))) {
+    merged[f] = SEVERITY_REVERSE[Math.max(...list.map((c) => SEVERITY_INDEX[normalizeSeverity(c[f])]))];
+  }
+  // The signs above are the worst of any photo, so a visit's paragraph comes from a photo that shows all of them, or
+  // is left out: a clean overview's "full and even" must not sit beside "bare stems". Photo ID keeps the first.
+  const showsAll = (c) => [...SEVERITY_SCORE_FIELDS, ...LEAF_SIGN_FIELDS].every((f) => normalizeSeverity(c[f]) === merged[f]);
+  const told = merged.thin_foliage ? list.filter(showsAll) : list;
+  merged.observations = (told.map((c) => (c.observations || '').trim()).find(Boolean)) || '';
   // GATE_TS_LIGHTING: `light` (the visit's) and `photo_lights` (each scored photo's,
   // in order). Absent while the gate is off or when no photo carried a read.
   Object.assign(merged, tsLighting.lightFromComposites(list));
@@ -729,17 +790,18 @@ function mergePhotoComposites(composites = []) {
 }
 
 /**
- * Score a tree_shrub visit's photos with dual-vision and persist a
+ * Read a tree_shrub visit's photos and persist a
  * tree_shrub_assessments row (+ per-photo rows). Decoupled from storage: the caller
  * injects `loadImage(photo) → { base64, mimeType }` so this is unit-testable and the
- * S3 fetch lives in the route. Best-effort: returns null (never throws) so a scoring
+ * S3 fetch lives in the route. The row says what was seen in words; its score columns stay
+ * empty (owner 2026-12-22). Best-effort: returns null (never throws) so a read
  * hiccup can never break visit completion.
  *
  * @param {object}   input.service     { id (service_record_id), customer_id, service_id|scheduled_service_id, technician_id, service_date }
  * @param {Array}    input.photos      [{ s3Key|url, caption, zone, takenAt, qualityScore }]
  * @param {function} input.loadImage   async (photo) => { base64, mimeType } | null
  * @param {boolean}  [input.autoConfirm=true]  confirm into the report immediately (copy is signal-safe); pest/disease stay "signals" until tech-confirmed
- * @returns {Promise<{assessmentId, scores}|null>}
+ * @returns {Promise<{assessmentId, signs}|null>}
  */
 // Idempotency guard: a completion can resume after the durable commit (e.g. a later
 // SMS/PDF side effect fails), re-running the fire-and-forget scoring block. Without
@@ -771,30 +833,25 @@ async function scoreAndStoreTreeShrubAssessment({
     const existing = await findExistingAssessment(service, knex);
     if (existing) return { assessmentId: existing, alreadyExists: true };
 
-    // Score each photo (parallel); keep the raw composite + its category scores.
+    // Read each photo (parallel); keep the raw composite + its signs.
     const scored = await Promise.all(photos.map(async (photo) => {
       try {
         const img = await loadImage(photo);
         if (!img || !img.base64) return null;
-        const result = await analyze(img.base64, img.mimeType || 'image/jpeg');
+        const result = await analyze(img.base64, img.mimeType || 'image/jpeg', { visit: true });
         if (!result || !result.composite) return null;
-        return { photo, raw: result.composite, scores: toCategoryScores(result.composite) };
+        return { photo, raw: result.composite, signs: visitSigns(result.composite) };
       } catch { return null; }
     }));
     const ok = scored.filter(Boolean);
     if (!ok.length) return null; // nothing scored → don't create an empty assessment
 
     const mergedRaw = mergePhotoComposites(ok.map((s) => s.raw));
-    const scores = toCategoryScores(mergedRaw);
-    const overall = calculateOverall(scores);
+    const signs = visitSigns(mergedRaw);
 
-    // Best photo: highest per-photo overall, else the first.
-    let bestIdx = 0;
-    let bestOverall = -1;
-    ok.forEach((s, i) => {
-      const o = calculateOverall(s.scores);
-      if (o != null && o > bestOverall) { bestOverall = o; bestIdx = i; }
-    });
+    // Best photo: the one showing the fewest signs, else the first.
+    const signLoad = (read) => SIGN_KEYS.reduce((sum, key) => sum + SEVERITY_INDEX[read.signs[key]], 0);
+    const best = ok.reduce((a, b) => (signLoad(b) < signLoad(a) ? b : a));
 
     const now = new Date();
     const [inserted] = await knex('tree_shrub_assessments').insert({
@@ -805,15 +862,9 @@ async function scoreAndStoreTreeShrubAssessment({
       service_date: service.service_date || now,
       season: season || null,
       photos: JSON.stringify(photos.map((p) => ({ url: p.url || null, s3_key: p.s3Key || p.s3_key || null, caption: p.caption || null }))),
-      composite_scores: JSON.stringify(mergedRaw),
-      foliage_fullness: scores.foliageFullness,
-      leaf_color_vigor: scores.leafColorVigor,
-      pest_activity: scores.pestActivity,
-      disease_leaf_spot: scores.diseaseLeafSpot,
-      water_heat_stress: scores.waterHeatStress,
-      overall_score: overall,
-      observations: mergedRaw.observations || '',
-      ai_summary: mergedRaw.observations || '',
+      composite_scores: JSON.stringify(storedRead(signs, [], mergedRaw)),
+      observations: printableObservations(mergedRaw.observations),
+      ai_summary: printableObservations(mergedRaw.observations),
       confirmed_by_tech: !!autoConfirm,
       confirmed_at: autoConfirm ? now : null,
     }).returning('id');
@@ -828,19 +879,14 @@ async function scoreAndStoreTreeShrubAssessment({
       caption: s.photo.caption || null,
       zone: s.photo.zone || null,
       photo_order: i,
-      foliage_fullness: s.scores.foliageFullness,
-      leaf_color_vigor: s.scores.leafColorVigor,
-      pest_activity: s.scores.pestActivity,
-      disease_leaf_spot: s.scores.diseaseLeafSpot,
-      water_heat_stress: s.scores.waterHeatStress,
-      observations: s.raw.observations || '',
+      observations: printableObservations(s.raw.observations),
       quality_score: s.photo.qualityScore ?? 50,
-      is_best_photo: i === bestIdx,
+      is_best_photo: s === best,
       customer_visible: true,
       taken_at: s.photo.takenAt || null,
     }).catch(() => null)));
 
-    return { assessmentId, scores, overallScore: overall };
+    return { assessmentId, signs };
   } catch (err) {
     logger.error(`[tree-shrub-assessment] scoreAndStore failed: ${err.message}`);
     return null;
@@ -882,32 +928,35 @@ function applyReviewDecisions(scores = {}, decisions = []) {
   return { scores: s, hasHidden };
 }
 
-// The reviewed path's composite_scores: the AI scores and the tech's decisions.
-// GATE_TS_LIGHTING: `light` is the verified light the signed preview carried
-// (verifiedLightFromReview); absent, the stored object is exactly {ai, reviewed}.
-function reviewedCompositeScores(scores, decisions, light) {
+// The read's paragraph prints on the report, so it is kept only when it passes the customer copy screen and rates nothing.
+const printableObservations = (text) => (customerCopyViolations(text).length || ratesAnything(text || '') ? '' : text || '');
+
+// What a visit's row keeps of its read: the signs in words and the tech's decisions.
+// GATE_TS_LIGHTING: `light` carries the visit's light and each photo's (the signed preview's
+// verified read, or the merged composite); absent, the stored object is exactly {signs, reviewed}.
+function storedRead(signs, decisions, light) {
   return {
-    ai: scores,
+    signs,
     reviewed: decisions || [],
-    ...(light ? { light: light.light, photo_lights: light.photo_lights } : {}),
+    ...(light?.light ? { light: light.light, photo_lights: light.photo_lights } : {}),
   };
 }
 
 /**
  * Persist a tree_shrub assessment from a TECH-REVIEWED closeout (the AI already
- * scored the photos at the preview step, so this does NOT call vision again). The
- * tech's confirm/hide/edit decisions are applied to the scores. Best-effort.
+ * read the photos at the preview step, so this does NOT call vision again). The
+ * tech's decisions are kept beside the signs. No score is stored. Best-effort.
  *
  * @param {object} input.service     same shape as scoreAndStoreTreeShrubAssessment
- * @param {object} input.scores      the AI preview scores { foliageFullness, ... }
+ * @param {object} input.read        the signed preview's read { foliageFullness, ... } (reviewedRead)
  * @param {Array}  input.decisions   [{ key, action:'monitor'|'confirmed'|'hidden', detail }]
  * @param {Array}  input.photos      uploaded photo rows [{ s3_key, url, caption, zone, qualityScore }]
  * @param {string} [input.observations]
- * @returns {Promise<{assessmentId, scores}|null>}
+ * @returns {Promise<{assessmentId, signs}|null>}
  */
 async function storeTreeShrubAssessmentFromReview({
   service = {},
-  scores = {},
+  read = {},
   decisions = [],
   photos = [],
   observations = '',
@@ -919,14 +968,14 @@ async function storeTreeShrubAssessmentFromReview({
     if (!service.customer_id) return null;
     const existing = await findExistingAssessment(service, knex);
     if (existing) return { assessmentId: existing, alreadyExists: true };
-    const { scores: final, hasHidden } = applyReviewDecisions(scores, decisions);
-    const overall = hasHidden ? null : calculateOverall(final);
+    const signs = signWords(read);
+    const { hasHidden } = applyReviewDecisions(signs, decisions);
     const now = new Date();
 
     // If the tech HID any finding, the AI free-text observation was generated from
     // signals that include the hidden one — drop it so the photo summary can't
     // contradict the hide. The deterministic diagnosis/insight copy still carries the report.
-    const safeObs = hasHidden ? '' : (observations || '');
+    const safeObs = hasHidden ? '' : printableObservations(observations);
 
     const [inserted] = await knex('tree_shrub_assessments').insert({
       customer_id: service.customer_id,
@@ -935,13 +984,7 @@ async function storeTreeShrubAssessmentFromReview({
       service_record_id: service.id || null,
       service_date: service.service_date || now,
       season: season || null,
-      composite_scores: JSON.stringify(reviewedCompositeScores(scores, decisions, light)),
-      foliage_fullness: num(final.foliageFullness),
-      leaf_color_vigor: num(final.leafColorVigor),
-      pest_activity: num(final.pestActivity),
-      disease_leaf_spot: num(final.diseaseLeafSpot),
-      water_heat_stress: num(final.waterHeatStress),
-      overall_score: overall,
+      composite_scores: JSON.stringify(storedRead(signs, decisions, light)),
       observations: safeObs,
       ai_summary: safeObs,
       // Closeout review keeps signal language — never a formal confirmed diagnosis.
@@ -966,55 +1009,60 @@ async function storeTreeShrubAssessmentFromReview({
       customer_visible: true,
     }).catch(() => null)));
 
-    return { assessmentId, scores: final };
+    return { assessmentId, signs };
   } catch (err) {
     logger.error(`[tree-shrub-assessment] storeFromReview failed: ${err.message}`);
     return null;
   }
 }
 
+// The tech's cards for a visit: the shared finding copy, with no number on a card.
+function visitTechFindings(signs, observations) {
+  const review = buildTreeShrubTechFindings({ scores: signBands(signs), observations });
+  return { ...review, findings: review.findings.map(({ score: _band, ...finding }) => finding) };
+}
+
 /**
- * Score photos for the closeout PREVIEW (no persistence). Returns the merged
- * scores + the tech-facing findings the closeout UI renders. Decoupled from storage
+ * Read photos for the closeout PREVIEW (no persistence). Returns the merged
+ * signs + the tech-facing findings the closeout UI renders. Decoupled from storage
  * via the injected loadImage; analyze is injectable for tests.
  *
- * @returns {Promise<{ scores, aiSummary, suggestedCustomerAction, findings }|null>}
+ * @returns {Promise<{ signs, aiSummary, suggestedCustomerAction, findings }|null>}
  */
 async function previewTreeShrubAssessment({
   photos = [], loadImage, analyze = analyzePhoto, month = null,
 } = {}) {
   if (!Array.isArray(photos) || !photos.length || typeof loadImage !== 'function') return null;
   // GATE_TS_WATCH_LIST: the visit's month. Off or invalid = analyze is called
-  // with exactly the two arguments it always was.
+  // for the main read alone.
   const watchMonth = activeWatchMonth(month);
   const reads = (await Promise.all(photos.map(async (photo) => {
     try {
       const img = await loadImage(photo);
       if (!img || !img.base64) return null;
-      const result = watchMonth
-        ? await analyze(img.base64, img.mimeType || 'image/jpeg', { month: watchMonth })
-        : await analyze(img.base64, img.mimeType || 'image/jpeg');
+      const result = await analyze(img.base64, img.mimeType || 'image/jpeg', {
+        visit: true, ...(watchMonth ? { month: watchMonth } : {}),
+      });
       return result && result.composite ? { composite: result.composite, watchSignals: result.watchSignals } : null;
     } catch { return null; }
   }))).filter(Boolean);
   const composites = reads.map((read) => read.composite);
   if (!composites.length) return null;
   const mergedRaw = mergePhotoComposites(composites);
-  const scores = toCategoryScores(mergedRaw);
-  scores.overallScore = calculateOverall(scores);
+  const signs = visitSigns(mergedRaw);
   // scoredCount/photoCount let the completion handler detect a preview that skipped a
-  // photo (a vision call failed) and fall back to server re-scoring of the full set.
+  // photo (a vision call failed) and fall back to a server re-read of the full set.
   return {
-    scores,
-    observations: mergedRaw.observations || '',
+    signs,
+    observations: printableObservations(mergedRaw.observations),
     scoredCount: composites.length,
     photoCount: photos.length,
     // GATE_TS_LIGHTING: each scored photo's light read; the route signs it, the
     // client hands it back at Generate. Absent while the gate is off.
     ...(mergedRaw.photo_lights ? { photoLights: mergedRaw.photo_lights } : {}),
-    ...buildTreeShrubTechFindings({ scores, observations: mergedRaw.observations }),
+    ...visitTechFindings(signs, mergedRaw.observations),
     // GATE_TS_WATCH_LIST: the signals any photo showed, in list order. Carried
-    // for the sheet only; no score reads it.
+    // for the sheet only.
     ...(watchMonth ? {
       watchSignals: normalizeWatchSignals(reads.flatMap((read) => read.watchSignals || []), watchMonth),
       // True only when every scored photo's watch read answered: the sheet
@@ -1048,7 +1096,8 @@ function formatAssessmentScores(row) {
   }
   // Reapply stored decisions for older assessments whose hidden metrics were
   // saved as healthy scores. This also governs every historical trend point.
-  const { scores, hasHidden } = applyReviewDecisions({
+  // A visit row written since 2026-12-23 keeps words and no score; its bands stand in, in memory.
+  const { scores, hasHidden } = applyReviewDecisions(composite?.signs ? signBands(composite.signs) : {
     foliageFullness: tsScoreValue(row.foliage_fullness),
     leafColorVigor: tsScoreValue(row.leaf_color_vigor),
     pestActivity: tsScoreValue(row.pest_activity),
@@ -1089,14 +1138,6 @@ async function buildTreeShrubAssessmentReportData(service, serviceLine, knex = d
   const assessment = await loadLinkedTreeShrubAssessment(service, knex);
   if (!assessment) return null;
 
-  // Trend: all confirmed assessments up to and including this one.
-  const allRows = await knex('tree_shrub_assessments')
-    .where({ customer_id: service.customer_id, confirmed_by_tech: true })
-    .orderBy('service_date', 'asc').orderBy('created_at', 'asc')
-    .catch(() => []);
-  const idx = allRows.findIndex((r) => String(r.id) === String(assessment.id));
-  const historyRows = idx >= 0 ? allRows.slice(0, idx + 1) : allRows;
-
   const photoRows = await knex('tree_shrub_assessment_photos')
     .where({ assessment_id: assessment.id, customer_visible: true })
     .orderBy('is_best_photo', 'desc').orderBy('quality_score', 'desc').orderBy('photo_order', 'asc')
@@ -1118,37 +1159,15 @@ async function buildTreeShrubAssessmentReportData(service, serviceLine, knex = d
   const visiblePhotos = photos.filter((p) => p.url);
 
   // GATE_TS_TECH_FINDINGS_COPY: a visit whose preview was rejected and re-scored
-  // keeps its hide decisions only in the service record's frozen findings, so
-  // history applies each visit's own (one read, current visit included).
+  // keeps its hide decisions only in the service record's frozen findings.
   const gateOn = techFindingsCopyLive();
-  const frozenByRecord = gateOn ? await loadFrozenTechFindingsByRecord(historyRows, knex) : null;
-  // The read FAILED (not "no decisions"): an earlier visit's hides are unknown,
-  // so its scores are withheld rather than republished, and the artifact is
-  // flagged so no PDF caches it. The current visit's own decisions are in the
-  // service record the report builder already holds.
+  const frozenByRecord = gateOn ? await loadFrozenTechFindingsByRecord([assessment], knex) : null;
+  // The read FAILED (not "no decisions"): the artifact is flagged so no PDF caches it.
   const techFindingsUnavailable = gateOn && frozenByRecord === null;
-  const withFrozenHides = (row, formatted) => {
-    if (!gateOn) return formatted;
-    if (techFindingsUnavailable) return String(row.id) === String(assessment.id) ? formatted : withholdScores(formatted);
-    return hideFrozenFindingsInScores(formatted, frozenByRecord.get(String(row.service_record_id)));
-  };
-  const scores = withFrozenHides(assessment, formatAssessmentScores(assessment));
-  // GATE_TS_LIGHTING (read at call time): each history point also carries the
-  // light its visit was read in, and the payload says the color trend must be
-  // judged against it (buildTrends). Gate off: the points and payload are as before.
-  const lightAware = tsLighting.lightingLive();
-  const trend = historyRows.map((r) => {
-    const s = withFrozenHides(r, formatAssessmentScores(r));
-    return {
-      date: r.service_date,
-      overallScore: s.overallScore,
-      foliageFullness: s.foliageFullness,
-      leafColorVigor: s.leafColorVigor,
-      pestActivity: s.pestActivity,
-      waterHeatStress: s.waterHeatStress,
-      ...(lightAware ? { light: tsLighting.storedVisitLight(r.composite_scores) } : {}),
-    };
-  });
+  const formatted = formatAssessmentScores(assessment);
+  const scores = frozenByRecord
+    ? hideFrozenFindingsInScores(formatted, frozenByRecord.get(String(assessment.service_record_id)))
+    : formatted;
 
   let plantGroups = [];
   try {
@@ -1161,14 +1180,12 @@ async function buildTreeShrubAssessmentReportData(service, serviceLine, knex = d
     assessmentId: assessment.id,
     assessmentDate: assessment.service_date,
     scores,
-    observations: assessment.observations || '',
-    aiSummary: assessment.ai_summary || null,
+    observations: withoutScoreText(assessment.observations || ''),
+    aiSummary: withoutScoreText(assessment.ai_summary) || null,
     photos: visiblePhotos,
     droppedPhotoCount,
     ...(techFindingsUnavailable ? { techFindingsUnavailable: true } : {}),
     plantGroups,
-    trend,
-    ...(lightAware ? { colorTrendLightAware: true } : {}),
     techConfirmedPest: !!assessment.tech_confirmed_pest,
     techConfirmedDisease: !!assessment.tech_confirmed_disease,
   };
@@ -1187,7 +1204,10 @@ module.exports = {
   isCompleteVisionResult,
   toCategoryScores,
   calculateOverall,
-  suggestLandscapeCondition,
+  reviewedRead,
+  visitSigns,
+  VISIT_PROMPT,
+  VISIT_RESULT_SCHEMA,
   averageScores,
   isValidTreeShrubScores,
   normalizeTreeShrubScores,

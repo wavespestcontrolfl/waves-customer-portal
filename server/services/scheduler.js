@@ -2355,9 +2355,9 @@ function initScheduledJobs() {
   // =========================================================================
   // MONDAY-SATURDAY 7:00AM ET — Weekly buy list (owner 2026-11-27: "once a week
   // look at upcoming appts, and buy for the entire week, based on current
-  // inventory"). Monday: one admin alert per technician with what to buy for the
-  // Monday-Saturday week from that technician's supply store, and an end to last
-  // week's alerts. Tuesday-Saturday: the same run counted from today; it rings
+  // inventory"). Monday: ONE admin alert with each technician's list for the
+  // Monday-Saturday week, what else is low and what cannot be judged, and an end
+  // to last week's alert. Tuesday-Saturday: the same run counted from today; it rings
   // again only when a list grows, and closes an alert with nothing left to buy.
   // Admin notifications only (no gate, no order, no customer message). A failure
   // throws so job_health goes red. A deploy kill retries: a second run the same

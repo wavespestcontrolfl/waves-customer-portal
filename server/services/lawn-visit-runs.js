@@ -1,6 +1,6 @@
 /** Lawn visit provenance, review/confirmation transactions, and delivery ownership. */
 const { randomUUID } = require('crypto');
-const { SCORE_KEYS, confirmScores, runAiScores, calibrationScores } = require('./lawn-visit-scores');
+const { calibrationScores } = require('./lawn-visit-scores');
 const lawnAssessment = require('./lawn-assessment');
 const shotList = require('./lawn-photo-shots');
 const { validateReview } = require('./lawn-visit-review-input');
@@ -38,12 +38,11 @@ function initialReconciliation(assessment, analysis) {
   };
 }
 
-function runRowFor({ assessment, analysis, adjustedScores = null, photoRecords = [] }) {
+function runRowFor({ assessment, analysis, photoRecords = [] }) {
   const usage = billedUsage(analysis);
   const complete = analysis.status === 'complete';
   const response = complete ? analysis : {};
   const whenComplete = (value) => (complete && value ? JSON.stringify(value) : null);
-  const presented = adjustedScores ? Object.fromEntries(SCORE_KEYS.map((key) => [key, adjustedScores[key] ?? null])) : null;
   const context = parseObject(analysis.visionContext);
   return {
     assessment_id: assessment.id,
@@ -61,8 +60,6 @@ function runRowFor({ assessment, analysis, adjustedScores = null, photoRecords =
     photo_quality: JSON.stringify(analysis.photoQuality || []),
     findings: JSON.stringify(response.findings || []),
     severities: whenComplete(analysis.severities),
-    scores_raw: whenComplete(analysis.scores),
-    scores_adjusted: whenComplete(presented),
     // Missing provenance stays NULL; {} means a known, empty prompt context.
     vision_context: context ? JSON.stringify(storedContext(context)) : null,
     technician_notes_present: !!(analysis.technicianNotesPresent || context?.technicianNotes),
@@ -152,11 +149,6 @@ function responseForRun(run) {
     addedDetails: run.added_details == null ? null : array(run.added_details),
     reconciliation: parseObject(run.reconciliation), reviewedAt: run.reviewed_at || null,
     ...(vc?.priorPhotoDate ? { comparedToPriorDate: vc.priorPhotoDate, priorPhotosLightMatched: Boolean(vc.priorPhotosLightMatched) } : {}),
-    // The run's immutable AI read. The technician may change a score before
-    // confirming (owner ruling 2026-10-04); a client shows THIS beside a
-    // changed score, never the mutable assessment row, which a partial save
-    // may already have overwritten with the technician's entry.
-    aiScores: runAiScores(run),
   };
 }
 
@@ -243,8 +235,8 @@ function pickHeroPhotoRow(rows = []) {
 // confirms the visit manually, promote those unrated photos to visible and
 // pick a hero photo so the customer report never ships empty. Photos rated
 // 'poor' on a 'complete' AI run stay hidden.
-async function promoteUnavailablePhotosOnConfirm(trx, assessment, originalRun, confirmed) {
-  if (!confirmed || originalRun?.status !== 'unavailable' || !assessment?.id) return assessment;
+async function promoteUnavailablePhotosOnConfirm(trx, assessment, originalRun) {
+  if (originalRun?.status !== 'unavailable' || !assessment?.id) return assessment;
   const rows = await trx('lawn_assessment_photos')
     .where({ assessment_id: assessment.id })
     .orderBy('photo_order', 'asc');
@@ -269,75 +261,56 @@ async function promoteUnavailablePhotosOnConfirm(trx, assessment, originalRun, c
 }
 
 async function confirmLockedRun(args, customerId, trx) {
-  const { assessmentId, adjustedScores, review, technicianId = null, observationEdit,
-    stressFlags, propertyHistoryEnabled, persistChecks, scoreValue, calculateOverallScore } = args;
+  const { assessmentId, review, technicianId = null, observationEdit,
+    stressFlags, propertyHistoryEnabled, persistChecks } = args;
   const before = await trx('lawn_assessments').where({ id: assessmentId, customer_id: customerId }).forUpdate().first();
   if (!before) throw Object.assign(new Error('Assessment ownership changed'), { status: 409 });
   const originalRun = await trx('lawn_assessment_runs').where({ assessment_id: assessmentId }).forUpdate().first();
   if (!originalRun) throw Object.assign(new Error('Visit assessment run not found'), { status: 409 });
-  // A retry returns the first confirmation, including its review and score
-  // snapshot. Its new payload must never rewrite the completed assessment.
+  // A retry returns the first confirmation, including its review. Its new
+  // payload must never rewrite the completed assessment.
   if (before.confirmed_by_tech) {
-    return { assessment: before, run: originalRun, confirmed: true, alreadyConfirmed: true, missingScores: [] };
+    return { assessment: before, run: originalRun, alreadyConfirmed: true };
   }
-  const decision = confirmScores(before, originalRun, adjustedScores, { scoreValue, calculateOverallScore });
   let { assessment, run } = await reviewRun({
     assessmentId, review, technicianId, observationEdit,
   }, trx);
+  // Confirms the photos and findings. Scores already on the row are left as
+  // they are, and none is written (owner 2026-12-22, "reports without scores").
   const update = {
-    ...decision.finalScores, overall_score: decision.overallScore,
-    confirmed_by_tech: decision.confirmed, updated_at: trx.fn.now(),
-    ...(decision.confirmed ? { confirmed_at: trx.fn.now() } : {}),
-    // Both existing clients also read observations from this JSON snapshot.
-    // A copied adjustedScores.observations is not evidence of an explicit edit.
-    // stress_damage_explicit persists the technician's own Condition entry —
-    // confirmScores reads it back on the next partial save, so an entry
-    // sticks while an auto-derived (never entered) Condition keeps
-    // re-deriving from current components instead of freezing stale (Codex
-    // P1 2026-09-24).
-    adjusted_scores: JSON.stringify({
-      ...parseObject(assessment.adjusted_scores), ...decision.finalScores,
-      stress_damage_explicit: decision.stressExplicit, observations: assessment.observations,
-    }),
+    confirmed_by_tech: true, confirmed_at: trx.fn.now(), updated_at: trx.fn.now(),
+    // Both clients also read observations from this JSON snapshot.
+    adjusted_scores: JSON.stringify({ ...parseObject(assessment.adjusted_scores), observations: assessment.observations }),
     ...(stressFlags !== undefined ? { stress_flags: JSON.stringify(stressFlags) } : {}),
   };
   const priorReconciliation = parseObject(run.reconciliation);
-  const scoreSource = priorReconciliation?.score_source || (decision.calibrationEligible ? null : 'tech');
+  const scoreSource = priorReconciliation?.score_source || (run.status === 'complete' ? null : 'tech');
   const autoResetPreTechBaseline = run.status === 'tech_scored' || scoreSource === 'tech';
-  if (decision.confirmed && !propertyHistoryEnabled) {
+  if (!propertyHistoryEnabled) {
     const baseline = await trx('lawn_assessments').where({ customer_id: customerId, is_baseline: true }).whereNot({ id: assessmentId }).first('id');
     if (!baseline) update.is_baseline = true;
   }
-  assessment = decision.confirmed && propertyHistoryEnabled
+  assessment = propertyHistoryEnabled
     ? await withRunErrorShape(() => lawnAssessment.installConfirmedBaseline(
       { assessmentId, updateData: update, autoResetPreTechBaseline },
       { knex: trx },
     ))
     : (await trx('lawn_assessments').where({ id: assessmentId }).update(update).returning('*'))[0];
-  assessment = await promoteUnavailablePhotosOnConfirm(trx, assessment, originalRun, decision.confirmed);
+  assessment = await promoteUnavailablePhotosOnConfirm(trx, assessment, originalRun);
   if (persistChecks) {
     await persistChecks(assessment, trx);
     assessment = await trx('lawn_assessments').where({ id: assessmentId }).first();
   }
-  if (decision.confirmed) {
-    // Durable input for the later delivery/recovery unit. Never derive a
-    // calibration comparison from a retry's scores or today's mutable row.
-    [run] = await trx('lawn_assessment_runs').where({ id: run.id }).update({
-      reconciliation: JSON.stringify({
-        ...priorReconciliation,
-        confirmation: {
-          final_scores: decision.finalScores, ai_scores: decision.aiScores,
-          calibration_eligible: decision.calibrationEligible,
-          ...(scoreSource ? { score_source: scoreSource } : {}),
-          // Fungus/Thatch keys that hold no reading (alignWithCondition).
-          synthetic_sub_scores: decision.syntheticSubScores,
-          technician_id: technicianId,
-        },
-      }),
-      updated_at: trx.fn.now(),
-    }).returning('*');
-  }
-  return { assessment, run, confirmed: decision.confirmed, alreadyConfirmed: false, missingScores: decision.missing };
+  // Durable input for the later delivery/recovery unit. No score was given, so
+  // there is nothing to calibrate the AI against.
+  [run] = await trx('lawn_assessment_runs').where({ id: run.id }).update({
+    reconciliation: JSON.stringify({
+      ...priorReconciliation,
+      confirmation: { calibration_eligible: false, ...(scoreSource ? { score_source: scoreSource } : {}), technician_id: technicianId },
+    }),
+    updated_at: trx.fn.now(),
+  }).returning('*');
+  return { assessment, run };
 }
 
 // The route owns authorization and validates its stress/protocol fields; this

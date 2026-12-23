@@ -24,7 +24,7 @@
 //     (assess-preview): it runs only on a tap, and shows what it flagged as
 //     tiles the tech may reject. The signed preview rides the completion only while it still
 //     describes the exact photos on the sheet; no read, or one that failed,
-//     never holds Complete (the server scores the photos itself).
+//     never holds Complete (the server reads the photos itself).
 //     "Can’t take the photos?" lets a visit finish without them;
 //  3. products: this month's protocol, then anything added from the search;
 //  4. customer home, tip and wrap-up, as on lawn.
@@ -531,9 +531,9 @@ function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tips
       slot: photo.slotKey,
     })),
     // Only a preview of THIS photo set: its signature pins the exact photos.
-    ...(result?.scores && result.signature ? {
+    ...(result?.signs && result.signature ? {
       treeShrubReview: {
-        scores: result.scores,
+        signs: result.signs,
         observations: result.observations || '',
         scoredCount: result.scoredCount,
         signature: result.signature,
@@ -800,18 +800,18 @@ function usePhotoRead({ base, request, list }) {
         body: JSON.stringify({ photos: analyzed.map((data) => ({ data })) }),
       });
       if (sequence !== readSequence.current) return;
-      // Only a read that scored EVERY photo is reviewable: /complete trusts the
+      // Only a read that covers EVERY photo is reviewable: /complete trusts the
       // tech's decisions only when scoredCount covers the submitted set, and
-      // otherwise re-scores, which would drop a rejection the tech made here.
-      if (result?.scores && Number(result.scoredCount) === analyzed.length) {
+      // otherwise reads them again, which would drop a rejection the tech made here.
+      if (result?.signs && Number(result.scoredCount) === analyzed.length) {
         setPreview({ photos: analyzed, result, rejected: new Set() });
         setAnalysis({ busy: false, error: '' });
       } else {
-        setAnalysis({ busy: false, error: 'The photo read could not score these photos. You can still complete; they are scored when the visit is saved.' });
+        setAnalysis({ busy: false, error: 'The photo read did not work on these photos. You can still complete; they are read again when the visit is saved.' });
       }
     } catch {
       if (sequence !== readSequence.current) return;
-      setAnalysis({ busy: false, error: 'The photo read is unavailable right now. You can still complete; the photos are scored when the visit is saved.' });
+      setAnalysis({ busy: false, error: 'The photo read is unavailable right now. You can still complete; the photos are read when the visit is saved.' });
     }
   }, [base, request, list]);
   useEffect(() => {
@@ -827,7 +827,7 @@ function usePhotoRead({ base, request, list }) {
 
 // The photo slots, the photo read, and what it flagged. `slots` is
 // slot key -> prepared photo; `list` is the photos in slot order, the order
-// the server scores and records them.
+// the server reads and records them.
 function usePhotoSlots({ base, request }) {
   const photos = usePhotoSlotState({ base, slots: PHOTO_SLOTS });
   const read = usePhotoRead({ base, request, list: photos.list });

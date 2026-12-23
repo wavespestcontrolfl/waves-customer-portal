@@ -189,15 +189,41 @@ describe('treeShrubReviewSignature — anti-tamper binding', () => {
   });
 });
 
+const SCORE_COLUMNS = ['foliage_fullness', 'leaf_color_vigor', 'pest_activity', 'disease_leaf_spot', 'water_heat_stress', 'overall_score'];
+
+describe("a visit's read describes signs and rates nothing (owner 2026-12-22)", () => {
+  const { VISIT_PROMPT, VISIT_RESULT_SCHEMA, VISION_PROMPT, formatAssessmentScores } = require('../services/tree-shrub-assessment');
+
+  it('the visit prompt asks for no score, number or verdict; Photo ID keeps its own read', () => {
+    expect(VISIT_PROMPT).not.toMatch(/score|0-100|<number/i);
+    expect(VISIT_PROMPT).toContain('Never rate the plants: no number, percent, grade or overall verdict.');
+    for (const field of Object.keys(VISIT_RESULT_SCHEMA)) expect(VISIT_PROMPT).toContain(`"${field}"`);
+    expect(Object.values(VISIT_RESULT_SCHEMA).some((spec) => spec.kind === 'score')).toBe(false);
+    expect(VISION_PROMPT).toContain('"foliage_fullness": <number 0-100>');
+  });
+
+  it('a row with words and no score still picks the same findings for the report', () => {
+    const row = { composite_scores: { signs: { foliageFullness: 'none', leafColorVigor: 'none', pestActivity: 'moderate', diseaseLeafSpot: 'severe', waterHeatStress: 'none' }, reviewed: [{ key: 'disease_leaf_spot', action: 'hidden' }] } };
+    const bands = formatAssessmentScores(row);
+    expect(bands).toMatchObject({ pestActivity: 50, diseaseLeafSpot: null, overallScore: null });
+    // An older row keeps reading its saved columns.
+    expect(formatAssessmentScores({ pest_activity: 61, composite_scores: { ai: { pestActivity: 61 }, reviewed: [] } })).toMatchObject({ pestActivity: 61 });
+  });
+});
+
 describe('validateTreeShrubReviewForReport — Generate grounding contract', () => {
-  const scores = {
-    foliageFullness: 84, leafColorVigor: 76, pestActivity: 58,
+  const signs = {
+    foliageFullness: 'minor', leafColorVigor: 'none', pestActivity: 'moderate',
+    diseaseLeafSpot: 'none', waterHeatStress: 'minor',
+  };
+  const LEGACY_SCORES = {
+    foliageFullness: 64, leafColorVigor: 86, pestActivity: 58,
     diseaseLeafSpot: 88, waterHeatStress: 72, overallScore: 76,
   };
   const photosHash = treeShrubPhotosHash(['data:a', 'data:b']);
   const makeReview = (overrides = {}) => {
     const review = {
-      scores,
+      signs,
       scoredCount: 2,
       photoCount: 2,
       photosHash,
@@ -207,7 +233,7 @@ describe('validateTreeShrubReviewForReport — Generate grounding contract', () 
       ...overrides,
     };
     review.signature = overrides.signature || treeShrubReviewSignature(
-      review.scores, review.scoredCount, 'svc1', review.photosHash, review.observations,
+      review.signs || review.scores, review.scoredCount, 'svc1', review.photosHash, review.observations,
     );
     return review;
   };
@@ -218,7 +244,7 @@ describe('validateTreeShrubReviewForReport — Generate grounding contract', () 
       ok: true,
       grounding: {
         source: 'reviewed_photo_signals',
-        scores,
+        signs,
         scoredCount: 2,
         photoCount: 2,
         photosHash,
@@ -228,12 +254,19 @@ describe('validateTreeShrubReviewForReport — Generate grounding contract', () 
     });
   });
 
-  it('omits a hidden metric, the influenced overall, and aggregate raw observations', () => {
+  it('a preview signed before the read stopped rating plants still verifies, and reads as words', () => {
+    const { signs: _words, ...legacy } = makeReview({ signs: undefined, scores: LEGACY_SCORES });
+    const result = validateTreeShrubReviewForReport(legacy, { serviceId: 'svc1' });
+    expect(result.ok).toBe(true);
+    expect(result.grounding.signs).toEqual(signs);
+    expect(JSON.stringify(result.grounding)).not.toMatch(/"scores"|overallScore/);
+  });
+
+  it('omits a hidden sign and aggregate raw observations', () => {
     const review = makeReview({ decisions: [{ key: 'pest_activity', action: 'hidden' }] });
     const result = validateTreeShrubReviewForReport(review, { serviceId: 'svc1' });
     expect(result.ok).toBe(true);
-    expect(result.grounding.scores).not.toHaveProperty('pestActivity');
-    expect(result.grounding.scores).not.toHaveProperty('overallScore');
+    expect(result.grounding.signs).not.toHaveProperty('pestActivity');
     expect(result.grounding.observations).toBe('');
     expect(result.grounding.hasHidden).toBe(true);
   });
@@ -244,8 +277,10 @@ describe('validateTreeShrubReviewForReport — Generate grounding contract', () 
     ['out-of-range count', (review) => ({ ...review, scoredCount: 6, photoCount: 6 }), 'photo_count_mismatch'],
     ['string counts', (review) => ({ ...review, scoredCount: '2', photoCount: '2' }), 'photo_count_mismatch'],
     ['malformed hash', (review) => ({ ...review, photosHash: 'not-a-hash' }), 'photos_hash_invalid'],
-    ['extra unsigned score key', (review) => ({ ...review, scores: { ...review.scores, diagnosis: 100 } }), 'score_keys_invalid'],
-    ['wrong service signature', (review) => ({ ...review, signature: treeShrubReviewSignature(review.scores, 2, 'other-service', review.photosHash, review.observations) }), 'signature_mismatch'],
+    ['extra unsigned sign key', (review) => ({ ...review, signs: { ...review.signs, diagnosis: 'severe' } }), 'sign_keys_invalid'],
+    ['a number where a word belongs', (review) => ({ ...review, signs: { ...review.signs, pestActivity: 58 } }), 'sign_values_invalid'],
+    ['no read at all', (review) => ({ ...review, signs: undefined }), 'signs_invalid'],
+    ['wrong service signature', (review) => ({ ...review, signature: treeShrubReviewSignature(review.signs, 2, 'other-service', review.photosHash, review.observations) }), 'signature_mismatch'],
     ['unknown decision', (review) => ({ ...review, decisions: [{ key: 'diagnosis', action: 'confirmed' }] }), 'decisions_invalid'],
     ['non-scalar decision key', (review) => ({ ...review, decisions: [{ key: ['pest_activity'], action: 'confirmed' }] }), 'decisions_invalid'],
   ])('rejects %s with a retry-safe reason', (_label, mutate, reason) => {
@@ -270,7 +305,8 @@ describe('applyReviewDecisions — tech confirm/hide (signal-only)', () => {
     const report = require('../services/service-report/tree-shrub-report-v2').buildTreeShrubReportV2({
       treeShrubAssessment: { scores: reviewed },
     });
-    expect(report.snapshot).toMatchObject({ overallScore: null, status: 'tracking' });
+    expect(report.snapshot).toMatchObject({ statusHeadline: null, noActionNeeded: false });
+    expect(report.snapshot).not.toHaveProperty('overallScore');
     expect(report.diagnosis).toHaveLength(5);
     for (const category of report.diagnosis) {
       expect(category).toMatchObject({ score: null, status: 'tracking', customerExplanation: '' });
@@ -298,22 +334,21 @@ describe('storeTreeShrubAssessmentFromReview — persist reviewed (no re-score)'
     });
     return { knex, inserts };
   }
-  it('persists hidden scores as unknown while retaining the original review for audit', async () => {
+  it('stores the signs and the decisions, and leaves every score column empty', async () => {
     const { knex, inserts } = captureKnex();
     const out = await storeTreeShrubAssessmentFromReview({
       service: { id: 'sr1', customer_id: 'c1', service_date: '2026-06-24' },
-      scores: { foliageFullness: 84, leafColorVigor: 76, pestActivity: 45, diseaseLeafSpot: 88, waterHeatStress: 72 },
+      read: { foliageFullness: 'none', leafColorVigor: 'minor', pestActivity: 'moderate', diseaseLeafSpot: 'none', waterHeatStress: 'minor' },
       decisions: [{ key: 'pest_activity', action: 'hidden' }, { key: 'disease_leaf_spot', action: 'confirmed' }],
       photos: [{ s3_key: 'k1', caption: 'Front shrubs', zone: 'Front' }],
       observations: 'Reviewed at closeout.', knex,
     });
     expect(out.assessmentId).toBe('rev-1');
     const row = inserts.tree_shrub_assessments[0];
-    expect(row.pest_activity).toBeNull();
-    expect(row.overall_score).toBeNull();
-    expect(row.foliage_fullness).toBe(84);
+    for (const column of SCORE_COLUMNS) expect(row).not.toHaveProperty(column);
+    expect(row.composite_scores).not.toMatch(/\d/);
     expect(JSON.parse(row.composite_scores)).toMatchObject({
-      ai: { pestActivity: 45 },
+      signs: { pestActivity: 'moderate' },
       reviewed: [{ key: 'pest_activity', action: 'hidden' }, { key: 'disease_leaf_spot', action: 'confirmed' }],
     });
     expect(row.tech_confirmed_disease).toBe(false); // confirm never escalates to confirmed diagnosis
@@ -326,7 +361,7 @@ describe('storeTreeShrubAssessmentFromReview — persist reviewed (no re-score)'
     const { knex, inserts } = captureKnex();
     await storeTreeShrubAssessmentFromReview({
       service: { id: 'sr2', customer_id: 'c1' },
-      scores: { pestActivity: 45 },
+      read: { pestActivity: 'moderate' },
       decisions: [{ key: 'pest_activity', action: 'hidden' }],
       observations: 'Light pest-pressure signals on the front shrubs.',
       photos: [], knex,
@@ -342,18 +377,70 @@ describe('storeTreeShrubAssessmentFromReview — persist reviewed (no re-score)'
       where() { return { first: () => Promise.resolve({ id: 'existing-1' }), catch: () => Promise.resolve({ id: 'existing-1' }) }; },
       insert(row) { inserts[table].push(row); return { returning: () => Promise.resolve([{ id: 'x' }]) }; },
     });
-    const out = await storeTreeShrubAssessmentFromReview({ service: { id: 'sr1', customer_id: 'c1' }, scores: { pestActivity: 50 }, photos: [], knex });
+    const out = await storeTreeShrubAssessmentFromReview({ service: { id: 'sr1', customer_id: 'c1' }, read: { pestActivity: 'moderate' }, photos: [], knex });
     expect(out.alreadyExists).toBe(true);
     expect(out.assessmentId).toBe('existing-1');
     expect(inserts.tree_shrub_assessments).toHaveLength(0);
   });
 });
 
-describe('previewTreeShrubAssessment — score + findings, no persist', () => {
-  const analyze = (b) => Promise.resolve({ composite: { foliage_fullness: 84, leaf_color_vigor: 76, pest_signals: 'moderate', disease_signals: 'none', water_heat_stress: 'minor', pruning_mechanical: 'none', observations: 'Light stippling on front shrubs.' } });
-  it('returns scores + findings', async () => {
+describe("a visit's read on the report", () => {
+  it('the paragraph comes from a photo that shows every sign, never a clean overview beside bare stems', () => {
+    const clean = { thin_foliage: 'none', off_color_foliage: 'none', pest_signals: 'none', disease_signals: 'none', water_heat_stress: 'none', pruning_mechanical: 'none', observations: 'The hedge is full and even.' };
+    const thin = { ...clean, thin_foliage: 'severe', observations: 'Bare stems show along the lower hedge.' };
+    expect(mergePhotoComposites([clean, thin])).toMatchObject({ thin_foliage: 'severe', observations: 'Bare stems show along the lower hedge.' });
+    // No one photo shows both signs: "no bare stems" would sit beside the other photo's finding.
+    const pests = { ...clean, pest_signals: 'moderate', off_color_foliage: 'moderate', observations: 'Sooty mold on the leaves, and no bare stems.' };
+    expect(mergePhotoComposites([pests, thin])).toMatchObject({ thin_foliage: 'severe', pest_signals: 'moderate', observations: '' });
+    expect(mergePhotoComposites([clean, clean]).observations).toBe('The hedge is full and even.');
+  });
+
+  const capture = () => {
+    const rows = [];
+    const knex = (table) => ({
+      where: () => ({ first: async () => null }),
+      insert: (row) => { rows.push({ table, row }); return Object.assign(Promise.resolve(), { returning: async () => [{ id: 'a1' }] }); },
+    });
+    return { knex, row: () => rows.find((r) => r.table === 'tree_shrub_assessments').row };
+  };
+
+  it.each([[84, 'none', 95], [69, 'minor', 62], [62, 'minor', 62], [55, 'minor', 62], [54, 'moderate', 50]])(
+    'a leaf sign reviewed at %i in an older preview is kept as %s, in the band it was reviewed in', async (reviewed, word, band) => {
+      const { knex, row } = capture();
+      await storeTreeShrubAssessmentFromReview({ service: { id: 'sr1', customer_id: 'c1' }, read: { foliageFullness: reviewed, leafColorVigor: 90, pestActivity: 75, diseaseLeafSpot: 95, waterHeatStress: 50 }, knex });
+      const { signs } = JSON.parse(row().composite_scores);
+      expect(signs).toMatchObject({ foliageFullness: word, pestActivity: 'minor', waterHeatStress: 'moderate' });
+      expect(formatAssessmentScores(row())).toMatchObject({ foliageFullness: band, pestActivity: 75, waterHeatStress: 50 });
+    },
+  );
+
+  it.each([
+    'The hedge looks full and the treatment is safe for pets right away.',
+    'The hedge earns a B+ for foliage fullness.',
+    'The hedge looks even. Foliage fullness: 82%.',
+    'Plant health: B.',
+    'Overall condition: Excellent.',
+    'Pest activity: 80%.',
+    'The shrubs look like four out of five stars overall.',
+  ])('a paragraph that fails the customer copy screen or rates the plants is not kept, and a saved one does not print: %s', async (claim) => {
+    const { knex, row } = capture();
+    await storeTreeShrubAssessmentFromReview({ service: { id: 'sr1', customer_id: 'c1' }, read: { pestActivity: 'none' }, observations: claim, knex });
+    expect(row()).toMatchObject({ observations: '', ai_summary: '' });
+    const { buildTreeShrubReportV2 } = require('../services/service-report/tree-shrub-report-v2');
+    const scores = { foliageFullness: 95, leafColorVigor: 95, pestActivity: 95, diseaseLeafSpot: 95, waterHeatStress: 95 };
+    const summary = (observations) => buildTreeShrubReportV2({ treeShrubAssessment: { scores, observations } }).photoSummary;
+    expect(summary(claim)).toBeNull();
+    expect(summary('The hedge along the drive looks full and even.')).toBe('The hedge along the drive looks full and even.');
+  });
+});
+
+describe('previewTreeShrubAssessment — signs + findings, no persist', () => {
+  const analyze = (b) => Promise.resolve({ composite: { thin_foliage: 'none', off_color_foliage: 'minor', pest_signals: 'moderate', disease_signals: 'none', water_heat_stress: 'none', pruning_mechanical: 'minor', observations: 'Light stippling on front shrubs.' } });
+  it('returns the signs in words and findings with no number on them', async () => {
     const out = await previewTreeShrubAssessment({ photos: [{ tag: 'x' }], loadImage: () => ({ base64: 'x', mimeType: 'image/jpeg' }), analyze });
-    expect(out.scores.pestActivity).toBe(50); // moderate
+    expect(out.signs).toEqual({ foliageFullness: 'none', leafColorVigor: 'minor', pestActivity: 'moderate', diseaseLeafSpot: 'none', waterHeatStress: 'minor' });
+    expect(out).not.toHaveProperty('scores');
+    expect(out.findings.every((f) => !('score' in f))).toBe(true);
     expect(out.findings.some((f) => f.key === 'pest_activity')).toBe(true);
     expect(out.aiSummary).toMatch(/flagged/i);
   });
@@ -395,7 +482,7 @@ describe('buildTreeShrubAssessmentReportData — loader', () => {
     expect(out.plantGroups).toHaveLength(1);
     expect(out.assessmentDate).toBe('2026-06-24');
   });
-  it('keeps hidden scores and aggregates out of current and historical trend readings', async () => {
+  it('keeps hidden scores and aggregates out of the current reading, and sends no trend', async () => {
     const hidden = { ...assessment, pest_activity: 78,
       composite_scores: { reviewed: [{ key: 'pest_activity', action: 'hidden' }] } };
     const knex = (table) => {
@@ -406,7 +493,7 @@ describe('buildTreeShrubAssessmentReportData — loader', () => {
     };
     const out = await buildTreeShrubAssessmentReportData({ id: 'sr1', customer_id: 'c1' }, 'tree_shrub', knex);
     expect(out.scores).toMatchObject({ pestActivity: null, overallScore: null, foliageFullness: 84 });
-    expect(out.trend).toEqual([expect.objectContaining({ pestActivity: null, overallScore: null })]);
+    expect(out).not.toHaveProperty('trend');
   });
 });
 
@@ -423,7 +510,7 @@ describe('mergePhotoComposites — multi-photo roll-up', () => {
   });
 });
 
-describe('scoreAndStoreTreeShrubAssessment — auto-score + persist', () => {
+describe('scoreAndStoreTreeShrubAssessment — read + persist', () => {
   function captureKnex() {
     const inserts = { tree_shrub_assessments: [], tree_shrub_assessment_photos: [] };
     const knex = (table) => ({
@@ -435,15 +522,15 @@ describe('scoreAndStoreTreeShrubAssessment — auto-score + persist', () => {
     });
     return { knex, inserts };
   }
-  // Fake analyzer: returns a raw composite by photo tag so we control the scores.
+  // Fake analyzer: returns a raw composite by photo tag so we control the signs.
   const fakeAnalyze = (base64) => Promise.resolve({
     composite: base64 === 'TROUBLE'
-      ? { foliage_fullness: 70, leaf_color_vigor: 68, pest_signals: 'moderate', disease_signals: 'none', water_heat_stress: 'minor', pruning_mechanical: 'none', observations: 'Light stippling noted.' }
-      : { foliage_fullness: 90, leaf_color_vigor: 85, pest_signals: 'none', disease_signals: 'none', water_heat_stress: 'none', pruning_mechanical: 'none', observations: 'Full and healthy.' },
+      ? { thin_foliage: 'none', off_color_foliage: 'minor', pest_signals: 'moderate', disease_signals: 'none', water_heat_stress: 'minor', pruning_mechanical: 'none', observations: 'Light stippling noted.' }
+      : { thin_foliage: 'none', off_color_foliage: 'none', pest_signals: 'none', disease_signals: 'none', water_heat_stress: 'none', pruning_mechanical: 'none', observations: 'Full and healthy.' },
   });
   const loadImage = (photo) => Promise.resolve({ base64: photo.tag, mimeType: 'image/jpeg' });
 
-  it('scores photos, persists an assessment + photo rows, auto-confirmed', async () => {
+  it('reads photos, persists an assessment + photo rows with no score, auto-confirmed', async () => {
     const { knex, inserts } = captureKnex();
     const out = await scoreAndStoreTreeShrubAssessment({
       service: { id: 'sr1', customer_id: 'c1', service_date: '2026-06-24', technician_id: 't1' },
@@ -452,14 +539,17 @@ describe('scoreAndStoreTreeShrubAssessment — auto-score + persist', () => {
     });
     expect(out).toBeTruthy();
     expect(out.assessmentId).toBe('new-assess-1');
-    // pest_signals worst = moderate → health 50
-    expect(out.scores.pestActivity).toBe(50);
+    // The worst sign across the photos.
+    expect(out.signs).toMatchObject({ pestActivity: 'moderate', leafColorVigor: 'minor' });
     const row = inserts.tree_shrub_assessments[0];
     expect(row.confirmed_by_tech).toBe(true);
     expect(row.confirmed_at).toBeTruthy();
-    expect(row.pest_activity).toBe(50);
+    for (const stored of [row, ...inserts.tree_shrub_assessment_photos]) {
+      for (const column of SCORE_COLUMNS) expect(stored).not.toHaveProperty(column);
+    }
+    expect(JSON.parse(row.composite_scores)).toEqual({ signs: out.signs, reviewed: [] });
     expect(inserts.tree_shrub_assessment_photos).toHaveLength(2);
-    // exactly one best photo, and it is the higher-overall (GOOD) one
+    // exactly one best photo, and it is the one with the fewest signs (GOOD)
     const best = inserts.tree_shrub_assessment_photos.filter((p) => p.is_best_photo);
     expect(best).toHaveLength(1);
     expect(best[0].url).toBe('https://x/1.jpg');
@@ -609,34 +699,6 @@ describe('isCompleteVisionResult — generic walk over VISION_RESULT_SCHEMA', ()
   it('rejects null / composite-less results', () => {
     expect(isCompleteVisionResult(null)).toBe(false);
     expect(isCompleteVisionResult({ claude: fullRead(), gemini: null, composite: null })).toBe(false);
-  });
-});
-
-describe('suggestLandscapeCondition (Fast Complete condition suggestion)', () => {
-  const { suggestLandscapeCondition } = require('../services/tree-shrub-assessment');
-
-  it('maps the 0-100 overall onto the report bands 85 / 70 / 55', () => {
-    expect(suggestLandscapeCondition(100)).toBe('Excellent');
-    expect(suggestLandscapeCondition(85)).toBe('Excellent');
-    expect(suggestLandscapeCondition(84)).toBe('Good');
-    expect(suggestLandscapeCondition(70)).toBe('Good');
-    expect(suggestLandscapeCondition(69)).toBe('Fair');
-    expect(suggestLandscapeCondition(55)).toBe('Fair');
-    expect(suggestLandscapeCondition(54)).toBe('Poor');
-    expect(suggestLandscapeCondition(0)).toBe('Poor');
-  });
-
-  it('accepts a numeric string and a score the preview itself produced', () => {
-    expect(suggestLandscapeCondition('88')).toBe('Excellent');
-    const scores = toCategoryScores({ foliage_fullness: 90, leaf_color_vigor: 90, pest_signals: 'none', disease_signals: 'none', water_heat_stress: 'none', pruning_mechanical: 'none' });
-    expect(suggestLandscapeCondition(calculateOverall(scores))).toBe('Excellent');
-  });
-
-  it('never suggests Declining or Recovering, and suggests nothing without a score', () => {
-    for (let score = 0; score <= 100; score += 1) {
-      expect(['Excellent', 'Good', 'Fair', 'Poor']).toContain(suggestLandscapeCondition(score));
-    }
-    for (const missing of [null, undefined, '', 'n/a', NaN]) expect(suggestLandscapeCondition(missing)).toBeNull();
   });
 });
 

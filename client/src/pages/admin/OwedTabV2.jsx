@@ -152,6 +152,9 @@ export function proofQuote(row) {
   return proof.kind === "person_contact" && proof.quote ? String(proof.quote).slice(0, 240) : null;
 }
 
+// Null for a customer whose profile this login cannot open (the server marks it).
+const profileHref = (row) => (row.customer_id && !row.profile_closed ? `/admin/customers?customerId=${encodeURIComponent(row.customer_id)}` : null);
+
 export function whoLabel(row) {
   const name = [row.customer_first_name, row.customer_last_name].filter(Boolean).join(" ");
   if (name) return name;
@@ -464,8 +467,8 @@ export default function OwedTabV2({ navigation }) {
               </div>
               <div className="text-ink-primary">{row.description}</div>
               <div className="text-ink-secondary flex flex-wrap items-center gap-x-2">
-                {row.customer_id ? (
-                  <AdminLink className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring" href={`/admin/customers?customerId=${encodeURIComponent(row.customer_id)}`}>{whoLabel(row)}</AdminLink>
+                {profileHref(row) ? (
+                  <AdminLink className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring" href={profileHref(row)}>{whoLabel(row)}</AdminLink>
                 ) : (
                   <span className="font-mono u-nums">{whoLabel(row)}</span>
                 )}

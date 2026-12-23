@@ -123,6 +123,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/dispatch/:serviceId/status` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tech-rating-allowed` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tech-tips` | admin-dispatch |
+| GET | `/api/admin/dispatch/:serviceId/termite-inspection/fast-context` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/termite-treatment/fast-context` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/tree-shrub/assess-preview` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tree-shrub/fast-context` | admin-dispatch |
@@ -288,6 +289,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/schedule/:serviceId/property-areas/fertilizer-map` | admin-property-service-areas#serviceRouter |
 | POST | `/api/admin/schedule/:serviceId/property-areas/lookup` | admin-property-service-areas#serviceRouter |
 | PUT | `/api/admin/schedule/:serviceId/property-areas/tree-shrub-sizes` | admin-property-service-areas#serviceRouter |
+| GET | `/api/admin/schedule/:visitId/prepaid-year` | admin-prepaid-year |
+| POST | `/api/admin/schedule/:visitId/prepaid-year` | admin-prepaid-year |
 | GET | `/api/admin/schedule/:visitId/visit-notes` | admin-visit-notes |
 | POST | `/api/admin/schedule/:visitId/visit-notes` | admin-visit-notes |
 | GET | `/api/admin/schedule/annual-prepay-preview` | admin-schedule |
@@ -477,11 +480,19 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/communications/call` | admin-communications |
 | POST | `/api/admin/communications/conversations/triage` | admin-communications |
 | GET | `/api/admin/leads/followup-queue` | admin-leads |
+| PUT | `/api/admin/notifications/:id/done` | admin-notifications |
+| GET | `/api/admin/portal-inbox` | admin-portal-inbox |
+| GET | `/api/admin/portal-inbox/messages/:id` | admin-portal-inbox |
+| POST | `/api/admin/portal-inbox/messages/:id/handled` | admin-portal-inbox |
+| POST | `/api/admin/portal-inbox/reply` | admin-portal-inbox |
+| GET | `/api/admin/portal-inbox/summary` | admin-portal-inbox |
+| PATCH | `/api/admin/requests/:id` | admin-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | DELETE | `/api/admin/voicemail/:id/done` | admin-voicemail |
 | POST | `/api/admin/voicemail/:id/done` | admin-voicemail |
 | GET | `/api/admin/voicemail/returned` | admin-voicemail |
 | GET | `/api/admin/voicemail/summary` | admin-voicemail |
 | GET | `/api/ai/admin/calls` | ai-assistant |
+| PUT | `/api/ai/admin/escalations/:id` | ai-assistant |
 
 ## Open today, closed at the flip
 

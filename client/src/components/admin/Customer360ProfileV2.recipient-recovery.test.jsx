@@ -185,7 +185,7 @@ describe("Customer360ProfileV2 recipient preference recovery", () => {
     const email = screen.getByLabelText("Billing recipient email");
     fireEvent.change(name, { target: { value: "New accounts" } });
     fireEvent.change(email, { target: { value: "new@example.invalid" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save recipients" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(name).toBeDisabled();
     expect(email).toBeDisabled();
@@ -213,7 +213,7 @@ describe("Customer360ProfileV2 recipient preference recovery", () => {
     expect(name).toHaveValue("New accounts");
     expect(email).toHaveValue("new@example.invalid");
 
-    fireEvent.click(screen.getByRole("button", { name: "Save recipients" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await act(async () => {
       secondSave.resolve(
         await response({
@@ -226,7 +226,7 @@ describe("Customer360ProfileV2 recipient preference recovery", () => {
     });
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "Recipients saved" }),
+        screen.getByRole("button", { name: "Saved" }),
       ).toBeDisabled(),
     );
     expect(name).toHaveValue("New accounts");

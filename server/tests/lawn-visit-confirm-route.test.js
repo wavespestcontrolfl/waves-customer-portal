@@ -29,7 +29,7 @@ describe('visit confirmation HTTP boundary', () => {
     jest.spyOn(global, 'setImmediate').mockImplementation((work) => { scheduled.push(work); });
     db.mockReturnValue({ where: jest.fn().mockReturnValue({ first: jest.fn().mockResolvedValue(assessment) }) });
     runs.loadRun.mockResolvedValue(run);
-    runs.confirmRun.mockResolvedValue({ assessment, run, confirmed: false, missingScores: ['color_health'] });
+    runs.confirmRun.mockResolvedValue({ assessment, run });
     delivery.mockResolvedValue({ done: [], gaps: [] });
   });
   afterEach(() => jest.restoreAllMocks());
@@ -41,21 +41,19 @@ describe('visit confirmation HTTP boundary', () => {
     return { res, next, body: res.json.mock.calls[0]?.[0] };
   }
 
-  test('returns pending scores without scheduling delivery or exposing raw provenance', async () => {
+  test('passes the review on without the posted scores, and exposes no raw provenance', async () => {
     const result = await request({ adjustedScores: { turf_density: 61 }, observationEdit: '' });
     expect(result.next).not.toHaveBeenCalled();
-    expect(result.body).toMatchObject({ success: true, confirmed: false, missingScores: ['color_health'], assessment, visitAssessment: { runId: run.id } });
+    expect(result.body).toMatchObject({ success: true, confirmed: true, missingScores: [], assessment, visitAssessment: { runId: run.id } });
     expect(result.body.visitAssessment).not.toHaveProperty('raw_response');
     expect(result.body.visitAssessment).not.toHaveProperty('context_hash');
-    expect(runs.confirmRun).toHaveBeenCalledWith(expect.objectContaining({
-      assessmentId: assessment.id, adjustedScores: { turf_density: 61 }, observationEdit: '', technicianId: 'fixture-tech',
-    }), db);
-    expect(scheduled).toHaveLength(0);
-    expect(require('../services/agronomic-wiki').linkTreatmentOutcome).not.toHaveBeenCalled();
+    const [args] = runs.confirmRun.mock.calls[0];
+    expect(args).toMatchObject({ assessmentId: assessment.id, observationEdit: '', technicianId: 'fixture-tech' });
+    expect(args).not.toHaveProperty('adjustedScores');
   });
 
   test('responds before delivery and a failed task does not turn confirmation into an HTTP error', async () => {
-    runs.confirmRun.mockResolvedValue({ assessment: { ...assessment, confirmed_by_tech: true }, run, confirmed: true, missingScores: [] });
+    runs.confirmRun.mockResolvedValue({ assessment: { ...assessment, confirmed_by_tech: true }, run });
     delivery.mockRejectedValueOnce(new Error('fixture delivery unavailable'));
     const first = await request();
     expect(first.body).toMatchObject({ success: true, confirmed: true, missingScores: [] });

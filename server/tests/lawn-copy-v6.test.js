@@ -24,9 +24,9 @@ const row = (id, sentences, approved = true) => ({ id, approved, sentences: sent
 const expectationsReturning = (rows) => ({ buildExpectations: jest.fn(() => ({ rows })) });
 
 describe('buildLawnCopyV6: every field is a fixed sentence from the facts', () => {
-  test('headline is the snapshot status sentence; whatWeDid is the deterministic treatment summary, never the AI narrative', () => {
+  test('headline is never written (it was a verdict read from the score); whatWeDid is the deterministic treatment summary, never the AI narrative', () => {
     const { fields } = buildLawnCopyV6(reportV2(), {}, expectationsReturning([]));
-    expect(fields.headline).toBe('Stable — watching weed pressure');
+    expect(fields.headline).toBeNull();
     expect(fields.whatWeDid).toBe(buildTreatmentSummary({ products: [herbicide] }));
     expect(fields.whatWeDid).not.toContain('AI narrative');
   });
@@ -185,7 +185,7 @@ describe('whatToExpect: approved rows only, their own sentences word for word', 
     const deps = { buildExpectations: () => { throw new Error('boom'); } };
     const { fields } = buildLawnCopyV6(reportV2(), {}, deps);
     expect(fields.whatToExpect).toBeNull();
-    expect(fields.headline).toBe('Stable — watching weed pressure');
+    expect(fields.whatWeDid).toBeTruthy();
   });
 });
 
@@ -298,7 +298,7 @@ describe('resolveLawnCopyV6ForRender', () => {
       structuredNotes: {}, serviceRecordId: 's1', assessmentId: 'a1', reportV2: reportV2(), knex, deps: { ...expectationsReturning([]), now: () => new Date('2026-09-30T18:00:00Z') },
     });
     expect(out.unfrozen).toBe(false);
-    expect(out.copy.headline).toBe('Stable — watching weed pressure');
+    expect(out.copy.whatWeDid).toBeTruthy();
     const written = JSON.parse(chain.update.mock.calls[0][0].structured_notes.bindings[0]).a1;
     expect(written).toMatchObject({ v: 1, copyVersion: 'lawn_report_v6_fixed_1', assessmentId: 'a1', frozenAt: '2026-09-30T18:00:00.000Z', expectRows: [] });
   });

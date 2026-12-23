@@ -15,8 +15,9 @@ const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const logger = require('../services/logger');
 const { resolveSessionScope, isSecondarySelection } = require('../services/account-properties');
 const assistantTools = require('../services/ai-assistant/tools');
-const { closeAlertsWhenHandled: closePortalInboxAlerts } = require('../services/portal-inbox');
-const { officeMessagesAccess, hideApplicantCalls, callsForLogin } = require('../services/tech-messages');
+const { closeAlertsWhenHandled: closePortalInboxAlerts, isOfficeOnly } = require('../services/portal-inbox');
+const { isTechnicianRequest } = require('../services/technician-visit-scope');
+const { officeMessagesAccess, bellRole, hideApplicantCalls, callsForLogin } = require('../services/tech-messages');
 const { sendManualCustomerSms } = require('../services/messaging/send-manual-customer-sms');
 const { preferredRouteDecisionForFeedback } = require('../services/call-route-decisions');
 const { withLockedRouteDecisions, innerJoinRouteFeedback, resolveDisplayedRouteDecision, STALE_ROUTE_DECISION, ROUTE_DECISION_REVISION_SQL } = require('../services/call-routing-gates');
@@ -354,8 +355,16 @@ router.get('/admin/escalations', adminAuthenticate, requireAdmin, async (req, re
 const ESCALATION_STATUSES = ['pending', 'claimed', 'resolved', 'dismissed'];
 
 // PUT /api/ai/admin/escalations/:id — claim, resolve, or dismiss (admin-only)
-router.put('/admin/escalations/:id', adminAuthenticate, requireAdmin, async (req, res, next) => {
+// The record holds office notes, so a technician gets back only what changed.
+const escalationForLogin = (req, esc) => (isTechnicianRequest(req) ? { id: esc.id, status: esc.status } : esc);
+
+// A technician who may use office messages only marks a portal chat handled (services/tech-messages.js).
+router.put('/admin/escalations/:id', adminAuthenticate, officeMessagesAccess, async (req, res, next) => {
   try {
+    if (isTechnicianRequest(req)) {
+      if (req.body?.status !== 'resolved') return res.status(403).json({ error: 'Admin access required' });
+      if (await isOfficeOnly('chat', req.params.id)) return res.status(404).json({ error: 'Escalation not found' });
+    }
     const { status, resolution_notes, claimed_by } = req.body;
     if (status !== undefined && !ESCALATION_STATUSES.includes(status)) {
       return res.status(400).json({ error: `status must be one of: ${ESCALATION_STATUSES.join(', ')}` });
@@ -376,10 +385,10 @@ router.put('/admin/escalations/:id', adminAuthenticate, requireAdmin, async (req
 
     // A finished hand-off also closes its bell alerts.
     if (status === 'resolved' || status === 'dismissed') {
-      await closePortalInboxAlerts('escalationId', esc.id, { technicianId: req.technicianId, role: req.techRole });
+      await closePortalInboxAlerts('escalationId', esc.id, { technicianId: req.technicianId, role: bellRole(req) });
     }
 
-    res.json({ escalation: esc });
+    res.json({ escalation: escalationForLogin(req, esc) });
   } catch (err) { next(err); }
 });
 

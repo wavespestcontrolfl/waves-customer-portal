@@ -152,6 +152,7 @@ async function createOrderScreenRequest({ db, inventoryOperations, withoutOrderD
 }
 
 module.exports = {
+  unitLabel,
   TECH_RESTOCK_MAX_PACKS,
   loadVerifiedPackSizes,
   parsePackIntoUnit,

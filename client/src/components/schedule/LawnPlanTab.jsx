@@ -99,7 +99,6 @@ function LawnFacts({ plan, onRefresh }) {
           <Field label="Municipality" value={gate.municipality || gate.county} />
           <Field label="Ordinance" value={gate.ordinanceStatus} />
           <Field label="Carrier" value={fmtNumber(plan.mixCalculator?.carrierGalPer1000, ' gal/1K')} />
-          <Field label="Assessment" value={gate.latestAssessment?.overallScore ? `${gate.latestAssessment.overallScore}/100` : '—'} />
         </div>
       </PlanCard>
       <PlanCard icon={AlertTriangle} title="Nitrogen budget">

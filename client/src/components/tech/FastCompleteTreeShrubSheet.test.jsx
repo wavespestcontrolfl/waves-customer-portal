@@ -88,7 +88,7 @@ const CONTEXT = {
 };
 
 const PREVIEW = {
-  scores: { foliageFullness: 80 },
+  signs: { foliageFullness: 'minor' },
   observations: 'Some thin foliage.',
   scoredCount: 2,
   photoCount: 2,
@@ -98,7 +98,6 @@ const PREVIEW = {
     { key: 'pest_activity', label: 'Pest-pressure signals', detail: 'Possible pest-pressure signals on foliage.', defaultAction: 'monitor' },
     { key: 'leaf_color_vigor', label: 'Leaf color & vigor', detail: 'Some off-color foliage.', defaultAction: 'monitor' },
   ],
-  suggestedCondition: 'Fair',
   status: 'complete',
 };
 
@@ -521,7 +520,7 @@ describe('photos and the photo read', () => {
     expect(screen.getByRole('button', { name: 'Reject Pest-pressure signals' }).getAttribute('aria-pressed')).toBe('true');
     const body = await completeBody(request);
     expect(body.treeShrubReview).toEqual({
-      scores: PREVIEW.scores,
+      signs: PREVIEW.signs,
       observations: 'Some thin foliage.',
       scoredCount: 2,
       signature: 'sig-1',
@@ -559,12 +558,12 @@ describe('photos and the photo read', () => {
     expect(within(editor).getByLabelText('How much?').value).toBe('3');
   });
 
-  test('a read that did not score every photo is not reviewable and sends no review', async () => {
+  test('a read that did not cover every photo is not reviewable and sends no review', async () => {
     const request = makeRequest({ preview: { ...PREVIEW, scoredCount: 1 } });
     await openSheet(request);
     await addBothPhotos();
     await analyze();
-    expect(await screen.findByText(/could not score these photos/)).toBeTruthy();
+    expect(await screen.findByText(/did not work on these photos/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Reject Pest-pressure signals' })).toBeNull();
     const body = await completeBody(request);
     expect(body).not.toHaveProperty('treeShrubReview');

@@ -100,8 +100,11 @@ import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
+import { shownTanks } from "../../lib/pest-tanks";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
+import LawnMixSheet from "../../components/admin/LawnMixSheet";
+import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
 import CustomerInfoCard from "../../components/visit/CustomerInfoCard";
 import VisitTextsSection from "../tech/VisitTextsSection";
@@ -7795,7 +7798,7 @@ function JobCardMixSection({ card, lawn, D }) {
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
 // `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
-export function JobCardTab({ card, customerId, loading, error, D, lawn = null, grassBox, visitTextsRequest, onInfoChanged }) {
+export function JobCardTab({ card, customerId, loading, error, D, lawn = null, pestSize, grassBox, visitTextsRequest, onInfoChanged }) {
   if (loading) {
     return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
   }
@@ -7842,6 +7845,8 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, g
           )}
         </div>
       )}
+      <PestMixSheet card={card} colors={D} {...pestSize}>
+      <LawnMixSheet card={card} colors={D} lawn={lawn}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
       {products.length > 0 && (
         <div style={{ fontSize: 14, fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.06em", color: D.muted, margin: "14px 0 6px" }}>
@@ -7867,6 +7872,8 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, g
       )}
       <JobCardMixSection card={card} lawn={lawn} D={D} />
       </TreeShrubMixSheet>
+      </LawnMixSheet>
+      </PestMixSheet>
       <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} />
       <CustomerInfoCard key={`customer-info:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} customerId={customerId} onChanged={onInfoChanged} />
       <JobCardCustomerTexts texts={card.notes?.customerTexts} card={card} visitTextsRequest={visitTextsRequest} D={D} />
@@ -7947,6 +7954,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
   const [jobCardQuery, setJobCardQuery] = useState("");
   // "Use" ticks on "if needed" lawn lines: product ids for this visit. Not saved to the visit; a new visit starts clean.
   const [useTicks, setUseTicks] = useState({ serviceId: null, ids: [] });
+  const pestSize = usePickedHomeFeet(service);
   const selectedConditionalIds = useTicks.serviceId === service?.id ? useTicks.ids : NO_TICKS;
   const selectedQuery = selectedConditionalIds.length
     ? `?selectedConditionalProductIds=${encodeURIComponent(selectedConditionalIds.join(","))}`
@@ -8321,7 +8329,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             key={service.id}
             context="dispatch"
             buildPageData={() => ({
-              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending),
+              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked),
               customer_id: service.customerId,
               serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
@@ -8387,9 +8395,8 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         {activeSection === "job_card" && jobCardEnabled ? (
           <JobCardTab
             card={jobCard} customerId={service.customerId}
-            loading={jobCardLoading}
-            error={jobCardError}
-            D={D} onInfoChanged={rereadCard}
+            loading={jobCardLoading} error={jobCardError}
+            D={D} onInfoChanged={rereadCard} pestSize={pestSize}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
             lawn={isLawn ? {
               selectedIds: selectedConditionalIds,
@@ -10162,10 +10169,6 @@ export function TypedFindingsSection({
 }
 
 function LawnVisitPlanSummary({ defaults, protocol, areaValue, onAreaChange, onReload, loading, error, disabled, hideArea = false }) {
-  const history = defaults.history;
-  const score = (row) => row?.overall_score == null ? "—" : `${Math.round(Number(row.overall_score))}/100`;
-  const delta = history.progress.baselineDelta;
-  const latest = history?.current || history?.previous;
   return (
     <section aria-label="Lawn visit plan" style={{ margin: "16px 0", padding: 16, background: CP_DESKTOP.card, border: `1px solid ${CP_DESKTOP.border}`, borderRadius: "var(--cp-card-radius, 12px)", color: CP_DESKTOP.heading }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
@@ -10182,25 +10185,6 @@ function LawnVisitPlanSummary({ defaults, protocol, areaValue, onAreaChange, onR
       {loading && <p role="status" style={{ fontSize: 14 }}>Updating plan suggestions…</p>}
       {error && <p role="status" style={{ fontSize: 14 }}>Plan could not be refreshed. Enter actual amounts or retry.</p>}
       {defaults.message && <p style={{ fontSize: 14 }}>{defaults.message}</p>}
-      <div style={{ borderTop: `1px solid ${CP_DESKTOP.border}`, paddingTop: 14, marginTop: 14 }}>
-        <div style={{ fontSize: 16, fontWeight: 500 }}>Property progress</div>
-        {!history?.available ? <p style={{ fontSize: 14 }}>The service property could not be resolved. Earlier scores are unavailable.</p>
-          : !latest ? <p style={{ fontSize: 14 }}>No installed assessment in the current baseline period.</p>
-            : <>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12, marginTop: 12, fontSize: 14 }}>
-                <div>{history.current ? "This visit’s confirmed score" : "Previous visit"}<div style={{ fontSize: 20, marginTop: 4 }}>{score(latest)}</div><div>{formatETDateOnly(latest.date)}</div></div>
-                <div>Baseline<div style={{ fontSize: 20, marginTop: 4 }}>{score(history.baseline)}</div><div>{history.baseline?.date && formatETDateOnly(history.baseline.date)}</div></div>
-              </div>
-              {delta != null && <p style={{ fontSize: 14 }}>{delta > 0 ? "+" : ""}{Math.round(delta)} points from baseline</p>}
-              <details style={{ marginTop: 12, fontSize: 14 }}>
-                <summary style={{ cursor: "pointer", padding: "8px 0" }}>Confirmed visit history</summary>
-                <ol style={{ margin: "8px 0 0", paddingLeft: 20 }}>
-                  {history.rows.map(row => <li key={row.id} style={{ padding: "6px 0" }}>{formatETDateOnly(row.date)} · {score(row)}</li>)}
-                </ol>
-                <p style={{ color: CP_DESKTOP.muted, lineHeight: 1.5 }}>Scores reflect the photos and conditions recorded at each visit. Seasons and assessment models can affect comparisons.</p>
-              </details>
-            </>}
-      </div>
     </section>
   );
 }
@@ -13949,10 +13933,10 @@ export function CompletionPanel({
   const areasTreatedFieldHidden = areasTreatedHidden || isRegularPestVisit;
 
   // Auto-run the AI photo review once enough closeout photos are captured. The
-  // dual-vision scoring lives server-side (no persistence); the result rides the
+  // photo read lives server-side (no persistence); the result rides the
   // submit body silently. Keyed by a photo FINGERPRINT (not just count) so swapping
   // a photo for another at the same count still re-runs. Fully guarded — on failure
-  // the server's auto-score at completion still backstops.
+  // the server's own read at completion still backstops.
   useEffect(() => {
     if (!treeShrubCloseoutOn) return undefined;
     const photos = (servicePhotos || []).filter((p) => p && p.data);
@@ -13963,8 +13947,8 @@ export function CompletionPanel({
     treeShrubScoredKeyRef.current = fingerprint;
     let cancelled = false;
     // Clear the previous review BEFORE re-scoring: if the new request is still pending
-    // or fails, completing must NOT submit the stale scores (the server's count check
-    // could otherwise persist them against the new photos). Null → server auto-scores.
+    // or fails, completing must NOT submit the stale read (the server's count check
+    // could otherwise persist them against the new photos). Null → the server reads them.
     setTreeShrubReview(null);
     // adminFetch resolves to the parsed JSON (and throws on non-2xx) — consume it
     // directly; do NOT treat the result as a Response.
@@ -13974,7 +13958,7 @@ export function CompletionPanel({
     })
       .then((result) => {
         if (cancelled) return;
-        if (result && result.scores) {
+        if (result && result.signs) {
           setTreeShrubReview({ ...result, _fingerprint: fingerprint });
         }
       })
@@ -14096,7 +14080,7 @@ export function CompletionPanel({
       return;
     }
     pestDefaultMixSeededRef.current = true;
-    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
+    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id)), taurusYearly)
       .filter(({ product }) => !protocolCompletionDefaultsRemovedIds.includes(String(product.id)))
       .map(({ product, totalAmount }) => ({
       // A regular pest visit's seeded rows start on their area (owner
@@ -17223,16 +17207,6 @@ export function CompletionPanel({
     }
     const payload = {
       scheduledServiceId: service.id || null,
-      // The CURRENTLY confirmed assessment: an id grounds exactly that row,
-      // null means a retake is pending, and the field is OMITTED while the
-      // block's existing-assessment lookup is still in flight (the server
-      // then falls back to the visit-linked row) or for non-lawn visits.
-      // Tri-state: true = lookup succeeded (send id or explicit null);
-      // "failed"/false = omit the field so the server grounds from its own
-      // visit-linked lookup (DB truth) instead of trusting a blind client.
-      ...(isLawn && lawnAssessmentReady === true
-        ? { lawnAssessmentId: lawnAssessmentId || null }
-        : {}),
       customerName: service.customerName,
       serviceType: service.serviceType,
       serviceLine: service.serviceLine || service.service_line || undefined,
@@ -17301,9 +17275,6 @@ export function CompletionPanel({
       Boolean(concern) ||
       payload.pestActivityRating !== null ||
       typedHasFindingInput ||
-      // A confirmed photo-scored assessment is substantive visit detail on
-      // its own — a scores-only lawn visit can still generate.
-      Boolean(payload.lawnAssessmentId) ||
       // Reviewed photo captions do NOT open Generate on their own here
       // (pre-push P2, Codex #5145 r1) — GATE_REPORT_PHOTO_CONTENT is a
       // deploy-wide GATE_* flag, not a per-user flag `useFeatureFlag` can
@@ -17315,10 +17286,6 @@ export function CompletionPanel({
       // still RIDE ALONG in the payload above whenever some other input
       // already opens Generate — this only removes them as an independent
       // opener; the server stays the sole authority on whether they count.
-      // The omitted-field fallback state must REACH the server — after a
-      // failed lookup the client can't know whether a visit-linked confirmed
-      // row exists; the server's validated gate decides.
-      (isLawn && lawnAssessmentReady === "failed") ||
       // A marked promise is visit detail the report can speak to (Codex #5516).
       promiseMarksForRequest.length > 0;
     return { payload, hasReportInput };
@@ -18993,19 +18960,19 @@ export function CompletionPanel({
         recommendations: reportRecommendations,
         lawnAssessmentId,
         // Tree & Shrub AI photo assessment. When the background review ran,
-        // carry the signed scores so the server persists them without a second
+        // carry the signed read so the server persists them without a second
         // vision pass. There is no tech review step (owner 2026-07-23) — every
         // finding rides as its default "monitor" action, which keeps the
-        // report's signals-only language. Absent → server auto-scores.
+        // report's signals-only language. Absent → the server reads the photos.
         treeShrubReview:
-          treeShrubCloseoutOn && treeShrubReview && treeShrubReview.scores
+          treeShrubCloseoutOn && treeShrubReview && treeShrubReview.signs
             ? {
-                scores: treeShrubReview.scores,
+                signs: treeShrubReview.signs,
                 observations: treeShrubReview.observations || "",
                 // How many photos the preview actually scored — lets the server detect a
                 // preview that skipped a photo (vision failure) and re-score instead.
                 scoredCount: treeShrubReview.scoredCount,
-                // Server HMAC proving these scores came from /assess-preview (anti-tamper).
+                // Server HMAC proving this read came from /assess-preview (anti-tamper).
                 signature: treeShrubReview.signature,
                 // GATE_TS_LIGHTING: the signed light read, echoed back as received (absent while dark).
                 ...(treeShrubReview.photoLights && treeShrubReview.lightSignature

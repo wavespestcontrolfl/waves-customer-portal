@@ -79,7 +79,7 @@ function FamilyMemberRow({ member }) {
 // gets Unlink so staff can clear it.
 function FamilyMembers({ familyId, others, linking, busy, onUnlink }) {
   if (!familyId) {
-    return linking ? null : <div className="text-14 text-ink-secondary">Not linked to another profile.</div>;
+    return null;
   }
   return (
     <div className="divide-y divide-zinc-200">
@@ -201,11 +201,11 @@ export default function CustomerSameFamilySection({ customerId, refreshToken = "
 
   return (
     <div className="mt-4 pt-3 border-t border-hairline border-zinc-200" data-testid="same-family-section">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-2">
+      <div className="flex items-center justify-between gap-3 mb-2">
         <div className="text-16 font-semibold text-ink-primary">Same family</div>
         {!linking && !loading && !loadErr && (
-          <Button variant="primary" className="w-full sm:w-auto" disabled={busy} onClick={() => { setLinking(true); setActionErr(""); }}>
-            Link a profile
+          <Button variant="primary" aria-label="Link a profile" disabled={busy} onClick={() => { setLinking(true); setActionErr(""); }}>
+            Link
           </Button>
         )}
       </div>
