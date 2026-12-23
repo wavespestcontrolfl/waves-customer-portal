@@ -11,18 +11,21 @@
 
 const { customerCopyViolations } = require('./technician-report-copy');
 
-const METRIC = '(?:density|weed (?:suppression|control)|colou?r(?: health)?|fungus control|thatch(?: level)?|stress(?:\\s?(?:/|and|&)\\s?damage)?|turf health|lawn health|plant health)';
+const METRIC = '(?:density|weed (?:suppression|control)|colou?r(?: health)?|fungus control|thatch(?: level)?|stress(?:\\s?(?:/|and|&)\\s?damage)?|(?:turf|lawn|plant|overall) (?:health|condition)|condition|overall)';
 const MOVED = '(?:up|down|gain(?:s|ed)?|los(?:es|t)|improved|rose|fell|dropped|climbed|increased|decreased)';
 const POINTS = '\\d{1,3}\\s?(?:points?|pts?)\\b';
 const QUOTES_A_SCORE = new RegExp([
   '\\bscor(?:e|es|ed|ing)\\b',
   '\\b\\d{1,3}\\s?(?:/|out of)\\s?100\\b',
   // A metric beside its percent, in either order. "50% shade" and "20% off" are not scores.
-  `\\b${METRIC}\\b[^.!?]{0,40}\\b\\d{1,3}\\s?%`,
+  `\\b${METRIC}\\b[^.!?]{0,40}\\b\\d{1,3}\\s?%(?!\\s*(?:shade|sun|humidity|off)\\b)`,
   `\\b\\d{1,3}\\s?%[^.!?]{0,12}\\b${METRIC}\\b`,
   // A change in points ("up 17 points since your first assessment") or a rating. "5 points of entry" is neither.
   `\\b${MOVED}(?:\\s+(?:by|about|another|roughly))*\\s+[+-]?${POINTS}`,
   `(?<!\\d)[+-]${POINTS}`,
+  '\\b(?:up|down) \\d{1,3} (?:from|since)\\b',
+  // A metric given a bare number: "Lawn health is 80." and "Color: 72, holding". Not "Density is 10 plants a foot".
+  `\\b${METRIC}(?:\\s+(?:is|was|at|of|now|still|reads|holds|stands)){0,3}\\s*:?\\s*\\d{2,3}(?=\\s*(?:[.,;!?)]|$|and\\b|up\\b|down\\b|from\\b|today\\b|now\\b))`,
   `\\b${POINTS}\\s+(?:higher|lower|better|worse|gain|drop|increase|decrease|improvement|since|from (?:last|your|the) )`,
   '\\bratings?\\b|\\brated\\b',
 ].join('|'), 'i');

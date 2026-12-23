@@ -16,6 +16,10 @@ describe('sentences that quote a score', () => {
     'Overall +4 points.',
     'The front is 3 points better.',
     'Your lawn rating is good.',
+    'Condition is at 85%.',
+    'Lawn health is 80, up 5 from last visit.',
+    'Overall: 72.',
+    'Color is still at 74 and holding.',
   ])('goes: %s', (text) => {
     expect(withoutScoreSentences(text)).toBe('');
     expect(withoutScoreSentences(`Mow at 4 inches. ${text} Water before sunrise.`)).toBe('Mow at 4 inches. Water before sunrise.');
@@ -28,6 +32,10 @@ describe('sentences that quote a score', () => {
     'We underscored the edge with flags.',
     'Put down 4 pounds of 24-0-11 at 2-3 points along the drive.',
     'We sealed 5 points of entry.',
+    'Density is 10 plants a square foot.',
+    'The condition cleared up in 14 days.',
+    'Overall the back gets 50% shade.',
+    'Overall, 20 minutes of water is enough.',
     'Water moved up 1 inch, 2 times a week.',
     '',
   ])('stays: %s', (text) => expect(withoutScoreSentences(text)).toBe(text));

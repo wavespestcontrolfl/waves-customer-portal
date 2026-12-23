@@ -1,6 +1,7 @@
 // The "lawn report is ready" text carries no score (owner 2026-12-22). Runs the migration in a transaction that
 // is rolled back. Nothing is sent.
 const migration = require('../models/migrations/20261223143000_lawn_report_ready_text_without_score');
+const placeholders = require('../models/migrations/20261223143100_lawn_report_ready_text_placeholders');
 const { _SWAPS } = require('../models/migrations/20261006220000_sms_template_tighten');
 
 const { TEMPLATE_KEY, PRIOR_BODY, NEXT_BODY, VARIABLES } = migration._copy;
@@ -28,6 +29,7 @@ describeDb('the migration', () => {
       });
       await migration.up(trx);
       await migration.up(trx);
+      await placeholders.up(trx);
       row = await trx('sms_templates').where({ template_key: TEMPLATE_KEY }).first();
       audits = await trx('audit_log').where({ resource_id: String(row.id), action: 'sms_template.delivery_copy_updated' });
       throw new Error('ROLLBACK');
@@ -46,6 +48,7 @@ describeDb('the migration', () => {
     const own = 'Hi {first_name}, your lawn report is in the portal: {portal_url}';
     const { row, audits } = await after(own);
     expect(row.body).toBe(own);
+    expect(row.variables).toEqual(VARIABLES);
     expect(audits).toHaveLength(0);
   });
 });
