@@ -102,6 +102,7 @@ import DispatchStagedHoldStrip, {
   confirmEnRouteWithOpenOnSiteStop,
   shouldMarkCompletionStatusDone,
   useCompleteServiceDeepLink,
+  useScheduleHolds,
 } from "../../components/schedule/DispatchStagedHoldStrip";
 import OnHoldStrip from "./OnHoldStrip";
 import CalendarRemindersStrip, { ReminderModal, patchCalendarReminder } from "../../components/schedule/CalendarRemindersStrip";
@@ -1376,12 +1377,7 @@ export default function DispatchPageV2({
   const fastSheetBehindDetails = !!(detailService && (pestFastService || treeShrubFastService
     || lawnReserviceFastService || termiteFastService || lawnFastService || assessmentFastService));
   const closeFastSheetsBehindDetails = () => {
-    setPestFastService(null);
-    setTreeShrubFastService(null);
-    setLawnReserviceFastService(null);
-    setTermiteFastService(null);
-    setLawnFastService(null);
-    setAssessmentFastService(null);
+    [setPestFastService, setTreeShrubFastService, setLawnReserviceFastService, setTermiteFastService, setLawnFastService, setAssessmentFastService].forEach((set) => set(null));
   };
   // Close the body-level details portal before opening the next panel.
   // Otherwise an inline panel such as checkout can open behind that portal.
@@ -1403,6 +1399,7 @@ export default function DispatchPageV2({
   };
   const routedSheetProps = {
     sheetService: lawnReserviceSheetService,
+    holdFields: (row) => holds.sheetFields(row),
     request: adminFetch,
     operatorId: fastCompleteOperatorId,
     onFullForm: (service) => handleComplete(service, { fullForm: true }),
@@ -1445,7 +1442,7 @@ export default function DispatchPageV2({
     reserviceAsksEnabled: row.reserviceAsksEnabled === true,
     technicianName: pickOf(row, 'technicianName', 'technician_name') || null,
     lat: row.lat ?? null,
-    lng: row.lng ?? null,
+    lng: row.lng ?? null, ...holds.sheetFields(row),
   });
 
   const handleComplete = useCallback((service, { fullForm = false } = {}) => {
@@ -1634,6 +1631,7 @@ export default function DispatchPageV2({
   const dayServices = useMemo(() => (data?.services || []).map(service => ({
     ...service, readiness: readiness?.[service.id],
   })), [data?.services, readiness]);
+  const holds = useScheduleHolds({ services: dayServices, operatorId: fastCompleteOperatorId, request: adminFetch, onOpenService: handleComplete, closeSheets: closeFastSheetsBehindDetails, onRefresh: refreshScheduleSilently });
   const recentDay = useRecentDays({ outlet, date, ready: dayReady, getRows: dayLabels, offlineSnapshotAt, services: dayServices });
   if (loading && !isReferencePanel)
     return (
@@ -1674,7 +1672,7 @@ export default function DispatchPageV2({
   const safeData = data || {};
   const services = dayServices;
   const compactDay = phoneDay && dayReady && !offlineSnapshotAt;
-  const scoped = stopScopeOf({ scope: stopScope, compactDay, isAdminRole, services, staffId: fastCompleteOperatorId });
+  const scoped = stopScopeOf({ scope: stopScope, compactDay, isAdminRole, services: holds.settle(services), staffId: fastCompleteOperatorId });
   const messageLate = (svc, line) => openLateMessage(svc, line, () => fetchSchedule(displayedDateRef.current, { silent: true }));
   const routeFocus = selectRouteFocus({ viewMode, activeTab, date, dataDate: safeData.date, loading, error,
     offlineSnapshotAt, verifiedRole, isMobile, services: scoped.services });
@@ -1804,6 +1802,7 @@ export default function DispatchPageV2({
       )}
 
       {!isMobile && totals}
+      <DispatchStagedHoldStrip {...holds.strip} />
       <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
       <RouteFocus focus={routeFocus} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}
         isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop}
@@ -1980,7 +1979,6 @@ export default function DispatchPageV2({
         />
       )}
 
-      <DispatchStagedHoldStrip services={services} operatorId={fastCompleteOperatorId} request={adminFetch} onOpenService={handleComplete} onCommitted={refreshScheduleSilently} />
       {onDayBoard && verifiedRole === "admin" && <RecurringAlertsBannerV2 />}
 
       {activeTab === "protocols" && (
@@ -2155,7 +2153,7 @@ export default function DispatchPageV2({
             onSiteAt: onSiteTimeOf(treeShrubFastService) || null,
             ...completionBillingFacts(treeShrubFastService),
             // The stop's gate and access codes for the sheet header.
-            ...accessSheetFields(treeShrubFastService),
+            ...accessSheetFields(treeShrubFastService), ...holds.sheetFields(treeShrubFastService),
             // The visit the user opened, checked against the live context
             // (same fields TechHomePage routes the sheet with).
             routedCustomerId: treeShrubFastService.customerId || treeShrubFastService.customer_id || null,

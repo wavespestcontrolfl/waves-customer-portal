@@ -2,7 +2,10 @@
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import React, { useEffect, useMemo, useRef } from "react";
 import { BackgroundHoldStrip } from "../tech/SameDrivewayParts";
-import { useBackgroundStagedHolds } from "../../pages/tech/sameDrivewayFlow";
+import { isActiveBackgroundHold, useDrivewaySheetBridge } from "../../pages/tech/sameDrivewayFlow";
+import { wrapUpBilling } from "../../lib/fast-complete-wrap-up";
+import { completionBillingFacts } from "../../lib/completion-billing-facts";
+import "../tech/tech-field.css";
 
 function techKeyOf(svc) {
   return String(svc?.technicianId || svc?.technician_id || "").trim();
@@ -40,7 +43,8 @@ function isSamePremise(sPremise, targetPremise) {
 }
 
 function isOpenOnSiteCandidate(s, targetId) {
-  return Boolean(s && s.status === "on_site" && String(s.id ?? "") !== targetId);
+  // A closeout in its 60 seconds is finished: nothing to ask about.
+  return Boolean(s && s.status === "on_site" && String(s.id ?? "") !== targetId && !isActiveBackgroundHold(s.activeStagedHold));
 }
 
 export function findOtherOpenOnSiteStop(servicesOrData, targetService) {
@@ -120,25 +124,51 @@ export function useCompleteServiceDeepLink({
   }, [searchParams, setSearchParams, date, viewMode, data, loading]);
 }
 
-function wrapServicesAsStops(services) {
-  if (!Array.isArray(services) || !services.length) return [];
-  return services.some((s) => Array.isArray(s?.services)) ? services : [{ services }];
+// Each row on its own: the Schedule never walks from one service to the next at the same home, as Today does.
+const asStops = (services) => (Array.isArray(services) ? services : []).map((row) => ({ key: String(row.id), services: [row] }));
+
+function finishedName(row) {
+  const [first = "", ...rest] = String(row?.customerName || row?.customer_name || "").trim().split(/\s+/);
+  const last = rest.length ? ` ${rest[rest.length - 1][0].toUpperCase()}.` : "";
+  return `${first}${last}`;
 }
 
-export default function DispatchStagedHoldStrip({
-  services,
-  operatorId,
-  request,
-  onOpenService,
-  onCommitted,
-}) {
-  const stops = useMemo(() => wrapServicesAsStops(services), [services]);
-  const { holds } = useBackgroundStagedHolds({
-    request,
-    onCommitted,
-    stops,
-    operatorId,
+// The Schedule's closeouts in their 60 seconds: the green strip, what a complete sheet needs to hand its closeout over
+// and close, and the stops with a held closeout counted as done.
+export function useScheduleHolds({ services, operatorId, request, onOpenService, closeSheets, onRefresh }) {
+  const stops = useMemo(() => asStops(services), [services]);
+  const bridge = useDrivewaySheetBridge({
+    stops, operatorId, request, openServiceReport: onOpenService, clearActiveSheets: closeSheets, fetchSchedule: onRefresh,
   });
-  if (!holds?.length) return null;
-  return <BackgroundHoldStrip holds={holds} onOpenService={onOpenService} />;
+  const { holdsById } = bridge;
+  // A hold that went out leaves the list before the day is read again: until then its stop stays done.
+  const done = useRef({ services: null, ids: new Set() });
+  if (done.current.services !== services) done.current = { services, ids: new Set() };
+  Object.values(holdsById).filter(isActiveBackgroundHold).forEach((hold) => done.current.ids.add(hold.serviceId));
+  const isDone = (row) => done.current.ids.has(String(row.id)) && holdsById[String(row.id)]?.status !== "failed";
+
+  const sheetFields = (row) => {
+    const fields = bridge.fieldsFor(row);
+    const { onOneTapStaged, ...driveway } = fields.driveway || {};
+    // A visit that is collected at the door keeps its sheet open: the payment step opens there once it is sent.
+    if (wrapUpBilling(completionBillingFacts(row)).willInvoice) return { ...fields, driveway };
+    return { ...fields, driveway: { ...driveway, closeOnHold: true, onOneTapStaged: (staged) => { onOneTapStaged(staged); onRefresh(); } } };
+  };
+  return {
+    sheetFields,
+    settle: (list) => list.map((row) => (isDone(row) ? { ...row, status: "completed" } : row)),
+    strip: {
+      holds: bridge.holds,
+      onOpenService: bridge.reopenHeldService,
+      onCancelHold: bridge.cancelHold,
+      cancellingId: bridge.cancellingId,
+      // Someone else's closeout is theirs to take back.
+      canCancel: (hold) => techKeyOf(hold.serviceRow) === String(operatorId || ""),
+    },
+  };
+}
+
+export default function DispatchStagedHoldStrip(strip) {
+  if (!strip.holds?.length) return null;
+  return <div className="tech-field mb-3"><BackgroundHoldStrip {...strip} nameOf={(hold) => finishedName(hold.serviceRow)} /></div>;
 }
