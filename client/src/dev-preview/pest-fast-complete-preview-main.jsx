@@ -5,9 +5,6 @@
  * NOT part of the app build (no rollup input) — never a public route. Nothing is saved: the packet POST answers a
  * canned "done".
  */
-import taurusPhoto from '../../../server/assets/product-thumbs/taurus-sc.webp';
-import celsiusPhoto from '../../../server/assets/product-thumbs/celsius-wg.webp';
-import headwayPhoto from '../../../server/assets/product-thumbs/headway-g.webp';
 import '../index.css';
 import '../styles/brand-tokens.css';
 import '../styles/admin-waves.css';
@@ -132,7 +129,6 @@ window.fetch = async (url, options = {}) => {
   if (options.method === 'POST') body = { packetId: 'packet-preview', state: 'done', payment: { state: 'payment_needed' } };
   else if (/\/admin\/schedule\?/.test(target)) body = { services: MEMBERS.map((m) => ({ ...m, visitId: 'visit-preview' })) };
   else if (/\/admin\/visit-closeouts\//.test(target)) body = { visitId: 'visit-preview', serviceDate: '2026-10-05', members: MEMBERS, packet: null };
-  else if (/\/admin\/inventory\/photos$/.test(target)) body = { photos: { [IDS.taurus]: taurusPhoto, [IDS.celsius]: celsiusPhoto, [IDS.headway]: headwayPhoto } };
   await wait(150);
   return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
