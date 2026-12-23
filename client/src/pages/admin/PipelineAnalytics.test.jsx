@@ -708,17 +708,15 @@ describe("PipelineAnalytics", () => {
     expect(tile.querySelector(".u-nums").textContent).toBe(expected.sent);
   });
 
-  it("clears the active analytics filter", () => {
+  it("clears the active filter when its own tile is clicked again", () => {
     const { onFilterChange } = renderAnalytics({
       estimates: kpiFixture(),
       activeFilter: "won",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }));
     fireEvent.click(screen.getByRole("button", { name: /Won/i }));
 
-    expect(onFilterChange).toHaveBeenNthCalledWith(1, "all");
-    expect(onFilterChange).toHaveBeenNthCalledWith(2, "all");
+    expect(onFilterChange).toHaveBeenCalledWith("all");
   });
 
   it("fires the overdue filter from the follow-up overdue card", () => {
@@ -736,14 +734,6 @@ describe("PipelineAnalytics", () => {
     fireEvent.click(screen.getByRole("button", { name: /Follow-up overdue/i }));
 
     expect(onFilterChange).toHaveBeenCalledWith("follow_up_overdue");
-  });
-
-  it("fires the archived filter from the Archived control", () => {
-    const { onFilterChange } = renderAnalytics({ estimates: kpiFixture() });
-
-    fireEvent.click(screen.getByRole("button", { name: /Archived/i }));
-
-    expect(onFilterChange).toHaveBeenCalledWith("archived");
   });
 
   it("fires the going_cold filter from the Going cold card", () => {

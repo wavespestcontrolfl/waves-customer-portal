@@ -35,7 +35,6 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
 import {
   STATUS_CONFIG,
-  PIPELINE_FILTERS,
   canSendEstimate,
   classifyEstimateForPipeline,
   getUrgencyIndicator,
@@ -233,12 +232,27 @@ function StatusBadgeV2({ status }) {
   );
 }
 
-// The call-list filters, added to PIPELINE_AND_RISK_FILTERS.
-const CALL_LIST_CHIPS = [
+// The lists the page is made of, one row at every width. Search and the Quote totals tiles find every narrower group.
+const ESTIMATE_LISTS = [
+  { key: "all", label: "All" },
+  { key: "drafts", label: "Drafts" },
   { key: "call_today", label: "Call today" },
-  { key: "awaiting_approval", label: "Awaiting approval" },
-  { key: "pick_reason", label: "Pick reason" },
+  { key: "awaiting_approval", label: "Awaiting" },
+  { key: "pick_reason", label: "Reason" },
+  { key: "won", label: "Won" },
+  { key: "lost", label: "Lost" },
+  { key: "archived", label: "Archived" },
 ];
+// What the list is called when a Quote totals tile opened it.
+const TILE_LIST_LABELS = {
+  sent_group: "Sent",
+  follow_up_overdue: "Follow-up overdue",
+  going_cold: "Going cold",
+  pricing_risk: "Pricing risk",
+  missing_cogs: "Missing COGS",
+  low_margin: "Low margin",
+  pricing_warning: "Pricing warnings",
+};
 const CALL_LIST_MATCHERS = {
   call_today: (e) => isCallTodayEstimate(e),
   awaiting_approval: (e) => isAwaitingApprovalEstimate(e),
@@ -249,25 +263,6 @@ function readLinkedEstimateFilter(searchParams) {
   if (searchParams.get("filter") === "awaiting_approval") return "awaiting_approval";
   if (searchParams.get("filter") === "drafts") return "drafts";
   return null;
-}
-function AwaitingApprovalFilterButton({ estimates, filter, setFilter, setPage }) {
-  const count = (estimates || []).filter((e) => isAwaitingApprovalEstimate(e)).length;
-  const active = filter === "awaiting_approval";
-  return (
-    <div className="mb-3 flex items-center gap-2 flex-wrap">
-      <Button
-        type="button"
-        size="sm"
-        aria-pressed={active}
-        onClick={() => {
-          setFilter(active ? "all" : "awaiting_approval");
-          setPage?.(1);
-        }}
-      >
-        Awaiting approval ({count})
-      </Button>
-    </div>
-  );
 }
 function estimateDollarTotal(estimate) {
   const candidates = [
@@ -383,17 +378,9 @@ function useClearControlsOnCallTodayLink(linksTaken, { setSearch, setDate, setPa
   useEffect(() => {
     if (!linksTaken) return;
     setSearch("");
-    setDate("all");
+    setDate?.("all");
     setPage(1);
   }, [linksTaken, setSearch, setDate, setPage]);
-}
-function withCallListChips(chips, afterKey) {
-  const at = chips.findIndex((c) => c.key === afterKey);
-  if (at < 0) return [...chips, ...CALL_LIST_CHIPS];
-  return [...chips.slice(0, at + 1), ...CALL_LIST_CHIPS, ...chips.slice(at + 1)];
-}
-function pipelineChips() {
-  return withCallListChips(PIPELINE_AND_RISK_FILTERS, "follow_up");
 }
 // Call today list order: the offer opened longest ago comes first.
 function sortOldestEngagementFirst(rows) {
@@ -583,24 +570,6 @@ const RISK_FILTER_KEYS = new Set([
   "risk_type_review",
   "pricing_warning",
 ]);
-const PRICING_RISK_FILTERS = [
-  {
-    key: "pricing_risk",
-    label: "Pricing Risk",
-  },
-  {
-    key: "missing_cogs",
-    label: "Missing COGS",
-  },
-  {
-    key: "low_margin",
-    label: "Low Margin",
-  },
-];
-const PIPELINE_AND_RISK_FILTERS = [
-  ...PIPELINE_FILTERS,
-  ...PRICING_RISK_FILTERS,
-];
 function estimateMatchesFilter(e, filter) {
   // Archived-accepted rows ride along in the pipeline fetch for the Won
   // funnel/MRR stats; the Archived tab (its own fetch) is where archived
@@ -619,14 +588,7 @@ function estimateMatchesFilter(e, filter) {
   return e._class === filter;
 }
 function estimateFilterLabel(filter) {
-  if (filter === "drafts") return "Drafts";
-  if (filter === "sent_group") return "Sent";
-  if (filter === "follow_up_overdue") return "Follow-up overdue";
-  if (filter === "going_cold") return "Going cold";
-  const callListChip = CALL_LIST_CHIPS.find((c) => c.key === filter);
-  if (callListChip) return callListChip.label;
-  if (filter === "pricing_warning") return "Pricing warnings";
-  return PIPELINE_AND_RISK_FILTERS.find((f) => f.key === filter)?.label;
+  return ESTIMATE_LISTS.find((list) => list.key === filter)?.label || TILE_LIST_LABELS[filter];
 }
 function serviceLineFromAuditLine(line) {
   const value = String(
@@ -2106,7 +2068,6 @@ function EstimatePipelineViewV2({
   const [confirm, confirmDialog] = useConfirmDialog();
   const [customerPanelId, setCustomerPanelId] = useState(null);
   const [filter, setFilter, callTodayLinksTaken] = useCallTodayLinkFilter();
-  const [dateRange, setDateRange] = useState("all");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("newest");
   const [followUpTarget, setFollowUpTarget] = useState(null);
@@ -2140,9 +2101,8 @@ function EstimatePipelineViewV2({
       setError(null);
     }
     const currentFilter = activeFilterRef.current;
-    // Always keep the active + archived-accepted dataset loaded for
-    // PipelineAnalytics so switching to Archived never zeroes out KPI tiles,
-    // funnel counts, or Needs Attention. When viewing Archived, settle archive
+    // Always keep the active + archived-accepted dataset loaded so the counts
+    // on the list row stay when switching to Archived. When viewing Archived, settle archive
     // loading independently so an analytics fetch error never hides the archive.
     const finishRefresh = () => {
       if (!silent && foregroundRequestRef.current === requestId) {
@@ -2353,16 +2313,80 @@ function EstimatePipelineViewV2({
   );
   useClearControlsOnCallTodayLink(callTodayLinksTaken, {
     setSearch,
-    setDate: setDateRange,
     setPage: paging.setPage,
   });
   const highlightId = useEstimateDeepLinkHighlight({
     targetId: deepLinkEstimateId, token: deepLinkToken, rows: paging.displayedRows, allRows: estimates, loading, filter, setFilter,
   });
+  // Kept on screen while a list loads, so the row someone just tapped never disappears.
+  const controls = (
+    <>
+      <EstimateTableControls
+        enabled={tableControlsEnabled}
+        search={search}
+        onSearchChange={(value) => {
+          setSearch(value);
+          paging.setPage(1);
+        }}
+        sort={sort}
+        onSortChange={(value) => {
+          setSort(value);
+          paging.setPage(1);
+        }}
+        sortOptions={sortOptions}
+        onReset={() => {
+          setSearch("");
+          setFilter("all");
+          setSort("newest");
+          paging.setPage(1);
+        }}
+        canReset={estimateTableControlsChanged(
+          search,
+          filter,
+          "all",
+          sort,
+        )}
+      />
+      <div hidden={tableControlsEnabled} className="mb-3 relative">
+        <SearchInput
+          value={search}
+          onChange={(ev) => setSearch(ev.target.value)}
+          aria-label="Search estimates"
+        />
+        {search && (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setSearch("")}
+            aria-label="Clear search"
+            className="absolute right-2 top-1/2 h-9 w-9 -translate-y-1/2 px-0"
+          >
+            <X size={14} strokeWidth={1.75} aria-hidden />
+          </Button>
+        )}
+      </div>
+      <SectionChips
+        label="Estimate list"
+        className="mb-3"
+        value={filter}
+        options={listOptions(estimates)}
+        onChange={(next) => {
+          setFilter(next);
+          paging.setPage(1);
+        }}
+      />
+      <QuoteTotals listRows={estimates} filter={filter} setFilter={setFilter} setPage={paging.setPage} />
+    </>
+  );
   if (loading) {
     return (
-      <div className="p-10 text-center text-ui-body text-ink-secondary">
-        Loading estimates…
+      <div>
+        <div key="list" className="min-w-0">
+          {controls}
+          <div className="p-10 text-center text-ui-body text-ink-secondary">
+            Loading estimates…
+          </div>
+        </div>
       </div>
     );
   }
@@ -2466,76 +2490,13 @@ function EstimatePipelineViewV2({
         refreshEstimates={refreshEstimates}
       />
 
-      <div className="grid gap-4 items-start grid-cols-1">
-        <div className="min-w-0">
-          <EstimateLoadedScopeNote truncated={estimatesTruncated} metrics />
-          <PipelineAnalytics
-            estimates={estimates}
-            activeFilter={filter}
-            onFilterChange={(nextFilter) => {
-              setFilter(nextFilter);
-              paging.setPage(1);
-            }}
-            dateRange={dateRange}
-            onDateRangeChange={setDateRange}
-          />
-          <WinLossSlicesCard />
-          <SourcePerformanceCard />
-          {/* Search — name / address / phone / email / reference. Sits
-              under the Needs Attention strip so the operator can drill
-              from "Going cold > 48h" into a specific customer fast. */}
-          <EstimateTableControls
-            enabled={tableControlsEnabled}
-            search={search}
-            onSearchChange={(value) => {
-              setSearch(value);
-              paging.setPage(1);
-            }}
-            sort={sort}
-            onSortChange={(value) => {
-              setSort(value);
-              paging.setPage(1);
-            }}
-            sortOptions={sortOptions}
-            onReset={() => {
-              setSearch("");
-              setFilter("all");
-              setDateRange("all");
-              setSort("newest");
-              paging.setPage(1);
-            }}
-            canReset={estimateTableControlsChanged(
-              search,
-              filter,
-              dateRange,
-              sort,
-            )}
-          />
-          <div hidden={tableControlsEnabled} className="mb-3 relative">
-            {" "}
-            <SearchInput
-              value={search}
-              onChange={(ev) => setSearch(ev.target.value)}
-              aria-label="Search estimates"
-            />{" "}
-            {search && (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setSearch("")}
-                aria-label="Clear search"
-                className="absolute right-2 top-1/2 h-9 w-9 -translate-y-1/2 px-0"
-              >
-                {" "}
-                <X size={14} strokeWidth={1.75} aria-hidden />{" "}
-              </Button>
-            )}{" "}
-          </div>
+      <div key="list" className="min-w-0">
+          {controls}
+          <EstimateLoadedScopeNote truncated={estimatesTruncated} />
           <ViewErrorNote message={callOutcomesUnreadNote(estimates, filter)} className="mb-2" />
           {confirmDialog}
           <ActionNotice notice={notice} />
           {/* Estimates list */}
-          <AwaitingApprovalFilterButton estimates={estimates} filter={filter} setFilter={setFilter} setPage={paging.setPage} />
           <DraftsTriageBanner filter={filter} rows={filtered} />
           {filtered.length === 0 ? (
             <div className="p-10 text-center text-ui-body text-ink-secondary">
@@ -3147,7 +3108,6 @@ function EstimatePipelineViewV2({
             itemLabel="loaded estimates"
             pageSizeOptions={ESTIMATE_TABLE_PAGE_SIZES}
           />
-        </div>{" "}
       </div>
       {customerPanelId && (
         <CustomerEstimatesPanel
@@ -3187,7 +3147,7 @@ const PREFILL_PARAM_KEYS = [
   "service_interest",
 ];
 
-// Mobile-only filter dimensions. FILTER reuses PIPELINE_FILTERS. DATE filters on
+// Mobile-only filter dimensions. DATE filters on
 // createdAt relative to now. SORT controls row order; grouping is always by day.
 const MOBILE_DATE_FILTERS = [
   {
@@ -3283,11 +3243,13 @@ function mobileSortFn(sortKey, tableControlsEnabled = false) {
 function mobileMatchesSearch(estimate, search) {
   return estimateMatchesTableSearch(estimate, search);
 }
-function mobileFilterOptions(filterCounts) {
-  return pipelineChips().map((item) => ({
-    ...item,
-    label: filterCounts[item.key] == null ? item.label : `${item.label} (${filterCounts[item.key]})`,
-  }));
+// The row's options, each with its count. The archived count needs the archived rows, which only that list loads.
+function listOptions(rows, archivedShown = false) {
+  const classed = rows.map((e) => ({ ...e, _class: classifyEstimateForPipeline(e) }));
+  return ESTIMATE_LISTS.map(({ key, label }) => {
+    if ((key === "archived") !== archivedShown) return { value: key, label };
+    return { value: key, label: `${label} (${classed.filter((e) => estimateMatchesFilter(e, key)).length})` };
+  });
 }
 
 // Short 6-char ref derived from UUID. estimates.id is a UUID (no human-readable
@@ -3968,9 +3930,9 @@ function EmptyQuoteList({ selectedQuote, hasRows }) {
   </>;
 }
 
-// The desktop totals on a phone. Closed until tapped, and it loads its own rows then: on Archived the phone list
+// The reports, at every width. Closed until tapped, and it loads its own rows then: on Archived the phone list
 // holds only archived quotes. A tile closes it and shows its quotes. `listRows` changes when the list reloads.
-function PhoneQuoteTotals({ listRows, filter, filterOptions, setFilter, setDate, setPage }) {
+function QuoteTotals({ listRows, filter, setFilter, setDate, setPage }) {
   const ref = useRef(null);
   const [open, setOpen] = useState(false);
   const [range, setRange] = useState("all");
@@ -3990,14 +3952,14 @@ function PhoneQuoteTotals({ listRows, filter, filterOptions, setFilter, setDate,
   const pickFilter = (next) => {
     setOpen(false);
     setFilter(next);
-    setDate("all");
+    setDate?.("all");
     setPage(1);
     ref.current?.scrollIntoView?.({ block: "start" });
   };
-  // Some tiles have no chip in the row above, so the list names them here.
-  const unlisted = !filterOptions.some((option) => option.key === filter);
+  // Some tiles are not in the row of lists, so the list names them here.
+  const tileLabel = TILE_LIST_LABELS[filter];
   return (
-    <section ref={ref} aria-label="Quote totals" className="mb-3 scroll-mt-20">
+    <section ref={ref} aria-label="Quote totals" className="mb-3 scroll-mt-20 md:scroll-mt-44">
       <Button aria-expanded={open} onClick={() => setOpen(!open)} className="w-full justify-between">
         Quote totals
         <ChevronDown size={16} aria-hidden className={cn(open && "rotate-180")} />
@@ -4014,9 +3976,9 @@ function PhoneQuoteTotals({ listRows, filter, filterOptions, setFilter, setDate,
           <SourcePerformanceCard />
         </div>
       )}
-      {!open && unlisted && (
+      {!open && tileLabel && (
         <div className="mt-3 flex items-center justify-between gap-2">
-          <span>Showing: {estimateFilterLabel(filter) || filter}</span>
+          <span>Showing: {tileLabel}</span>
           <Button variant="ghost" onClick={() => pickFilter("all")}>Show all</Button>
         </div>
       )}
@@ -4256,19 +4218,7 @@ function EstimatesMobileListView({
     tableControlsEnabled,
     callOutcomes,
   ]);
-  // Only the chips of the rows on screen get a count: Archived until its rows load, the rest while they show.
-  const filterCounts = useMemo(() => {
-    if (rowsArchivedRef.current) return { archived: estimates.length };
-    const counts = { all: estimates.filter((e) => estimateMatchesFilter(e, "all")).length };
-    for (const f of pipelineChips()) {
-      if (f.key === "all" || f.key === "archived") continue;
-      counts[f.key] = estimates
-        .map((e) => ({ ...e, _class: classifyEstimateForPipeline(e) }))
-        .filter((e) => estimateMatchesFilter(e, f.key)).length;
-    }
-    return counts;
-  }, [estimates]);
-  const filterOptions = mobileFilterOptions(filterCounts);
+  const filterOptions = useMemo(() => listOptions(estimates, rowsArchivedRef.current), [estimates]);
 
   // Flat list across all days — mirrors CustomersPageV2 directory layout.
   const flat = useMemo(() => groups.flatMap(([, items]) => items), [groups]);
@@ -4331,7 +4281,7 @@ function EstimatesMobileListView({
             setFilter(value);
             paging.setPage(1);
           }}
-          options={filterOptions}
+          options={filterOptions.map(({ value, label }) => ({ key: value, label }))}
           title="Filter estimates"
         />
         <MobileChipSheet
@@ -4356,7 +4306,7 @@ function EstimatesMobileListView({
           label="Estimate list"
           className="mt-3"
           value={filter}
-          options={filterOptions.map((option) => ({ value: option.key, label: option.label }))}
+          options={filterOptions}
           onChange={setFilter}
         />
         <div className="mt-3 grid grid-cols-2 gap-2">
@@ -4401,9 +4351,8 @@ function EstimatesMobileListView({
       <ActionNotice notice={notice} />
 
       <div hidden={Boolean(selectedQuote)}>
-      <PhoneQuoteTotals
-        listRows={estimates} filter={filter} filterOptions={filterOptions}
-        setFilter={setFilter} setDate={setDateFilter} setPage={paging.setPage}
+      <QuoteTotals
+        listRows={estimates} filter={filter} setFilter={setFilter} setDate={setDateFilter} setPage={paging.setPage}
       />
       {/* Result count — mirrors Customers */}
       <div className="u-nums text-ui-body text-ink-tertiary text-right mb-3 mt-3">

@@ -86,13 +86,17 @@ async function deleteOldFiles(limit = 200) {
     .whereNotExists(db('scheduled_emails as s').select(db.raw('1')).whereRaw("s.files @> jsonb_build_array(jsonb_build_object('id', f.id))")
       .where((q) => q.whereNotIn('s.status', ['sent', 'cancelled']).orWhere('s.updated_at', '>=', cutoff)))
     .orderBy('f.created_at').limit(limit).select('f.id', 'f.s3_key');
+  return deleteStored(rows, (q) => q.where('created_at', '<', cutoff));
+}
+
+async function deleteStored(rows, stillDue = (q) => q) {
   let deleted = 0, failed = 0;
   for (const row of rows) {
     try {
       deleted += await db.transaction(async (trx) => {
         // The row goes first, and only if nobody chose it since the list was read; an email choosing it now waits
         // for this to finish, then finds it gone. If storage refuses, the row comes back for the next night.
-        const gone = await trx('email_files').where({ id: row.id }).where('created_at', '<', cutoff).del();
+        const gone = await stillDue(trx('email_files').where({ id: row.id })).del();
         if (gone) await s3.send(new DeleteObjectCommand({ Bucket: config.s3.bucket, Key: row.s3_key }));
         return gone;
       });
@@ -101,5 +105,6 @@ async function deleteOldFiles(limit = 200) {
   if (failed) throw new Error(`${failed} of ${rows.length} email file(s) could not be deleted`);
   return deleted;
 }
+const deleteFiles = async (ids) => deleteStored(await db('email_files').whereIn('id', ids).select('id', 's3_key'));
 
-module.exports = { deleteOldFiles, MAX_BYTES, receiveFile, storeFile, chosenFiles, totalSize, loadFiles };
+module.exports = { deleteOldFiles, deleteFiles, UUID_RE, MAX_BYTES, receiveFile, storeFile, chosenFiles, totalSize, loadFiles };

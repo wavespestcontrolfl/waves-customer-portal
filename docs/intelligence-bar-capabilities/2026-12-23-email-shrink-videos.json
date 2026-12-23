@@ -1,0 +1,3 @@
+[
+  {"id":"348c3916751dd258636c8013","module":"email","ui":{"file":"client/src/pages/admin/email/fileUploads.js","line":57,"handler":"uploadVideo"},"operation":{"method":"POST","endpoint":"/admin/email/files/video","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"T5DabCnkvWTo0OkwF7gxh5gezUT27SH_eoYARcTL2lM","exception":{"review":"Attach on a reply or a new email: the parts of one picked video become one smaller stored file (admin only).","reason":"A person picks a video on their own phone or computer. The Intelligence Bar has no file to pick, and storing one sends nothing."}}
+]

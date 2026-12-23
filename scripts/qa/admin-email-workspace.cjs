@@ -79,6 +79,7 @@ async function main() {
       // Schedule send: an empty Scheduled list.
       else if (api === '/admin/email/scheduled') body = { emails: [] };
       else if (api === '/admin/email/files') { await state.fileHold; const name = request.postDataBuffer().toString().match(/filename="([^"]+)"/)[1]; const sent = request.postDataBuffer().length; body = { file: { id: `file-${name}`, name, size: sent > 20000 ? sent : 245760 } }; }
+      else if (api === '/admin/email/files/video') { state.video = request.postDataJSON(); await state.videoHold; body = { file: { id: 'file-video', name: 'lanai walk.mp4', size: 6 * 1024 * 1024 } }; }
       else if (api === '/admin/email/send') { record.payload = request.postDataJSON(); state.sends.push(record.payload); await state.sendHold; body = { success: true, messageId: 'fixture-sent' }; }
       else if (api.startsWith('/admin/email/thread/')) { await state.threadHold; body = { thread: state.history || state.emails.filter((mail) => api.endsWith(mail.gmail_thread_id)) }; }
       else if (api.startsWith('/admin/email/message/')) {
@@ -488,6 +489,19 @@ async function main() {
           assert.deepEqual(state.sends[0].fileIds, ['file-Service agreement for the Palmetto Street property 2026.pdf']);
           await page.close();
         });
+        await scenario(`A big video is made smaller at ${width}`, async () => {
+          const { page, state } = await openPage(width);
+          await inbox(page); await openMail(page); await openReply(page);
+          let release; state.videoHold = new Promise((resolve) => { release = resolve; });
+          await attach(page, [{ name: 'lanai walk.MOV', mimeType: 'video/quicktime', buffer: Buffer.alloc(20 * 1024 * 1024, 1) }]);
+          await page.getByText('Making the video smaller…', { exact: true }).waitFor();
+          await shot(page, `video-working-${width}`);
+          release();
+          await page.getByText('(6.0 MB, was 20.0 MB)', { exact: true }).waitFor();
+          assert.equal(state.video.parts.length, 2);
+          await geometry(page, `Video ${width}`);
+          await page.close();
+        });
         await scenario(`Forward carries the original and asks only for a recipient at ${width}`, async () => {
           const { page, state } = await openPage(width);
           await inbox(page); await openMail(page);
@@ -732,8 +746,8 @@ async function main() {
             await geometry(page, `reply ${width} ${theme}`);
             await attach(page, [{ name: 'patio.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') }]);
             await page.getByText('(240 KB)', { exact: true }).waitFor();
-            await attach(page, [{ name: 'walkthrough.mov', mimeType: 'video/quicktime', buffer: Buffer.alloc(19 * 1024 * 1024) }]);
-            await page.getByText(/^Not attached: walkthrough\.mov/).waitFor();
+            await attach(page, [{ name: 'walkthrough.zip', mimeType: 'video/quicktime', buffer: Buffer.alloc(19 * 1024 * 1024) }]);
+            await page.getByText(/^Not attached: walkthrough\.zip/).waitFor();
             await shot(page, `theme-reply-${width}-${theme}`);
             await page.close();
           });

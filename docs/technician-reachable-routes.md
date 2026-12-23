@@ -483,6 +483,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | DELETE | `/api/admin/email/blocked/:id` | admin-email |
 | GET | `/api/admin/email/daily-digest` | admin-email |
 | POST | `/api/admin/email/files` | admin-email |
+| POST | `/api/admin/email/files/video` | admin-email |
 | GET | `/api/admin/email/inbox` | admin-email |
 | GET | `/api/admin/email/message/:id` | admin-email |
 | POST | `/api/admin/email/message/:id/ai-draft` | admin-email |

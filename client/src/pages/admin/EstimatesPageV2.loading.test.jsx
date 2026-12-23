@@ -132,9 +132,8 @@ describe("estimate filter request recovery", () => {
     if (width === 390) fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Archived" }));
     fireEvent.click(screen.getByText("Unarchive", { exact: true }));
     expect(mutate).toHaveBeenCalledTimes(1);
-    // While archived rows show, All carries no count.
-    if (width === 390) filterMobile(/^All( \(|$)/);
-    else fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
+    // While archived rows show on a phone, All carries no count.
+    filterMobile(/^All( \(|$)/);
     await screen.findByText("Synthetic Active");
     loadActive.mockClear();
     loadArchive.mockClear();
