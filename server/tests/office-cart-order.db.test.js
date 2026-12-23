@@ -150,4 +150,41 @@ const SKIP = !process.env.DATABASE_URL;
     expect(result.skipped).toBe('not_open_auto_request');
     expect(buy).not.toHaveBeenCalled();
   });
+
+  test('a waiting line is what the Mac looks for; tried, removed or handed over, it is not', async () => {
+    const [tested, handed, removed, waits] = [await put(), await put(), await put(), await put()];
+    await order([tested, handed, removed, waits]);
+    const waiting = async () => (await techCart.waitingCartOrders(mockTrx)).filter((id) => [tested, handed, removed, waits].includes(id));
+    expect((await waiting()).sort()).toEqual([tested, handed, removed, waits].sort());
+    await mac(tested, { place: async () => ({ dryRun: true, amountCents: 21400, evidence: {} }) });
+    await mac(handed, { using: { ...env, GATE_OFFICE_CART_ORDERS: 'false' } });
+    await operations.updateRestockRequest(removed, { action: 'cancel' }, { actorId: admin });
+    expect(await waiting()).toEqual([waits]);
+  });
+
+  test('the cart says when the Mac is not listening or could not order', async () => {
+    const trouble = async () => (await techCart.readOfficeOrders({ lines: [] })).mac;
+    const stamp = (row) => mockTrx('job_health').insert({ job_name: techCart.LISTENER_JOB, ...row }).onConflict('job_name').merge();
+    expect(await trouble()).toBe('offline');
+    await stamp({ last_status: 'success', updated_at: new Date() });
+    expect(await trouble()).toBeNull();
+    await stamp({ last_status: 'failed', updated_at: new Date() });
+    expect(await trouble()).toBe('failing');
+    await stamp({ last_status: 'success', updated_at: new Date(Date.now() - 6 * 60 * 1000) });
+    expect(await trouble()).toBe('offline');
+  });
+
+  test('the Mac hears a tap only when it commits', async () => {
+    const ear = await conn.client.acquireRawConnection();
+    const heard = [];
+    ear.on('notification', ({ channel }) => heard.push(channel));
+    await ear.query(`LISTEN ${techCart.ORDER_CHANNEL}`);
+    await order([await put()]);
+    await ear.query('SELECT 1');
+    expect(heard).toEqual([]); // this test's transaction never commits
+    await conn.raw('SELECT pg_notify(?, ?)', [techCart.ORDER_CHANNEL, '']);
+    await ear.query('SELECT 1');
+    expect(heard).toEqual([techCart.ORDER_CHANNEL]);
+    await ear.end();
+  });
 });

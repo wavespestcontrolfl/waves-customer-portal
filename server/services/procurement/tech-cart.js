@@ -21,6 +21,11 @@ const { readCartLines, officeOpen } = require('./order-cart');
 const WEEK_LIMIT_CENTS = 50000; // owner 2026-12-23: "do the limit of 500"
 const CHECKOUT_ROOM = 1.2; // our price leaves out tax and may be a little old; more than this goes back to the office
 
+// A tap tells the Mac at once (scripts/siteone-mac-listener.js), which stamps LISTENER_JOB in job_health every minute.
+const ORDER_CHANNEL = 'siteone_cart_order';
+const LISTENER_JOB = 'siteone-mac-listener';
+const LISTENER_LATE_MS = 5 * 60 * 1000;
+
 const refuse = (message, code, statusCode = 409) => Object.assign(new Error(message), { statusCode, code, isOperational: true });
 const requests = (conn) => conn('product_restock_requests as prr');
 const inCart = (query) => query.where({ 'prr.status': 'open', 'prr.source': SOURCE_TECH_CART });
@@ -98,6 +103,25 @@ const lockProducts = (trx, lines) => trx('products_catalog').whereIn('id', lines
 
 async function save(trx, { lines, rowOf }, cartFor, source) {
   for (const line of lines) await trx('product_restock_requests').where({ id: line.requestId }).update(decided(line, rowOf.get(line.requestId), cartFor(line), source));
+  if (source === SOURCE_CART_ORDER) await trx.raw('SELECT pg_notify(?, ?)', [ORDER_CHANNEL, '']); // sent when the tap commits
+}
+
+/** Cart orders for SiteOne that nobody has claimed, tried or handed to the office. */
+async function waitingCartOrders(conn) {
+  const { _internals: { adapterKeyFor } } = require('./order-dispatch');
+  const rows = await requests(conn).join('vendors as v', conn.raw("v.id::text = prr.metadata->>'vendorId'"))
+    .where({ 'prr.status': 'open', 'prr.source': SOURCE_CART_ORDER })
+    .whereRaw("prr.metadata->>'macHandedOffAt' IS NULL")
+    .whereNotExists(conn('vendor_orders as vo').whereRaw('vo.restock_request_id = prr.id').select(conn.raw('1')))
+    .select('prr.id', 'v.name', 'v.code');
+  return rows.filter((row) => adapterKeyFor(row) === 'siteone').map((row) => row.id);
+}
+
+// Why a tap will not be bought in the next minutes: null, 'offline' (the Mac is not listening) or 'failing' (its last run did not order).
+async function macTrouble(now) {
+  const job = await db('job_health').where({ job_name: LISTENER_JOB }).first('updated_at', 'last_status');
+  if (!job || now.getTime() - new Date(job.updated_at).getTime() > LISTENER_LATE_MS) return 'offline';
+  return job.last_status === 'failed' ? 'failing' : null;
 }
 
 async function tellOffice(trx, { lines, techName, why }) {
@@ -176,13 +200,15 @@ function sentState(row) {
 async function readOfficeOrders({ lines, now = new Date() }) {
   const sent = () => requests(db).whereIn('prr.status', LIVE_RESTOCK_STATUSES).where('prr.source', SOURCE_CART_ORDER).whereRaw("prr.metadata->'cart'->>'office' = 'true'");
   const storeIds = [...new Set(lines.map((line) => line.store?.id).filter(Boolean))];
-  const [sentLines, rows, able] = await Promise.all([
+  const [sentLines, rows, able, mac] = await Promise.all([
     readCartLines(sent(), { now }),
     sent().leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').select('prr.id', 'prr.status', 'prr.metadata', 'vo.status as vo_status', 'vo.error as vo_error', 'vo.placed_at', 'vo.amount_cents', 'vo.external_order_number'),
     Promise.all(storeIds.map((id) => canAutoOrder({ vendorId: id, adapters: cartAdapters() }))),
+    macTrouble(now),
   ]);
   const byId = new Map(rows.map((row) => [row.id, row]));
   return {
+    mac,
     orderStores: storeIds.filter((_, i) => able[i]),
     sent: sentLines.filter((line) => byId.has(line.requestId)).map((line) => {
       const row = byId.get(line.requestId);
@@ -286,4 +312,4 @@ async function changeTechLine({ requestId, techId, count, sizeKey, expectedQuant
   return { request: { id, status, source, unit, requested_quantity: quantity, updated_at: updatedAt } };
 }
 
-module.exports = { SOURCE_TECH_CART, WEEK_LIMIT_CENTS, techCartOrdersLive, officeCartOrdersLive, orderCart, orderOfficeCart, readOfficeOrders, decideCart, readTechCart, readOfficeApprovals, changeTechLine, whyAsk };
+module.exports = { SOURCE_TECH_CART, WEEK_LIMIT_CENTS, techCartOrdersLive, officeCartOrdersLive, orderCart, orderOfficeCart, readOfficeOrders, waitingCartOrders, ORDER_CHANNEL, LISTENER_JOB, decideCart, readTechCart, readOfficeApprovals, changeTechLine, whyAsk };

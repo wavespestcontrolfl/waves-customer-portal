@@ -14,6 +14,9 @@ import TechCart from './TechCart';
 import { useStockOrders } from './StockOrders';
 import './OrderCart.css';
 
+// Said before the tap, because it changes when the order goes out.
+const MAC_TROUBLE = { offline: 'The Mac is not running. Orders wait until it is.', failing: 'The Mac could not order. Check Chrome on it.' };
+
 function StoreGroup({ group, readAt, stockOrders, onBought, onOrder, buying }) {
   const { store, lines } = group;
   const density = useUiDensity();
@@ -112,6 +115,7 @@ function CartDialog({ cart, stockOrders, onClose }) {
         {error && <ActionFeedback error>{error}</ActionFeedback>}
         {cart.error && <ReadFailed error={cart.error} onRetry={cart.reload} />}
         {cart.data?.techs && <TechApprovals techs={cart.data.techs} onDone={() => { cart.reload(); stockOrders.reread(); }} />}
+        {MAC_TROUBLE[cart.data?.mac] && (cart.data.orderStores.length > 0 || cart.data.sent.some((line) => line.state === 'ordering')) && <ActionFeedback>{MAC_TROUBLE[cart.data.mac]}</ActionFeedback>}
         {byStore(lines).map((group) => <StoreGroup key={group.key} group={group} readAt={cart.data.readAt} stockOrders={stockOrders} onBought={(bought) => act(bought, 'mark_ordered')} onOrder={orders(group)} buying={buying} />)}
         {cart.data?.sent && <SentOrders sent={cart.data.sent} busy={buying} onAct={act} />}
         {cart.data && <LowGroup alone={!lines.length} stockOrders={stockOrders} />}
