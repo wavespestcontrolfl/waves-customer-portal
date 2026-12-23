@@ -63,24 +63,18 @@ async function visitHasGateCode(visit, conn) {
 }
 
 /**
- * Visits whose way in is a keypad gate the office confirmed, with no code for
- * it: not in the neighborhood's list, not saved for that home. A home with no
- * gate on file is not named, since nothing says it has one.
+ * Visits whose way in is a keypad gate the office confirmed, with no way through it on file: nothing the day's card would
+ * show from the neighborhood's list (a code, or directions the office confirmed), and no code saved for that home. A home
+ * with no gate on file is not named, since nothing says it has one.
  */
 async function visitsMissingGateCode(visits, conn = db) {
   const guidance = await communityGates.gateGuidanceForVisits(conn, visits);
   const behindKeypad = visits.filter((visit) => guidance.get(visit.id)?.entryGate?.accessKind === 'keypad');
   if (!behindKeypad.length) return [];
-  const [entries, communityCodes] = await Promise.all([
-    neighborhoodGateEntriesForVisits(conn, behindKeypad),
-    conn('neighborhood_access').whereIn('neighborhood_id', [...new Set(behindKeypad.map((visit) => guidance.get(visit.id).neighborhoodId))])
-      .whereNot('status', 'retired').pluck('neighborhood_id'),
-  ]);
-  const communities = new Set(communityCodes);
+  const entries = await neighborhoodGateEntriesForVisits(conn, behindKeypad);
   const missing = [];
   for (const visit of behindKeypad) {
-    if (entries.has(visit.id) || communities.has(guidance.get(visit.id).neighborhoodId)) continue;
-    if (!await visitHasGateCode(visit, conn)) missing.push(visit.id);
+    if (!entries.has(visit.id) && !await visitHasGateCode(visit, conn)) missing.push(visit.id);
   }
   return missing;
 }

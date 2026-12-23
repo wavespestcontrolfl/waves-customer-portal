@@ -112,6 +112,9 @@ postgres('truck day', () => {
     const neighborhoodId = await community();
     const inCommunity = await visit(sam, { neighborhoodId });
     expect(await missing()).toEqual([inCommunity.id]);
+    // Directions nobody has confirmed are no code, and a technician is not shown them.
+    await trx('neighborhood_access').insert({ neighborhood_id: neighborhoodId, access_type: 'instructions', instructions: 'Sample directions', status: 'needs_confirm', source: 'office' });
+    expect(await missing()).toEqual([inCommunity.id]);
     await trx('neighborhood_access').insert({ neighborhood_id: neighborhoodId, access_type: 'keypad', code: '#5678', status: 'active', source: 'office' });
     expect(await missing()).toEqual([]);
   });
