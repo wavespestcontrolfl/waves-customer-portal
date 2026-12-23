@@ -189,7 +189,7 @@ function ScoreSummary({ board, months, parts, history }) {
           <span>{board.monthLabel} · Quality</span>
           <strong className="personal-rank"><Trophy size={21} aria-hidden />{tier}</strong>
           <span>{closed ? 'Month closed' : qualityGoal(monthly)}</span>
-          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide my scores' : 'See my scores'}</button>
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide' : 'Scores'}</button>
         </div>
       </div>
       {(months > 0 || scores.length > 0) && <div className="personal-streak">
@@ -251,7 +251,7 @@ function RewardDetails({ board, section, notice, privateDetails }) {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <strong className="text-ui-title">{section}</strong>
       <Button type="button" variant={revealed ? 'ghost' : 'primary'} aria-pressed={revealed} onClick={() => setRevealed(!revealed)}>
-        <Lock size={16} aria-hidden />{revealed ? 'Hide my amounts' : 'Show my amounts'}
+        <Lock size={16} aria-hidden />{revealed ? 'Hide' : 'Amounts'}
       </Button>
     </div>
     {revealed && <span role="status">Amounts hide in 10 seconds. Payroll confirms final amounts.</span>}
@@ -275,7 +275,7 @@ export default function PersonalScorecard({ board, onMonthChange, onRefresh, par
     return <section aria-label={`Scoreboard for ${board.technician.name}`}>
       <p className="mb-3 mt-0 text-ui-title font-semibold waves-heading">{scoreboardGreeting(board.technician.name)}</p>
       <Card className="p-4" role="status">Scoreboard paused. Check back when parked and between visits or after your shift.</Card>
-      <Button type="button" onClick={onRefresh} className="mt-3 w-full">Check again</Button>
+      <Button type="button" onClick={onRefresh} className="mt-3 w-full">Retry</Button>
     </section>;
   }
   // The service includes a tentative Gold month in currentGoldStreak.

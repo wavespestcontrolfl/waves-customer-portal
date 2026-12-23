@@ -157,10 +157,10 @@ const { correctedMethod: correctedGranularMethod } = require('./service-report/r
 const { freezeWatchItems, visitWatchMonth } = require('./tree-shrub-watch-items');
 const { freezePestCheck } = require('./tree-shrub-pest-check');
 const { inferTreeShrubOrdinanceZone, validateTreeShrubCloseout, validateTreeShrubTypedCompliance, deriveTreeShrubTreatments, dropSprayGallonsWithoutLiquidApplication } = require('../services/tree-shrub-closeout');
-const { scoreAndStoreTreeShrubAssessment, storeTreeShrubAssessmentFromReview, treeShrubReviewSignature, treeShrubPhotosHash } = require('../services/tree-shrub-assessment');
+const { scoreAndStoreTreeShrubAssessment, storeTreeShrubAssessmentFromReview, reviewedRead, treeShrubReviewSignature, treeShrubPhotosHash } = require('../services/tree-shrub-assessment');
 const { resolveCompletionProfileForScheduledService, resolveCompletionDeliveryPosture } = require('../services/service-completion-profiles');
 const ActivityIndicators = require('../services/service-report/activity-indicators');
-const { technicianReportCustomerCopy, fourSectionReport, customerCopyViolations } = require('../services/service-report/technician-report-copy');
+const { technicianReportCustomerCopy, fourSectionReport, customerCopyViolations, quotedFindingsViolations } = require('../services/service-report/technician-report-copy');
 const { writerRulesRejection, groundedTimeframePhrases, draftDatePhrases, activeIngredientsMentioned } = require('../services/service-report/report-writer-rules');
 const CompanionCompletions = require('../services/service-report/companion-completions');
 
@@ -5016,7 +5016,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             : []),
         ];
         const copyViolations = [...new Set(
-          customerCopySources.flatMap((entry) => ActivityIndicators.findBannedCustomerCopy(entry)),
+          [...customerCopySources.flatMap((entry) => ActivityIndicators.findBannedCustomerCopy(entry)), ...quotedFindingsViolations(structuredFindings)],
         )];
         if (copyViolations.length) {
           return {
@@ -11274,13 +11274,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
         ? packetContext.verifiedTreeShrubPhotosHash
         : treeShrubPhotosHash(submitted.map((p) => p.data));
       const reviewSigned = reviewPhotosHash && review && review.signature
-        && review.signature === treeShrubReviewSignature(review.scores, review.scoredCount, svc.id, reviewPhotosHash, review.observations);
+        && review.signature === treeShrubReviewSignature(reviewedRead(review), review.scoredCount, svc.id, reviewPhotosHash, review.observations);
       let scoringPromise = null;
-      if (review && review.scores && typeof review.scores === 'object' && allUploaded && previewCoveredAll && reviewSigned) {
+      if (review && allUploaded && previewCoveredAll && reviewSigned) {
         const reviewPhotos = scorable.map(({ p, row }) => ({ s3_key: row.s3_key || null, url: row.url || null, caption: p.caption || null, zone: p.zone || p.zoneId || null }));
         scoringPromise = storeTreeShrubAssessmentFromReview({
           service: assessService,
-          scores: review.scores,
+          read: reviewedRead(review),
           decisions: Array.isArray(review.decisions) ? review.decisions : (Array.isArray(review.findings) ? review.findings : []),
           photos: reviewPhotos,
           observations: typeof review.observations === 'string' ? review.observations : '',

@@ -305,8 +305,12 @@ describe('PUT /:id/done and /:id/reopen', () => {
   test('done: is behind requireAdmin and marks the persisted row by the admin, with an optional resolution', async () => {
     const { requireAdmin } = require('../middleware/admin-auth');
     const layer = router.stack.find(l => l.route?.path === '/:id/done' && l.route.methods.put);
-    expect(layer.route.stack).toHaveLength(2); // requireAdmin, then the handler
-    expect(layer.route.stack[0].handle).toBe(requireAdmin);
+    expect(layer.route.stack).toHaveLength(2); // the guard, then the handler
+    // Anyone but a technician who may use office messages goes through requireAdmin.
+    const next = jest.fn();
+    await layer.route.stack[0].handle({ techRole: 'technician', technician: {} }, {}, next);
+    expect(requireAdmin).toHaveBeenCalledTimes(1);
+    expect(next).not.toHaveBeenCalled();
     const done = jest.spyOn(NotificationService, 'markAdminDone').mockResolvedValue(1);
     const res = await call(routeHandler('/:id/done', 'put'), { params: { id: 'n1' }, body: { resolution: 'Called back', version: VERSION }, techRole: 'admin', technicianId: 42 });
     expect(done).toHaveBeenCalledWith(['n1'], { by: '42', resolution: 'Called back', role: 'admin', technicianId: 42, expectedVersion: VERSION });

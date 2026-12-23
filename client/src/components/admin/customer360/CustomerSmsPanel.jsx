@@ -43,14 +43,15 @@ function normalizeThreadRows(data, onSiteVisitId) {
     .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
 }
 
-function resolveSmsIdentity(customer, useAdminComms, onSiteVisitId) {
+// A number with no customer opens for an admin, and for a technician who may use office messages.
+function resolveSmsIdentity(customer, useAdminComms, onSiteVisitId, textsUnknownNumbers) {
   const customerId = !onSiteVisitId && customer?.id ? String(customer.id).trim() : "";
   const phone = customer?.phone || "";
   const phoneDigits = phone.replace(/\D/g, "");
   const phoneIdentity = phoneDigits.length === 10 && !phone.trim().startsWith("+") ? `1${phoneDigits}` : phoneDigits;
   const identity = onSiteVisitId
     ? (useAdminComms && phone ? `onsite:${onSiteVisitId}:${phoneIdentity}` : null)
-    : (customerId || (useAdminComms && phone ? `phone:${phoneIdentity}` : null));
+    : (customerId || ((useAdminComms || textsUnknownNumbers) && phone ? `phone:${phoneIdentity}` : null));
   return { customerId, phone, identity };
 }
 
@@ -514,7 +515,7 @@ export default function CustomerSmsPanel({
   appendDraft = "",
   layout = "default",
   markReadOnOpen = true,
-  isAdmin = true,
+  isAdmin = true, textsUnknownNumbers,
   subtitle = "",
   fromNumber,
   onSiteVisitId, link, draftNote,
@@ -523,7 +524,7 @@ export default function CustomerSmsPanel({
   const useAdminComms = isAdmin === true;
   const notifySending = onSendingChange || NOOP;
   const layoutConfig = panelLayoutConfig(isMobile, layout);
-  const { customerId, phone, identity } = resolveSmsIdentity(customer, useAdminComms, onSiteVisitId);
+  const { customerId, phone, identity } = resolveSmsIdentity(customer, useAdminComms, onSiteVisitId, textsUnknownNumbers);
   useLockBodyScroll(open && Boolean(identity) && layoutConfig.isMobileSheet);
   const name = `${customer?.firstName || ""} ${customer?.lastName || ""}`.trim() || "Customer";
 
@@ -852,7 +853,7 @@ export function useCustomerSms() { return useContext(ConversationContext); }
 // transitions (deferring while a send is in flight so a text cannot double-send).
 export function CustomerSmsProvider({
   children,
-  isAdmin = false,
+  isAdmin = false, textsUnknownNumbers = false,
   markReadOnOpen,
   userId = null,
   routePathname = null,
@@ -868,7 +869,7 @@ export function CustomerSmsProvider({
   const prevRouteRef = useRef({ pathname: routePathname, key: routeKey });
 
   const open = useCallback((customer, options = {}) => {
-    if (!canMessageCustomer(customer, effectiveIsAdmin)) return;
+    if (!canMessageCustomer(customer, effectiveIsAdmin || textsUnknownNumbers)) return;
     const phone = String(customer.phone).trim();
     const id = customer.id ? String(customer.id).trim() : null;
     pendingRouteCloseRef.current = false;
@@ -877,7 +878,7 @@ export function CustomerSmsProvider({
       customer: { ...customer, id, phone },
       openedByUserId: currentUserId,
     });
-  }, [effectiveIsAdmin, currentUserId]);
+  }, [effectiveIsAdmin, textsUnknownNumbers, currentUserId]);
 
   useEffect(() => {
     if (!conversation) return;
@@ -928,7 +929,7 @@ export function CustomerSmsProvider({
       <CustomerSmsPanel
         key={active.customer.id || active.customer.phone}
         {...panelProps}
-        isAdmin={effectiveIsAdmin}
+        isAdmin={effectiveIsAdmin} textsUnknownNumbers={textsUnknownNumbers}
         markReadOnOpen={effectiveMarkRead}
         open
         onSendingChange={handleSendingChange}

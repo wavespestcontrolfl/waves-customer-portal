@@ -6,18 +6,11 @@ import {
   Button,
   Card,
   CardBody,
-  CardHeader,
-  CardTitle,
   Field,
   Input,
   Select,
-  Table,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
 } from "../../components/ui";
+import PricingRow from "../../components/admin/PricingRow";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -40,6 +33,31 @@ const af = (p, o = {}) =>
 export const MARGIN_SAMPLE = { lotSqFt: 10000, homeSqFt: 2000, lawnSqFt: 5000, bedArea: 1500, tier: "gold" };
 
 const SIZES = [["lotSqFt", "Lot sq ft"], ["homeSqFt", "Home sq ft"], ["lawnSqFt", "Lawn sq ft"], ["bedArea", "Bed sq ft"]];
+
+const dollars = (value) => value == null ? null : `$${Number(value).toLocaleString("en-US", { minimumFractionDigits: value % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+const NAMES = { pest_control: "Pest", lawn_care: "Lawn", tree_shrub: "Trees & shrubs" };
+const serviceName = (key) => NAMES[key] || key.replace(/_/g, " ").replace(/^./, (letter) => letter.toUpperCase());
+const fromInventory = (source) => ["inventory_cost_per_unit", "inventory_best_price_unit_size"].includes(source);
+
+// The margin is the figure; a word joins it only when it needs a look: red under 35%, amber under 45%.
+function MarginRow({ service }) {
+  const [open, setOpen] = useState(false);
+  const { margin } = service;
+  const warning = margin == null || margin >= 0.45 ? null : margin < 0.35 ? ["alert", "Too low"] : ["warn", "Low"];
+  const details = [
+    ["Price before discount", dollars(service.annual)], ["Price after discount", dollars(service.afterDiscount)], ["Our cost", dollars(service.estimatedCost)],
+    ["Material per visit", service.materialPerVisit == null ? null : `$${Number(service.materialPerVisit).toFixed(2)}`],
+    ["Material cost from", fromInventory(service.materialCostSource) ? "Inventory" : "An estimate"],
+  ].filter(([, value]) => value);
+  const facts = [
+    service.afterDiscount != null && `${dollars(service.afterDiscount)} a year`,
+    service.estimatedCost != null && `${dollars(service.estimatedCost)} cost${fromInventory(service.materialCostSource) ? "" : ", estimated"}`,
+  ].filter(Boolean).join(" · ");
+  return <PricingRow name={serviceName(service.service)} facts={facts} open={open} onToggle={() => setOpen(!open)}
+    figure={margin != null && <span className="flex shrink-0 flex-col items-end"><span className="u-nums text-16 font-semibold text-ink-primary">{(margin * 100).toFixed(1)}%</span>{warning && <Badge tone={warning[0]}>{warning[1]}</Badge>}</span>}>
+    <dl className="m-0">{details.map(([label, value]) => <div key={label} className="flex min-h-11 items-center justify-between gap-3 border-t border-zinc-200 px-4"><dt>{label}</dt><dd className="u-nums m-0">{value}</dd></div>)}</dl>
+  </PricingRow>;
+}
 
 export function MarginCalculator({ sample, onSampleChange, lastPriceRequest }) {
   const { lotSqFt, homeSqFt, lawnSqFt, bedArea, tier } = sample;
@@ -71,18 +89,9 @@ export function MarginCalculator({ sample, onSampleChange, lastPriceRequest }) {
   };
   useEffect(() => { fetchMargins(); }, []);
 
-  const costSourceLabel = (source) => source === "inventory_cost_per_unit" || source === "inventory_best_price_unit_size" ? "Inventory" : "Fallback";
-  // A fallback cost is an estimate, not a measured one — main flagged it amber.
-  const costSourceTone = (source) => costSourceLabel(source) === "Fallback" ? "warn" : "neutral";
-  // Three bands, three tones, as on main: healthy green, the 0.35-0.45
-  // "Acceptable" band amber so a drifting margin is still visible, below-floor
-  // red. Collapsing the middle band to neutral removed the only warning.
-  const marginTone = (margin) => margin < 0.35 ? "alert" : margin >= 0.45 ? "strong" : "warn";
-  const marginLabel = (margin) => margin >= 0.45 ? "Healthy" : margin >= 0.35 ? "Acceptable" : "Below floor";
-
   return (
+    <div className="space-y-5">
     <Card>
-      <CardHeader><CardTitle className="text-16">Margin calculator</CardTitle></CardHeader>
       <CardBody className="space-y-4">
         {/* Locked while it calculates, so the numbers below always belong to these boxes. */}
         <fieldset disabled={loading} className="contents"><div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
@@ -91,10 +100,10 @@ export function MarginCalculator({ sample, onSampleChange, lastPriceRequest }) {
         </div></fieldset>
         <Button className="w-full sm:w-auto" onClick={fetchMargins} loading={loading}>{loading ? "Calculating..." : "Calculate"}</Button>
         {margins?.waveguardTierMismatch && <div role="status" className="waves-tint-warn rounded-md border px-3 py-2 text-14">{`Engine priced this bundle as ${margins.waveguardTier.toUpperCase()} (requested ${String(margins.waveguardTierRequested || tier).toUpperCase()}) — tier thresholds are out of line with the engine; margins below are ${margins.waveguardTier.toUpperCase()} margins.`}</div>}
-        {margins?.waveguardTier && !margins.waveguardTierMismatch && <ActionFeedback>{`Margins priced at ${margins.waveguardTier.toUpperCase()} tier discounts.`}</ActionFeedback>}
-        {margins?.services && <Table layout="records" aria-label="Service margins"><THead><TR><TH>Service</TH><TH align="right">Annual price</TH><TH align="right">Est. cost</TH><TH>Cost source</TH><TH align="right">After discount</TH><TH align="right">Margin</TH><TH>Status</TH></TR></THead><TBody>{margins.services.map((service) => <TR key={service.service}><TD className="font-medium capitalize">{service.service.replace(/_/g, " ")}</TD><TD data-label="Annual price" align="right" nums>${service.annual?.toLocaleString() || "—"}</TD><TD data-label="Est. cost" align="right" nums className="text-ink-secondary">${service.estimatedCost?.toLocaleString() || "—"}</TD><TD data-label="Cost source"><div><Badge tone={costSourceTone(service.materialCostSource)}>{costSourceLabel(service.materialCostSource)}</Badge>{service.materialPerVisit != null ? <span className="ml-2 text-ui-caption text-ink-secondary u-nums">${Number(service.materialPerVisit).toFixed(2)}/visit</span> : ""}</div></TD><TD data-label="After discount" align="right" nums>${service.afterDiscount?.toLocaleString() || "—"}</TD><TD data-label="Margin" align="right" nums className="font-medium">{service.margin != null ? `${(service.margin * 100).toFixed(1)}%` : "—"}</TD><TD data-label="Status"><div>{service.margin != null && <Badge tone={marginTone(service.margin)}>{marginLabel(service.margin)}</Badge>}</div></TD></TR>)}</TBody></Table>}
         {margins?.error && <ActionFeedback error>{margins.error}</ActionFeedback>}
       </CardBody>
     </Card>
+    {margins?.services && <Card aria-label="Service margins" role="group" className="divide-y divide-hairline divide-zinc-200 overflow-hidden">{margins.services.map((service) => <MarginRow key={service.service} service={service} />)}</Card>}
+    </div>
   );
 }

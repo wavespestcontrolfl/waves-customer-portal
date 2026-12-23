@@ -91,7 +91,7 @@ describe('the fixed customer sentences', () => {
   const FIGURES = { phone: '(941) 297-5749', grass: 'St. Augustine', min: '3.5', max: '4' };
   const fill = (text) => text.replace(/\{(\w+)\}/g, (_, key) => FIGURES[key]);
   const strings = [
-    COPY.yourPartTitle, COPY.walkOnLabel, COPY.alsoLabel, COPY.nothingToDo, COPY.scoreToggle, COPY.storySummaryToggle,
+    COPY.yourPartTitle, COPY.walkOnLabel, COPY.alsoLabel, COPY.nothingToDo, COPY.storySummaryToggle,
     COPY.whenToCallTitle, ...COPY.whenToCall, COPY.mowing,
   ].map(fill);
 

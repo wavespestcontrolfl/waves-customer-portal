@@ -1,0 +1,62 @@
+[
+  {
+    "id": "061f6fb7f1c419dcc201c15d",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/tech/MessageOffice.jsx",
+      "line": 48,
+      "handler": "markDone"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "ceRInFQUjuHeSM30_EtnQnErIJkNf9WcDs83J1VJg7Y",
+    "exception": {
+      "review": "A technician marks the office answers on screen as read (POST /api/tech/office-chat/:id/got-it, own thread only), by Done or by replying. Covered by client/src/components/admin/StaffChat.test.jsx and server/tests/staff-chat.db.test.js.",
+      "reason": "Only the technician can say they read an answer. The Intelligence Bar has no tool for it."
+    }
+  },
+  {
+    "id": "165baaa8c76bd747dd185cc5",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/tech/MessageOffice.jsx",
+      "line": 146,
+      "handler": "MessageOffice"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/communications",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "KXmhcGFFy_jGU_1Xo8KusuXoULmauRZLeqHDoZLIKnY",
+    "exception": {
+      "review": "A check of the page address that decides where the floating Office button shows; it sends no request. Covered by client/src/components/tech/MessageOffice.test.jsx.",
+      "reason": "Nothing for the Intelligence Bar to do: this is a comparison, not an action."
+    }
+  },
+  {
+    "id": "5981ccd4381a2de2e9096a3b",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/AdminLayoutV2.jsx",
+      "line": 250,
+      "handler": "OfficeButtonSlot"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/today",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "v12lX-rgzYTnqnlbxEpVF3Xsu9JQe4XhpFL6uEZ9DHU",
+    "exception": {
+      "review": "A check of the page address that decides where the floating Office button shows; it sends no request. Covered by client/src/components/tech/MessageOffice.test.jsx.",
+      "reason": "Nothing for the Intelligence Bar to do: this is a comparison, not an action."
+    }
+  }
+]

@@ -470,7 +470,8 @@ describe('claim ceiling is derived from the provider budgets', () => {
       path.join(__dirname, '../../client/src/pages/admin/CallLogTabV2.jsx'), 'utf8',
     );
     expect(panel).toContain('const query = alreadyProcessed ? "?force=true&operator=true" : "?operator=true";');
-    expect(panel).toContain('c.processing_status === "processed"');
+    expect(panel).toContain('if (call.processing_status === "processed") return { label: "Reprocess", force: true };');
+    expect(panel.match(/force: true/g)).toHaveLength(1);
   });
 
   test('the ceiling never reaches the reclaim predicates — those are heartbeat-only', () => {

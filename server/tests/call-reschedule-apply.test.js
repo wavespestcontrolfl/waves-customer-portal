@@ -704,6 +704,17 @@ describe('applyCallReschedule', () => {
       newDate: '2026-09-25', newWindow: { start: '10:00', end: '11:00' }, notify: false, actorId: null, reasonText: null });
   });
 
+  test('a caller known only by a saved second phone moves nothing by themself, until the office links the call', async () => {
+    const second_phone_link = { customer_id: CUSTOMER_ID };
+    const run = async (metadata) => {
+      const rebooker = { reschedule: jest.fn() };
+      const { reason } = await applyCallReschedule({ conn: makeConn({ settledCall: { metadata } }), call: call(), now: NOW, rebooker });
+      return { reason, moves: rebooker.reschedule.mock.calls.length };
+    };
+    expect(await run({ second_phone_link })).toEqual({ reason: 'second_phone_unconfirmed', moves: 0 });
+    expect((await run({ second_phone_link, customer_link_override: { customer_id: CUSTOMER_ID } })).reason).not.toBe('second_phone_unconfirmed');
+  });
+
   test.each([null, 'another-customer'])('a finalized link edit to %s cannot use the stale customer', async (customer_id) => {
     const conn = makeConn({ settledCall: { customer_id } });
     const rebooker = { reschedule: jest.fn() };

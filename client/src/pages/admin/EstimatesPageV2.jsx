@@ -45,6 +45,10 @@ import RowActionsMenu from "../../components/admin/RowActionsMenu";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
+const AcceptedEstimateDialog = lazyPanel(
+  () => import("../../components/admin/AcceptedEstimateDialog"),
+  { dialog: "Accepted estimate" },
+);
 import {
   EstimateSendProvider,
   useEstimateSend,
@@ -123,7 +127,9 @@ import EstimateSoldByRow from "../../components/admin/EstimateSoldByRow";
 import {
   EDIT_REFUSED_SOURCES,
   ScheduleEstimateDialog,
+  acceptedEstimateMenuItem,
   archiveMenuItem,
+  canFlagEstimate,
   canScheduleEstimate,
   estimateDocumentMenuItems,
   estimateOptionMenuItems,
@@ -742,88 +748,6 @@ function UrgencyBadge({ urgency }) {
   return <Badge tone={isCritical ? "alert" : "neutral"}>{urgency.label}</Badge>;
 }
 
-// Recorded customer acceptance (terms version + text, time, device) for an
-// accepted estimate. Read-only; staff "Mark won" writes no record, and the
-// action only appears when the list says one exists.
-export function AcceptanceRecordDialog({ estimate, onClose }) {
-  const [state, setState] = useState({
-    loading: true,
-    record: null,
-    error: "",
-  });
-  const estimateId = estimate?.id;
-  useEffect(() => {
-    if (!estimateId) return undefined;
-    let cancelled = false;
-    setState({ loading: true, record: null, error: "" });
-    adminFetch(`/admin/estimates/${encodeURIComponent(estimateId)}/acceptance`)
-      .then((body) => {
-        if (!cancelled)
-          setState({
-            loading: false,
-            record: body?.acceptance || null,
-            error: "",
-          });
-      })
-      .catch((err) => {
-        if (!cancelled)
-          setState({
-            loading: false,
-            record: null,
-            error: err.message || "Could not load the record",
-          });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [estimateId]);
-  const { loading, record, error } = state;
-  return (
-    <Dialog open={!!estimate} onClose={onClose} size="md">
-      <DialogHeader className="flex items-center justify-between gap-3">
-        <DialogTitle>Acceptance record</DialogTitle>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={onClose}
-          aria-label="Close acceptance record"
-          className="h-9 w-9 px-0"
-        >
-          <X size={16} strokeWidth={1.75} aria-hidden />
-        </Button>
-      </DialogHeader>
-      <DialogBody className="space-y-3 text-ui-body text-ink-secondary">
-        {loading && <p>Loading…</p>}
-        {!loading && error && <p>{error}</p>}
-        {!loading && record && (
-          <>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-              <dt className="text-ink-tertiary">Accepted</dt>
-              <dd>{fmtDateTime(record.acceptedAt)}</dd>
-              <dt className="text-ink-tertiary">Terms version</dt>
-              <dd>{record.termsVersion || "—"}</dd>
-              <dt className="text-ink-tertiary">Device</dt>
-              <dd>{record.device || "—"}</dd>
-              <dt className="text-ink-tertiary">Network</dt>
-              <dd className="u-nums">{record.ipMasked || "—"}</dd>
-              <dt className="text-ink-tertiary">Record</dt>
-              <dd className="u-nums">{record.recordId || "—"}</dd>
-            </dl>
-            <div>
-              <div className="text-ink-tertiary">
-                Terms the customer accepted
-              </div>
-              <p className="mt-1 max-h-[40vh] overflow-y-auto whitespace-pre-wrap rounded-md border border-zinc-200 p-3 text-ink-primary">
-                {record.termsText || "—"}
-              </p>
-            </div>
-          </>
-        )}
-      </DialogBody>
-    </Dialog>
-  );
-}
-
 function fmtMoney(value) {
   const n = Number(value || 0);
   return `$${Math.round(n).toLocaleString()}`;
@@ -896,19 +820,15 @@ function estimatePriceInline(display) {
 //  - Rows the staff preview renders (`staffPreviewable`, the server's verdict:
 //    an unpublished draft, or a row the customer page shows): the staff preview
 //    of the customer page (?adminPreview=1, never counts a view).
-//  - Accepted rows: the customer page shows only the booking step, so the full
-//    accepted document is the PDF.
+//  - Accepted rows: none here; acceptedEstimateMenuItem leads their menu.
 //  - Everything else (expired, send_failed, archived, held for a re-price,
 //    invalidated): the public routes 404, so the staff PDF route is the only
 //    way to see it.
-// Both PDF kinds come from GET /admin/estimates/:id/proposal.pdf (staff auth,
+// The PDF comes from GET /admin/estimates/:id/proposal.pdf (staff auth,
 // browser document renderer where the row is viewable, pdfkit otherwise, the
 // acceptance record included, never counts a view).
 function estimateViewAction(estimate) {
-  if (!estimate?.id) return null;
-  if (estimate.status === "accepted") {
-    return { kind: "pdf", label: "View accepted estimate" };
-  }
+  if (!estimate?.id || estimate.status === "accepted") return null;
   const href = estimatePreviewHref(estimate);
   if (href && estimate.staffPreviewable) {
     return { kind: "preview", label: "View estimate", href };
@@ -953,11 +873,29 @@ function openStaffEstimatePdf(estimateId, onError) {
       onError?.(err.message || "Could not open the estimate PDF");
     });
 }
-// The row's view actions, shared by the desktop and mobile menus: the view
-// action, then "View acceptance record" on an accepted row that has one.
-function estimateViewMenuItems(estimate, { onPdfError, onViewAcceptance }) {
+// The accepted estimate, opened the same way from the desktop table and the
+// phone list. Audit opens over it; Customer replaces it.
+function AcceptedEstimatePanel({ estimate, onTarget, onAudit, onCustomer }) {
+  if (!estimate) return null;
+  return (
+    <Suspense fallback={null}>
+      <AcceptedEstimateDialog
+        estimate={estimate}
+        onClose={() => onTarget(null)}
+        onAudit={() => onAudit({ estimate, focus: "all" })}
+        onOpenCustomer={() => {
+          onTarget(null);
+          onCustomer(estimate.customerId);
+        }}
+      />
+    </Suspense>
+  );
+}
+
+// The row's view action, shared by the desktop and mobile menus.
+function estimateViewMenuItem(estimate, onPdfError) {
   const action = estimateViewAction(estimate);
-  return [
+  return (
     action && {
       key: action.kind === "preview" ? "preview" : "view-pdf",
       label: action.label,
@@ -966,16 +904,8 @@ function estimateViewMenuItems(estimate, { onPdfError, onViewAcceptance }) {
         action.kind === "preview"
           ? window.open(action.href, "_blank", "noopener,noreferrer")
           : (onPdfError?.(""), openStaffEstimatePdf(estimate.id, onPdfError)),
-    },
-    estimate.status === "accepted" &&
-      estimate.hasAcceptanceRecord &&
-      onViewAcceptance && {
-        key: "acceptance-record",
-        label: "View acceptance record",
-        icon: <FileText size={16} strokeWidth={1.75} />,
-        onClick: () => onViewAcceptance(estimate),
-      },
-  ];
+    }
+  );
 }
 function fmtPct(value) {
   if (value == null || Number.isNaN(Number(value))) return "—";
@@ -2008,7 +1938,7 @@ function EstimatePipelineViewV2({
   const [declineTarget, setDeclineTarget] = useState(null);
   const [reasonTarget, setReasonTarget] = useState(null);
   const [auditTarget, setAuditTarget] = useState(null);
-  const [acceptanceTarget, setAcceptanceTarget] = useState(null);
+  const [acceptedTarget, setAcceptedTarget] = useState(null);
   const [viewErrors, setViewErrors] = useState({});
   const [engineReviewTarget, setEngineReviewTarget] = useState(null);
   const [extendTarget, setExtendTarget] = useState(null);
@@ -2396,12 +2326,12 @@ function EstimatePipelineViewV2({
           onClose={() => setAuditTarget(null)}
         />
       )}
-      {acceptanceTarget && (
-        <AcceptanceRecordDialog
-          estimate={acceptanceTarget}
-          onClose={() => setAcceptanceTarget(null)}
-        />
-      )}
+      <AcceptedEstimatePanel
+        estimate={acceptedTarget}
+        onTarget={setAcceptedTarget}
+        onAudit={setAuditTarget}
+        onCustomer={setCustomerPanelId}
+      />
       {engineReviewTarget && (
         <EngineReviewModal
           estimate={engineReviewTarget}
@@ -2772,24 +2702,21 @@ function EstimatePipelineViewV2({
                      so the inline row stays scannable. */}
                     <div className="flex min-w-0 items-center gap-1.5 w-full sm:w-auto sm:max-w-full">
                       {" "}
-                      <Button
-                        type="button"
-                        aria-pressed={Boolean(e.isPriority)}
-                        onClick={() => toggles.togglePriority(e)}
-                        disabled={toggles.isPending(e, "isPriority")}
-                        title={
-                          e.isPriority ? "Remove priority" : "Flag as urgent"
-                        }
-                        aria-label="Urgent"
-                        className={cn(
-                          "h-11 w-11 shrink-0 px-0 sm:h-9 sm:w-9",
-                          toggles.isPending(e, "isPriority") &&
-                            "cursor-wait opacity-60",
-                        )}
-                      >
-                        {" "}
-                        <Flag size={16} strokeWidth={1.75} aria-hidden />{" "}
-                      </Button>{" "}
+                      {canFlagEstimate(e) && (
+                        <Button
+                          type="button"
+                          aria-pressed={Boolean(e.isPriority)}
+                          onClick={() => toggles.togglePriority(e)}
+                          disabled={toggles.isPending(e, "isPriority")}
+                          title={
+                            e.isPriority ? "Remove priority" : "Flag as urgent"
+                          }
+                          aria-label="Urgent"
+                          className="h-11 w-11 shrink-0 px-0 sm:h-9 sm:w-9"
+                        >
+                          <Flag size={16} strokeWidth={1.75} aria-hidden />
+                        </Button>
+                      )}{" "}
                       <div className="u-scroll-strip flex min-w-0 gap-1.5 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
                         {(e.status === "draft" || e.status === "send_failed") &&
                           canSend && (
@@ -2918,6 +2845,7 @@ function EstimatePipelineViewV2({
                         <RowActionsMenu
                           label={`Actions for ${e.customerName || "estimate"}`}
                           items={[
+                            acceptedEstimateMenuItem(e, setAcceptedTarget),
                             canEditEstimateInPlace(e) && {
                               key: "edit",
                               label: "Edit",
@@ -2992,14 +2920,9 @@ function EstimatePipelineViewV2({
                               onAudit: (estimate, focus) => setAuditTarget({ estimate, focus }),
                               navigate,
                             }),
-                            ...estimateViewMenuItems(e, {
-                              onPdfError: (message) =>
-                                setViewErrors((prev) => ({
-                                  ...prev,
-                                  [e.id]: message,
-                                })),
-                              onViewAcceptance: setAcceptanceTarget,
-                            }),
+                            estimateViewMenuItem(e, (message) =>
+                              setViewErrors((prev) => ({ ...prev, [e.id]: message })),
+                            ),
                             markLostMenuItem(e, setDeclineTarget),
                             archiveMenuItem(e, archiveEstimate),
                             e.status === "draft" && {
@@ -3419,7 +3342,7 @@ export function MobileEstimateRow({
   onExtend,
   onLawnOutline,
   onEngineReview,
-  onViewAcceptance,
+  onViewAccepted,
   toggles,
   onSchedule,
   onMarkLost,
@@ -3682,6 +3605,7 @@ export function MobileEstimateRow({
         <RowActionsMenu
           label={`Actions for ${customerName}`}
           items={[
+            acceptedEstimateMenuItem(estimate, onViewAccepted),
             scheduleMenuItem(estimate, onSchedule),
             priorityMenuItem(estimate, toggles),
             canEditEstimateInPlace(estimate) && {
@@ -3754,16 +3678,7 @@ export function MobileEstimateRow({
                 icon: <LinkIcon size={16} strokeWidth={1.75} />,
                 onClick: () => onCopyLink?.(estimate),
               },
-            ...estimateDocumentMenuItems(estimate, {
-              hasLawnLine: estimateHasLawnLine(estimate),
-              onOutline: onLawnOutline,
-              onAudit,
-              navigate,
-            }),
-            ...estimateViewMenuItems(estimate, {
-              onPdfError: setViewError,
-              onViewAcceptance,
-            }),
+            estimateViewMenuItem(estimate, setViewError),
             Boolean(estimate.estimatorEngine || estimate.agentDraftReview) && {
               key: "engine-review",
               label: "AI draft review",
@@ -3787,6 +3702,12 @@ export function MobileEstimateRow({
                 navigate(`/admin/estimates?${params.toString()}`);
               },
             },
+            ...estimateDocumentMenuItems(estimate, {
+              hasLawnLine: estimateHasLawnLine(estimate),
+              onOutline: onLawnOutline,
+              onAudit,
+              navigate,
+            }),
             markLostMenuItem(estimate, onMarkLost),
             archiveMenuItem(estimate, onArchive),
             estimate.archivedAt && {
@@ -3940,7 +3861,7 @@ function EstimatesMobileListView({
   const [dateFilter, setDateFilter] = useState("all");
   const [customerPanelId, setCustomerPanelId] = useState(null);
   const [auditTarget, setAuditTarget] = useState(null);
-  const [acceptanceTarget, setAcceptanceTarget] = useState(null);
+  const [acceptedTarget, setAcceptedTarget] = useState(null);
   const [engineReviewTarget, setEngineReviewTarget] = useState(null);
   const [extendTarget, setExtendTarget] = useState(null);
   const [outlineTarget, setOutlineTarget] = useState(null);
@@ -4333,7 +4254,7 @@ function EstimatesMobileListView({
               onExtend={setExtendTarget}
               onLawnOutline={setOutlineTarget}
               onEngineReview={setEngineReviewTarget}
-              onViewAcceptance={setAcceptanceTarget}
+              onViewAccepted={setAcceptedTarget}
               toggles={toggles}
               onSchedule={setScheduleEstimate}
               onMarkLost={setDeclineTarget}
@@ -4380,12 +4301,12 @@ function EstimatesMobileListView({
           onClose={() => setAuditTarget(null)}
         />
       )}
-      {acceptanceTarget && (
-        <AcceptanceRecordDialog
-          estimate={acceptanceTarget}
-          onClose={() => setAcceptanceTarget(null)}
-        />
-      )}
+      <AcceptedEstimatePanel
+        estimate={acceptedTarget}
+        onTarget={setAcceptedTarget}
+        onAudit={setAuditTarget}
+        onCustomer={setCustomerPanelId}
+      />
       {engineReviewTarget && (
         <EngineReviewModal
           estimate={engineReviewTarget}

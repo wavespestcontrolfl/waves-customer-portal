@@ -147,9 +147,9 @@ describe('reviewed tree scores — missing evidence stays unknown', () => {
       scores: partialScores, observations: '', photos: [],
     }) });
     expect(report.snapshot).toMatchObject({
-      overallScore: null, status: 'tracking', noActionNeeded: false,
-      statusHeadline: 'Some plant-health scores are available',
-      peaceOfMind: 'Recorded plant-health scores are shown below. An overall score is unavailable for this visit.',
+      noActionNeeded: false,
+      statusHeadline: null,
+      peaceOfMind: 'We checked your plants on this visit.',
     });
     expect(report.diagnosis.find((category) => category.key === 'pest_activity'))
       .toMatchObject({ score: null, status: 'tracking', explanation: '' });
@@ -162,8 +162,8 @@ describe('reviewed tree scores — missing evidence stays unknown', () => {
     const scores = Object.fromEntries(Object.keys(partialScores).map((key) => [key, null]));
     const report = buildTreeShrubReportV2({ treeShrubAssessment: assessment({ scores, observations: '', photos: [] }) });
     expect(report.snapshot).toMatchObject({
-      overallScore: null, status: 'tracking', noActionNeeded: false,
-      statusHeadline: 'Plant-health details unavailable',
+      noActionNeeded: false,
+      statusHeadline: null,
     });
     expect(report.insights).toEqual([]);
     expect(JSON.stringify(report)).not.toMatch(/healthy|good shape|full inspection|no action needed|protected/i);
@@ -173,8 +173,8 @@ describe('reviewed tree scores — missing evidence stays unknown', () => {
     const report = buildTreeShrubReportV2({ treeShrubAssessment: assessment({
       scores: { ...partialScores, pestActivity, leafColorVigor: null }, observations: '', photos: [],
     }) });
-    expect(report.snapshot.overallScore).toBeNull();
-    expect(report.snapshot.statusHeadline).toMatch(/pest pressure/);
+    expect(report.snapshot).not.toHaveProperty('overallScore');
+    expect(report.snapshot.statusHeadline).toMatch(/pest[- ]pressure/i);
     expect(report.snapshot.statusHeadline).not.toMatch(/healthy/i);
     expect(report.snapshot.noActionNeeded).toBe(false);
     expect(report.insights.some((item) => item.category === 'pest_pressure')).toBe(true);
@@ -296,8 +296,9 @@ describe('buildTreeShrubReportV2 — aggregator', () => {
   it('builds the snapshot headline from the most severe insight (spec example)', () => {
     const v2 = buildTreeShrubReportV2({ treeShrubAssessment: assessment() });
     expect(v2).toBeTruthy();
-    expect(v2.snapshot.statusHeadline).toBe('Healthy — monitoring pest pressure');
-    expect(v2.snapshot.status).toBe('healthy');
+    expect(v2.snapshot.statusHeadline).toBe('Light pest-pressure signals to monitor');
+    // No score, rating or trend reaches the page (owner 2026-12-22).
+    expect(JSON.stringify(v2)).not.toMatch(/score|trend|"diagnosis"/i);
     expect(v2.diagnosis).toHaveLength(5);
     expect(v2.snapshot.peaceOfMind).toMatch(/No urgent plant decline/);
   });
@@ -312,7 +313,7 @@ describe('buildTreeShrubReportV2 — aggregator', () => {
       }),
     });
     expect(v2.snapshot.noActionNeeded).toBe(true);
-    expect(v2.snapshot.statusHeadline).toBe('Landscape looking great');
+    expect(v2.snapshot.statusHeadline).toBeNull();
     expect(v2.snapshot.peaceOfMind).toMatch(/No urgent plant decline/);
     expect(v2.snapshot.peaceOfMind).toMatch(/inspection/);
     expect(v2.snapshot.peaceOfMind).not.toMatch(/treatment is complete|protected/);
@@ -420,19 +421,40 @@ describe('buildTreeShrubReportV2 — aggregator', () => {
     expect(v2.diagnosis.find((c) => c.key === 'water_heat_mechanical_stress').status).toBe('watch');
   });
 
-  it('suppresses the "stable overall" line for a genuinely poor visit (multi-low / low overall)', () => {
-    const v2 = buildTreeShrubReportV2({ treeShrubAssessment: assessment({ scores: { foliageFullness: 40, leafColorVigor: 35, pestActivity: 45, diseaseLeafSpot: 50, waterHeatStress: 48, overallScore: 30 } }) });
-    expect(v2.snapshot.scoreExplanation).toBeNull();
-  });
-  it('emits the "stable overall" line only when overall is healthy and a single category is low', () => {
-    const v2 = buildTreeShrubReportV2({ treeShrubAssessment: assessment({ scores: { foliageFullness: 88, leafColorVigor: 85, pestActivity: 50, diseaseLeafSpot: 90, waterHeatStress: 86, overallScore: 78 } }) });
-    expect(v2.snapshot.scoreExplanation).toMatch(/stable overall/);
-  });
-
   it('emits an SMS summary under 280 chars', () => {
     const v2 = buildTreeShrubReportV2({ treeShrubAssessment: assessment() });
     expect(typeof v2.smsSummary).toBe('string');
     expect(v2.smsSummary.length).toBeLessThanOrEqual(280);
     expect(v2.smsSummary).toMatch(/tree & shrub report/i);
+  });
+});
+
+describe('findings keep their words after the category rows left the report (owner 2026-12-22)', () => {
+  const cardsFor = (scores, water = {}) => buildTreeShrubInsightCards({
+    categories: buildTreeShrubVisualCategories({
+      scores: { foliageFullness: 90, leafColorVigor: 90, pestActivity: 95, diseaseLeafSpot: 95, waterHeatStress: 95, ...scores },
+    }),
+    water,
+  });
+
+  test('thin and uneven foliage at the watch level gets a card, not "in good shape"', () => {
+    const cards = cardsFor({ foliageFullness: 60, leafColorVigor: 60 });
+    expect(cards.map((c) => c.category)).toEqual(['color_vigor']);
+    expect(cards[0]).toMatchObject({
+      status: 'watch',
+      whatWeSaw: 'Some thin or sparse areas are starting to show in the canopy. Color is a little uneven, pale, or off in places.',
+      wavesAction: 'Documented the areas for comparison next visit.',
+    });
+  });
+
+  test('only the flagged part is described', () => {
+    expect(cardsFor({ leafColorVigor: 40 })[0].whatWeSaw).toBe('Yellowing, bronzing, or leaf scorch that needs support.');
+  });
+
+  test('plant stress is still named when the beds are also too wet', () => {
+    const [card] = cardsFor({ waterHeatStress: 60 }, { status: 'surplus' });
+    expect(card.category).toBe('water_stress');
+    expect(card.whatWeSaw).toContain('Some dry margins, wilt, or pruning stress worth watching.');
+    expect(cardsFor({}, { status: 'surplus' })[0].whatWeSaw).toBe('Wet-bed clues with the weekly water running above what the planting needs.');
   });
 });

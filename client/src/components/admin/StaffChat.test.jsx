@@ -11,7 +11,7 @@ import { checkServerDictation } from "../../hooks/serverDictation";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { shrinkServicePhotoFile } from "../../utils/imageCompression";
 import { SmsThreadSectionHeader } from "./SmsInboxTriageControls";
-import { MessageOfficeButton, MessageOfficeSheet, MessageOfficeStatus, useMessageOffice } from "../tech/MessageOffice";
+import { MessageOfficeButton, MessageOfficeSheet, useMessageOffice } from "../tech/MessageOffice";
 import TechNavigationLock, { useTechNavigationLock } from "../tech/TechNavigationLock";
 
 vi.mock("../../utils/admin-fetch", async (original) => ({ ...(await original()), adminFetch: vi.fn() }));
@@ -26,7 +26,7 @@ const posts = () => adminFetch.mock.calls.filter(([, options]) => options?.metho
 
 function Tech({ active = true }) {
   const chat = useMessageOffice({ active });
-  return <>{chat.enabled && <><MessageOfficeStatus chat={chat} /><MessageOfficeButton chat={chat} /></>}<MessageOfficeSheet chat={chat} stopKey="row:v1" /></>;
+  return <>{chat.enabled && <MessageOfficeButton chat={chat} />}<MessageOfficeSheet chat={chat} stopKey="row:v1" /></>;
 }
 const quietMic = { listening: false, starting: false, toggle: () => {}, cancel: () => {} };
 function Inbox({ active = true, dictation = quietMic }) {
@@ -41,13 +41,13 @@ test("a login the server refuses sees no button", async () => {
   adminFetch.mockResolvedValue({ enabled: false });
   render(<Tech />);
   await waitFor(() => expect(adminFetch).toHaveBeenCalled());
-  expect(screen.queryByText("Message office")).toBeNull();
+  expect(screen.queryByText("Office")).toBeNull();
 });
 
 test("a failed send keeps the words, and Send again reuses the same id", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
   adminFetch.mockRejectedValueOnce(new TypeError("Load failed"));
   fireEvent.click(screen.getByText("Send"));
@@ -55,7 +55,7 @@ test("a failed send keeps the words, and Send again reuses the same id", async (
   expect(screen.getByLabelText("Message").value).toBe("Side gate is locked");
   adminFetch.mockResolvedValue({ enabled: true, messages: [question], message: question });
   fireEvent.click(screen.getByText("Send"));
-  await screen.findByText(/Sent to the office at/);
+  await screen.findByText("Sent");
   const [first, second] = posts().map(([, options]) => options.body);
   expect(second.get("clientId")).toBe(first.get("clientId"));
   expect(second.get("stopKey")).toBe("row:v1");
@@ -65,7 +65,7 @@ test("a send holds the page until it settles, whatever else the page releases", 
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   const Page = () => { const lock = useTechNavigationLock(); return <button onClick={() => lock.setNavigationBusy(false)}>{lock.navigationBusy ? "Held" : "Free"}</button>; };
   render(<TechNavigationLock><Page /><Tech /></TechNavigationLock>);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
   let fail;
   adminFetch.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
@@ -78,20 +78,54 @@ test("a send holds the page until it settles, whatever else the page releases", 
   expect(await screen.findByText("Free")).toBeTruthy();
 });
 
-test("an answer stays on Today until Got it", async () => {
+test("an answer is a number on the button and waits in the sheet until Done", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer] });
   render(<Tech />);
+  const button = await screen.findByRole("button", { name: "Office, 1 new" });
+  expect(button.textContent).toBe("Office1");
+  expect(screen.queryByText("Ring the bell")).toBeNull();
+  fireEvent.click(button);
   await screen.findByText("Ring the bell");
   adminFetch.mockResolvedValue({ enabled: true, messages: [question, { ...answer, gotItAt: new Date().toISOString() }] });
-  fireEvent.click(screen.getByText("Got it"));
+  fireEvent.click(screen.getByText("Done"));
   await waitFor(() => expect(screen.queryByText("Ring the bell")).toBeNull());
   expect(posts()[0][0]).toBe("/tech/office-chat/a1/got-it");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: "Office" })).toBeTruthy();
+});
+
+test("a reply marks the answer above it done, and the button says Sent", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer], message: { ...question, id: "q2", body: "Thanks" } });
+  render(<Tech />);
+  fireEvent.click(await screen.findByRole("button", { name: "Office, 1 new" }));
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Thanks" } });
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(posts().map(([path]) => path)).toEqual(["/tech/office-chat", "/tech/office-chat/a1/got-it"]));
+  expect(screen.getByText("Sent")).toBeTruthy();
+});
+
+test("Done keeps the sheet open while a reply is written, and waits while one is sending", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer] });
+  render(<Tech />);
+  fireEvent.click(await screen.findByRole("button", { name: "Office, 1 new" }));
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Which bell?" } });
+  let fail;
+  adminFetch.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(fail).toBeTruthy());
+  expect(screen.getByText("Done").disabled).toBe(true);
+  fail(new TypeError("Load failed"));
+  await waitFor(() => expect(screen.getByText("Done").disabled).toBe(false));
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, { ...answer, gotItAt: new Date().toISOString() }] });
+  fireEvent.click(screen.getByText("Done"));
+  await waitFor(() => expect(screen.queryByText("Ring the bell")).toBeNull());
+  expect(screen.getByLabelText("Message").value).toBe("Which bell?");
 });
 
 test("an old question no longer shows as sent", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [{ ...question, createdAt: new Date(Date.now() - 13 * 60 * 60 * 1000).toISOString() }] });
   render(<Tech />);
-  await screen.findByText("Message office");
+  fireEvent.click(await screen.findByText("Office"));
   expect(screen.queryByText(/Sent to the office at/)).toBeNull();
 });
 
@@ -145,7 +179,7 @@ test("Send waits until every chosen photo is ready", async () => {
   let finish;
   shrinkServicePhotoFile.mockImplementationOnce(async (file) => file).mockImplementationOnce((file) => new Promise((resolve) => { finish = () => resolve(file); }));
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   const files = ["a.jpg", "b.jpg"].map((name) => new File(["x"], name, { type: "image/jpeg" }));
   fireEvent.change(photoInput(), { target: { files } });
   await screen.findByText(/1 attached/);
@@ -208,6 +242,7 @@ test("an old answer stays under its own question when a newer one is waiting", a
   const later = { ...question, id: "q2", body: "Dog in the yard", createdAt: new Date(Date.now() - 1000).toISOString() };
   adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer, later] });
   render(<Tech />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Office, / }));
   await screen.findByText("Ring the bell");
   expect(screen.getByText("You asked: Side gate is locked")).toBeTruthy();
   expect(screen.queryByText("You asked: Dog in the yard")).toBeNull();
@@ -218,6 +253,7 @@ test("each answer shows its own question once", async () => {
   const second = { ...question, id: "q2", body: "Dog in the yard" };
   adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer, { ...answer, id: "a2", body: "Or call them" }, second, { ...answer, id: "a3", replyToId: "q2", body: "Skip the yard" }] });
   render(<Tech />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Office, / }));
   await screen.findByText("Skip the yard");
   expect(screen.getAllByText(/^You asked:/).map((line) => line.textContent)).toEqual(["You asked: Side gate is locked", "You asked: Dog in the yard"]);
 });
@@ -225,7 +261,7 @@ test("each answer shows its own question once", async () => {
 test("the sheet cannot be closed during a send, and a failed send still has the words", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
   let fail;
   adminFetch.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
@@ -253,7 +289,7 @@ test("photos cannot be added or removed during a send", async () => {
   URL.revokeObjectURL = vi.fn();
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   fireEvent.change(photoInput(), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
   await waitFor(() => expect(screen.getByText("Send").disabled).toBe(false));
   let fail;
@@ -268,9 +304,9 @@ test("photos cannot be added or removed during a send", async () => {
 test("the sheet holds keyboard focus, closes on Escape and gives focus back to its button", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  const button = await screen.findByText("Message office");
+  const button = await screen.findByText("Office");
   fireEvent.click(button);
-  const sheet = screen.getByRole("dialog", { name: "Message office" });
+  const sheet = screen.getByRole("dialog", { name: "Office" });
   expect(sheet.contains(document.activeElement)).toBe(true);
   const first = screen.getByText("Cancel");
   first.focus();
@@ -285,7 +321,7 @@ test("the sheet holds keyboard focus, closes on Escape and gives focus back to i
 test("Send stays above the bottom 140px of an upright phone", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   expect(document.querySelector(".tf-ask-drawer > .tf-drawer-body").contains(screen.getByText("Send"))).toBe(true);
   expect(readFileSync("src/components/tech/tech-field.css", "utf8")).toContain("(orientation: portrait) { .tf-ask-drawer .tf-drawer-body { padding-bottom: 128px; } }");
 });
@@ -352,7 +388,7 @@ test("an edit after a failed send goes as a new message, so the server cannot an
   URL.revokeObjectURL = vi.fn();
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   const type = (value) => fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
   const failSend = async () => {
     const before = posts().length;
@@ -399,7 +435,7 @@ test.each([["untouched", false, 1], ["used and stopped", true, 0]])("the sheet o
   let listening = false;
   useSpeechDictation.mockImplementation((...args) => ({ ...real(...args), supported: true, listening, toggle }));
   const view = render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   listening = used;
   view.rerender(<Tech />);
   listening = false;
@@ -442,6 +478,7 @@ test("an answer that lands after a newer question shows under its own, and the n
   const later = { ...question, id: "q2", body: "Dog in the yard", createdAt: new Date(Date.now() - 90000).toISOString() };
   adminFetch.mockResolvedValue({ enabled: true, messages: [question, later, answer] });
   render(<Tech />);
+  fireEvent.click(await screen.findByText("Office"));
   expect(await screen.findByText("You asked: Side gate is locked")).toBeTruthy();
   expect(screen.getByText(/Sent to the office at .*Dog in the yard/)).toBeTruthy();
 });
@@ -454,20 +491,22 @@ test("the owner's thread names the question when a newer one sits above the answ
   expect(screen.getAllByText("Answer to: Side gate is locked")).toHaveLength(1);
 });
 
-test("Got it is sent for each answer on screen", async () => {
+test("Done is sent for each answer on screen", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer, { ...answer, id: "a2", body: "Or call them" }] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Got it"));
+  fireEvent.click(await screen.findByRole("button", { name: "Office, 2 new" }));
+  fireEvent.click(await screen.findByText("Done"));
   await waitFor(() => expect(posts().map(([path]) => path)).toEqual(["/tech/office-chat/a1/got-it", "/tech/office-chat/a2/got-it"]));
 });
 
 test("a sent question shows at once, even when the refresh after it fails", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
   adminFetch.mockImplementation(async (_path, options) => { if (options?.method === "POST") return { message: question }; throw new TypeError("Load failed"); });
   fireEvent.click(screen.getByText("Send"));
+  fireEvent.click(await screen.findByText("Sent"));
   expect(await screen.findByText(/Sent to the office at .*Side gate is locked/)).toBeTruthy();
 });
 

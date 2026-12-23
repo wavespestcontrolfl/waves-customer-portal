@@ -185,13 +185,13 @@ function restrictVisitHistory(query, table, eligibleIds, knex = defaultDb()) {
   });
 }
 
-async function applicableReset({ customerId, propertyId, throughVisitDate, throughConfirmedOrder }, knex = defaultDb()) {
+async function applicableReset({ customerId, propertyId, throughVisitDate, throughConfirmedOrder, skipScoringResets }, knex = defaultDb()) {
   if (!propertyId) return null;
   const resets = await knex('lawn_baseline_resets').where({ customer_id: customerId })
     .where(function propertyOrLegacy() { this.where({ property_id: propertyId }).orWhereNull('property_id'); })
     .orderBy('created_at', 'desc').orderBy('id', 'desc')
     .select('*', knex.raw('to_char(created_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US\') as history_reset_order'));
-  for (const reset of resets) {
+  for (const reset of resets.filter((row) => !skipScoringResets || row.reset_by !== TECH_SCORING_AUTO_RESET_BY)) {
     const isRolloutAutoReset = reset.reset_by === TECH_SCORING_AUTO_RESET_BY;
     const resetDay = etDateString(new Date(reset.created_at));
     // Admin resets never rewrite an earlier visit day; rollout auto-resets apply
@@ -230,7 +230,7 @@ function sameScoreScale(rows, current, scoreScale) {
   return reference == null ? rows : rows.filter((row) => scoreScaleOf(row) === reference);
 }
 
-async function propertyHistory({ customerId, scope, throughVisitDate, reset, current, pinned = false, rows, scoreScale }, knex = defaultDb()) {
+async function propertyHistory({ customerId, scope, throughVisitDate, reset, current, pinned = false, rows, scoreScale, anyScale = false }, knex = defaultDb()) {
   const candidates = rows || await assessmentQuery(customerId, knex);
   const eligible = candidates.filter((row) => {
     const visit = resolveVisit(row);
@@ -240,7 +240,8 @@ async function propertyHistory({ customerId, scope, throughVisitDate, reset, cur
       && (!reset?.afterConfirmedOrder || visit.visitDate > reset.boundary
         || (row.history_confirmed_order || row.history_created_order || '') > reset.afterConfirmedOrder);
   });
-  let history = sameScoreScale(installedRows(eligible, { current, pinned }), current, scoreScale);
+  const installed = installedRows(eligible, { current, pinned });
+  let history = anyScale ? installed : sameScoreScale(installed, current, scoreScale);
   if (current) {
     const index = history.findIndex((row) => row.visit_identity === resolveVisit(current).identity);
     if (index >= 0) history = history.slice(0, index + 1);
@@ -299,6 +300,22 @@ async function historyForAssessment(row, { pinned = false, knex = defaultDb() } 
   };
 }
 
+/** The confirmed visits at this home whose photos can be compared, through `row`'s visit. Confirming a visit confirms its
+ * photos, so scores never decide membership: a visit with none counts, and a score-scale change or the automatic reset
+ * that came with it (both about numbers) does not start the photos over. An office reset does (new sod, new lawn). */
+async function photoVisitsForAssessment(row, { pinned = false, knex = defaultDb() } = {}) {
+  const candidates = await assessmentQuery(row.customer_id, knex);
+  const current = candidates.find((candidate) => candidate.id === row.id) || row;
+  const scope = await scopeForAssessment(current, knex);
+  if (!scope.propertyId) return installedRows([current], { current, pinned });
+  const { visitDate } = resolveVisit(current);
+  const reset = await applicableReset({
+    customerId: row.customer_id, propertyId: scope.propertyId, throughVisitDate: visitDate, skipScoringResets: true,
+    throughConfirmedOrder: current.history_confirmed_order || current.history_created_order,
+  }, knex);
+  return propertyHistory({ customerId: row.customer_id, scope, throughVisitDate: visitDate, reset, current, pinned, rows: candidates, anyScale: true }, knex);
+}
+
 async function historyForReport(service, { assessment, pinned = false } = {}, knex = defaultDb()) {
   if (assessment) return historyForAssessment(assessment, { pinned, knex });
   const visitId = service.scheduled_service_id || service.service_id;
@@ -330,6 +347,6 @@ async function latestForCustomer(customerId, { limit, propertyId } = {}, knex = 
 module.exports = {
   RESOLVER_VERSION, TECH_SCORING_AUTO_RESET_BY, scoreScaleOf, sameScoreScale, assessmentQuery, resolveVisit, visitEligibility, isEligible,
   scopeForAssessment, visitEvidence, installedOrder, installedRows, installedForVisit,
-  eligibleVisitIds, restrictVisitHistory, applicableReset, propertyHistory, historyForAssessment, historyForReport, historyBeforeVisit,
+  eligibleVisitIds, restrictVisitHistory, applicableReset, propertyHistory, historyForAssessment, photoVisitsForAssessment, historyForReport, historyBeforeVisit,
   latestForCustomer, progress, historyIdentity,
 };

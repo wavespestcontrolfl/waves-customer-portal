@@ -62,7 +62,7 @@ async function request(path, options) {
   if (path.endsWith('/tech-tips')) return TIPS;
   if (path.endsWith('/tree-shrub/assess-preview')) {
     await wait(300);
-    return { scores: { overallScore: 74 }, scoredCount: JSON.parse(options.body).photos.length, signature: 'preview', aiSummary: 'AI flagged 1 item to review.', suggestedCondition: 'Good', findings: [{ key: 'leaf_color_vigor', label: 'Leaf color & vigor', detail: 'Some off-color foliage.', defaultAction: 'monitor' }] };
+    return { signs: { foliageFullness: 'none', leafColorVigor: 'moderate', pestActivity: 'none', diseaseLeafSpot: 'none', waterHeatStress: 'none' }, scoredCount: JSON.parse(options.body).photos.length, signature: 'preview', aiSummary: 'AI flagged 1 item to review.', findings: [{ key: 'leaf_color_vigor', label: 'Leaf color & vigor', detail: 'Some off-color foliage.', defaultAction: 'monitor' }] };
   }
   if (path.endsWith('/complete')) { await wait(500); return { success: true }; }
   return {};
