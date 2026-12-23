@@ -333,8 +333,8 @@ function BuildAssessmentForm({ assessment, beforeComplete }) {
         {building ? 'Reading the photos. This can take a minute.' : `${missing || `${picked.length} of ${photos.length} photos picked.`}${limitNote}`}
       </p>
       {run.state === 'failed' && <ActionFeedback error className="tech-visit-feedback">{run.error}</ActionFeedback>}
-      <Button {...actionLook(beforeComplete)} onClick={build} loading={building} disabled={Boolean(missing)}>
-        Build assessment
+      <Button aria-label="Build assessment" {...actionLook(beforeComplete)} onClick={build} loading={building} disabled={Boolean(missing)}>
+        Build
       </Button>
     </>
   );

@@ -95,8 +95,9 @@ function StoreGroup({ group, readAt, stockOrders, onBought, buying }) {
   );
 }
 
-// What else is low and not on the list yet. `alone`: the cart has no lines, so this is all there is to say.
-function LowGroup({ alone, stockOrders }) {
+// What else is low and not on the list yet. `alone`: nothing is listed above it (an empty cart, the Truck page), so it
+// also says when there is nothing.
+export function LowGroup({ alone, stockOrders }) {
   const { data, error, reload } = useCart('/admin/inventory/order-cart/low', true, stockOrders.refused);
   const [adding, setAdding] = useState(false);
   if (error) return <ReadFailed error={error} onRetry={reload} />;

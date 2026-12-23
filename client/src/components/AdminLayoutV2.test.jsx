@@ -226,10 +226,10 @@ describe("AdminLayoutV2", () => {
     const sidebar = document.getElementById("admin-sidebar");
     expect(within(sidebar).getByRole("navigation", { name: "Admin workspaces" })).toBeInTheDocument();
     expect(within(sidebar).getByRole("button", { name: "Search pages" })).toBeInTheDocument();
-    for (const name of ["Today", "Schedule", "Messages", "Customers", "Field", "Company"]) {
+    for (const name of ["Schedule", "Messages", "Customers", "Time clock", "Field", "Company"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(true);
     }
-    for (const name of ["Dashboard", "Quotes", "Money", "Growth"]) {
+    for (const name of ["Today", "Dashboard", "Quotes", "Money", "Growth"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(false);
     }
   });
@@ -252,9 +252,10 @@ describe("AdminLayoutV2", () => {
     expect(screen.queryByRole("navigation", { name: "Admin sections" })).not.toBeInTheDocument();
     const sidebar = document.getElementById("admin-sidebar");
     expect(within(sidebar).getByRole("navigation", { name: "Admin workspaces" })).toBeInTheDocument();
-    for (const name of ["Today", "Schedule", "Messages", "Quotes", "Customers", "Dashboard", "Money", "Field", "Growth", "Company"]) {
+    for (const name of ["Schedule", "Messages", "Quotes", "Customers", "Dashboard", "Money", "Field", "Growth", "Company"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(true);
     }
+    for (const name of ["Today", "Time clock"]) expect(hasMenuRow(sidebar, name), name).toBe(false);
   });
 
   it.each([

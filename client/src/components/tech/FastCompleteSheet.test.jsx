@@ -463,7 +463,7 @@ describe('FastCompleteSheet', () => {
     await screen.findByRole('button', { name: /Taurus SC/ });
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     // The house default is the mix's 0.292 oz in the tank, not Taurus's 0.2-0.8
     // fl oz per gallon label, so there is no label maximum to be over.
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.292');
@@ -475,7 +475,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     // Spot treatment resolves Taurus's label band 0.2-0.8 fl oz/gal; the house
     // row opens at the house mix's 0.4 fl oz/gal.
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');

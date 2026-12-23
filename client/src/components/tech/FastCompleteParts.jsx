@@ -398,7 +398,7 @@ function SpotFlagReviewLink({ response }) {
   if (!href) return null;
   return (
     <a className="ui-btn ui-btn-secondary tech-visit-action tech-visit-wide" href={href}>
-      {flag.estimateId ? 'Review estimate' : 'Review yard lead'}
+      {flag.estimateId ? 'Estimate' : 'Lead'}
     </a>
   );
 }
