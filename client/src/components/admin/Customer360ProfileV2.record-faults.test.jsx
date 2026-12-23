@@ -88,7 +88,11 @@ describe('Customer record faults (audit 2026-12-19)', () => {
   it('prints nothing for a home with no palms', async () => {
     installFetch();
     await openRecord('property');
-    expect((await screen.findByText('Property Details')).parentElement).toHaveTextContent(/^\s*Property Details\s*$/);
+    await screen.findByText('Access');
+    expect(screen.queryByText('Property Details')).not.toBeInTheDocument();
+    expect(screen.queryByText('Palm Count')).not.toBeInTheDocument();
+    // A lawn with nothing recorded is no section, not rows of zeros.
+    expect(screen.queryByText(/Nutrient Ledger|Application History/)).not.toBeInTheDocument();
   });
 
   it('shows the calendar day a lawn product went down', async () => {

@@ -171,7 +171,7 @@ describe('embedded workspace', () => {
   it('renders no Contracts section for a technician', async () => {
     mount('technician', { embedded: true });
     await openTab('Property');
-    await screen.findByText(/Access & Preferences/);
+    await screen.findByText(/^Access$/);
     expect(screen.queryByRole('tab', { name: 'Documents' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Contract history/)).not.toBeInTheDocument();
   });
