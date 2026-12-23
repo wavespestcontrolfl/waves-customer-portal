@@ -235,7 +235,7 @@ describe('lawn re-service, voice fill on', () => {
     typeNote();
     await fill(request);
     expect(within(screen.getByRole('region', { name: 'Check' })).getByText(/the blue stuff/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
     await fill(request, 2);
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
   });

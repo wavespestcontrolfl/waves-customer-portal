@@ -217,8 +217,8 @@ function FlagPicker({ checks, unflagged, locked }) {
   if (!unflagged.length) return null;
   return (
     <>
-      <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded={picking} disabled={locked} onClick={() => setPicking(!picking)}>
-        Flag a station
+      <Button aria-label="Flag a station" type="button" variant="ghost" className="tech-visit-action" aria-expanded={picking} disabled={locked} onClick={() => setPicking(!picking)}>
+        Flag
       </Button>
       {picking && (
         <div className="tech-visit-tile-grid" role="group" aria-label="Flag a station">
@@ -265,14 +265,14 @@ function StationMapPart({ checks, locked }) {
     <>
       {map.error && <ActionFeedback error className="tech-visit-feedback">{map.error}</ActionFeedback>}
       <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={map.start}>
-        {map.stations.length ? 'Edit map' : 'Add stations'}
+        Map
       </Button>
     </>
   );
 }
 
 const LoadAgain = ({ checks, locked }) => (checks.state === 'failed'
-  ? <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.reloadRegistry}>Load the stations again</Button>
+  ? <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.reloadRegistry}>Retry</Button>
   : null);
 
 // The stations before the report: how many are on the map, what stops the sheet, and

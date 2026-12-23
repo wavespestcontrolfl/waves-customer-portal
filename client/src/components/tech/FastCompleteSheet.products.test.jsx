@@ -182,7 +182,7 @@ describe('FastCompleteSheet + Other product picker', () => {
     const hidden = ['Yard Sign', 'Tank Neutralizer', 'Snap Trap', 'Termite Monitor'];
 
     expect(within(picker).queryByText('Celsius WG')).toBeNull();
-    fireEvent.click(within(picker).getByRole('button', { name: 'Show other products' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'More' }));
     expect(optionNames(within(picker).getByRole('group', { name: 'Other products' }))).toEqual(['Celsius WG']);
     for (const name of hidden) expect(within(picker).queryByText(name)).toBeNull();
 
@@ -397,7 +397,7 @@ describe('FastCompleteSheet added product amounts', () => {
     const request = await openSheet(makeRequest({ commonProducts: [{ productId: 'taurus', visits: 120, usualUnit: 'gal', usualAmount: 1 }] }));
     expect(screen.getByRole('button', { name: 'Taurus SC — 1¾ tsp' })).toBeTruthy();
     // The surfactant's 0.125 fl oz is ¾ tsp on its tile and in Edit amounts.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.75');
     expect(screen.getByLabelText('Unit for LESCO 90/10 Nonionic Surfactant').value).toBe('tsp');
 
@@ -443,7 +443,7 @@ describe('FastCompleteSheet added product amounts', () => {
     const products = CATALOG.map((p) => (p.id === 'crosscheck' ? { ...p, default_rate_per_1000: '0.5', default_unit: 'fl_oz/1000sf' } : p));
     const request = await openSheet(makeRequest({ products }));
     enterAmount(addProduct('Cyzmic CS'), 2);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.queryByLabelText('LESCO Crosscheck Plus rate')).toBeNull();
     expect(screen.queryByLabelText('Cyzmic CS rate')).toBeNull();
     fillVisit();
@@ -463,7 +463,7 @@ describe('FastCompleteSheet added product amounts', () => {
     const request = await openSheet();
     enterAmount(addProduct('Gentrol IGR'), 1);
     enterAmount(addProduct('Advion Ant Bait Gel'), 2);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.queryByLabelText('Gentrol IGR rate')).toBeNull();
     expect(screen.getByLabelText('Advion Ant Bait Gel rate').value).toBe('');
     fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Perimeter spray' }));
@@ -485,7 +485,7 @@ describe('FastCompleteSheet added product amounts', () => {
     // could never see — let alone confirm — this rate.
     const products = CATALOG.map((p) => (p.id === 'taurus' ? { ...p, default_rate: '6-24', default_unit: 'ml/gal' } : p));
     const request = await openSheet(makeRequest({ products }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.queryByLabelText('Taurus SC rate')).toBeNull();
     fillVisit();
     const taurus = productIn(await completeBody(request), 'taurus');
@@ -618,7 +618,7 @@ describe('FastCompleteSheet added product method', () => {
     const request = await openSheet();
     const editor = addProduct('Tekko Pro');
     enterAmount(editor, 1);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Tekko Pro rate'), { target: { value: '0.5' } });
     fireEvent.click(howChoice(editor, 'Perimeter spray'));
     expect(screen.queryByLabelText('Tekko Pro rate')).toBeNull();
@@ -682,7 +682,7 @@ describe('FastCompleteSheet picker dismissal', () => {
 test('nothing on the sheet is in mL', async () => {
   await openSheet();
   enterAmount(addProduct('TREE-age G4'), 2);
-  fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
   const units = screen.getByLabelText('Unit for TREE-age G4');
   expect([...units.options].map((o) => o.textContent)).toEqual(['tsp', 'fl oz', 'gal']);
   expect([...screen.getByLabelText('Unit for Taurus SC').options].map((o) => o.value)).toEqual(['tsp', 'fl_oz', 'gal']);
@@ -704,7 +704,7 @@ describe('FastCompleteSheet catalog formulation and rate units', () => {
     const products = [...CATALOG, { id: 'heritage', name: 'Heritage G', category: 'fungicide', formulation: 'granular' }];
     const request = await openSheet(makeRequest({ products }));
     const picker = openPicker();
-    fireEvent.click(within(picker).getByRole('button', { name: 'Show other products' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'More' }));
     fireEvent.click(option(picker, 'Heritage G'));
     const editor = screen.getByRole('group', { name: 'Heritage G' });
     const units = within(editor).getByRole('group', { name: 'Unit' });

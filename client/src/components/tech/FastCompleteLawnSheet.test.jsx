@@ -513,7 +513,7 @@ describe('opening the sheet', () => {
     });
     render(<FastCompleteLawnSheet service={{ id: 'svc-lawn', customerName: 'Saved completion', serviceType: 'Lawn visit', recoveryOnly: true }}
       request={request} catalog={CATALOG} onClose={() => {}} />);
-    await screen.findByRole('button', { name: /Undo \/ Edit/i });
+    await screen.findByRole('button', { name: /^Undo$/ });
     expect(screen.getByRole('button', { name: /Send now/i })).toBeTruthy();
     expect(screen.queryByText(/No saved completion is left for this visit/)).toBeNull();
   });
@@ -1848,7 +1848,7 @@ describe('the treatment zone map', () => {
   test('opens the lawn tracer over the sheet for this visit, makes the sheet inert, and marks it saved', async () => {
     await openSheet();
     await openLawnExtras();
-    fireEvent.click(screen.getByRole('button', { name: 'Outline the treated lawn (optional)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Outline (optional)' }));
     const tracer = await screen.findByRole('dialog', { name: 'Tracer' });
     expect(tracer.getAttribute('data-lawn')).toBe('true');
     expect(tracer.getAttribute('data-service')).toBe('svc-lawn');
@@ -1860,14 +1860,14 @@ describe('the treatment zone map', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Tracer' })).toBeNull());
     const row = screen.getByRole('region', { name: 'Treatment zone map' });
     expect(within(row).getByText('Saved')).toBeTruthy();
-    expect(within(row).getByRole('button', { name: 'Edit saved lawn outline (optional)' })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: 'Edit (optional)' })).toBeTruthy();
   });
 
   test('when the property already has a prior outline, notes it honestly and stays optional', async () => {
     await openSheet({ request: makeRequest({ ctx: context({ hasPriorTreatmentZone: true }) }) });
     const row = screen.getByRole('region', { name: 'Treatment zone map' });
     expect(within(row).getByText('Prior outline on file')).toBeTruthy();
-    expect(within(row).getByRole('button', { name: 'Outline the treated lawn (optional)' })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: 'Outline (optional)' })).toBeTruthy();
   });
 
   test('a visit the schedule says cannot be traced shows no row', async () => {

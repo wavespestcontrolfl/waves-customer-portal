@@ -93,7 +93,7 @@ function useAiIdeas({ ids, middle, setMiddle, setProblem }) {
       setBusy(false);
     }
   };
-  return { next, busy, label: at >= 0 ? 'Try another' : 'Write with AI' };
+  return { next, busy, label: at >= 0 ? 'Another' : 'Write with AI' };
 }
 
 // Only the server's own words say what happened. A page from a proxy, or no answer, can follow a text that did go out.

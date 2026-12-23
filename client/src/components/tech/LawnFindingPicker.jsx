@@ -46,7 +46,7 @@ export default function LawnFindingPicker({ disabled, onAdd }) {
         </select>
       </label>
       {statement && <p style={{ fontSize: 14, lineHeight: 1.5 }}>{text}</p>}
-      <button type="button" disabled={!statement || !location || text.length > 240 || disabled} onClick={() => { onAdd(text); setStatement(''); setAdded(true); }} style={{ ...input, marginTop: 12, cursor: 'pointer' }}>Add finding to report</button>
+      <button aria-label="Add finding to report" type="button" disabled={!statement || !location || text.length > 240 || disabled} onClick={() => { onAdd(text); setStatement(''); setAdded(true); }} style={{ ...input, marginTop: 12, cursor: 'pointer' }}>Add</button>
       {added && <div role="status" style={{ fontSize: 14, marginTop: 8 }}>Finding added. Record any work performed under Protocol actions and Products applied.</div>}
     </fieldset>
     </details>

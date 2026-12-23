@@ -134,7 +134,7 @@ export function PhotoStripSection({ photos, locked, onOpen, quiet = false }) {
         </ul>
       )}
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={onOpen} disabled={locked}>
-        {count ? 'Add or view photos' : 'Add photos'}
+        Photos
       </Button>
     </section>
   );
@@ -229,7 +229,7 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
         <div className="tech-note-photo-confirm">
           <ActionFeedback error className="tech-visit-feedback">Couldn’t read the visit’s photos. Check the connection.</ActionFeedback>
           <div className="tech-note-photo-confirm-actions">
-            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Read the photos again</Button>
+            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Retry</Button>
           </div>
         </div>
       )}
@@ -553,7 +553,7 @@ function TraceOffer({ trace, locked, onTrace, optional, outlineReuse }) {
       />
       <p className="tech-visit-muted">Drag along where you sprayed on the satellite photo of the home. The line shows on the customer’s report.</p>
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={onTrace}>
-        {trace.zone ? 'Trace again' : 'Trace where we sprayed'}
+        {trace.zone ? 'Retrace' : 'Trace'}
       </Button>
     </>
   );
@@ -929,7 +929,7 @@ export function TypedRecordCard({ schema, record, unclear = [], scoreUnclear = f
       ))}
       {!showDetail && hidden > 0 && (
         <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => setShowDetail(true)}>
-          {`More detail (${hidden})`}
+          {`More (${hidden})`}
         </Button>
       )}
       {typedScoreIsTechs(schema) && (
