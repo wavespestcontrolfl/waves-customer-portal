@@ -22470,16 +22470,18 @@ const TREE_SHRUB_TIER_FIELD_KEYS = Object.freeze([
   'selectedTier', 'selected_tier',
 ]);
 
-// An office 4x sale (four_x, owner 2026-12-22): every tier key on the row says
-// so, every visit count on it is 4, and no cadence field says anything but
-// quarterly. A 4-visit row without the key is the retired plan, not this one.
+// An office 4x sale (four_x, owner 2026-12-22): a tree & shrub row whose every tier
+// key says so, whose every visit count is 4, and whose cadence and catalog fields say
+// nothing but quarterly. A 4-visit row without the key is the retired plan, not this one.
 function isOfficeFourVisitTreeShrubRow(svc = {}) {
   const present = (keys) => keys.map((key) => svc?.[key]).filter((value) => value != null && value !== '');
   const tiers = present(TREE_SHRUB_TIER_FIELD_KEYS);
   const visits = present(TREE_SHRUB_VISIT_COUNT_ALIAS_KEYS);
-  if (!tiers.length || !visits.length) return false;
+  if (!tiers.length || !visits.length || recurringServiceKey(svc) !== 'tree_shrub') return false;
+  const numericCadences = present(['frequency', 'cadence']).map(Number).filter(Number.isFinite);
   return tiers.every(isOfficeOnlyTreeShrubTier)
-    && visits.every((value) => Number(value) === 4)
+    && [...visits, ...numericCadences].every((value) => Number(value) === 4)
+    && present(['serviceKey', 'service_key']).every((key) => key === 'tree_shrub_quarterly')
     && require('../services/estimate-converter').explicitServiceCadence(svc) === 'quarterly';
 }
 
@@ -25701,9 +25703,17 @@ function treeShrubPalmCountForEstData(estData = {}, freshEngineResult = null) {
 
 const TREE_SHRUB_CADENCE_LABELS = Object.freeze({ four_x: 'Quarterly', standard: 'Bi-monthly', enhanced: 'Every 6 weeks' });
 
+// An office 4x row carries its year after the member discount. An existing customer
+// adding shrubs alone is shown, and accepts, that price: the one the office saved.
+function officeFourVisitDiscountedRow(row) {
+  const annual = Number(row?.annualAfterDiscount);
+  if (!isOfficeOnlyTreeShrubTier(row?.tier) || !(annual > 0) || !(row.v > 0)) return row;
+  return { ...row, ann: annual, mo: roundMonthly(annual / 12), pa: roundMonthly(annual / row.v) };
+}
+
 function treeShrubFrequenciesFromResultStats(estData = {}) {
   const resultStats = recurringResultStats(estData);
-  const rows = Array.isArray(resultStats.ts) ? resultStats.ts : [];
+  const rows = (Array.isArray(resultStats.ts) ? resultStats.ts : []).map(officeFourVisitDiscountedRow);
   const seen = new Set();
   const rawManualDiscount = normalizeManualDiscountSummary(estData);
   return rows

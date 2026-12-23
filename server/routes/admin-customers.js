@@ -1118,12 +1118,27 @@ function authoredProposalScheduleLines(estimate) {
   return lines;
 }
 
-// The office 4x shrub program uses the quarterly catalog row, which is retired for every
-// other sale: the booking window keeps its line by this mark. The line books at the price
-// the quote shows (after discounts). With no provable quoted price it stays blank for staff.
-function officeFourVisitLine(line, formatted) {
-  if (!formatted || !require('./estimate-public').isOfficeFourVisitTreeShrubRow(line)) return formatted;
-  return { ...formatted, officeFourVisit: true, price: formatted.perApplicationPrice ?? null };
+function sellsOfficeFourVisitShrubs(estimate) {
+  try {
+    const { recurringSvcList } = acceptanceServiceLists(parseJsonObject(estimate.estimate_data));
+    return (recurringSvcList || []).some(require('./estimate-public').isOfficeFourVisitTreeShrubRow);
+  } catch { return false; } // unreadable quote data: the list below already fails soft on it
+}
+
+// An office 4x shrub quote (owner 2026-12-22) books every recurring line at the price the
+// quote shows, after discounts. The shrub line uses the quarterly catalog row, which is
+// retired for every other sale, so the booking window keeps it by this mark; with no
+// provable quoted price it stays blank for staff, never a total from the quote.
+function bookingLinesFromEstimate(estimate, serviceIndex, options = {}) {
+  const lines = scheduleLinesFromEstimate(estimate, serviceIndex, options);
+  if (!sellsOfficeFourVisitShrubs(estimate)) return lines;
+  return lines.map((line) => {
+    if (line.source !== 'recurring') return line;
+    const quoted = line.perApplicationPrice ?? null;
+    return ['tree_shrub_quarterly', 'tree_shrub'].includes(line.serviceKey)
+      ? { ...line, officeFourVisit: true, price: quoted }
+      : { ...line, price: quoted ?? line.price };
+  });
 }
 
 function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines = false } = {}) {
@@ -1179,7 +1194,7 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
   const durationState = { exclusionAllocated: false };
   const lines = [
     ...recurringSvcList.map((line, index) => {
-      const formatted = officeFourVisitLine(line, formatEstimateLine(line, { kind: 'recurring', estimate, serviceIndex, parentRecurringDiscounted, includeSourceLines, durationState }));
+      const formatted = formatEstimateLine(line, { kind: 'recurring', estimate, serviceIndex, parentRecurringDiscounted, includeSourceLines, durationState });
       return formatted && includeSourceLines
         ? { ...formatted, sourceLine: line, sourceLineKey: `recurring:${index}`, parentRecurringDiscounted }
         : formatted;
@@ -3663,7 +3678,7 @@ router.get('/:id/schedule-estimates', requireAdmin, async (req, res, next) => {
     const serviceIndex = indexServicesForSchedule(serviceRows);
     const { summarizeEstimateDeposit } = require('../services/estimate-deposits');
     const out = await Promise.all(estimates.map(async (estimate) => {
-      const lines = scheduleLinesFromEstimate(estimate, serviceIndex);
+      const lines = bookingLinesFromEstimate(estimate, serviceIndex);
       const linked = linkedByEstimate.get(estimate.id) || null;
       const monthlyTotal = estimate.monthly_total != null ? Number(estimate.monthly_total) : null;
       const annualTotal = estimate.annual_total != null ? Number(estimate.annual_total) : null;
@@ -3980,7 +3995,7 @@ router.get('/:id', async (req, res, next) => {
       c, currentYear, sources,
       deps: {
         etDateString, invoiceAmountDue, AwayWatch, dateOnlyForApi,
-        scheduleLinesFromEstimate, indexServicesForSchedule,
+        scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule,
         documentRequiresSignature, mapAnnualPrepayTerm,
         cancelFlowV2Enabled: require('../services/cancellation-resolution').cancelFlowV2Enabled,
       },
@@ -7477,7 +7492,7 @@ router._private = {
   parseAnnualPrepayVisitCount,
   annualPrepayRetiredPlanLabels,
   deliverySettledLiveCredit,
-  scheduleLinesFromEstimate,
+  scheduleLinesFromEstimate: bookingLinesFromEstimate,
   serviceCatalogMatch,
   // Namespace constant for the per-customer annual-prepay term-creation
   // advisory lock (Codex GitHub r4 P1) — exported so a consumer needing to

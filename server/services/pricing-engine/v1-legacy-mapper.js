@@ -96,6 +96,8 @@ function officeOnlyTreeShrubRows(tsLI) {
   const label = treeShrubTierLabel(tsLI.tier);
   return [{
     pa: tsLI.perApp, v: tsLI.frequency, ann: tsLI.annual, mo: tsLI.monthly,
+    // The year after the bundle or member discount: the page bills from this row when shrubs are quoted alone.
+    annualAfterDiscount: tsLI.annualAfterDiscount,
     name: label, tier: tsLI.tier, selected: true, isSelected: true, recommended: false, dimmed: false,
   }];
 }

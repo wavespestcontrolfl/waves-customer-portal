@@ -16,8 +16,10 @@ const PROFILE = {
   stories: 1, footprint: 2000, serviceZone: 'A', shrubDensity: 'MODERATE', treeDensity: 'MODERATE', landscapeComplexity: 'MODERATE',
   pool: 'NO', poolCage: 'NO', hasLargeDriveway: false, nearWater: 'NO', estimatedBedAreaSf: 1400, bedAreaSource: 'manual', treeCount: 3, estimatedTreeCount: 3,
 };
-const staffQuote = (treeShrubTier, options = {}) => ({
-  result: mapV1ToLegacyShape(generateEstimate(translateV2CallToV1Input(PROFILE, ['LAWN', 'TREE_SHRUB'], { treeShrubTier, lawnFreq: 9, ...options }))),
+const staffQuote = (treeShrubTier, options = {}, { services = ['LAWN', 'TREE_SHRUB'], member = [] } = {}) => ({
+  result: mapV1ToLegacyShape(generateEstimate({
+    ...translateV2CallToV1Input(PROFILE, services, { treeShrubTier, lawnFreq: 9, ...options }), priorQualifyingServices: member, recurringCustomer: member.length > 0,
+  })),
 });
 const shrubRow = (quote) => quote.result.recurring.services.find((svc) => svc.service === 'tree_shrub');
 
@@ -44,14 +46,32 @@ describe('a staff 4x quote', () => {
       { id: 'svc-6', service_key: 'tree_shrub_program', name: 'Bi-Monthly Tree & Shrub Care Service', category: 'tree_shrub', frequency: 'bimonthly', visits_per_year: 6 },
       { id: 'svc-4', service_key: 'tree_shrub_quarterly', name: 'Quarterly Tree & Shrub Care Service', category: 'tree_shrub', frequency: 'quarterly', visits_per_year: 4 },
     ]);
-    const line = (q) => scheduleLinesFromEstimate({ id: 'est-1', status: 'sent', estimate_data: q }, index).find((entry) => /shrub/i.test(entry.name));
+    const lines = (q) => scheduleLinesFromEstimate({ id: 'est-1', status: 'sent', monthly_total: 80, onetime_total: 0, estimate_data: q }, index);
+    const line = (q) => lines(q).find((entry) => /shrub/i.test(entry.name));
     expect(line(quote)).toMatchObject({ serviceId: 'svc-4', cadence: 'quarterly', visitsPerYear: 4, officeFourVisit: true });
     // $101.50 before the bundle discount; the customer was quoted, and must be booked at, $91.35.
     expect(line(quote).price).toBe(91.35);
     const staffDiscount = staffQuote('four_x', { manualDiscount: { type: 'FIXED', value: 50 } });
     expect(shrubRow(staffDiscount).manualFinalAnnual).toBeLessThan(365.40);
     expect(line(staffDiscount).price).toBeCloseTo(shrubRow(staffDiscount).manualFinalAnnual / 4, 2);
+    // The rest of a 4x quote books at its quoted price too; a 6x quote's lines are as before.
+    expect(lines(quote).map((entry) => entry.price)).toEqual([66, 91.35]);
+    expect(lines(staffQuote('standard')).map((entry) => entry.price)).toEqual([73.33, 80]);
     expect(line(staffQuote('standard'))).not.toHaveProperty('officeFourVisit');
+    // No provable quoted price: blank for staff, never the quote's monthly or one-time total.
+    const { annualAfterDiscount: _net, ...unproven } = shrubRow(quote);
+    expect(lines({ result: { recurring: { discount: 0.1, services: [unproven] } } })).toEqual([expect.objectContaining({ officeFourVisit: true, price: null })]);
+  });
+
+  test('an existing customer adding shrubs alone is shown the member price the office saved', () => {
+    const alone = (options) => staffQuote('four_x', options, { services: ['TREE_SHRUB'], member: ['pest_control'] });
+    const [program] = treeShrubFrequenciesFromResultStats(alone());
+    expect(program).toMatchObject({ annual: 365.4, perTreatment: 91.35 });
+    expect(program.annual).toBe(alone().result.recurring.annualAfterDiscount);
+    // A staff discount comes off once.
+    const discounted = alone({ manualDiscount: { type: 'FIXED', value: 50 } });
+    expect(treeShrubFrequenciesFromResultStats(discounted)[0]).toMatchObject({ annual: 315.4, perTreatment: 78.85 });
+    expect(discounted.result.recurring.annualAfterDiscount).toBe(315.4);
   });
 
   test('saves through the raw staff input shape too', async () => {
@@ -81,6 +101,10 @@ describe('everything else is unchanged', () => {
     expect(gate({ tier: 'four_x', visitsPerYear: 4, visits: 12 })).toBe(true);
     expect(gate({ tier: 'four_x', visitsPerYear: 4, frequency: 'monthly' })).toBe(true);
     expect(gate({ tier: 'four_x', name: 'Quarterly Tree & Shrub Care Service' })).toBe(true);
+    expect(gate({ tier: 'four_x', visitsPerYear: 4, frequency: 5 })).toBe(true);
+    expect(gate({ tier: 'four_x', visitsPerYear: 4, serviceKey: 'tree_shrub_program' })).toBe(true);
+    const { isOfficeFourVisitTreeShrubRow } = require('../routes/estimate-public');
+    expect(isOfficeFourVisitTreeShrubRow({ name: 'Lawn Care', service: 'lawn_care', tier: 'four_x', visitsPerYear: 4, frequency: 'quarterly' })).toBe(false);
     expect(() => staffQuote('light')).toThrow('Tree & Shrub program must be 6x, 9x or 4x.');
   });
 
