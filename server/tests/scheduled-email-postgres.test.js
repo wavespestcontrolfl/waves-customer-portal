@@ -29,11 +29,14 @@ jest.mock('../services/email/spam-blocker', () => ({ unblockSender: jest.fn(), m
 jest.mock('../services/staff-oauth-state', () => ({}));
 // S3, reduced to a map of what was stored.
 const mockStored = new Map();
+let mockOnDelete = null;
 jest.mock('@aws-sdk/client-s3', () => ({
+  DeleteObjectCommand: class { constructor(input) { this.gone = input; } },
   PutObjectCommand: class { constructor(input) { this.put = input; } },
   GetObjectCommand: class { constructor(input) { this.get = input; } },
   S3Client: class {
-    async send({ put, get }) {
+    async send({ put, get, gone }) {
+      if (gone) { await mockOnDelete?.(gone.Key); if (mockStored.get(gone.Key) === 'stuck') throw new Error('S3 is down'); return mockStored.delete(gone.Key); }
       if (put) return mockStored.set(put.Key, put.Body);
       if (!mockStored.has(get.Key)) throw new Error('NoSuchKey');
       return { Body: { transformToByteArray: async () => mockStored.get(get.Key) } };
@@ -57,6 +60,7 @@ const express = require('express');
 const gmail = require('../services/email/gmail-client');
 const { notifyAdmin } = require('../services/notification-service');
 const { sendDueScheduledEmails } = require('../services/email/scheduled-email-sender');
+const { deleteOldFiles } = require('../services/email/email-files');
 const { recordLeaseFreeJobEnd } = require('../utils/cron-lock');
 const migration = require('../models/migrations/20261022130000_scheduled_emails');
 const restoredMigration = require('../models/migrations/20261022150000_scheduled_emails_restored_at');
@@ -240,6 +244,47 @@ jest.setTimeout(30000);
       expect(await send(fileIds)).toMatchObject({ status: 400, body: { status: 'failed', error: expect.stringContaining(reason) } });
       expect(await queue({ fileIds })).toMatchObject({ status: 400, body: { keyChecked: true, error: expect.stringContaining(reason) } });
       expect(gmail.sendMessage).not.toHaveBeenCalled();
+    });
+
+    test('stored copies go after 30 days, unless a scheduled email still needs them', async () => {
+      const kept = {}, ids = {};
+      for (const name of ['new', 'unused', 'stuck', 'waiting', 'failed', 'takenBack', 'sent']) ids[name] = (await attach(`${name}.pdf`)).body.file.id;
+      const schedule = async (name, change) => {
+        const { scheduled } = (await queue({ fileIds: [ids[name]] })).body;
+        await database('scheduled_emails').where({ id: scheduled.id }).update(change);
+      };
+      const old = database.raw("now() - interval '31 days'");
+      await schedule('waiting', { updated_at: old });
+      await schedule('failed', { status: 'failed', updated_at: old });
+      await schedule('takenBack', { status: 'cancelled' });
+      await schedule('sent', { status: 'sent', updated_at: old });
+      await database('email_files').whereNot({ id: ids.new }).update({ created_at: old });
+      mockStored.set(`email-files/${ids.stuck}`, 'stuck');
+
+      await expect(deleteOldFiles()).rejects.toThrow('1 of 3');
+      for (const { name } of await database('email_files').select('name')) kept[name] = true;
+      // A copy that could not be deleted keeps its row, so the next night tries again.
+      expect(Object.keys(kept).sort()).toEqual(['failed.pdf', 'new.pdf', 'stuck.pdf', 'takenBack.pdf', 'waiting.pdf']);
+      expect(mockStored.size).toBe(5);
+
+      mockStored.set(`email-files/${ids.stuck}`, 'ok');
+      expect(await deleteOldFiles()).toBe(1);
+      expect(await send([ids.stuck])).toMatchObject({ status: 400, body: { error: expect.stringContaining('attach it again') } });
+    });
+
+    test('a file chosen for an email while the cleanup runs is kept, or refused if it has just gone', async () => {
+      const first = (await attach('first.pdf')).body.file.id, second = (await attach('second.pdf')).body.file.id;
+      await database('email_files').update({ created_at: database.raw("now() - interval '31 days'") });
+      await database('email_files').where({ id: first }).update({ created_at: database.raw("now() - interval '32 days'") });
+      let late;
+      mockOnDelete = async () => {
+        late = queue({ fileIds: [first] });
+        expect((await queue({ fileIds: [second] })).status).toBe(200);
+      };
+      expect(await deleteOldFiles().finally(() => { mockOnDelete = null; })).toBe(1);
+      expect(await late).toMatchObject({ status: 400, body: { error: expect.stringContaining('attach it again') } });
+      expect([...mockStored.keys()]).toEqual([`email-files/${second}`]);
+      expect(await database('email_files').pluck('id')).toEqual([second]);
     });
 
     test('a forward and the files beside it share one size limit', async () => {
