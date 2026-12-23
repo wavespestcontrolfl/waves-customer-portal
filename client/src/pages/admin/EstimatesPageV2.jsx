@@ -70,6 +70,7 @@ import {
   isCallableEstimate,
   isCallTodayEstimate,
   lastEngagementMs,
+  staffFollowedUp,
 } from "@estimate-call-today";
 import { TIMEZONE, etDateString, formatETDate, formatETTime } from "../../lib/timezone";
 import {
@@ -482,8 +483,10 @@ export function useCallOutcomes({ setEstimates, refresh, onNotInterested, notify
     [hold, onCallToday, release, save, saving],
   );
 }
-// The list filter, with Call today widened to the rows a call from the list still holds.
-function matchesListFilter(e, filter, callOutcomes) {
+// The list filter, with Call today widened to the rows a call from the list still holds, and All to the booked wins
+// once someone searches: a search by name must find every live quote.
+function matchesListFilter(e, filter, callOutcomes, search) {
+  if (filter === "all" && search?.trim()) return !e.archivedAt;
   return filter === "call_today"
     ? callOutcomes.onCallToday(e)
     : estimateMatchesFilter(e, filter);
@@ -576,11 +579,13 @@ const RISK_FILTER_KEYS = new Set([
   "risk_type_review",
   "pricing_warning",
 ]);
+const isBookedWin = (e) => e.status === "accepted" && !!e.visitBooked;
 function estimateMatchesFilter(e, filter) {
   // Archived-accepted rows ride along in the pipeline fetch for the Won
   // funnel/MRR stats; the Archived tab (its own fetch) is where archived
-  // rows are browsed, so keep them out of All.
-  if (filter === "all") return !e.archivedAt;
+  // rows are browsed, so keep them out of All. An accepted quote whose own
+  // visit is booked is finished too: it stays under Won.
+  if (filter === "all") return !e.archivedAt && !isBookedWin(e);
   if (filter === "won")
     return e._class === "won" || (!!e.archivedAt && e.status === "accepted");
   if (filter === "drafts")
@@ -1740,8 +1745,10 @@ function useArchivedDeepLinkReveal({ targetId, token, loading, rows, filter, set
   const probedTokenRef = useRef(null);
   useEffect(() => {
     if (!targetId || loading || filter === "archived" || probedTokenRef.current === token) return;
-    if ((rows || []).some((e) => String(e?.id) === String(targetId))) {
+    const loaded = (rows || []).find((e) => String(e?.id) === String(targetId));
+    if (loaded) {
       probedTokenRef.current = token;
+      if (filter === "all" && isBookedWin(loaded)) setFilter("won");
       return;
     }
     probedTokenRef.current = token;
@@ -2161,7 +2168,7 @@ function EstimatePipelineViewV2({
     estimateTableSortFn(sort, tableControlsEnabled),
   );
   const filteredRows = sorted
-    .filter((e) => matchesListFilter(e, filter, callOutcomes))
+    .filter((e) => matchesListFilter(e, filter, callOutcomes, search))
     .filter((e) => estimateMatchesTableSearch(e, search));
   // The Call today list runs oldest open first, whatever the table sort.
   const filtered =
@@ -3258,7 +3265,12 @@ function canExtendEstimate(estimate) {
     Boolean(estimate.sentAt || estimate.viewedAt)
   );
 }
+// Follow up leaves the row once staff did it, and comes back when the customer
+// opens the quote again.
 function canFollowUpEstimate(estimate) {
+  return isFollowableEstimate(estimate) && !staffFollowedUp(estimate);
+}
+function isFollowableEstimate(estimate) {
   return (
     !estimate.archivedAt &&
     ["sent", "viewed"].includes(estimate.status) &&
@@ -3266,7 +3278,7 @@ function canFollowUpEstimate(estimate) {
   );
 }
 function isAwaitingApprovalEstimate(estimate, nowMs = Date.now()) {
-  if (!estimate || !canFollowUpEstimate(estimate)) return false;
+  if (!estimate || !isFollowableEstimate(estimate)) return false;
   if (estimate.acceptedAt || estimate.hasAcceptanceRecord || estimate.declinedAt) return false;
   const sent = Date.parse(estimate.sentAt);
   if (!Number.isFinite(sent) || sent > nowMs) return false;
@@ -3309,7 +3321,7 @@ function MobileApprovalActions({ filter, estimate, onFollowUp }) {
   // Every list but Call today, whose rows carry their own Follow up.
   if (filter === "call_today" || !isAwaitingApprovalEstimate(estimate)) return null;
   const showAge = filter === "awaiting_approval";
-  const canFollowUp = estimate.customerPhone && onFollowUp;
+  const canFollowUp = estimate.customerPhone && onFollowUp && canFollowUpEstimate(estimate);
   if (!showAge && !canFollowUp) return null;
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -4028,7 +4040,7 @@ function EstimatesMobileListView({
       _class: classifyEstimateForPipeline(e),
     }));
     // A linked quote opens even when it is archived, which All leaves out.
-    let list = selectedQuote ? classified : classified.filter((e) => matchesListFilter(e, filter, callOutcomes));
+    let list = selectedQuote ? classified : classified.filter((e) => matchesListFilter(e, filter, callOutcomes, search));
     if (dateFilter !== "all") {
       const nowYmd = etYearMonthDay(new Date(now));
       list = list.filter((e) =>

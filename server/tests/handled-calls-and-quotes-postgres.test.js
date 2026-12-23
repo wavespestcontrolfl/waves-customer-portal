@@ -1,0 +1,141 @@
+/**
+ * What clears once staff handled it (owner 2026-12-23), on real migrated PostgreSQL with synthetic records, rolled back
+ * after every test: a day-only call card whose customer has the quote, and what the Quotes list reads as handled.
+ */
+process.env.GATE_CALL_HELD_VISIT = 'true'; // read when feature-gates loads
+const { randomUUID } = require('node:crypto');
+
+let mockTrx;
+jest.mock('../models/db', () => {
+  const db = (...args) => mockTrx(...args);
+  db.raw = (...args) => mockTrx.raw(...args);
+  return db;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+
+const logger = require('../services/logger');
+const { listHeldVisits } = require('../services/call-held-visits');
+const { handledByEstimateId } = require('../services/estimate-call-list');
+const { etDateString } = require('../utils/datetime-et');
+
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+jest.setTimeout(60000);
+
+postgres('handled calls and quotes (PostgreSQL)', () => {
+  let database;
+  const now = new Date();
+  const day = etDateString(now);
+  const hours = (n) => new Date(now.getTime() + n * 3600000);
+
+  beforeAll(() => {
+    const url = new URL(process.env.DATABASE_URL);
+    if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Use a disposable local database');
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
+  });
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    mockTrx = await database.transaction();
+  });
+  afterEach(async () => { await mockTrx.rollback(); });
+  afterAll(async () => { await database.destroy(); });
+
+  async function customer() {
+    const id = randomUUID();
+    await mockTrx('customers').insert({ id, first_name: 'Fixture', last_name: 'Caller', phone: '+12025550123' });
+    return id;
+  }
+  async function quote(customerId, { delivered = true, data = {}, ...columns } = {}) {
+    const id = randomUUID();
+    const at = hours(-30).toISOString();
+    await mockTrx('estimates').insert({
+      id, customer_id: customerId, customer_name: 'Fixture Caller', status: 'sent', token: randomUUID(), sent_at: at,
+      expires_at: hours(200),
+      estimate_data: JSON.stringify({ ...data, ...(delivered ? { deliveryState: { firstDeliveredAt: at, lastDeliveredAt: at, deliveredAt: [at] } } : {}) }),
+      ...columns,
+    });
+    return id;
+  }
+  async function call(customerId, scheduling) {
+    await mockTrx('call_log').insert({
+      id: randomUUID(), customer_id: customerId, direction: 'inbound', from_phone: '+12025550123', to_phone: '+12025550100',
+      created_at: now, processing_status: 'processed', v2_extraction_status: 'valid',
+      ai_extraction_enriched: JSON.stringify({ caller: { name_full: 'Fixture Caller' }, scheduling }),
+    });
+  }
+  const asksForToday = { status: 'requested', requested_date_range_start: day, requested_date_range_end: day };
+  async function visit(customerId, columns = {}) {
+    const id = randomUUID();
+    await mockTrx('scheduled_services').insert({ id, customer_id: customerId, service_type: 'Fixture Pest Control', scheduled_date: day, status: 'confirmed', ...columns });
+    return id;
+  }
+
+  test.each([
+    ['no quote', null, 1],
+    ['an open quote sent before the call', {}, 0],
+    ['a quote that never reached the customer', { delivered: false }, 1],
+    ['an expired quote', { expires_at: hours(-1) }, 1],
+    ['a declined quote', { status: 'declined' }, 1],
+    ['an archived quote', { archived_at: hours(-1) }, 1],
+    ['a quote accepted after the call', { status: 'accepted', accepted_at: hours(1) }, 0],
+    ['a quote accepted before the call, still waiting for its visit', { status: 'accepted', accepted_at: hours(-20) }, 0],
+  ])('a no-time call card with %s', async (_name, columns, rows) => {
+    const id = await customer();
+    if (columns) await quote(id, columns);
+    await call(id, asksForToday);
+    expect(await listHeldVisits(day, { now })).toHaveLength(rows);
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('quote read failed'));
+  });
+
+  test('an old win already on the calendar hides no new request', async () => {
+    const id = await customer();
+    const won = await quote(id, { status: 'accepted', accepted_at: hours(-1000) });
+    await visit(id, { source_estimate_id: won, scheduled_date: etDateString(hours(-900)), status: 'completed' });
+    await call(id, asksForToday);
+    expect(await listHeldVisits(day, { now })).toHaveLength(1);
+  });
+
+  test('another customer\'s quote and a call with no customer clear nothing', async () => {
+    await quote(await customer());
+    await call(await customer(), asksForToday);
+    await call(null, asksForToday);
+    expect(await listHeldVisits(day, { now })).toHaveLength(2);
+  });
+
+  test('a promised time stays, whatever quote the customer has', async () => {
+    const id = await customer();
+    await quote(id);
+    await call(id, { status: 'confirmed', confirmed_start_at: `${day}T11:00:00-05:00` });
+    expect(await listHeldVisits(day, { now })).toEqual([expect.objectContaining({ kind: 'confirmed' })]);
+  });
+
+  test('a staff follow-up counts; an automatic nudge, a blocked send and another quote\'s text do not', async () => {
+    const id = await customer();
+    const text = (estimateId, over) => mockTrx('messaging_audit_log').insert({
+      to_hash: 'x', to_last4: '0123', audience: 'customer', purpose: 'estimate_followup', channel: 'sms', body_hash: 'x',
+      estimate_id: estimateId, entry_point: 'admin_estimate_follow_up', provider_message_id: randomUUID(), sent_at: hours(-2), ...over,
+    });
+    const [staff, nudged, blocked] = [await quote(id), await quote(id), await quote(id)];
+    await text(staff, { sent_at: hours(-5) });
+    await text(staff);
+    await text(nudged, { entry_point: 'estimate_follow_up' });
+    await text(blocked, { provider_message_id: null, sent_at: null });
+    const handled = await handledByEstimateId(mockTrx, await mockTrx('estimates').where({ customer_id: id }));
+    expect(handled.get(staff).lastStaffFollowUpAt).toEqual(hours(-2));
+    expect(handled.get(nudged).lastStaffFollowUpAt).toBeNull();
+    expect(handled.get(blocked).lastStaffFollowUpAt).toBeNull();
+  });
+
+  test('only the quote\'s own live or finished visit counts as booked, never an assessment', async () => {
+    const id = await customer();
+    const booked = await quote(id, { status: 'accepted' });
+    const done = await quote(id, { status: 'accepted', data: { scheduled_service_id: await visit(id, { status: 'completed' }) } });
+    const cancelled = await quote(id, { status: 'accepted' });
+    const assessed = await quote(id, { status: 'accepted', data: { scheduled_service_id: await visit(id, { service_type: 'Waves Assessment' }) } });
+    const none = await quote(id, { status: 'accepted' });
+    await visit(id, { source_estimate_id: booked });
+    await visit(id, { source_estimate_id: cancelled, status: 'cancelled' });
+    const handled = await handledByEstimateId(mockTrx, await mockTrx('estimates').where({ customer_id: id }));
+    expect([booked, done, cancelled, assessed, none].map((q) => handled.get(q).visitBooked)).toEqual([true, true, false, false, false]);
+  });
+});

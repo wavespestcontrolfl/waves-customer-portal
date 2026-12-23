@@ -270,13 +270,14 @@ describe('lastCalledAt (one batched read)', () => {
     expect(out.get('b')).toBe('2026-11-01T14:00:00Z');
     expect(out.get('c')).toBeNull();
     expect(out.has('d')).toBe(false);
-    expect(out.has('e')).toBe(false);
+    // A sent quote nobody opened: a call clears its Follow up. Call today still lists viewed rows only.
+    expect(out.get('e')).toBe('2026-11-01T14:00:00Z');
     expect(out.has('f')).toBe(false);
   });
 
-  test('no viewed row with a phone = no query at all', async () => {
+  test('no open row with a phone = no query at all', async () => {
     const { database } = callLogDb([]);
-    const out = await lastCalledAtByEstimateId(database, [{ id: 'a', status: 'sent', customer_phone: '9415550101' }, { id: 'b', status: 'viewed', customer_phone: null }]);
+    const out = await lastCalledAtByEstimateId(database, [{ id: 'a', status: 'accepted', customer_phone: '9415550101' }, { id: 'b', status: 'viewed', customer_phone: null }]);
     expect(database).not.toHaveBeenCalled();
     expect(out.size).toBe(0);
   });

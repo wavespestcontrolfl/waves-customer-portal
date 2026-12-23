@@ -109,6 +109,7 @@ const {
   lastCalledAtByEstimateId,
   lastCallOutcomeByEstimateId,
   stillDecidingByEstimateId,
+  handledByEstimateId,
   callTodayFields,
 } = require('../services/estimate-call-list');
 const {
@@ -5215,6 +5216,7 @@ router.get('/', async (req, res, next) => {
       lastCalledById,
       lastCallOutcomeById,
       stillDecidingById,
+      handledById,
     ] = await Promise.all([
       (async () => {
         if (!includePricingRisk || !estimates.length) return;
@@ -5243,6 +5245,11 @@ router.get('/', async (req, res, next) => {
       }),
       stillDecidingByEstimateId(db, ids).catch((err) => {
         logger.warn(`[estimates] call-list still-deciding read failed (${err?.code || 'no code'})`);
+        return new Map();
+      }),
+      handledByEstimateId(db, estimates).catch((err) => {
+        // Nothing reads as handled, so every row and its Follow up stay.
+        logger.warn(`[estimates] handled read failed (${err?.code || 'no code'})`);
         return new Map();
       }),
     ]);
@@ -5310,6 +5317,8 @@ router.get('/', async (req, res, next) => {
           // call): one mapping shared with the 9 AM push (services/estimate-call-list.js callTodayFields).
           // undeliveredSelfServe also keeps the quote out of Going cold and Follow-up overdue, and its
           // mint stamp out of sentAt.
+          // lastStaffFollowUpAt and visitBooked: what staff already did about it.
+          ...handledById.get(e.id),
           ...callTodayFields(e, {
             lastClickedAt: clickStats.get(e.id)?.last_clicked_at,
             lastCalledAt: lastCalledById.get(e.id),

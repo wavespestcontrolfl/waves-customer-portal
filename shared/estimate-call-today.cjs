@@ -92,4 +92,14 @@ function isCallTodayEstimate(estimate, nowMs = Date.now()) {
   return reasonWaits || age >= 2 * HOUR;
 }
 
-module.exports = { HOUR, CALL_OUTCOMES, STILL_DECIDING_HELP, lastEngagementMs, isCallableEstimate, isCallTodayEstimate };
+// Has a person already followed up on this quote? They called, logged a call outcome or sent a follow-up text after the
+// customer's last touch (or, on a quote never opened, after it went out). An automatic nudge is not a person
+// (lastStaffFollowUpAt, never lastFollowUpAt). The customer opening the quote again makes it false.
+function staffFollowedUp(estimate) {
+  const since = lastEngagementMs(estimate) ?? stampMs(estimate?.sentAt);
+  if (since == null) return false;
+  return [estimate.lastCalledAt, estimate.lastStaffFollowUpAt, estimate.lastCallOutcome?.at]
+    .map(stampMs).some((ts) => ts != null && ts > since);
+}
+
+module.exports = { staffFollowedUp, HOUR, CALL_OUTCOMES, STILL_DECIDING_HELP, lastEngagementMs, isCallableEstimate, isCallTodayEstimate };

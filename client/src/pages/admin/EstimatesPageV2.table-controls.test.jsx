@@ -33,6 +33,7 @@ vi.mock("./PipelineAnalytics", () => ({
 vi.mock("@estimate-call-today", () => ({
   isCallTodayEstimate: () => false,
   lastEngagementMs: () => null,
+  staffFollowedUp: () => false,
 }));
 vi.mock("./WinLossSlicesCard", () => ({ default: () => null }));
 vi.mock("./SourcePerformanceCard", () => ({ default: () => null }));

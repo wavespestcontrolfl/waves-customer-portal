@@ -54,6 +54,10 @@
  *   - the office closed the call's triage cards;
  *   - the office pressed Dismiss on the row (owner 2026-11-01): dismissHeldVisit stamps
  *     call_log.metadata.held_visit_dismissed, and the call never shows again on any day.
+ *   - for a day_only row only (owner 2026-12-23): the call's linked customer has the quote to book from.
+ *     That is a quote that really reached them and is still open, sent before or after the call, or one
+ *     they accepted after the call or that still waits for its visit (Quotes chases those). A confirmed
+ *     row never clears on a quote: the caller expects that visit.
  * "Live" is on the calendar or done, or a legacy row with no status; a skipped, cancelled or
  * rescheduled visit never counts. Nothing is inferred from a phone number or an address: a
  * shared number or a same-street address is not proof. Known limit: an UNLINKED call that staff
@@ -64,6 +68,7 @@
  */
 
 const db = require('../models/db');
+const logger = require('./logger');
 const {
   extractConfirmedSlot,
   rowCarriesCall,
@@ -321,14 +326,42 @@ function byTimeThenCall(a, b) {
 // the watchdog's call id -> Set(customer id) map; `customerNames` maps a
 // customer id to "First Last".
 function computeHeldVisits(calls, bookedRows, triageRows, {
-  dateET, namesakes = new Map(), customerNames = new Map(), now = new Date(),
+  dateET, namesakes = new Map(), customerNames = new Map(), quotedCallIds = new Set(), now = new Date(),
 } = {}) {
   return heldCandidates(calls, dateET, now)
     .filter(({ call }) => !call.held_visit_dismissed_at)
+    .filter(({ call }) => !quotedCallIds.has(call.id))
     .filter((candidate) => !clearedByBooking(candidate, bookedRows, { dateET, namesakes }))
     .filter(({ call }) => !officeClosedCall(triageRows.filter((r) => r.call_log_id === call.id)))
     .map((candidate) => heldRow(candidate, { dateET, customerNames, bookedRows }))
     .sort(byTimeThenCall);
+}
+
+// The day-only calls whose linked customer has the quote to book from (the rule is in the header).
+// A failed read hides nothing.
+async function callsWithAQuote(candidates, now) {
+  const calls = candidates.filter((c) => c.kind === 'day_only' && c.call.customer_id).map((c) => c.call);
+  if (!calls.length) return new Set();
+  try {
+    const { LATEST_HANDOFF_SQL } = require('./call-commitments');
+    const quotes = await db('estimates')
+      .whereIn('customer_id', [...new Set(calls.map((call) => call.customer_id))])
+      .whereIn('status', ['sent', 'viewed', 'accepted'])
+      .whereNull('archived_at')
+      .select('estimates.*', db.raw(`${LATEST_HANDOFF_SQL} AS handed_off_at`));
+    const waiting = await require('./accepted-unscheduled-estimates').findAcceptedUnscheduledIds(db, quotes);
+    const answers = (quote, call) => {
+      if (quote.status === 'accepted') return new Date(quote.accepted_at) > new Date(call.created_at) || waiting.has(String(quote.id));
+      return !!quote.handed_off_at && (!quote.expires_at || new Date(quote.expires_at) > now);
+    };
+    return new Set(calls
+      .filter((call) => quotes.some((quote) => quote.customer_id === call.customer_id && answers(quote, call)))
+      .map((call) => call.id));
+  } catch (err) {
+    // Never err.message: a Knex error carries the SQL with its bindings.
+    logger.warn(`[call-held-visits] quote read failed (${err?.code || 'no code'})`);
+    return new Set();
+  }
 }
 
 async function listHeldVisits(dateET, { now = new Date() } = {}) {
@@ -406,7 +439,8 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
     .map((p) => [p.id, [p.first_name, p.last_name].map((v) => String(v || '').trim()).filter(Boolean).join(' ')])
     .filter(([, name]) => name));
 
-  return computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, now });
+  const quotedCallIds = await callsWithAQuote(candidates, now);
+  return computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, quotedCallIds, now });
 }
 
 // Dismiss on the Dispatch strip (owner 2026-11-01): the office will not book this row. Stamps
