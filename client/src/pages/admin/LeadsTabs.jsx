@@ -49,6 +49,7 @@ import {
   useConfirmDialog,
 } from "../../components/ui";
 import { LOST_REASONS } from "../../lib/leadLostReasons";
+import { formatPhone } from "../../lib/formatPhone";
 import { etDateString, etNowMinutes, formatETDateTime } from "../../lib/timezone";
 import { isConsultationVisit } from "../../lib/consultationVisit";
 import ActionSlider from "../../components/admin/ActionSlider";
@@ -439,10 +440,9 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
       {[lead.first_name, lead.last_name].filter(Boolean).join(" ") || "Unknown"}
     </Button>
   );
-  // An open lead has Create estimate in its action row.
-  const quote = !expanded && <StartQuote lead={lead} onStart={onStart} />;
+  // An open lead has Estimate in its action row, and its phone and email under Contact.
+  const [contact, quote] = expanded ? [] : [lead.phone || lead.email || "--", <StartQuote key="quote" lead={lead} onStart={onStart} />];
   const source = <LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} compact={phone} />;
-  const contact = lead.phone || lead.email || "--";
   const service = lead.service_interest && (
     <div className="text-zinc-900 text-ui-body" title={lead.service_interest}>{leadServiceName(lead)}</div>
   );
@@ -460,7 +460,6 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
   );
 
   if (phone) {
-    const number = String(contact).replace(/^(?:\+?1)?(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
     return (
       <div className="phone-lead">
         <div className="phone-lead-line">
@@ -470,7 +469,7 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
         <div className="phone-lead-line">
           <div className="min-w-0 text-ink-secondary">
             {service}
-            {number}
+            {formatPhone(contact)}
             {quotePath}
           </div>
           {quote}
@@ -479,8 +478,8 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
           {source}
           {received && (
             <span className="flex items-center gap-1">
+              <Clock size={16} aria-hidden className="mx-0.5 shrink-0" /><span className="sr-only">Received </span>{received}
               {daysSinceContact(lead) >= 1 && <AgingBadge lead={lead} />}
-              <Clock size={14} aria-hidden /><span className="sr-only">Received </span>{received}
             </span>
           )}
         </div>

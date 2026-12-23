@@ -25,6 +25,11 @@ function strengthLines({ kind, strength, said }) {
   ].filter(Boolean);
 }
 
+/** The town of a Google Business Profile ("GBP — Parrish" is stored; staff see "Parrish"), or "". */
+export function profileTown(source) {
+  return (source?.kind === "google_business" && /^GBP\s*[—–-]\s*(.+)$/.exec(source.detail || "")?.[1]) || "";
+}
+
 export default function LeadSourceCell({ evidence, legacySource, compact = false }) {
   const source = evidence || (legacySource
     ? { kind: "unknown", label: legacySource, detail: "Recorded CRM source" }
@@ -32,13 +37,14 @@ export default function LeadSourceCell({ evidence, legacySource, compact = false
   const Mark = sourceMark(source);
   const Icon = callerIcons[source.caller_type] || icons[source.kind] || HelpCircle;
   const strength = strengthLines(source);
+  const town = profileTown(source);
   if (compact) {
     return (
       <span className="flex min-w-0 items-center gap-1">
         {Mark
           ? <Mark size={20} />
           : <Icon size={16} aria-hidden className="shrink-0" />}
-        <span>{[source.label, ...strength].join(" · ")}</span>
+        <span>{[source.label, town, ...strength].filter(Boolean).join(" · ")}</span>
       </span>
     );
   }
@@ -51,7 +57,7 @@ export default function LeadSourceCell({ evidence, legacySource, compact = false
       </span>
       <span className="min-w-0 text-14 leading-snug">
         <span className="block font-medium text-ink-primary">{source.label}</span>
-        {source.detail && <span className="block text-ink-secondary">{source.detail}</span>}
+        {source.detail && <span className="block text-ink-secondary">{town || source.detail}</span>}
         {strength.map((line) => <span key={line} className="block text-ink-secondary">{line}</span>)}
       </span>
     </span>

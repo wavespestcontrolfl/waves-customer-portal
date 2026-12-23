@@ -1,6 +1,6 @@
 # 2026-12-23: An open lead shows each fact once
 
-**Decision:** The Details block of an open lead no longer repeats the row above it. Service, type, first contact, the source name and "Proven" are gone from Details. Email and address are tappable, with the Gmail and Maps marks. What the lead wants comes next, in one place. Warranty moved to the action row, and the row's buttons use one word.
+**Decision:** The Details block of an open lead no longer repeats the row above it. Service, type, first contact, the source name and "Proven" are gone from Details. Phone, email and address sit together under Contact with their usual marks, so an open row drops its phone number. What the lead wants comes next, under Details. The row names the Google profile's town ("Google Business Profile · Parrish"), and the time received sits under the source, lined up on the left. Warranty moved to the action row, and the row's buttons use one word.
 
 **Context:** The owner called the section "extremely messy" and redundant. The source showed three times, an unset warranty showed "--" beside Set, and Concerns sat below the source and the linked visits. On a phone, long labels left only two of the action buttons in view.
 

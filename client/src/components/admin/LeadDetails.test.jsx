@@ -21,17 +21,18 @@ afterEach(cleanup);
 describe('LeadDetails', () => {
   it('leaves out what the row above already shows', () => {
     const text = show().textContent;
-    for (const repeated of ['Waves Assessment (Lawn)', 'Google Business Profile', 'Proven', 'First contact', 'inbound call', '--']) {
+    for (const repeated of ['Waves Assessment (Lawn)', 'Google Business Profile', 'GBP', 'Source:', 'Proven', 'First contact', 'inbound call', '--']) {
       expect(text).not.toContain(repeated);
     }
   });
 
-  it('keeps the contact links, the request and which profile the lead came from', () => {
+  it('keeps the phone, email and address together, then the request', () => {
     const text = show().textContent;
+    expect(text).toMatch(/^Contact\(941\) 555-0123qa@example\.test100 Test Lane, Parrish, 34219Details/);
     expect(screen.getByRole('link', { name: 'qa@example.test' })).toBeVisible();
     expect(screen.getByRole('link', { name: '100 Test Lane, Parrish, 34219' })).toHaveAttribute('href', expect.stringContaining('google.com/maps'));
     for (const fact of ['Bare lawn section.', 'Concerns: HOA letters', 'Asked for: Lawn Care', 'Quote promised to caller',
-      'Preferred time: 12/28/2026, 2:00 PM ET', 'Source: GBP — Parrish']) expect(text).toContain(fact);
+      'Preferred time: 12/28/2026, 2:00 PM ET']) expect(text).toContain(fact);
   });
 
   it('never repeats the city inside a full address, but keeps a city that only matches the street name', () => {
@@ -40,6 +41,13 @@ describe('LeadDetails', () => {
     cleanup();
     show({ address: '123 Palmetto Rd', city: 'Palmetto', zip: '34221' });
     expect(screen.getByRole('link', { name: '123 Palmetto Rd, Palmetto, 34221' })).toBeVisible();
+  });
+
+  it('names the page or campaign a phone row has no room for', () => {
+    const source_evidence = { kind: 'website', label: 'Website', detail: 'Contact form', strength: 'proven', basis };
+    expect(show({ source_evidence }).textContent).toContain('Source: Contact form');
+    cleanup();
+    expect(show({ source_evidence }, false).textContent).not.toContain('Contact form');
   });
 
   it('explains the source only when it is not proven', () => {
@@ -55,8 +63,8 @@ describe('LeadDetails', () => {
       .toContain('Builder warranty: Example Homes, expires Mar 3, 2027');
   });
 
-  it('shows no empty labels for a lead with only a phone number', () => {
-    const text = show({ email: null, address: null, city: null, zip: null, service_display: null, transcript_summary: null, extracted_data: null, source_evidence: null }).textContent;
+  it('shows no empty labels for a lead with nothing filled in', () => {
+    const text = show({ phone: null, email: null, address: null, city: null, zip: null, service_display: null, transcript_summary: null, extracted_data: null, source_evidence: null }).textContent;
     expect(text).toMatch(/^DetailsHow did you find us\?/);
   });
 });

@@ -1,11 +1,13 @@
 // admin-ui-standard: v1
-// The Details block of an open lead. The row above it already shows the name, phone, service, stage,
+// The Contact and Details blocks of an open lead. The row above already shows the name, service, stage,
 // source and time received, so none of those repeat here (admin UI contract, rules 15 and 22).
 import { quizAnswerLine } from "../../lib/leadQuizAnswers";
 import { leadAddressUnverifiedNotice } from "../../lib/leadAddressUnverified";
+import { formatPhone } from "../../lib/formatPhone";
 import { formatETDateOnly } from "../../lib/timezone";
-import { GmailMark, MapsMark } from "./brandMarks";
+import { GmailMark, MapsMark, PhoneMark } from "./brandMarks";
 import LeadHeardAbout from "./LeadHeardAbout";
+import { profileTown } from "./LeadSourceCell";
 import { LeadVisitDisclosure } from "./SourceVisitLinks";
 
 // Declared "when do you want this handled?" from the marketing-site quote
@@ -84,10 +86,11 @@ function Fact({ label, children }) {
   return <div>{label}: <span className="text-zinc-900">{children}</span></div>;
 }
 
+const CONTACT_ROW = "flex min-h-11 w-fit max-w-full items-center gap-2 text-zinc-900 md:min-h-8";
+
 function ContactLink({ Mark, href, children }) {
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer"
-      className="flex min-h-11 w-fit max-w-full items-center gap-2 rounded-sm text-zinc-900 no-underline u-focus-ring">
+    <a href={href} target="_blank" rel="noopener noreferrer" className={`${CONTACT_ROW} rounded-sm no-underline u-focus-ring`}>
       <Mark size={20} />
       <span className="min-w-0 break-words [overflow-wrap:anywhere]">{children}</span>
     </a>
@@ -97,10 +100,14 @@ function ContactLink({ Mark, href, children }) {
 function LeadContact({ lead, extracted }) {
   const address = formatLeadAddress(lead);
   const unverified = leadAddressUnverifiedNotice(lead);
+  const others = additionalProperties(extracted).join(" · ");
+  if (![lead.phone, lead.email, address, unverified, others].some(Boolean)) return null;
   return (
     <div>
-      {/* With no phone, the row above shows the email. */}
-      {lead.phone && lead.email && (
+      <h4 className="m-0 text-zinc-900 text-ui-body">Contact</h4>
+      {/* Not a link: Call in the row above dials through the office line. */}
+      {lead.phone && <div className={CONTACT_ROW}><PhoneMark size={20} />{formatPhone(lead.phone)}</div>}
+      {lead.email && (
         <ContactLink Mark={GmailMark} href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(lead.email)}`}>{lead.email}</ContactLink>
       )}
       {address && (
@@ -109,7 +116,7 @@ function LeadContact({ lead, extracted }) {
       {unverified && (
         <div className="mt-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-14 text-amber-900">{unverified}</div>
       )}
-      <Fact label="Also cover">{additionalProperties(extracted).join(" · ")}</Fact>
+      <Fact label="Also cover">{others}</Fact>
     </div>
   );
 }
@@ -139,13 +146,13 @@ function LeadRequest({ lead, extracted }) {
   );
 }
 
-// The row names the source and says when it is proven. This adds which profile, page or campaign it was
-// (a phone row has no room for it), and why the source was chosen when it is not proven.
+// The row names the source, a Google profile's town, and says when it is proven. This adds which page or
+// campaign it was (a phone row has no room for it), and why the source was chosen when it is not proven.
 function LeadSourceDetail({ evidence, phone }) {
   if (!evidence) return null;
   return (
     <>
-      {phone && <Fact label="Source">{evidence.detail}</Fact>}
+      {phone && !profileTown(evidence) && <Fact label="Source">{evidence.detail}</Fact>}
       {evidence.strength !== "proven" && evidence.basis && <p className="m-0">{evidence.basis}</p>}
     </>
   );
@@ -154,10 +161,10 @@ function LeadSourceDetail({ evidence, phone }) {
 export default function LeadDetails({ lead, phone, saveHeardAbout, read }) {
   const extracted = parseLeadExtractedData(lead.extracted_data);
   return (
-    <section>
-      <h4 className="m-0 mb-1 text-zinc-900 text-ui-body">Details</h4>
-      <div className="space-y-3 text-ui-body text-ink-secondary">
-        <LeadContact lead={lead} extracted={extracted} />
+    <section className="space-y-4 text-ui-body text-ink-secondary">
+      <LeadContact lead={lead} extracted={extracted} />
+      <div className="space-y-2">
+        <h4 className="m-0 text-zinc-900 text-ui-body">Details</h4>
         <LeadRequest lead={lead} extracted={extracted} />
         <div>
           <LeadSourceDetail evidence={lead.source_evidence} phone={phone} />

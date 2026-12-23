@@ -518,7 +518,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
     border-color: var(--border-default);
   }
   .admin-shell-v2 .phone-lead { display: grid; gap: 5px; color: var(--text-secondary); font-size: 14px; }
-  .admin-shell-v2 .phone-lead-line, .admin-shell-v2 .phone-lead-info {
+  .admin-shell-v2 .phone-lead-line {
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -554,8 +554,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
     color: var(--waves-navy);
   }
   .admin-shell-v2 .phone-lead-line [title] { font-weight: 500; color: var(--waves-navy); }
-  .admin-shell-v2 .phone-lead-info { flex-wrap: wrap; margin-top: 5px; line-height: 1.35; color: var(--text-secondary); }
-  .admin-shell-v2 .phone-lead-info > span:last-child:not(:first-child) { margin-left: auto; }
+  .admin-shell-v2 .phone-lead-info { display: grid; gap: 4px; margin-top: 5px; line-height: 1.35; color: var(--text-secondary); }
 }
 
 /* Dialog and Sheet portal to body. Only inherit the office theme with a mounted staff shell. */
