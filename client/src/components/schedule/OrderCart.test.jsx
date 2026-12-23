@@ -43,14 +43,16 @@ const mount = ({ isAdmin = true, at = '/admin/schedule' } = {}) => render(
 );
 
 describe('the order cart', () => {
-  it('shows no button with nothing on the list, and nothing at all to a technician', async () => {
+  it('shows no button with nothing on the list, and nothing to a technician while their cart is switched off', async () => {
     mount();
     await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button')).toBeNull();
     cleanup();
-    adminFetch.mockClear();
+    adminFetch.mockReset();
+    adminFetch.mockResolvedValue({ enabled: false });
     mount({ isAdmin: false, at: '/admin/schedule?cart=1' });
-    expect(adminFetch).not.toHaveBeenCalled();
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/inventory/tech-cart'));
+    expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 

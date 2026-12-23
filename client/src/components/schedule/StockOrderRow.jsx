@@ -17,7 +17,7 @@ export function OrderControl({ item, state, stockOrders }) {
   if (!order || order.onList) return null;
   if (!order.orderSize) return <span className="text-ink-secondary">{isAdmin ? 'No stock unit' : 'Tell the office'}</span>;
   // Add: the cart orders, this only puts it there.
-  const verb = isAdmin ? 'Add' : 'Ask';
+  const verb = isAdmin || order.cart ? 'Add' : 'Ask';
   return <Button variant="primary" className="min-h-11" disabled={busy} aria-label={`${verb} ${item.name}`} onClick={() => setCount(item, order, 1)}>{verb}</Button>;
 }
 
