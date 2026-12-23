@@ -6,7 +6,8 @@ const { randomUUID } = require('node:crypto');
 const { acceptedEstimateView } = require('../services/accepted-estimate-view');
 const { etDateString } = require('../utils/datetime-et');
 
-const postgres = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
 const inDays = (days) => etDateString(new Date(Date.now() + days * 86400000));
 
 jest.setTimeout(30000); // the first read loads the billing modules
