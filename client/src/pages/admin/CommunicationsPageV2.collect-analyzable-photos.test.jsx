@@ -6,7 +6,7 @@
 // CommunicationsPageV2.inbox.test.jsx already prove SmsTab wires it in
 // correctly end to end.
 import { describe, expect, it } from "vitest";
-import { collectAnalyzablePhotos } from "./CommunicationsPageV2";
+import { collectAnalyzablePhotos } from "../../components/admin/AnalyzePhotos";
 
 const ALLOWED = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 

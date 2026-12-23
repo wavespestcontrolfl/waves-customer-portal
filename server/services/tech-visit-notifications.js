@@ -1358,7 +1358,7 @@ function trackingNoticeMeta({ row, technicianId, visitId, stage, payload }) {
   return {
     technicianId, visitId, stage, promisedWindow,
     promisedStartAt: promisedWindow ? promisedWindow.start_at || null : null,
-    pushTitle: stage === 2 ? 'Arrival window passed' : 'Arrival window ending soon',
+    pushTitle: 'Arrival window passed',
     pushBody: trackingPushBody({ name: p.customer_full_name || null, service: p.service_type || null, when: p.when || null }),
     url: trackingPushUrl(visitId),
     cardId: (typeof row === 'object' ? row.id : row) || null,

@@ -571,14 +571,12 @@ describe('how a lane visit\'s products go down (codex local r1 on #5629)', () =>
     expect(product).not.toHaveProperty('areaValue');
   });
 
-  test('a lane visit offers the full form\'s specialty ways, and the one picked is recorded', async () => {
+  test('a lane visit offers the specialty ways that fit the product, and the one picked is recorded', async () => {
     const request = makeRequest();
     await openSheet(request);
     addProduct('Temprid FX', '1', 'Broadcast spray');
     const how = within(screen.getByRole('group', { name: 'Temprid FX' })).getByRole('group', { name: 'How' });
-    for (const way of ['Spot treatment', 'Perimeter spray', 'Bait placement', 'Granular', 'Broadcast spray', 'Fog/ULV', 'Soil drench']) {
-      expect(within(how).getByRole('button', { name: way })).toBeTruthy();
-    }
+    expect(within(how).getAllByRole('button').map((b) => b.textContent)).toEqual(['Spot treatment', 'Perimeter spray', 'Broadcast spray', 'Soil drench']);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');

@@ -62,7 +62,7 @@ import {
 import { gallonsDose, gallonsOf, inShownUnit, mixKeyOf, mixName, mixesOf, weedSpotAsk } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, refusalWithoutContext, startMethodFor, submissionHolds, ProductTileButton, SavedView, useFastCompleteCloseGuard,
+  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, fittingChoices, refusalWithoutContext, startMethodFor, submissionHolds, ProductTileButton, SavedView, useFastCompleteCloseGuard,
   VisitBody, SheetHeader, VisitNote, isSendableRateUnit, toggleInSet, useProductPicker, visitChangedSinceSchedule, detailsHandler,
   SEND_LABEL,
 } from './FastCompleteParts';
@@ -863,7 +863,7 @@ function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, lo
       <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} onChange={onChange} />
       {row.fromLast && <p className="tech-visit-muted">last time</p>}
       <RateSection {...part} rate={rate} />
-      <MethodSection {...part} methods={methods} footnote="Perimeter spray? Use Full form." />
+      <MethodSection {...part} methods={fittingChoices(methods, row.product, 'lawn', [row.method])} footnote="Perimeter spray? Use Full form." />
       {targetIssues && <TargetsSection {...part} targetIssues={targetIssues} />}
       {!targetIssues && isNutritionRow(row) && <PurposeSection {...part} />}
       {sqft && <SqftSection {...part} />}

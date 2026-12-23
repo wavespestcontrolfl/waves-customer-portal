@@ -24823,7 +24823,7 @@
         "resolution": "literal_or_template"
       },
       "status": "partially_verified",
-      "reviewedFingerprint": "yTAo7I2CDzkoWj4TphxfLZfuH9pOfQvOpZuZ6WWV6VE",
+      "reviewedFingerprint": "Gb2v3Bujp647JtjIlICR-XYMA5VhWhBjBw6fv8-SYrY",
       "tools": [
         "approve_agent_review_draft",
         "revise_agent_review_draft"
@@ -32913,7 +32913,7 @@
         "resolution": "unresolved"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "gBdqu02HEWjMZ1PYytTjx16r8kQvK3HIeXGVdsRsBFo",
+      "reviewedFingerprint": "EOvb9SBT6KWHVShH0X4Z_ihd7o9VyGvxK6Uny5qkV-k",
       "evidence": [
         "client/src/pages/admin/DispatchPageV2.stop-menu.test.jsx",
         "client/src/components/admin/customer360/CustomerSmsPanel.test.jsx",
