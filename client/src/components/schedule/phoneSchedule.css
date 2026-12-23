@@ -69,7 +69,10 @@
 }
 .phone-stock::-webkit-scrollbar { display: none; }
 .phone-stock-slide { display: flex; flex: 0 0 100%; align-items: center; gap: 10px; min-width: 0; font-size: 14px; scroll-snap-align: start; }
-.phone-stock-slide:not(:only-child) { flex-basis: min(100% - 60px, 420px); }
+.phone-stock-slide:not(:last-child) { flex-basis: min(100% - 60px, 420px); }
+.phone-stock-slide:last-child:not(:only-child) { flex-basis: min(100%, 420px); }
+/* Too narrow for a photo beside the slide: one product at a time, so its name keeps its room. */
+@media (max-width: 359px) { .phone-stock-slide:not(:last-child) { flex-basis: 100%; } }
 /* Relative, so the hidden "Open Job Card" of a slide off to the side stays inside the row and never widens the page. */
 .phone-stock-info { position: relative; flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; color: inherit; font: inherit; text-align: left; background: transparent; }
 .phone-stock-info:focus-visible { outline-offset: -2px; }
