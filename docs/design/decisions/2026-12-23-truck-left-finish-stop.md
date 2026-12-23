@@ -10,6 +10,7 @@
 - A closeout waiting out its 60-second undo is already done, so it asks nothing.
 - The push goes to the owner's phone too, unlike the alerts of 2026-12-21, because the owner runs a route and asked for this one. The customer's name shows only in the technician's own Waves Admin app; any other device says "Finish your last stop?".
 - The minutes the truck was there are filled in as the time on site for an admin, who can change or clear them. A technician may not set time on site (existing rule), so theirs is still measured to the moment they finish.
+- "I'm coming back" stays longer than one word: Back alone reads as leaving the screen (2026-12-23-one-word-buttons-and-a-thumbs-up-like.md).
 - It never closes the visit or the time clock, and nothing goes to the customer.
 
 **Revisit if:** technicians dismiss it often, or trucks regularly park more than 250 m from the pin.
