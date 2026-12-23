@@ -17,8 +17,8 @@ const { dispatchRestockOrder, _internals: { adapterKeyFor } } = require('../serv
 
 jest.setTimeout(60000);
 const HOUR = 3600 * 1000;
-const GATES = { GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
-const env = { ...GATES, GATE_OFFICE_CART_ORDERS: 'true', AUTO_ORDER_MAX_PER_ORDER_CENTS: '40000', AUTO_ORDER_MAX_MONTHLY_CENTS: '90000' };
+const GATES = { GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
+const env = { ...GATES, AUTO_ORDER_MAX_PER_ORDER_CENTS: '40000', AUTO_ORDER_MAX_MONTHLY_CENTS: '90000' };
 const SKIP = !process.env.DATABASE_URL;
 (SKIP ? describe.skip : describe)("Order in the office's cart, on PostgreSQL", () => {
   let conn;
@@ -149,5 +149,39 @@ const SKIP = !process.env.DATABASE_URL;
     const { result, buy } = await mac(id);
     expect(result.skipped).toBe('not_open_auto_request');
     expect(buy).not.toHaveBeenCalled();
+  });
+
+  test("a line that sat in the cart for days still gets the Mac's full time from the tap", async () => {
+    const id = await put();
+    await mockTrx('product_restock_requests').where({ id }).update({ created_at: new Date(Date.now() - 72 * HOUR) });
+    await order([id]);
+    const server = (now) => dispatchRestockOrder(id, { conn: mockTrx, adapters: { siteone: { remoteRunner: 'mac' } }, env, notify, now });
+    expect(await server(new Date())).toEqual({ requestId: id, skipped: 'remote_runner' });
+    expect((await row(id)).metadata.macHandedOffAt).toBeUndefined();
+    expect(await server(new Date(Date.now() + 31 * HOUR))).toMatchObject({ macHandedOff: true });
+  });
+
+  test('switched off, what was already sent still shows and nothing new can be ordered', async () => {
+    const id = await put();
+    await order([id]);
+    await put();
+    delete process.env.GATE_OFFICE_CART_ORDERS;
+    const { lines } = await buildOrderCart();
+    expect(lines.length).toBeGreaterThan(0);
+    expect((await techCart.readOfficeOrders({ lines })).orderStores).toEqual([]);
+    expect(await sent(id)).toMatchObject({ state: 'ordering' });
+  });
+
+  test('a sent line keeps the store it went to when the best price moves to another', async () => {
+    const id = await put();
+    await order([id]);
+    const other = randomUUID();
+    await mockTrx('vendors').insert({ id: other, name: `Synthetic store ${other}`, active: true });
+    const product = (await row(id)).product_id;
+    await mockTrx('vendor_pricing').where({ product_id: product }).update({ is_best_price: false });
+    await mockTrx('vendor_pricing').insert({ id: randomUUID(), product_id: product, vendor_id: other, vendor_sku: 'SKU2', price: 50, price_amount: 50, shipping_cost: 0, tax_rate: 0, quantity: '10 fl oz', is_best_price: true, is_active: true, approval_status: 'approved', vendor_product_url: 'https://other.example.com/x' });
+    expect(await sent(id)).toMatchObject({ store: { id: siteOne.id, name: siteOne.name }, url: null }); // while it waits
+    await mac(id);
+    expect(await sent(id)).toMatchObject({ state: 'ordered', store: { id: siteOne.id }, url: null });
   });
 });

@@ -3222,9 +3222,9 @@ router.get('/photos', async (_req, res, next) => {
 // GET /order-cart — the open order list by store, with prices; /low adds what else is low (admin-only, read-only).
 router.get('/order-cart', requireAdmin, async (req, res, next) => {
   try {
-    const { techCartOrdersLive, officeCartOrdersLive, readOfficeApprovals, readOfficeOrders } = require('../services/procurement/tech-cart');
+    const { techCartOrdersLive, readOfficeApprovals, readOfficeOrders } = require('../services/procurement/tech-cart');
     const cart = await require('../services/procurement/order-cart').buildOrderCart();
-    res.json({ ...cart, ...(techCartOrdersLive() ? { techs: await readOfficeApprovals() } : {}), ...(officeCartOrdersLive() ? await readOfficeOrders({ lines: cart.lines }) : {}) });
+    res.json({ ...cart, ...(techCartOrdersLive() ? { techs: await readOfficeApprovals() } : {}), ...await readOfficeOrders({ lines: cart.lines }) });
   } catch (err) { next(err); }
 });
 router.get('/order-cart/low', requireAdmin, async (req, res, next) => {

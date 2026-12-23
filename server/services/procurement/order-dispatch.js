@@ -2059,7 +2059,8 @@ async function macWatchdogLocked(trx, requestId, now, env, { forceHandOff = fals
   if (!m.macHandedOffAt) {
     // Any ledger row but a dry-run park = an order is out or parked with its own bell: never the office's.
     if (ledger && !isDryRunPark(ledger)) return {};
-    lastTouch = Math.max(new Date(request.created_at).getTime(), ledger ? new Date(ledger.updated_at).getTime() : 0);
+    // A cart line may sit unsent for days: the Mac's time starts at the tap, not when the line was added.
+    lastTouch = Math.max(...[request.created_at, m.cart?.at, ledger?.updated_at].map((at) => (at ? new Date(at).getTime() : 0)));
     if (!forceHandOff && now.getTime() - lastTouch < macStaleMs(env)) return {};
   }
   const blocker = await macHandOffBlocker(trx, { request, m, now });

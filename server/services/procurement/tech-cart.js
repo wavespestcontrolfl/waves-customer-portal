@@ -16,7 +16,7 @@ const { etWeekStart } = require('../../utils/datetime-et');
 const { restockMeta } = require('../inventory-restock-queue');
 const { SOURCE_CART_ORDER, canAutoOrder, cartAdapters, isMaybePlaced } = require('./order-dispatch');
 const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART, exceptDrafts } = require('./live-restock-request');
-const { readCartLines, officeOpen } = require('./order-cart');
+const { readCartLines, siteLink, officeOpen } = require('./order-cart');
 
 const WEEK_LIMIT_CENTS = 50000; // owner 2026-12-23: "do the limit of 500"
 const CHECKOUT_ROOM = 1.2; // our price leaves out tax and may be a little old; more than this goes back to the office
@@ -172,13 +172,21 @@ function sentState(row) {
   return row.vo_status ? { state: 'stopped', why: STOPPED_WHY[reason] || 'The store page did not match' } : { state: 'ordering' };
 }
 
-/** What the office ordered from the cart and has not received, and the stores Order works for. */
+// The store it was sent to, which the product's best price today may no longer name; then its product link is not theirs.
+function sentStore(line, row) {
+  if (!row.store_id || row.store_id === line.store?.id) return {};
+  return { store: { id: row.store_id, name: row.store_name, website: siteLink(row.store_website) }, url: null };
+}
+
+/** What the office ordered from the cart and has not received (shown even when switched off), and the stores Order works for. */
 async function readOfficeOrders({ lines, now = new Date() }) {
   const sent = () => requests(db).whereIn('prr.status', LIVE_RESTOCK_STATUSES).where('prr.source', SOURCE_CART_ORDER).whereRaw("prr.metadata->'cart'->>'office' = 'true'");
-  const storeIds = [...new Set(lines.map((line) => line.store?.id).filter(Boolean))];
+  const storeIds = officeCartOrdersLive() ? [...new Set(lines.map((line) => line.store?.id).filter(Boolean))] : [];
   const [sentLines, rows, able] = await Promise.all([
     readCartLines(sent(), { now }),
-    sent().leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').select('prr.id', 'prr.status', 'prr.metadata', 'vo.status as vo_status', 'vo.error as vo_error', 'vo.placed_at', 'vo.amount_cents', 'vo.external_order_number'),
+    sent().leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id')
+      .leftJoin('vendors as v', db.raw("v.id::text = coalesce(vo.vendor_id::text, prr.metadata->>'vendorId')"))
+      .select(db.raw('v.id::text as store_id'), 'v.name as store_name', 'v.website as store_website', 'prr.id', 'prr.status', 'prr.metadata', 'vo.status as vo_status', 'vo.error as vo_error', 'vo.placed_at', 'vo.amount_cents', 'vo.external_order_number'),
     Promise.all(storeIds.map((id) => canAutoOrder({ vendorId: id, adapters: cartAdapters() }))),
   ]);
   const byId = new Map(rows.map((row) => [row.id, row]));
@@ -186,7 +194,7 @@ async function readOfficeOrders({ lines, now = new Date() }) {
     orderStores: storeIds.filter((_, i) => able[i]),
     sent: sentLines.filter((line) => byId.has(line.requestId)).map((line) => {
       const row = byId.get(line.requestId);
-      return { ...line, ...sentState(row), orderNumber: row.external_order_number || null, paidCents: row.placed_at ? row.amount_cents : null };
+      return { ...line, ...sentStore(line, row), ...sentState(row), orderNumber: row.external_order_number || null, paidCents: row.placed_at ? row.amount_cents : null };
     }),
   };
 }

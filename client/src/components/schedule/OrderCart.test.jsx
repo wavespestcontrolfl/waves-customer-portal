@@ -185,4 +185,17 @@ describe('the order cart', () => {
     mount({ at: '/admin/schedule?cart=1' });
     expect(await screen.findByText('78 fl oz, $94.00 for 2')).toBeTruthy();
   });
+
+  it('Remove asks first, and only then takes a waiting order back', async () => {
+    orders = { orderStores: [], sent: [line('one', 'Synthetic one', { state: 'ordering' })] };
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Orders 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Synthetic one' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText('It will not be ordered.')).toBeNull());
+    expect(posts()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Synthetic one' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(posts()).toEqual([['/r-one/action', { action: 'cancel' }]]));
+  });
 });
