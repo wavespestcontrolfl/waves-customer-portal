@@ -63,7 +63,8 @@ function verifyAccessToken(rawToken, allowExpired) {
 function fieldViewAccount(req, tech) {
   if (tech.role !== 'admin' || req.headers['x-waves-field-view'] !== 'technician') return tech;
   if (`${req.baseUrl || ''}${req.path || ''}`.toLowerCase().startsWith('/api/admin/auth/')) return tech;
-  return { ...tech, role: 'technician', can_manage_billing: false };
+  // Office messages stay on: the admin reads them anyway, and it is how the owner checks what the switch gives.
+  return { ...tech, role: 'technician', can_manage_billing: false, can_use_office_messages: true };
 }
 
 async function adminAuthenticate(req, res, next) {

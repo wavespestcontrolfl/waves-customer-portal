@@ -17,11 +17,17 @@
  *      over a rolling 365-day window across scheduled T&S, manual T&S, and
  *      area_addon_bed_pre_emergent applications.
  *
+ * And the yearly AMOUNT of the weed-spot products (Celsius WG; Certainty and Atticus Sertay together) over 365 days: the ounces
+ * recorded on the lawn against the label's yearly maximum for that lawn's size. A weed spot is recorded in gallons with no area
+ * (owner 2026-12-21), so its rate per 1,000 sq ft says nothing about what the lawn took; the amount does.
+ *
  * Every finding returned by this module is a WARNING/INFO entry only; callers
  * append exclusively to `results.warnings` and never to `results.blocks`.
  */
 
+const logger = require('./logger');
 const { etCalendarDayOf } = require('../utils/datetime-et');
+const { savepointScope } = require('../utils/savepoint-read');
 const { convertInventoryQuantity } = require('./inventory-units');
 const { worstPropertyTotal } = require('../utils/property-counts');
 
@@ -120,7 +126,21 @@ const SNAPSHOT_ROLLING_FAMILY = {
   ],
 };
 
-const FAMILIES = [TURF_BIFENTHRIN_FAMILY, SULFENTRAZONE_FAMILY, SNAPSHOT_ROLLING_FAMILY];
+// Caps in oz of product per 1,000 sq ft in 365 days. Celsius label: "7.4 oz (210 g) of product per acre (0.17 oz or 4.8 g of product
+// per 1,000 sq ft) per year (365 days)". Sulfosulfuron: 2.5 oz per acre, the figure config/lawn-v13-count-caps.js already carries.
+const lawnAmountFamily = (key, cap, epaRegs, names) => ({
+  key,
+  basis: 'lawnAmount',
+  window: 'rolling365',
+  readsServiceProducts: true,
+  members: [{
+    key, epaRegs, epaRe: epaTokenPattern(epaRegs), nameRe: new RegExp(`\\b(?:${names})\\b`, 'i'), sqlNamePattern: `\\y(?:${names})\\y`, cap, unit: 'oz',
+  }],
+});
+const CELSIUS_AMOUNT_FAMILY = lawnAmountFamily('celsius_lawn_amount', 0.17, ['101563-141', '432-1507'], 'celsius\\s*wg');
+const SULFOSULFURON_AMOUNT_FAMILY = lawnAmountFamily('sulfosulfuron_lawn_amount', 0.0573, ['59639-226', '91234-120'], 'certainty|sertay');
+
+const FAMILIES = [TURF_BIFENTHRIN_FAMILY, SULFENTRAZONE_FAMILY, SNAPSHOT_ROLLING_FAMILY, CELSIUS_AMOUNT_FAMILY, SULFOSULFURON_AMOUNT_FAMILY];
 
 const NON_TURF_METHOD_RE = /\b(?:perimeter|crack|crevice|interior|dust|bait|mist|fog|trench|sub[- ]?slab|pre[- ]?slab|inject|injection|void|mound)\b/i;
 const TURF_CONTEXT_RE = /\b(?:lawn|turf|grass|sod|chinch|armyworm|army\s+worm|lawn\s+insect|fire\s+ant\s+yard)\b/i;
@@ -362,6 +382,71 @@ function buildSumWarning({ family, product, used, adds, unsized, estimated, sizi
   };
 }
 
+// The treated property and its lawn size, or null when no size is on file for it. The turf profile is the customer's, so its size is
+// the primary property's; a caller with no property is judged on the primary one. A failed read skips the check, never the caller.
+async function lawnOf(database, customerId, propertyId) {
+  try {
+    return await savepointScope(database, async (k) => {
+      const property = await k('customer_properties').where({ customer_id: customerId, ...(propertyId ? { id: propertyId } : { is_primary: true }) }).first('id', 'is_primary');
+      if (property ? property.is_primary !== true : propertyId) return null;
+      const profile = await k('customer_turf_profiles').where({ customer_id: customerId, active: true }).first('lawn_sqft');
+      const sqft = Number(profile?.lawn_sqft);
+      return sqft > 0 ? { sqft, propertyId: property?.id || null } : null;
+    });
+  } catch (err) {
+    logger.warn(`[yearly-sum] lawn size unavailable: ${err?.code || err?.name || 'Error'}`);
+    return null;
+  }
+}
+
+// A row's recorded amount in ounces, or null. The visit's own product row is read first: a corrected amount is written there.
+function recordedOunces(row) {
+  for (const [amount, unit] of [[row.sp_total_amount, row.sp_amount_unit], [row.quantity_applied, row.quantity_unit]]) {
+    const oz = Number(amount) > 0 && unit ? convertInventoryQuantity(Number(amount), unit, 'oz') : null;
+    if (oz > 0) return { oz, said: `${Number(amount)} ${String(unit).replace(/_/g, ' ')}` };
+  }
+  return null;
+}
+
+// Amounts are recorded to 0.001 oz, so two exact label passes on a small lawn can read a hair over the year's maximum.
+const RECORDING_TOLERANCE = 1.005;
+const GRAMS_PER_OZ = 28.3495;
+const grams = (oz) => `${Number((oz * GRAMS_PER_OZ).toFixed(1)).toLocaleString('en-US')} g`;
+const shortDay = (day) => new Date(`${etCalendarDayOf(day)}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
+/**
+ * The year's recorded amount on one lawn against the label's maximum for its size. An entry that alone passes the whole year's maximum
+ * still counts, and is named with its date, so the reader can tell a wrong entry from a lawn that really took that much.
+ */
+function lawnAmountWarning({ family, member, product, rows, sqft }) {
+  const max = member.cap * (sqft / 1000);
+  const entries = rows.filter((row) => matchMember(family, row)).map((row) => ({ day: row.application_date, ...recordedOunces(row) }));
+  const sized = entries.filter((entry) => entry.oz > 0);
+  const used = sized.reduce((sum, entry) => sum + entry.oz, 0);
+  const share = used / max;
+  if (share < APPROACHING_SHARE) return null;
+
+  const over = share > RECORDING_TOLERANCE;
+  const odd = sized.filter((entry) => entry.oz > max * RECORDING_TOLERANCE);
+  const unsized = entries.length - sized.length;
+  const message = [
+    `${product.name}: ${grams(used)} recorded on this lawn in the last 365 days. The label allows ${grams(max)} a year on ${Math.round(sqft).toLocaleString('en-US')} sq ft${over ? ', so it is over the yearly limit' : ''}.`,
+    odd.length ? `Check ${odd.map((entry) => `${entry.said} on ${shortDay(entry.day)}`).join(' and ')}: ${odd.length > 1 ? 'each is ' : ''}more than a full year's amount in one entry.` : '',
+    unsized ? `${unsized} with no amount recorded ${unsized === 1 ? 'is' : 'are'} not counted.` : '',
+    'Warning only.',
+  ].filter(Boolean).join(' ');
+  return {
+    type: 'yearly_chemical_sum',
+    matchType: 'chemical_family',
+    matchValue: family.key,
+    severity: over ? 'warning' : 'info',
+    message,
+    description: `${product.name}: no more than ${member.cap} oz per 1,000 sq ft in 365 days (label).`,
+    current: pct(share),
+    max: 100,
+  };
+}
+
 /**
  * Evaluate warn-only yearly chemical sum rules for `product`.
  * Returns an array of warning/info entries (never blocks).
@@ -380,9 +465,12 @@ async function yearlyChemicalSumWarnings({
     ? shiftDay(endDay, 1 - ROLLING_365_DAYS)
     : `${endDay.slice(0, 4)}-01-01`;
 
+  const lawn = family.basis === 'lawnAmount' ? await lawnOf(database, customerId, opts.propertyId) : null;
+  if (family.basis === 'lawnAmount' && !lawn) return [];
   const rows = await loadFamilyHistory({
-    family, customerId, startDay, endDay, database, opts, scopeHistoryToTreatment,
+    family, customerId, startDay, endDay, database, scopeHistoryToTreatment, opts: lawn ? { ...opts, propertyId: lawn.propertyId } : opts,
   });
+  if (lawn) return [lawnAmountWarning({ family, member, product, rows: rows || [], sqft: lawn.sqft })].filter(Boolean);
   const { used, unsized, estimated } = tallyShares(rows || [], family, opts.propertyId);
   const adds = proposedShareFor(member, opts);
   const warning = buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote });
@@ -414,6 +502,8 @@ module.exports = {
   TURF_BIFENTHRIN_FAMILY,
   SULFENTRAZONE_FAMILY,
   SNAPSHOT_ROLLING_FAMILY,
+  CELSIUS_AMOUNT_FAMILY,
+  SULFOSULFURON_AMOUNT_FAMILY,
   SNAPSHOT_CAP_LB_PER_1000,
   SNAPSHOT_FALLBACK_LB_PER_1000,
 };

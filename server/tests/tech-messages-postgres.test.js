@@ -287,4 +287,79 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect(await promises('off')).toBeUndefined();
     expect(await promises('on')).toMatchObject({ profile_closed: true, evidence: [{ quote: 'please call me' }] });
   });
+
+  test('Portal: listed without billing, and a billing item named by id is unknown', async () => {
+    expect((await hit('off', 'GET', '/portal')).status).toBe(403);
+    const list = await hit('on', 'GET', '/portal');
+    const ids = list.body.items.map((i) => i.id);
+    expect(ids).toContain(at.request.id);
+    expect(ids).not.toContain(at.billRequest.id);
+    expect(list.body.items.find((i) => i.id === at.request.id).customer.profileClosed).toBe(true);
+    expect((await hit('admin', 'GET', '/portal')).body.items.map((i) => i.id)).toContain(at.billRequest.id);
+    expect((await hit('on', 'GET', '/portal/summary')).body.count).toBe(list.body.items.length);
+    expect((await hit('on', 'POST', '/portal/close-older', { cutoff: new Date().toISOString() })).status).toBe(403);
+    expect((await hit('on', 'GET', '/requests')).status).toBe(403);
+    expect((await hit('on', 'PATCH', `/requests/${at.request.id}`, { status: 'closed' })).status).toBe(403);
+    expect((await hit('on', 'PATCH', `/requests/${at.request.id}`, { status: 'resolved', quiet: true, admin_notes: 'x' })).status).toBe(403);
+    expect((await hit('on', 'PATCH', `/requests/${at.billRequest.id}`, { status: 'resolved', quiet: true })).status).toBe(404);
+    expect((await hit('on', 'PATCH', `/requests/${at.request.id}`, { status: 'resolved', quiet: true })).status).toBe(200);
+    expect((await db('service_requests').where({ id: at.request.id }).first('status')).status).toBe('resolved');
+  });
+
+  test('Portal: a billing item stays closed once it is handled, and an id from outside the portal is unknown', async () => {
+    const chat = async (channel, message, status) => {
+      const session = await add('agent_sessions', { channel, status: 'active' });
+      return add('ai_escalations', { conversation_id: session.id, customer_id: at.bill.id, customer_message: `${message} ${RUN}`, reason: 'other', status });
+    };
+    const bill = await chat('portal_chat', 'My payment was charged twice', 'claimed');
+    const elsewhere = await chat('sms', 'Wasps by the door', 'pending');
+    const wasps = await chat('portal_chat', 'Wasps by the door', 'pending');
+    const put = (row) => hit('on', 'PUT', `/ai/admin/escalations/${row.id}`, { status: 'resolved', resolution_notes: 'Handled' });
+    for (const row of [bill, elsewhere]) {
+      expect((await put(row)).status).toBe(404);
+      expect((await db('ai_escalations').where({ id: row.id }).first('status')).status).toBe(row.status);
+    }
+    expect(await put(wasps)).toEqual({ status: 200, body: { escalation: { id: wasps.id, status: 'resolved' } } });
+
+    const request = (fields) => add('service_requests', { customer_id: at.bill.id, category: 'general', subject: `Ask ${RUN}`, ...fields });
+    const handledBill = await request({ description: 'My payment was charged twice', status: 'resolved' });
+    const staffEntered = await request({ description: 'By the door', status: 'new', source: 'admin' });
+    for (const row of [handledBill, staffEntered]) {
+      expect((await hit('on', 'PATCH', `/requests/${row.id}`, { status: 'resolved', quiet: true })).status).toBe(404);
+    }
+  });
+
+  test('Portal: a billing message in a thread shows neither its words nor its photos', async () => {
+    const photos = jest.spyOn(require('../services/photos'), 'getViewUrl').mockResolvedValue('https://example.invalid/photo');
+    process.env.GATE_PORTAL_MESSAGES = 'true';
+    try {
+      const conv = await add('conversations', { channel: 'portal', customer_id: at.other.id, contact_phone: at.other.phone, our_endpoint_id: 'portal', last_message_at: new Date(), last_inbound_at: new Date() });
+      const media = JSON.stringify([{ type: 'photo', key: 'k' }]);
+      for (const [i, body] of ['My payment was charged twice, see photo', 'Wasps by the door'].entries()) {
+        await add('messages', { conversation_id: conv.id, channel: 'portal', direction: 'inbound', author_type: 'customer', body, media, created_at: new Date(Date.now() - (2 - i) * 60000) });
+      }
+      const read = async (as) => (await hit(as, 'GET', `/portal/messages/${conv.id}`)).body.messages.map((m) => [/charged twice/.test(m.body), m.photos.length]);
+      expect(await read('on')).toEqual([[false, 0], [false, 1]]);
+      expect(await read('admin')).toEqual([[true, 1], [false, 1]]);
+    } finally {
+      delete process.env.GATE_PORTAL_MESSAGES;
+      photos.mockRestore();
+    }
+  });
+
+  test('Portal: billing items never hide the ones behind them, and the totals count past one page', async () => {
+    const subject = `Many ${RUN}`;
+    const rows = (n, description, daysAgo) => Array.from({ length: n }, () => ({
+      customer_id: at.other.id, category: 'general', subject, description, status: 'new', created_at: new Date(Date.now() - daysAgo * 86400000),
+    }));
+    try {
+      await db('service_requests').insert([...rows(201, 'My payment was charged twice', 1), ...rows(1, 'Wasps behind the shed', 2), ...rows(205, 'Ants', 20)]);
+      const { body } = await hit('on', 'GET', '/portal');
+      expect(body.items.some((i) => i.description === 'Wasps behind the shed')).toBe(true);
+      expect(body.olderItems.filter((i) => i.kind === 'request')).toHaveLength(200);
+      expect(body.older.requests).toBeGreaterThanOrEqual(205);
+    } finally {
+      await db('service_requests').where({ subject }).del();
+    }
+  });
 });
