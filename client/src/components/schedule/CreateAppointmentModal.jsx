@@ -2012,6 +2012,21 @@ function slotCustomerContext(selectedCustomer, selectedBookingProperty) {
   };
 }
 
+// One submit group's identity: its cadence plus that cadence's own settings.
+function groupKey(group) {
+  if (group.cadence === 'custom') return `custom:${group.intervalDays}`;
+  if (group.cadence === 'monthly_nth_weekday') return `nth:${group.nth}:${group.weekday}`;
+  // Seasonal groups are split ONE PER LINE, so the cadence alone would
+  // collide: after the first POST the second seasonal group's identical key
+  // read as already-created and it silently skipped (codex r24 P2). Key on
+  // the primary line's identity as well.
+  if (group.cadence === 'seasonal_feb_oct') {
+    const primary = group.lines?.[0] || {};
+    return `seasonal_feb_oct:${primary.lineId || primary.id || primary.serviceKey || primary.name || ''}`;
+  }
+  return group.cadence;
+}
+
 export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
   const [modalMode, setModalMode] = useState('appointment');
   const [reminderSubmitting, setReminderSubmitting] = useState(false);
@@ -3726,19 +3741,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // Group key + label include the cadence-specific config so different
   // configurations (e.g. "3rd Wed" vs "1st Mon") become separate parent
   // appointments instead of collapsing into one group.
-  function groupKey(group) {
-    if (group.cadence === 'custom') return `custom:${group.intervalDays}`;
-    if (group.cadence === 'monthly_nth_weekday') return `nth:${group.nth}:${group.weekday}`;
-    // Seasonal groups are split ONE PER LINE, so the cadence alone would
-    // collide: after the first POST the second seasonal group's identical key
-    // read as already-created and it silently skipped (codex r24 P2). Key on
-    // the primary line's identity as well.
-    if (group.cadence === 'seasonal_feb_oct') {
-      const primary = group.lines?.[0] || {};
-      return `seasonal_feb_oct:${primary.lineId || primary.id || primary.serviceKey || primary.name || ''}`;
-    }
-    return group.cadence;
-  }
   const groupLabel = (group) => {
     if (group.cadence === 'custom') return `Every ${group.intervalDays} days`;
     if (group.cadence === 'monthly_nth_weekday') {
