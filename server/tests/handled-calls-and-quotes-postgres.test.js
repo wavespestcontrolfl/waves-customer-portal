@@ -16,6 +16,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const logger = require('../services/logger');
 const { listHeldVisits } = require('../services/call-held-visits');
 const { handledByEstimateId, lastCalledAtByEstimateId } = require('../services/estimate-call-list');
+const { findAcceptedUnscheduledIds, findBookedSinceSentIds } = require('../services/accepted-unscheduled-estimates');
 const { etDateString } = require('../utils/datetime-et');
 
 const SKIP = !process.env.DATABASE_URL;
@@ -125,6 +126,44 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
     await quote(id);
     await call(id, { status: 'confirmed', confirmed_start_at: `${day}T11:00:00-05:00` });
     expect(await listHeldVisits(day, { now })).toEqual([expect.objectContaining({ kind: 'confirmed' })]);
+  });
+
+  describe('a customer with other visits', () => {
+    const rows = () => mockTrx('estimates').select('*');
+    // The customer's plan from before the quote, with an occurrence added to the calendar after it.
+    async function olderSeries(id) {
+      const parent = await visit(id, { created_at: hours(-2000), is_recurring: true, scheduled_date: etDateString(hours(-1900)), status: 'completed' });
+      await visit(id, { created_at: hours(-2000), recurring_parent_id: parent, is_recurring: true, scheduled_date: etDateString(hours(100)) });
+      await visit(id, { created_at: hours(1), recurring_parent_id: parent, is_recurring: true, scheduled_date: etDateString(hours(2000)) });
+    }
+
+    test('an accepted quote still needs its visit while only their older plan is on the calendar', async () => {
+      const id = await customer();
+      const won = await quote(id, { status: 'accepted', created_at: hours(-30), accepted_at: hours(-2) });
+      await olderSeries(id);
+      expect([...await findAcceptedUnscheduledIds(mockTrx, await rows())]).toEqual([won]);
+      await visit(id, { created_at: hours(-10), scheduled_date: etDateString(hours(48)) });
+      expect((await findAcceptedUnscheduledIds(mockTrx, await rows())).size).toBe(0);
+    });
+
+    test('an open quote counts as booked only on a visit booked since it was sent', async () => {
+      const id = await customer();
+      const open = await quote(id);
+      await olderSeries(id);
+      await visit(await customer(), { created_at: hours(-1) });
+      await visit(id, { created_at: hours(-1), status: 'cancelled' });
+      await visit(id, { created_at: hours(-1), service_type: 'Waves Assessment' });
+      await visit(id, { created_at: hours(-1), status: 'pending', window_start: null });
+      expect((await findBookedSinceSentIds(mockTrx, await rows())).size).toBe(0);
+      await visit(id, { created_at: hours(-1) });
+      expect([...await findBookedSinceSentIds(mockTrx, await rows())]).toEqual([open]);
+    });
+
+    test('a visit made from the quote counts whoever it is under', async () => {
+      const open = await quote(null);
+      await visit(await customer(), { source_estimate_id: open });
+      expect([...await findBookedSinceSentIds(mockTrx, await rows())]).toEqual([open]);
+    });
   });
 
   test('a staff follow-up counts; an automatic nudge, a blocked send and another quote\'s text do not', async () => {

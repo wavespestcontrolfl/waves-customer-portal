@@ -261,7 +261,7 @@ function estimateListQuery(database, { status, sentOnly = false, sources = null,
  *   three values read in batches (short_codes, call_log, activity_log), and the self-serve rule's answer for the row
  *   (services/self-serve-estimates.js)
  */
-function callTodayFields(row, { lastClickedAt = null, lastCalledAt = null, lastCallOutcome = null, callOutcomeUnknown = false, stillDeciding = null, undeliveredSelfServe = false } = {}) {
+function callTodayFields(row, { lastClickedAt = null, lastCalledAt = null, lastCallOutcome = null, callOutcomeUnknown = false, stillDeciding = null, undeliveredSelfServe = false, bookedSinceSent } = {}) {
   const hasBeenSent = !!row.sent_at;
   return {
     status: row.status,
@@ -284,6 +284,8 @@ function callTodayFields(row, { lastClickedAt = null, lastCalledAt = null, lastC
     // list: the zero-follow-up contract (services/self-serve-estimates.js). The caller passes the
     // rule's answer.
     undeliveredSelfServe: Boolean(undeliveredSelfServe),
+    // The customer booked since the quote went out (findBookedSinceSentIds): off every call list.
+    bookedSinceSent: Boolean(bookedSinceSent),
   };
 }
 

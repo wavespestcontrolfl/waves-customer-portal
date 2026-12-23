@@ -23,7 +23,10 @@ function validTimeMs(raw) {
   return Number.isFinite(ms) ? ms : null;
 }
 
-function singleVisitMatches(v, { estId, linkedSvcId, custId, acceptMs, acceptDateEt }) {
+// A visit that names the estimate is its visit. Another visit of the customer counts only when it was booked since the
+// quote was made: a visit already on the calendar then, or a later one of that series, is for something else (owner
+// 2026-12-23). loadCandidateVisits dates a series visit by when its series was booked.
+function singleVisitMatches(v, { estId, linkedSvcId, custId, quotedMs, acceptMs, acceptDateEt }) {
   if (v.source_estimate_id && String(v.source_estimate_id) === estId) return true;
   if (linkedSvcId && String(v.id) === linkedSvcId) return true;
   if (!custId || String(v.customer_id || '') !== custId) return false;
@@ -31,6 +34,7 @@ function singleVisitMatches(v, { estId, linkedSvcId, custId, acceptMs, acceptDat
   if (acceptMs !== null && visitCreatedMs !== null && visitCreatedMs >= acceptMs - ACCEPT_WINDOW_SLACK_MS) {
     return true;
   }
+  if (visitCreatedMs !== null && visitCreatedMs < quotedMs) return false; // an unknown quote time (null) rules out nothing
   return Boolean(acceptDateEt && v.scheduled_date_et && String(v.scheduled_date_et) >= acceptDateEt);
 }
 
@@ -40,21 +44,23 @@ function visitMatchesAcceptedEstimate(est, linkedSvcId, visits) {
     estId: String(est.id),
     linkedSvcId,
     custId: est.customer_id ? String(est.customer_id) : null,
+    quotedMs: validTimeMs(est.created_at),
     acceptMs,
     acceptDateEt: acceptMs !== null ? etDateString(new Date(acceptMs)) : null,
   };
   return (visits || []).some((v) => singleVisitMatches(v, ctx));
 }
 
-async function loadCandidateVisits(conn, acceptedRows, linkedSvcIds) {
-  const estIds = acceptedRows.map((e) => e.id).filter(Boolean);
-  const custIds = [...new Set(acceptedRows.map((e) => e.customer_id).filter(Boolean))];
+async function loadCandidateVisits(conn, estimates, linkedSvcIds) {
+  const estIds = estimates.map((e) => e.id).filter(Boolean);
+  const custIds = [...new Set(estimates.map((e) => e.customer_id).filter(Boolean))];
   const linkedList = [...linkedSvcIds];
   if (!estIds.length && !custIds.length && !linkedList.length) return [];
 
   const q = excludeAssessmentBookings(
     conn('scheduled_services as ss')
       .leftJoin('services as sv', 'sv.id', 'ss.service_id')
+      .leftJoin('scheduled_services as series', 'series.id', 'ss.recurring_parent_id')
       .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', TERMINAL_UNBOOKED_STATUSES))
       .where((b) => b.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start')),
     'ss',
@@ -67,7 +73,7 @@ async function loadCandidateVisits(conn, acceptedRows, linkedSvcIds) {
     'ss.id',
     'ss.customer_id',
     'ss.source_estimate_id',
-    'ss.created_at',
+    conn.raw('COALESCE(series.created_at, ss.created_at) as created_at'),
     conn.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as scheduled_date_et"),
   );
 
@@ -108,6 +114,20 @@ async function findAcceptedUnscheduledIds(conn, estimates = []) {
   return unscheduled;
 }
 
+/**
+ * The open (sent or viewed) estimates whose customer has booked since the quote went out, as a Set of ids: a live or
+ * completed non-assessment visit that names the estimate, or that the customer booked after it was sent. Those leave
+ * the staff call lists, as the automatic follow-ups already stop (estimate-conversion-guard.js). A failed read throws.
+ */
+async function findBookedSinceSentIds(conn, estimates = []) {
+  const open = estimates.filter((e) => ['sent', 'viewed'].includes(e.status) && e.sent_at);
+  if (!open.length) return new Set();
+  const visits = await loadCandidateVisits(conn, open, new Set());
+  const bookedSince = (e, v) => String(v.source_estimate_id || '') === String(e.id)
+    || (!!e.customer_id && v.customer_id === e.customer_id && new Date(v.created_at) > new Date(e.sent_at));
+  return new Set(open.filter((e) => visits.some((v) => bookedSince(e, v))).map((e) => e.id));
+}
+
 async function safeFindAcceptedUnscheduledIds(conn, estimates, logger) {
   try {
     return await findAcceptedUnscheduledIds(conn, estimates);
@@ -121,6 +141,7 @@ module.exports = {
   parseEstimateDataSafe,
   TERMINAL_UNBOOKED_STATUSES,
   findAcceptedUnscheduledIds,
+  findBookedSinceSentIds,
   safeFindAcceptedUnscheduledIds,
   visitMatchesAcceptedEstimate,
 };
