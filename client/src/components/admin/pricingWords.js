@@ -25,6 +25,9 @@ export const settingTitle = (config) => TITLES[config.config_key] || config.name
 
 // By full path first, then by the last name in it.
 const LABELS = {
+  "mosquito_visits.seasonal9": "Seasonal plan", "mosquito_visits.monthly12": "Monthly plan",
+  "onetime_boracare.bc_equip": "Equipment", "onetime_preslab.ps_equip": "Equipment", "onetime_preslab.warranty_extended": "Longer warranty",
+  "onetime_lawn.fungicide_floor": "Lowest price, fungus", "onetime_lawn.recurringPerAppMultiplier": "Times the regular price",
   "pest_base.base": "Starting price", "pest_base.floor": "Lowest price", "pest_base.enforce_floor_post_discount": "Keep the lowest price after discounts",
   "pest_base.initial_roach": "", // its three lists name themselves
   "pest_base.initial_roach.german": "German roach, first visit", "pest_base.initial_roach.regular": "Other roaches, first visit",
@@ -51,7 +54,7 @@ const NAMES = {
   monthly12: "12 visits a year", seasonal9: "9 visits a year", per_visit: "Per visit", price: "Price", adj: "Change", term_1yr: "1 year", term_5yr: "5 years", term_10yr: "10 years",
   bracket_stations: "Stations per step", min_services: "Services needed", tier_qualifier: "Tier qualifier", waived_with_prepay: "Free when paid for the year", visits_per_year: "Visits a year", visitsPerYear: "Visits a year",
   extra_callback_rate: "Extra visit", serviceCallNoPlan: "Service call without a plan", alone: "On its own", on_site_min: "On site", setupMin: "Setup", minPer1000: "Per 1,000 sq ft", materialPer1000: "Material per 1,000 sq ft", material_per_1k: "Material per 1,000 sq ft",
-  SMALL: "Small", QUARTER: "Quarter acre", THIRD: "Third of an acre", HALF: "Half acre", ACRE: "Acre", rate_per_linear_foot: "Per foot", per_lf_dirt: "Per foot, dirt", per_lf_concrete: "Per foot, concrete",
+  XL: "Extra large", SMALL: "Small", QUARTER: "Quarter acre", THIRD: "Third of an acre", HALF: "Half acre", ACRE: "Acre", rate_per_linear_foot: "Per foot", per_lf_dirt: "Per foot, dirt", per_lf_concrete: "Per foot, concrete",
   margin_divisor: "Cost share of the price", setup_charge: "Setup", setup_fee: "Setup", max_sqft: "Up to, sq ft", max_sq_ft: "Up to, sq ft", maxSqFt: "Up to, sq ft",
 };
 const words = (key) => {
@@ -86,17 +89,19 @@ const isMoney = (configKey, path) => {
 
 // The unit beside a number: dollars, minutes, a multiple, or a share, which also reads as a percent.
 // Hours, days, ounces, feet and counts are in the label.
+const SIZES = ["sqft", "max_sqft", "max_sq_ft", "maxSqFt"];
 const MINUTES = /minutes|[a-z](_min|Min)$|^minPer1000$/i;
 const TIMES = /multiplier|factor|markup|^density_|^cap$/i;
 const SHARE = /discount$|^percentage$|margin|ratio$|_cap$|pct$|replacement_rate$|_per_half_ft$/i;
 const UNITS = {
-  global_drive_time: "min", ts_access_time: "min", onetime_urgency: "times", termite_perimeter: "times",
+  waveguard_caps: "share", global_drive_time: "min", ts_access_time: "min", onetime_urgency: "times", termite_perimeter: "times",
   global_margin_floor: "share", global_margin_target_ts: "share", global_processing: "share", pest_roach: "share",
 };
 export const unitOf = (configKey, path) => {
   const key = String(path.at(-1));
   if (isMoney(configKey, path)) return "money";
   if (UNITS[configKey]) return UNITS[configKey];
+  if (SIZES.includes(key)) return "limit";
   if (MINUTES.test(key) || path.some((part) => /minutes$/i.test(part))) return "min";
   if (TIMES.test(key) || path.some((part) => /multipliers|volume_discounts/i.test(part))) return "times";
   return configKey === "mosquito_pressure" || SHARE.test(key) ? "share" : "";
@@ -105,8 +110,23 @@ const numberText = (value) => value.toLocaleString("en-US", { minimumFractionDig
 // The stored number comes first, because it is the one typed.
 export const valueText = (value, unit) => {
   if (unit === "money") return `${value < 0 ? "-" : ""}$${numberText(Math.abs(value))}`;
+  if (unit === "limit") return value >= 999999 ? "Any size" : `${numberText(value)} sq ft`;
   if (unit === "percent") return `${numberText(Number((value * 100).toFixed(4)))}%`;
   return numberText(value) + ({ min: " min", times: "×", share: ` (${numberText(Number((value * 100).toFixed(4)))}%)` }[unit] || "");
+};
+
+// The first prices of a setting, for its closed row: "Starting price $112 · Lowest price $89".
+export const settingFacts = ({ config_key: configKey, data }) => Object.entries(data && !Array.isArray(data) ? data : {})
+  .map(([key, value]) => [key, value, unitOf(configKey, [key])])
+  .filter(([key, value, unit]) => isShown(key) && typeof value === "number" && unit).slice(0, 2)
+  .map(([key, value, unit]) => `${fieldLabel(configKey, [key])} ${valueText(value, unit === "share" ? "percent" : unit)}`).join(" · ");
+
+// Groups that all hold the same one or two numbers read as one table: a row for each group.
+export const sharedColumns = (groups) => {
+  const keys = groups.map((group) => Object.entries(group).filter(([key]) => isShown(key)));
+  const names = keys[0]?.map(([key]) => key) || [];
+  const same = keys.every((entries) => entries.length === names.length && entries.every(([key, value], index) => key === names[index] && typeof value !== "object"));
+  return groups.length > 1 && names.length > 0 && names.length < 3 && same ? names : null;
 };
 
 // Every label a setting shows, for search.
@@ -119,7 +139,6 @@ export const labelsIn = (configKey, value, path = []) => value && typeof value =
 export const rowCount = (value) => value && typeof value === "object" ? (sizeKey([value]) ? 1 : Object.entries(value).reduce((sum, [key, inner]) => sum + (isShown(key) ? rowCount(inner) : 0), 0)) : 1;
 export const listText = (list) => list.map((item) => typeof item === "number" ? item.toLocaleString("en-US") : words(item)).join(", ");
 
-const SIZES = ["sqft", "max_sqft", "max_sq_ft", "maxSqFt"];
 export const sizeKey = (rows) => SIZES.find((key) => rows.every((row) => row && typeof row === "object" && key in row));
 const limitOf = (row, key) => { const limit = row[key] === null || row[key] === "Infinity" ? Infinity : Number(row[key]); return limit >= 999999 ? Infinity : limit; };
 const feet = (value) => value.toLocaleString("en-US");

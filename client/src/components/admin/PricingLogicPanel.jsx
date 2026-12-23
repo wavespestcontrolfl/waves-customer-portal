@@ -14,7 +14,10 @@ import {
   Input,
   SearchInput,
   Switch,
+  Tab,
+  TabList,
   Table,
+  Tabs,
   TBody,
   TD,
   Textarea,
@@ -25,7 +28,8 @@ import {
 import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-search";
 import { formatETDateTime } from "../../lib/timezone";
 import { cn } from "../ui/cn";
-import { fieldLabel, isShown, labelsIn, listText, rowCount, settingTitle, sizeKey, sizeLabel, unitOf, valueText } from "./pricingWords";
+import PricingRow from "./PricingRow";
+import { fieldLabel, isShown, labelsIn, listText, settingFacts, settingTitle, sharedColumns, sizeKey, sizeLabel, unitOf, valueText } from "./pricingWords";
 
 const canEditPricing = () => getAdminUser()?.role === "admin";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -191,7 +195,7 @@ function ChangelogTab({ query }) {
             const Chevron = open ? ChevronDown : ChevronRight;
             return <li key={entry.id}>
               <button type="button" aria-expanded={open} onClick={() => setExpandedId(open ? null : entry.id)} className="flex min-h-12 w-full items-start justify-between gap-3 py-3 text-left u-focus-ring">
-                <span className="min-w-0"><span className="block font-medium text-zinc-900">{entry.summary}</span><span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-secondary u-nums"><span>{formatDate(entry.changed_at)}</span><span>{entry.changed_by}</span><span>{entry.version_from}{entry.version_from !== entry.version_to ? ` → ${entry.version_to}` : ""}</span><Badge tone={CATEGORY_TONES[entry.category] || "neutral"}>{entry.category}</Badge></span></span>
+                <span className="min-w-0"><span className="block font-medium text-zinc-900">{entry.summary}</span><span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-secondary u-nums"><span>{formatDate(entry.changed_at)}</span><span>{changedBy(entry.changed_by)}</span>{CATEGORY_TONES[entry.category] && <Badge tone={CATEGORY_TONES[entry.category]}>{entry.category}</Badge>}</span></span>
                 <Chevron size={17} className="mt-0.5 shrink-0 text-ink-secondary" aria-hidden />
               </button>
               {open && <div className="space-y-4 pb-4">
@@ -240,9 +244,13 @@ function ValueCell({ value: stored, label, unit, locked, onSave }) {
     : <EditCell value={value} unit={unit} disabled={disabled} locked={locked} onSave={save} />;
 }
 
-const OPEN_ROWS = 20;
-const plainRow = "flex min-h-[48px] items-center justify-between gap-3 border-t border-zinc-200 px-3 md:px-4";
-const BlockTitle = ({ children }) => <h3 className="m-0 bg-[var(--waves-ice)] px-3 py-2 text-16 font-semibold text-[var(--waves-navy)] md:px-4">{children}</h3>;
+const plainRow = "flex min-h-[48px] items-center justify-between gap-3 border-t border-zinc-200 px-4";
+const BlockTitle = ({ children }) => <h3 className="m-0 border-t border-zinc-200 px-4 pb-1 pt-4 text-14 font-semibold text-[var(--waves-navy)]">{children}</h3>;
+
+// Rows that share one or two numbers, lined up in columns at every width.
+function PriceTable({ corner, rows, columns, label, path, cell }) {
+  return <div className="border-t border-zinc-200 px-4"><Table className="[&_td]:!px-0 [&_th]:!px-0 [&_td]:!py-0.5 [&_td]:!align-middle"><THead><TR><TH>{corner}</TH>{columns.map((column) => <TH key={column} align="right">{label(column)}</TH>)}</TR></THead><TBody>{rows.map(([name, row, key]) => <TR key={key}><TD>{name}</TD>{columns.map((column) => <TD key={column} align="right">{cell([...path, key, column], row[column], `${label(column)}, ${name}`)}</TD>)}</TR>)}</TBody></Table></div>;
+}
 
 // Prices by size read as one range and its price. A list with more than one number per size, or
 // with no size, is a table. The size limits themselves are changed in "Edit as text".
@@ -254,6 +262,7 @@ function SettingList({ config, list, path, cell }) {
   const range = (index) => sizeLabel(config.config_key, list, index, size);
   if (size && columns.length === 1) return list.map((row, index) => <div key={index} className={plainRow}><span>{range(index)}</span>{cell([...path, index, columns[0]], row[columns[0]], range(index))}</div>);
   const label = (column) => fieldLabel(config.config_key, [...path, column]);
+  if (size && columns.length === 2) return <PriceTable corner="Size" rows={list.map((row, index) => [range(index), row, index])} columns={columns} label={label} path={path} cell={cell} />;
   return <div className="border-t border-zinc-200 px-3 md:px-4"><Table layout="records" className="[&_td]:!py-1 [&_td]:items-center [&_td]:!align-middle"><THead><TR>{size && <TH>Size</TH>}{columns.map((column) => <TH key={column}>{label(column)}</TH>)}</TR></THead><TBody>{list.map((row, index) => <TR key={index}>{size && <TD data-label="Size">{range(index)}</TD>}{columns.map((column) => <TD key={column} data-label={label(column)}>{cell([...path, index, column], row[column], `${label(column)}, ${size ? range(index) : `row ${index + 1}`}`)}</TD>)}</TR>)}</TBody></Table></div>;
 }
 
@@ -261,6 +270,8 @@ function SettingList({ config, list, path, cell }) {
 function SettingValues({ config, value, path = [], cell, within = "" }) {
   const shown = Object.entries(value).filter(([key]) => isShown(key));
   const isGroup = ([, inner]) => typeof inner === "object" && inner !== null;
+  const columns = shown.every(isGroup) && !shown.some(([, inner]) => Array.isArray(inner)) && sharedColumns(shown.map(([, inner]) => inner));
+  if (columns) return <PriceTable rows={shown.map(([key, inner]) => [fieldLabel(config.config_key, [...path, key]), inner, key])} columns={columns} label={(column) => fieldLabel(config.config_key, [...path, column]).replace(", sq ft", "")} path={path} cell={cell} />;
   return <>
     {shown.filter((entry) => !isGroup(entry)).map(([key, inner]) => {
       const at = [...path, key];
@@ -278,11 +289,8 @@ function SettingValues({ config, value, path = [], cell, within = "" }) {
   </>;
 }
 
-function ConfigCard({ config, locked, onSave, draft, onDraft, only }) {
+function ConfigCard({ config, locked, onSave, draft, onDraft, expanded, onToggle }) {
   const data = config.data;
-  // A short setting starts open, and so does the only one on the page; a tap then decides.
-  const [toggled, setToggled] = useState(null);
-  const expanded = toggled ?? (only || rowCount(data) <= OPEN_ROWS);
 
   const setAtPath = (object, path, value) => {
     if (!path.length) return value;
@@ -299,13 +307,9 @@ function ConfigCard({ config, locked, onSave, draft, onDraft, only }) {
   const cell = (path, value, label) => <ValueCell value={value} label={label} unit={unitOf(config.config_key, path)} locked={locked} onSave={(next) => handlePathUpdate(path, next)} />;
   const values = Array.isArray(data) ? <SettingList config={config} list={data} path={[]} cell={cell} />
     : data && typeof data === "object" ? <SettingValues config={config} value={data} cell={cell} /> : <p className={plainRow}>{formatValue(data)}</p>;
-  return <Card className="overflow-hidden">
-    <div className="flex items-center justify-between gap-3 bg-[var(--waves-ice)] pl-2 pr-1 text-[var(--waves-navy)]">
-      <button type="button" onClick={() => setToggled(!expanded)} className="flex min-h-11 flex-1 items-center gap-2 text-left text-16 font-semibold u-focus-ring" aria-expanded={expanded}>{expanded ? <ChevronDown size={17} aria-hidden /> : <ChevronRight size={17} aria-hidden />}{config.name}</button>
-      {expanded && canEditPricing() && !draft && <Button variant="ghost" disabled={locked} onClick={() => onDraft({ text: JSON.stringify(data, null, 2), from: data })}>Edit as text</Button>}
-    </div>
-    {expanded && (draft ? <CardBody className="space-y-3"><Textarea aria-label="Setting as text" value={draft.text} disabled={locked} onChange={(event) => onDraft({ ...draft, text: event.target.value })} rows={Math.min(20, draft.text.split("\n").length + 1)} className="u-nums" /><div className="grid grid-cols-2 gap-2"><Button variant="ghost" className="w-full" disabled={locked} onClick={() => onDraft(null)}>Cancel</Button><Button className="w-full" onClick={handleRawSave} loading={locked}>Save</Button></div></CardBody> : values)}
-  </Card>;
+  return <PricingRow name={config.name} facts={settingFacts(config)} open={expanded} onToggle={onToggle}>
+    {draft ? <CardBody className="space-y-3"><Textarea aria-label="Setting as text" value={draft.text} disabled={locked} onChange={(event) => onDraft({ ...draft, text: event.target.value })} rows={Math.min(20, draft.text.split("\n").length + 1)} className="u-nums" /><div className="grid grid-cols-2 gap-2"><Button variant="ghost" className="w-full" disabled={locked} onClick={() => onDraft(null)}>Cancel</Button><Button className="w-full" onClick={handleRawSave} loading={locked}>Save</Button></div></CardBody> : <>{values}{canEditPricing() && <div className="border-t border-zinc-200 px-1"><Button variant="ghost" disabled={locked} onClick={() => onDraft({ text: JSON.stringify(data, null, 2), from: data })}>Edit as text</Button></div>}</>}
+  </PricingRow>;
 }
 
 function LawnBracketsTab({ rows, save, locked }) {
@@ -321,10 +325,31 @@ function LawnBracketsTab({ rows, save, locked }) {
       }));
   if (rows.length === 0) return <ActionFeedback>No lawn prices found.</ActionFeedback>;
   return <Card><CardHeader><CardTitle className="text-16">Monthly lawn prices</CardTitle></CardHeader><CardBody className="space-y-4">
-    <div className="u-scroll-strip flex gap-2" role="group" aria-label="Lawn type">{trackKeys.map((track) => <Button key={track} className="shrink-0" aria-pressed={activeTrack === track} onClick={() => setPicked(track)}>{LAWN_NAMES[track] || track}</Button>)}</div>
+    <Tabs value={activeTrack} onValueChange={setPicked}><TabList aria-label="Lawn type" className="u-scroll-strip">{trackKeys.map((track) => <Tab key={track} value={track} className="shrink-0">{LAWN_NAMES[track] || track}</Tab>)}</TabList></Tabs>
     {LAWN_TABLES_FOR_OLD_QUOTES.includes(activeTrack) && <p className="text-ui-body text-ink-secondary">This table prices only quotes made before the one-price lawn rule. New {LAWN_NAMES[activeTrack]} quotes use the St. Augustine table.</p>}
-    <Table key={activeTrack} aria-label="Monthly lawn prices"><THead><TR><TH className="!px-1">Sq ft</TH>{LAWN_TIERS.map(([tier, times]) => <TH key={tier} align="right" className="!px-1">{times} times a year</TH>)}</TR></THead><TBody>{rows.filter((row) => row.track === activeTrack).map((row) => <TR key={row.id}><TD nums className="!px-1 !py-1 !align-middle">{row.sqft.toLocaleString()}</TD>{LAWN_TIERS.map(([tier]) => <TD key={tier} align="right" className="!px-1 !py-1">{row.prices[tier] != null && <span className="text-ink-secondary">$</span>}<ValueCell value={numberOrNull(row.prices[tier])} locked={locked} onSave={(value) => handleCellUpdate(row.sqft, tier, value)} /></TD>)}</TR>)}</TBody></Table>
+    <Table key={activeTrack} aria-label="Monthly lawn prices"><THead><TR><TH className="!px-1">Sq ft</TH>{LAWN_TIERS.map(([tier, times]) => <TH key={tier} align="right" className="!px-1">{times} visits</TH>)}</TR></THead><TBody>{rows.filter((row) => row.track === activeTrack).map((row) => <TR key={row.id}><TD nums className="!px-1 !py-1 !align-middle">{row.sqft.toLocaleString()}</TD>{LAWN_TIERS.map(([tier]) => <TD key={tier} align="right" className="!px-1 !py-1"><ValueCell unit="money" value={numberOrNull(row.prices[tier])} locked={locked} onSave={(value) => handleCellUpdate(row.sqft, tier, value)} /></TD>)}</TR>)}</TBody></Table>
   </CardBody></Card>;
+}
+
+const ruleName = (key) => SERVICE_LABELS[key] || fieldLabel("", [key]);
+const ruleFacts = (rule) => [
+  rule.exclude_from_pct_discount ? "No percent off" : `Up to ${valueText(Number(rule.max_discount_pct), "percent")} off`,
+  rule.tier_qualifier && "Counts toward tier",
+  rule.flat_credit != null && `${valueText(Number(rule.flat_credit), "money")} credit${rule.flat_credit_min_tier ? `, ${ruleName(rule.flat_credit_min_tier)} and up` : ""}`,
+].filter(Boolean).join(" · ");
+
+function DiscountRule({ rule, locked, onUpdate }) {
+  const [open, setOpen] = useState(false);
+  const name = ruleName(rule.service_key);
+  const row = (field, label, value, unit) => <div className={plainRow}><span>{label}</span><ValueCell value={value} unit={unit} label={`${name}: ${label}`} locked={locked} onSave={(next) => onUpdate(rule.service_key, field, next)} /></div>;
+  return <PricingRow name={name} facts={ruleFacts(rule)} open={open} onToggle={() => setOpen(!open)}>
+    {row("tier_qualifier", "Counts toward tier", rule.tier_qualifier)}
+    {row("exclude_from_pct_discount", "No percent off", rule.exclude_from_pct_discount)}
+    {rule.max_discount_pct != null && row("max_discount_pct", "Most off", numberOrNull(rule.max_discount_pct), "percent")}
+    {rule.flat_credit != null && row("flat_credit", "Credit", numberOrNull(rule.flat_credit), "money")}
+    {rule.flat_credit_min_tier && <p className={plainRow}><span>Credit starts at</span><span className="px-2">{ruleName(rule.flat_credit_min_tier)}</span></p>}
+    {rule.notes && <p className={cn(plainRow, "text-ink-secondary")}>{rule.notes}</p>}
+  </PricingRow>;
 }
 
 function DiscountRulesTab({ rows, save, locked }) {
@@ -333,8 +358,12 @@ function DiscountRulesTab({ rows, save, locked }) {
         body: JSON.stringify({ [field]: value }),
       }));
   if (rows.length === 0) return <ActionFeedback>No discount rules found.</ActionFeedback>;
-  return <Card><CardHeader><CardTitle className="text-16">Service discount rules</CardTitle></CardHeader><CardBody><Table layout="records" className="[&_td]:items-center [&_td]:!align-middle" aria-label="Service discount rules"><THead><TR><TH>Service</TH><TH>Counts toward tier</TH><TH>Max discount</TH><TH>No percent discount</TH><TH>Flat credit</TH><TH>Min tier</TH><TH>Notes</TH></TR></THead><TBody>{rows.map((rule) => { const name = splitWords(rule.service_key); return <TR key={rule.id}><TD className="font-medium capitalize">{name}</TD><TD data-label="Counts toward tier"><ValueCell value={rule.tier_qualifier} label={`${name} counts toward tier`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "tier_qualifier", value)} /></TD><TD data-label="Max discount"><ValueCell unit="percent" value={numberOrNull(rule.max_discount_pct)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "max_discount_pct", value)} /></TD><TD data-label="No percent discount"><ValueCell value={rule.exclude_from_pct_discount} label={`${name} no unit="percent" discount`} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "exclude_from_pct_discount", value)} /></TD><TD data-label="Flat credit"><ValueCell value={numberOrNull(rule.flat_credit)} locked={locked} onSave={(value) => handleUpdate(rule.service_key, "flat_credit", value)} /></TD><TD data-label="Min tier" className="capitalize max-[1100px]:text-right">{rule.flat_credit_min_tier || "—"}</TD><TD data-label="Notes" className="text-ink-secondary">{rule.notes || "—"}</TD></TR>; })}</TBody></Table></CardBody></Card>;
+  return <Card className="divide-y divide-hairline divide-zinc-200 overflow-hidden"><h3 className="m-0 px-4 py-3 text-16 font-medium text-ink-primary">Discounts by service</h3>{rows.map((rule) => <DiscountRule key={rule.id} rule={rule} locked={locked} onUpdate={handleUpdate} />)}</Card>;
 }
+
+const historyName = (key) => settingTitle({ config_key: key, name: fieldLabel("", [key]) });
+// An update that shipped with the app is saved under its file name.
+const changedBy = (name) => !name || /^migration/.test(name) ? "App update" : name;
 
 function AuditLog({ query, read }) {
   const [logs, setLogs] = useState([]);
@@ -347,7 +376,7 @@ function AuditLog({ query, read }) {
   if (loadError) return <ActionFeedback error onRetry={loadLogs}>Could not load recent changes: {loadError}</ActionFeedback>;
   const found = query.trim() ? logs.filter((log) => inHistory(log, query)) : logs.slice(0, 30);
   if (found.length === 0) return null;
-  return <Card><CardHeader><CardTitle className="text-16">Recent changes</CardTitle></CardHeader><CardBody className="divide-y divide-zinc-200">{found.map((log, index) => <div key={`${log.config_key}-${log.changed_at}-${index}`} className="py-2 text-ui-body text-ink-secondary"><span className="font-medium capitalize text-zinc-900 u-nums">{splitWords(log.config_key)}</span> changed by <span className="text-zinc-900">{log.changed_by || "admin"}</span> — <span className="u-nums">{formatDate(log.changed_at, true)}</span>{log.reason && <span> ({log.reason})</span>}</div>)}</CardBody></Card>;
+  return <Card><CardHeader><CardTitle className="text-16">Recent changes</CardTitle></CardHeader><CardBody className="divide-y divide-zinc-200">{found.map((log, index) => <div key={`${log.config_key}-${log.changed_at}-${index}`} className="py-2 text-ui-body text-ink-secondary"><span className="font-medium text-zinc-900 u-nums">{historyName(log.config_key)}</span><span className="block u-nums">{[formatDate(log.changed_at, true), changedBy(log.changed_by), log.reason].filter(Boolean).join(" · ")}</span></div>)}</CardBody></Card>;
 }
 
 function ServiceHeading({ label, onBack }) {
@@ -366,7 +395,7 @@ function PricingHistory({ read, onBack }) {
 }
 
 function ServiceList({ onOpen }) {
-  return <Card><CardBody className="divide-y divide-zinc-200 p-0">{[...SERVICES, { key: "history", label: "Price history" }].map(({ key, label }) => <button key={key} type="button" onClick={() => onOpen(key)} className="flex min-h-12 w-full items-center justify-between gap-3 px-4 text-left text-16 font-medium text-zinc-900 u-focus-ring hover:bg-zinc-50">{label}<ChevronRight size={17} className="text-ink-secondary" aria-hidden /></button>)}</CardBody></Card>;
+  return <Card><div className="divide-y divide-zinc-200">{[...SERVICES, { key: "history", label: "Price history" }].map(({ key, label }) => <button key={key} type="button" onClick={() => onOpen(key)} className="flex min-h-12 w-full items-center justify-between gap-3 px-4 text-left text-16 font-medium text-zinc-900 u-focus-ring hover:bg-zinc-50">{label}<ChevronRight size={17} className="text-ink-secondary" aria-hidden /></button>)}</div></Card>;
 }
 
 // What the open service or the search shows of the three lists. A search needs all of them, so
@@ -375,17 +404,23 @@ function PriceLists({ lists, service, inView, onRetry, locked, save, onSave, dra
   // The rows on the page when a save starts stay until the next search or service (the `key`
   // of this list), so a row found by its old price does not vanish when that price changes.
   const [kept, setKept] = useState([]);
+  const [opened, setOpened] = useState(null);
   if (!lists) return <ActionFeedback className="min-h-20">Loading prices...</ActionFeedback>;
   const failures = [["prices", lists.settings], ["lawn prices", lists.lawn, "lawn"], ["discount rules", lists.rules, "waveguard"]]
     .filter(([, list, owner]) => list.error && (!service || !owner || owner === service));
   const [settings, lawn, rules] = [lists.settings, lists.lawn, lists.rules].map((list) => list.rows.filter((row) => inView(row) || kept.includes(row.id)));
   const shown = [...settings, ...lawn, ...rules].map((row) => row.id);
+  // A list that opens one setting at a time; the only one on the page starts open.
+  const only = shown.length === 1 ? settings[0]?.id : null;
   const keep = (send) => (...change) => { setKept(shown); return send(...change); };
   return <>
     {failures.map(([name, list]) => <ActionFeedback key={name} error onRetry={onRetry}>Could not load {name}: {list.error}</ActionFeedback>)}
     {(lawn.length > 0 || (service === "lawn" && !lists.lawn.error)) && <LawnBracketsTab rows={lawn} save={keep(save)} locked={locked} />}
     {(rules.length > 0 || (service === "waveguard" && !lists.rules.error)) && <DiscountRulesTab rows={rules} save={keep(save)} locked={locked} />}
-    <div className="space-y-3">{settings.map((config) => <ConfigCard key={config.id} config={config} locked={locked} onSave={keep(onSave)} draft={drafts[config.id]} onDraft={(draft) => onDraft(config.id, draft)} only={shown.length === 1} />)}</div>
+    {settings.length > 0 && <Card className="divide-y divide-hairline divide-zinc-200 overflow-hidden">{settings.map((config) => {
+      const expanded = (opened ?? only) === config.id;
+      return <ConfigCard key={config.id} config={config} locked={locked} onSave={keep(onSave)} draft={drafts[config.id]} onDraft={(draft) => onDraft(config.id, draft)} expanded={expanded} onToggle={() => setOpened(expanded ? "" : config.id)} />;
+    })}</Card>}
     {shown.length === 0 && failures.length === 0 && <p className="py-8 text-center text-ink-secondary">{service ? "No prices saved for this service." : "No prices match."}</p>}
   </>;
 }
