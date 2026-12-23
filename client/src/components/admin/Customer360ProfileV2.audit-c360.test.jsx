@@ -279,7 +279,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
     const editWith = async (overrides) => {
       const calls = installFetch({ customer: overrides }).calls;
       await openOverlay('overview');
-      fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
       await screen.findByRole('dialog', { name: 'Edit customer' });
       return async () => {
         fireEvent.click(screen.getByRole('button', { name: 'Save' }));
