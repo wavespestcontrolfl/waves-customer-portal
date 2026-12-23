@@ -308,8 +308,8 @@ const ROW_WORDS = {
   request: (r) => [r.category, r.subject, r.description, r.requested_service],
   message: (r) => [r.unanswered, r.last_answer, r.ai_reply?.body],
 };
-// Bills and payments stay with the office (owner 2026-12-22), by the one rule texts use.
-const isBillingRow = (kind, row) => kind !== 'booking' && require('./tech-visit-texts').isBillingBody(ROW_WORDS[kind](row).filter(Boolean).join('\n').replace(/_/g, ' '));
+// Card and account details stay with the office, by the one rule texts use.
+const isOfficeRow = (kind, row) => kind !== 'booking' && require('./tech-visit-texts').hasCardCredentials(ROW_WORDS[kind](row).filter(Boolean).join('\n').replace(/_/g, ' '));
 
 // The open rows of one kind with every column their item needs. The caller adds which ones and how many.
 function messageRows(base = openMessages()) {
@@ -342,15 +342,15 @@ const ONE_ROW = {
   message: (id) => messageRows(db('conversations as cv').where({ 'cv.channel': 'portal', 'cv.our_endpoint_id': 'portal' }).whereNotNull('cv.customer_id')).where('cv.id', id),
 };
 
-// Is this an item a technician may not touch? One about a bill, whatever its state, and any id that is not a portal
+// Is this an item a technician may not touch? One with card details, whatever its state, and any id that is not a portal
 // item. An answer lands in the customer's portal thread and closes what is open there, so answering a chat or a
 // request also looks at that thread (`answering`).
 async function isOfficeOnly(kind, id, { answering = false } = {}) {
   const row = await ONE_ROW[kind](id).first();
-  if (!row || isBillingRow(kind, row)) return true;
+  if (!row || isOfficeRow(kind, row)) return true;
   if (!answering || kind === 'message' || !row.customer_id || !messagesLive()) return false;
   const thread = await messageRows().where('cv.customer_id', row.customer_id);
-  return thread.some((message) => isBillingRow('message', message));
+  return thread.some((message) => isOfficeRow('message', message));
 }
 
 const messagesOn = (op, cutoff) => messageRows().where('cv.last_inbound_at', op, cutoff).orderBy('cv.last_inbound_at', 'desc');
@@ -397,7 +397,7 @@ async function listOpenForTechnician(cutoff, recent) {
   const items = [];
   const totals = {};
   for (const [kind, toItem] of Object.entries({ chat: chatItem, request: requestItem, booking: bookingItem, message: messageItem })) {
-    const shown = rows[kind].filter((row) => !isBillingRow(kind, row));
+    const shown = rows[kind].filter((row) => !isOfficeRow(kind, row));
     totals[kind] = shown.length;
     items.push(...shown.slice(0, LIST_CAP).map(toItem).map(({ estimateId, ...item }) => item));
   }

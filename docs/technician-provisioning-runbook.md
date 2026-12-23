@@ -266,7 +266,8 @@ get a Billing bell each time. With **Can use office messages** ticked (no gate;
 off for everyone until an admin ticks it) they work Messages like the office:
 texts with every customer and unknown number, calls, recordings and calling back
 from the Waves line, voicemail, the Portal tab, the Queue and every promise.
-Texts and portal items about bills or payments, job applicants, company email,
+Texts and portal items about bills and payments show (owner 2026-12-23), except one
+with card, account or sign-in details and a text to a third party who pays. Those, job applicants, company email,
 templates, call routing, scheduled sends, blocking a number and exports stay
 admin-only. Such a technician hears whole recordings, and a call can include
 billing talk. Calling back rings their own cell, so the **Phone** on their Team
