@@ -20,6 +20,8 @@ export function rowAmountText(row) {
   return gallonsOf(row) ? `${gallonsText(gallonsOf(row))} · ${amount}` : amount;
 }
 
+const round3 = (amount) => Math.round(amount * 1000) / 1000;
+
 // "0.6 fl oz (3½ tsp)": the unit the box below is in, and the spoons a small amount is measured with.
 function mixText(amount, unit) {
   const spoons = amountText(amount, unit);
@@ -32,9 +34,15 @@ export function SprayGallons({ row, method, locked, onChange }) {
   const each = perGallonOf(row, method);
   if (!each) return null;
   const gallons = gallonsOf(row);
+  // What a full tank takes. The 1 gal sprayer's own line is the amount per gallon, so it is not said twice.
+  const tanks = (row.sprayers || []).filter((sprayer) => sprayer.gallons > 1);
+  const hint = [
+    `1 gal: ${mixText(each.amount, each.unit)}`,
+    ...tanks.map(({ label, gallons: size }) => `Full ${label}: ${mixText(round3(each.amount * size), each.unit)}`),
+  ].map((line) => <span key={line} className="tech-mix-line">{line}</span>);
   return (
-    <GallonsPicker row={row} hint={`Mix ${mixText(each.amount, each.unit)} in each gallon`} locked={locked} onChange={(patch) => onChange(gallonsPatch(row, each, patch))}>
-      {gallons && <p className="tech-visit-muted" role="status">{`${gallonsText(gallons)} = ${mixText(Math.round(each.amount * gallons * 1000) / 1000, each.unit)}`}</p>}
+    <GallonsPicker row={row} hint={hint} locked={locked} onChange={(patch) => onChange(gallonsPatch(row, each, patch))}>
+      {gallons && <p className="tech-visit-muted" role="status">{`${gallonsText(gallons)} = ${mixText(round3(each.amount * gallons), each.unit)}`}</p>}
     </GallonsPicker>
   );
 }

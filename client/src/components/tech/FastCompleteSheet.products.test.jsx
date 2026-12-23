@@ -561,6 +561,19 @@ describe('gallons sprayed on an added product', () => {
     expect(gallons(await openWith(''))).toBeNull();
   });
 
+  test('a full tank of each sprayer on the visit card is stated: 0.4 fl oz a gallon is 1.6 in the FlowZone', async () => {
+    const request = makeRequest({ products: [...CATALOG, TAURUS_BY_THE_GALLON] });
+    await openSheet(vi.fn(async (url, options) => (String(url).includes('/default-products')
+      ? { source: 'none', programKey: 'pest', products: [], cardRates: [{ id: 'demand', cardStartRate: 0.4 }], cardSprayers: [{ id: 'demand', sprayers: ['bg_1_gal', 'flowzone_4_gal'] }, { id: 'x', sprayers: ['mist_blower_3_gal'] }] }
+      : request(url, options))));
+    const editor = addProduct('Demand CS');
+    expect(within(editor).getByText('1 gal: 0.4 fl oz (2⅜ tsp)')).toBeTruthy();
+    expect(within(editor).getByText('Full FlowZone 4 gal: 1.6 fl oz')).toBeTruthy();
+    expect(within(editor).queryByText(/Mist Blower/)).toBeNull();
+    fireEvent.click(within(gallons(editor)).getByRole('button', { name: '4' }));
+    expect(within(editor).getByLabelText('How much?').value).toBe('1.6');
+  });
+
   test('a product with no rate per gallon asks only how much', async () => {
     await openSheet();
     expect(gallons(addProduct('Advion Ant Bait Gel'))).toBeNull();

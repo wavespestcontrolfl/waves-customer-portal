@@ -856,6 +856,8 @@
 .tech-speed-extras-open {
   margin-bottom: 12px;
 }
+/* What each sprayer takes, one to a line. */
+.tech-mix-line { display: block; }
 /* One line of choices that swipes (SlideRow). The padding keeps a focus ring from being cut off. */
 .tech-slide-row { display: flex; gap: 8px; margin: 5px -3px; padding: 3px; scroll-padding-inline: 16px; }
 .tech-slide-row > .ui-action.tech-visit-action.tech-visit-product { flex: 0 0 auto; min-width: 64px; min-height: 48px; white-space: nowrap; }

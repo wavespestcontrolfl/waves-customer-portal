@@ -73,7 +73,7 @@ import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorT
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
-import { mixRateFor } from '../../lib/spray-gallons';
+import { mixRateFor, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
@@ -915,7 +915,7 @@ function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) 
   const addProduct = useCallback((product, visitMethod) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
       ...prev,
-      { ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod, added: true, lane }), mixRate: mixRateFor(product, ctx) },
+      { ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod, added: true, lane }), mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx) },
     ]));
     setEditingId(product.id);
   }, [ctx, serviceType, commonById, lane]);
@@ -930,7 +930,7 @@ function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) 
         ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane }),
         ...(method && { methodInput: method }),
         ...(rate != null && { rateInput: rate, rateMethod: null }),
-        mixRate: mixRateFor(product, ctx),
+        mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx),
       },
     ]));
     setEditingId(product.id);

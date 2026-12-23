@@ -6,6 +6,7 @@ import { measureUnit } from './fast-complete-products';
 import { houseMixKey } from './fast-complete-dosage';
 import { convertAmount, gallonsOf } from './lawn-weed-gallons';
 import { PER_GALLON } from './pest-tanks';
+import { SPRAYERS } from './protocol-mix-amounts';
 import { isPerGallonUnit, resolveRatePrefill } from './product-rate-prefill';
 
 const SPRAYED = new Set(['spot_treatment', 'perimeter_spray', 'broadcast_spray']);
@@ -29,6 +30,17 @@ export function perGallonOf(row, method) {
   // The house mix's rates are fluid ounces whatever the catalog keeps them in.
   const unit = perGallon || (row.mixRate && houseMixKey(row.name) ? 'fl_oz' : null);
   return unit && amount > 0 ? { amount, unit } : null;
+}
+
+/**
+ * The sprayers a product this visit adds goes out of, smallest first: the visit card's own for it, else every sprayer on the card,
+ * else the backpack.
+ */
+export function sprayersFor(product, { cardDefaults }) {
+  const card = cardDefaults?.cardSprayers || [];
+  const own = card.filter((row) => String(row.id) === String(product.id));
+  const keys = (own.length ? own : card).flatMap((row) => row.sprayers);
+  return SPRAYERS.filter((sprayer) => (keys.length ? keys : ['flowzone_4_gal']).includes(sprayer.key));
 }
 
 /** The row's change for the gallons picked: the amount they come to and the rate they were mixed at, or a blank amount with no gallons. */
