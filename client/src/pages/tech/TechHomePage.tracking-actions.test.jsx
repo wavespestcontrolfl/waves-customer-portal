@@ -149,7 +149,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
   it('opens Quick Move pre-set to running_late before first fetch, picks a later-only slot, opens Message in place, and routes En Route through drivewayBridge', async () => {
     mount('/admin/today', 'technician');
     const card = await screen.findByTestId('tracking-notice');
-    expect(card).toHaveTextContent('Window ending soon');
+    expect(card).toHaveTextContent('Arrival window passed');
 
     // Message client reuses CustomerSmsPanel.
     // The notice can render before the route resolves its stop and enables actions.

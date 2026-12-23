@@ -107,7 +107,7 @@ const VIEWS = {
   visit_unassigned: visitCard(CalendarX2, (p, acted) => [dot(p.service_type, p.when), dot(visitNowLine(p), acted)]),
   visit_cancelled: visitCard(CalendarX2, (p, acted) => [dot(p.service_type, p.when), acted], 'warn'),
   follow_through_tracking: (n) => ({
-    icon: AlertTriangle, tone: n.payload.stage === 2 ? 'late' : 'warn', kind: n.payload.stage === 2 ? 'No arrival marked' : 'Window ending soon',
+    icon: AlertTriangle, tone: n.payload.stage === 2 ? 'late' : 'warn', kind: n.payload.stage === 2 ? 'No arrival marked' : 'Arrival window passed',
     title: n.payload.customer_full_name || n.payload.customer_name || 'Customer', lines: [dot(n.payload.service_type, n.payload.when), lateLine(n)], testId: 'tracking-notice',
   }),
   tech_line_sms: ({ payload: p }) => ({
