@@ -72,7 +72,9 @@ function dropLawnScores(lawnAssessment) {
   delete lawnAssessment.trend;
 }
 
-// For a photo read's paragraph, which prints whole or not at all: a rating said either way, with a number or without.
-const ratesAnything = (text) => statesARating(text) || String(text).split(SENTENCE_BREAK).some(quotesAScore);
+// For a photo read's paragraph, which prints whole or not at all: a rating said either way, with a number or
+// without, and a labelled verdict ("Plant health: B", "Overall condition: Excellent", "Pest activity: 80%").
+const LABELLED_VERDICT = /\b(?:health|condition|activity|fullness|vigor|overall)\s*[:=]\s*(?:[a-f]\b|\d|excellent|good|fair|poor)/i;
+const ratesAnything = (text) => statesARating(text) || LABELLED_VERDICT.test(text) || String(text).split(SENTENCE_BREAK).some(quotesAScore);
 
 module.exports = { ratesAnything, statesARating, withoutScoreSentences, withoutScoreText, dropLawnScores };

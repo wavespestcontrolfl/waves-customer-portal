@@ -778,10 +778,10 @@ function mergePhotoComposites(composites = []) {
   for (const f of LEAF_SIGN_FIELDS.filter((field) => list.some((c) => c[field] != null))) {
     merged[f] = SEVERITY_REVERSE[Math.max(...list.map((c) => SEVERITY_INDEX[normalizeSeverity(c[f])]))];
   }
-  // The signs above are the worst of any photo, so a visit's paragraph comes from the photo that shows the most: a
-  // clean overview's "full and even" must not sit beside "bare stems". Photo ID keeps the first.
-  const shown = (c) => [...SEVERITY_SCORE_FIELDS, ...LEAF_SIGN_FIELDS].reduce((sum, f) => sum + SEVERITY_INDEX[normalizeSeverity(c[f])], 0);
-  const told = merged.thin_foliage ? [...list].sort((a, b) => shown(b) - shown(a)) : list;
+  // The signs above are the worst of any photo, so a visit's paragraph comes from a photo that shows all of them, or
+  // is left out: a clean overview's "full and even" must not sit beside "bare stems". Photo ID keeps the first.
+  const showsAll = (c) => [...SEVERITY_SCORE_FIELDS, ...LEAF_SIGN_FIELDS].every((f) => normalizeSeverity(c[f]) === merged[f]);
+  const told = merged.thin_foliage ? list.filter(showsAll) : list;
   merged.observations = (told.map((c) => (c.observations || '').trim()).find(Boolean)) || '';
   // GATE_TS_LIGHTING: `light` (the visit's) and `photo_lights` (each scored photo's,
   // in order). Absent while the gate is off or when no photo carried a read.

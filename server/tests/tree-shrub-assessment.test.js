@@ -385,10 +385,13 @@ describe('storeTreeShrubAssessmentFromReview — persist reviewed (no re-score)'
 });
 
 describe("a visit's read on the report", () => {
-  it('the paragraph comes from the photo that shows the most, never a clean overview beside bare stems', () => {
+  it('the paragraph comes from a photo that shows every sign, never a clean overview beside bare stems', () => {
     const clean = { thin_foliage: 'none', off_color_foliage: 'none', pest_signals: 'none', disease_signals: 'none', water_heat_stress: 'none', pruning_mechanical: 'none', observations: 'The hedge is full and even.' };
     const thin = { ...clean, thin_foliage: 'severe', observations: 'Bare stems show along the lower hedge.' };
     expect(mergePhotoComposites([clean, thin])).toMatchObject({ thin_foliage: 'severe', observations: 'Bare stems show along the lower hedge.' });
+    // No one photo shows both signs: "no bare stems" would sit beside the other photo's finding.
+    const pests = { ...clean, pest_signals: 'moderate', off_color_foliage: 'moderate', observations: 'Sooty mold on the leaves, and no bare stems.' };
+    expect(mergePhotoComposites([pests, thin])).toMatchObject({ thin_foliage: 'severe', pest_signals: 'moderate', observations: '' });
     expect(mergePhotoComposites([clean, clean]).observations).toBe('The hedge is full and even.');
   });
 
@@ -415,6 +418,9 @@ describe("a visit's read on the report", () => {
     'The hedge looks full and the treatment is safe for pets right away.',
     'The hedge earns a B+ for foliage fullness.',
     'The hedge looks even. Foliage fullness: 82%.',
+    'Plant health: B.',
+    'Overall condition: Excellent.',
+    'Pest activity: 80%.',
     'The shrubs look like four out of five stars overall.',
   ])('a paragraph that fails the customer copy screen or rates the plants is not kept, and a saved one does not print: %s', async (claim) => {
     const { knex, row } = capture();
