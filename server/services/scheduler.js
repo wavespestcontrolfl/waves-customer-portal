@@ -1015,7 +1015,7 @@ async function runNightlyRetentionSweeps() {
     logger.error(`ad_paid_clicks purge failed: ${err.message}`);
   }
   try {
-    const deleted = await require('./email/email-files').deleteOldFiles();
+    const deleted = require('../config/feature-gates').emailFileCleanupLive() ? await require('./email/email-files').deleteOldFiles() : 0;
     if (deleted > 0) logger.info(`[email-files-purge] Removed ${deleted} stored email attachment(s) older than 30 days`);
   } catch (err) {
     logger.error(`[email-files-purge] ${err.message}`);
