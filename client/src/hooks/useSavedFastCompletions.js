@@ -109,7 +109,6 @@ function withoutAttempt(scan, serviceId) {
 // `schedule` and `openSheets` only re-trigger the scan: a route refresh or a
 // sheet that opened or closed may have changed what the device holds.
 export default function useSavedFastCompletions({ operatorId, schedule, openSheets = [] }) {
-  const [sheetA, sheetB, sheetC, sheetD, sheetE] = openSheets;
   const [scan, setScan] = useState(() => ({ operatorId: null, attempts: new Map() }));
   const [readNotice, setReadNotice] = useState('');
   // Bumped by a tap while the device read failed: the tap scans again.
@@ -156,7 +155,7 @@ export default function useSavedFastCompletions({ operatorId, schedule, openShee
       setReadNotice('');
     });
     return () => { active = false; };
-  }, [schedule, operatorId, scanTick, sheetA, sheetB, sheetC, sheetD, sheetE]);
+  }, [schedule, operatorId, scanTick, ...openSheets]); // Every sheet the page lists; the list has a fixed length.
 
   // Once this operator's device has been scanned, its attempts stand while a
   // later route refresh or sheet close re-scans: keying the scan to the

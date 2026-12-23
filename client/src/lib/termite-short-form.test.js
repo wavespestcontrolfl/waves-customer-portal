@@ -69,7 +69,9 @@ describe('the note', () => {
     ['Not sure if drywood or subterranean.', ''],
     ['Drywood in the attic and subterranean at the garage.', ''],
     ['Trenched the house.', ''],
-    ['Not drywood, subterranean.', 'Subterranean termites'],
+    ['Not drywood, subterranean.', ''],
+    ['Not drywood but subterranean.', 'Subterranean termites'],
+    ['No activity, preventive treatment.', 'Unknown / preventive'],
     ['Preventive treatment, no activity.', 'Unknown / preventive'],
   ])('termite type from %j', (note, termite) => { expect(read(note).termite).toBe(termite); });
 
@@ -78,6 +80,19 @@ describe('the note', () => {
     expect(read('Treated the crawlspace. Did not treat the attic. Couldn’t get to the plumbing.').areas).toEqual(['Crawlspace']);
     expect(read('Inactive tubes at the wall').evidence).toEqual(['Inactive shelter tubes']);
     expect(read('')).toEqual(NOTHING);
+  });
+
+  test('a denial carries along a comma list, until the next statement', () => {
+    expect(read('No live termites, frass, or wood damage.').evidence).toEqual([]);
+    expect(read('No live termites, frass or wood damage seen.').evidence).toEqual([]);
+    expect(read('Did not treat the attic, garage, or crawlspace.').areas).toEqual([]);
+    expect(read('No live termites, found frass, treated the garage.')).toMatchObject({ evidence: ['Frass / pellets'], areas: ['Garage / slab edge'] });
+  });
+
+  test('rodding counts only when it was plainly done', () => {
+    expect(read('Preventive treatment. No rodding needed.').rodding).toBe(false);
+    expect(read('Might need rodding next visit.').rodding).toBe(false);
+    expect(read('Rodded the slab edge.').rodding).toBe(true);
   });
 
   test('a preventive visit never sits beside live evidence, which the server refuses', () => {

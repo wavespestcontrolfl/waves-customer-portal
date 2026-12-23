@@ -2159,7 +2159,7 @@ export default function DispatchPageV2({
           suspended={!!detailService}
         />
       )}
-      {/* The termite treatment short form: the same hand-offs as the lawn re-service sheet above. */}
+      {/* The termite treatment short form: the lawn re-service sheet's fields; an unpaid invoice opens the payment step, as on tree & shrub. */}
       {termiteFastService && (
         <FastCompleteTermiteTreatmentSheet
           key={termiteFastService.id}
@@ -2170,7 +2170,7 @@ export default function DispatchPageV2({
           onCompleted={(response) => {
             const service = termiteFastService;
             setTermiteFastService(null);
-            applyCompletionResult(service.id, invoicedSheetResponse(service, response), null, service);
+            applyCompletionResult(service.id, response, null, service);
             void fetchSchedule(date, { silent: true });
           }}
           onFullForm={() => {

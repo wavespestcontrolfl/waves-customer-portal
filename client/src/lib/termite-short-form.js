@@ -155,7 +155,21 @@ const TREATED = /\b(?:treat(?:ed|ing)?|trench(?:ed|ing)?|rod(?:ded|ding)?|drill(
 const OBSERVED = /\b(?:saw|seen|found|noted|noticed|tubes?|tubing|damaged?|swarmers?|frass|pellets|live|activity|evidence)\b/i;
 
 const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
-const clausesOf = (sentence) => sentence.split(/,|\bbut\b|\bhowever\b|\bthough\b/i);
+// A clause that opens with its own verb starts a new statement, so an earlier "no" does not reach it.
+const NEW_STATEMENT = /^\s*(?:(?:and|then|also|i|we)\s+)*(?:treat|trench|rod|drill|foam|inject|spray|appl(?:ied|y)|saw|found|noted|noticed|prevent)/i;
+
+// "No live termites, frass, or wood damage" denies all three: a denial carries
+// along the commas until "but" or a new statement. A doubtful one stays blank.
+function clausesOf(sentence) {
+  return sentence.split(/\bbut\b|\bhowever\b|\bthough\b/i).flatMap((part) => {
+    let denied = false;
+    return part.split(',').map((clause) => {
+      const carried = denied && !NEW_STATEMENT.test(clause);
+      denied = carried || DENIED_BEFORE.test(clause);
+      return carried ? `no ${clause}` : clause;
+    });
+  });
+}
 
 // A phrase the clause states plainly: found, and neither denied nor doubtful.
 function states(clause, phrase) {
@@ -197,6 +211,6 @@ export function readTermiteNote(note, off = new Set()) {
     termite: off.has(termite) ? '' : termite,
     evidence: evidence.filter((name) => !off.has(name)),
     areas: namesStated(treatedClauses(text), AREAS).filter((name) => !off.has(name)),
-    rodding: /\brod(?:ded|ding)\b/i.test(text) && !/\btrench/i.test(text),
+    rodding: clauses.some((clause) => states(clause, /\brod(?:ded|ding)\b/i)) && !/\btrench/i.test(text),
   };
 }
