@@ -1014,6 +1014,12 @@ async function runNightlyRetentionSweeps() {
   } catch (err) {
     logger.error(`ad_paid_clicks purge failed: ${err.message}`);
   }
+  try {
+    const deleted = await require('./email/email-files').deleteOldFiles();
+    if (deleted > 0) logger.info(`[email-files-purge] Removed ${deleted} stored email attachment(s) older than 30 days`);
+  } catch (err) {
+    logger.error(`[email-files-purge] ${err.message}`);
+  }
 }
 
 // The dictation pilot's clips and words are kept 7 days at most, so this runs every hour whatever the

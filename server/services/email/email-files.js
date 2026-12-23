@@ -1,7 +1,7 @@
 // Files staff attach to an email: stored privately when picked, read back when the email goes out.
 const { randomUUID } = require('crypto');
 const multer = require('multer');
-const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
 const config = require('../../config');
 const db = require('../../models/db');
 
@@ -75,4 +75,24 @@ async function loadFiles(files, conn = db) {
   }
 }
 
-module.exports = { MAX_BYTES, receiveFile, storeFile, chosenFiles, totalSize, loadFiles };
+// The nightly cleanup: a sent email keeps its attachments in Gmail, so a stored copy is only for a draft or a
+// scheduled email. It goes KEEP_DAYS after upload, or after a scheduled email that carried it was last touched.
+const KEEP_DAYS = 30;
+async function deleteOldFiles(limit = 200) {
+  const cutoff = db.raw(`now() - interval '${KEEP_DAYS} days'`);
+  const rows = await db('email_files as f').where('f.created_at', '<', cutoff)
+    .whereNotExists(db('scheduled_emails as s').select(db.raw('1')).whereRaw("s.files @> jsonb_build_array(jsonb_build_object('id', f.id))")
+      .where((q) => q.whereNotIn('s.status', ['sent', 'cancelled']).orWhere('s.updated_at', '>=', cutoff)))
+    .orderBy('f.created_at').limit(limit).select('f.id', 'f.s3_key');
+  let deleted = 0;
+  for (const row of rows) {
+    try {
+      await s3.send(new DeleteObjectCommand({ Bucket: config.s3.bucket, Key: row.s3_key }));
+      deleted += await db('email_files').where({ id: row.id }).del();
+    } catch { /* The row stays, so the next night tries again. */ }
+  }
+  if (deleted < rows.length) throw new Error(`${rows.length - deleted} of ${rows.length} email file(s) could not be deleted`);
+  return deleted;
+}
+
+module.exports = { deleteOldFiles, MAX_BYTES, receiveFile, storeFile, chosenFiles, totalSize, loadFiles };
