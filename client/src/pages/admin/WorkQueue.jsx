@@ -56,7 +56,7 @@ const FEEDS = {
     },
   },
   calls: {
-    load: (signal) => adminFetch("/ai/admin/calls?days=7&limit=50&include_month=0", { signal }),
+    load: (signal) => adminFetch("/ai/admin/calls?days=7&limit=50", { signal }),
     fallbackErr: "Could not load missed calls.",
     parse: (d) => {
       const all = rows(d?.calls);
