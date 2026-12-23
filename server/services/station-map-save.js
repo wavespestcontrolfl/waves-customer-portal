@@ -59,7 +59,8 @@ async function saveStationMap(db, { customerId, body, strict = false }) {
     if (counts.skipped.includes('new:station-cap')) {
       throw refusal(409, 'termite_stations_cap', `this property is at the ${CAP}-station cap — another save landed first; reload the map and retry`);
     }
-    if (strict && counts.skipped.length) throw rosterChanged();
+    // A new pin on a spot another station was moved to is dropped as a repeat, not added.
+    if (strict && (counts.skipped.length || counts.deduped)) throw rosterChanged();
     return counts;
   });
 }

@@ -130,6 +130,15 @@ postgres('station map saved from a visit (live Postgres)', () => {
     expect((await put([{ shape: circle(0.8, 0.8) }], { seen: null })).statusCode).toBe(409);
   });
 
+  test('a new pin on the spot someone else just moved a station to is refused, never dropped', async () => {
+    const [one] = await seed();
+    const seen = await seenNow();
+    await put([{ id: one.id, shape: circle(0.8, 0.8) }], { actor: otherTech, role: 'admin' });
+    const res = await put([{ shape: circle(0.8, 0.8) }], { seen });
+    expect(res.body.code).toBe('station_roster_changed');
+    expect(await roster()).toHaveLength(2);
+  });
+
   test('the same new stations sent twice (the first answer was lost) are saved once, and the map loads again', async () => {
     const seen = await seenNow();
     await seed();
