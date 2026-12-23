@@ -93,7 +93,7 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
     w.baitPest = await series(ownerId, baitCustomer);
     w.baitPestVisit = await child(ownerId, w.baitPest, '2099-07-08');
 
-    // Lawn is never handed over.
+    // Lawn moves too (owner 2026-12-22).
     w.lawn = await series(ownerId, await customer(), { service_type: 'Lawn Care Program' });
     w.lawnVisit = await child(ownerId, w.lawn, '2099-07-07', { service_type: 'Lawn Care Program' });
 
@@ -152,7 +152,7 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
   test('moves the series templates and the Mon-Thu open visits (bait customer included), leaves everything else, sends ONE card, and rolls back', async () => {
     const w = await world();
     const before = await notices([w.ownerId, w.hireId, w.otherId]);
-    const stable = [w.fri, w.done, w.early, w.theirs, w.unassigned, w.enRoute, w.grouped, w.lawnVisit, w.fridayVisit,
+    const stable = [w.fri, w.done, w.early, w.theirs, w.unassigned, w.enRoute, w.grouped, w.fridayVisit,
       w.weekendMon, w.weekendSat];
     const snapshot = async (ids) => Object.fromEntries(await Promise.all(ids.map(async (r) => [r.id, await get(r.id)])));
     const stableBefore = await snapshot(stable);
@@ -161,16 +161,16 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
 
     const result = await go(w, { refresh });
 
-    expect(result).toMatchObject({ series: 4, visits: 6, customers: 2, cardSent: true, flush: { status: 'refreshed' } });
-    // Series templates: the hire, override on, bait customer's two series included; the lawn and weekend series are untouched.
-    for (const s of [w.pest, w.fridayOnly, w.bait, w.baitPest]) {
+    expect(result).toMatchObject({ series: 5, visits: 7, customers: 3, cardSent: true, flush: { status: 'refreshed' } });
+    // Series templates: the hire, override on, bait customer's two series and lawn included; the weekend series is untouched.
+    for (const s of [w.pest, w.fridayOnly, w.bait, w.baitPest, w.lawn]) {
       expect(await get(s.id)).toMatchObject({ recurring_technician_id: w.hireId, recurring_technician_override: true });
     }
-    for (const s of [w.lawn, w.weekend]) {
+    for (const s of [w.weekend]) {
       expect(await get(s.id)).toMatchObject({ recurring_technician_id: null, recurring_technician_override: false });
     }
     // Mon-Thu open visits moved; route number cleared; date and window untouched.
-    for (const v of [w.mon, w.tue, w.wed, w.thu, w.baitVisit, w.baitPestVisit]) {
+    for (const v of [w.mon, w.tue, w.wed, w.thu, w.baitVisit, w.baitPestVisit, w.lawnVisit]) {
       expect(await get(v.id)).toMatchObject({ technician_id: w.hireId, route_order: null });
     }
     const monAfter = await get(w.mon.id);
@@ -188,8 +188,8 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
     expect(added[0]).toMatchObject({
       technician_id: w.hireId,
       type: 'series_handover',
-      message: 'You now have 6 visits across 2 customers. They are on your schedule.',
-      payload: { headline: 'Visits moved to your schedule', visits: 6, customers: 2, series: 4 },
+      message: 'You now have 7 visits across 3 customers. They are on your schedule.',
+      payload: { headline: 'Visits moved to your schedule', visits: 7, customers: 3, series: 5 },
     });
     expect(await knex('tech_notifications').whereIn('technician_id', [w.ownerId, w.hireId, w.otherId]).whereIn('type', ['visit_assigned', 'visit_unassigned']).count('* as c').first()).toMatchObject({ c: '0' });
 
@@ -200,18 +200,18 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
     // The rollback file and the audit row.
     const file = JSON.parse(fs.readFileSync(result.rollbackFile, 'utf8'));
     expect(file).toMatchObject({ version: 1, plan_id: result.planId, from: w.ownerId, to: w.hireId });
-    expect(file.series.map((s) => s.id).sort()).toEqual([w.pest.id, w.fridayOnly.id, w.bait.id, w.baitPest.id].sort());
-    expect(file.visits.map((v) => v.id).sort()).toEqual([w.mon.id, w.tue.id, w.wed.id, w.thu.id, w.baitVisit.id, w.baitPestVisit.id].sort());
+    expect(file.series.map((s) => s.id).sort()).toEqual([w.pest.id, w.fridayOnly.id, w.bait.id, w.baitPest.id, w.lawn.id].sort());
+    expect(file.visits.map((v) => v.id).sort()).toEqual([w.mon.id, w.tue.id, w.wed.id, w.thu.id, w.baitVisit.id, w.baitPestVisit.id, w.lawnVisit.id].sort());
     expect(JSON.stringify(file)).not.toMatch(/Synthetic|example\.invalid/);
     const audit = await knex('audit_log').where({ action: 'schedule.handover.execute' }).whereRaw("metadata->>'plan_id' = ?", [result.planId]);
     expect(audit).toHaveLength(1);
-    expect(audit[0].metadata).toMatchObject({ visits: 6, series: 4, customers: 2, from: w.ownerId, to: w.hireId, run_id: file.run_id });
+    expect(audit[0].metadata).toMatchObject({ visits: 7, series: 5, customers: 3, from: w.ownerId, to: w.hireId, run_id: file.run_id });
 
     // Rollback: one visit changed since (the hire handed it to the third technician): skipped and listed.
     await knex('scheduled_services').where({ id: w.wed.id }).update({ technician_id: w.otherId });
     const cardsBefore = (await notices([w.ownerId, w.hireId, w.otherId])).length;
     const undo = await exec.rollbackHandover(knex, { file: result.rollbackFile, now: NOW, refresh: jest.fn().mockResolvedValue({ status: 'refreshed' }) });
-    expect(undo).toMatchObject({ seriesRestored: 4, visitsRestored: 5, skipped: { series: [], visits: [w.wed.id] } });
+    expect(undo).toMatchObject({ seriesRestored: 5, visitsRestored: 6, skipped: { series: [], visits: [w.wed.id] } });
     for (const v of [w.mon, w.tue, w.thu, w.baitVisit, w.baitPestVisit]) expect(await get(v.id)).toMatchObject({ technician_id: w.ownerId });
     // The undo returns the route number the run cleared.
     expect((await get(w.mon.id)).route_order).toBe(5);
@@ -226,9 +226,39 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
     expect(await knex('audit_log').where({ action: 'schedule.handover.rollback' }).whereRaw("metadata->>'plan_id' = ?", [result.planId])).toHaveLength(1);
   });
 
-  // Owner 2026-11-21: termite and WDO go to the second technician in every ZIP, bait customers too. A --zips run also
+  // Owner rule: no customer text, email or call from any path. Every table that carries a customer (texts, emails, calls,
+  // reminders, alerts, every queue) keeps its row count for these customers, and no web request leaves the process.
+  test('no customer message: a run and its undo add no row for the customers in any table and make no web request', async () => {
+    const w = await world();
+    const sealing = row(w.ownerId, await customer(), '2099-07-09', { service_type: 'Rodent Exclusion' });
+    await knex('scheduled_services').insert(sealing);
+    const tables = (await knex('information_schema.columns as c').join('information_schema.tables as t', function same() { this.on('t.table_name', 'c.table_name').andOn('t.table_schema', 'c.table_schema'); })
+      .where({ 'c.table_schema': 'public', 'c.column_name': 'customer_id', 't.table_type': 'BASE TABLE' }).select('c.table_name')).map((t) => t.table_name);
+    expect(tables).toEqual(expect.arrayContaining(['sms_log', 'emails', 'call_log', 'appointment_reminders', 'email_automation_sends', 'admin_alerts']));
+    const counts = async () => {
+      const { rows } = await knex.raw(tables.map((t) => `SELECT '${t}' AS t, count(*)::int AS n FROM "${t}" WHERE customer_id::text = ANY(:ids)`).join(' UNION ALL '), { ids: created.customers });
+      return Object.fromEntries(rows.map((r) => [r.t, r.n]));
+    };
+    const web = [jest.spyOn(require('https'), 'request'), jest.spyOn(require('http'), 'request'), jest.spyOn(global, 'fetch')];
+    web.forEach((spy) => spy.mockImplementation(() => { throw new Error('a web request left the handover'); }));
+    try {
+      const before = await counts();
+      // The real post-commit refresh, not a stub: it is part of the path.
+      const result = await go(w, { refresh: undefined });
+      expect((await get(sealing.id)).technician_id).toBe(w.hireId);
+      expect(await counts()).toEqual(before);
+      await exec.rollbackHandover(knex, { file: result.rollbackFile, now: NOW });
+      expect((await get(sealing.id)).technician_id).toBe(w.ownerId);
+      expect(await counts()).toEqual(before);
+      web.forEach((spy) => expect(spy).not.toHaveBeenCalled());
+    } finally {
+      web.forEach((spy) => spy.mockRestore());
+    }
+  });
+
+  // Owner 2026-11-21: termite goes to the second technician in every ZIP, bait customers too. A --zips run also
   // hands the territory ZIP over; --to set to Off for termite refuses before any write.
-  test('a territory run moves termite, WDO and bait-customer series with the ZIP, leaves lawn, refuses an Off line, and rolls back', async () => {
+  test('a territory run moves termite, lawn and bait-customer series with the ZIP, leaves WDO, refuses an Off line, and rolls back', async () => {
     const ownerId = await makeTech();
     const hireId = await makeTech({ work_days: [1, 2, 3, 4] });
     // A territory run needs a cover on every territory line (#7606, NO_COVER_TECH): the owner is the gap technician.
@@ -240,8 +270,10 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
       await knex('territory_zips').insert({ zip: '99902', area: 'synthetic' });
       created.zips.push('99902');
       const on = (o) => ({ service_address_zip: '99902', ...o });
+      const spot = await series(ownerId, await customer(), on({ service_type: 'Termite Spot Treatment Service' }));
+      const spotVisit = await child(ownerId, spot, '2099-07-07', on({ service_type: spot.service_type, route_order: 3 }));
       const wdo = await series(ownerId, await customer(), on({ service_type: 'WDO Inspection' }));
-      const wdoVisit = await child(ownerId, wdo, '2099-07-07', on({ service_type: wdo.service_type, route_order: 3 }));
+      const wdoVisit = await child(ownerId, wdo, '2099-07-07', on({ service_type: wdo.service_type }));
       const pest = await series(ownerId, await customer(), on());
       const pestVisit = await child(ownerId, pest, '2099-07-08', on());
       const baitCustomer = await customer();
@@ -254,35 +286,35 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
       const base = { from: ownerId, to: hireId, start: START, today: TODAY, now: NOW, outDir, refresh: jest.fn().mockResolvedValue({ status: 'refreshed' }) };
       const plan = await handover.planHandover(knex, { from: ownerId, to: hireId, start: START, today: TODAY, zips: ['99902'] });
       created.plans.push(plan.planId);
-      expect(new Set(plan.ids.visits)).toEqual(new Set([wdoVisit.id, pestVisit.id, baitVisit.id, baitPestVisit.id]));
+      expect(new Set(plan.ids.visits)).toEqual(new Set([spotVisit.id, pestVisit.id, baitVisit.id, baitPestVisit.id, lawnVisit.id]));
       expect(plan.bait_customers_moving).toBe(1);
 
       // --to Off for termite: refused with its own code, nothing written, no file.
       await knex('technician_capabilities').insert({ technician_id: hireId, service_category: 'termite', capability_level: 'review_required', active: false });
       const filesBefore = fs.readdirSync(outDir).length;
       await expect(exec.executeHandover(knex, { ...base, planId: plan.planId, zips: ['99902'] })).rejects.toMatchObject({ code: 'TARGET_CAPABILITY_OFF' });
-      expect((await get(wdoVisit.id)).technician_id).toBe(ownerId);
-      expect((await get(wdo.id)).recurring_technician_override).toBe(false);
+      expect((await get(spotVisit.id)).technician_id).toBe(ownerId);
+      expect((await get(spot.id)).recurring_technician_override).toBe(false);
       expect((await knex('territory_zips').where({ zip: '99902' }).first()).technician_id).toBeNull();
       expect(fs.readdirSync(outDir).length).toBe(filesBefore);
       await knex('technician_capabilities').where({ technician_id: hireId }).del();
 
-      // The run: the executor's own default is the four lines.
+      // The run: the executor's own default is every line.
       const result = await exec.executeHandover(knex, { ...base, planId: plan.planId, zips: ['99902'] });
-      expect(result).toMatchObject({ series: 4, visits: 4, customers: 3, territory: 1, cardSent: true });
-      for (const s of [wdo, pest, bait, baitPest]) expect(await get(s.id)).toMatchObject({ recurring_technician_id: hireId, recurring_technician_override: true });
-      expect(await get(wdoVisit.id)).toMatchObject({ technician_id: hireId, route_order: null });
+      expect(result).toMatchObject({ series: 5, visits: 5, customers: 4, territory: 1, cardSent: true });
+      for (const s of [spot, pest, bait, baitPest, lawn]) expect(await get(s.id)).toMatchObject({ recurring_technician_id: hireId, recurring_technician_override: true });
+      expect(await get(spotVisit.id)).toMatchObject({ technician_id: hireId, route_order: null });
       for (const v of [pestVisit, baitVisit, baitPestVisit]) expect((await get(v.id)).technician_id).toBe(hireId);
-      expect((await get(lawnVisit.id)).technician_id).toBe(ownerId);
-      expect(await get(lawn.id)).toMatchObject({ recurring_technician_id: null, recurring_technician_override: false });
+      expect((await get(wdoVisit.id)).technician_id).toBe(ownerId);
+      expect(await get(wdo.id)).toMatchObject({ recurring_technician_id: null, recurring_technician_override: false });
       expect((await knex('territory_zips').where({ zip: '99902' }).first()).technician_id).toBe(hireId);
       const file = JSON.parse(fs.readFileSync(result.rollbackFile, 'utf8'));
-      expect(file.lines).toEqual(['general', 'rodent', 'mosquito', 'termite']);
+      expect(file.lines).toEqual(['general', 'rodent', 'mosquito', 'termite', 'lawn', 'exclusion']);
 
       const undo = await exec.rollbackHandover(knex, { file: result.rollbackFile, now: NOW, refresh: jest.fn().mockResolvedValue({ status: 'refreshed' }) });
-      expect(undo).toMatchObject({ seriesRestored: 4, visitsRestored: 4, territoryRestored: 1 });
-      expect(await get(wdoVisit.id)).toMatchObject({ technician_id: ownerId, route_order: 3 });
-      expect(await get(wdo.id)).toMatchObject({ recurring_technician_id: null, recurring_technician_override: false });
+      expect(undo).toMatchObject({ seriesRestored: 5, visitsRestored: 5, territoryRestored: 1 });
+      expect(await get(spotVisit.id)).toMatchObject({ technician_id: ownerId, route_order: 3 });
+      expect(await get(spot.id)).toMatchObject({ recurring_technician_id: null, recurring_technician_override: false });
       expect((await knex('territory_zips').where({ zip: '99902' }).first()).technician_id).toBeNull();
     } finally {
       await knex('service_line_techs').del();
@@ -425,7 +457,7 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
       await holder.query({ text: 'SELECT pg_advisory_unlock(hashtext($1))', values: [exec.AUTO_DISPATCH_LOCK] });
       await knex.client.releaseConnection(holder);
     }
-    await expect(go(w)).resolves.toMatchObject({ visits: 6 });
+    await expect(go(w)).resolves.toMatchObject({ visits: 7 });
     // The lock is free again once the run is over.
     const probe = await knex.client.acquireConnection();
     try {
@@ -451,7 +483,7 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
   test('rollback leaves a visit moved to another day, and a day the original technician cannot take, with the hire', async () => {
     const w = await world();
     const result = await go(w, { refresh: jest.fn().mockResolvedValue({ status: 'refreshed' }) });
-    expect(result).toMatchObject({ visits: 6 });
+    expect(result).toMatchObject({ visits: 7 });
     // Since the run: Tuesday's visit was moved to another day, and the owner is marked out on Wednesday.
     await knex('scheduled_services').where({ id: w.tue.id }).update({ scheduled_date: '2099-07-14' });
     await knex('technician_absences').insert({ technician_id: w.ownerId, absence_date: '2099-07-08', reason: 'synthetic' });
@@ -459,7 +491,7 @@ describeDb('second-tech-handover --execute on PostgreSQL', () => {
     const undo = await exec.rollbackHandover(knex, { file: result.rollbackFile, now: NOW, refresh: jest.fn().mockResolvedValue({ status: 'refreshed' }) });
 
     // The bait customer's pest visit is also on Wednesday, so it stays with the hire too.
-    expect(undo).toMatchObject({ seriesRestored: 4, visitsRestored: 3 });
+    expect(undo).toMatchObject({ seriesRestored: 5, visitsRestored: 4 });
     expect(undo.skipped.visits.sort()).toEqual([w.tue.id, w.wed.id, w.baitPestVisit.id].sort());
     for (const v of [w.mon, w.thu, w.baitVisit]) expect((await get(v.id)).technician_id).toBe(w.ownerId);
     for (const v of [w.tue, w.wed, w.baitPestVisit]) expect((await get(v.id)).technician_id).toBe(w.hireId);

@@ -299,7 +299,7 @@ describeDb('second-tech-handover readers on PostgreSQL', () => {
     const trapping = await child(termite, '2099-07-09', on({ service_type: 'Rodent Trapping Service' }));
 
     const args = { from: ownerV, to: hireV, start: START, today: TODAY };
-    const plan = await handover.planHandover(knex, args);
+    const plan = await handover.planHandover(knex, { ...args, lines: handover.WEEKEND_MOVE_LINES });
     expect(plan.ids.retemplate).toEqual([termite.id]);
     expect(new Set(plan.ids.visits)).toEqual(new Set([own.id, trapping.id]));
     expect(plan.ids.visits).not.toContain(sealing.id);
@@ -318,7 +318,7 @@ describeDb('second-tech-handover readers on PostgreSQL', () => {
     expect(noRodent.capability_lines).toEqual(['termite']);
   });
 
-  test('termite and WDO series move in every run, bait customers too; lawn stays; --zips limits; --to Off refuses', async () => {
+  test('termite series move in every run, bait customers too; WDO stays, lawn moves; --zips limits; --to Off refuses', async () => {
     const ownerE = randomUUID();
     const hireE = randomUUID();
     await knex('technicians').insert([tech(ownerE), tech(hireE, { work_days: [1, 2, 3, 4] })]);
@@ -335,23 +335,29 @@ describeDb('second-tech-handover readers on PostgreSQL', () => {
     const baitVisit = await child(bait, '2099-07-07', on({ service_type: bait.service_type }));
     const lawn = await series(await customer(), on({ service_type: 'Lawn Care Program' }));
     await child(lawn, '2099-07-07', on({ service_type: 'Lawn Care Program' }));
+    // The live catalog files the WDO inspection under `inspection`: its key and name decide.
+    const once = await child({ customer_id: await customer(), id: null }, '2099-07-08', on({ service_type: 'Rodent Exclusion', is_recurring: false, recurring_parent_id: null }));
     const args = { from: ownerE, to: hireE, start: START, today: TODAY };
 
-    // Default lines with --zips: both termite series and the bait series move; lawn does not.
+    // Default lines with --zips: termite, bait, lawn and the one-time sealing job move; WDO does not.
     const territoryPlan = await handover.planHandover(knex, { ...args, zips: ['99901'] });
-    expect(new Set(territoryPlan.ids.series)).toEqual(new Set([wdo.id, spot.id, bait.id]));
-    expect(territoryPlan.would_change.by_line).toEqual({ termite: { series: 3, visits: 3 } });
+    expect(new Set(territoryPlan.ids.series)).toEqual(new Set([spot.id, bait.id, lawn.id]));
+    expect(territoryPlan.would_change.by_line).toEqual({ termite: { series: 2, visits: 2 }, lawn: { series: 1, visits: 1 }, exclusion: { series: 0, visits: 1 } });
+    expect(territoryPlan.one_time).toEqual({ visits: 1, move: 1, stay: {} });
+    expect(territoryPlan.ids.visits).toContain(once.id);
+    expect(territoryPlan.needs_training).toEqual({ wdo: 1, arborjet: 0 });
+    expect(territoryPlan.work_day_visits).toEqual({ total: 5, move: 4, stay: { other_line: 1 } });
     expect(territoryPlan.skipped.termite_bait_customer).toBeUndefined();
     expect(territoryPlan.bait_customers_moving).toBe(1);
-    expect(territoryPlan.skipped.other_line).toEqual({ series: 1, visits: 1 }); // lawn
+    expect(territoryPlan.skipped.other_line).toEqual({ series: 1, visits: 1 }); // WDO
 
     // The same rows without --zips: the same series move (owner 2026-11-21); naming termite alone is accepted.
     const plain = await handover.planHandover(knex, args);
-    expect(new Set(plain.ids.series)).toEqual(new Set([wdo.id, spot.id, bait.id]));
+    expect(new Set(plain.ids.series)).toEqual(new Set([spot.id, bait.id, lawn.id]));
     expect(plain.ids.visits).toContain(baitVisit.id);
     expect(plain.bait_customers_moving).toBe(1);
     const termiteOnly = await handover.planHandover(knex, { ...args, lines: ['termite'] });
-    expect(new Set(termiteOnly.ids.series)).toEqual(new Set([wdo.id, spot.id, bait.id]));
+    expect(new Set(termiteOnly.ids.series)).toEqual(new Set([spot.id, bait.id]));
 
     // A run that leaves termite out: all three termite series stay (other_line), and the plan id differs.
     const noTermite = await handover.planHandover(knex, { ...args, lines: NO_TERMITE });

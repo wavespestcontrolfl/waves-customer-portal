@@ -77,14 +77,16 @@ flowchart LR
 
 ### Base Service Lines (`CAPABILITY_CATEGORIES`)
 
+**Home Tech** is who takes the line's booked visits when `ops/agents/second-tech-handover.js` runs (`MOVABLE_LINES`): every line, by the owner's 2026-12-22 ruling that Tech #2 takes all visits and Adam takes the overflow. WDO inspections and Arborjet injections stay with Adam until Tech #2 is licensed and trained. The chart above and the rodent key split below show the older split still built into the booking code (owner 2026-11-21).
+
 | Line | Home Tech | Default Window | Catalog Categories (`CATALOG_CATEGORY_LINES`) |
 |---|---|---|---|
 | `general` | Tech #2 | Early morning (8–10 AM) | `pest_control` |
 | `mosquito` | Tech #2 | Early morning (8–10 AM) | `mosquito` |
 | `rodent` | Tech #2 | Early morning (8–10 AM) | `rodent` *(only trap/bait keys — see split below)* |
 | `termite` | Tech #2 | Early morning (8–10 AM) | `termite`, `wdo` |
-| `lawn` | Adam | Late morning (10 AM–12 PM) | `lawn_care`, `tree_shrub` |
-| `exclusion` | Adam | Early morning (8–10 AM) | *(by key/name: sealing, inspection, sanitation, first rodent visit)* |
+| `lawn` | Tech #2 | Late morning (10 AM–12 PM) | `lawn_care`, `tree_shrub` |
+| `exclusion` | Tech #2 | Early morning (8–10 AM) | *(by key/name: sealing, inspection, sanitation, first rodent visit)* |
 
 ### Rodent Key Split (`CATALOG_KEY_LINES`)
 
