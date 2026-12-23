@@ -70,13 +70,15 @@ export const ADMIN_NAV_ITEMS = {
     adminOnly: true,
   },
   // The technician field workspace (route, visits, tools) inside Waves Admin.
-  // Not adminOnly. It is in the Menu, not the tab bar: technicians open on Schedule (owner 2026-12-21).
+  // Only a technician's menu lists it, for the time clock: Schedule holds the rest (owner 2026-12-23).
   today: {
     id: "today",
     path: "/admin/today",
     label: "Today",
-    // The phone Menu names what is still only there.
+    // The menus name what is still only there.
+    workspaceLabel: "Time clock",
     moreLabel: "Time clock and truck check",
+    technicianMenu: true,
     icon: CalendarCheck,
     keywords: ["route", "field", "visits", "my day"],
   },
@@ -378,7 +380,7 @@ const FIELD_OPS_ITEM_IDS = [
 ];
 
 const NAV_SECTION_DEFINITIONS = [
-  { section: "Daily", itemIds: ["alerts", "today", "schedule", "communications", "pipeline", "customers", "dashboard"] },
+  { section: "Daily", itemIds: ["alerts", "schedule", "communications", "pipeline", "customers", "dashboard", "today"] },
   { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
   { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
   { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
@@ -418,6 +420,7 @@ function materializeItem(itemId, surface) {
         : item.icon,
     adminOnly: Boolean(item.adminOnly),
     technicianTab: Boolean(item.technicianTab),
+    technicianMenu: Boolean(item.technicianMenu),
     flag: item.flag || null,
     anyFlag: item.anyFlag || null,
     keywords: item.keywords || [],
@@ -468,7 +471,7 @@ const WORKSPACE_GROUPS = [
     label: "Daily",
     icon: Calendar,
     alwaysOpen: true,
-    itemIds: ["alerts", "today", "schedule", "communications", "pipeline", "customers", "dashboard"],
+    itemIds: ["alerts", "schedule", "communications", "pipeline", "customers", "dashboard", "today"],
     section: "Daily",
   },
   {
@@ -536,7 +539,8 @@ export function isAdminNavItemEnabled(item, flags = {}) {
 }
 
 function isItemVisibleForRole(item, role, flags = {}) {
-  return Boolean(item) && (!item.adminOnly || role === "admin") && isAdminNavItemEnabled(item, flags);
+  return Boolean(item) && (!item.adminOnly || role === "admin")
+    && (!item.technicianMenu || role === "technician") && isAdminNavItemEnabled(item, flags);
 }
 
 export function getAdminWorkspaceGroups(role, flags = {}) {
