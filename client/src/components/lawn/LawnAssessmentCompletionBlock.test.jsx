@@ -37,15 +37,16 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(screen.queryByRole('link', { name: 'Preview report' })).toBeNull();
   });
 
-  it('the lawn sheet (compact) shows the last visit\'s four scores and overall score, read-only, from the same lookup', async () => {
-    const request = vi.fn(async () => ({ assessment: null, lastVisit: { date: '2026-09-20', overall: 74, scores: { turf_density: 70, weed_suppression: null, color_health: 78, stress_damage: 72 } } }));
+  it('the photo step shows the last visit\'s photo and none of its scores', async () => {
+    const request = vi.fn(async () => ({
+      assessment: null,
+      lastVisit: { date: '2026-09-20', overall: 74, scores: { turf_density: 71, weed_suppression: 73, color_health: 78, stress_damage: 72 } },
+      lastVisitPhotos: [{ id: 'p1', url: 'https://photos.test/front.jpg', zone: 'front', label: 'Front', date: '2026-09-20' }],
+    }));
     mount({ compact: true, request });
-    const card = await screen.findByLabelText('Last visit scores');
-    expect(card.textContent).toContain('Sep 20, 2026');
-    expect(screen.getByTestId('lawn-last-visit-overall').textContent).toBe('74/100');
-    expect(screen.getByTestId('lawn-last-visit-weed_suppression').textContent).toBe('Weed control—');
-    expect(card.querySelectorAll('input, button')).toHaveLength(0);
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId('lawn-prior-front-thumb')).toBeTruthy();
+    expect(screen.queryByLabelText('Last visit scores')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/\b7[1-48]\/100/);
   });
 
   it('score scale 2: a blank Condition on a pending row stays blank on reload, never the worst-of-fungus/thatch guess', async () => {
@@ -60,7 +61,7 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect((await screen.findByLabelText('Condition score')).value).toBe('60');
   });
 
-  it('score scale 2: Confirm saves tech scores and replaces the Last visit row with the one on its own read\'s scale', async () => {
+  it('score scale 2: Confirm saves tech scores under tech scoring', async () => {
     class FixtureFileReader { readAsDataURL() { this.result = 'data:image/jpeg;base64,cGhvdG8='; this.onload({ target: { result: this.result } }); } }
     class FixtureImage { set src(_v) { this.width = 800; this.height = 600; this.onload(); } }
     vi.stubGlobal('FileReader', FixtureFileReader);
@@ -77,20 +78,11 @@ describe('LawnAssessmentCompletionBlock', () => {
       return { assessment: null, lastVisit: { date: '2026-09-20', overall: 74, scores: { turf_density: 70, weed_suppression: 96, color_health: 78, stress_damage: 60 } } };
     });
     mount({ ref, compact: true, onProgress, request });
-    expect(await screen.findByLabelText('Last visit scores')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: [new File(['x'], 'front.jpg', { type: 'image/jpeg' }), new File(['y'], 'closeup.jpg', { type: 'image/jpeg' })] } });
     await waitFor(() => expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ photos: 2, canConfirm: true })));
     await act(async () => { await ref.current.confirm(); });
     await waitFor(() => expect(request.mock.calls.some(([path, opts]) => path.endsWith('/assess') && JSON.parse(opts.body).scoringMode === 'tech')).toBe(true));
-    await waitFor(() => expect(screen.getByLabelText('Last visit scores').textContent).toContain('No earlier visit to compare'));
-    expect(screen.queryByTestId('lawn-last-visit-overall')).toBeNull();
     vi.unstubAllGlobals();
-  });
-
-  it('shows no last-visit row when the lookup leaves it out (read failed)', async () => {
-    mount();
-    await screen.findByLabelText('Add turf photos');
-    expect(screen.queryByLabelText('Last visit scores')).toBeNull();
   });
 
   it('sets no text under 14px (portal brand rule), with or without the gauge reading', async () => {
