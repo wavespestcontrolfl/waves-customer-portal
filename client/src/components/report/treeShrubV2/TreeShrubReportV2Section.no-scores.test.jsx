@@ -36,4 +36,11 @@ describe('TreeShrubReportV2Section without scores', () => {
     expect(screen.getAllByText('What we found today')).toHaveLength(1);
     expect(screen.getByText('We checked your plants on this visit.')).toBeInTheDocument();
   });
+
+  it('prints every finding, not only the first three', () => {
+    const insights = ['Leaf-spot signals', 'Light insect feeding', 'Water stress', 'Some thin or off-color foliage', 'What you flagged']
+      .map((headline, i) => ({ headline, priority: i + 1, status: 'watch', whatWeSaw: `Seen ${i + 1}.` }));
+    render(<TreeShrubReportV2Section data={{ snapshot: {}, insights }} />);
+    insights.forEach(({ whatWeSaw }) => expect(screen.getByText(whatWeSaw)).toBeInTheDocument());
+  });
 });

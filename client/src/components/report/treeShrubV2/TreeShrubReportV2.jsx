@@ -207,10 +207,10 @@ const INSIGHT_CONFIDENCE = {
   monitoring: 'Monitoring on future visits',
 };
 
-export function TreeShrubInsightCards({ insights = [], limit = 3 }) {
+// Every finding prints: no other part of the report lists the ones past the third (owner 2026-12-22).
+export function TreeShrubInsightCards({ insights = [] }) {
   const top = [...insights.filter(Boolean)]
-    .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99))
-    .slice(0, limit);
+    .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99));
   if (!top.length) return null;
   return (
     <Card>
