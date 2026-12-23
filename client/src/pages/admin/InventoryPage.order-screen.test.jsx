@@ -100,6 +100,15 @@ describe('the office', () => {
     expect(screen.queryByText('Add to the list')).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['the saved product page', { vendorProductUrl: 'https://shop.example/p/1' }, 'Open order page \u2197', 'https://shop.example/p/1'],
+    ['a search, named as one', { vendorProductUrl: null, vendorSearchUrl: 'https://shop.example/s?q=bait' }, 'Find it at Sample Store \u2197', 'https://shop.example/s?q=bait'],
+  ])('links a line to %s', async (_what, links, label, href) => {
+    data.requests = [request({ vendor: 'Sample Store', ...links })];
+    mount('admin', `/admin/inventory?tab=restock&requestId=${ASK}`);
+    expect(await screen.findByRole('link', { name: label })).toHaveAttribute('href', href);
+  });
+
   it('adds a product in two taps, with one more container per plus', async () => {
     data.usual = [product(SPRAY, 'Synthetic spray')];
     mount('admin');

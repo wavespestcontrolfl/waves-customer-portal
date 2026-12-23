@@ -34,7 +34,7 @@ describe('restock list office detail', () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({
       productName: 'Test Concentrate', status: 'open', requestedQuantity: 2,
-      vendor: null, vendorSku: null, vendorProductUrl: null, customerName: null, address: null, city: null,
+      vendor: null, vendorSku: null, vendorProductUrl: null, vendorSearchUrl: null, customerName: null, address: null, city: null,
     });
     expect(requests[0].order).toMatchObject({ status: 'placed', adapter: null, externalOrderNumber: null, amountCents: null });
   });
