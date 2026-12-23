@@ -57,7 +57,7 @@
 // /admin/dispatch/:id/voice-facts, owner 2026-09-30: those facts are voice
 // only) and shown under the report. A saved perimeter trace makes the
 // sprays perimeter sprays at the trace's length; without one they are spot
-// treatments. Complete & send posts /complete as the full form does: the
+// treatments. Send and finish posts /complete as the full form does: the
 // visit bills at finish, the customer gets the report text, a regular visit
 // also gets the pay link and the review ask (never a re-service). The pieces
 // live in FastCompleteReport.jsx.
@@ -94,10 +94,11 @@ import { pestSweepActions, pestSweepCompletionFields } from '../../lib/pest-swee
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
-import FastCompleteWrapUp, { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import CloseoutExtras from './CloseoutExtras';
+import { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import { fastCompleteServiceLineFor, isBoraCareSheetService, normalizeBoraCareRows, useBoraCareSheetState } from './BoraCareFastCompleteSection';
 import {
-  ClockHeader, CollapsibleWrapUp, DrivewayProgressStrip, OvernightTimerChips, PreviewGuardNotice, StagedSheetBody, VisitContextStrips,
+  ClockHeader, DrivewayProgressStrip, OvernightTimerChips, PreviewGuardNotice, StagedSheetBody, VisitContextStrips,
   canAdjustTimeOnSite, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf,
   recentCustomerCommsFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
@@ -133,6 +134,7 @@ import {
   AmountEntry, AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, ProductTileButton,
   SavedView, VisitBody, SheetHeader, TipSection, VisitNote, customerNameOf, isSendableRateUnit, methodLabel, techTipsOf, toggleInSet, useFastCompleteCloseGuard, usePhotoManager,
   useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock, detailsHandler,
+  SEND_LABEL,
 } from './FastCompleteParts';
 
 // Kept importable from here (FastCompleteLawnReserviceSheet and the products suite read it from this path).
@@ -1128,14 +1130,15 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
           <div className="tech-visit-tile-grid">
             <SweepChip on={form.sweptEaves} locked={formLocked} onToggle={() => setField('sweptEaves', !form.sweptEaves)} />
           </div>
-          {tipsAvailable && (
-            <TipSection
-              library={tips} tipId={form.tipId} customTip={form.customTip} locked={formLocked} quiet
-              onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
-              onCustom={setCustomTip} mic={{ serviceId, onPendingChange: dictating.tip }}
-            />
-          )}
-          <FastCompleteWrapUp wrapUp={wrapUp} />
+          <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable]}>
+            {tipsAvailable && (
+              <TipSection
+                library={tips} tipId={form.tipId} customTip={form.customTip} locked={formLocked} quiet
+                onPick={(id) => setForm((prev) => ({ ...prev, tipId: prev.tipId === id ? '' : id, customTip: '' }))}
+                onCustom={setCustomTip} mic={{ serviceId, onPendingChange: dictating.tip }}
+              />
+            )}
+          </CloseoutExtras>
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
@@ -1143,9 +1146,8 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
-        label="Complete re-service"
-        onSubmit={submit}
+        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
+        label={SEND_LABEL} onSubmit={submit}
         coverProps={picker.coverProps}
       >
         <StockNotices rows={stockNotices} checking={checkingStock} locked={locked} disabled={voiceMicPending} onCheck={checkStock} />
@@ -1472,7 +1474,7 @@ function FeetSprayedField({ field, locked }) {
   );
 }
 
-// What else holds Complete & send: the report itself; the note's read of
+// What else holds Send and finish: the report itself; the note's read of
 // where product went down, which decides the customer's re-entry wait (an
 // indoor treatment keeps its indoor wait; a failed read is written again,
 // and the Full form stays open for an outage); and, for a perimeter spray,
@@ -1624,7 +1626,7 @@ function typedSendHolds({ active, draft, writing, perimeterFeet, traceRead, reco
   ];
 }
 
-// Complete & send on a pest visit waits only on the report and the trace check. What the note's read heard
+// Send and finish on a pest visit waits only on the report and the trace check. What the note's read heard
 // (places, pests, how the sprays went down) shows in "Heard from you" but never holds the send: rewriting the note
 // for it took too long in the field (owner 2026-10-10), so the record goes as it was heard.
 // No visit needs a trace or typed feet (owner 2026-10-22). The one-tap report (`oneTap`, owner 2026-10-17) offers a
@@ -1886,7 +1888,7 @@ function useReportDraft({ request, base, mode = null, houseMix = false, skipAiRe
     if (sequence !== sequenceRef.current) return;
     if (noted) {
       setWriting(false);
-      // A visit the tech no longer has keeps no earlier draft: Complete & send goes with it.
+      // A visit the tech no longer has keeps no earlier draft: Send and finish goes with it.
       if (noted.stop) {
         setDraft(null);
         setWriteError(noted.stop);
@@ -2588,7 +2590,7 @@ function ReportStep({
   const [editing, setEditing] = useState(false);
   const showDraft = draft && !writing;
   let footer = (
-    <CompleteFooter submission={wrapUp.lock(submission)} missingReason={completeMissing.reason} warn={!!completeMissing.stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />} label="Complete & send" onSubmit={onSubmit}>
+    <CompleteFooter submission={wrapUp.lock(submission)} missingReason={completeMissing.reason} warn={!!completeMissing.stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={completeMissing.reason} />} label={SEND_LABEL} onSubmit={onSubmit}>
       {stockButton}
       <TraceFooterButtons
         locked={locked}
@@ -2645,7 +2647,7 @@ function ReportStep({
         {stationBaitCard}
         {showDraft && <TraceSection trace={trace} locked={locked} onTrace={onTrace} tracer={tracer} outlineReuse={outlineReuse} />}
         <FeetSprayedField field={feetField} locked={locked} />
-        {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} /></fieldset>}
+        {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CloseoutExtras wrapUp={wrapUp} plain={keepsClassicCompleteSheet(service)} /></fieldset>}
         {fullFormLink}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
       </VisitBody>
@@ -2654,8 +2656,10 @@ function ReportStep({
   );
 }
 
-function VisitPromisesSlot({ show, visitPromises, marks, locked, onChange }) {
-  if (!show || !visitPromises.available || !visitPromises.promises.length) return null;
+const openPromisesOf = (visitPromises) => (visitPromises.available ? visitPromises.promises : []);
+
+function VisitPromisesSlot({ visitPromises, marks, locked, onChange }) {
+  if (!openPromisesOf(visitPromises).length) return null;
   return (
     <PromisesSection
       promises={visitPromises.promises}
@@ -2788,7 +2792,6 @@ function VisitStep({
         <fieldset className="tech-visit-form" disabled={locked}>
           <VisitContextStrips enabled={phase1} ctx={ctx} suppressCustomerRequest={asks.shows} classic={keepsClassicCompleteSheet(service)} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
-          <VisitPromisesSlot show={phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
           {/* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the note's mic
               waits while a photo's description is open or a change is
               saving, so one microphone records at a time. */}
@@ -2828,16 +2831,16 @@ function VisitStep({
             locked={locked}
             onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }}
           />
-          <VisitTipAndBlogSection
-            tips={tips} blog={blog} form={form} setCustomTip={setCustomTip} tipBlog={tipBlog} locked={locked}
-            mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}
-          />
-          <VisitPromisesSlot show={!phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
-          {/* The Wrap-up: expanded while GATE_FAST_COMPLETE_PHASE1 is off, collapsed to 1 line when on. */}
-          <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />
+          <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost]} promises={openPromisesOf(visitPromises)} marks={form.promiseMarks} plain={keepsClassicCompleteSheet(service)}>
+            <VisitPromisesSlot visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
+            <VisitTipAndBlogSection
+              tips={tips} blog={blog} form={form} setCustomTip={setCustomTip} tipBlog={tipBlog} locked={locked}
+              mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}
+            />
+          </CloseoutExtras>
         </fieldset>{fullFormLink}
       </VisitBody>
-      <StepFooter reason={footer.reason} error={footer.error} warn={warn} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />} label={footer.label} busy={footer.busy} disabled={footer.busy} secondaryAction={footer.secondaryAction} onAction={footer.onAction} coverProps={picker.coverProps}>
+      <StepFooter reason={footer.reason} error={footer.error} warn={warn} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={!footer.sends} />} label={footer.label} busy={footer.busy} disabled={footer.busy} secondaryAction={footer.secondaryAction} onAction={footer.onAction} coverProps={picker.coverProps}>
         {stockButton}
       </StepFooter>
       {picker.sheet}

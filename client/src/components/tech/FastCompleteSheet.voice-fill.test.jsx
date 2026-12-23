@@ -107,7 +107,7 @@ function say() {
 }
 const voiceFillCalls = (request) => request.calls.filter((c) => c.path.endsWith('/voice-fill/clip'));
 const completeBodies = (request) => request.calls.filter((c) => c.path.endsWith('/complete')).map((c) => JSON.parse(c.options.body));
-const completeButton = () => screen.getByRole('button', { name: 'Complete re-service' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 // The tech's ✓ on everything the fill set (one tap per product, visit taps too).
 const confirmAll = () => {
   for (const button of screen.queryAllByRole('button', { name: /^Confirm / })) fireEvent.click(button);

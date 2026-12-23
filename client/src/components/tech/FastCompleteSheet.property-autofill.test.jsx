@@ -172,7 +172,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'None' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByText(/Saved|Completed|re-service saved/i).catch(() => null);
     expect(submittedPayload).toBeTruthy();
     const taurusLine = submittedPayload.products.find((p) => p.productId === 'tau');
@@ -214,7 +214,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'None' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByText(/Saved|Completed|re-service saved/i).catch(() => null);
     expect(editedPayload.products.find((p) => p.productId === 'tau')).toMatchObject({
       applicationMethod: 'perimeter_spray',

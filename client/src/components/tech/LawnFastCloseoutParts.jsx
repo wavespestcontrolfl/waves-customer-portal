@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import { mixKeyOf } from '../../lib/lawn-weed-gallons';
-import { CollapsibleWrapUp } from './FastCompleteSpeedParts';
 
 const sameId = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
 
@@ -96,6 +95,3 @@ export function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior
   );
 }
 
-export function LawnWrapUpFooter({ phase1, wrapUp }) {
-  return <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />;
-}

@@ -17,12 +17,14 @@ import {
   CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, SavedView, SheetHeader, TimeOnSite,
   TipSection, VisitBody, VisitNote, detailsHandler, refusalWithoutContext, submissionHolds, techTipsOf, toggleInSet, useDictationSources,
   useFastCompleteCloseGuard, useTipLibrary, visitChangedSinceSchedule,
+  SEND_LABEL,
 } from './FastCompleteParts';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import CloseoutExtras from './CloseoutExtras';
 import {
-  CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, StagedSheetBody, customerRequestFromContext,
+  CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, StagedSheetBody, customerRequestFromContext,
   fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
@@ -241,7 +243,7 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
  * line that never holds, `record()` its /complete fields and `picker` its product
  * search, if any.
  */
-export function TermiteVisitForm({ work, placeholder, state, heardNames, reportLines, reminder, picker = null, children, ...props }) {
+export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, reminder, picker = null, children, ...props }) {
   const { service, request, ctx, submission, locked, dictationPending, slots } = props;
   const phase1 = ctx.fastCompletePhase1 === true;
   const { form, setField, off, toggleHeard } = state;
@@ -267,8 +269,9 @@ export function TermiteVisitForm({ work, placeholder, state, heardNames, reportL
           {children}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <VisitTip library={tips} state={state} locked={locked} mic={{ serviceId: service?.id, onPendingChange: dictating.tip }} />
-          <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />
+          <CloseoutExtras wrapUp={wrapUp} optional={[tips]}>
+            <VisitTip library={tips} state={state} locked={locked} mic={{ serviceId: service?.id, onPendingChange: dictating.tip }} />
+          </CloseoutExtras>
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
@@ -279,8 +282,8 @@ export function TermiteVisitForm({ work, placeholder, state, heardNames, reportL
         reasonInButton={missingReason === ADD_PHOTOS}
         // Only once the visit is otherwise ready: a reminder, never a hold.
         warnings={[!missingReason && !submission.retryPending && reminder].filter(Boolean)}
-        statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
-        label={`Complete ${work}`}
+        statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
+        label={SEND_LABEL}
         onSubmit={submit}
         coverProps={picker?.coverProps}
       />

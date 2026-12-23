@@ -2,7 +2,7 @@
 //
 // Shared Phase 1A speed primitives for tech closeout sheets:
 // - StopClockBadge: live elapsed minutes vs. service standard (25m / 20m)
-// - CollapsibleWrapUp: always-open Send an estimate + consolidated Wrap-up
+// - CollapsibleWrapUp: Send an estimate + consolidated Wrap-up
 // - UndoSendCountdownBar & StagedSheetBody: 60s server-held Undo Send + Tech #2 preview guard
 import React, { useEffect, useRef, useState } from 'react';
 import { getAdminUser } from '../../lib/adminAuth';
@@ -362,8 +362,7 @@ export function VisitContextStrips({ enabled, ctx, suppressCustomerRequest = fal
   );
 }
 
-// Always-open Wrap-up (owner 2026-12-19): Send an estimate sits directly above
-// consolidated Wrap-up with zero reveal-only collapse clicks.
+// Send an estimate, then the Wrap-up. The sheets stand them in the Extras row (CloseoutExtras).
 export function CollapsibleWrapUp({ wrapUp, hideComposer }) {
   if (!wrapUp?.enabled) return null;
   return (

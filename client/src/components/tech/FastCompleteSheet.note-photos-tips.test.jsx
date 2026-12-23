@@ -25,6 +25,9 @@ vi.mock('./TechServicePhotosModal', () => ({
 }));
 
 import FastCompleteSheet from './FastCompleteSheet';
+import { keepExtrasOpen } from './openExtrasInTests';
+
+keepExtrasOpen();
 
 beforeEach(() => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
@@ -83,7 +86,7 @@ async function openSheet(request) {
 async function completeAndReadBody(request) {
   fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
   fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
   return JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
 }
@@ -118,7 +121,7 @@ describe('FastCompleteSheet recorded dictation', () => {
     await openSheet(request);
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
-    return screen.getByRole('button', { name: 'Complete re-service' });
+    return screen.getByRole('button', { name: 'Send and finish' });
   }
 
   test('a clip still recording holds the completion until it is stopped', async () => {
