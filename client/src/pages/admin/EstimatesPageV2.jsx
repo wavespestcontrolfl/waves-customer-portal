@@ -1117,21 +1117,22 @@ function PipelineCommandHeader({
   onNewLead,
 }) {
   if (activeTab === "new") return null;
-  const onLeads = activeTab === "leads";
-  const actions = [
-    onLeads && { key: "new-lead", label: "New lead", icon: Plus, onClick: onNewLead },
-    { key: "create-estimate", label: "Create estimate", icon: FilePlus2, onClick: () => onTabChange("new") },
-  ].filter(Boolean);
+  const section = (activeTab === "leads" && leadsPart) || activeTab;
+  // One action for each section: the thing that section makes.
+  const action = {
+    leads: { label: "New lead", icon: Plus, onClick: onNewLead },
+    estimates: { label: "Create estimate", icon: FilePlus2, onClick: () => onTabChange("new") },
+  }[section];
   return (
     <AdminCommandHeader
       variant="workspace"
       title="Quotes"
       icon={Users}
       sections={PIPELINE_SECTIONS}
-      activeKey={(onLeads && leadsPart) || activeTab}
+      activeKey={section}
       onSectionChange={onTabChange}
       ariaLabel="Quotes section"
-      actions={actions}
+      action={action}
     />
   );
 }

@@ -60,6 +60,19 @@ describe('Quotes tab row', () => {
     expect(screen.queryByRole('navigation', { name: 'Lead tools' })).toBeNull();
   });
 
+  it('offers one action in each section: New lead on Leads, Create estimate on Estimates', async () => {
+    mount();
+    await screen.findByRole('button', { name: 'QA Prospect' });
+    expect(screen.getByRole('button', { name: 'New lead' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create estimate' })).toBeNull();
+    fireEvent.click(tabs().getByRole('button', { name: 'Estimates' }));
+    expect(screen.getByRole('button', { name: 'Create estimate' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New lead' })).toBeNull();
+    fireEvent.click(tabs().getByRole('button', { name: 'Follow-Up' }));
+    await screen.findByTestId('hot-click-row-lead-qa');
+    expect(screen.queryByRole('button', { name: /^(New lead|Create estimate)$/ })).toBeNull();
+  });
+
   it('keeps the chosen part in the address, so Back returns to the list', async () => {
     mount('?leadSearch=mosquito');
     await screen.findByRole('button', { name: 'QA Prospect' });
