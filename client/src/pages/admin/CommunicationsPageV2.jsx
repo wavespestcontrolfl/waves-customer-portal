@@ -3817,7 +3817,7 @@ export function SmsTab({
               <QuickLinksButton open={showLinkSheet} onOpen={openLinkSheet} disabled={linkBusy || insertingMoving}
                 busy={insertingResched || insertingReservice || insertingMoving || insertingCustomerLink} />
               {/* Analyze photos — button + dialog live in AnalyzePhotosAction,
-                  which renders nothing for a technician or a photo-less thread. */}
+                  which renders nothing for a photo-less thread. */}
               <AnalyzePhotosAction
                 active={active}
                 isAdmin={smsIsAdminRole}

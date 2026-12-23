@@ -158,11 +158,12 @@ describe("the pop-up's message box", () => {
     expect(bodyOf("/admin/photo-assessments/lawn")).toEqual({ message_photos: [{ message_id: "m1", key: "k" }], customer_id: "cust-a" });
   });
 
-  it("does not offer a technician Analyze photos", async () => {
+  it("offers a technician Analyze photos", async () => {
     adminFetch.mockResolvedValue({ comms: [RECEIVED], messages: [RECEIVED] });
     open({ isAdmin: false });
     await screen.findByRole("img", { name: "ants.jpg" });
-    expect(screen.queryByRole("button", { name: "Analyze photos" })).not.toBeInTheDocument();
+    fireEvent.focus(await box());
+    expect(screen.getByRole("button", { name: "Analyze photos" })).toBeInTheDocument();
   });
 
   it("shows a received photo as a picture", async () => {

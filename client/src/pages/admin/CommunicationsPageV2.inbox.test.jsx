@@ -979,11 +979,18 @@ it("hides Analyze photos for an admin operator when the open thread has no inbou
   expect(screen.queryByRole("button", { name: "Analyze photos" })).not.toBeInTheDocument();
 });
 
-it("hides Analyze photos for a technician — the endpoint is admin-only (403 otherwise)", async () => {
+it.each([["shows", "a customer", "customer-visible"], ["hides", "an unknown number", null]])("%s Analyze photos for a technician when the photo is from %s", async (shown, _who, customerId) => {
+  const photoPhone = "+19415550600";
+  messages = [{
+    id: "photo-technician", from: photoPhone, to: line, direction: "inbound", body: "A photo",
+    isRead: true, createdAt: "2024-07-01T12:00:00Z", customerId,
+    media: [{ key: "sms-media/inbound/visible", url: "https://signed.example/visible", contentType: "image/jpeg" }],
+  }];
   render(<MemoryRouter><Routes><Route element={<Outlet context={{ user: { id: "tech-1", role: "technician" } }} />}><Route path="*" element={<SmsTab active />} /></Route></Routes></MemoryRouter>);
   await tick();
+  fireEvent.click(screen.getByText(photoPhone));
   fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
-  expect(screen.queryByRole("button", { name: "Analyze photos" })).not.toBeInTheDocument();
+  expect(screen.queryAllByRole("button", { name: "Analyze photos" })).toHaveLength(shown === "shows" ? 1 : 0);
 });
 
 it("blocks submit when the selected photos belong to different customers", async () => {
