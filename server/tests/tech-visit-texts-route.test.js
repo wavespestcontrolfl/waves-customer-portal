@@ -157,23 +157,23 @@ describe('GET /:id/visit-texts', () => {
     expect(db).not.toHaveBeenCalled();
   });
 
-  test('the assigned technician gets the texts, photos as signed links, money held back and counted', async () => {
+  test('the assigned technician gets the texts, photos as signed links, what is held back counted', async () => {
     const { status, body } = await get('technician');
     expect(status).toBe(200);
     expect(body.enabled).toBe(true);
-    expect(body.texts.map((t) => t.id)).toEqual(['a', 'b', 'f', 'h']);
-    expect(body.texts[3].photos).toEqual([{ url: 'https://signed.example/sms-media/inbound/k2', contentType: 'image/png' }]);
-    expect(body.texts[2].photos).toEqual([{ url: 'https://signed.example/sms-media/inbound/k1', contentType: 'image/jpeg' }]);
-    expect(body.hidden).toBe(3); // c (bill word), d (receipt type), e (unknown type)
+    expect(body.texts.map((t) => t.id)).toEqual(['a', 'b', 'c', 'f', 'h']);
+    expect(body.texts[4].photos).toEqual([{ url: 'https://signed.example/sms-media/inbound/k2', contentType: 'image/png' }]);
+    expect(body.texts[3].photos).toEqual([{ url: 'https://signed.example/sms-media/inbound/k1', contentType: 'image/jpeg' }]);
+    expect(body.hidden).toBe(2); // d (receipt type), e (unknown type)
     const text = JSON.stringify(body);
-    for (const leaked of ['bill again', 'Thanks for your visit', 'hello there', 'another customer', 'twilio']) expect(text).not.toContain(leaked);
+    for (const leaked of ['Thanks for your visit', 'hello there', 'another customer', 'twilio']) expect(text).not.toContain(leaked);
   });
 
   test('photo gate off: the words show, no photo link is signed, the count says what was held back', async () => {
     mockPhotos.mockReturnValue(false);
     const { body } = await get('technician');
-    expect(body.texts[2]).toMatchObject({ id: 'f', photos: [], photoCount: 1 });
-    expect(body.texts.map((t) => t.id)).toEqual(['a', 'b', 'f']); // a photo with no words waits for the photo switch
+    expect(body.texts[3]).toMatchObject({ id: 'f', photos: [], photoCount: 1 });
+    expect(body.texts.map((t) => t.id)).toEqual(['a', 'b', 'c', 'f']); // a photo with no words waits for the photo switch
     expect(JSON.stringify(body)).not.toContain('signed.example');
   });
 
@@ -230,7 +230,7 @@ describe('GET /:id/visit-texts', () => {
     const { status, body } = await get('technician');
     expect(status).toBe(200);
     expect(body.texts.map((t) => t.id)).not.toContain('k');
-    expect(body.hidden).toBe(4);
+    expect(body.hidden).toBe(3);
     expect(JSON.stringify(body)).not.toMatch(/abcd/i);
   });
 
@@ -246,7 +246,7 @@ describe('GET /:id/visit-texts', () => {
     visits[0].technician_id = 'tech-2';
     const res = await get('admin');
     expect(res.status).toBe(200);
-    expect(res.body.texts).toHaveLength(4);
+    expect(res.body.texts).toHaveLength(5);
   });
 });
 

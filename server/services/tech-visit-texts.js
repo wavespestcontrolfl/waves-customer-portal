@@ -52,7 +52,7 @@ const OUTBOUND_LEFT = ['', 'sent', 'queued', 'accepted', 'delivered', 'read', 'f
 const SENT_STATUSES = new Set(OUTBOUND_LEFT.filter((status) => status !== '' && status !== 'failed' && status !== 'undelivered'));
 
 // Card or bank details a customer may text: a labeled CVV / security code / expiry, a routing or account number.
-const CREDENTIAL_WORDS = /\b(?:cvv2?|cvc2?|cid|security code|card code|expir(?:y|es|ation|ing)|exp\.? date|valid (?:thru|through)|routing)\b|\bexp\b\.?[^\n]{0,12}?\d{1,2}\s*[/-]\s*\d{2,4}|\b(?:account|acct|acc|bank|checking|savings)\b[^\n]{0,24}?\d(?:[\s.-]?\d){5,}|\b(?:account|acct)\.?\s*(?:number|no\.?|#)|\b\d{8,17}\b/i;
+const CREDENTIAL_WORDS = /\b(?:cvv2?|cvc2?|cid|security code|card code|expir(?:y|es|ation|ing)|exp\.? date|valid (?:thru|through)|routing)\b|\bexp\b\.?[^\n]{0,12}?(?:\d{1,2}\s*[/. -]?\s*\d{2,4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*\d{2,4})|\b(?:account|acct|acc|bank|checking|savings)\b[^\n]{0,24}?\d(?:[\s.-]?\d){5,}|\b(?:account|acct)\.?\s*(?:number|no\.?|#)|\b\d{8,17}\b/i;
 // A link: a customer-action link (reschedule, pay, estimate, portal) works without a login, and a technician must never
 // read one that belongs to another visit of the customer. Any text carrying a URL, a www. address or a short link is held back.
 const LINK = /https?:\/\/|\bwww\.|\b[a-z0-9-]+\.(?:com|net|org|io|co|us|app|link|ly|me|info|biz)\b/i;

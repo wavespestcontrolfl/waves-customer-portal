@@ -71,7 +71,7 @@ describe('textVerdict', () => {
   });
 
   test.each([
-    '4111 1111 1111 1111', '4111111111111111', 'the number is 5555-5555-5555-4444', 'cvv 123', 'security code is 456', 'expires 08/27',
+    '4111 1111 1111 1111', '4111111111111111', 'the number is 5555-5555-5555-4444', 'cvv 123', 'security code is 456', 'expires 08/27', 'My card exp 1228', 'My card exp: 12 28', 'exp Dec 2028',
     'my routing is 021000021', 'account number 123456789', 'acct # 99887766', 'checking acct 12345678', 'account 12345678', 'acct: 998877', 'savings 123456789', '021000021', 'checking account 1234 5678', 'bank acct 1234-5678-90', 'account 123 456 789',
     'Exp: 08/27', 'exp 8/2027', 'valid thru 08/27', '4111\u20131111\u20131111\u20131111', '4111\u20111111\u20111111\u20111111', '123-45-6789', '123\u201345\u20136789',
   ])('a card or bank detail hides the whole text: %s', (body) => {
