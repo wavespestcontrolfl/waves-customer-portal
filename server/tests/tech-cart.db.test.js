@@ -60,12 +60,33 @@ const SKIP = !process.env.DATABASE_URL;
   });
 
   test('exactly $500 goes through; one more dollar waits for the office with one alert', async () => {
-    expect((await order(await put(300))).state).toBe('approved');
-    expect((await order(await put(200))).state).toBe('approved');
+    const whole = [await put(300), await put(200)];
+    expect((await order(...whole)).state).toBe('approved');
+    // No room above the limit at checkout: the two may not come to more than $500 together.
+    expect((await Promise.all(whole.map(row))).map((r) => r.metadata.cart.maxCents)).toEqual([30000, 20000]);
     const over = await put(1);
     expect(await order(over)).toEqual({ state: 'asked', why: 'over_limit' });
     expect(await row(over)).toMatchObject({ source: 'tech_cart', metadata: { cart: { state: 'asked' } } });
     expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+  });
+
+  test('until an order is placed, the most it may cost is what counts toward the limit', async () => {
+    const first = await put(300);
+    await order(first);
+    expect(await spentBy(tech)).toBe(30000);
+    const second = await put(150);
+    expect((await techCart.readTechCart({ techId: tech })).lines.find((l) => l.requestId === second).why).toBe('over_limit'); // 360 + 150
+    await mockTrx('vendor_orders').insert({ restock_request_id: first, vendor_id: auto, adapter: 'siteone', status: 'placed', amount_cents: 32100, placed_at: new Date() });
+    expect((await order(second)).state).toBe('approved'); // 321 + 150
+    expect((await row(second)).metadata.cart.maxCents).toBe(17900);
+  });
+
+  test('fertilizer a technician orders in July keeps its price and goes through', async () => {
+    const id = await put(50);
+    await mockTrx('products_catalog').where({ id: (await row(id)).product_id }).update({ category: 'fertilizer', analysis_n: 24 });
+    const now = new Date('2027-07-06T15:00:00Z');
+    expect(await techCart.orderCart({ requestIds: [id], techId: tech, techName: 'Sam Example', now })).toEqual({ state: 'approved', why: null });
+    expect((await row(id)).metadata.cart.cents).toBe(5000);
   });
 
   test('no price, or a store the portal cannot order from, waits for the office', async () => {
