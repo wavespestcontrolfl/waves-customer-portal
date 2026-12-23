@@ -8,7 +8,7 @@
 import shortForm from '../../../shared/mosquito-short-form.json';
 import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
-import { DENIED_BEFORE, clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
+import { clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
 
 export const MOSQUITO_SHORT_FORM = 'mosquito';
 export const MOSQUITO_EVENT_TYPE = 'mosquito_event';
@@ -95,28 +95,25 @@ const WATER_SOURCES = [
   ['Low spots in lawn', /\blow\s+(?:spots?|areas?)\b/i],
   ['Drainage boxes', /\b(?:drainage|drain|catch)\s+(?:box(?:es)?|basins?)\b/i],
 ];
-// A bucket counts as a source only where the note is about water: a sentence says
-// what was dumped or holding water, and that carries until another piece of work.
+// A bucket counts as a source only where the note is about water: from the words that
+// say so, to the end of that statement.
 const ABOUT_WATER = /\b(?:dumped|tipped|emptied|drained|flipped|poured|water|larva[el]?|wigglers?|dunks?)\b/i;
-const OTHER_WORK = /\b(?:sprayed|treated|misted|fogged|applied|checked|inspected|looked|moved|cleaned|told|talked|spoke)\b/i;
-const WATER_WORK = /\b(?:dumped|tipped|emptied|drained|flipped|poured|found|saw)\b/i;
-// "No water in buckets and bird baths" denies both: a "no" carries along the list until the next piece of work.
-function listParts(clause) {
-  let denied = false;
-  return clause.split(/\b(?:and|then)\b/i).map((part) => {
-    const carried = denied && !WATER_WORK.test(part) && !OTHER_WORK.test(part);
-    denied = carried || DENIED_BEFORE.test(part);
-    return carried ? `no ${part}` : part;
-  });
+// A part that opens with work done, or with a denial or a plan, starts a new statement.
+const NEW_STATEMENT = /^\s*(?:(?:also|i|we)\s+)*(?:dumped|tipped|emptied|drained|flipped|poured|found|saw|sprayed|treated|misted|fogged|applied|checked|inspected|looked|moved|cleaned|put|told|talked|spoke|no|not|didn['’]?t|couldn['’]?t|can['’]?t|will|should|need|recommend|suggest)\b/i;
+function statementsOf(sentence) {
+  const parts = clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then)\b/i));
+  return parts.reduce((list, part) => (list.length && !NEW_STATEMENT.test(part) ? [...list.slice(0, -1), [...list.at(-1), part]] : [...list, [part]]), []);
 }
-function waterClauses(note) {
-  return sentencesOf(note).flatMap((sentence) => {
-    let about = false;
-    return clausesOf(sentence).flatMap(listParts).filter((part) => {
-      about = ABOUT_WATER.test(part) || (about && !OTHER_WORK.test(part));
-      return about;
-    });
+// The whole statement is judged at once, so "no", "will" or "should" anywhere in it covers
+// every item it lists: the tech is not shown what was read, so a doubtful one stays out.
+function waterSources(note) {
+  const named = sentencesOf(note).flatMap(statementsOf).flatMap((parts) => {
+    const from = parts.findIndex((part) => ABOUT_WATER.test(part));
+    if (from < 0) return [];
+    const aboutWater = parts.slice(from).join(', ');
+    return namesStated([parts.join(', ')], WATER_SOURCES.filter(([, phrase]) => phrase.test(aboutWater)));
   });
+  return WATER_SOURCES.map(([name]) => name).filter((name) => named.includes(name));
 }
 
 /** What the note plainly says. `zones` are the one-time form's places and `areas` the plan's. */
@@ -124,7 +121,7 @@ export function readMosquitoNote(note) {
   const places = namesStated(placeClauses(note, { did: SPRAYED, areas: PLACE_PHRASES }), PLACE_PHRASES).map((name) => name.split('|'));
   const named = (index) => [...new Set(places.map((place) => place[index]).filter(Boolean))];
   const { advice, refused } = reportLines(note, () => false);
-  return { zones: named(0), areas: named(1), sources: namesStated(waterClauses(note), WATER_SOURCES), advice, refused };
+  return { zones: named(0), areas: named(1), sources: waterSources(note), advice, refused };
 }
 
 // ── the record ──────────────────────────────────────────────────────────────
