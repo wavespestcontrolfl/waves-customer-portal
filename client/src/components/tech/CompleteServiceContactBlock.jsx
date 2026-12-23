@@ -8,6 +8,7 @@ import { VisitDetailsAction, resolveHeaderContact } from './FastCompleteHeaderPa
 import { buttonStyles } from '../ui/Button';
 import CallBridgeLink from '../admin/CallBridgeLink';
 import EmailComposer from '../../pages/admin/email/EmailComposer';
+import UndoSend from '../../pages/admin/email/UndoSend';
 import useEmailEditor from '../../pages/admin/email/useEmailEditor';
 
 const newTab = { target: '_blank', rel: 'noopener noreferrer' };
@@ -49,6 +50,7 @@ function EmailAction({ email, userId, setNotice }) {
       </button>
       {editor.showCompose && <EmailComposer active editor={{ ...editor, setShowCompose }}
         onSent={() => setNotice('Email sent.')} />}
+      <UndoSend editor={editor} />
     </>
   );
 }

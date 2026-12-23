@@ -1,7 +1,7 @@
 import FieldViewStrip, { FIELD_VIEW_STRIP_HEIGHT } from "./admin/FieldViewStrip";
 import { forgetPhoneLists, switchPhoneTab } from "../hooks/usePhoneListReturn";
 import { beginTabTiming, useTabTimingSession } from "../hooks/useMobileTabTiming";
-import { clearStaffDeviceData, getAdminAuthToken, getStaffDeviceDataEpoch, isSameStaffSessionRenewal, notifyServerLogout, releaseWebPushOnSignOut, subscribeAdminTokenRefresh } from "../lib/adminAuth";
+import { clearStaffDeviceData, getStaffDeviceDataEpoch, isSameStaffSessionRenewal, notifyServerLogout, releaseWebPushOnSignOut, subscribeAdminTokenRefresh } from "../lib/adminAuth";
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/ScheduleSaveNotice';
 /*
@@ -45,7 +45,7 @@ import { lazyPanel } from "./LazyPanel";
 import { TECHNICIAN_HOME } from "../lib/fieldView";
 import FocusedBoxMic from "./admin/FocusedBoxMic";
 import CallScreenPop from "./admin/CallScreenPop";
-import { clearEmailDrafts } from "../lib/emailDrafts";
+import { clearEmailDrafts, settleHeldEmail } from "../lib/emailDrafts";
 import { clearLastAdminRoutes, useRememberLastAdminRoute } from "../lib/lastAdminRoute";
 import usePageState from "../hooks/usePageState";
 import useAdminNavigation, { AdminNavigationProvider } from "../hooks/useAdminNavigation";
@@ -423,27 +423,27 @@ export default function AdminLayoutV2({ pageBoundary }) {
   // phone app restores the stop, quote, or thread instead of bouncing home.
   useRememberLastAdminRoute(sessionReady, user, location);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (fieldBusy) return;
     // Sign-out navigates by calling navigate() from a plain button — no
     // popstate, no <a href> click — so it reaches neither CustomersPageV2's
     // own guardLink/guardHistory nor any other page's in-app draft guard.
     // Ask the shared registry (client/src/lib/navigation-guard.js) first.
     if (!confirmLeaveIfGuarded()) return;
+    const emailSent = settleHeldEmail();
+    if (emailSent && !(await emailSent)) { navigate("/admin/email"); return; }
     pendingAlert.dismiss();
     // Server logout (clears HttpOnly MFA device cookie + disconnects live
     // sockets), browser Web Push unsubscribe, and iOS push release all need
     // the bearer token BEFORE localStorage is cleared.
-    const token = getAdminAuthToken();
-    void notifyServerLogout(token);
-    void releaseWebPushOnSignOut(token);
+    void notifyServerLogout();
+    void releaseWebPushOnSignOut();
     clearStaffDeviceData();
     clearEmailDrafts();
     clearLastAdminRoutes();
     forgetPhoneLists();
     clearScheduleSaveNotices();
-    localStorage.removeItem("waves_admin_token");
-    localStorage.removeItem("waves_admin_user");
+    ["waves_admin_token", "waves_admin_user"].forEach((key) => localStorage.removeItem(key));
     Promise.resolve(refetchFlags()).catch(() => {});
     navigate("/admin/login", { replace: true });
   };

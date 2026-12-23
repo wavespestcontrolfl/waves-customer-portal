@@ -10,6 +10,9 @@ import { clearEmailDrafts, loadEmailDrafts } from "../../../lib/emailDrafts";
 import { everyoneElse } from "./replyAddress";
 import useEmailEditor from "./useEmailEditor";
 
+// Leaving the page sends a held email at once, as at the end of the undo wait.
+const skipUndo = () => window.dispatchEvent(new Event("pagehide"));
+
 const answer = (body) => adminFetch.mockImplementation(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) }));
 const posted = (path) => adminFetch.mock.calls.filter(([url]) => url === `/api/admin/email/${path}`).map(([, options]) => JSON.parse(options.body));
 const email = { id: "e1", gmail_thread_id: "t1", from_address: "pat@example.com", subject: "Quote" };
@@ -32,7 +35,7 @@ it("a reply sends its Cc and Bcc, shows them in the conversation, and clears bot
   const result = editor();
   let shown;
   await edit(() => { result.current.setReplyDraft("e1", "Yes."); result.current.setReplyCopies("e1", copies); });
-  await edit(() => result.current.handleReply(email, async (_, row) => { shown = row; }));
+  await edit(() => skipUndo(result.current.handleReply(email, async (_, row) => { shown = row; })));
   expect(posted("send")[0]).toMatchObject({ to: "pat@example.com", ...copies });
   expect(shown).toMatchObject({ cc_address: copies.cc, bcc_address: copies.bcc });
   expect(result.current.drafts.copies.e1).toBeUndefined();
@@ -41,7 +44,7 @@ it("a reply sends its Cc and Bcc, shows them in the conversation, and clears bot
 it("a reply without them sends neither field", async () => {
   const result = editor();
   await edit(() => { result.current.setReplyDraft("e1", "Yes."); result.current.setReplyCopies("e1", { cc: " ", bcc: "" }); });
-  await edit(() => result.current.handleReply(email, async () => {}));
+  await edit(() => skipUndo(result.current.handleReply(email, async () => {})));
   expect(Object.keys(posted("send")[0])).not.toEqual(expect.arrayContaining(["cc"]));
   expect(Object.keys(posted("send")[0])).not.toEqual(expect.arrayContaining(["bcc"]));
 });
@@ -50,7 +53,7 @@ it("typing keeps a reply's Cc; a refused send keeps text and Cc; discarding drop
   answer({ status: "failed", error: 'Check the Cc address "sam".' });
   const result = editor();
   await edit(() => { result.current.setReplyCopies("e1", copies); result.current.setReplyDraft("e1", "Yes."); });
-  await edit(() => result.current.handleReply(email, async () => {}));
+  await edit(() => skipUndo(result.current.handleReply(email, async () => {})));
   expect(result.current.sendFeedback.replies.e1.message).toContain('Check the Cc address "sam".');
   expect(result.current.drafts).toMatchObject({ replies: { e1: "Yes." }, copies: { e1: copies } });
   await edit(() => result.current.setReplyDraft("e1", "", null));
@@ -99,7 +102,7 @@ it.each(settled)("an unconfirmed reply marked as sent, with %s", async (_, now, 
   const result = editor();
   await edit(() => { result.current.setReplyDraft("e1", "Yes."); result.current.setReplyCopies("e1", copies); });
   adminFetch.mockRejectedValue(new Error("offline"));
-  await edit(() => result.current.handleReply(email, async () => {}));
+  await edit(() => skipUndo(result.current.handleReply(email, async () => {})));
   await edit(() => result.current.setReplyCopies("e1", now));
   await edit(() => result.current.reconcileSend("reply:e1", "sent"));
   expect(result.current.drafts.replies.e1).toBe(kept ? "Yes." : "");
@@ -134,11 +137,11 @@ describe("Forward", () => {
     await edit(() => result.current.openForward(message));
     expect(result.current.showCompose).toBe(true);
     expect(result.current.composeForm).toEqual({ to: "", subject: "Fwd: Plan", body: "", forward });
-    await edit(() => result.current.handleComposeSend(async () => {}));
+    await edit(() => skipUndo(result.current.handleComposeSend(async () => {})));
     expect(posted("send")).toEqual([]);
     await edit(() => result.current.setComposeForm((form) => ({ ...form, to: "sam@example.com" })));
     await edit(() => { result.current.setComposeCopies({ cc: "jo@example.com", bcc: "" }); });
-    await edit(() => result.current.handleComposeSend(async () => {}));
+    await edit(() => skipUndo(result.current.handleComposeSend(async () => {})));
     expect(posted("send")[0]).toMatchObject({ to: "sam@example.com", cc: "jo@example.com", subject: "Fwd: Plan", body: "", forwardEmailId: "e9" });
     expect(result.current.composeForm).toEqual({ to: "", subject: "", body: "" });
   });
