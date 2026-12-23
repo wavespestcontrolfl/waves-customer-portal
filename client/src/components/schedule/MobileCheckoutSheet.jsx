@@ -258,8 +258,7 @@ function CheckoutFooterActions({
 }
 
 function hasAuthoritativePrimary(service) {
-  return service.hasAuthoritativePrimaryPrice === true
-    || (service.primaryLinePrice != null && Number(service.primaryLinePrice) > 0);
+  return service.primaryLinePrice != null && Number(service.primaryLinePrice) > 0;
 }
 
 export default function MobileCheckoutSheet({
@@ -316,7 +315,7 @@ export default function MobileCheckoutSheet({
   const hasOwnPrice = rawPrice != null && rawPrice > 0;
   // Declared here (not at its old spot further down) so the gross-fallback
   // safety check right below can read it before `price` is computed.
-  const rawPrepaid = service.prepaidAmount ?? service.checkoutPrepaidCredit;
+  const rawPrepaid = service.prepaidAmount;
   const prepaidAmount = rawPrepaid != null ? Math.max(0, Number(rawPrepaid) || 0) : 0;
   // Callbacks (re-services) are free by definition for recurring/WaveGuard
   // customers — the server zeroes the visit and won't bill monthly dues, so the
