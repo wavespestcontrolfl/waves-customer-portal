@@ -178,10 +178,6 @@ function redactAccessCodes(text) {
   return redactSensitiveIdentifiers(out);
 }
 
-// Canonical lawn scoring, mirrored from routes/lawn-health.js:39-59 (the
-// route exports only its router). Modern rows trust the stored overall_score;
-// legacy rows recompute under the four-category weighting so this fact can
-// never disagree with the portal/report score.
 // The scheduled_services id of an upcoming visit, carried on the context
 // entry for the texting AI's scheduler-backed offers (GATE_SMS_OFFERS_SCHEDULER,
 // sms-shadow-drafter). NON-ENUMERABLE on purpose: this context is serialized
@@ -202,20 +198,6 @@ function withSeriesKey(entry, row) {
   Object.defineProperty(entry, 'seriesKey', { value: seriesKeyOfRow(row), enumerable: false });
   Object.defineProperty(entry, 'seriesExclusive', { value: row?.series_exclusive === true, enumerable: false });
   return entry;
-}
-
-function lawnStressDamage(row = {}) {
-  if (row.stress_damage != null) return row.stress_damage;
-  return Math.min(row.fungus_control ?? 100, row.thatch_level ?? 100);
-}
-function lawnOverall(row = {}) {
-  if (row.overall_score != null && row.stress_damage != null) return row.overall_score;
-  return Math.round(
-    (row.turf_density || 0) * 0.30 +
-    (row.weed_suppression || 0) * 0.25 +
-    (row.color_health || 0) * 0.25 +
-    lawnStressDamage(row) * 0.20
-  );
 }
 
 function visitStructuredNotes(value) {
@@ -1542,13 +1524,11 @@ class ContextAggregator {
         // read as "no invoices" — null marks billing UNAVAILABLE and the
         // facts render a visible unknown instead of "Balance: Current".
         .catch(() => null),
-      // v10: lawn health scores — "how's my lawn doing" is a routine text.
+      // v10: lawn check dates — "how's my lawn doing" is a routine text. No scores (owner 2026-12-22).
       require('../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY')
         ? require('./lawn-assessment-history').latestForCustomer(customer.id, {}, db)
           .then((rows) => rows.map((row) => ({
-            service_date: row.visit_date, turf_density: row.turf_density, weed_suppression: row.weed_suppression,
-            fungus_control: row.fungus_control, thatch_level: row.thatch_level, color_health: row.color_health,
-            overall_score: row.overall_score, stress_damage: row.stress_damage,
+            service_date: row.visit_date,
           }))).catch(() => null)
         : db('lawn_assessments').where({ customer_id: customer.id })
         // Tech-confirmed only (Codex r2): the customer lawn-health routes all
@@ -1556,7 +1536,7 @@ class ContextAggregator {
         // a customer-facing text.
         .where({ confirmed_by_tech: true })
         .orderBy('service_date', 'asc')
-        .select('service_date', 'turf_density', 'weed_suppression', 'fungus_control', 'thatch_level', 'color_health', 'overall_score', 'stress_damage')
+        .select('service_date')
         // FAIL CLOSED (Codex r12): a query failure must not read as "no
         // assessments on file" — null renders a visible unavailable.
         .catch(() => null),
@@ -1853,25 +1833,12 @@ class ContextAggregator {
           isAutopayCard: Boolean(cardOnFile.is_default && cardOnFile.autopay_enabled && autopayState?.on),
         } : null,
       },
-      // v10: lawn health — latest vs baseline, same scoring the AI-number
-      // assistant's get_lawn_health tool reports.
+      // v10: lawn checks on file, by date. Lawns are not scored (owner 2026-12-22).
       lawnHealth: (() => {
         if (lawnAssessments === null) return { unavailable: true };
         const rows = (lawnAssessments || []).filter((r) => r && r.service_date);
         if (!rows.length) return null;
-        // Only the four technician-confirmed categories (Codex r5): fungus/
-        // thatch are retained AI sub-reads the tech does NOT correct — a low
-        // raw sub-read must not become a texted diagnosis. Stress is the
-        // consolidated confirmed metric.
-        const shape = (row) => ({
-          date: row.service_date,
-          overall: lawnOverall(row),
-          turfDensity: row.turf_density ?? null,
-          weedSuppression: row.weed_suppression ?? null,
-          colorHealth: row.color_health ?? null,
-          stressDamage: lawnStressDamage(row),
-        });
-        return { baseline: shape(rows[0]), latest: shape(rows[rows.length - 1]), assessments: rows.length };
+        return { latest: { date: rows[rows.length - 1].service_date } };
       })(),
       // v10: pending estimate as a first-class fact (was only a flag detail).
       pendingEstimate: pendingEstimate ? {
@@ -2184,7 +2151,6 @@ module.exports = new ContextAggregator();
 module.exports.UPCOMING_SERVICE_STATUSES = UPCOMING_SERVICE_STATUSES;
 module.exports.redactAccessCodes = redactAccessCodes;
 module.exports.COMBINATION_NOUN = COMBINATION_NOUN;
-module.exports.lawnOverall = lawnOverall;
 module.exports.customerSafeVisitNotes = customerSafeVisitNotes;
 module.exports.loadLatestVisitFindings = loadLatestVisitFindings;
 module.exports.resolveBillingLaneFacts = resolveBillingLaneFacts;

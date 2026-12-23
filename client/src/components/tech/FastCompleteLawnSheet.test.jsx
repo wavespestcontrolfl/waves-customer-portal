@@ -2721,7 +2721,7 @@ describe('suggested from this lawn', () => {
     kind, title: kind, finding: `Finding for ${kind}.`, check: null, detail: null, note: null, productIds: [], items: [], actionLabel: 'Add it', dismissLabel: null, ...extra,
   });
   const CARDS = {
-    weeds: () => card('weeds', { title: 'Weed spots', finding: 'Photos show weeds on about 18% of the lawn.', detail: 'Lead WG, Cert Herbicide', productIds: [P_LEAD, P_CERT], items: [ADD_ONS[0], ADD_ONS[1]], actionLabel: 'Add weed spots' }),
+    weeds: () => card('weeds', { title: 'Weed spots', finding: 'Your note names dollarweed.', detail: 'Lead WG, Cert Herbicide', productIds: [P_LEAD, P_CERT], items: [ADD_ONS[0], ADD_ONS[1]], actionLabel: 'Add weed spots' }),
     fungus: () => card('fungus', {
       title: 'Fungus', finding: 'Photos show minor fungus activity.', check: 'Check first: look at the blades and the edge of the patch.',
       detail: 'Art Fungicide — mapped large patch', productIds: [P_ART], items: [ADD_ONS[2]], actionLabel: 'I checked. Add it', dismissLabel: 'Nothing found',
@@ -2787,13 +2787,51 @@ describe('suggested from this lawn', () => {
     expect(group.compareDocumentPosition(addons()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  // Owner 2026-12-22: the weed card follows the weeds the technician names, not a score.
+  test('weeds named in the note are asked for by key, never in the note\'s own words, and the cards on screen stay while it reads', async () => {
+    guideAnswer = null;
+    answer([CARDS.fungus()]);
+    await open();
+    await analyze();
+    await suggested();
+    answer([CARDS.weeds(), CARDS.fungus()]);
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Gate code 4411. Dollarweed by the driveway, no bugs' } });
+    expect(screen.getByText('Photos show minor fungus activity.')).toBeTruthy();
+    await screen.findByText('Your note names dollarweed.');
+    expect(guideCalls().map((call) => call.path.split('?')[1])).toEqual(['assessmentId=assessment-1', 'assessmentId=assessment-1&weeds=dollarweed']);
+  });
+
+  test('a weed taken out of the note takes its card away, even when the new read fails; the other cards stay', async () => {
+    answer([CARDS.weeds(), CARDS.fungus()]);
+    await open();
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Dollarweed by the driveway' } });
+    await analyze();
+    await screen.findByText('Your note names dollarweed.');
+    guideAnswer = refusal(500, 'boom', 'Internal error');
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'No dollarweed' } });
+    await waitFor(() => expect(guideCalls()).toHaveLength(2));
+    expect(screen.queryByText('Your note names dollarweed.')).toBeNull();
+    expect(screen.getByText('Photos show minor fungus activity.')).toBeTruthy();
+  });
+
   test('a confirmed lawn with no findings says so in one line', async () => {
     answer([]);
     await open();
     await analyze();
     const group = await suggested();
-    expect(within(group).getByText('Nothing extra suggested from the photos.')).toBeTruthy();
+    expect(within(group).getByText('Nothing extra suggested from the photos or your note.')).toBeTruthy();
     expect(within(group).queryByRole('button')).toBeNull();
+  });
+
+  test('a weed added to the note whose read fails: the empty line speaks for the photos only', async () => {
+    answer([]);
+    await open();
+    await analyze();
+    await screen.findByText('Nothing extra suggested from the photos or your note.');
+    guideAnswer = refusal(500, 'boom', 'Internal error');
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Dollarweed by the driveway' } });
+    await waitFor(() => expect(guideCalls()).toHaveLength(2));
+    expect(screen.getByText('Nothing extra suggested from the photos.')).toBeTruthy();
   });
 
   test('a guide that cannot be read leaves the sheet as it was', async () => {

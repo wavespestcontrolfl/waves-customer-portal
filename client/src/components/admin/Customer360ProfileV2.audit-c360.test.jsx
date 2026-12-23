@@ -181,7 +181,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
 
     state.autopayFails = true;
     fireEvent.click(screen.getByRole('button', { name: /Charge now/ }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Charge \$55\.00/ }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Charge now?' })).getByRole('button', { name: /^Charge \$55\.00/ }));
 
     expect(await screen.findByText("Couldn't refresh the auto-pay status. It may be out of date.")).toBeInTheDocument();
     state.autopayFails = false;
@@ -239,7 +239,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.keyDown(document.activeElement, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('link', { name: 'Create estimate' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Quote' }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -316,7 +316,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
 
   it('gives the Google review switch the visible label as its name (C09)', async () => {
     installFetch();
-    await openOverlay('overview');
+    await openOverlay('contacts');
     expect(await screen.findByRole('switch', { name: 'Already left a Google review' })).toBeInTheDocument();
   });
 });

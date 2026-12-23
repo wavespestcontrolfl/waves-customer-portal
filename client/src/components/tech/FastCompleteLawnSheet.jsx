@@ -123,6 +123,7 @@ import { VoiceFillReview, useLawnVoiceFill, useNoteClip } from './FastCompleteVo
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
+import lawnNamedWeeds from '@lawn-named-weeds';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
 import { useLawnTroubleAnchor } from './LawnTroubleAnchorStrip';
 import CustomerInfoCard from '../visit/CustomerInfoCard';
@@ -544,7 +545,9 @@ const cardAllIds = (card) => [...card.productIds, ...cardPlaceEntries(card).flat
 const guideCardOk = (card) => !!card && GUIDE_KINDS.includes(card.kind) && typeof card.title === 'string' && Array.isArray(card.productIds) && Array.isArray(card.items);
 const guideMatches = (state, assessmentId, planKey, nymphs) => state.for === assessmentId && state.plan === planKey && state.nymphs === nymphs;
 // `planKey` counts the plan re-reads the sheet rebuilt from (the rooted tick): an answer read for an earlier plan is never kept.
-function useTreatmentGuide({ base, request, enabled, assessmentId, refreshKey = 0, planKey = 0, idsRef = null }) {
+// `weeds` are the weed keys the technician's note names (never its words). A changed set reads the guide again behind the
+// answer on screen, so typing never puts the sheet on hold; an answer for other weeds keeps every card but the weed one.
+function useTreatmentGuide({ base, request, enabled, assessmentId, refreshKey = 0, planKey = 0, idsRef = null, weeds = '' }) {
   const { confirmed: confirmedChinchNymphs } = useContext(ChinchNymphsContext);
   const [state, setState] = useState({ for: null, status: 'idle', guide: null, nymphs: false });
   useEffect(() => {
@@ -553,25 +556,26 @@ function useTreatmentGuide({ base, request, enabled, assessmentId, refreshKey = 
     let active = true;
     // A failed read keeps the answer the sheet has ONLY while that answer belongs to this same confirmed assessment, plan, and nymph confirmation;
     // for a new one it is a failed read like any other (the sheet then follows the context's opening values).
-    const failed = () => setState((prev) => (refreshKey && prev.status === 'answered' && guideMatches(prev, assessmentId, planKey, confirmedChinchNymphs) ? prev : { for: assessmentId, status: 'failed', guide: null, plan: planKey, nymphs: confirmedChinchNymphs }));
-    request(`${base}/lawn-fast/treatment-guide?assessmentId=${encodeURIComponent(assessmentId)}${searchedIdsQuery(refreshKey, idsRef, '&')}${chinchNymphsQuery(confirmedChinchNymphs)}`)
+    const failed = () => setState((prev) => (prev.status === 'answered' && guideMatches(prev, assessmentId, planKey, confirmedChinchNymphs) ? prev : { for: assessmentId, status: 'failed', guide: null, plan: planKey, nymphs: confirmedChinchNymphs }));
+    request(`${base}/lawn-fast/treatment-guide?assessmentId=${encodeURIComponent(assessmentId)}${searchedIdsQuery(refreshKey, idsRef, '&')}${chinchNymphsQuery(confirmedChinchNymphs)}${weeds ? `&weeds=${weeds}` : ''}`)
       .then((data) => {
         if (!active) return;
         if (data?.v === 1 && Array.isArray(data.cards)) {
-          setState({ for: assessmentId, status: 'answered', plan: planKey, nymphs: confirmedChinchNymphs, guide: { assessmentId, takeAllProductIds: Array.isArray(data.takeAllProductIds) ? data.takeAllProductIds : undefined, placeBlocked: freshPlaceBlocked(data), placeBlockedTypes: freshPlaceTypes(data), cards: data.cards.filter(guideCardOk), weedMix: freshWeedMix(data), chinch: freshChinch(data), blockedProductIds: Array.isArray(data.blockedProductIds) ? data.blockedProductIds : [], limitWarned: freshLimitWarned(data), unreadableProductIds: Array.isArray(data.unreadableProductIds) ? data.unreadableProductIds : [], unreadableNote: typeof data.unreadableNote === 'string' ? data.unreadableNote : '' } });
+          setState({ for: assessmentId, status: 'answered', weeds, plan: planKey, nymphs: confirmedChinchNymphs, guide: { assessmentId, takeAllProductIds: Array.isArray(data.takeAllProductIds) ? data.takeAllProductIds : undefined, placeBlocked: freshPlaceBlocked(data), placeBlockedTypes: freshPlaceTypes(data), cards: data.cards.filter(guideCardOk), weedMix: freshWeedMix(data), chinch: freshChinch(data), blockedProductIds: Array.isArray(data.blockedProductIds) ? data.blockedProductIds : [], limitWarned: freshLimitWarned(data), unreadableProductIds: Array.isArray(data.unreadableProductIds) ? data.unreadableProductIds : [], unreadableNote: typeof data.unreadableNote === 'string' ? data.unreadableNote : '' } });
         } else failed();
       })
       .catch(() => { if (active) failed(); });
     return () => { active = false; };
-  }, [base, request, enabled, assessmentId, refreshKey, planKey, confirmedChinchNymphs]);
+  }, [base, request, enabled, assessmentId, refreshKey, planKey, confirmedChinchNymphs, weeds]);
+  const guide = useMemo(() => (state.guide && state.weeds !== weeds ? { ...state.guide, noteUnread: true, cards: state.guide.cards.filter((card) => card.kind !== 'weeds') } : state.guide), [state, weeds]);
   if (!enabled || !assessmentId) return { guide: null, status: 'idle' };
   // An answer for an earlier plan or nymph confirmation is not shown while the new read is on its way: the guide is pending until it settles.
-  return guideMatches(state, assessmentId, planKey, confirmedChinchNymphs) ? { guide: state.guide, status: state.status } : { guide: null, status: 'pending' };
+  return guideMatches(state, assessmentId, planKey, confirmedChinchNymphs) ? { guide, status: state.status } : { guide: null, status: 'pending' };
 }
 
 // GATE_LAWN_REC_PREPARE (the context's `recPrepare`; report speed plan step 4, owner 2026-11-19): once the sheet can be
 // completed, name the products on it to the server, so the completion's lawn recommendation call runs before the Complete
-// tap. The server keeps the answer in memory and the completion uses it only when the saved visit has the same scores and
+// tap. The server keeps the answer in memory and the completion uses it only when the saved visit has the same notes and
 // products; else it makes the call itself, as it always did. Sent again when the product list changes, each time after
 // the list has stood still for PREPARE_SETTLE_MS, and never while the sheet is locked (a completion is being sent). A
 // failed request shows nothing: only the head start is lost.
@@ -589,8 +593,8 @@ function usePrepareRecommendations({ base, request, ctx, missingReason, locked, 
 }
 
 // The guide's cards and the tech's checks on them; a new assessment starts with nothing checked.
-function useTreatmentGuideState({ base, request, enabled, assessmentId, unusable, refreshKey, planKey, idsRef }) {
-  const { guide, status } = useTreatmentGuide({ base, request, enabled, assessmentId: unusable ? null : assessmentId, refreshKey, planKey, idsRef });
+function useTreatmentGuideState({ base, request, enabled, assessmentId, unusable, refreshKey, planKey, idsRef, weeds }) {
+  const { guide, status } = useTreatmentGuide({ base, request, enabled, assessmentId: unusable ? null : assessmentId, refreshKey, planKey, idsRef, weeds });
   const [checkedState, setCheckedState] = useState({ for: null, map: {} });
   const forId = guide?.assessmentId ?? null;
   const onGuideCheck = useCallback((kind, value) => setCheckedState((prev) => ({
@@ -2143,7 +2147,8 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   // GATE_LAWN_TROUBLE_AREAS: the known areas the tech cleared on this sheet (and where the take-all ones were): the take-all card follows them at once.
   const [clearedAreas, setClearedAreas] = useState([]);
   const [clearedPlaces, setClearedPlaces] = useState([]);
-  const { guide: rawGuide, status: guideStatus, guideChecks, onGuideCheck } = useTreatmentGuideState({ base, request, enabled: ctx.treatmentGuide, assessmentId, unusable, refreshKey: placeTick + sodRereads, planKey: sodRereads, idsRef: searchedIds });
+  const [form, setForm] = useState(() => ({ ...defaultForm, ...initialDraft?.form }));
+  const { guide: rawGuide, status: guideStatus, guideChecks, onGuideCheck } = useTreatmentGuideState({ base, request, enabled: ctx.treatmentGuide, assessmentId, unusable, refreshKey: placeTick + sodRereads, planKey: sodRereads, idsRef: searchedIds, weeds: lawnNamedWeeds.namedWeedKeys(form.note).join(',') });
   const guide = useMemo(() => withClearedTakeAll(rawGuide, { known: placeCtx.troubleAreas?.known, clearedIds: clearedAreas, clearedPlaces }), [rawGuide, placeCtx, clearedAreas, clearedPlaces]);
   // What the latest decision offers and holds (it only warns: owner 2026-11-26).
   const { gov } = useGuideGovernance({ ctx: placeCtx, guide, status: guideStatus, checks: guideChecks });
@@ -2188,7 +2193,6 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   let areaHold = '';
   if (!propertyAreas.settled) areaHold = 'Checking the lawn area\u2026';
   else if (propertyAreas.refreshing) areaHold = propertyAreas.failed ? 'The property areas did not reload. Tap Retry, then Complete.' : 'Reloading the property areas\u2026';
-  const [form, setForm] = useState(() => ({ ...defaultForm, ...initialDraft?.form }));
   const [gaugeHeightIn, setGaugeHeightIn] = useState(() => initialDraft?.gaugeHeightIn ?? null);
   const draft = useLawnFastDraft({ service, defaults: defaultForm, form, gaugeHeightIn, visitArea: propertyAreas.visitArea, productEdits: products.productEdits, submission, savedRef, initialDraft, setVisitArea: propertyAreas.setVisitArea });
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
@@ -2351,7 +2355,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           {(blog.available || form.blogPost) && <BlogPostSection quiet search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
           <LawnWrapUpFooter phase1={phase1} wrapUp={wrapUp} />
         </fieldset>
-        <CustomerInfoCard key={service.id} serviceId={service.id} request={request} sections={['sprinklers']} locked={locked} style={{ margin: '12px 0 0' }} /><TechMowingDayCard service={service} request={request} eligible={ctx.mowDayCapture === true} locked={locked} />
+        <CustomerInfoCard key={service.id} serviceId={service.id} customerId={visitCustomerId(ctx.visit, service)} request={request} sections={['sprinklers']} locked={locked} style={{ margin: '12px 0 0' }} /><TechMowingDayCard service={service} request={request} eligible={ctx.mowDayCapture === true} locked={locked} />
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
       </VisitBody>
@@ -2719,7 +2723,7 @@ function TreatmentGuide({ newSod = null, guide, checks, onCheck, rows, catalog, 
         <h4 id={titleId} className="tech-protocol-addons-title">Suggested from this lawn</h4>
         <p className="tech-visit-muted">From the photos you confirmed. Tap what you applied.</p>
       </div>
-      {!cards.length && <p className="tech-guide-empty tech-visit-muted" role="status">Nothing extra suggested from the photos.</p>}
+      {!cards.length && <p className="tech-guide-empty tech-visit-muted" role="status">{guide.noteUnread ? 'Nothing extra suggested from the photos.' : 'Nothing extra suggested from the photos or your note.'}</p>}
       {visible.map((card) => {
         const onSheet = cardOnSheet(card, on);
         return (
