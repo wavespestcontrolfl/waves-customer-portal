@@ -134,7 +134,7 @@ import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constan
 import { describeProcessResult } from "../../lib/callProcessResult";
 import { formatPhone } from "../../lib/formatPhone";
 import { formatETDate, formatETDateTime, formatETTime } from "../../lib/timezone";
-import { callStatus, hadConversation, isReallyMissed, isScreenAbandoned, isVoicemailCall } from "./callClassification";
+import { callStatus, isDeadAirVm, hadConversation, isReallyMissed, isScreenAbandoned, isVoicemailCall } from "./callClassification";
 
 // A 409 from the process route is the documented blocked-claim conflict and
 // carries a classifiable body. Any other non-2xx — an expired session, a
@@ -279,17 +279,6 @@ const WAVES_NUMBERS = [
   ...REPLY_LINE_NUMBERS.map((n) => n.number),
 ];
 const WAVES_PHONE_KEYS = new Set(WAVES_NUMBERS.map((number) => phoneKey(number)));
-
-// Transcription sentinels the recording processor writes when a voicemail
-// recording contains no usable speech (see call-recording-processor.js:
-// the [NO SPEECH]/[VOICEMAIL] transcriber outputs and the implausible-
-// transcription rejection sentinel).
-const DEAD_AIR_TRANSCRIPTS = new Set(["[NO SPEECH]", "[VOICEMAIL]"]);
-const DEAD_AIR_REJECTED_PREFIX = "[Recording had no usable speech";
-// A voicemail row with no recording AND no transcript is a hang-up at the
-// greeting — but Twilio's recording callback can lag the call row, so a
-// fresh call gets a grace window before it's treated as dead air.
-const DEAD_AIR_GRACE_MS = 10 * 60 * 1000;
 
 async function adminFetch(path, options = {}) {
   const response = await fetch(`${API_BASE}${path}`, {
@@ -718,6 +707,15 @@ function callPreview(call, promise) {
   return { text: call.recording_available && !call.transcription ? "No transcript yet" : "" };
 }
 
+function CallTranscript({ call, segments, currentMs, onSeek, highlight }) {
+  if (segments) return <div className="px-3 py-2"><CallTranscriptSync segments={segments} currentMs={currentMs} onSeek={onSeek} /></div>;
+  return (
+    <p className="m-0 whitespace-pre-line px-4 py-3 text-14 leading-relaxed text-ink-primary">
+      {renderTranscriptWithHighlight(displayTranscript(call), highlight, call.id)}
+    </p>
+  );
+}
+
 // The last Process and Call results that belong to this call. A rerun's result shows beside its button, in Details.
 function callNotes(call, processResult, callbackResult) {
   const note = processResult?.callSid === String(call.twilio_call_sid) ? processResult : null;
@@ -748,9 +746,9 @@ function CallRouteReview({ call, result, saving, onFeedback }) {
           </div>
         </div>
         <div className="grid w-full grid-cols-2 gap-2 md:w-auto">
-          <Button variant="primary" size="sm" onClick={() => onFeedback(call, "accept")} disabled={saving}
+          <Button variant="primary" onClick={() => onFeedback(call, "accept")} disabled={saving}
             title="Save this routing decision as correct training feedback">Right</Button>
-          <Button variant="primary" size="sm" onClick={() => onFeedback(call, "deny")} disabled={saving}
+          <Button variant="primary" onClick={() => onFeedback(call, "deny")} disabled={saving}
             title="Save this routing decision as incorrect training feedback">Wrong</Button>
         </div>
       </div>
@@ -1200,28 +1198,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   // A call is only "missed" if Twilio didn't classify it AND nothing was
   // captured — no duration, no recording, no transcript. Otherwise a real
   // conversation happened and it should show as "Discussion".
-  // Dead-air voicemail suppression: spoofed-number robocall waves leave
-  // dozens of unknown-caller voicemails a week with nothing to hear —
-  // either a hang-up at the greeting (no recording ever arrives) or a
-  // silent recording the transcriber affirmatively rejected. Hide them
-  // from the voicemail bucket; the Dead air button reveals them on demand. Known customers and outbound calls are
-  // never suppressed.
-  const isDeadAirVm = (c) => {
-    if (c.direction !== "inbound" || c.customer_id || !isVoicemailCall(c))
-      return false;
-    const t = (c.transcription || "").trim();
-    if (DEAD_AIR_TRANSCRIPTS.has(t) || t.startsWith(DEAD_AIR_REJECTED_PREFIX))
-      return true;
-    // The authenticated feed passes through installStaffCallRecordingPrivacy,
-    // which strips recording_url and exposes recording_available instead —
-    // a row with a recording awaiting transcript is NOT dead air.
-    return (
-      !c.recording_available &&
-      !c.recording_url &&
-      !t &&
-      Date.now() - new Date(c.created_at).getTime() > DEAD_AIR_GRACE_MS
-    );
-  };
   // Screen-abandoned & missed-call predicates live in ./callClassification.js
   // so WorkQueue and CallLogTabV2 share identical missed-call filtering.
   const isAiHandled = (c) => c.answered_by === "ai_agent";
@@ -1280,15 +1256,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
       </CallIntelligencePanel>
     </div>
   );
-  const renderTranscript = (c) => {
-    const segments = syncedSegmentsById.get(c.id);
-    if (segments) return <div className="px-3 py-2"><CallTranscriptSync segments={segments} currentMs={playbackById[c.id] ?? -1} onSeek={(ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000)} /></div>;
-    return (
-      <p className="m-0 whitespace-pre-line px-4 py-3 text-14 leading-relaxed text-ink-primary">
-        {renderTranscriptWithHighlight(displayTranscript(c), transcriptHighlights.get(c.id), c.id)}
-      </p>
-    );
-  };
   const renderOpened = (c, promise, detailsNote) => (
     <div className="pb-2">
       <div className="space-y-4 px-4 pb-3 empty:hidden">
@@ -1308,7 +1275,10 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
         <SandyTransferCard handoff={parseJsonObject(c.metadata)?.relay_handoff} />
       </div>
       {c.transcription && (!isVoicemailCall(c) || syncedSegmentsById.has(c.id) || transcriptHighlights.has(c.id)) && (
-        <DisclosureRow title="Transcript" open={opened.has(`${c.id}:transcript`)} onToggle={() => toggleOpen(`${c.id}:transcript`)}>{renderTranscript(c)}</DisclosureRow>
+        <DisclosureRow title="Transcript" open={opened.has(`${c.id}:transcript`)} onToggle={() => toggleOpen(`${c.id}:transcript`)}>
+          <CallTranscript call={c} segments={syncedSegmentsById.get(c.id)} currentMs={playbackById[c.id] ?? -1} highlight={transcriptHighlights.get(c.id)}
+            onSeek={(ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000)} />
+        </DisclosureRow>
       )}
       <DisclosureRow title="Details" open={opened.has(`${c.id}:details`)} onToggle={() => toggleOpen(`${c.id}:details`)}>{renderDetails(c, detailsNote)}</DisclosureRow>
     </div>
