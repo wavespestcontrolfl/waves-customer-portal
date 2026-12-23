@@ -159,7 +159,8 @@ export function settleHeldEmail() {
   const login = getAdminAuthToken();
   const giveUp = new Promise((resolve) => { setTimeout(() => { if (session.settling === settling) session.settling = null; resolve(false); }, SETTLE_MS); });
   return Promise.race([settling, giveUp])
-    .then((sent) => sent && isStillSignedInWith(login));
+    // Another email may have been sent during the wait: that one is settled the same way.
+    .then((sent) => sent && isStillSignedInWith(login) && (settleHeldEmail() ?? true));
 }
 
 export function undoHeldEmail(session) {

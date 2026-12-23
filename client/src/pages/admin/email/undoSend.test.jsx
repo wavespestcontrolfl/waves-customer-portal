@@ -120,6 +120,19 @@ it.each([["other", false], ["owner", true]])("sign-out does not go on for a logi
   await expect(result).resolves.toBe(settled);
 });
 
+it.each([["accepted", { success: true, messageId: "m2" }, true], ["refused", { status: "failed", error: "No" }, false]])("an email sent while sign-out waits is sent and waited for too (%s)", async (_, answer, settled) => {
+  const finish = [];
+  adminFetch.mockImplementation(() => new Promise((resolve) => { finish.push((body) => resolve({ ok: true, status: 200, json: async () => body })); }));
+  reply(a, "First");
+  const result = settleHeldEmail();
+  reply(b, "Second");
+  finish[0]({ success: true, messageId: "m1" });
+  await wait(0);
+  expect(sends().map((sent) => sent.body)).toEqual(["First", "Second"]);
+  finish[1](answer);
+  await expect(result).resolves.toBe(settled);
+});
+
 it("a send with no answer in 15 seconds stops that sign-out and keeps the draft; the next one goes on", async () => {
   adminFetch.mockImplementation(() => new Promise(() => {}));
   reply(a, "Slow");
