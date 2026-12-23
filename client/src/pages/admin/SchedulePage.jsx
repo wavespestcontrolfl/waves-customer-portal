@@ -14056,7 +14056,7 @@ export function CompletionPanel({
       return;
     }
     pestDefaultMixSeededRef.current = true;
-    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id)), taurusYearly)
+    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id, protocolCompletionDefaults?.pestBand)), taurusYearly)
       .filter(({ product }) => !protocolCompletionDefaultsRemovedIds.includes(String(product.id)))
       .map(({ product, totalAmount }) => ({
       // A regular pest visit's seeded rows start on their area (owner
@@ -14076,7 +14076,7 @@ export function CompletionPanel({
     if (!rows.length) return;
     pestDefaultMixSnapshotRef.current = JSON.stringify(rows);
     setSelectedProducts(rows);
-  }, [products, service, selectedProducts, isTypedFindings, isBedBugVisit, isRegularPestVisit, visitOutcome, protocolCompletionDefaultsRemovedIds, protocolCompletionDefaultsSettled, taurusYearly, protocolActionsLoaded, protocolActionError, noCardConfirmed]);
+  }, [products, service, selectedProducts, isTypedFindings, isBedBugVisit, isRegularPestVisit, visitOutcome, protocolCompletionDefaultsRemovedIds, protocolCompletionDefaultsSettled, protocolCompletionDefaults, taurusYearly, protocolActionsLoaded, protocolActionError, noCardConfirmed]);
   // Server-curated protocol/default-products prefill (owner ruling
   // 2026-09-26) for every non-lawn, non-pest program the server has a
   // curated product list for — cockroach today (Alpine WSG + Gentrol IGR +

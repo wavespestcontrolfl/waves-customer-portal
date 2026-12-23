@@ -15,10 +15,12 @@ const SPRAYED = new Set(['spot_treatment', 'perimeter_spray', 'broadcast_spray']
  * How strong this visit mixes a product it adds: the visit card's own rate (Taurus is 0.4 fl oz a gallon around a home, 0.8 for
  * carpenter bees), else the pest house mix, else undefined for the catalog's. '' when two booked cards mix it differently.
  */
-export function mixRateFor(product, { cardDefaults, houseMix }) {
+export function mixRateFor(product, { cardDefaults, houseMix, dosageHints }) {
   const card = cardDefaults?.cardRates?.find((rate) => String(rate.id) === String(product.id));
   if (card) return card.cardStartRate;
-  return houseMix || cardDefaults?.programKey === 'pest' ? PER_GALLON[houseMixKey(product.name)] : undefined;
+  const band = cardDefaults?.pestBand || dosageHints?.pestBand;
+  const mix = { ...PER_GALLON, ...(band && { crosscheck: band.crosscheckPerGal }) };
+  return houseMix || cardDefaults?.programKey === 'pest' ? mix[houseMixKey(product.name)] : undefined;
 }
 
 /** What goes in each gallon, `{ amount, unit }`, or null when the product is not measured by the gallon or its strength is not known. */

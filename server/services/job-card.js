@@ -73,6 +73,7 @@ const spreaderSettings = require('./spreader-settings');
 const { lawnDoseForCard } = require('./lawn-dose-plan');
 const { attachProductFacts } = require('./product-card-facts');
 const { loadPrefsForVisit } = require('./call-notes-by-house');
+const { bandMixRow } = require('./pest-band-sprayer');
 
 // Office fallback when a property has no coordinates — the same point the
 // day feed's current-conditions call uses (routes/admin-schedule.js).
@@ -2494,9 +2495,9 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     ...addons.map((addon) => ({ name: addon.name, serviceKey: addon.serviceKey, isAddon: true, procedure: addon.procedure, lines: lines.filter((l) => l.source === addon.name) })),
   ];
   attachMixCalibrationWarnings(procedureEntries, tank, facts.rig, systems);
+  applyPestBand(procedureEntries, pestSizing);
   // One entry per catalog product: a host's line and an add-on's line of the same product are two cards, one spray check.
-  const lineProducts = [...new Map(lines.map((l) => [l.product.id, l.product])).values()];
-  const products = mergeSprayCheckProducts(lineProducts, procedureEntries, catalog);
+  const products = mergeSprayCheckProducts(new Map(lines.map((l) => [l.product.id, l.product])).values(), procedureEntries, catalog);
   // Limits are judged from the appointment start (now once the window has
   // begun): a 3 pm stop opened at 8 am is checked against the 3 pm hours.
   const labelSources = await checkReviewedWeatherSources(products);
@@ -3264,8 +3265,13 @@ function attachMixCalibrationWarnings(entries, tank, rig, systems = []) {
   }
 }
 
+// A pest visit's band rows at the sprayer's tested output. No size on the card (another service) changes nothing.
+function applyPestBand(entries, { pestSizing } = {}) {
+  for (const entry of entries) mapProcedureMixRates(entry, (row) => bandMixRow(row, pestSizing?.pestBand));
+}
+
 function mergeSprayCheckProducts(lineProducts, entries, catalog) {
-  const byId = new Map(lineProducts.map((p) => [String(p.id), p]));
+  const byId = new Map([...lineProducts].map((p) => [String(p.id), p]));
   const catalogById = new Map((catalog || []).map((p) => [String(p.id), p]));
   for (const entry of entries) {
     for (const row of entryMixRateRows(entry)) {

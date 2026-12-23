@@ -71,7 +71,8 @@ export function TopchoiceLimitNotice({ note }) {
 export function PestHomeSizeSwitcher({ rows, dosageHints, locked, onScale }) {
   if (!Array.isArray(rows) || !rows.length) return null;
   const home = pestHomeSize(dosageHints);
-  const inUse = pestFeetInUse(rows, home.feet);
+  const band = dosageHints?.pestBand;
+  const inUse = pestFeetInUse(rows, home.feet, band);
   return (
     <SlideRow role="group" aria-label="Feet around the home">
       {pickerFeet(home.feet).map((feet) => (
@@ -80,7 +81,7 @@ export function PestHomeSizeSwitcher({ rows, dosageHints, locked, onScale }) {
           disabled={locked}
           label={home.known && feet === home.feet ? `This home, ${feet} ft` : `${feet} ft`}
           pressed={inUse === feet}
-          onClick={() => onScale(pestTankPatches(rows, feet))}
+          onClick={() => onScale(pestTankPatches(rows, feet, band))}
         />
       ))}
     </SlideRow>
@@ -113,6 +114,7 @@ export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
       {dosageCtx?.houseMix && (
         <PestHomeSizeSwitcher rows={rows} dosageHints={dosageCtx.dosageHints} locked={locked} onScale={onScale} />
       )}
+      {dosageCtx?.houseMix && dosageCtx.dosageHints?.pestBand?.lowered && <p className="tech-visit-muted">{dosageCtx.dosageHints.pestBand.note}</p>}
       <TopchoiceLimitNotice note={topchoiceNote} />
     </>
   );
