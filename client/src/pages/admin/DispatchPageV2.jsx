@@ -1736,10 +1736,10 @@ export default function DispatchPageV2({
 
       {!isMobile && totals}
       <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
-      <RouteFocus focus={routeFocus} verifiedRole={verifiedRole}
+      <RouteFocus focus={routeFocus} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}
         isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop}
         {...stopStepsOf({ data, staffId: fastCompleteOperatorId, markEnRoute: handleEnRoute, onStatus: handleStatusChange, onRefresh: refreshScheduleSilently })}
-        onProtocol={setProtocolService} owesCompletion={completionResumeMarked}
+        onProtocol={setProtocolService} onOpenDetails={setDetailService} owesCompletion={completionResumeMarked}
         onViewStop={editBoardVisit} onMessage={openCustomerMessages} onOpenStopMenu={setStopMenuService}>
       {(!isMobile || activeTab !== "protocols") && <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
         activeTab={activeTab} viewMode={viewMode} setViewMode={setViewMode}

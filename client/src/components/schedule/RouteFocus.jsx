@@ -10,6 +10,7 @@ import { stopDirectionsHref } from '../../lib/directionsHref';
 import { groupServicesIntoStops } from '../../pages/tech/routeStops';
 import { shortAddress } from '../../pages/tech/visitBrief';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
+import StopBrief from './StopBrief';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import VisitNotes, { visitNoteRows } from './VisitNotes';
 import { customerMessageHref } from './customerMessageHref';
@@ -60,7 +61,7 @@ function teamRows(sorted) {
 function membersOf(stop, services) {
   const group = groupServicesIntoStops(services).find((g) => g.services.includes(stop));
   const live = (group?.services || []).filter((s) => s !== stop && !NOT_OCCUPYING.has(normStatus(s)));
-  return [stop, ...live];
+  return { members: [stop, ...live], stopKey: group?.key || String(stop.id) };
 }
 
 // When a visit got its current status. One just tapped may not have its time yet, so no time counts as now.
@@ -82,15 +83,15 @@ export function selectRouteFocus(params) {
   // A tech who drove on before closing the last stop is at the one tapped last; the others stay under Needs attention.
   if (activeStops.length === 1 || (params.isMobile && oneTech && activeStops.length)) {
     const stop = activeStops.reduce((a, b) => (activeSince(b) >= activeSince(a) ? b : a));
-    const members = membersOf(stop, sorted);
-    return { kind: 'active', stop, members, unclosed: activeStops.filter((s) => !members.includes(s)), ...counts };
+    const at = membersOf(stop, sorted);
+    return { kind: 'active', stop, ...at, unclosed: activeStops.filter((s) => !at.members.includes(s)), ...counts };
   }
   if (activeStops.length > 1) {
     const onSiteCount = activeStops.filter((s) => normStatus(s) === 'on_site').length;
     return { kind: 'multi_active', stops: activeStops, onSiteCount, enRouteCount: activeStops.length - onSiteCount, ...counts };
   }
   if (!oneTech) return null;
-  return { kind: 'next', stop: remaining[0], members: membersOf(remaining[0], sorted), ...counts };
+  return { kind: 'next', stop: remaining[0], ...membersOf(remaining[0], sorted), ...counts };
 }
 
 function stopStatusMeta(kind, stop) {
@@ -297,13 +298,15 @@ function PhoneStopFacts({ focus, services, onProtocol }) {
 }
 
 function StopCard({ focus, ...props }) {
-  const { isMobile, verifiedRole, services, onProtocol } = props;
+  const { isMobile, verifiedRole, staffId, services, onProtocol, onOpenDetails } = props;
   const isAdmin = verifiedRole === 'admin';
   const { stop, kind, members } = focus;
   const rawName = String(stop.customerName || '').trim();
   const types = [...new Set(members.map((s) => String(s.serviceTypeDisplay || s.serviceType || '').trim()))];
   const subtitle = [stopCity(stop), ...types].filter(Boolean).join(' · ');
   const statusMeta = stopStatusMeta(kind, stop);
+  // Today holds the signed-in person's own stops only.
+  const ownStop = String(stop.technicianId ?? '') === staffId;
   return (
     <div className="route-focus-body">
       <div className="route-focus-main">
@@ -314,11 +317,14 @@ function StopCard({ focus, ...props }) {
         <h2 className="route-focus-address">{streetOf(stop)}</h2>
         {subtitle && <div className="route-focus-sub">{subtitle}</div>}
         {isMobile && <PhoneStopFacts focus={focus} services={services} onProtocol={onProtocol} />}
-        <FocusAccess stop={stop} />
+        {!isMobile && <FocusAccess stop={stop} />}
       </div>
       {isMobile
         ? <PhoneStopActions {...props} stop={stop} rawName={rawName} isAdmin={isAdmin} />
         : <FocusActions {...props} stop={stop} rawName={rawName} isAdmin={isAdmin} />}
+      {/* Below the button, so a brief that loads late or opens never moves it. */}
+      {isMobile && <StopBrief key={stop.id} services={members} onOpenDetails={onOpenDetails}
+        fullBriefHref={ownStop ? `/admin/today?visit=${encodeURIComponent(focus.stopKey)}` : null} />}
     </div>
   );
 }
