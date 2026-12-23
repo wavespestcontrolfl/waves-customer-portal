@@ -127,11 +127,12 @@ describe("the pop-up's message box", () => {
     expect((await box()).value).toBe("Lawn care: wavespestcontrol.com/lawn-care");
   });
 
-  it("does not offer a technician links to pages with prices", async () => {
+  it("offers a technician every customer link while texting them is on, prices too", async () => {
     open({ isAdmin: false });
     const sheet = await openLinks();
-    expect(within(sheet).getByText("Reschedule link")).toBeInTheDocument();
-    expect(within(sheet).queryByText("Latest estimate link")).not.toBeInTheDocument();
+    for (const name of ["Reschedule link", "Latest estimate link", "Card request link", "Contract signing link"]) {
+      expect(within(sheet).getByRole("button", { name: `Text ${name}` })).toBeInTheDocument();
+    }
   });
 
   it("rewrites the draft, and an on-site contact's rewrite names no phone or customer", async () => {

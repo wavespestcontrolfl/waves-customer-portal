@@ -198,7 +198,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // stats, the compliance export, outbound calls from the business line,
   // and link library configuration.
   // Quick Links (owner 2026-12-21, "build all"): the link builders make a link only for a customer on the
-  // technician's own route, never one whose page shows prices, and for a text only while
+  // technician's own route, and for a text only while
   // GATE_TECH_QUICK_LINK_TEXTS is on (services/tech-quick-links.js).
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(customer|reschedule|reservice|moving)-link$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/(log|unread-count|link-library|agent-draft)$/ },
