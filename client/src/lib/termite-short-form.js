@@ -287,7 +287,6 @@ const SEEN = /\b(?:termites?|swarmers?|wings|tubes?|tubing|frass|pellets|damaged
 const REFUSED_WORDS = /\b(?:infestations?|dangerous|toxic|poison(?:ous)?|safe(?:ly)?|solved|eliminated|eradicated|exterminated|guarantee[ds]?|clear(?:ed)?|resolved|gone|proof|epa)\b/i;
 // Never quoted: what people said, how to get in, prices and times.
 const NOT_FOR_REPORT = /\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|said|says|told|asked|codes?|gate|lock\s?box|keypad|combo|combination|pin|pass(?:word|code|phrase)|keys?|alarm|minutes?|hours?)\b|\d{4,}|\$/i;
-const QUOTE_LIMIT = 600;
 
 const asSentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}.`;
 function reportLines(note) {
@@ -298,7 +297,6 @@ function reportLines(note) {
   const refused = parts.filter((part) => SEEN.test(part) || ADVICE.test(part)).map((part) => REFUSED_WORDS.exec(part)?.[0].toLowerCase()).find(Boolean) || '';
   return { found: quote((part) => SEEN.test(part) && !ADVICE.test(part)), advice: quote((part) => ADVICE.test(part)), refused };
 }
-const quoted = (lines) => lines.join(' ').slice(0, QUOTE_LIMIT);
 
 /** What the note plainly says: where the tech looked, and the lines the report quotes. `off` holds what the tech tapped off. */
 export function readInspectionNote(note, off = new Set()) {
@@ -316,14 +314,14 @@ export const quotedLines = (result, { found, advice }) => [...(foundTermites(res
 /** The typed termite_inspection record. `heard` is readInspectionNote's. */
 export function inspectionFindings({ result, termite, checkedAll, notChecked, notice, heard }) {
   const { areas, advice } = heard;
-  const extent = foundTermites(result) ? quoted(heard.found) : '';
+  const extent = foundTermites(result) ? heard.found.join(' ') : '';
   return {
     ...(areas.length ? { areas_inspected: areas.join(', ') } : {}),
     areas_not_inspected: checkedAll === 'Yes' ? 'None' : notChecked.trim(),
     termite_type: foundTermites(result) ? termite : 'None observed',
     activity_status: result,
     ...(extent ? { infestation_extent: extent } : {}),
-    ...(advice.length ? { treatment_recommendation: quoted(advice) } : {}),
+    ...(advice.length ? { treatment_recommendation: advice.join(' ') } : {}),
     inspection_notice_affixed: notice,
   };
 }

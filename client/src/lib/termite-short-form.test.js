@@ -189,6 +189,9 @@ describe('termite inspection note and record', () => {
     const record = (result) => inspectionFindings({ result, termite: 'Drywood', checkedAll: 'Yes', notChecked: '', notice: 'Yes', heard: { areas: [], ...lines } });
     expect(record('Active infestation')).toMatchObject({ infestation_extent: lines.found[0], treatment_recommendation: lines.advice[0] });
     expect(record('No activity')).not.toHaveProperty('infestation_extent');
+    // Every line shown is sent, however long the note.
+    const found = Array.from({ length: 40 }, (_, i) => `Old tubes on stud ${i + 1} of the garage wall.`);
+    expect(inspectionFindings({ result: 'Old / inactive damage', termite: 'Drywood', checkedAll: 'Yes', notChecked: '', notice: 'Yes', heard: readInspectionNote(found.join(' ')) }).infestation_extent).toBe(found.join(' '));
     expect(record('No activity')).toHaveProperty('treatment_recommendation');
   });
 
