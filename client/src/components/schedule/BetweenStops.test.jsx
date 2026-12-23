@@ -80,6 +80,7 @@ it('asks before texting a customer, naming the number, and sends nothing on a no
   const again = await screen.findByText(/Text Robin T\. at/);
   fireEvent.click(within(again.closest('[role="dialog"]')).getByRole('button', { name: 'Send it' }));
   await waitFor(() => expect(calls('PUT').map(([url]) => url)).toEqual(['/admin/drafts/d1/approve']));
+  expect(calls('PUT')[0][1].body).toBe('{"expectedText":"Friday at 1 works."}');
 });
 
 it('does not send a text that changed since it was shown', async () => {
@@ -88,6 +89,17 @@ it('does not send a text that changed since it was shown', async () => {
   tap('Send it');
   expect(await screen.findByText(/This text changed/)).toBeInTheDocument();
   expect(calls('PUT')).toHaveLength(0);
+});
+
+it('shows the new words when the text was rewritten while the question was open', async () => {
+  await openList();
+  tap('Send it');
+  const question = await screen.findByText(/Text Robin T\. at/);
+  items = ITEMS.map((item) => (item.kind === 'text' ? { ...item, text: 'Saturday works.' } : item));
+  replies['/admin/drafts/d1/approve'] = new Error('This text changed. Read it again before sending.');
+  fireEvent.click(within(question.closest('[role="dialog"]')).getByRole('button', { name: 'Send it' }));
+  expect(await screen.findByText(/This text changed/)).toBeInTheDocument();
+  expect(await screen.findByText('“Saturday works.”')).toBeInTheDocument();
 });
 
 it('asks before sending a pay link, and says when it did not go out', async () => {
@@ -128,6 +140,21 @@ it("sends a quote through the quote's own send screen", async () => {
   await openList();
   tap('Send quote');
   await waitFor(() => expect(sendQuote).toHaveBeenCalledWith('e1'));
+});
+
+it.each([
+  ['one kind', () => { replies.failed = ['payments']; }, 'Could not load failed payments.'],
+  ['the whole list', () => { items = undefined; }, 'Could not load the list.'],
+])('never looks empty when %s could not be read', async (_name, breakIt, words) => {
+  items = [];
+  breakIt();
+  await openList('Could not check what needs you');
+  expect(screen.getByText(words)).toBeInTheDocument();
+  expect(screen.queryByText('Nothing waiting')).toBeNull();
+  replies.failed = [];
+  items = [...ITEMS];
+  tap('Retry');
+  expect(await screen.findByText('4 waiting')).toBeInTheDocument();
 });
 
 it('says which part of the list could not be read', async () => {

@@ -6,7 +6,8 @@ const logger = require('./logger');
 const { officeChatLive } = require('../config/feature-gates');
 const { unsentEstimateDraftIds } = require('./dashboard-alerts');
 
-const MOST = 20;
+// High enough that cards put off until tomorrow on the phone never hide the ones behind them.
+const MOST = 200;
 
 function parsed(value) {
   try {

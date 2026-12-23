@@ -43,13 +43,14 @@ function answerYes(item) {
   return adminFetch(path('/admin/staff-chat/threads', item.technicianId, '/reply'), { method: 'POST', body: form });
 }
 
-// The number is read again here, so the question names the one the text goes to.
+// The number is read again here, so the question names the one the text goes to. The confirmed words go along: the server
+// refuses the send if the draft no longer says them.
 async function sendText(item, { confirm }) {
   const draft = await adminFetch(path('/admin/drafts', item.id));
   if (draft.draftResponse !== item.text) throw new Error('This text changed. Read it again before sending.');
   const to = formatPhone(draft.recipientPhone) || 'the customer';
   if (!(await confirm(`Text ${item.name} at ${to}? "${item.text}"`, { confirmLabel: 'Send it' }))) return false;
-  return adminFetch(path('/admin/drafts', item.id, '/approve'), { method: 'PUT' });
+  return adminFetch(path('/admin/drafts', item.id, '/approve'), { method: 'PUT', body: JSON.stringify({ expectedText: item.text }) });
 }
 
 async function sendPayLink(item, { confirm }) {
@@ -101,6 +102,7 @@ function DecisionCard({ item, tools, onDone, onLater }) {
       if (result) onDone(item, card.act.done);
     } catch (err) {
       setError(err.message || 'That did not go through. Try again.');
+      tools.reload();
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -121,7 +123,7 @@ function DecisionCard({ item, tools, onDone, onLater }) {
   );
 }
 
-const FAILED_WORDS = { questions: 'technician questions', texts: 'texts to approve', payments: 'failed payments', quotes: 'quotes' };
+const FAILED_WORDS = { list: 'the list', questions: 'technician questions', texts: 'texts to approve', payments: 'failed payments', quotes: 'quotes' };
 
 function DecisionList({ items, failed, nextStop, onClose, onDone, onLater, onRetry, note }) {
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -140,7 +142,7 @@ function DecisionList({ items, failed, nextStop, onClose, onDone, onLater, onRet
         {failed.length > 0 && <ActionFeedback error onRetry={onRetry} className="mb-3">{`Could not load ${failed.map((kind) => FAILED_WORDS[kind]).join(' or ')}.`}</ActionFeedback>}
         {!items.length && !failed.length && <div className="py-8 text-center text-16 text-ink-secondary">Nothing waiting</div>}
         <ul className="m-0 flex flex-col gap-3 p-0">
-          {items.map((item) => <li key={keyOf(item)} className="list-none"><DecisionCard item={item} tools={{ confirm, sendQuote }} onDone={onDone} onLater={onLater} /></li>)}
+          {items.map((item) => <li key={keyOf(item)} className="list-none"><DecisionCard item={item} tools={{ confirm, sendQuote, reload: onRetry }} onDone={onDone} onLater={onLater} /></li>)}
         </ul>
       </SheetBody>
       {confirmDialog}
@@ -153,17 +155,24 @@ function useBetweenStops() {
   const seq = useRef(0);
   const load = useCallback(async () => {
     const mine = ++seq.current;
-    const next = await adminFetch(PATH);
+    const next = await adminFetch(PATH).catch(() => null);
     // A read that began before a card was decided would bring it back.
-    if (mine === seq.current && Array.isArray(next?.items)) setData({ items: next.items, failed: next.failed || [] });
+    if (mine !== seq.current) return;
+    setData((now) => (Array.isArray(next?.items) ? { items: next.items, failed: next.failed || [] } : { ...now, failed: ['list'] }));
   }, []);
   const drop = (item) => {
     seq.current += 1;
     setData((now) => ({ ...now, items: now.items.filter((other) => keyOf(other) !== keyOf(item)) }));
   };
-  useEffect(() => { load().catch(() => {}); }, [load]);
+  useEffect(() => { load(); }, [load]);
   useVisiblePageRefresh(load, { intervalMs: REFRESH_MS });
   return { ...data, load, drop };
+}
+
+// None waiting and the row still here: something could not be read, and the list behind it says what.
+function rowWords(count) {
+  if (!count) return 'Could not check what needs you';
+  return count === 1 ? '1 thing needs you' : `${count} things need you`;
 }
 
 function BetweenStopsRow({ nextStop }) {
@@ -183,21 +192,21 @@ function BetweenStopsRow({ nextStop }) {
     if (item.kind === 'payment') putOff(item);
     // A quote's own screen says what happened to it, so the list is read again instead.
     if (words) drop(item);
-    load().catch(() => {});
+    load();
   };
-  if (!waiting.length && !open) return null;
+  if (!waiting.length && !failed.length && !open) return null;
   return (
     <>
       <div className="route-shortcuts">
         <button type="button" aria-haspopup="dialog" onClick={() => { setNote(''); setOpen(true); }}>
-          <span>{waiting.length === 1 ? '1 thing needs you' : `${waiting.length} things need you`}</span>
+          <span>{rowWords(waiting.length)}</span>
           <ChevronRight aria-hidden="true" size={18} />
         </button>
       </div>
       <Sheet open={open} onClose={() => setOpen(false)} ariaLabel="Between stops">
         <EstimateSendProvider>
           <DecisionList items={waiting} failed={failed} nextStop={nextStop} note={note} onClose={() => setOpen(false)}
-            onDone={done} onLater={putOff} onRetry={() => load().catch(() => {})} />
+            onDone={done} onLater={putOff} onRetry={load} />
         </EstimateSendProvider>
       </Sheet>
     </>
