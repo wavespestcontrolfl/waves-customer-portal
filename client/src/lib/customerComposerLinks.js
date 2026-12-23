@@ -2,7 +2,7 @@
 // each made link goes into the box with. Shared by every text message box.
 import { STATIC_BOOKING_LINKS, STATIC_COMPOSER_LINKS, CUSTOMER_LINK_NOTES, buildCustomerLinkPrefill } from "./composerLinks";
 import { HOW_TO_CAPTION, HOW_TO_GUIDE_LINKS } from "./howToGuides";
-import { PRICE_LINK_KEYS } from "./quickLinkCodes";
+import { TEXT_ONLY_LINK_KEYS } from "./quickLinkCodes";
 
 export const LINK_SHEET_GROUP_CAPTIONS = {
   partners: "Local pros you refer out — inserts name, phone, and optional link",
@@ -81,13 +81,13 @@ export const CUSTOMER_COMPOSER_LINKS = [
 ].map((l) => ({ category: "customer", ...l }));
 
 // The customer rows this login can use now. The office needs a recipient; a technician needs a customer record (the
-// server makes a link only for a customer on their own route), never gets a page that shows prices, and has only the
-// codes until texting is switched on for technicians.
+// server makes a link only for a customer they may text), and has only the codes until texting is switched on for
+// technicians, so not the rows that go out by text only.
 export function customerLinkRows({ isAdmin, recipient, customerId, techTexts, receiptLinks, consultationLinks }) {
   const canMake = isAdmin ? Boolean(recipient) : Boolean(recipient && customerId);
   const hidden = { receipt: !receiptLinks, consultation: !consultationLinks };
-  return CUSTOMER_COMPOSER_LINKS.filter((l) => !l.dynamic || (canMake && !hidden[l.key] && (isAdmin || !PRICE_LINK_KEYS.includes(l.key))))
-    .map((l) => (l.dynamic ? { ...l, noCode: PRICE_LINK_KEYS.includes(l.key), codeOnly: !isAdmin && !techTexts } : l));
+  return CUSTOMER_COMPOSER_LINKS.filter((l) => !l.dynamic || (canMake && !hidden[l.key] && (isAdmin || techTexts || !TEXT_ONLY_LINK_KEYS.includes(l.key))))
+    .map((l) => (l.dynamic ? { ...l, noCode: TEXT_ONLY_LINK_KEYS.includes(l.key), codeOnly: !isAdmin && !techTexts } : l));
 }
 
 // The sheet's full list: the customer group first, then the rows that are the same for everyone.

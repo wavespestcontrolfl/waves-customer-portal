@@ -35,6 +35,7 @@
 // /admin/dispatch/:id/lawn-reservice/fast-context (404 {enabled:false} when the
 // gate is off, 409 when the visit is no longer a lawn re-service: this visit
 // then needs the full form).
+import { ProductPhotoById } from '../ProductPhoto';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
 import { customerMessagesFromContext } from './CustomerMessages';
@@ -855,6 +856,7 @@ function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, lo
   return (
     <div role="group" aria-labelledby={nameId} className="tech-product-editor">
       <div className="tech-product-editor-head">
+        <ProductPhotoById productId={row.productId} size={44} />
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), row.added ? 'added by you' : 'last visit'].filter(Boolean).join(' · ')}</span>
       </div>

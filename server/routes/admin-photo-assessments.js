@@ -38,6 +38,10 @@
  *                               template), fired exclusively by the admin's
  *                               click (owner sends all comms).
  *
+ * Admin only, except that a technician may POST /:type with photos a customer
+ * texted and GET /:type/:id, for a customer they may text
+ * (services/tech-photo-assessments.js).
+ *
  * Assessments are standalone-but-linkable: unlock auto-links the lead the
  * public claim created; this API adds the manual link path and admin-created
  * rows (source='admin') that never touched the public funnel. The per-type
@@ -52,7 +56,7 @@ const router = express.Router();
 
 const db = require('../models/db');
 const logger = require('../services/logger');
-const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const featureGates = require('../config/feature-gates');
 const { sendAssessmentReportEmail } = require('../services/assessment-report-email');
 const { sendAssessmentReportText } = require('../services/assessment-report-text');
@@ -71,12 +75,15 @@ const {
   releaseRefusal,
 } = require('../services/photo-assessment-create');
 const staffEdits = require('../services/assessment-staff-edits');
+const {
+  technicianAssessmentRoutes, assessmentRequestFor, mayReadAssessment, assessmentDetailFor,
+} = require('../services/tech-photo-assessments');
 
 let PhotoService;
 try { PhotoService = require('../services/photos'); } catch { PhotoService = null; }
 const estimatePhotoAssessment = require('../services/estimate-photo-assessment');
 
-router.use(adminAuthenticate, requireAdmin);
+router.use(adminAuthenticate, requireTechOrAdmin, technicianAssessmentRoutes);
 
 const REPORT_TTL_DAYS = 30;
 // Types with a public lead-magnet funnel (teaser → claim → report). Only
@@ -300,7 +307,7 @@ router.get('/:type/:id', async (req, res, next) => {
     const config = typeConfig(req, res);
     if (!config) return undefined;
     const stored = await loadRow(config, req.params.id);
-    if (!stored) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await mayReadAssessment(req, stored))) return res.status(404).json({ error: 'Assessment not found' });
     // Staff review their working edits: customer_preview below is the page
     // the next Send report / Get link would release, not the one already out.
     const row = staffEdits.asIfReleased(stored);
@@ -319,7 +326,7 @@ router.get('/:type/:id', async (req, res, next) => {
         : null,
     ]);
 
-    res.json({
+    res.json(assessmentDetailFor(req, {
       assessment: {
         ...listRowShape(type, { ...row, photo_count: photos.length }),
         address: parseJson(row.address_snapshot, null),
@@ -355,7 +362,7 @@ router.get('/:type/:id', async (req, res, next) => {
       // for a type with no customer report page). The photo count feeds the
       // lawn report's "Based on N photos" line, as the public reader does.
       customer_preview: config.customerPreview(row, { photoCount: photos.length }),
-    });
+    }));
   } catch (err) {
     next(err);
   }
@@ -749,7 +756,9 @@ router.post('/:type', async (req, res, next) => {
     if (fromVisit && !featureGates.assessmentEstimatePageLive()) {
       return res.status(403).json({ error: 'Sending an assessment from a visit is not turned on yet.', code: 'GATE_DARK' });
     }
-    const created = await createAdminAssessment({ ...(req.body || {}), type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
+    const request = await assessmentRequestFor(req);
+    if (request.error) return res.status(request.status).json({ error: request.error });
+    const created = await createAdminAssessment({ ...request.body, type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
     if (created.error) return res.status(created.status || 400).json({ error: created.error });
     return res.status(201).json({ success: true, id: created.id, type: created.type });
   } catch (err) {

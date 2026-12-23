@@ -23,6 +23,7 @@ import { useSearchParams } from "react-router-dom";
 import { Camera } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PhotoAssessmentsPage from "./PhotoAssessmentsPage";
+import PhotoAssessmentDetailSheet from "./PhotoAssessmentDetailSheet";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { UiSurface } from "../../components/ui";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -40,7 +41,8 @@ const VALID_TABS = TAB_LIST.map((t) => t.key);
 // Lead Magnets reads requireAdmin endpoints (/admin/photo-assessments and the
 // funnel stats), so a signed-in non-admin (technician, CSR) gets the Field tab
 // only: the bare menu link and a ?tab=funnel deep link both open Field instead
-// of a tab whose every request the server refuses. An unknown role keeps the
+// of a tab whose list the server refuses. ?open=<type>:<id> still opens the one
+// assessment they made from a customer's photos, to read. An unknown role keeps the
 // admin layout; the server still guards the data.
 function isFieldOnlyRole() {
   const role = getAdminUser()?.role;
@@ -50,6 +52,16 @@ function isFieldOnlyRole() {
 function resolveTab(requested, fieldOnly) {
   if (fieldOnly) return TABS.FIELD;
   return VALID_TABS.includes(requested) ? requested : TABS.FUNNEL;
+}
+
+function OpenedAssessment({ searchParams, setSearchParams }) {
+  const [type, id] = (searchParams.get("open") || "").split(":");
+  const close = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("open");
+    setSearchParams(next, { replace: true });
+  };
+  return <PhotoAssessmentDetailSheet key={`${type}:${id}`} open={Boolean(id)} type={type} id={id} onClose={close} readOnly />;
 }
 
 export default function AssessmentsHubPage() {
@@ -109,6 +121,7 @@ export default function AssessmentsHubPage() {
       ) : (
         <PhotoAssessmentsPage embedded onSecondaryNav={setSecondary} />
       )}
+      {fieldOnly && <OpenedAssessment searchParams={searchParams} setSearchParams={setSearchParams} />}
     </UiSurface>
   );
 }

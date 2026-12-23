@@ -32,6 +32,9 @@ class FakeRecorder {
 
 const track = { stop: vi.fn() };
 
+// The hook sends no duration for a clip of 0 ms, and a fast machine can start and stop one in the same millisecond.
+const clockMovesOn = () => { const from = Date.now(); return waitFor(() => expect(Date.now()).toBeGreaterThan(from)); };
+
 beforeEach(() => {
   localStorage.setItem("waves_admin_token", "tech-jwt");
   FakeRecorder.instances = [];
@@ -78,6 +81,7 @@ describe("useSpeechDictation upload fallback", () => {
     expect(FakeRecorder.instances).toHaveLength(1);
     expect(FakeRecorder.instances[0].mimeType).toBe("audio/webm;codecs=opus");
 
+    await clockMovesOn();
     await act(async () => { result.current.toggle(); });
     await waitFor(() => expect(onTranscript).toHaveBeenCalledWith("Treated the exterior perimeter."));
     expect(result.current.listening).toBe(false);

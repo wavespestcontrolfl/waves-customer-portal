@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { forgetProductPhotos } from "../../lib/productPhotos";
 import { Suspense, useState, useEffect, useCallback, useRef } from "react";
 import {
   useLocation,
@@ -3022,6 +3023,7 @@ function PhotoEditor({ product, showToast, onInventoryChanged }) {
     try {
       // Inventory's own helper always says JSON; a file needs its own content type.
       await adminFetchFile(`/admin/inventory/${product.id}/photo`, { method: "POST", body: form });
+      forgetProductPhotos();
       showToast?.("Photo saved");
       onInventoryChanged?.();
     } catch (e) {

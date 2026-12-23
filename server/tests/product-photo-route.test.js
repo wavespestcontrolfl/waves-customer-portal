@@ -1,7 +1,7 @@
 // POST /admin/inventory/:id/photo: the office only, one image.
 jest.mock('../models/db', () => Object.assign(jest.fn(), { schema: { hasTable: jest.fn().mockResolvedValue(true) } }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/product-photos', () => ({ setProductPhoto: jest.fn(), productPhotoUrl: jest.fn() }));
+jest.mock('../services/product-photos', () => ({ allProductPhotos: jest.fn(), setProductPhoto: jest.fn(), productPhotoUrl: jest.fn() }));
 let mockRole = 'admin';
 jest.mock('../middleware/admin-auth', () => {
   const actual = jest.requireActual('../middleware/admin-auth');
@@ -9,23 +9,27 @@ jest.mock('../middleware/admin-auth', () => {
 });
 
 const express = require('express');
-const { setProductPhoto } = require('../services/product-photos');
+const { allProductPhotos, setProductPhoto } = require('../services/product-photos');
 const router = require('../routes/admin-inventory');
 
 const PRODUCT = '11111111-2222-4333-8444-555555555555';
 
-async function post(field = 'photo', id = PRODUCT) {
+async function call(path, options) {
   const app = express();
   app.use('/admin/inventory', router);
   const server = app.listen(0);
-  const form = new FormData();
-  form.append(field, new Blob(['synthetic']), 'jug.jpg');
   try {
-    const res = await fetch(`http://127.0.0.1:${server.address().port}/admin/inventory/${id}/photo`, { method: 'POST', body: form });
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/admin/inventory${path}`, options);
     return { status: res.status, body: await res.json() };
   } finally {
     await new Promise((r) => server.close(r));
   }
+}
+
+function post(field = 'photo', id = PRODUCT) {
+  const form = new FormData();
+  form.append(field, new Blob(['synthetic']), 'jug.jpg');
+  return call(`/${id}/photo`, { method: 'POST', body: form });
 }
 
 beforeEach(() => { mockRole = 'admin'; setProductPhoto.mockReset().mockResolvedValue({ photoUrl: 'https://signed.example/a' }); });
@@ -44,4 +48,10 @@ test('a technician, a bad id, another field and a refused picture save nothing',
   mockRole = 'admin';
   setProductPhoto.mockRejectedValue(Object.assign(new Error('Product not found'), { statusCode: 404 }));
   expect(await post()).toEqual({ status: 404, body: { error: 'Product not found' } });
+});
+
+test('a technician reads the pictures, and only pictures', async () => {
+  mockRole = 'technician';
+  allProductPhotos.mockResolvedValue({ [PRODUCT]: 'https://signed.example/a' });
+  expect(await call('/photos')).toEqual({ status: 200, body: { photos: { [PRODUCT]: 'https://signed.example/a' } } });
 });
