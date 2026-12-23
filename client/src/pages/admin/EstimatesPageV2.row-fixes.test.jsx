@@ -113,18 +113,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("(mobile) Follow up shows on waiting quotes under Awaiting Response and Follow Up Now, not only under All", async () => {
+it("(mobile) Follow up shows on waiting quotes under Awaiting, opened or not, not only under All", async () => {
   listRows = [
     quote("aw-1", "Waiting Customer"),
     quote("fu-1", "Opened Customer", { status: "viewed", viewedAt: ago(DAY) }),
   ];
   const { container } = renderPage(390);
   await rowShown(container, "aw-1");
-  fireEvent.click(screen.getByText("Awaiting Response (1)"));
-  await waitFor(() => expect(rowOf(container, "fu-1")).toBeNull());
+  fireEvent.click(screen.getByText("Awaiting (2)"));
+  await rowShown(container, "aw-1");
   expect(within(rowOf(container, "aw-1")).getByRole("button", { name: "Follow up" })).toBeInTheDocument();
-  fireEvent.click(screen.getByText("Follow Up Now (1)"));
-  await rowShown(container, "fu-1");
   expect(within(rowOf(container, "fu-1")).getByRole("button", { name: "Follow up" })).toBeInTheDocument();
 });
 
@@ -177,13 +175,13 @@ it("(mobile) the chips count only the rows on screen: Archived until its rows lo
   ];
   const { container } = renderPage(390);
   await rowShown(container, "aw-1");
-  expect(screen.getByText("Awaiting Response (1)")).toBeInTheDocument();
+  expect(screen.getByText("Awaiting (1)")).toBeInTheDocument();
   expect(screen.queryByText(/^Archived \(/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Archived", { exact: true }));
   await rowShown(container, "arch-1");
   expect(screen.getByText("Archived (2)")).toBeInTheDocument();
-  expect(screen.getByText("Awaiting Response", { exact: true })).toBeInTheDocument();
-  expect(screen.queryByText(/^Awaiting Response \(/)).not.toBeInTheDocument();
+  expect(screen.getByText("Awaiting", { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText(/^Awaiting \(/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "All" }));
   await rowShown(container, "aw-1");
   expect(screen.getByText("All (1)")).toBeInTheDocument();

@@ -347,4 +347,26 @@ describe('Admin Scoreboard v2 preview and Waiting-on-you panel', () => {
       'Choose a technician', 'Sample Alpha', 'Sample Former (no longer active)',
     ]);
   });
+
+  it('sends a perk and still shows one Perks card after the board reloads', async () => {
+    const perks = [];
+    const game = {
+      points: 0, level: 1, intoLevel: 0, levelPoints: 1000, minMeasured: 5, weekEnd: '2027-07-25', suggested: null, lastWeek: null,
+      pointValues: { goal: 100, stretch: 150, review: 50, plan: 100 }, challenge: null, options: [],
+    };
+    adminFetch.mockImplementation((path, options) => {
+      if (path === '/admin/tech-rewards-scoreboard') return reply({ technicians: [{ id: 'tech-1', name: 'Sample Alpha' }] });
+      if (path.endsWith('/waiting-on-you')) return reply({ waitingOnYou: EMPTY_WAITING });
+      if (path.endsWith('/tech-1/perks')) { perks.push({ id: 'p1', title: options.body.title, seenAt: null }); return reply({ perk: perks[0] }); }
+      return reply({ scoreboard: { ...BOARD_V2, game: { ...game, perks: [...perks] } } });
+    });
+    render(<ScoreboardPreview />);
+    await screen.findByRole('option', { name: 'Sample Alpha' });
+    fireEvent.change(screen.getByLabelText('Technician'), { target: { value: 'tech-1' } });
+    fireEvent.change(await screen.findByLabelText('Perk'), { target: { value: 'New boots' } });
+    press('Send');
+    expect(await screen.findByText('New boots')).toBeInTheDocument();
+    expect(screen.getByText('Perk sent.')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { name: 'Perks' })).toHaveLength(1);
+  });
 });

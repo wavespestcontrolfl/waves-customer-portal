@@ -123,6 +123,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/dispatch/:serviceId/status` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tech-rating-allowed` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tech-tips` | admin-dispatch |
+| GET | `/api/admin/dispatch/:serviceId/termite-treatment/fast-context` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/tree-shrub/assess-preview` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tree-shrub/fast-context` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/typed-facts` | admin-dispatch |
@@ -384,6 +385,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/review-text/setup` | tech-review-text |
 | GET | `/api/tech/rewards-scoreboard` | tech-rewards-scoreboard |
 | GET | `/api/tech/rewards-scoreboard/availability` | tech-rewards-scoreboard |
+| POST | `/api/tech/rewards-scoreboard/challenge` | tech-rewards-scoreboard |
+| POST | `/api/tech/rewards-scoreboard/perks/:perkId/seen` | tech-rewards-scoreboard |
 | GET | `/api/tech/rewards-scoreboard/year-statement` | tech-rewards-scoreboard |
 | POST | `/api/tech/services/:id/customer-pick` | tech-track |
 | POST | `/api/tech/services/:id/dictation` | tech-track |

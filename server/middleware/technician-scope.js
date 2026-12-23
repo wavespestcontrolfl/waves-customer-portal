@@ -234,6 +234,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // A technician's own rewards scoreboard (GATE_TECH_REWARDS_SCOREBOARD, owner 2026-11-20, Tech Rewards Plan D5-4). The router
   // reads only req.technicianId and refuses any other id with 403. Under the board, their own yearly pay statement (D5-6).
   { bucket: 'pay-growth', methods: READ, pattern: /^\/api\/tech\/rewards-scoreboard(\/availability|\/year-statement)?$/ },
+  // Their own weekly challenge pick and their own perk pop-up (owner 2026-12-22). The router pins both to the caller.
+  { bucket: 'pay-growth', methods: ['POST'], pattern: /^\/api\/tech\/rewards-scoreboard\/(challenge|perks\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/seen)$/i },
 
   // Knowledge base: read, and ask. Never write, verify, or run paid jobs.
   { bucket: 'knowledge-read', methods: READ, pattern: /^\/api\/admin\/kb(\/[^/]+)?$/ },

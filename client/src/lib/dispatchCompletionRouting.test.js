@@ -248,7 +248,8 @@ describe("the invoiced-visit gate on every sheet rule", () => {
     lawn_reservice: { ...base, lawnReserviceFastCompleteEnabled: true, completionProfile: { category: "lawn_care", serviceKey: "lawn_re_service", findingsType: "one_time_lawn_treatment" } },
     tree_shrub: { ...base, treeShrubFastCompleteEnabled: true, completionProfile: { category: "lawn_care", findingsType: "tree_shrub" } },
   };
-  const SHEET = { pest: "pest", specialty_typed: "pest", specialty_lane: "pest", lawn: "lawn", lawn_reservice: "lawn_reservice", tree_shrub: "tree_shrub" };
+  FIXTURES.termite_treatment = { ...base, completionProfile: { category: "termite", serviceKey: "termite_trenching", findingsType: "termite_treatment" } };
+  const SHEET = { termite_treatment: "termite_treatment", pest: "pest", specialty_typed: "pest", specialty_lane: "pest", lawn: "lawn", lawn_reservice: "lawn_reservice", tree_shrub: "tree_shrub" };
   const MARKERS = {
     completionInvoiceAlreadySent: true,
     checkoutInvoiceId: "inv-fixture",
@@ -284,6 +285,29 @@ describe("the invoiced-visit gate on every sheet rule", () => {
       expect(fastCompleteSheetFor({ ...invoiced, status: "completed" }), name).toBeNull();
     }
     expect(fastCompleteSheetFor({ ...FIXTURES.lawn_reservice, completionInvoiceAlreadySent: true, invoicedVisitFastCompleteEnabled: true, visitId: "v1" })).toBeNull();
+  });
+});
+
+describe("the termite treatment short form (owner 2026-12-23)", () => {
+  const termite = (overrides = {}, profile = {}) => ({
+    id: "svc", status: "confirmed", propertyId: "prop-1", ...overrides,
+    completionProfile: { category: "termite", serviceKey: "termite_trenching", findingsType: "termite_treatment", ...profile },
+  });
+
+  it("takes trenching, liquid, foam and spot visits", () => {
+    for (const serviceKey of ["termite_liquid", "termite_trenching", "termite_spot_treatment", "foam_drill", "foam_recurring"]) {
+      expect(fastCompleteSheetFor(termite({}, { serviceKey })), serviceKey).toBe("termite_treatment");
+    }
+  });
+
+  it("leaves pre-treats, WDO, the slab certificate and grouped, project or companion visits on the full form", () => {
+    for (const profile of [
+      { serviceKey: "termite_pretreatment" }, { serviceKey: "wdo_inspection", findingsType: "wdo_inspection" },
+      { serviceKey: "termite_slab_pretreat", findingsType: null }, { companions: [{ type: "cockroach" }] }, { projectBacked: true },
+    ]) expect(fastCompleteSheetFor(termite({}, profile)), JSON.stringify(profile)).toBeNull();
+    for (const row of [{ visitId: "v1" }, { linkedProject: { id: "p" } }, { status: "completed" }]) {
+      expect(fastCompleteSheetFor(termite(row)), JSON.stringify(row)).toBeNull();
+    }
   });
 });
 

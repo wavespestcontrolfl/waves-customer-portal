@@ -1,0 +1,236 @@
+// client/src/lib/termite-short-form.js
+//
+// What the termite treatment short form works out for the technician: the mix
+// math, the typed record it sends, and the few facts it reads from the note
+// (termite type, evidence, areas treated). The note is read on the phone with
+// plain phrases, never a paid AI call, and only what the tech plainly wrote is
+// kept: a denied, doubtful or unclear mention stays blank. Everything read is
+// shown on the sheet and can be tapped off.
+import shortForm from '../../../shared/termite-short-form.json';
+import { lookupPretreatProduct } from './termitePretreatRates';
+import { submittedAmount } from './measure-units';
+import { hasAmount } from './fast-complete-products';
+import { termiteRecordFromVisit } from './typed-findings-rules';
+
+export const TERMITE_FINDINGS_TYPE = 'termite_treatment';
+export const isTermiteShortFormKey = (key) => Object.hasOwn(shortForm.serviceKeys, String(key || ''));
+
+// The work, as the tech taps it. `method` is the typed form's treatment_method,
+// `application` the way a product with no way of its own went down
+// (trench and rod is a soil treatment, as the termite protocol records it).
+export const WORK_CHOICES = [
+  { value: 'trench', label: 'Trench or rod', method: 'Trenching', application: 'soil_drench' },
+  { value: 'foam', label: 'Foam or drill', method: 'Foam / void injection', application: 'foam' },
+  { value: 'spot', label: 'Spot treatment', method: 'Spot treatment', application: 'spot_treatment' },
+  { value: 'wood', label: 'Wood treatment', method: 'Wood treatment', application: 'wood_spray' },
+];
+const workOf = (value) => WORK_CHOICES.find((choice) => choice.value === value) || WORK_CHOICES[0];
+
+// The termite protocol's products (server/config/protocols.json), shown as tiles.
+export const PROTOCOL_PRODUCTS = [
+  { name: /^termidor sc\b/i, where: 'Trench and rod' },
+  { name: /^termidor foam\b/i, where: 'Walls and voids' },
+  { name: /^bora-?care\b/i, where: 'Bare wood' },
+];
+
+/**
+ * How a product is measured and how strong it goes on: `mix` is a concentrate
+ * recorded by the gallons of finished mix (`ozPerGal`), `foam` and `wood` are
+ * recorded by the amount used. `strength` is '' when the app does not know it,
+ * and the sheet then asks.
+ */
+export function termiteProductKind(product) {
+  const name = String(product?.name || '');
+  const rate = lookupPretreatProduct(name);
+  if (rate?.kind === 'soil_liquid' && rate.concentrateOzPerGal) {
+    return { kind: 'mix', ozPerGal: rate.concentrateOzPerGal, strength: `${Number(rate.concentrationPct)}%` };
+  }
+  if (rate?.kind === 'wood_treatment') return { kind: 'wood', strength: '1:1 mix' };
+  // A ready-to-use foam goes on at the strength in the can, as the catalog lists it.
+  if (/\bfoam\b/i.test(name)) return { kind: 'foam', strength: /\d*\.?\d+\s*%/.exec(String(product?.active_ingredient || ''))?.[0] || '' };
+  return { kind: 'other', strength: '' };
+}
+
+const round2 = (value) => Math.round(value * 100) / 100;
+export const strengthOf = (row) => row.info.strength || String(row.strength || '').trim();
+export const epaOf = (row) => String(row.product?.epa_reg_number || row.epa || '').trim();
+
+/** What the record gets for one row: a mix's ounces come from its gallons. */
+export function rowAmount(row) {
+  if (row.info.kind !== 'mix') return hasAmount(row) ? submittedAmount(row.totalAmount, row.amountUnit) : null;
+  const gallons = Number(row.gallons);
+  return gallons > 0 ? { totalAmount: round2(gallons * row.info.ozPerGal), amountUnit: 'fl_oz' } : null;
+}
+
+function rowApplication(row, work) {
+  if (row.info.kind === 'foam') return 'foam';
+  if (row.info.kind === 'wood') return 'wood_spray';
+  // A liquid injected through drill holes is placed at spots, not foamed.
+  if (row.info.kind === 'mix' && work === 'foam') return 'spot_treatment';
+  return workOf(work).application;
+}
+
+function treatmentMethod({ work, rows, heard }) {
+  if (work === 'trench' && heard.rodding) return 'Rodding';
+  if (work === 'foam' && rows.every((row) => row.info.kind === 'mix')) return 'Drill-and-inject';
+  return workOf(work).method;
+}
+
+// "0.06%", or "0.06% (Termidor SC); 0.005% (Termidor Foam)" with several products.
+function strengthText(rows) {
+  if (rows.length === 1) return strengthOf(rows[0]);
+  return rows.map((row) => `${strengthOf(row)} (${row.name})`).join('; ');
+}
+
+/** The typed termite_treatment record. Anything the tech did not say is left out. */
+export function termiteFindings({ work, rows, feet, notice, heard }) {
+  const record = termiteRecordFromVisit({
+    products: rows.map((row) => ({
+      productId: row.productId, name: row.name, ...rowAmount(row),
+      ...(row.info.kind === 'mix' ? { rateUnit: 'fl_oz/gal', carrierGallons: row.gallons, carrierGallonsManual: true } : {}),
+    })),
+    catalog: rows.map((row) => ({ id: row.productId, epa_reg_number: epaOf(row) })),
+    tracedFeet: work === 'trench' ? feet : null,
+  });
+  return {
+    ...Object.fromEntries(Object.entries(record).map(([key, entry]) => [key, entry.value])),
+    treatment_method: treatmentMethod({ work, rows, heard }),
+    percent_solution: strengthText(rows),
+    posted_notice: notice,
+    ...(heard.termite ? { target_termite: heard.termite } : {}),
+    ...(heard.evidence.length ? { termite_evidence: heard.evidence.join(', ') } : {}),
+    ...(heard.areas.length ? { areas_treated: heard.areas.join(', ') } : {}),
+  };
+}
+
+export function termiteProducts({ work, rows, feet, heard }) {
+  const known = heard.termite && heard.termite !== UNKNOWN_TYPE;
+  return rows.map((row) => {
+    const applicationMethod = rowApplication(row, work);
+    return {
+      productId: row.productId,
+      applicationMethod,
+      ...rowAmount(row),
+      ...(row.info.kind === 'mix' ? { rate: row.info.ozPerGal, rateUnit: 'fl_oz/gal' } : {}),
+      applicationArea: heard.areas.join(', '),
+      targets: known ? [heard.termite] : [],
+      ...(applicationMethod === 'soil_drench' ? { areaValue: Number(feet), areaUnit: 'linear_ft' } : {}),
+    };
+  });
+}
+
+// ── the note ────────────────────────────────────────────────────────────────
+const UNKNOWN_TYPE = 'Unknown / preventive';
+const PREVENTIVE_EVIDENCE = 'Preventive treatment — no activity observed';
+const PREVENTIVE = /\bprevent(?:at)?ive\b/i;
+
+const TERMITE_TYPES = [
+  ['Formosan subterranean termites', /\bformosans?\b/i],
+  ['Subterranean termites', /\bsubterraneans?\b/i],
+  ['Drywood termites', /\bdry\s?woods?\b/i],
+];
+const EVIDENCE = [
+  ['Live termites observed', /\blive\s+termites?\b/i],
+  ['Active shelter tubes', /\b(?:active|live)\s+(?:mud\s+|shelter\s+)?(?:tubes?|tubing)\b/i],
+  ['Inactive shelter tubes', /\b(?:inactive|old|dead|dry|abandoned)\s+(?:mud\s+|shelter\s+)?(?:tubes?|tubing)\b/i],
+  ['Wood damage observed', /\b(?:wood|termite)\s+damage\b|\bdamaged\s+(?:wood|studs?|framing|trim|baseboards?)\b/i],
+  ['Swarmers / discarded wings', /\bswarmers?\b|\bdiscarded\s+wings\b/i],
+  ['Frass / pellets', /\bfrass\b|\bpellets\b/i],
+  ['Previous treatment evidence', /\b(?:previous|prior|old)\s+(?:termite\s+)?(?:treatment|drill\s+holes?)\b/i],
+];
+const AREAS = [
+  ['Foundation perimeter', /\bfoundation\b|\b(?:around|whole|entire)\s+(?:the\s+)?(?:whole\s+|entire\s+)?(?:house|home|structure|building)\b/i],
+  ['Exterior perimeter', /\bexterior\s+perimeter\b/i],
+  ['Garage / slab edge', /\bgarage\b|\bslab\s+edge\b/i],
+  ['Interior slab penetrations', /\bslab\s+penetrations?\b/i],
+  ['Plumbing penetrations', /\bplumbing\b|\bbath\s+traps?\b/i],
+  ['Expansion joints', /\bexpansion\s+joints?\b/i],
+  ['Wall void', /\bwall\s+voids?\b/i],
+  ['Attic framing', /\battic\b/i],
+  ['Crawlspace', /\bcrawl\s?space\b/i],
+  ['Exposed wood framing', /\b(?:exposed|bare)\s+(?:wood|framing)\b/i],
+];
+const DENIED_BEFORE = /\b(?:no|not|none|never|without|didn['’]?t|don['’]?t|doesn['’]?t|isn['’]?t|wasn['’]?t|weren['’]?t|couldn['’]?t|can['’]?t|cannot|unable|possibl[ey]|maybe|might|may|unsure|could|if|except|skipped|instead)\b/i;
+// Work advised, planned or done on another day is not this visit's.
+const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan\w*|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already)\b/i;
+const LOOKED_FOR = /\b(?:check\w*|look\w*|watch\w*|monitor\w*|inspect\w*|explain\w*|discuss\w*|report\w*|concern\w*)\b/i;
+const DENIED_AFTER = /\b(?:not|ruled\s+out|weren['’]?t|wasn['’]?t|couldn['’]?t|can['’]?t|skipped|next\s+(?:visit|time))\b/i;
+// Past tense only: "treating the attic" may be advice.
+const TREATED = /\b(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied)\b/i;
+const OBSERVED = /\b(?:saw|seen|found|noted|noticed|tubes?|tubing|damaged?|swarmers?|frass|pellets|live|activity|evidence)\b/i;
+
+const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
+// A clause that opens with its own verb starts a new statement, so an earlier "no" does not reach it.
+const NEW_STATEMENT = /^\s*(?:(?:and|then|also|i|we)\s+)*(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied|saw|found|noted|noticed|prevent)/i;
+
+// "No live termites, frass, or wood damage" denies all three: a denial carries
+// along the commas until "but" or a new statement. A doubtful one stays blank.
+function clausesOf(sentence) {
+  return sentence.split(/\bbut\b|\bhowever\b|\bthough\b/i).flatMap((part) => {
+    let denied = false;
+    return part.split(',').map((clause) => {
+      const carried = denied && !NEW_STATEMENT.test(clause);
+      denied = carried || DENIED_BEFORE.test(clause);
+      return carried ? `no ${clause}` : clause;
+    });
+  });
+}
+
+// A phrase the clause states plainly about today: found, and not denied, doubtful,
+// advised, only looked for, or from another day.
+function states(clause, phrase) {
+  const match = phrase.exec(clause);
+  if (!match) return false;
+  const before = clause.slice(0, match.index);
+  const after = clause.slice(match.index + match[0].length);
+  // "Live termites and will return" is still about today.
+  const about = `${before} ${after.split(/\b(?:and|then|so)\b/i)[0]}`;
+  return ![DENIED_BEFORE.test(before), DENIED_AFTER.test(after), OTHER_DAY.test(about), LOOKED_FOR.test(before)].includes(true);
+}
+const namesStated = (clauses, list) => list.filter(([, phrase]) => clauses.some((clause) => states(clause, phrase))).map(([name]) => name);
+
+// Another place in a list ("treated the attic, the garage and back crawlspace"):
+// nothing but the place and small words. Any other action is not a list item.
+const LIST_WORDS = /\b(?:the|a|an|or|also|both|all|of|in|on|at|to|around|along|front|back|rear|sides?|left|right|north|south|east|west|interior|exterior|perimeter|framing|areas?)\b/gi;
+const isPlaceOnly = (part) => !/\w/.test(AREAS.reduce((rest, [, phrase]) => rest.replace(phrase, ' '), part).replace(LIST_WORDS, ' '));
+
+// The parts of the note that say where the tech treated: a part with its own
+// "treated", or a bare place listed after one. Inspecting, seeing, advising or
+// planning is not treating, so "Trenched the house, inspected the attic" leaves
+// the attic out.
+function treatedClauses(note) {
+  return sentencesOf(note).flatMap((sentence) => {
+    let listing = false;
+    return clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then|after|before|while|when|where)\b/i)).filter((part) => {
+      const treated = TREATED.test(part) && !OTHER_DAY.test(part);
+      const counts = treated ? !OBSERVED.test(part) : listing && isPlaceOnly(part);
+      listing = treated ? !DENIED_BEFORE.test(part) : counts;
+      return counts;
+    });
+  });
+}
+
+function termiteTypeIn(note, clauses) {
+  const stated = namesStated(clauses, TERMITE_TYPES);
+  // "Formosan subterranean" names one type, not two.
+  const types = stated.filter((name) => name !== 'Subterranean termites' || !stated.includes('Formosan subterranean termites'));
+  if (types.length === 1) return types[0];
+  // Two types, or one mentioned only to deny or doubt it, is the tech's to settle.
+  const mentioned = TERMITE_TYPES.some(([, phrase]) => phrase.test(note));
+  return !mentioned && clauses.some((clause) => states(clause, PREVENTIVE)) ? UNKNOWN_TYPE : '';
+}
+
+/** `{ termite, evidence, areas, rodding }` as the note plainly states them; `off` holds what the tech tapped off. */
+export function readTermiteNote(note, off = new Set()) {
+  const text = String(note || '');
+  const clauses = sentencesOf(text).flatMap(clausesOf);
+  const evidence = namesStated(clauses, EVIDENCE);
+  if (!evidence.length && PREVENTIVE.test(text) && /\bno\s+(?:live\s+|active\s+|signs?\s+of\s+)?(?:termites?|activity)\b/i.test(text)) evidence.push(PREVENTIVE_EVIDENCE);
+  const termite = termiteTypeIn(text, clauses);
+  return {
+    termite: off.has(termite) ? '' : termite,
+    evidence: evidence.filter((name) => !off.has(name)),
+    areas: namesStated(treatedClauses(text), AREAS).filter((name) => !off.has(name)),
+    rodding: clauses.some((clause) => states(clause, /\brod(?:ded|ding)\b/i)) && !/\btrench/i.test(text),
+  };
+}

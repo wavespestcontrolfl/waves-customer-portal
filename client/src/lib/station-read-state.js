@@ -93,10 +93,12 @@ export const READ_VIEW = {
   },
 };
 
-// The card's one summary line: the registry first, then the read.
-export function stationSummary({ registryState, hold, readStatus, count, flagged }) {
+// The card's one summary line: the registry first, then the read. `inspected` is what
+// an inspection only says instead of "all OK", once the stations are known.
+export function stationSummary({ registryState, hold, readStatus, count, flagged, inspected }) {
   if (registryState === 'loading') return 'Loading the stations…';
-  return hold || READ_VIEW[readStatus].summary({ count, flagged });
+  const view = READ_VIEW[readStatus];
+  return hold || (view.known && inspected) || view.summary({ count, flagged });
 }
 
 // What the sheet says when a read did not succeed, by the server's detail.

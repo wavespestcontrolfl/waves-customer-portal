@@ -64,7 +64,7 @@ describe("ProtocolPanel mix previews", () => {
     expect(screen.queryByRole('dialog', { name: 'Service SOP' })).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Service Protocol' })).toBeVisible();
     expect(opener).toHaveFocus();
-    fireEvent.click(screen.getByRole('button', { name: 'View product checks and mixing amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Job', exact: true }));
     expect(screen.getByText('Tank')).toBeVisible();
   });
 

@@ -42,7 +42,7 @@
 // Context, visit identity and the catalog come from GET
 // /admin/dispatch/:id/tree-shrub/fast-context (404 {enabled:false} when the
 // gate is off: this visit then needs the full form).
-import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import { bedFeedCountyLimitLine, bedFeedRatePer1000 } from '../../lib/bed-feed-rate';
 import useModalFocus from '../../hooks/useModalFocus';
@@ -50,9 +50,8 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
-import { prepareCompletionPhoto } from '../../lib/completion-photo';
 import VisitPhotoReview from './VisitPhotoReview';
-import { clearGuidedPhotoQueue, loadGuidedPhotoState, removeGuidedSlot, saveGuidedPhoto } from '../../lib/photo-local-queue';
+import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
 import {
   UNIT_CHOICES, amountText, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
@@ -134,12 +133,6 @@ function lastPalmsFrom(data) {
   const large = data.lastPalms.large == null ? null : Number(data.lastPalms.large);
   return { count, large: Number.isInteger(large) && large >= 0 ? large : null };
 }
-
-const shortDate = (iso) => {
-  const date = iso ? new Date(iso) : null;
-  if (!date || Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' });
-};
 
 const flagsOf = (product) => product?.tsFlags || {};
 
@@ -615,24 +608,6 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
   );
 }
 
-const VisitPhotoIdentityContext = createContext(null);
-
-function buildVisitPhotoIdentity(service, ctx, operatorId) {
-  return {
-    customerId: String(ctx?.visit?.customerId || service?.customerId || '').trim(),
-    propertyId: String(ctx?.visit?.propertyId || service?.propertyId || '').trim(),
-    operatorId: String(operatorId || '').trim(),
-  };
-}
-
-function GuidedQueueClearer({ serviceId, response }) {
-  useEffect(() => {
-    if (Number(response?.completionPhotoUpload?.failed) > 0) return;
-    clearGuidedPhotoQueue(serviceId).catch(() => {});
-  }, [serviceId, response]);
-  return null;
-}
-
 function SheetBody({ service, operatorId, request, ctx, submission, locked, dictationPending, onDictationPending, onCompleted, onFullForm, isMobile, onWrapChecking, collectOnSheet, onPaymentOpen }) {
   const visitIdentity = useMemo(() => buildVisitPhotoIdentity(service, ctx, operatorId), [service, ctx, operatorId]);
   if (submission.done) {
@@ -806,11 +781,6 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   );
 }
 
-function parseDispatchServiceId(base) {
-  const parts = String(base || '').split('/');
-  return parts[1] === 'admin' && parts[2] === 'dispatch' && parts[3] && parts[3] !== 'undefined' ? parts[3] : '';
-}
-
 // The photo read: a paid call, so it runs only when the tech taps Analyze. Any
 // photo change drops the read and its tiles: the signature pins the exact
 // photo set.
@@ -859,71 +829,9 @@ function usePhotoRead({ base, request, list }) {
 // slot key -> prepared photo; `list` is the photos in slot order, the order
 // the server scores and records them.
 function usePhotoSlots({ base, request }) {
-  const serviceId = parseDispatchServiceId(base);
-  const visitIdentity = useContext(VisitPhotoIdentityContext);
-  const [slots, setSlots] = useState({});
-  const [busyKeys, setBusyKeys] = useState(() => new Set());
-  const [errors, setErrors] = useState({});
-  const list = useMemo(
-    () => PHOTO_SLOTS.filter((slot) => slots[slot.key]).map((slot) => ({ ...slots[slot.key], slotKey: slot.key })),
-    [slots],
-  );
-
-  const setPhoto = useCallback((key, photo) => {
-    setSlots((prev) => {
-      const next = { ...prev };
-      if (photo) next[key] = photo;
-      else delete next[key];
-      return next;
-    });
-  }, []);
-  const setSlotBusy = useCallback((key, isBusy) => {
-    setBusyKeys((prev) => {
-      const next = new Set(prev);
-      if (isBusy) next.add(key);
-      else next.delete(key);
-      return next;
-    });
-  }, []);
-  const addPhoto = useCallback(async (key, file) => {
-    setErrors((prev) => ({ ...prev, [key]: '' }));
-    setSlotBusy(key, true);
-    try {
-      const prepared = await prepareCompletionPhoto(file);
-      setPhoto(key, prepared);
-      if (serviceId) {
-        await saveGuidedPhoto(serviceId, { id: `${key}-${Date.now()}`, slot: key, data: prepared.data, name: prepared.name, capturedAt: prepared.capturedAt }, visitIdentity).catch(() => {});
-      }
-    } catch (err) {
-      setErrors((prev) => ({ ...prev, [key]: err?.message || 'Could not prepare that photo.' }));
-    }
-    setSlotBusy(key, false);
-  }, [setPhoto, setSlotBusy, serviceId, visitIdentity]);
-
-  const loading = busyKeys.size > 0;
-  // Photos taken before the sheet was closed or the phone reloaded come back.
-  useEffect(() => {
-    let live = true;
-    if (serviceId) {
-      loadGuidedPhotoState(serviceId, visitIdentity).then(({ photos: saved }) => {
-        if (!live) return;
-        setSlots((prev) => {
-          // Only empty slots fill: an unchanged set keeps its photo read.
-          const missing = saved.filter((photo) => SLOT_KEYS.has(photo.slot) && photo.data && !prev[photo.slot]);
-          if (!missing.length) return prev;
-          return { ...prev, ...Object.fromEntries(missing.map((photo) => [photo.slot, { data: photo.data, name: photo.name || `${photo.slot}.jpg`, capturedAt: photo.capturedAt || null }])) };
-        });
-      }).catch(() => {});
-    }
-    return () => { live = false; };
-  }, [serviceId, visitIdentity]);
-
-  const clearPhoto = useCallback((key) => {
-    setPhoto(key, null);
-    if (serviceId) removeGuidedSlot(serviceId, key, visitIdentity).catch(() => {});
-  }, [setPhoto, serviceId, visitIdentity]);
-  const read = usePhotoRead({ base, request, list });
-  return { slots, list, busy: loading, busyKeys, errors, addPhoto, clearPhoto, ...read };
+  const photos = usePhotoSlotState({ base, slots: PHOTO_SLOTS });
+  const read = usePhotoRead({ base, request, list: photos.list });
+  return { ...photos, ...read };
 }
 
 function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
@@ -969,68 +877,6 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
         </div>
       )}
     </section>
-  );
-}
-
-function PhotoSlot({ slot, photo, last, busy, error, locked, onFile, onClear }) {
-  const inputRef = useRef(null);
-  // An expired or broken link shows nothing rather than a broken image.
-  const [lastBroken, setLastBroken] = useState(false);
-  const captionId = useId();
-  const when = slot.required ? 'Required' : 'Optional';
-  return (
-    <div className="tech-ts-slot">
-      <div className="tech-ts-slot-row">
-        <div className="tech-ts-slot-text">
-          <p className="tech-ts-slot-label">{`${slot.label} · ${photo ? 'Added' : when}`}</p>
-          <p id={captionId} className="tech-visit-muted">{slot.caption}</p>
-        </div>
-        <Button
-          type="button"
-          variant="secondary"
-          className="tech-visit-action"
-          aria-label={`${photo ? 'Retake' : 'Add'} ${slot.label} photo`}
-          aria-describedby={captionId}
-          loading={busy}
-          disabled={locked || busy}
-          onClick={() => inputRef.current?.click()}
-        >
-          {photo ? 'Retake' : 'Add'}
-        </Button>
-      </div>
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/*"
-        className="sr-only"
-        tabIndex={-1}
-        aria-label={`${slot.label} photo file`}
-        disabled={locked}
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          event.target.value = '';
-          if (file) onFile(file);
-        }}
-      />
-      {(photo || (last && !lastBroken)) && (
-        <div className="tech-ts-slot-pair">
-          {last && !lastBroken && (
-            <figure className="tech-ts-slot-figure">
-              <img className="tech-ts-slot-image" src={last.url} alt={`${slot.label}, last visit`} loading="lazy" onError={() => setLastBroken(true)} />
-              <figcaption className="tech-visit-muted">{`Last time${shortDate(last.takenAt) ? ` · ${shortDate(last.takenAt)}` : ''}`}</figcaption>
-            </figure>
-          )}
-          {photo && (
-            <figure className="tech-ts-slot-figure">
-              <img className="tech-ts-slot-image" src={photo.data} alt={`${slot.label} photo`} />
-              <figcaption className="tech-visit-muted">Today</figcaption>
-              <button type="button" className="tech-ts-slot-remove" aria-label={`Remove ${slot.label} photo`} disabled={locked || busy} onClick={onClear}><span aria-hidden="true">×</span></button>
-            </figure>
-          )}
-        </div>
-      )}
-      {error && <p className="tech-visit-warning" role="alert">{error}</p>}
-    </div>
   );
 }
 

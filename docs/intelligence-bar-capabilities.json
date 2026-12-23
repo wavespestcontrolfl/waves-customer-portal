@@ -16918,7 +16918,7 @@
       "module": "InventoryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 2438,
+        "line": 1937,
         "handler": "ProductsTab"
       },
       "operation": {
@@ -16927,7 +16927,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "MJO9e5G1_bWS4RSHHg2Zg-z2E7NWpe3-CbSum7McEkQ",
+      "reviewedFingerprint": "0Q3TybUFaiv5lApBkr_d1mGj9qw9TiljQv5qDpF7HL0",
       "tools": [],
       "evidence": [
         "server/tests/admin-inventory-list-search.test.js",
@@ -16935,7 +16935,7 @@
         "client/src/pages/admin/InventoryPage.product-search.test.jsx"
       ],
       "exception": {
-        "review": "Admin audit 2026-12-19 (Inventory lane): request and route traced in-session against server/routes/admin-inventory.js GET / (requireTechOrAdmin; a technician gets tech_selectable products with prices, SKU and vendor removed, and the search reads neither SKU nor vendor for them). The request dropped the category parameter and may name a linked product.",
+        "review": "Admin audit 2026-12-19 (Inventory lane): request and route traced in-session against server/routes/admin-inventory.js GET / (requireTechOrAdmin; a technician gets tech_selectable products with prices, SKU and vendor removed, and the search reads neither SKU nor vendor for them). The request dropped the category parameter and may name a linked product. 2026-12-23: it also asks for product pictures (photos=1), which adds photoUrl to each row and changes nothing else.",
         "reason": "Read-only product list behind the page's own search and tabs. No Intelligence Bar capability is claimed for it."
       }
     },

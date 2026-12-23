@@ -164,7 +164,7 @@ function spotFlagConfig({ spotFlagEnabled, reviewMarker, fieldFindingContext, se
   };
 }
 
-export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, customerConcern, omitAutoTiming, noPayLink, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
+export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, customerConcern, omitAutoTiming, noPayLink, notBilled, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
   const enabled = gate === true;
   const requestRef = useRef(request);
   requestRef.current = request;
@@ -179,7 +179,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   const onCheckingRef = useRef(onChecking); onCheckingRef.current = onChecking;
   useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; onCheckingRef.current?.(false); }; }, []);
 
-  const billing = wrapUpBilling(service);
+  const billing = wrapUpBilling(service, notBilled);
   const concern = completionReviewSuppressionReason({ customerConcernInteraction: customerConcern });
   const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, ...initialReentryOverrides(service) });
   const nextVisit = useNextVisit({ enabled, customerId: service?.customerId || service?.routedCustomerId, requestRef });
