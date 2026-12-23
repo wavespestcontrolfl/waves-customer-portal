@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useMemo } from "react";
+import AdminLink from "../../components/admin/AdminLink";
 import { Badge, Button, buttonStyles, Card as UiCard, UiSurface } from "../../components/ui";
 import AdsHealthCard from "../../components/admin/AdsHealthCard";
 import AdsResultsCard from "../../components/admin/AdsResultsCard";
@@ -40,12 +41,12 @@ function SyncHealthNotice({ loadErrors }) {
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
         <span>Ad platform connections and sync status live in Settings &gt; Integrations.</span>
-        <a
+        <AdminLink
           href="/admin/settings?tab=integrations&category=ads"
           className="font-medium text-[var(--waves-ocean)] underline"
         >
           Open Integrations
-        </a>
+        </AdminLink>
       </div>
     </div>
   );
@@ -348,9 +349,9 @@ function CallMatchingRow({ onOpenCallBridge }) {
       {onOpenCallBridge ? (
         <Button variant="ghost" onClick={onOpenCallBridge}>Open call matching</Button>
       ) : (
-        <a href="/admin/ppc?tab=call-bridge" className={buttonStyles({ variant: "ghost", density: "comfortable" })}>
+        <AdminLink href="/admin/ppc?tab=call-bridge" className={buttonStyles({ variant: "ghost", density: "comfortable" })}>
           Open call matching
-        </a>
+        </AdminLink>
       )}
     </UiCard>
   );

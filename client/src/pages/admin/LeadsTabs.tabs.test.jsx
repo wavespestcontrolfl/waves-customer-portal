@@ -54,7 +54,7 @@ describe('Quotes tab row', () => {
     vi.stubGlobal('innerWidth', width);
     mount();
     await screen.findByRole('button', { name: 'QA Prospect' });
-    expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Leads', 'Follow-Up', 'Estimates', 'Sources', 'Analytics']);
+    expect(tabs().getAllByRole('button').map((tab) => tab.textContent)).toEqual(['Leads', 'Followup', 'Estimates', 'Sources']);
     expect(tabs().getByRole('button', { name: 'Leads' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('button', { name: /Work queue|Tools|Filters/ })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Lead tools' })).toBeNull();
@@ -63,10 +63,10 @@ describe('Quotes tab row', () => {
   it('keeps the chosen part in the address, so Back returns to the list', async () => {
     mount('?leadSearch=mosquito');
     await screen.findByRole('button', { name: 'QA Prospect' });
-    fireEvent.click(tabs().getByRole('button', { name: 'Follow-Up' }));
+    fireEvent.click(tabs().getByRole('button', { name: 'Followup' }));
     expect(await screen.findByTestId('hot-click-row-lead-qa')).toBeInTheDocument();
     expect(Object.fromEntries(route())).toEqual({ tab: 'leads', leadsTab: 'followup', leadSearch: 'mosquito' });
-    expect(tabs().getByRole('button', { name: 'Follow-Up' })).toHaveAttribute('aria-current', 'page');
+    expect(tabs().getByRole('button', { name: 'Followup' })).toHaveAttribute('aria-current', 'page');
     expect(tabs().getByRole('button', { name: 'Leads' })).not.toHaveAttribute('aria-current');
     fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
     expect(await screen.findByRole('searchbox', { name: 'Search' })).toHaveValue('mosquito');
@@ -75,7 +75,7 @@ describe('Quotes tab row', () => {
   it.each(['?tab=leads&leadsTab=followup&lead=lead-qa', '?followup=1'])('opens a Follow-Up link on Follow-Up, and Leads then shows the whole list: %s', async (link) => {
     mount(link);
     expect(await screen.findByTestId('hot-click-row-lead-qa')).toBeInTheDocument();
-    expect(tabs().getByRole('button', { name: 'Follow-Up' })).toHaveAttribute('aria-current', 'page');
+    expect(tabs().getByRole('button', { name: 'Followup' })).toHaveAttribute('aria-current', 'page');
     expect(queueCalls()).toHaveLength(0);
     fireEvent.click(tabs().getByRole('button', { name: 'Leads' }));
     await screen.findByRole('button', { name: 'QA Prospect' });

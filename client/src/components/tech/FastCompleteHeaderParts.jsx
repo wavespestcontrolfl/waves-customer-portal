@@ -1,3 +1,4 @@
+import AdminLink from '../admin/AdminLink';
 import React, { createContext, useContext } from 'react';
 
 // Details (owner 2026-10-09) opens the appointment details sheet: quick move, cancel, reschedule, price edit. It sits
@@ -21,7 +22,7 @@ function HeaderCustomerName({ customerName, customerId, done }) {
   const details = useContext(VisitDetailsContext);
   if (details?.open) return <VisitDetailsAction>{customerName}</VisitDetailsAction>;
   if (!done && customerId) {
-    return <a className="tech-visit-header-link" href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}>{customerName}</a>;
+    return <AdminLink className="tech-visit-header-link" href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}>{customerName}</AdminLink>;
   }
   return customerName;
 }

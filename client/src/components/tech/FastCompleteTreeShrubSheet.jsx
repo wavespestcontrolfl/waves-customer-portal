@@ -357,7 +357,7 @@ function useTreeShrubContext({ base, request, service }) {
     let active = true;
     setCtx(EMPTY_CONTEXT);
     request(`${base}/tree-shrub/fast-context`)
-      .then((data) => { if (active) setCtx(contextFrom(data, service)); })
+      .then((data) => { if (active) setCtx({ ...contextFrom(data, service), palmSizes: data?.palmSizes }); })
       .catch((err) => {
         if (!active) return;
         // 404 {enabled:false}: the gate is off for this visit.
@@ -1110,6 +1110,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
             palmCount: form?.palmCount,
             palmLarge: form?.palmLarge,
             lastPalms: ctx.lastPalms,
+            palmSizes: ctx.palmSizes,
           })}
           form={form}
           setField={setField}

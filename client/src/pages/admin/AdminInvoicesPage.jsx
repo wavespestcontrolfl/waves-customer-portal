@@ -133,6 +133,7 @@ import {
 } from "../../lib/discountStack";
 import { sendWithNoticedAmountConfirm } from "../../lib/noticedRenewalAmount";
 import useDictationPending from "../../hooks/dictationPending";
+import BoxWithTools from "../../components/admin/BoxWithTools";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const INVOICE_PAGE_SIZE = 100;
 const INVOICE_SECTIONS = [
@@ -140,7 +141,7 @@ const INVOICE_SECTIONS = [
   { key: "overdue", label: "Overdue" },
   { key: "unpaid", label: "Unpaid" },
   { key: "draft", label: "Drafts" },
-  { key: "needs_receipt", label: "Needs receipt" },
+  { key: "needs_receipt", label: "Receipts" },
   { key: "paid", label: "Paid" },
   { key: "prepaid", label: "Prepaid" },
   { key: "archived", label: "Archived" },
@@ -280,14 +281,15 @@ function NoteField({ label = "Note (optional)", value, onChange, max, rows = 2, 
 }
 function AiWriteButton({ loading, disabled, onClick, title }) {
   return (
-    <TapButton
+    <button
       type="button"
       onClick={onClick}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       title={title}
       aria-label={title}
-      className="ui-icon-action"
+      className="ui-mic u-focus-ring"
+      style={{ "--mic-size": "38px" }}
     >
       {loading ? (
         <Loader2
@@ -299,7 +301,7 @@ function AiWriteButton({ loading, disabled, onClick, title }) {
       ) : (
         <Sparkles size={20} strokeWidth={2.2} aria-hidden />
       )}
-    </TapButton>
+    </button>
   );
 }
 
@@ -7739,42 +7741,34 @@ function CreateInvoice({
                 ))}
               </div>
             )}
-            <div
-              style={{
-                position: "relative",
-              }}
-            >
+            <BoxWithTools value={notes} busy={aiNotesLoading} tools={<>
+              <AiWriteButton
+                disabled={builderBusy || dictationPending}
+                loading={aiNotesLoading}
+                onClick={handleWriteNotesWithAI}
+                title={notes.trim() ? "Rewrite with AI" : "Write with AI"}
+              />
+              <DictationButton
+                dictationContext={{ customerId: selectedCustomer?.id || editInvoice?.customer_id }}
+                disabled={builderBusy}
+                onAppend={(t) => {
+                  if (!builderBusy)
+                    setNotes((prev) => appendDictation(prev, t));
+                }}
+                title="Dictate notes"
+                size={38}
+              />
+            </>}>
               <Field className="min-w-0" label="Notes (optional)">
                 <Textarea
                   data-own-mic="true"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   rows={2}
-                  placeholder=""
-                  style={{
-                    resize: "vertical",
-                  }}
                   disabled={builderBusy}
                 />
               </Field>
-              <div className="mt-2 flex items-center justify-end gap-2">
-                <AiWriteButton
-                  disabled={builderBusy || dictationPending}
-                  loading={aiNotesLoading}
-                  onClick={handleWriteNotesWithAI}
-                  title={notes.trim() ? "Rewrite with AI" : "Write with AI"}
-                />
-                <DictationButton
-                  dictationContext={{ customerId: selectedCustomer?.id || editInvoice?.customer_id }}
-                  disabled={builderBusy}
-                  onAppend={(t) => {
-                    if (!builderBusy)
-                      setNotes((prev) => appendDictation(prev, t));
-                  }}
-                  title="Dictate notes"
-                />
-              </div>
-            </div>{" "}
+            </BoxWithTools>{" "}
           </div>{" "}
           {emailMessageEnabled && (
             <div
@@ -7782,45 +7776,34 @@ function CreateInvoice({
                 marginBottom: 14,
               }}
             >
-              <div
-                style={{
-                  position: "relative",
-                }}
-              >
+              <BoxWithTools value={emailMessage} busy={aiMessageLoading} tools={<>
+                <AiWriteButton
+                  disabled={builderBusy || dictationPending}
+                  loading={aiMessageLoading}
+                  onClick={handleWriteThankYouWithAI}
+                  title={emailMessage.trim() ? "Rewrite with AI" : "Write with AI"}
+                />
+                <DictationButton
+                  dictationContext={{ customerId: selectedCustomer?.id || editInvoice?.customer_id }}
+                  disabled={builderBusy}
+                  onAppend={(t) =>
+                    !builderBusy &&
+                    setEmailMessage((prev) => appendDictation(prev, t, 800))
+                  }
+                  title="Dictate thank-you"
+                  size={38}
+                />
+              </>}>
                 <Field className="min-w-0" label="Email message (optional)">
                   <Textarea
                     data-own-mic="true"
                     value={emailMessage}
-                    onChange={(e) =>
-                      setEmailMessage(e.target.value.slice(0, 800))
-                    }
+                    onChange={(e) => setEmailMessage(e.target.value.slice(0, 800))}
                     rows={2}
-                    style={{
-                      resize: "vertical",
-                    }}
                     disabled={builderBusy}
                   />
                 </Field>
-                <div className="mt-2 flex items-center justify-end gap-2">
-                  <AiWriteButton
-                    disabled={builderBusy || dictationPending}
-                    loading={aiMessageLoading}
-                    onClick={handleWriteThankYouWithAI}
-                    title={
-                      emailMessage.trim() ? "Rewrite with AI" : "Write with AI"
-                    }
-                  />
-                  <DictationButton
-                    dictationContext={{ customerId: selectedCustomer?.id || editInvoice?.customer_id }}
-                    disabled={builderBusy}
-                    onAppend={(t) =>
-                      !builderBusy &&
-                      setEmailMessage((prev) => appendDictation(prev, t, 800))
-                    }
-                    title="Dictate thank-you"
-                  />
-                </div>
-              </div>{" "}
+              </BoxWithTools>{" "}
               <div
                 style={{
                   marginTop: 4,

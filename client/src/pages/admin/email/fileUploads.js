@@ -2,10 +2,13 @@
 // { id, name, size }, so a reload or a scheduled send keeps it. Uploads live on the shared
 // draft session: leaving the screen does not lose one.
 import { setEmailUploads } from "../../../lib/emailDrafts";
+import { encodeJpegFile, shrinkServicePhotoFile } from "../../../utils/imageCompression";
 import { adminFetch } from "./emailApi";
 
 const MAX_BYTES = 18 * 1024 * 1024;
 const MAX_FILES = 20;
+// Fills any screen and keeps a photographed page readable, in well under half of a phone photo's size.
+const PHOTO = { maxEdge: 2048, quality: 0.82 };
 
 export const fileSize = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const slotOf = (replyId) => (replyId ? `reply:${replyId}` : "compose");
@@ -17,9 +20,11 @@ export function dropUploads(session, slot) {
   if (uploadsIn(session, slot).length) setEmailUploads(session, slot, []);
 }
 
-function overLimit(files) {
-  if (files.length > MAX_FILES) return `An email can carry up to ${MAX_FILES} files.`;
-  return files.reduce((sum, file) => sum + file.size, 0) > MAX_BYTES ? "Attachments can add up to 18 MB at most." : null;
+// A big photo, made smaller on this device. Anything else, or a photo this browser cannot open, stays as it is.
+// An iPhone's HEIC photo becomes a JPEG, which every recipient can open.
+async function smaller(file) {
+  const shrink = /^image\/hei[cf]$/i.test(file.type) ? encodeJpegFile : shrinkServicePhotoFile;
+  return (await shrink(file, PHOTO).catch(() => null)) || file;
 }
 
 async function uploadFile(file, signal) {
@@ -39,25 +44,31 @@ export default function emailFiles(session, { setReplyDraft, setComposeForm }) {
   };
   const attachFiles = async (replyId, picked) => {
     const slot = slotOf(replyId), waiting = uploadsIn(session, slot);
-    const error = overLimit([...filesOf(replyId), ...waiting.filter((entry) => !entry.error), ...picked]);
-    if (error) {
+    const live = () => uploadsIn(session, slot).filter((entry) => !entry.error);
+    if (filesOf(replyId).length + live().length + picked.length > MAX_FILES) {
+      const error = `An email can carry up to ${MAX_FILES} files.`;
       setEmailUploads(session, slot, [...waiting, { key: crypto.randomUUID(), name: picked.length > 1 ? `${picked.length} files` : picked[0].name, error }]);
       return;
     }
-    const entries = picked.map((file) => ({ key: crypto.randomUUID(), name: file.name, size: file.size, file, controller: new AbortController() }));
+    const entries = picked.map((file) => ({ key: crypto.randomUUID(), name: file.name, size: 0, file, controller: new AbortController() }));
     setEmailUploads(session, slot, [...waiting, ...entries]);
     // One at a time, so they stay in the order picked.
     for (const entry of entries) {
       const present = () => uploadsIn(session, slot).includes(entry);
       if (!present()) continue;
-      const result = await uploadFile(entry.file, entry.controller.signal);
+      const file = await smaller(entry.file);
+      if (!present()) continue;
+      // Counted from here on: only now is its size known.
+      entry.size = file.size;
+      const total = [...filesOf(replyId), ...live()].reduce((sum, { size }) => sum + size, 0);
+      const result = total > MAX_BYTES ? { error: "Attachments can add up to 18 MB at most." } : await uploadFile(file, entry.controller.signal);
       // Removed, or the draft discarded or sent, while it uploaded.
       if (!present()) continue;
       setEmailUploads(session, slot, uploadsIn(session, slot).flatMap((other) => {
         if (other !== entry) return [other];
         return result.error ? [{ key: entry.key, name: entry.name, error: result.error }] : [];
       }));
-      if (result.file) hold(replyId, [...filesOf(replyId), result.file]);
+      if (result.file) hold(replyId, [...filesOf(replyId), { ...result.file, ...(file.size < entry.file.size && { was: entry.file.size }) }]);
     }
   };
   return {

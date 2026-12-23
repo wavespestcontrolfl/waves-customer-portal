@@ -28,6 +28,7 @@ import { lazyPanel } from "../LazyPanel";
 import { useLocation } from "react-router-dom";
 import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import DictationButton from "../tech/DictationButton";
+import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import useDictationPending from "../../hooks/dictationPending";
 import { useSendToClaudeIdea, SendToClaudeButton, SendToClaudeNote, SendAnswerToClaude, useSendAnswerToClaude, pickIds } from "./SendToClaudeIdea";
 const PendingActionsCardLazy = lazyPanel(() => import("./PendingActionsCard"));
@@ -979,6 +980,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // composer, so a failed request keeps it for a retry like typed text.
   const chooseAnswer = (label) => { setPrompt(label); submit(label); };
   const choicesDisabled = loading || attachmentsLoading || dictationPending;
+  const sendSpoken = useSendWhenSpoken(() => submit(), choicesDisabled);
   const hasAnswer = Boolean(response || pendingActions.length > 0);
   // Never beside a confirmation card or a receipt, whichever request made it:
   // a legacy card retained across requests (pendingActions) or the open
@@ -1123,9 +1125,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
             addAttachments={addAttachments} onSend={() => submit()}>
             <DictationButton
               key={micKey}
-              onAppend={appendTranscript}
-              title="Tap to talk"
-              size={38}
+              onAppend={appendTranscript} onDone={sendSpoken}
+              title="Tap to talk" size={38}
               dictationContext={dictationContext}
               resendWanted={PROMPT_TAKES_WORDS}
             />

@@ -46,7 +46,7 @@ function EntryRow({ entry: e, onEdit, onVoid }) {
         <span className="inline-flex flex-wrap gap-x-3 gap-y-1">
           <Badge tone={STATUS_TONE[e.status]}>{sentenceCase(e.status)}</Badge>
           {e.approval_status === "approved" && (
-            <Badge tone="strong" title="Unlock the week in Approvals before you edit or void this entry.">Approved week</Badge>
+            <Badge tone="strong" title="Unlock the week in Timesheets before you edit or void this entry.">Approved week</Badge>
           )}
           {AUTO_CLOCK_IN_SOURCES.has(e.source) && (
             <Badge title="Clocked in automatically from truck GPS arrival" data-testid="auto-clock-in-badge">GPS clock-in</Badge>

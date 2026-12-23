@@ -106,6 +106,7 @@
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -1572,7 +1573,7 @@ function FieldCustomerContact({ svc, visit, customerId, email }) {
   return (
     <div className="tech-lawn-contact">
       {customerId
-        ? <a className="tech-lawn-name" href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}>{name}</a>
+        ? <AdminLink className="tech-lawn-name" href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}>{name}</AdminLink>
         : <div className="tech-lawn-name">{name}</div>}
       {serviceType ? (
         <VisitDetailsAction fallback={<div className="tech-visit-muted">{serviceType}</div>}>{serviceType}</VisitDetailsAction>

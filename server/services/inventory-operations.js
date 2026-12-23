@@ -209,6 +209,8 @@ const actionSchema = Joi.object({
   quantity: numeric.positive().when('action', { is: 'receive', then: Joi.number(), otherwise: Joi.forbidden() }),
   unit: Joi.string().trim().max(50).when('action', { is: 'receive', then: Joi.string(), otherwise: Joi.forbidden() }),
   note: optionalText,
+  // The schedule's minus at one: cancel only the request as that screen showed it.
+  expectedQuantity: Joi.when('action', { is: 'cancel', then: numeric.positive(), otherwise: Joi.forbidden() }),
 });
 
 function inventoryError(message, statusCode = 400, code = 'invalid_input') {
@@ -918,6 +920,7 @@ async function updateRestockRequest(requestId, raw, options = {}) {
   return db.transaction(async trx => {
     await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id');
     const request = await loadRequest(requestId, trx, true);
+    await assertAsShown(trx, request, input.expectedQuantity);
     const dispatch = require('./procurement/order-dispatch');
     const guard = await dispatch.assertManualActionAllowed(trx, requestId, input.action);
     const product = await loadProduct(request.product_id, trx, true);
@@ -970,6 +973,16 @@ async function assertCountChangeable(trx, request) {
   if (automatic) throw inventoryError('An automatic order handles this one. Change it on the Order tab.', 409, 'auto_order_amount');
 }
 
+// `shownQuantity`: the amount the screen showed, so two people changing one line never overwrite each other.
+// A screen that sends none (the Order tab's own buttons) is not held to it.
+async function assertAsShown(trx, request, shownQuantity) {
+  if (shownQuantity === undefined) return;
+  await assertCountChangeable(trx, request);
+  if (numberOrNull(request.requested_quantity) !== shownQuantity) {
+    throw inventoryError('Someone else just changed this amount. Check it and try again.', 409, 'request_changed');
+  }
+}
+
 // What an invoice brought is judged against the amount asked for (order-list-close.js), so a new amount judges it again.
 async function cameInFor(trx, request, product) {
   const { cameIn } = restockMeta(request.metadata);
@@ -979,8 +992,8 @@ async function cameInFor(trx, request, product) {
 }
 
 /**
- * Sets how many containers an open request asks for (the schedule's minus and plus). `expectedQuantity` is the amount the
- * screen showed, so two people changing one line never overwrite each other. Taking a product off the list is `cancel`.
+ * Sets how many containers an open request asks for (the schedule's minus and plus).
+ * Taking a product off the list is `cancel`, with the same `expectedQuantity`.
  */
 async function changeRestockCount(requestId, raw, options = {}) {
   const input = validated(countSchema, raw);
@@ -988,11 +1001,8 @@ async function changeRestockCount(requestId, raw, options = {}) {
   return db.transaction(async (trx) => {
     await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id');
     const request = await loadRequest(requestId, trx, true);
-    await assertCountChangeable(trx, request);
+    await assertAsShown(trx, request, input.expectedQuantity);
     const product = await loadProduct(request.product_id, trx, true);
-    if (numberOrNull(request.requested_quantity) !== input.expectedQuantity) {
-      throw inventoryError('Someone else just changed this amount. Check it and try again.', 409, 'request_changed');
-    }
     const packSizes = await loadVerifiedPackSizes(trx, [product.id]);
     const { requestedQuantity, unit } = resolveOrderSelection(product, packSizes[product.id] || null, { ...input, isAdmin: true });
     const [updated] = await trx('product_restock_requests').where({ id: requestId }).update({

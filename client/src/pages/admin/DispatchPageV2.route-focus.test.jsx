@@ -129,6 +129,25 @@ describe('DispatchPageV2 RouteFocus integration', () => {
     expect(mutatingCalls).toHaveLength(0);
   });
 
+  it('orders a low product from the current stop, and the next stop that needs it shows the order too', async () => {
+    appointments = [ACTIVE_STOP, LATER];
+    const orderSize = { key: 'pack:78:fl_oz', label: '78 fl oz', unit: 'fl_oz', amountPerUnit: 78, isPack: true };
+    const stock = [{ productId: 'taurus', name: 'Taurus SC', status: 'low', note: '20 fl oz left', order: { orderSize, onList: null, request: null } }];
+    fetch.mockImplementation(async (url) => ({ ok: true, json: async () => (String(url).includes('/job-card/readiness')
+      ? { enabled: true, visits: [ACTIVE_STOP, LATER].map(({ id }) => ({ serviceId: id, ordersReadAt: '2026-12-22T10:00:00.000Z', stock, issues: [{ kind: 'stock', status: 'low', label: 'Low stock: Taurus SC' }] })) }
+      : { alerts: [] }) }));
+    const answer = adminFetch.getMockImplementation();
+    adminFetch.mockImplementation((url, init) => (url === '/admin/inventory/restock-requests' && init?.method === 'POST'
+      ? Promise.resolve({ restockRequest: { id: 'req-1', status: 'open', source: 'admin_order_screen', unit: 'fl_oz', requested_quantity: '78', updated_at: '2026-12-22T10:00:05.000Z' } })
+      : answer(url, init)));
+    renderPage({ role: 'admin', isMobile: true });
+
+    const hero = await screen.findByTestId('route-focus');
+    fireEvent.click(await within(hero).findByRole('button', { name: 'Order Taurus SC' }));
+    await waitFor(() => expect(screen.getAllByLabelText('1 on the order list')).toHaveLength(2));
+    expect(within(hero).getAllByLabelText('1 on the order list')).toHaveLength(1);
+  });
+
   it('wires desktop View stop through editBoardVisit for admin', async () => {
     renderPage({ role: 'admin', isMobile: false });
 

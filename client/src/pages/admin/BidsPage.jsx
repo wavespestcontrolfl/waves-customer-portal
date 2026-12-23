@@ -12,8 +12,8 @@ import RestaurantProspectsPage from "./RestaurantProspectsPage";
 // One menu entry, five tabs: Open bids (Bid Desk), Bid kit, Builders, Restaurants and Mail. The tab lives in the URL
 // (?tab=kit, ?tab=builders, ?tab=restaurants or ?tab=mail; no tab = Open bids) so a link or a reload lands on the same view.
 const TABS = [
-  { key: "desk", label: "Open bids", param: null },
-  { key: "kit", label: "Bid kit", param: "kit" },
+  { key: "desk", label: "Open", param: null },
+  { key: "kit", label: "Kit", param: "kit" },
   { key: "builders", label: "Builders", param: "builders" },
   { key: "restaurants", label: "Restaurants", param: "restaurants" },
   { key: "mail", label: "Mail", param: "mail" },

@@ -126,11 +126,49 @@ describe('CompliancePage Staff authentication', () => {
     expect(
       screen.queryByText('Credentials workspace'),
     ).not.toBeInTheDocument();
-    // The unrecognized deep-link falls back to the Dashboard tab.
-    expect(screen.getByRole('button', { name: 'Dashboard' })).toHaveAttribute(
+    // The unrecognized deep-link falls back to Applications.
+    expect(screen.getByRole('button', { name: 'Applications' })).toHaveAttribute(
       'aria-current',
       'page',
     );
+  });
+
+  it.each(['', '?tab=dashboard', '?tab=log'])('shows the totals, warnings, blackout, filters, export and every record on one screen for %j', async (query) => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'tech' }));
+    const record = {
+      id: 'a1', applicationDate: '2026-12-20', productName: 'Sample Herbicide', activeIngredient: 'Example active', epaRegNumber: '000-000',
+      applicationRate: 2, rateUnit: 'oz', customerName: 'Pat Example', techName: 'Fixture tech', applicationMethod: 'broadcast',
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, json: async () => {
+      if (String(url).includes('/applications?')) return { applications: [record], total: 1 };
+      if (String(url).includes('/nitrogen-status')) return { activeBlackoutCount: 1, blackoutPeriods: [{ jurisdiction: 'manatee_county', start: '2026-06-01', end: '2026-09-30' }] };
+      return {
+        warningCount: 7, licensedTechs: 3, expiringLicenses: 2, ytdApplications: 41, uniqueProducts: 12, restrictedUseApps: 5,
+        warnings: [{ productId: 'p1', productName: 'Sample Fungicide', applied: 2, cap: 2, rollingYear: false, customerName: 'Alex Sample', customerCount: 1 }],
+      };
+    } })));
+    renderCompliance(`/admin/compliance${query}`);
+    for (const text of ['Sample Herbicide', 'Example active', '000-000', 'Pat Example', 'Fixture tech']) {
+      expect(await screen.findByText(text)).toBeInTheDocument();
+    }
+    for (const text of ['Warnings', '7', 'Licensed techs', '3', '2 expiring soon', 'YTD applications', '41', 'Unique products', '12', 'Restricted use apps', '5', 'Sample Fungicide', 'Nitrogen blackout active', /Manatee County/]) {
+      expect(screen.getAllByText(text).length).toBeGreaterThan(0);
+    }
+    expect(screen.getByRole('button', { name: 'Export for DACS' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Search applications by product')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Applications' })).toHaveAttribute('aria-current', 'page');
+    for (const name of ['Dashboard', 'Clearance', 'Scoring']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+  });
+
+  it('keeps the records and the export when the totals cannot be read', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).endsWith('/dashboard')
+      ? { ok: false, status: 500, json: async () => ({}) }
+      : { ok: true, json: async () => ({ applications: [{ id: 'a1', productName: 'Sample Herbicide' }], total: 1 }) })));
+    renderCompliance();
+    expect(await screen.findByText('Sample Herbicide')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load totals and warnings");
+    expect(screen.getByRole('button', { name: 'Export for DACS' })).toBeEnabled();
   });
 
   it('keeps application filters on the existing endpoint', async () => {
@@ -423,7 +461,7 @@ describe('CompliancePage Staff authentication', () => {
 });
 
 // UI audit F0406: a failed dashboard load is an error with a retry, never a
-// perpetual "Loading dashboard…" and never a blank dashboard of dashes.
+// perpetual "Loading totals and warnings…" and never a blank dashboard of dashes.
 describe('CompliancePage dashboard failure states', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -444,8 +482,8 @@ describe('CompliancePage dashboard failure states', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderCompliance();
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/Couldn't load the dashboard: HTTP 500/);
-    expect(screen.queryByText('Loading dashboard…')).not.toBeInTheDocument();
+    expect(alert).toHaveTextContent(/Couldn't load totals and warnings: HTTP 500/);
+    expect(screen.queryByText('Loading totals and warnings…')).not.toBeInTheDocument();
     const before = fetchMock.mock.calls.filter(([u]) => String(u).includes('/dashboard')).length;
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => {
@@ -461,7 +499,7 @@ describe('CompliancePage dashboard failure states', () => {
     }));
     renderCompliance();
     expect(await screen.findByRole('alert')).toHaveTextContent(/Failed to fetch/);
-    expect(screen.queryByText('Loading dashboard…')).not.toBeInTheDocument();
+    expect(screen.queryByText('Loading totals and warnings…')).not.toBeInTheDocument();
   });
 });
 

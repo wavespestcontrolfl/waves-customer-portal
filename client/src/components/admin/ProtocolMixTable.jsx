@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import React from "react";
 import { mixTable } from "../../lib/protocol-mix-amounts";
 import { formatGenericTag } from "../../lib/approved-product-generics";
@@ -34,7 +35,7 @@ function sprayFieldsForRow(match, spray) {
   return null;
 }
 
-function rowWarningInfo(row, products) {
+export function rowWarningInfo(row, products) {
   const liveCard = Array.isArray(products);
   const match = liveCard ? productMatchForRow(row, products) : null;
   const fields = sprayFieldsForRow(match, row?.sprayCheck);
@@ -55,64 +56,85 @@ function rowWarningInfo(row, products) {
   return parts.length ? { isHold: Boolean(fields?.isHold), text: parts.join(" · ") } : null;
 }
 
+// Two layouts from one table: stacked rows on a phone and in the stop panel (`stacked`), columns on a wide page.
+const STACKED = { table: "block", head: "hidden", body: "block", row: "block py-2", cell: "block px-3 py-0.5", label: "text-ink-secondary", none: "hidden" };
+const WIDE = {
+  table: "block md:table", head: "hidden md:table-header-group", body: "block md:table-row-group", row: "block py-2 md:table-row md:py-0",
+  cell: "block px-3 py-0.5 md:table-cell md:py-1.5", label: "text-ink-secondary md:hidden", none: "hidden md:table-cell",
+};
+
+function RowWarning({ row, products }) {
+  const warning = rowWarningInfo(row, products);
+  if (!warning) return null;
+  return (
+    <div role="alert" className={warning.isHold ? "text-alert-fg font-medium" : "text-warn-fg font-medium"}>
+      Warning: {warning.text}
+    </div>
+  );
+}
+
+// Placement and limit wording, one tap away; amounts and warnings never are.
+function RowNotes({ row }) {
+  if (!row.note && !row.limit) return null;
+  return (
+    <details className="group">
+      <summary className="cursor-pointer min-h-11 flex items-center u-focus-ring">Notes and limits<ChevronDown size={16} aria-hidden="true" className="ml-1 group-open:rotate-180" /></summary>
+      {row.note ? <div>{row.note}</div> : null}
+      {row.limit ? <div>{row.limit}</div> : null}
+    </details>
+  );
+}
+
 // The card's mix amounts: one row per product, one column per sprayer the card uses. `sprayers`: the card's own tanks
 // (Tree & Shrub), else the pest cards' three. A row's `condition` is the visit's own "only if" line.
-export default function ProtocolMixTable({ mixRates, sprayers, products = null }) {
+export default function ProtocolMixTable({ mixRates, sprayers, products = null, stacked = false }) {
   const { rows, columns } = mixTable(mixRates, sprayers);
   if (!rows.length) return null;
+  const c = stacked ? STACKED : WIDE;
   return (
     <div className="mb-3 rounded-sm border-hairline border-zinc-200 overflow-hidden">
-      <div className="text-11 font-medium u-label text-ink-tertiary px-3 py-1.5 bg-zinc-50 border-b border-hairline border-zinc-200">
+      <div className="text-14 font-medium text-ink-secondary px-3 py-1.5 bg-zinc-50 border-b border-hairline border-zinc-200">
         Mix Amounts
       </div>
-      <div className="overflow-x-auto">
-        <table className="w-full text-12 text-ink-primary">
-          <thead>
-            <tr className="text-left text-11 text-ink-tertiary">
-              <th scope="col" className="px-3 py-1.5 font-medium">Product</th>
-              {columns.map((column) => (
-                <th key={column.key} scope="col" className="px-3 py-1.5 font-medium whitespace-nowrap">{column.label}</th>
-              ))}
-              <th scope="col" className="px-3 py-1.5 font-medium">Spray volume, placement, limit</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, index) => (
-              <tr key={`${row.product}-${index}`} className="border-t border-hairline border-zinc-100 align-top">
-                <th scope="row" className="px-3 py-1.5 text-left font-normal">
-                  <div className="font-medium">
-                    {row.product}
-                    {row.generic ? <span className="font-normal text-ink-secondary">{formatGenericTag(row.generic)}</span> : null}
-                  </div>
-                  {row.condition ? <div>{row.condition}</div> : null}
-                  <div className="text-ink-tertiary">{row.where}</div>
-                </th>
-                {columns.map((column) => (
-                  <td key={column.key} className="px-3 py-1.5 font-mono u-nums whitespace-nowrap">
-                    {row.amounts[column.key] || "—"}
-                  </td>
-                ))}
-                <td className="px-3 py-1.5 text-ink-secondary">
-                  {(() => {
-                    const warning = rowWarningInfo(row, products);
-                    return warning ? (
-                      <div role="alert" className={warning.isHold ? "text-alert-fg font-medium" : "text-warn-fg font-medium"}>
-                        Warning: {warning.text}
-                      </div>
-                    ) : null;
-                  })()}
-                  {row.labelRateMissing ? <div className="text-alert-fg">Label rate not on file</div> : null}
-                  {row.dose ? <div>Dose, not a tank mix: <span className="font-mono u-nums">{row.dose}</span></div> : null}
-                  {row.spreader?.text ? <div className="font-medium text-ink-primary">{row.spreader.text}</div> : null}
-                  {row.note ? <div>{row.note}</div> : null}
-                  {row.sprayVolume ? <div>{row.sprayVolume}</div> : null}
-                  {row.limit ? <div className="text-ink-tertiary">{row.limit}</div> : null}
-                </td>
-              </tr>
+      <table className={`w-full text-14 text-ink-primary ${c.table}`}>
+        <thead className={c.head}>
+          <tr className="text-left text-ink-secondary">
+            <th scope="col" className="px-3 py-1.5 font-medium">Product</th>
+            {columns.map((column) => (
+              <th key={column.key} scope="col" className="px-3 py-1.5 font-medium whitespace-nowrap">{column.label}</th>
             ))}
-          </tbody>
-        </table>
-      </div>
+            <th scope="col" className="px-3 py-1.5 font-medium">Spray volume, placement, limit</th>
+          </tr>
+        </thead>
+        <tbody className={c.body}>
+          {rows.map((row, index) => (
+            <tr key={`${row.product}-${index}`} className={`border-t border-hairline border-zinc-100 align-top ${c.row}`}>
+              <th scope="row" className={`text-left font-normal ${c.cell}`}>
+                <div className="font-medium">
+                  {row.product}
+                  {row.generic ? <span className="font-normal text-ink-secondary">{formatGenericTag(row.generic)}</span> : null}
+                </div>
+                {row.condition ? <div>{row.condition}</div> : null}
+                <div className="text-ink-secondary">{row.where}</div>
+              </th>
+              {columns.map((column) => (
+                <td key={column.key} className={`u-nums whitespace-nowrap ${row.amounts[column.key] ? c.cell : `px-3 py-1.5 ${c.none}`}`}>
+                  {row.amounts[column.key] ? <span className={c.label}>{column.label}: </span> : null}
+                  <span className="font-medium">{row.amounts[column.key] || "—"}</span>
+                </td>
+              ))}
+              <td className={`text-ink-secondary ${c.cell}`}>
+                <RowWarning row={row} products={products} />
+                {row.labelRateMissing ? <div className="text-alert-fg">Label rate not on file</div> : null}
+                {row.dose ? <div className="font-medium text-ink-primary">{row.dose}</div> : null}
+                {row.spreader?.text ? <div className="font-medium text-ink-primary">{row.spreader.text}</div> : null}
+                {row.sprayVolume ? <div>{row.sprayVolume}</div> : null}
+                <RowNotes row={row} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

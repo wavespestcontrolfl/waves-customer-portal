@@ -12,6 +12,7 @@
 // change, and only the office's confirm applies it (new home primary, old
 // house's plans stopped after move-out with no customer text and no fee).
 import { useCallback, useEffect, useRef, useState } from "react";
+import AdminLink from "./AdminLink";
 import { Button, Input, buttonStyles, useUiDensity } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 
@@ -149,7 +150,7 @@ function NewHomeAction({ move, customerId }) {
   if (action === "open" && estimateId) {
     return (
       <div className="mt-2" data-testid="new-home-action">
-        <a className={buttonStyles({ variant: "primary", density, className: "no-underline w-full sm:w-auto" })} href={`/admin/estimates?editEstimateId=${encodeURIComponent(estimateId)}`}>Open new-home estimate</a>
+        <AdminLink className={buttonStyles({ variant: "primary", density, className: "no-underline w-full sm:w-auto" })} href={`/admin/estimates?editEstimateId=${encodeURIComponent(estimateId)}`}>Open new-home estimate</AdminLink>
       </div>
     );
   }

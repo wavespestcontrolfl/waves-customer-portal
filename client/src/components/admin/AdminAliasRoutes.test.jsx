@@ -23,6 +23,7 @@ const cases = [
   ["documents", "contracts", "templates"],
   ["document-requests", "contracts", "requests"],
   ["discounts", "service-library", "discounts"],
+  ["price-match", "inventory", "price-match"],
 ];
 
 const retiredNavigateCases = [
@@ -73,6 +74,24 @@ describe("App's existing admin aliases", () => {
     expect(screen.getByTestId("location").textContent).toBe("/before");
     fireEvent.click(screen.getByText("Forward"));
     expect(screen.getByTestId("location").textContent).toBe(`${actual.pathname}${actual.search}${actual.hash}`);
+  });
+
+  it("opens an old Recruiting link on the same applicant and stage in Staff", () => {
+    const declaration = adminRoutes.match(/<Route path="recruiting" element=\{(.+?)\} \/>\n/);
+    const opening = parseExpression(declaration[1], { plugins: ["jsx"] }).openingElement;
+    expect(opening.name.name).toBe("AdminTabRedirect");
+    expect(isPathAdminOnly("/admin/recruiting")).toBe(true);
+    const props = Object.fromEntries(opening.attributes.map((a) => [a.name.name, a.value.value
+      ?? Object.fromEntries(a.value.expression.properties.map((p) => [p.key.name, p.value.value]))]));
+    render(<MemoryRouter initialEntries={["/admin/recruiting?tab=interview&application=app-1"]}>
+      <Routes>
+        <Route path="/admin/recruiting" element={<AdminTabRedirect {...props} />} />
+        <Route path="*" element={<Probe />} />
+      </Routes>
+    </MemoryRouter>);
+    const actual = new URL(screen.getByTestId("location").textContent, "https://fixture.invalid");
+    expect(actual.pathname).toBe("/admin/timetracking");
+    expect(Object.fromEntries(actual.searchParams)).toEqual({ tab: "recruiting", stage: "interview", application: "app-1" });
   });
 
   it.each(retiredNavigateCases)("redirects retired %s bookmark cleanly with replace", (source, target) => {

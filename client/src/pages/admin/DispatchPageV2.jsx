@@ -41,6 +41,7 @@ import {
   useState,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useCallback,
   useMemo,
@@ -86,6 +87,7 @@ import StopScope, { stopScopeOf } from "../../components/schedule/StopScope";
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
+import { StockOrdersProvider } from "../../components/schedule/StockOrders";
 import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch";
 import { onSiteTimeOf } from "../../lib/on-site-time";
 import { completionBillingFacts, wrapUpSheetFields } from "../../lib/completion-billing-facts";
@@ -1561,7 +1563,7 @@ export default function DispatchPageV2({
   const phoneDay = isMobile && Boolean(verifiedRole) && onDayBoard;
   const dayReady = onDayBoard && data?.date === date && !loading && !error;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
-  const [lawnSaves, setLawnSaves] = useState(0);
+  const [lawnSaves, rereadChecks] = useReducer((n) => n + 1, 0);
   const [stopScope, setStopScope] = useState("mine");
   const readiness = useDispatchReadiness({ services: data?.services, date, active: dayReady, refreshKey: lawnSaves });
   const dayServices = useMemo(() => (data?.services || []).map(service => ({
@@ -1707,6 +1709,7 @@ export default function DispatchPageV2({
 
   return (
     <VisitDetailsContext.Provider value={visitDetails}>
+    <StockOrdersProvider isAdmin={isAdminRole} onStale={rereadChecks}>
     <div className="min-h-full bg-surface-page font-sans text-zinc-900 [&_button]:appearance-none">
       <DispatchOfflineBanner savedAt={offlineSnapshotAt} />
       {confirmDialog}
@@ -1982,34 +1985,32 @@ export default function DispatchPageV2({
             )}{" "}
           </div>
           ) : (
-          <div>
-            <MobileDispatchList
-              mode="day" date={date} compactDay={compactDay} routeFocus={routeFocus} onlyTechId={scoped.onlyTechId} bookingHours={safeData.bookingHours || null}
-              dayPlan={{ range, finishTime: isToday(date) && estFinishTime, showRevenue: isAdminRole }}
-              dayWeather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }}
-              outlet={outlet} place={place} dayReady={dayReady} offlineSnapshotAt={offlineSnapshotAt}
-              onReschedule={setRescheduleService}
-              canAssign={verifiedRole === "admin"}
-              // Open-hour rows book; POST /admin/schedule is admin-only.
-              onCreateSlot={verifiedRole === "admin" ? ({ date: slotDate, windowStart, techId }) => {
-                setNewApptDefaults({ date: slotDate, windowStart, techId });
-                setShowNewAppt(true);
-              } : undefined}
-              services={services} technicians={technicians} owesCompletion={completionResumeMarked} {...reminderCtx.viewProps}
-              onRefresh={() => fetchSchedule(date)}
-              onEdit={reviewMobileStop}
-              onEnRoute={handleEnRoute}
-              onMessage={openCustomerMessages}
-              onOpenStopMenu={setStopMenuService}
-              onProtocol={(svc) => setProtocolService(svc)}
-              onViewAudit={(svc) =>
-                setAuditContext({
-                  customerId: svc.customerId || svc.customer_id,
-                  scheduledServiceId: svc.id,
-                })
-              }
-            />{" "}
-          </div>
+          <MobileDispatchList
+            mode="day" date={date} compactDay={compactDay} routeFocus={routeFocus} onlyTechId={scoped.onlyTechId} bookingHours={safeData.bookingHours || null}
+            dayPlan={{ range, finishTime: isToday(date) && estFinishTime, showRevenue: isAdminRole }}
+            dayWeather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }}
+            outlet={outlet} place={place} dayReady={dayReady} offlineSnapshotAt={offlineSnapshotAt}
+            onReschedule={setRescheduleService}
+            canAssign={verifiedRole === "admin"}
+            // Open-hour rows book; POST /admin/schedule is admin-only.
+            onCreateSlot={verifiedRole === "admin" ? ({ date: slotDate, windowStart, techId }) => {
+              setNewApptDefaults({ date: slotDate, windowStart, techId });
+              setShowNewAppt(true);
+            } : undefined}
+            services={services} technicians={technicians} owesCompletion={completionResumeMarked} {...reminderCtx.viewProps}
+            onRefresh={() => fetchSchedule(date)}
+            onEdit={reviewMobileStop}
+            onEnRoute={handleEnRoute}
+            onMessage={openCustomerMessages}
+            onOpenStopMenu={setStopMenuService}
+            onProtocol={(svc) => setProtocolService(svc)}
+            onViewAudit={(svc) =>
+              setAuditContext({
+                customerId: svc.customerId || svc.customer_id,
+                scheduledServiceId: svc.id,
+              })
+            }
+          />
           )}
         </div>
       )}
@@ -2485,7 +2486,7 @@ export default function DispatchPageV2({
         <ProtocolPanel
           service={protocolService}
           initialSection={protocolSection}
-          onLawnSaved={() => setLawnSaves((n) => n + 1)}
+          onLawnSaved={rereadChecks}
           onClose={() => { setProtocolService(null); setProtocolSection(null); }}
         />
       )}
@@ -2922,6 +2923,7 @@ export default function DispatchPageV2({
         onClose={closeStopMenu}
       />
     </div>
+    </StockOrdersProvider>
     </VisitDetailsContext.Provider>
   );
 }

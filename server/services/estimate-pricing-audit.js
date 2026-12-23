@@ -713,8 +713,29 @@ async function loadInventoryCostRows() {
   return { available: true, rows };
 }
 
-// The Rodent Bait lists hold the bait for ONE station, so a visit costs the list times the stations.
-const PER_STATION_TYPES = new Set(['Rodent Bait', 'Commercial Rodent Bait']);
+// The palm injection lists of each treatment (keys of PALM.treatments; combo is a retired one old quotes still hold).
+const PALM_LISTS = {
+  nutrition: ['Palm Nutrition Injection'],
+  insecticide: ['Palm Insecticide Injection'],
+  combo: ['Palm Nutrition Injection', 'Palm Insecticide Injection'],
+  fungal: ['Palm Fungal Injection'],
+  lethalBronzing: ['Palm Lethal Bronzing Injection'],
+  treeAge: ['Palm Tree-Age Injection'],
+};
+const PROPIZOL_LIST = 'Palm Fusarium Wilt Injection';
+// Beside the fungal list when the quote did not save which product was picked: no rows, only a warning.
+const FUNGAL_PRODUCT_NOT_SAVED = 'Palm Fungal Injection: product not saved';
+
+function fungalPalmLists(selectedProduct) {
+  if (selectedProduct === 'Propizol') return [PROPIZOL_LIST];
+  return selectedProduct ? PALM_LISTS.fungal : [...PALM_LISTS.fungal, FUNGAL_PRODUCT_NOT_SAVED];
+}
+
+// Lists that hold the product for ONE station or ONE palm: a visit costs the list times the count on the quote.
+const PER_COUNT_TYPES = new Map([
+  ['Rodent Bait', 'station'], ['Commercial Rodent Bait', 'station'],
+  ...[...Object.values(PALM_LISTS).flat(), PROPIZOL_LIST].map((type) => [type, 'palm']),
+]);
 
 function inventoryCostFromRows(serviceKey, dimensions, inventory, serviceTypesOverride = null, serviceTypeFixedMultipliers = {}) {
   const map = SERVICE_MAP[serviceKey];
@@ -732,18 +753,18 @@ function inventoryCostFromRows(serviceKey, dimensions, inventory, serviceTypesOv
   if (!rows.length) return { status: 'missing_cogs', totalPerVisit: 0, annualCost: 0, lines: [], warnings: ['No inventory COGS rows mapped'] };
 
   const areaSqFt = Number(dimensions[map.areaField] || 0);
-  const warnings = [];
+  const warnings = serviceTypes.includes(FUNGAL_PRODUCT_NOT_SAVED) ? ['Fungal product not saved, so the cost uses PHOSPHO-jet'] : [];
   let totalPerVisit = 0;
   let fixedCost = 0;
   const lines = rows.map((row) => {
     const cost = costLineWithBlockWeight(row, areaSqFt);
     if (cost.warning) warnings.push(cost.warning);
-    const perStation = PER_STATION_TYPES.has(row.service_type);
+    const counted = PER_COUNT_TYPES.get(row.service_type);
     const stated = serviceTypeFixedMultipliers[row.service_type];
-    if (perStation && !stated) warnings.push(`${row.product_name}: station count not saved, so the cost covers one station`);
+    if (counted && !stated) warnings.push(`${row.product_name}: ${counted} count not saved, so the cost covers one ${counted}`);
     const lineCost = (cost.cost || 0) * Number(stated || 1);
-    // A stated multiplier is a whole-program count, except the bait stations: those are refilled every visit.
-    const isFixed = (stated != null && !perStation) || usageOncePerPackage(row);
+    // A stated multiplier is a whole-program count, except the stations and palms: those are treated every visit.
+    const isFixed = (stated != null && !counted) || usageOncePerPackage(row);
     if (isFixed) fixedCost += lineCost;
     else totalPerVisit += lineCost;
     return {
@@ -1175,11 +1196,32 @@ function withBaitStations(lines, container) {
   return lines;
 }
 
+// A container's lines with THE palm injection line's product list, palm count and visits a year, from its raw engine line
+// or the summary the mapper keeps beside the lines (results.injection, which names the treatment by its label only).
+function withPalmLists(lines, container) {
+  const palmLines = lines.filter((line) => line.serviceKey === 'palm_injection');
+  const row = (container?.lineItems || []).find((item) => item?.service === 'palm_injection') || container?.results?.injection;
+  if (palmLines.length !== 1 || !row) return lines;
+  const { treatments } = require('./pricing-engine/constants').PALM;
+  const labels = { ...treatments, combo: { label: 'Nutrition + Insecticide' } };
+  const treatment = row.treatmentType || Object.keys(labels).find((key) => labels[key].label === row.treatmentLabel);
+  const lists = treatment === 'fungal' ? fungalPalmLists(row.selectedProduct) : PALM_LISTS[treatment];
+  if (!lists) return lines;
+  const palms = Number(row.palmCount ?? row.palms);
+  Object.assign(palmLines[0], {
+    cogsServiceTypes: lists, cogsServiceTypeFixedMultipliers: palms > 0 ? Object.fromEntries(lists.map((list) => [list, palms])) : {},
+  });
+  if (!palmLines[0].visitsPerYear && Number(row.appsPerYear) > 0) palmLines[0].visitsPerYear = Number(row.appsPerYear);
+  return lines;
+}
+
+const withCounts = (lines, container) => withPalmLists(withBaitStations(lines, container), container);
+
 // How the audit reads a persisted result container's lines (the collectors the container module
 // merges): the structured recurring and one-time lines, and the raw engine line items.
 const LINE_COLLECTORS = {
-  mapped: (container, setupOpts) => withBaitStations([...normalizeRecurringLines(container), ...normalizeOneTimeLines(container, setupOpts)], container),
-  raw: (container, setupOpts) => withBaitStations(normalizeEngineLineItems(container, setupOpts), container),
+  mapped: (container, setupOpts) => withCounts([...normalizeRecurringLines(container), ...normalizeOneTimeLines(container, setupOpts)], container),
+  raw: (container, setupOpts) => withCounts(normalizeEngineLineItems(container, setupOpts), container),
   engineIdAliases: ENGINE_ID_ALIASES,
 };
 

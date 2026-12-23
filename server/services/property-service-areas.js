@@ -58,6 +58,45 @@ function savedEstimateSizing(property) {
   return saved?.addressKey === addressKey(property) ? saved.estimateSizing || null : null;
 }
 
+// How many small, medium and large palms this address has, once a technician has set them.
+const PALM_KEYS = require('../../shared/palm-feed-sizes.json').map(size => size.key);
+function savedPalmSizes(property) {
+  const saved = property.service_area_measurements;
+  return saved?.addressKey === addressKey(property) ? saved.palms || null : null;
+}
+
+// The visit card's own answers: the bed size (as a reviewed field measurement), the palm sizes, or both.
+async function saveTreeShrubSizes(scope, req, input, knex = db) {
+  const { bedSqft, palms } = input || {};
+  if (bedSqft === undefined && palms === undefined) throw fail('Enter the bed size or the palms.');
+  if (palms !== undefined && !PALM_KEYS.every(key => Number.isInteger(palms?.[key]) && palms[key] >= 0 && palms[key] <= 500)) {
+    throw fail('Enter how many small, medium and large palms there are.');
+  }
+  return knex.transaction(async trx => {
+    if (bedSqft !== undefined) {
+      const property = await loadAreaProperty(scope, req, trx);
+      const version = areaVersion(property, await primaryLawnArea(property, trx));
+      await saveAreaMeasurements(scope, req, { version, areas: { beds: { sqft: bedSqft, source: 'field' } } }, { knex: trx });
+    }
+    if (palms !== undefined) {
+      const property = await loadAreaProperty(scope, req, trx, { lock: true });
+      const key = addressKey(property);
+      const previous = property.service_area_measurements;
+      const saved = Object.fromEntries(PALM_KEYS.map(size => [size, palms[size]]));
+      await trx('customer_properties').where({ id: property.id }).update({
+        service_area_measurements: { ...(previous?.addressKey === key ? previous : {}), addressKey: key, palms: saved }, updated_at: trx.fn.now(),
+      });
+      await require('./audit-log').recordAuditEvent({
+        actor_type: req.techRole === 'admin' ? 'admin' : 'technician', actor_id: req.technicianId,
+        action: 'property_palm_sizes_saved', resource_type: 'customer_property', resource_id: property.id,
+        metadata: { service_id: scope.serviceId || null, before: savedPalmSizes(property), after: saved },
+        critical: true, trx,
+      });
+    }
+    return { saved: true };
+  });
+}
+
 function fertilizerMapView(property) {
   return { propertyId: property.id, version: areaVersion(property), map: savedFertilizerMap(property) };
 }
@@ -249,10 +288,11 @@ async function saveAreaMeasurements(scope, req, input, { knex = db } = {}) {
     for (const [key, value] of Object.entries(changes)) next[key] = { ...value, reviewedAt, reviewedBy: req.technicianId };
     const feedingPlan = savedFertilizerMap(property);
     const estimateSizing = savedEstimateSizing(property);
+    const palms = savedPalmSizes(property);
     await trx('customer_properties').where({ id: property.id }).update({
       service_area_measurements: { addressKey: addressKey(property), areas: next,
         ...(feedingPlan && { fertilizerMap: feedingPlan }),
-        ...(estimateSizing && { estimateSizing }) },
+        ...(estimateSizing && { estimateSizing }), ...(palms && { palms }) },
       ...(changes.beds ? { bed_sqft: changes.beds.sqft } : {}),
       ...(changes.lawn ? { property_sqft: changes.lawn.sqft } : {}), updated_at: trx.fn.now(),
     });
@@ -312,7 +352,7 @@ async function snapshotVisitArea(input, service, req, knex = db, { treatmentEvid
 }
 
 module.exports = { resolveVisitPropertyId, AREA_KEYS, AREA_SOURCES, propertyServiceAreasEnabled, areaNumber, areaVersion, reviewedAreas,
-  savedEstimateSizing, readFertilizerMap, saveFertilizerMap,
+  savedEstimateSizing, savedPalmSizes, saveTreeShrubSizes, readFertilizerMap, saveFertilizerMap,
   validateAreaChanges, lookupSuggestions, loadAreaProperty, readAreaMeasurements, saveAreaMeasurements, snapshotVisitArea,
   hasAreaMeasurementsColumn, sameCustomerAddress,
   _resetAreaColumnCache: () => { areaColumnKnown = false; } };

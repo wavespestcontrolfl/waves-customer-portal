@@ -689,6 +689,7 @@ function palmInjectionLegacyExtras(palmLI) {
   const hasLabSelection = palmLI.labTestMode === 'pool' || palmLI.labTestMode === 'individual';
   return {
     palmPricingV2: !!palmLI.palmPricingV2,
+    ...(palmLI.selectedProduct ? { selectedProduct: palmLI.selectedProduct } : {}),
     ...(hasLabSelection ? { labTestFee: Number(palmLI.labTestFee) || 0, labTestMode: palmLI.labTestMode } : {}),
   };
 }
