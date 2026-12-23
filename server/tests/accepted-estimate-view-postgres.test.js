@@ -25,7 +25,7 @@ postgres('acceptedEstimateView (PostgreSQL)', () => {
 
   // An authored itemization: the lines are the stored ones, whatever the pricing engine does later.
   const program = (service, label, price, frequency) => ({ service, label, pricePerApplication: price, frequencyPerYear: frequency });
-  async function sale({ customer = {}, programs = [program('pest', 'Pest Control', 94, 4)], monthly = 31.33 } = {}) {
+  async function sale({ customer = {}, programs = [program('pest', 'Pest Control', 94, 4)], monthly = 31.33, data = {}, ...columns } = {}) {
     const customerId = randomUUID();
     await trx('customers').insert({
       id: customerId, first_name: 'Fixture', last_name: 'Customer', phone: `+1941555${String(Math.random()).slice(2, 6)}`,
@@ -34,7 +34,7 @@ postgres('acceptedEstimateView (PostgreSQL)', () => {
     const [estimate] = await trx('estimates').insert({
       id: randomUUID(), customer_id: customerId, customer_name: 'Fixture Customer', status: 'accepted', token: randomUUID(),
       accepted_at: new Date(), price_locked_by: 'manual_accept', monthly_total: monthly, annual_total: monthly * 12, onetime_total: 0,
-      estimate_data: JSON.stringify({ proposal: { enabled: true, programs } }),
+      estimate_data: JSON.stringify({ proposal: { enabled: true, programs }, ...data }), ...columns,
     }).returning('*');
     return { customerId, estimate };
   }
@@ -98,6 +98,45 @@ postgres('acceptedEstimateView (PostgreSQL)', () => {
       id: randomUUID(), customer_id: sold.customerId, customer_name: 'Fixture Customer', status: 'accepted', token: randomUUID(), monthly_total: 4,
     });
     expect((await read(sold)).billed.monthly).toEqual({ amount: 45, agreedAmount: null, differs: null });
+  });
+
+  test("a monthly plan's rate is never held against a per-application price", async () => {
+    const sold = await sale({ customer: { billing_mode: 'monthly_membership', monthly_rate: 41, waveguard_tier: 'Bronze' }, monthly: 41 });
+    await visit(sold, { estimated_price: null });
+    expect((await read(sold)).billed.visits[0]).toMatchObject({ kind: 'invoice', amount: 41, agreedAmount: null, differs: null });
+    // Once that month's dues are in, the plan covers the visit and it has no price of its own.
+    await trx('payments').insert({ customer_id: sold.customerId, amount: 41, status: 'paid', payment_date: inDays(5), description: 'WaveGuard Monthly' });
+    expect((await read(sold)).billed.visits[0]).toMatchObject({ kind: 'covered_membership', amount: null, agreedAmount: null, differs: null });
+  });
+
+  test('a commercial pest program is held against the commercial visit it booked', async () => {
+    const sold = await sale({ programs: [program('pest', 'Interior pest service', 81.67, 12)] });
+    await visit(sold, { service_type: 'Commercial Pest Control', estimated_price: 100 });
+    expect((await read(sold)).billed.visits[0]).toMatchObject({ amount: 100, agreedAmount: 81.67, differs: true });
+  });
+
+  test('two commercial pest programs billed as one visit are not flagged', async () => {
+    const sold = await sale({ programs: [program('pest', 'Interior pest service', 81.67, 12), program('pest', 'Exterior pest service', 40, 12)] });
+    await visit(sold, { service_type: 'Commercial Pest Control', estimated_price: 121.67 });
+    expect((await read(sold)).billed.visits[0]).toMatchObject({ amount: 121.67, agreedAmount: null, differs: null });
+  });
+
+  test('a customer who took the one-time option agreed to no recurring price', async () => {
+    const monthlyCustomer = { billing_mode: 'monthly_membership', monthly_rate: 45, waveguard_tier: 'Bronze' };
+    const data = { result: { manualDiscount: { amount: 50, label: 'Plan discount' } } };
+    const recurring = await read(await sale({ data }));
+    expect(recurring.agreed).toMatchObject({ monthlyAverage: 31.33, discount: { label: 'Plan discount', amount: 50 } });
+    const { agreed, billed } = await read(await sale({ data, customer: monthlyCustomer, accepted_service_mode: 'one_time' }));
+    expect(agreed).toMatchObject({ monthlyAverage: null, yearly: null, discount: null });
+    expect(billed.monthly).toEqual({ amount: 45, agreedAmount: null, differs: null });
+  });
+
+  test('another estimate taken as a one-time job does not stop the monthly comparison', async () => {
+    const sold = await sale({ customer: { billing_mode: 'monthly_membership', monthly_rate: 45, waveguard_tier: 'Bronze' }, monthly: 41 });
+    await trx('estimates').insert({
+      id: randomUUID(), customer_id: sold.customerId, customer_name: 'Fixture Customer', status: 'accepted', token: randomUUID(), monthly_total: 4, accepted_service_mode: 'one_time',
+    });
+    expect((await read(sold)).billed.monthly).toEqual({ amount: 45, agreedAmount: 41, differs: true });
   });
 
   test('lists the invoices of its visits without voided ones, and a settled one owes nothing', async () => {

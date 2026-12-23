@@ -64,8 +64,10 @@ async function visitBill(visit, knex) {
   return {
     ...base,
     kind: expected.kind,
-    amount: expected.grossAmount ?? expected.amount ?? null,
+    // A covered visit's gross is the plan's own rate, not a price for the visit.
+    amount: PER_VISIT_KINDS.has(expected.kind) ? expected.grossAmount ?? expected.amount ?? null : null,
     stampedPrice: visit.estimated_price != null,
+    perApplication: inputs.lane?.mode === 'per_application',
   };
 }
 
@@ -82,15 +84,20 @@ async function nextVisits(estimateId, knex) {
   return [...byService.values()].slice(0, MAX_VISITS);
 }
 
+// A commercial program is authored as 'pest' and books as 'Commercial Pest Control' (commercial-first-visit.js).
+const serviceIdentity = (...text) => serviceKeysFromText(...text).map((key) => key.replace(/^commercial_/, '')).join();
+
 // The one agreed line a visit's price can be held against, or null.
 function lineForVisit(row, bill, lines, hasAddOns) {
   if (hasAddOns || !PER_VISIT_KINDS.has(bill.kind) || !(Number(bill.amount) > 0)) return null;
+  // With no price of its own, only a per-application customer's visit bills an application price; others bill the plan's rate.
+  if (!bill.stampedPrice && !bill.perApplication) return null;
   const unit = row.is_recurring === true ? 'per_application' : 'one_time';
   const sameUnit = lines.filter((line) => line.unit === unit);
   // A multi-service visit with no price of its own bills the plan's combined fee, which is no single line's price.
   if (sameUnit.length > 1 && !bill.stampedPrice) return null;
-  const visitKeys = serviceKeysFromText(row.service_type).join();
-  const matches = sameUnit.filter((line) => visitKeys && serviceKeysFromText(line.service, line.label).join() === visitKeys);
+  const visitKeys = serviceIdentity(row.service_type);
+  const matches = sameUnit.filter((line) => visitKeys && serviceIdentity(line.service, line.label) === visitKeys);
   return matches.length === 1 ? matches[0] : null;
 }
 
@@ -114,15 +121,19 @@ async function billedVisits(estimate, lines, knex) {
   return visits;
 }
 
+// A one-time accept leaves the recurring option's totals on the row; the customer did not agree to them.
+const tookOneTime = (estimate) => estimate.accepted_service_mode === 'one_time';
+
 // customers.monthly_rate is the whole account's rate. It is held against this estimate only when no other accepted
 // recurring estimate can be part of it.
 async function monthlyRate(estimate, customer, knex) {
   if (resolveBillingLane(customer).mode !== 'monthly_membership') return null;
   const amount = amountOrNull(customer.monthly_rate);
-  const agreed = amountOrNull(estimate.monthly_total);
+  const agreed = tookOneTime(estimate) ? null : amountOrNull(estimate.monthly_total);
   if (!amount || !agreed) return { amount, agreedAmount: null, differs: null };
   const other = await knex('estimates').where({ customer_id: customer.id, status: 'accepted' })
-    .whereNot({ id: estimate.id }).where('monthly_total', '>', 0).first('id');
+    .whereNot({ id: estimate.id }).where('monthly_total', '>', 0)
+    .whereRaw("accepted_service_mode IS DISTINCT FROM 'one_time'").first('id');
   if (other) return { amount, agreedAmount: null, differs: null };
   return { amount, agreedAmount: agreed, differs: cents(amount) !== cents(agreed) };
 }
@@ -167,13 +178,15 @@ async function acceptedEstimateView(estimate, pdfOptions, { knex = db } = {}) {
   );
   const lines = agreedLines(proposal);
   const data = typeof estimate.estimate_data === 'string' ? JSON.parse(estimate.estimate_data) : estimate.estimate_data;
-  const discount = normalizeManualDiscountSummary(data || {});
+  const recurring = !tookOneTime(estimate);
+  const summary = normalizeManualDiscountSummary(data || {});
+  const discount = recurring || !/^recurring/.test(summary?.scope || '') ? summary : null;
   return {
     accepted: { at: estimate.accepted_at, via: acceptedVia(estimate) },
     agreed: {
       lines: lines.map(({ label, amount, unit, visitsPerYear }) => ({ label, amount, unit, visitsPerYear })),
-      monthlyAverage: amountOrNull(estimate.monthly_total),
-      yearly: amountOrNull(estimate.annual_total),
+      monthlyAverage: recurring ? amountOrNull(estimate.monthly_total) : null,
+      yearly: recurring ? amountOrNull(estimate.annual_total) : null,
       setupFee: amountOrNull(setupFeeDisplay?.amount),
       discount: discount ? { label: discount.label, amount: discount.amount } : null,
     },
