@@ -122,8 +122,12 @@
  *      docs/design/decisions/, so two PRs that add one never conflict.
  *      Warning only on Railway, like rule 7.
  *
+ *  23. no-reloading-admin-link — a plain <a href="/admin/..."> reloads the whole
+ *      app. Use components/admin/AdminLink.jsx, or target="_blank" for a new
+ *      tab. An address computed elsewhere (href={link}) is not seen.
+ *
  * Scope: runtime server/ + client/src (.js/.jsx/.ts/.tsx) for rules 1–4, 9–12,
- * 17–21; server/tests/ and client/src/ `*.test.*` for rules 13–16.
+ * 17–21, 23; server/tests/ and client/src/ `*.test.*` for rules 13–16.
  *
  * Run: `node scripts/check-domain-rules.js` or `npm run check:domain-rules`.
  * Exit code 0 = clean, 1 = violations found.
@@ -444,6 +448,27 @@ function checkRetiredCompanyName(file, src, ast) {
   return hits;
 }
 
+function jsxAttribute(node, name) {
+  const attribute = node.attributes.find((item) => item.name?.name === name);
+  const value = attribute?.value;
+  return value?.type === 'JSXExpressionContainer' ? value.expression : value;
+}
+
+function checkReloadingAdminLink(file, src, ast) {
+  if (!ast) return [];
+  const lines = src.split('\n');
+  const hits = [];
+  walkAst(ast, (node) => {
+    if (node.type !== 'JSXOpeningElement' || node.name.name !== 'a') return;
+    const href = jsxAttribute(node, 'href');
+    const start = href?.type === 'TemplateLiteral' ? href.quasis[0].value.raw : href?.value;
+    if (!/^\/admin(?:[/?#]|$)/.test(start || '') || jsxAttribute(node, 'target')?.value === '_blank') return;
+    const { line } = node.loc.start;
+    hits.push({ line, excerpt: lineExcerpt(lines, line) });
+  });
+  return hits;
+}
+
 function isNodeCronSpec(spec) {
   return typeof spec === 'string' && (spec === 'node-cron' || spec.startsWith('node-cron/'));
 }
@@ -631,6 +656,17 @@ const RULES = [
     },
   },
   {
+    id: 'no-reloading-admin-link',
+    scope: 'client',
+    message:
+      'A plain <a> to a staff page reloads the whole app. Use AdminLink (client/src/components/admin/AdminLink.jsx), or target="_blank" for a new tab.',
+    // A customer page: its staff link leaves the customer app on purpose.
+    allowlist: new Set(['client/src/pages/EstimateViewPage.jsx']),
+    check(file, src, ast) {
+      return checkReloadingAdminLink(file, src, ast);
+    },
+  },
+  {
     id: 'retired-company-name',
     message:
       'Retired company name in runtime code or prompt. Always use "Waves Pest Control" (or "Waves" in customer texts and portal Messages).',
@@ -667,6 +703,7 @@ function needsAstForFile(relPath, src) {
   if (relPath.startsWith('client/src/')) {
     return src.includes('datetime-et')
       || src.includes('server/utils')
+      || (/<a\s/.test(src) && src.includes('/admin'))
       || (mayImportComponentsUi(relPath, src) && /\bD\b/.test(src))
       || RETIRED_COMPANY_NAME_RX.test(src);
   }

@@ -182,4 +182,11 @@ describe('holdUnverifiedLead', () => {
     expect(JSON.parse(lead.extracted_data).walkup_tech).toEqual(walkupTech);
     expect(mockState.inserts[1].row.description).toContain('Walk-up QR scanned on site with Jordan Lee.');
   });
+
+  test.each([[false, 'Walk-up quote link texted by Jordan Lee.'], [true, 'Walk-up quote link texted by Jordan Lee more than 14 days ago.']])('a held form from a texted link says so, not a scan (late: %s)', async (late, note) => {
+    await holdUnverifiedLead({ intake: intakeFor(BODY), walkupTech: { id: '11111111-2222-3333-4444-555555555555', name: 'Jordan Lee', via: 'text', late } });
+    expect(JSON.parse(mockState.inserts[0].row.extracted_data).walkup_tech).toMatchObject({ name: 'Jordan Lee', via: 'text' });
+    expect(mockState.inserts[1].row.description).toContain(note);
+    expect(mockState.inserts[1].row.description).not.toContain('scanned');
+  });
 });

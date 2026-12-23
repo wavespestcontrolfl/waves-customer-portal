@@ -65,7 +65,7 @@ describe("ProtocolPanel mix previews", () => {
     expect(screen.getByRole('dialog', { name: 'Service Protocol' })).toBeVisible();
     expect(opener).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: 'View product checks and mixing amounts' }));
-    expect(screen.getByText('Spray check')).toBeVisible();
+    expect(screen.getByText('Tank')).toBeVisible();
   });
 
   it("shows labeled optional quantities and prefers actual quantities for selected products", async () => {
@@ -121,6 +121,28 @@ describe("ProtocolPanel mix previews", () => {
     expect(row.queryByText("Optional preview")).not.toBeInTheDocument();
     expect(screen.queryByText("2.9 oz")).not.toBeInTheDocument();
     if (warning) expect(screen.getByText(warning.message, { exact: false })).toBeVisible();
+  });
+});
+
+describe("ProtocolPanel tree & shrub stop", () => {
+  it("shows each product's rate on the Job tab and sends the open card with a question", async () => {
+    const row = { product: "Snapshot 2.5TG", productId: "p-snap", where: "Planting beds", dose: "2.3, 3.45 or 4.6 lb per 1,000 sq ft, by weed" };
+    fetch.mockImplementation((url) => {
+      if (url.endsWith("/intelligence-bar/query")) return reply({ response: "Fixture answer" });
+      if (url.includes("/protocols/match")) return reply({ program: null });
+      return reply(url.includes("/protocols/job-card/") ? {
+        enabled: true, serviceId: service.id, strip: { name: "Fixture account" }, visit: { month: "Dec" }, addons: [], planBlocks: [], hideTank: true,
+        products: [{ id: "p-snap", name: "Snapshot 2.5TG", verdict: "ok", planned: null }], sprayCheck: { window: "not_today" },
+        protocol: { enabled: true, addons: [], procedure: { name: "Fixture program", steps: [], visitNotes: [], conditional: [], notes: [], mixRates: [row] } },
+      } : fixture(url));
+    });
+    render(<ProtocolPanel service={{ ...service, serviceType: "Tree & Shrub Care" }} onClose={() => {}} />);
+    expect(await screen.findByText(row.dose)).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Ask Waves AI"), { target: { value: "What is the rate" } });
+    fireEvent.keyDown(screen.getByLabelText("Ask Waves AI"), { key: "Enter" });
+    expect(await screen.findByText("Fixture answer")).toBeVisible();
+    const sent = JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith("/query"))[1].body);
+    expect(sent.pageData).toMatchObject({ appointment_id: service.id, visit_protocol: { month: "Dec", products: [{ product: row.product, rates: [{ amounts: [row.dose] }] }] } });
   });
 });
 

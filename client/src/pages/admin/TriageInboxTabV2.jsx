@@ -17,6 +17,7 @@ import {
   cn,
   useConfirmDialog,
 } from "../../components/ui";
+import AdminLink from "../../components/admin/AdminLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import HeldLinesPanel, { HeldLinesChip, useHeldLines } from "./HeldLinesPanel";
@@ -350,9 +351,9 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
         <a href={p.visit_link} className="inline-block mt-1 text-14 font-medium text-zinc-900 underline">Open visit</a>
       )}
       {firstNameCustomerIds.map((id, i) => (
-        <a key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">
+        <AdminLink key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">
           {firstNameCustomerIds.length > 1 ? `Open customer ${i + 1}` : "Open customer"}
-        </a>
+        </AdminLink>
       ))}
     </div>
   );
@@ -392,9 +393,9 @@ export function FamilyEvidence({ payload, openCustomerIds = null, canAttach = fa
         </div>
       ))}
       {ids.map((id, i) => (
-        <a key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">
+        <AdminLink key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">
           {ids.length > 1 ? `Open customer ${i + 1}` : "Open customer"}
-        </a>
+        </AdminLink>
       ))}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {canAttach && (
@@ -502,9 +503,9 @@ export function PhoneYesEvidence({ payload, isOpenView, isAdmin, busy, phoneYes,
       {estimateIds.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-x-3">
           {estimateIds.map((id, n) => (
-            <a key={id} href={`/admin/estimates?estimateId=${encodeURIComponent(id)}`} className="inline-block text-14 font-medium text-zinc-900 underline">
+            <AdminLink key={id} href={`/admin/estimates?estimateId=${encodeURIComponent(id)}`} className="inline-block text-14 font-medium text-zinc-900 underline">
               {estimateIds.length === 1 ? "Open the estimate" : `Open estimate ${n + 1}`}
-            </a>
+            </AdminLink>
           ))}
         </div>
       )}
@@ -588,9 +589,9 @@ export function NameSpellingEvidence({ payload, openCustomerIds = null }) {
         </div>
       ))}
       {ids.map((id, i) => (
-        <a key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">
+        <AdminLink key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">
           {ids.length > 1 ? `Open customer ${i + 1}` : "Open customer"}
-        </a>
+        </AdminLink>
       ))}
     </div>
   );
@@ -621,7 +622,7 @@ export function NewNumberEvidence({ payload, tapFor, openCustomerIds = null, isO
       <div className="text-14 text-zinc-900 mb-1">{p.card_text}</div>
       <div className="text-14 text-ink-secondary"><span className="text-ink-tertiary">New number:</span> {formatPhone(p.caller_phone)}</div>
       {id && (
-        <a href={`/admin/customers?customerId=${id}`} className="mt-1 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">Open customer</a>
+        <AdminLink href={`/admin/customers?customerId=${id}`} className="mt-1 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">Open customer</AdminLink>
       )}
       {isOpenView && isAdmin && !p.unlinked && (
         <div className="mt-2 flex flex-wrap gap-2">
