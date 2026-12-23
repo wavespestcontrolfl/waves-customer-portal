@@ -111,15 +111,19 @@ export function groupServicesIntoStops(services) {
   });
 }
 
+// A closeout in its 60 seconds is finished: the day moves on to the next stop.
+const isHeld = (s) => ['pending', 'committing'].includes(s.activeStagedHold?.status);
+const isFinishedStop = (st) => st.services.every((s) => TERMINAL_STATUSES.has(s.status) || isHeld(s));
+
 /** First stop with any non-terminal member — the tech's next stop. */
 export function nextStopOf(stops) {
-  return (stops || []).find((st) => st.liveCount > 0) || null;
+  return (stops || []).find((st) => st.liveCount > 0 && !isFinishedStop(st)) || null;
 }
 
 // Stops with any on_site member. A tech often starts the next stop before
 // finishing the last one in the app, so more than one stop can be on site.
 export function onSiteStopsOf(stops) {
-  return (stops || []).filter((st) => st.services.some((s) => s.status === 'on_site'));
+  return (stops || []).filter((st) => st.services.some((s) => s.status === 'on_site' && !isHeld(s)));
 }
 
 /**
@@ -151,7 +155,7 @@ export function currentStopOf(stops) {
     if (!best || (ms !== null && (bestMs === null || ms > bestMs))) { best = st; bestMs = ms; }
   });
   return best
-    || (stops || []).find((st) => st.services.some((s) => s.status === 'en_route'))
+    || (stops || []).find((st) => st.services.some((s) => s.status === 'en_route' && !isHeld(s)))
     || nextStopOf(stops);
 }
 

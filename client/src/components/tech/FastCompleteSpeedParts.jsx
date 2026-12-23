@@ -226,7 +226,7 @@ function shouldAutoCloseStage({ oneTapClose, stagedInSession, staged, closedId, 
   );
 }
 
-// `closeOnHold`: the Schedule shows the held send itself (useScheduleHolds).
+// `closeOnHold`: the page shows the held send itself (useDrivewaySheetBridge).
 const isAutoCloseEnabled = (ctx, oneTapClose, driveway) => Boolean(oneTapClose || driveway?.closeOnHold || (ctx && ctx.undoSend && ctx.undoSend.oneTapSend === true));
 
 export function StagedSheetBody({ submission, driveway = null, oneTapClose = false, ctx = null, children }) {
@@ -241,10 +241,11 @@ export function StagedSheetBody({ submission, driveway = null, oneTapClose = fal
     if (staged) {
       hadStagedRef.current = true;
       const active = staged.id && (staged.status === 'pending' || staged.status === 'committing');
-      if (active) drivewayRef.current?.onStaged?.(staged);
+      const facts = { followupBooking: ctx?.followupBooking === true };
+      if (active) drivewayRef.current?.onStaged?.(staged, facts);
       if (shouldAutoCloseStage({ oneTapClose: autoCloseEnabled, stagedInSession, staged, closedId: autoClosedIdRef.current, driveway: drivewayRef.current })) {
         autoClosedIdRef.current = staged.id;
-        drivewayRef.current.onOneTapStaged(staged);
+        drivewayRef.current.onOneTapStaged(staged, facts);
       }
       return;
     }

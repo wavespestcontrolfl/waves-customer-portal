@@ -116,7 +116,7 @@ import InspectionPdfPreviewButton from './InspectionPdfPreviewButton';
 import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import useTipBlogPairing from './useTipBlogPairing';
 import {
-  CollectPayment, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
+  CollectPayment, CustomerTextResult, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
   BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, PromisesSection, ReportCard, SentSummary, StepFooter, SweepChip,
   TechNoteBoxPhotos, TraceSection, TypedRecordCard, changeTypedRecord, laneRecordNeedsAction, mergeTypedRecord, scoreTypedRecord, typedCardFields,
   typedScoreIsTechs,
@@ -855,7 +855,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
   // tech marked shows there.
   if (submission.done && (!reportFlow || submission.restored)) {
     return (
-      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView followupBooking={reportFlow && ctx.followupBooking} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         {reportFlow ? <>
           <SentSummary result={submission.done.response} base={`/admin/dispatch/${service.id}`} request={request} followupBooking={ctx.followupBooking} />
           <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />
@@ -2479,7 +2479,7 @@ function ReportFlowForm({
       description: visitPromises.promises.find((promise) => promise.id === mark.id)?.description || '',
     }));
     return (
-      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView followupBooking={ctx.followupBooking} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <SentSummary result={submission.done.response} doneMarks={doneMarks} base={base} request={request} followupBooking={ctx.followupBooking} />
         <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />
       </SavedView>
@@ -2868,28 +2868,6 @@ function VisitStep({
 // Only an exact true turns the customer recap on (GATE_FAST_COMPLETE_RECAP,
 // delivered as the schedule row's fastCompleteRecapEnabled).
 const recapOn = (service) => service?.recapEnabled === true;
-
-// After Complete: the exact text the server sent (its words, shown as sent),
-// or why none went. Nothing when the sheet never asked for one.
-// A held message's channel is only known once the replay picks it.
-function queuedLabel(channel) {
-  if (channel === 'push') return 'Queued for the customer\'s app';
-  if (channel === 'sms') return 'Text queued';
-  return 'Message queued';
-}
-
-function CustomerTextResult({ outcome }) {
-  if (!outcome || outcome.sent) return null; // only a text that did not go is worth a line
-  const { queued, unverified, body, reason, channel } = outcome;
-  return (
-    <div data-testid="fast-complete-text-result">
-      {queued && <p className="tech-visit-muted">{queuedLabel(channel)}: {reason}.</p>}
-      {!queued && unverified && <p className="tech-visit-muted">Delivery not confirmed: {reason}.</p>}
-      {!queued && !unverified && <p className="tech-visit-muted">No text sent: {reason}.</p>}
-      {body && <blockquote data-testid="fast-complete-text-body">{body}</blockquote>}
-    </div>
-  );
-}
 
 // Every product on the sheet. A house-mix tile taps off and on (struck
 // through, never removed); an added product's tile opens its editor.

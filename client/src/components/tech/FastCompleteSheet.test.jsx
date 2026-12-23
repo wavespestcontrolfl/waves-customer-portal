@@ -217,14 +217,9 @@ describe('FastCompleteSheet', () => {
     expect(await screen.findByText('Re-service complete')).toBeTruthy();
     // The header names the visit, so no card repeats its address and time.
     expect(screen.queryByText('123 Main St · 2:00 PM')).toBeNull();
-    // The saved sheet can simply be dismissed, not only moved on from, and
-    // dismissing it refreshes the schedule the same way Next stop does.
-    expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    // Nothing left to do: it goes on by itself, once.
     expect(onCompleted).toHaveBeenCalledTimes(1);
-    onCompleted.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
-    expect(onCompleted).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Next stop' })).toBeNull();
   });
 
   function failFirstComplete(request, status) {

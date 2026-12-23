@@ -12,6 +12,8 @@ export function markPaidByTap(visitId) {
   listeners.forEach((listener) => listener());
 }
 
+export const isPaidByTap = (visitId) => paid.has(String(visitId));
+
 export function usePaidByTap(visitId) {
-  return useSyncExternalStore(subscribe, () => paid.has(String(visitId)));
+  return useSyncExternalStore(subscribe, () => isPaidByTap(visitId));
 }
