@@ -4,6 +4,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { PUBLIC_PORTAL_DOMAINS } = require('../bid-desk/detector');
 const { whereCustomerAddress } = require('./email-customer-link');
+const { STALE_EMAIL_SKIPPED, isStaleInboundEmail } = require('./email-staleness');
 const { WAVES_OWNED_EMAIL_DOMAINS } = require('../../utils/internal-email-recipients');
 
 const SHARED_EMAIL_DOMAINS = new Set([
@@ -665,6 +666,25 @@ async function unblockSender(id, { verifyLocked } = {}) {
   });
 }
 
+// It was never read, only stamped as spam: the next sync sorts it like any new email. One too old to sort is left for a
+// person, and the alert comes first so a failed one is raised by the retry.
+async function settleRecoveredMail(gmailId, blockId) {
+  const restored = { gmail_id: gmailId, auto_action: 'blocked_sender_trashed', classification: 'spam' };
+  const stale = isStaleInboundEmail(await db('emails').where(restored).first('received_at'));
+  if (stale) {
+    const alert = await require('../admin-alert-compose').raiseAdminAlert('system', {
+      area: 'Comms', action: 'read the emails back from Trash', why: 'A sender was unblocked, and emails over 14 days old are not sorted into leads or alerts.',
+      severity: 'needs-you', link: '/admin/communications#tab=email',
+      subject: { type: 'check', id: 'email-restored-old' }, doneWhen: 'office_checked', who: 'person',
+    }, { bell: true, dedupeKey: `email-restored-old:${blockId}`, metadata: { source: 'email-restored-old' } });
+    if (!alert) throw new Error('the alert for older restored mail was not written');
+  }
+  await db('emails').where(restored).update({
+    classification: null, auto_action: stale ? STALE_EMAIL_SKIPPED : require('./email-classifier').CLASSIFY_CAP_DEFERRED,
+    is_archived: false, updated_at: new Date(),
+  });
+}
+
 /**
  * Bring back the mail an automatic block sent to Trash, from two precise sources: the rows this sync trashed, and
  * (when a Gmail filter existed, which buries mail sync never saw) a Trash search inside the block's lifetime. A wider
@@ -674,7 +694,6 @@ async function unblockSender(id, { verifyLocked } = {}) {
  */
 async function recoverBlockedMail(blocked, untrashGmailId) {
   const gmailClient = require('./gmail-client');
-  const { CLASSIFY_CAP_DEFERRED } = require('./email-classifier');
   const from = normalizeAddress(blocked.email_address || blocked.domain);
   const trashedRows = await db('emails')
     .whereRaw(blocked.email_address ? 'LOWER(from_address) = ?' : "split_part(LOWER(from_address), '@', 2) = ?", [from])
@@ -694,11 +713,9 @@ async function recoverBlockedMail(blocked, untrashGmailId) {
       if (err.code === 404 || err.response?.status === 404) return [];
       throw err;
     });
-    if (!labels.includes('TRASH')) continue;
-    await gmailClient.modifyLabels(id, ['INBOX'], ['TRASH']);
-    // It was never read, only stamped as spam: the next sync sorts it like any new email.
-    await db('emails').where({ gmail_id: id, auto_action: 'blocked_sender_trashed', classification: 'spam' })
-      .update({ classification: null, auto_action: CLASSIFY_CAP_DEFERRED, is_archived: false, updated_at: new Date() });
+    if (labels.includes('TRASH')) await gmailClient.modifyLabels(id, ['INBOX'], ['TRASH']);
+    // Already in the inbox: an earlier try moved it but did not reach its row.
+    if (labels.includes('TRASH') || labels.includes('INBOX')) await settleRecoveredMail(id, blocked.id);
   }
   return truncated ? 'Some of its mail is back in the inbox, with more to come. Unblock again to bring back the rest' : null;
 }

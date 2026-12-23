@@ -17,6 +17,8 @@ jest.mock('../services/email/gmail-client', () => ({
   getMessageLabels: jest.fn(async (id) => { if (id === 'down') throw new Error('Gmail is down'); return mockTrash.has(id) ? ['TRASH'] : ['INBOX']; }),
   modifyLabels: jest.fn(async (id) => { mockTrash.delete(id); }),
 }));
+const mockNotify = jest.fn(async () => ({ id: 'alert' }));
+jest.mock('../services/notification-service', () => ({ notifyAdmin: mockNotify }));
 jest.mock('../services/email/vendor-sender', () => ({ ...jest.requireActual('../services/email/vendor-sender'), isVendorWeUse: jest.fn(async () => false) }));
 
 const { blockSpamSender, isBlocked, unblockSender, reconcileStaleAutoBlocks } = require('../services/email/spam-blocker');
@@ -41,7 +43,7 @@ const { isKnownSender, collectBlockedMailSummary } = require('../services/email/
       t.text('authentication_results'); t.jsonb('extracted_data'); t.jsonb('label_ids'); t.string('to_address'); t.string('cc_address'); t.string('bcc_address'); t.timestamp('received_at', { useTz: true });
     });
   });
-  afterEach(async () => { mockTrash.clear(); for (const table of ['customers', 'leads', 'blocked_email_senders', 'emails']) await mockConn(table).del(); });
+  afterEach(async () => { mockTrash.clear(); mockNotify.mockClear(); for (const table of ['customers', 'leads', 'blocked_email_senders', 'emails']) await mockConn(table).del(); });
   afterAll(async () => { await mockConn.raw('DROP SCHEMA ?? CASCADE', [schema]); await mockConn.destroy(); });
 
   const passed = 'mx.google.com; dkim=pass header.i=@sender.example; spf=pass smtp.mailfrom=sender.example';
@@ -107,6 +109,25 @@ const { isKnownSender, collectBlockedMailSummary } = require('../services/email/
       expect(await mockConn('emails').where({ gmail_id: 'g1' }).first()).toMatchObject({ classification: null, auto_action: 'classify_cap_deferred', is_archived: false });
       expect(await unblockSender(await block({ domain: 'sender.example', reason: 'spam_auto' }))).toMatchObject({ success: true });
       expect([...mockTrash]).toEqual(['g3']);
+    });
+
+    test('mail too old to sort is brought back and left for a person, with an alert', async () => {
+      await mockConn('emails').insert([trashed('new', 'pat@sender.example', 13), trashed('old', 'pat@sender.example', 20)]);
+      const id = await block({ email_address: 'pat@sender.example', reason: 'spam_auto' });
+      mockNotify.mockResolvedValueOnce(null);
+      expect(await unblockSender(id)).toEqual({ error: expect.stringContaining('could not be brought back') });
+      expect(await unblockSender(id)).toMatchObject({ success: true });
+      expect(await mockConn('emails').orderBy('gmail_id').select('auto_action', 'classification', 'is_archived')).toEqual([
+        { auto_action: 'classify_cap_deferred', classification: null, is_archived: false }, { auto_action: 'stale_email_skipped', classification: null, is_archived: false }]);
+      expect(mockNotify).toHaveBeenCalledTimes(2);
+      expect(mockNotify.mock.calls[1][3]).toMatchObject({ bell: true, dedupeKey: `email-restored-old:${id}` });
+    });
+
+    test('an email back in the inbox but still marked as spam is put right by the retry', async () => {
+      await mockConn('emails').insert(trashed('g1', 'pat@sender.example'));
+      mockTrash.clear();
+      expect(await unblockSender(await block({ email_address: 'pat@sender.example', reason: 'spam_auto' }))).toMatchObject({ success: true });
+      expect(await mockConn('emails').first()).toMatchObject({ classification: null, auto_action: 'classify_cap_deferred', is_archived: false });
     });
 
     test('a block a person set leaves its mail in Trash', async () => {
