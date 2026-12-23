@@ -25,7 +25,8 @@
 .stop-brief-links { display: flex; gap: 8px; margin-top: 14px; }
 .stop-brief-toggle {
   display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 48px;
-  border: 0; border-top: 1px solid var(--border-subtle); background: transparent; color: var(--waves-ocean);
+  border: 0; background: transparent; color: var(--waves-ocean);
   font: inherit; font-weight: 600; cursor: pointer;
 }
+.stop-brief > * + .stop-brief-toggle { border-top: 1px solid var(--border-subtle); }
 .stop-brief-toggle:active { background: var(--surface-active); }
