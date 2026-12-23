@@ -66,6 +66,13 @@ html.admin-app .route-focus .route-focus-quiet:is(:hover, :active) { background:
 html.admin-app .route-focus .phone-drive-line { margin-top: 4px; padding: 0; border: 0; justify-content: flex-start; text-align: left; background: transparent; }
 html.admin-app .route-focus .phone-drive-line { color: #ffffff; }
 html.admin-app .route-focus .phone-drive-late { margin-top: 8px; padding: 8px 12px; border-radius: 10px; background: var(--surface-primary); color: var(--text-primary); }
+/* The low-product row sits on the blue itself, in white like the rest of the card. */
+html.admin-app .route-focus .phone-stock,
+html.admin-app .route-focus .phone-stock :is(.phone-gauge-title, .text-ink-primary, .text-ink-secondary, .text-alert-fg, .u-nums) { color: #ffffff; }
+html.admin-app .route-focus .phone-stock .phone-gauge > [data-segment] { background: rgba(255, 255, 255, 0.24); border-color: transparent; }
+html.admin-app .route-focus .phone-stock .phone-gauge > [data-segment="filled"] { background: #ffffff; border-color: #ffffff; }
+html.admin-app .route-focus .phone-stock button:not(.ui-btn-primary, .phone-stock-info) { color: #ffffff; background: transparent; }
+html.admin-app .route-focus .phone-stock button:not(.ui-btn-primary, .phone-stock-info):is(:hover, :active) { background: rgba(255, 255, 255, 0.14); }
 
 /* The dark theme's tints are see-through: they need the page's own surface under them, not the blue. */
 html.admin-app .route-focus .waves-tint-alert { background: linear-gradient(var(--waves-tint-alert-bg), var(--waves-tint-alert-bg)), var(--surface-primary); }
