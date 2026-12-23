@@ -1,7 +1,7 @@
 // POST /admin/inventory/restock-requests/:id/count: the office only, and only the named fields reach the shared domain.
 jest.mock('../models/db', () => Object.assign(jest.fn(), { schema: { hasTable: jest.fn().mockResolvedValue(true) } }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/inventory-operations', () => ({ changeRestockCount: jest.fn() }));
+jest.mock('../services/inventory-operations', () => ({ changeRestockCount: jest.fn(), updateRestockRequest: jest.fn() }));
 let mockRole = 'admin';
 jest.mock('../middleware/admin-auth', () => {
   const actual = jest.requireActual('../middleware/admin-auth');
@@ -9,18 +9,18 @@ jest.mock('../middleware/admin-auth', () => {
 });
 
 const express = require('express');
-const { changeRestockCount } = require('../services/inventory-operations');
+const { changeRestockCount, updateRestockRequest } = require('../services/inventory-operations');
 const router = require('../routes/admin-inventory');
 
 const REQUEST_ID = '11111111-2222-4333-8444-555555555555';
 
-async function post(body, id = REQUEST_ID) {
+async function post(body, id = REQUEST_ID, path = 'count') {
   const app = express();
   app.use(express.json());
   app.use('/admin/inventory', router);
   const server = app.listen(0);
   try {
-    const res = await fetch(`http://127.0.0.1:${server.address().port}/admin/inventory/restock-requests/${id}/count`, {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/admin/inventory/restock-requests/${id}/${path}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     });
     return { status: res.status, body: await res.json() };
@@ -35,6 +35,12 @@ test('passes the count, the size and the amount the screen showed', async () => 
   const res = await post({ count: 2, sizeKey: 'pack:78:fl_oz', expectedQuantity: 78, status: 'received' });
   expect(res).toMatchObject({ status: 200, body: { success: true, request: { id: REQUEST_ID } } });
   expect(changeRestockCount).toHaveBeenCalledWith(REQUEST_ID, { count: 2, sizeKey: 'pack:78:fl_oz', expectedQuantity: 78 }, { actorId: 'staff-1' });
+});
+
+test('taking a product off the list passes the amount the screen showed', async () => {
+  updateRestockRequest.mockResolvedValue({ request: { id: REQUEST_ID, status: 'cancelled' } });
+  expect((await post({ action: 'cancel', expectedQuantity: 78 }, REQUEST_ID, 'action')).status).toBe(200);
+  expect(updateRestockRequest).toHaveBeenCalledWith(REQUEST_ID, { action: 'cancel', note: undefined, expectedQuantity: 78 }, expect.any(Object));
 });
 
 test('a technician is refused and nothing changes', async () => {
