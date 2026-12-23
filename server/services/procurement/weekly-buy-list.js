@@ -325,7 +325,7 @@ function planGroups({ groups, products, techs }) {
       sharing.set(pid, (sharing.get(pid) || 0) + 1);
       const gap = exact(need - take);
       const short = gap > (product.pack?.pack > 0 ? product.pack.pack : need) * NOISE ? gap : 0;
-      const line = { key, pid, product, need, short, reasons: [...d.reasons], packs: null, label: null };
+      const line = { key, pid, product, need, short, least: 0, reasons: [...d.reasons], packs: null, label: null };
       if (line.short > 0) Object.assign(line, packsFor(product, line.short));
       lines.get(key).push(line);
       notes.get(key).push(...lineNotes(product, line));
@@ -391,7 +391,7 @@ function itemOf(l, cents) {
     packs: l.packs, packLabel: l.label,
     // What those packs hold, in the stock unit: a spare container, or `least` of a thing counted by the piece, is bought
     // with nothing short.
-    buyQty: Math.max(l.short, l.least || 0, (l.packs || 0) * (l.packSize || l.product.pack?.pack || 0)),
+    buyQty: Math.max(l.short, l.least, (l.packs || 0) * (l.packSize || l.product.pack?.pack || 0)),
     estCostCents: cents, plusShipping: Boolean(cents != null && l.product.plusShipping), otherBranch: Boolean(l.product.picked?.row && l.product.otherBranch),
     vendorName: l.product.picked?.row?.vendor_name || l.product.picked?.vendorName || null, reasons: l.reasons,
     activeDeal: l.product.activeDeal || null,
