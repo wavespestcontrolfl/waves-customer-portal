@@ -60,7 +60,7 @@ postgres('sales check', () => {
     const { customer_id: customerId } = await trx('estimates').where({ id: estimateId }).first('customer_id');
     const id = idOf((await trx('scheduled_services').insert({
       customer_id: customerId, scheduled_date: day, service_type: 'Sample pest control', source_estimate_id: estimateId,
-      status: 'completed', completed_at: `${day}T16:00:00Z`, ...patch,
+      status: 'completed', completed_at: `${day}T16:00:00Z`, is_recurring: true, ...patch,
     }).returning('id'))[0]);
     return { id, customerId };
   };
@@ -141,9 +141,14 @@ postgres('sales check', () => {
     await save(id);
     expect(await itemFor('2027-01-20', id)).toMatchObject({ step: 'first', due: false, suggestedOn: null, rateBps: 500 });
     const first = await visit(id, '2027-01-12');
+    // None of these is a plan visit, so none counts as the second one.
     await visit(id, '2027-01-14', { is_callback: true });
+    await visit(id, '2027-01-15', { followup_included: true });
+    await visit(id, '2027-01-16', { is_recurring: false, recurring_parent_id: first.id });
+    await visit(id, '2027-01-17', { is_recurring: false });
     expect(await itemFor('2027-01-20', id)).toMatchObject({ step: 'first', due: true, suggestedOn: '2027-01-12' });
     await step(id, { firstCompletedOn: '2027-01-12' });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ step: 'second', due: false, doneOn: null });
 
     // The second visit is a child of the first and carries no estimate of its own. Done is not enough: it must be paid.
     const second = await visit(id, '2027-04-13', { source_estimate_id: null, recurring_parent_id: first.id });
@@ -217,7 +222,7 @@ postgres('sales check', () => {
     expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-14' });
   });
 
-  it('offers the second visit of a plan paid for the year without a visit invoice, and drops a cancelled plan', async () => {
+  it('offers the second visit of a plan paid for the year without a visit invoice, and needs a reason to cancel', async () => {
     const id = await sale(await seller(), '2027-01-08');
     await save(id, { ...CHECK, isAnnualPrepay: true });
     await visit(id, '2027-01-12');
@@ -225,8 +230,36 @@ postgres('sales check', () => {
     await step(id, { firstCompletedOn: '2027-01-12' });
     expect(await itemFor('2027-01-20', id)).toMatchObject({ step: 'second', due: true, suggestedOn: '2027-01-19' });
     await expect(step(id, { cancelledOn: '2027-01-20', cancelReason: 'nope' })).rejects.toThrow('Choose why they cancelled.');
-    await step(id, { cancelledOn: '2027-01-20', cancelReason: 'home_sold' });
-    expect(await itemFor('2027-01-20', id)).toBeUndefined();
+  });
+
+  it('keeps a cancelled plan listed until what it earned first is recorded', async () => {
+    const paidPlan = async (tech, cancelledOn) => {
+      const id = await sale(tech, '2027-01-08');
+      await save(id, { ...CHECK, isAnnualPrepay: true });
+      await visit(id, '2027-01-12');
+      await visit(id, '2027-01-19');
+      await step(id, { cancelledOn, cancelReason: 'other' });
+      return id;
+    };
+    setToday('2027-01-25');
+    const tech = await seller();
+    expect(await itemFor('2027-01-25', await paidPlan(tech, '2027-01-18'))).toBeUndefined();
+    const id = await paidPlan(tech, '2027-01-20');
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ step: 'first', due: true, suggestedOn: '2027-01-12', cancelledOn: '2027-01-20' });
+    await step(id, { firstCompletedOn: '2027-01-12' });
+    expect(await itemFor('2027-01-25', id)).toMatchObject({ step: 'second', due: true, suggestedOn: '2027-01-19' });
+    await step(id, { secondPaidOn: '2027-01-19' });
+    expect(await itemFor('2027-01-25', id)).toBeUndefined();
+
+    // Cancelled after day 180, and day 180 was never recorded.
+    setToday('2027-08-10');
+    const late = await sale(tech, '2027-01-08');
+    await save(late);
+    await step(late, { firstCompletedOn: '2027-01-12', secondPaidOn: '2027-04-13' });
+    await step(late, { cancelledOn: '2027-08-01', cancelReason: 'other' });
+    expect(await itemFor('2027-08-10', late)).toMatchObject({ step: 'day180', due: true, suggestedOn: '2027-07-07' });
+    await step(late, { day180ActiveVerifiedOn: '2027-07-07' });
+    expect(await itemFor('2027-08-10', late)).toBeUndefined();
   });
 
   it('marks an older sale that a newer check locked out, and refuses it in plain words', async () => {

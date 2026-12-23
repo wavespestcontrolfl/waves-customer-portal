@@ -94,11 +94,14 @@ function CheckFields({ item, form, set }) {
 }
 
 function StepFields({ item, form, set, today }) {
-  const steps = { [item.step]: STEPS[item.step].label, cancel: STEPS.cancel.label };
+  const steps = { [item.step]: STEPS[item.step].label, ...(item.cancelledOn ? {} : { cancel: STEPS.cancel.label }) };
+  const unpaidSecond = form.step === 'cancel' && item.step !== 'day180' && item.doneOn && !(item.step === 'second' && item.due);
   return <>
     <Field label="Step"><Select value={form.step} onChange={e => set({ step: e.target.value, date: e.target.value === item.step ? item.suggestedOn || '' : '' })}><Options from={steps} /></Select></Field>
-    {form.step === 'day180' && item.customerActive === false && <p className="m-0 text-ui-caption text-alert-fg">This customer is marked inactive.</p>}
-    <Field label="Date"><Input type="date" min={item.soldOn} max={today} value={form.date} onChange={e => set({ date: e.target.value })} /></Field>
+    {item.cancelledOn && <p className="m-0">They cancelled {dayLabel(item.cancelledOn)}, after this was earned.</p>}
+    {unpaidSecond && <p role="alert" className="m-0 text-alert-fg">The second visit was done {dayLabel(item.doneOn)}. If it was paid before they cancelled, save that first.</p>}
+    {form.step === 'day180' && !item.cancelledOn && item.customerActive === false && <p className="m-0 text-ui-caption text-alert-fg">This customer is marked inactive.</p>}
+    <Field label="Date"><Input type="date" min={item.soldOn} max={item.cancelledOn || today} value={form.date} onChange={e => set({ date: e.target.value })} /></Field>
     {form.step === 'cancel' && <Field label="Reason"><Select value={form.reason} onChange={e => set({ reason: e.target.value })}><option value="">Choose</option><Options from={REASONS} /></Select></Field>}
   </>;
 }

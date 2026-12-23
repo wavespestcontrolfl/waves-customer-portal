@@ -112,6 +112,24 @@ describe('SalesCheck', () => {
     expect(await screen.findByText(/Second visit done Apr 13, 2027, no payment found/)).toBeInTheDocument();
   });
 
+  it('warns before a cancellation hides a second visit with no payment found', async () => {
+    items = [{ ...PLAN, due: false, suggestedOn: null, doneOn: '2027-04-13' }];
+    render(<SalesCheck />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Update Morgan Sample' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    type('Step', 'cancel');
+    expect(screen.getByRole('alert')).toHaveTextContent('If it was paid before they cancelled, save that first.');
+  });
+
+  it('offers only the earned step on a plan already cancelled', async () => {
+    items = [{ ...PLAN, doneOn: '2027-04-13', cancelledOn: '2027-04-18' }];
+    render(<SalesCheck />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Update Morgan Sample' }));
+    expect(within(screen.getByLabelText('Step')).getAllByRole('option')).toHaveLength(1);
+    expect(screen.getByLabelText('Date')).toHaveAttribute('max', '2027-04-18');
+    expect(screen.getByText('They cancelled Apr 18, 2027, after this was earned.')).toBeInTheDocument();
+  });
+
   it('warns to check an older sale first, and gives a locked-out sale no button', async () => {
     items = [
       { ...SALE, estimateId: 'e0', customerName: 'Late Sample', soldOn: '2027-01-05', tooLate: true },
