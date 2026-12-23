@@ -7867,7 +7867,7 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
       )}
       <JobCardMixSection card={card} lawn={lawn} D={D} />
       </TreeShrubMixSheet>
-      <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} framed />
+      <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} />
       <CustomerInfoCard key={`customer-info:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} onChanged={onInfoChanged} />
       <JobCardCustomerTexts texts={card.notes?.customerTexts} card={card} visitTextsRequest={visitTextsRequest} D={D} />
       <JobCardPrepPhotos serviceId={card.serviceId} submissions={card.notes?.prepPhotos} D={D} />

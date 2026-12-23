@@ -6,8 +6,10 @@ import { ArrowUp, Plus } from 'lucide-react';
 // photos and the mic (`children`), shown only while the box is in use. The plus
 // opens the device's own picker, which offers the camera on a phone. With
 // `onSend`, the mic gives way to a send arrow once there is text. The mic is
-// hidden, not removed: words can land while it still records.
-export default function AskBarTools({ shown, hasText, busy, attaching, addAttachments, onSend, children }) {
+// hidden, not removed: words can land while it still records. The "About this
+// home" note uses them too: its arrow saves, and a home whose photos cannot be
+// reached gets no plus (no `addAttachments`).
+export default function AskBarTools({ shown, hasText, busy, attaching, addAttachments, onSend, sendLabel = 'Ask', children }) {
   const fileInputRef = useRef(null);
   const canSend = Boolean(onSend && hasText);
   const onFiles = (e) => {
@@ -18,15 +20,17 @@ export default function AskBarTools({ shown, hasText, busy, attaching, addAttach
   const keepFocus = (e) => e.preventDefault();
   return (
     <div className="ask-bar__tools" hidden={!shown} onMouseDown={keepFocus}>
-      <button type="button" className="ui-mic u-focus-ring" style={{ '--mic-size': '38px' }} disabled={attaching}
-        title="Add a photo" aria-label="Add a photo" onClick={() => fileInputRef.current?.click()}>
-        <Plus size={22} aria-hidden />
-      </button>
+      {addAttachments && (
+        <button type="button" className="ui-mic u-focus-ring" style={{ '--mic-size': '38px' }} disabled={attaching}
+          title="Add a photo" aria-label="Add a photo" onClick={() => fileInputRef.current?.click()}>
+          <Plus size={22} aria-hidden />
+        </button>
+      )}
       <input ref={fileInputRef} type="file" accept="image/*" multiple hidden onChange={onFiles} />
       <span className="ask-bar__mic" hidden={canSend}>{children}</span>
       {canSend && (
         <button type="button" className="ui-mic u-focus-ring" style={{ '--mic-size': '38px' }} disabled={busy}
-          title="Ask" aria-label="Ask" onClick={onSend}>
+          title={sendLabel} aria-label={sendLabel} onClick={onSend}>
           <ArrowUp size={20} aria-hidden />
         </button>
       )}

@@ -2,7 +2,7 @@
 // "About this home": read, add, edit, the stale-save notice, and the quiet states. Staff only; the customer never sees it.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import HomeNoteSection, { homeNoteFor } from './HomeNoteSection';
 
@@ -12,6 +12,10 @@ const PATH = '/admin/customers/c1/home-note';
 const CUSTOMER = 'c1';
 const NOTE = { id: 'note-a', body: 'Side gate sticks. Dog stays inside.', revision: 3, updatedAt: '2026-11-26T15:00:00.000Z', updatedByFirstName: 'Ada' };
 const refusal = (status, details, message = 'refused') => Object.assign(new Error(message), { status, details });
+const bar = () => screen.queryByLabelText('About this home');
+// Nothing typed: the bar is empty, or the whole section is gone.
+const expectNoDraft = () => expect(bar()?.value || '').toBe('');
+const expectNoNote = () => { expect(bar()).toBeInTheDocument(); expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull(); };
 const puts = (request) => request.mock.calls.filter(([, options]) => options?.method === 'PUT');
 
 describe('HomeNoteSection (office page: reads its own path)', () => {
@@ -23,10 +27,69 @@ describe('HomeNoteSection (office page: reads its own path)', () => {
     expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
   });
 
-  it('with no note shows one muted line and an Add note button', async () => {
-    render(<HomeNoteSection request={vi.fn(async () => ({ note: null, editable: true, customerId: CUSTOMER }))} path={PATH} />);
-    expect(await screen.findByText('No note yet.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add note' })).toBeInTheDocument();
+  it('with no note the empty bar is there to type in, and Enter saves', async () => {
+    const request = vi.fn(async (_path, options) => ({ note: options ? { ...NOTE, body: 'Dog bites' } : null, editable: true, customerId: CUSTOMER }));
+    render(<HomeNoteSection request={request} path={PATH} />);
+    fireEvent.change(await screen.findByLabelText('About this home'), { target: { value: 'Dog bites' } });
+    fireEvent.keyDown(bar(), { key: 'Enter' });
+    expect(await screen.findByText('Saved.')).toBeInTheDocument();
+    expect(JSON.parse(puts(request)[0][1].body)).toMatchObject({ body: 'Dog bites', expectedNoteId: null });
+    expectNoDraft();
+  });
+
+  it('new words are added under the note on their own line, and to the newer note after a conflict', async () => {
+    const theirs = { ...NOTE, id: 'note-b', body: 'Their newer text', revision: 4 };
+    let calls = 0;
+    const request = vi.fn(async (_path, options) => {
+      if (options?.method !== 'PUT') return { note: NOTE, editable: true, customerId: CUSTOMER };
+      calls += 1;
+      if (calls === 1) throw refusal(409, { code: 'note_changed', note: theirs });
+      return { note: theirs };
+    });
+    render(<HomeNoteSection request={request} path={PATH} />);
+    fireEvent.change(await screen.findByLabelText('About this home'), { target: { value: 'Knock first.' } });
+    expect(screen.getByText(NOTE.body)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts(request)).toHaveLength(2));
+    expect(puts(request).map(([, options]) => JSON.parse(options.body).body)).toEqual([`${NOTE.body}\nKnock first.`, 'Their newer text\nKnock first.']);
+  });
+
+  it('Edit waits for a save in progress, so its answer is never lost', async () => {
+    let finish;
+    const request = vi.fn((_path, options) => (options?.method === 'PUT'
+      ? new Promise((resolve) => { finish = resolve; })
+      : Promise.resolve({ note: NOTE, editable: true, customerId: CUSTOMER })));
+    render(<HomeNoteSection request={request} path={PATH} />);
+    fireEvent.change(await screen.findByLabelText('About this home'), { target: { value: 'Knock first.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
+    await act(async () => finish({ note: { ...NOTE, body: 'Knock first, saved.', revision: 9 } }));
+    expect(screen.getByText('Knock first, saved.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled();
+  });
+
+  it('Edit brings along the words already typed', async () => {
+    render(<HomeNoteSection request={vi.fn(async () => ({ note: NOTE, editable: true, customerId: CUSTOMER }))} path={PATH} />);
+    fireEvent.change(await screen.findByLabelText('About this home'), { target: { value: 'Knock first.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(bar()).toHaveValue(`${NOTE.body}\nKnock first.`);
+  });
+
+  it('emptying the bar on a conflict lets the draft go and shows the newer note', async () => {
+    const theirs = { ...NOTE, body: 'Their newer text', revision: 4 };
+    const request = vi.fn(async (_path, options) => {
+      if (options?.method === 'PUT') throw refusal(409, { note: theirs });
+      return { note: NOTE, editable: true, customerId: CUSTOMER };
+    });
+    render(<HomeNoteSection request={request} path={PATH} />);
+    fireEvent.change(await screen.findByLabelText('About this home'), { target: { value: 'Knock first.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByTestId('home-note-conflict');
+    fireEvent.change(bar(), { target: { value: '' } });
+    await waitFor(() => expect(screen.queryByTestId('home-note-conflict')).toBeNull());
+    expect(screen.getByText('Their newer text')).toBeInTheDocument();
   });
 
   it('saves an edit against the time the note had when editing started, and shows Saved.', async () => {
@@ -51,7 +114,7 @@ describe('HomeNoteSection (office page: reads its own path)', () => {
     render(<HomeNoteSection request={request} path={PATH} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('About this home')).toHaveValue(long.body);
-    expect(screen.getByText('1500/1000')).toBeInTheDocument();
+    expect(screen.getByText(/1500\/1000/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('About this home'), { target: { value: 'y'.repeat(1000) } });
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
@@ -101,7 +164,7 @@ describe('HomeNoteSection (office page: reads its own path)', () => {
       return { note: null, editable: true, customerId: CUSTOMER };
     });
     render(<HomeNoteSection request={request} path={PATH} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Add note' }));
+    await screen.findByLabelText('About this home');
     fireEvent.change(screen.getByLabelText('About this home'), { target: { value: 'hello' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('The note must be text.')).toBeInTheDocument();
@@ -166,7 +229,7 @@ describe('HomeNoteSection inside the Visit Brief (note rides the brief answer)',
 
   it('null note reads No note yet; no member that carried the key shows nothing', () => {
     const { container, rerender } = render(<HomeNoteSection request={vi.fn()} stopKey="stop-1" services={services} byService={answered(null)} />);
-    expect(screen.getByText('No note yet.')).toBeInTheDocument();
+    expectNoNote();
     rerender(<HomeNoteSection request={vi.fn()} stopKey="stop-1" services={services} byService={{ a: { brief: { brief: null } } }} />);
     expect(container).toBeEmptyDOMElement();
     expect(homeNoteFor(services, { a: { brief: { homeNote: { note: null, customerId: CUSTOMER } } }, b: { brief: { homeNote: { note: NOTE, customerId: CUSTOMER } } } })).toMatchObject({ id: 'a', note: null, customerId: CUSTOMER });
@@ -183,12 +246,12 @@ describe('HomeNoteSection inside the Visit Brief (note rides the brief answer)',
     expect(screen.getByLabelText('About this home')).toBeDisabled();
     // The new stop's brief is still loading (no homeNote yet) and is the SAME customer: still a different stop.
     rerender(<HomeNoteSection request={request} stopKey="stop-2" services={[{ id: 'z' }]} byService={{}} onSaved={onSaved} />);
-    expect(screen.queryByLabelText('About this home')).toBeNull();
+    expectNoDraft();
     expect(screen.queryByText('Edit')).toBeNull();
     rerender(<HomeNoteSection request={request} stopKey="stop-2" services={[{ id: 'z' }]} byService={{ z: { brief: { homeNote: { note: null, customerId: CUSTOMER } } } }} onSaved={onSaved} />);
     release();
-    await waitFor(() => expect(screen.getByText('No note yet.')).toBeInTheDocument());
-    expect(screen.queryByLabelText('About this home')).toBeNull();
+    await waitFor(() => expectNoNote());
+    expectNoDraft();
     expect(screen.queryByText('Saved.')).toBeNull();
     expect(onSaved).not.toHaveBeenCalled();
     expect(puts(request)).toHaveLength(1);
@@ -200,14 +263,13 @@ describe('HomeNoteSection inside the Visit Brief (note rides the brief answer)',
     const { rerender } = render(<HomeNoteSection request={request} stopKey="stop-1" services={services} byService={answered(NOTE)} />);
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     rerender(<HomeNoteSection request={request} stopKey="stop-1" services={services} byService={{ b: { brief: { homeNote: { note: null, customerId: 'c2' } } } }} />);
-    await waitFor(() => expect(screen.queryByLabelText('About this home')).toBeNull());
-    expect(screen.getByText('No note yet.')).toBeInTheDocument();
+    await waitFor(() => expectNoDraft());
+    expectNoNote();
   });
 
   it('a visit that moved to another customer is refused: the error shows, no conflict card', async () => {
     const request = vi.fn(async () => { throw refusal(409, { code: 'customer_changed' }, 'This visit now belongs to another customer. Reload it.'); });
     render(<HomeNoteSection request={request} stopKey="stop-1" services={services} byService={answered(null)} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Add note' }));
     fireEvent.change(screen.getByLabelText('About this home'), { target: { value: 'x' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/now belongs to another customer/)).toBeInTheDocument();
@@ -250,12 +312,12 @@ describe('HomeNoteSection inside the Visit Brief (note rides the brief answer)',
     // A merge or undo moved the visit; the retained brief still carries the old customer's note under the same visit id.
     rerender(<HomeNoteSection request={request} stopKey="stop-1" services={[{ id: 'b', customer_id: 'c2' }]} byService={answered(NOTE)} />);
     expect(screen.queryByText(NOTE.body)).toBeNull();
-    expect(screen.queryByLabelText('About this home')).toBeNull();
+    expectNoDraft();
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
     // The refreshed brief for the new customer shows again, with no draft left over.
     rerender(<HomeNoteSection request={request} stopKey="stop-1" services={[{ id: 'b', customer_id: 'c2' }]} byService={{ b: { brief: { homeNote: { note: null, customerId: 'c2' } } } }} />);
-    expect(screen.getByText('No note yet.')).toBeInTheDocument();
-    expect(screen.queryByLabelText('About this home')).toBeNull();
+    expectNoNote();
+    expectNoDraft();
     expect(puts(request)).toHaveLength(0);
   });
 
@@ -270,11 +332,11 @@ describe('HomeNoteSection inside the Visit Brief (note rides the brief answer)',
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('About this home'), { target: { value: 'typed for customer A' } });
     rerender(<HomeNoteSection request={request} stopKey="stop-1" services={[{ id: 'b', customer_id: 'c2' }]} byService={{ b: { brief: { brief: null } } }} />);
-    expect(screen.queryByLabelText('About this home')).toBeNull();
+    expectNoDraft();
     // Even when the brief later carries the new customer's note, the old draft does not come back.
     rerender(<HomeNoteSection request={request} stopKey="stop-1" services={[{ id: 'b', customer_id: 'c2' }]} byService={{ b: { brief: { homeNote: { note: null, customerId: 'c2' } } } }} />);
-    expect(screen.getByText('No note yet.')).toBeInTheDocument();
-    expect(screen.queryByLabelText('About this home')).toBeNull();
+    expectNoNote();
+    expectNoDraft();
     expect(puts(request)).toHaveLength(0);
   });
 
@@ -290,12 +352,12 @@ describe('HomeNoteSection inside the Visit Brief (note rides the brief answer)',
     fireEvent.change(screen.getByLabelText('About this home'), { target: { value: 'draft' } });
     rerender(<HomeNoteSection request={request} stopKey="stop-1" services={[{ id: 'b', customer_id: null }]} byService={answered(NOTE)} />);
     expect(screen.queryByText(NOTE.body)).toBeNull();
-    expect(screen.queryByLabelText('About this home')).toBeNull();
+    expectNoDraft();
     rerender(<HomeNoteSection request={request} stopKey="stop-1" services={[{ id: 'b', customerId: null }]} byService={answered(NOTE)} />);
     expect(screen.queryByText(NOTE.body)).toBeNull();
     rerender(<HomeNoteSection request={request} stopKey="stop-1" services={[{ id: 'b' }]} byService={answered(NOTE)} />);
     expect(screen.getByText(NOTE.body)).toBeInTheDocument();
-    expect(screen.queryByLabelText('About this home')).toBeNull();
+    expectNoDraft();
   });
 
   it('when the member editing began is no longer the technician\'s, a current sibling confirming the SAME customer takes the save, with the pinned note id and revision', async () => {
@@ -325,13 +387,12 @@ describe('HomeNoteSection inside the Visit Brief (note rides the brief answer)',
   it('every fresh brief answer is reconciled, even a repeated null: a note someone else deleted disappears', async () => {
     const request = vi.fn(async () => ({ note: { ...NOTE, id: 'note-new', revision: 1 } }));
     const { rerender } = render(<HomeNoteSection request={request} stopKey="stop-1" services={services} byService={answered(null)} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Add note' }));
     fireEvent.change(screen.getByLabelText('About this home'), { target: { value: NOTE.body } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
     expect(screen.getByText(NOTE.body)).toBeInTheDocument();
     // Someone else deletes it; the next brief read says null again (a new answer object, the same null as before).
     rerender(<HomeNoteSection request={request} stopKey="stop-1" services={services} byService={answered(null)} />);
-    await waitFor(() => expect(screen.getByText('No note yet.')).toBeInTheDocument());
+    await waitFor(() => expectNoNote());
   });
 });
