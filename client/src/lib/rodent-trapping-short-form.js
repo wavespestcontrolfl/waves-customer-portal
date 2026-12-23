@@ -56,7 +56,7 @@ const EVIDENCE = [
 ];
 const COUNT_WORD = '(?:\\d+|an?|one|two|three|four|five|six|some|another)';
 const TRAP_WORK = [
-  ['Traps reset', /\bre-?set\b/i],
+  ['Traps reset', new RegExp(`\\bre-?set\\b[^,]*\\btraps?\\b|\\btraps?\\s+(?:(?:was|were)\\s+)?re-?set\\b|^\\s*re-?set(?:\\s+(?:and|then|all|them|it|both|${COUNT_WORD}))*\\s*$`, 'i')],
   ['Traps moved', new RegExp(`\\b(?:moved|relocated|repositioned)\\b[^,]*\\btraps?\\b|\\b(?:moved|relocated|repositioned)\\s+(?:them|${COUNT_WORD})\\b(?!\\s+(?!traps?\\b|to\\b|from\\b|into\\b|over\\b)\\w)|\\btraps?\\s+(?:were\\s+)?(?:moved|relocated|repositioned)\\b`, 'i')],
   ['Traps replaced', /\breplaced\s+(?!(?:the\s+|all\s+(?:the\s+)?)?(?:baits?|lures?|peanut))[^,]*\btraps?\b|\btraps?\s+(?:were\s+)?replaced\b/i],
   ['New traps added', new RegExp(`\\b(?:added|set|put\\s+out|placed|installed)\\s+(?:${COUNT_WORD}\\s+)?(?:more|new|extra|additional)\\s+(?:\\w+\\s+)?traps?\\b|\\badded\\s+${COUNT_WORD}\\s+(?:\\w+\\s+)?traps?\\b`, 'i')],
@@ -64,6 +64,10 @@ const TRAP_WORK = [
   ['Damaged or missing traps found', /\b(?:damaged|broken|missing)\s+(?:snap\s+)?traps?\b|\btraps?\s+(?:(?:is|are|was|were)\s+)?(?:damaged|broken|missing)\b/i],
   ['Exterior inspection completed', /\b(?:checked|inspected|walked)\s+(?:around\s+)?(?:the\s+)?(?:whole\s+)?(?:outside|exterior|perimeter)\b/i],
 ];
+// "Reset the garage door" and "moved them" out of the way are not trap work: these two
+// count only in a sentence about traps or a catch.
+const NEEDS_TRAPS = ['Traps reset', 'Traps moved'];
+const ABOUT_TRAPS = /\btraps?\b|\bcaught\b/i;
 const ALL_REMOVED = 'All traps removed (final check)';
 
 // "Checked the attic and found droppings" finds them: the search ends where a finding
@@ -95,10 +99,14 @@ const saysToday = (sentence) => !OTHER_DAY.test(sentence) && clausesOf(sentence)
 
 /** What the note plainly says: signs, trap work, and the lines the report quotes. `off` holds what the tech tapped off. */
 export function readTrappingNote(note, off = new Set()) {
-  const statements = sentencesOf(note).flatMap(clausesOf).flatMap(statementsOf);
+  const statementsIn = (sentences) => sentences.flatMap(clausesOf).flatMap(statementsOf);
+  const sentences = sentencesOf(note);
+  const statements = statementsIn(sentences);
+  const onTraps = namesStated(statementsIn(sentences.filter((sentence) => ABOUT_TRAPS.test(sentence))), TRAP_WORK);
+  const work = namesStated(statements, TRAP_WORK).filter((name) => !NEEDS_TRAPS.includes(name) || onTraps.includes(name));
   const kept = (names) => names.filter((name) => !off.has(name));
   const { found, advice, refused } = reportLines(note, saysToday);
-  return { evidence: kept(namesStated(statements, EVIDENCE)), work: kept(namesStated(statements, TRAP_WORK)), found: kept(found), advice: kept(advice), refused };
+  return { evidence: kept(namesStated(statements, EVIDENCE)), work: kept(work), found: kept(found), advice: kept(advice), refused };
 }
 
 /** The trap work this visit can record: traps going out today cannot have been reset or moved. */
