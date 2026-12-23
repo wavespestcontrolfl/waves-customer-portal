@@ -2947,7 +2947,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         duration: line.duration ?? 30,
         default_duration_minutes: line.duration ?? 30,
         estimatedOnSiteMinutes: line.estimatedOnSiteMinutes || null,
-        multiDay: line.multiDay === true, officeFourVisit: line.officeFourVisit, priceRequired: line.priceRequired,
+        multiDay: line.multiDay === true, officeFourVisit: line.officeFourVisit, priceRequired: line.priceRequired, oneFirstBill: line.oneFirstBill,
         priceMin: line.price,
         priceMax: line.price,
         base_price: line.price,
@@ -5393,6 +5393,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     if (dialog || discountEntry.open) return;
     // An office 4x quote leaves a price blank when it is not certain; the mark stays on its other lines if shrubs are removed.
     if (services.some((s) => s.priceRequired && !lineHasEnteredPrice(s))) return void setToast('Enter a price for every service on this quote');
+    if (appointmentSubmitGroups.length > 1 && services.some((s) => s.oneFirstBill)) return void setToast('This quote has a first-visit discount. Have the customer accept it online so the whole discount comes off one bill.');
     clearError();
     submitLockRef.current = true;
     // Codex review round 1 (PR #4656): the freshness re-check used to live

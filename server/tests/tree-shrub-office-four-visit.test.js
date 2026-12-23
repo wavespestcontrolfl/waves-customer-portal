@@ -124,6 +124,9 @@ describe('everything else is unchanged', () => {
     const { soldOfficeFourVisits } = require('../routes/estimate-public');
     expect([soldOfficeFourVisits(staffQuote('four_x')), soldOfficeFourVisits(retiredBehind), soldOfficeFourVisits(staffQuote('standard'))]).toEqual([true, false, false]);
     expect(recurringTreeShrubRowAtRetiredCadence(retiredBehind)).toBe(true);
+    const sixNamedFour = staffQuote('four_x');
+    Object.assign(sixNamedFour.result.results.ts[0], { key: 'standard', tier: 'four_x' });
+    expect(retiredTreeShrubRequoteNeeded(sixNamedFour)).toBe(true);
     const twoNames = staffQuote('four_x');
     Object.assign(twoNames.result.results.ts[0], { key: 'four_x', tier: 'light' });
     expect(retiredTreeShrubRequoteNeeded(twoNames)).toBe(true);

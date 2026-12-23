@@ -22365,7 +22365,7 @@ function retiredTreeShrubRequoteNeeded(estData = null) {
   const tierKeys = rows
     .map((row) => treeShrubTierKey(row))
     .filter((key) => ['light', 'standard', 'enhanced', 'premium', 'four_x'].includes(key));
-  if (tierKeys.includes('four_x')) return officeFourVisitQuoteInconsistent(estData, rows);
+  if (rows.some((row) => [row.key, row.tier].includes('four_x'))) return officeFourVisitQuoteInconsistent(estData, rows);
   if (tierKeys.length) {
     // enhanced (9x) is a live tier again as of 2026-07-23 (owner upsell
     // directive); a ladder with a current standard/enhanced tier keeps

@@ -445,6 +445,9 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
       const lines = scheduleLinesFromEstimate(row, indexServicesForSchedule([]));
       const priced = await priceLikeOnlineAccept({ ...row, id: randomUUID() }, lines);
       expect(priced.map((line) => line.price)).toEqual([null, null]);
+      expect(priced.map((line) => line.oneFirstBill)).toEqual([false, false]);
+      const estimate_data = { ...row.estimate_data, firstVisitDiscount: { amount: 100, internalReason: 'test' } };
+      expect((await priceLikeOnlineAccept({ ...row, estimate_data }, lines)).map((line) => line.oneFirstBill)).toEqual([true, true]);
     });
 
     // "Mark won" never books visits itself: the office books them next, and the accepted quote vouches for the quarterly row.

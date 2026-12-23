@@ -224,6 +224,13 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     expect(posts(fetcher).map((body) => [body.serviceId, body.recurringPattern, body.serviceAddons || []])).toEqual([['svc-lawn', 'custom', []], ['svc-pestq', 'quarterly', []]]);
   });
 
+  it('does not split an office 4x quote that carries a first-visit discount', async () => {
+    const discounted = officeFourVisitQuote(103.91);
+    const fetcher = await linkAndSubmit([{ ...discounted, lines: discounted.lines.map((line) => ({ ...line, oneFirstBill: true })) }]);
+    expect(await screen.findByText(/first-visit discount. Have the customer accept it online/)).toBeTruthy();
+    expect(posts(fetcher)).toHaveLength(0);
+  });
+
   it.each([['shrub', null, 66], ['lawn', 103.91, null]])('an office 4x quote with a blank %s price is not booked until staff enter it', async (_line, shrubPrice, lawnPrice) => {
     const fetcher = await linkAndSubmit([officeFourVisitQuote(shrubPrice, lawnPrice)]);
     expect(await screen.findByText('Enter a price for every service on this quote')).toBeTruthy();
