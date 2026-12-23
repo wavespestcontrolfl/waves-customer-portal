@@ -1252,7 +1252,8 @@ function catalogRowNamingTokens(row = {}, question = '') {
   // segment's DISTINCTIVE words (digit-bearing or >=5 chars — "24d",
   // "dimethylamine", never everyday-short "salt") count as aliases too.
   const normalize = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
-  const aliasSegments = cleanText(row.activeIngredient || '').split(/[+/;]|\band\b/i);
+  // Strengths go first: "60%" is not a name, and a question's "60 minutes" must not match it.
+  const aliasSegments = cleanText(row.activeIngredient || '').replace(/\d+(?:\.\d+)?\s*%/g, ' ').split(/[+/;]|\band\b/i);
   const aliases = aliasSegments
     .map(normalize)
     .filter((alias) => alias.length >= 2);
