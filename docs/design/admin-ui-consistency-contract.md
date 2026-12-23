@@ -21,6 +21,11 @@ Migrate one page or shared component at a time. Leave the surrounding style inta
 11. **Verify the workflow.** Trace every changed action through its handler, route, service, storage and response where applicable. Exercise the result with synthetic data, including secondary screens and errors.
 12. **Reduce taps.** Prefer safe defaults, prefilled values and direct actions. Keep permissions, confirmations and existing safeguards.
 13. **Look at the other sections first.** Before designing, mocking up or building a screen, open at least two finished admin sections and the catalog at `/admin/_design-system`. Reuse their header, sections, buttons, rows, search and icons. Add no icon, pill, chip, menu, color or control that no other section has. Where the portal uses words for an action, use words. If nothing existing fits, show the owner the new piece beside the closest existing one and get a yes first, then add it as a shared part. This covers mockups: build them from the real components, never lookalikes. Name the sections you matched in the PR body.
+14. **Make every row readable at a glance.** Lead with the name, then the one fact that decides what to do next. Show at most three facts; put the rest in the record that opens on a tap. Show a status only when it needs attention: leave out "active" and "good", name "service due" or "lost". Keep the same fact in the same place on every row.
+15. **Show each fact once.** Leave out what the page title, section name, row name or badge already says. Do not repeat a section's name in the row of tabs under it.
+16. **Use one word for one thing on every screen.** Use the words staff say. Never show a database field name, such as "Tank capacity gal".
+17. **Drop counts, times and labels nobody acts on.** Keep amounts, deadlines, safety text and anything a decision needs. Do not move needed text into a hover tooltip, because phones have no hover.
+18. **Use the fewest lines and boxes.** Do not put a card inside a card. Add no colored card edge or bullet dot that carries no meaning.
 
 ## Header placement
 
