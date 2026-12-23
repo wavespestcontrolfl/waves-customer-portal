@@ -109,4 +109,4 @@ async function buildCartSuggestions({ now = new Date() } = {}) {
   return { readAt, low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }
 
-module.exports = { readCartLines, officeOpen, buildOrderCart, buildCartSuggestions, suggestedItems };
+module.exports = { readCartLines, siteLink, officeOpen, buildOrderCart, buildCartSuggestions, suggestedItems };
