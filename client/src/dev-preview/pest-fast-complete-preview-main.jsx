@@ -132,7 +132,7 @@ window.fetch = async (url, options = {}) => {
   if (options.method === 'POST') body = { packetId: 'packet-preview', state: 'done', payment: { state: 'payment_needed' } };
   else if (/\/admin\/schedule\?/.test(target)) body = { services: MEMBERS.map((m) => ({ ...m, visitId: 'visit-preview' })) };
   else if (/\/admin\/visit-closeouts\//.test(target)) body = { visitId: 'visit-preview', serviceDate: '2026-10-05', members: MEMBERS, packet: null };
-  else if (target.endsWith('/admin/inventory/photos')) body = { photos: { [IDS.taurus]: taurusPhoto, [IDS.celsius]: celsiusPhoto, [IDS.headway]: headwayPhoto } };
+  else if (/\/admin\/inventory\/photos$/.test(target)) body = { photos: { [IDS.taurus]: taurusPhoto, [IDS.celsius]: celsiusPhoto, [IDS.headway]: headwayPhoto } };
   await wait(150);
   return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
