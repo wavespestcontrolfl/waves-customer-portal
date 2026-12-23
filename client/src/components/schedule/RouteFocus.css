@@ -59,9 +59,9 @@ html.admin-app .route-focus [data-testid="schedule-access-line"].bg-zinc-50 .tex
 .route-focus-actions { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
 
 /* The phone's one main button, with the quiet row under it. */
-.route-focus-phone-actions { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.route-focus-phone-actions { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 html.admin-app .route-focus .route-focus-step { min-height: 56px; font-size: 18px; border-radius: 10px; }
-html.admin-app .route-focus .route-focus-quiet { color: #ffffff; background: transparent; font-size: 15px; font-weight: 600; justify-content: center; }
+html.admin-app .route-focus .route-focus-quiet { color: #ffffff; background: rgba(4, 57, 94, 0.72); border: 1px solid rgba(186, 230, 253, 0.24); border-radius: 10px; font-size: 15px; font-weight: 600; justify-content: center; }
 html.admin-app .route-focus .route-focus-quiet:is(:hover, :active) { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
 html.admin-app .route-focus .phone-drive-line { margin-top: 0; padding: 0; border: 0; justify-content: flex-start; text-align: left; background: transparent; }
 html.admin-app .route-focus .phone-drive-line:not([data-drive-late]) { color: #ffffff; }
