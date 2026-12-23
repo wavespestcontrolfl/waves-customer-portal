@@ -148,6 +148,10 @@ function pickVisitCards(ranked, replyStates, collapsed) {
   return { shownVisits, replying, hiddenVisitCount: collapsed ? 0 : ranked.length - shownVisits.length - replying.length };
 }
 
+// A reply or report being written on one card holds the buttons of the others. One that is only `kept` (sent) holds none.
+const writing = (state) => Boolean(state?.open || state?.sending);
+const heldByReply = (replyStates, id) => !writing(replyStates.get(id)) && [...replyStates.values()].some(writing);
+
 // How many cards wait for a tap, and how many of them are a visit with no arrival marked.
 function useNoticeCount(active, total, onCount) {
   const late = active.filter((n) => n.type === 'follow_through_tracking' && n.payload?.stage === 2).length;
@@ -217,9 +221,9 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
   const setReplyState = useCallback((id, state) => {
     setReplyStates((prev) => {
       const cur = prev.get(id);
-      const active = state.open || state.sending;
+      const active = state.open || state.sending || state.kept;
       if (!active && !cur) return prev;
-      if (cur && active && cur.open === state.open && cur.sending === state.sending) return prev;
+      if (cur && active && cur.open === state.open && cur.sending === state.sending && cur.kept === state.kept) return prev;
       const next = new Map(prev);
       if (active) next.set(id, state); else next.delete(id);
       return next;
@@ -375,7 +379,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
     {showStack && <div data-testid="notice-stack" data-placement="page" className="tf-notice-stack">
       {shownCards.map((n) => (
         <SeenOnScreen key={n.id} id={n.id} onSeen={markSeen}>
-          <TechNotice n={n} tools={tools} busy={navigationBusy || (replyStates.size > 0 && !replyStates.has(n.id))}
+          <TechNotice n={n} tools={tools} busy={navigationBusy || heldByReply(replyStates, n.id)}
             onDismiss={() => (KEPT_TYPES.has(n.type) ? dismissVisitCard(n.id) : removeCard(n.id))} onDone={() => removeCard(n.id, { silent: true })} />
         </SeenOnScreen>
       ))}

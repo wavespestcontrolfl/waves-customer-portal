@@ -318,13 +318,13 @@ function MissedTimeForm({ workDate, onSending, onSent, onCancel }) {
   );
 }
 
-// Like an open Reply, an open or sent report keeps its card on screen: folded away it would lose the words, and a second
-// report would reach payroll as a new one.
+// Like an open Reply, an open report keeps its card on screen: folded away it would lose the words. A sent one stays too
+// (`kept`, which locks no other card), or a second report would reach payroll as a new one.
 function ShiftClosedNotice({ n, view, tools, busy, onDismiss }) {
   const { onReplyState } = tools;
   const [step, setStep] = useState('');
   const [sending, setSending] = useState(false);
-  useEffect(() => { onReplyState(n.id, { open: Boolean(step), sending }); }, [n.id, step, sending, onReplyState]);
+  useEffect(() => { onReplyState(n.id, { open: step === 'open', sending, kept: step === 'sent' }); }, [n.id, step, sending, onReplyState]);
   useEffect(() => () => onReplyState(n.id, { open: false, sending: false }), [n.id, onReplyState]);
   const workDate = n.payload.work_date;
   return (

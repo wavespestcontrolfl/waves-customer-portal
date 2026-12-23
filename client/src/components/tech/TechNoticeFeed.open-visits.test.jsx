@@ -3,7 +3,7 @@
 // renders as a kept card: headline + the server's stop lines, an X to dismiss —
 // never the 5-minute timer (it is the durable copy when the push misses).
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechNoticeFeed from './TechNoticeFeed';
@@ -128,6 +128,20 @@ describe('TechNoticeFeed — open visits card', () => {
     expect(screen.getByTestId('missed-time-sent')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Report' })).not.toBeInTheDocument();
     expect(calls.filter((c) => c.url.endsWith('/report-missed-time'))).toHaveLength(1);
+  });
+
+  it('holds the other notices while a missed-time report is written, and frees them once it is sent', async () => {
+    stubFeed([
+      { id: 'n-auto-out', type: 'tech_auto_clock_out', created_at: '2026-12-16T22:20:00Z', message: 'Your shift ended automatically.', payload: { headline: 'Clocked out', work_date: '2026-12-16' } },
+      { id: 'n-block', type: 'schedule_block_reminder', created_at: '2026-12-16T22:10:00Z', message: 'Team meeting at 8 AM.', payload: { headline: 'Team meeting' } },
+    ]);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    fireEvent.click(await screen.findByRole('button', { name: 'Report' }));
+    expect(screen.getByRole('button', { name: 'Schedule' })).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText(/What did you work on/i), { target: { value: 'Fueled truck' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await screen.findByTestId('missed-time-sent');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Schedule' })).toBeEnabled());
   });
 
   it('renders the one series_handover summary card the same way', async () => {
