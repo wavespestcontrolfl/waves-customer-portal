@@ -1142,10 +1142,14 @@ function bookingLinesFromEstimate(estimate, serviceIndex, options = {}) {
 }
 
 // The booking window's prices for an office 4x quote are the ones an online accept bills.
+// When they cannot be read, recurring prices stay blank for staff to enter.
 async function priceLikeOnlineAccept(estimate, lines) {
   if (!lines.some((line) => line.officeFourVisit)) return lines;
   const { acceptedVisitPrices, recurringServiceKey } = require('./estimate-public');
-  const prices = await acceptedVisitPrices(estimate.id).catch(() => new Map());
+  const prices = await acceptedVisitPrices(estimate.id).catch((err) => {
+    logger.warn(`[admin-customers] 4x quote ${estimate.id}: visit prices unavailable, left blank: ${err.message}`);
+    return { get: () => null };
+  });
   const keyOf = (line) => recurringServiceKey({ service: line.serviceKey, name: line.estimateLabel });
   return lines.map((line) => {
     const price = line.source === 'recurring' ? prices.get(keyOf(line)) : undefined;

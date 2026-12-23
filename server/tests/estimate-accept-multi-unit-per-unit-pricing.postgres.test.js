@@ -412,6 +412,19 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
       expect(rows.slice(1).map((row) => Number(row.estimated_price))).toEqual([shrubs.price, shrubs.price, shrubs.price]);
       const firstVisit = Math.round(lines.reduce((sum, line) => sum + line.price * 100, 0)) / 100;
       expect(selected.length === 1 ? Number(customer.per_application_fee) : Number(invoices[0].total)).toBe(firstVisit);
+      // The year at these prices is the year the office saved, the staff discount included (cents of rounding a visit).
+      const saved = open.estimate_data.result.recurring;
+      const year = lines.reduce((sum, line) => sum + line.price * saved.services.find((svc) => svc.name === line.estimateLabel).visitsPerYear, 0);
+      if (!preferences) expect(Math.abs(year - saved.annualAfterDiscount)).toBeLessThan(0.2);
+    });
+
+    test('when the visit prices cannot be read, staff get blanks, not a guess', async () => {
+      const { scheduleLinesFromEstimate, priceLikeOnlineAccept, indexServicesForSchedule } = require('../routes/admin-customers')._private;
+      const { estimateId } = await staffQuote(['LAWN', 'TREE_SHRUB']);
+      const row = await mockTransaction('estimates').where({ id: estimateId }).first();
+      const lines = scheduleLinesFromEstimate(row, indexServicesForSchedule([]));
+      const priced = await priceLikeOnlineAccept({ ...row, id: randomUUID() }, lines);
+      expect(priced.map((line) => line.price)).toEqual([null, null]);
     });
 
     // "Mark won" never books visits itself: the office books them next, and the accepted quote vouches for the quarterly row.
