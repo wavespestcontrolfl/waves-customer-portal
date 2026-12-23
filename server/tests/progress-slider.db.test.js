@@ -1,6 +1,7 @@
 // The photo slider at the top of the lawn and tree & shrub reports (owner 2026-12-22): which photos it shows, read from
 // a real database. Photos decide, never a score.
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 const { createLawnHistoryDb, fixture } = require('./helpers/lawn-history-db');
 const { photoVisitsForAssessment, historyForAssessment } = require('../services/lawn-assessment-history');
 const { COOL_SEASON_NOTE, loadLawnSlider, loadTreeShrubSlider, flagSliderPhoto } = require('../services/progress-slider');
