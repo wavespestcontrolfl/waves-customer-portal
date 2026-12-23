@@ -11,31 +11,38 @@
 
 const { customerCopyViolations } = require('./technician-report-copy');
 
-const METRIC = '(?:density|weed (?:suppression|control)|colou?r(?: health)?|fungus control|thatch(?: level)?|stress(?:\\s?(?:/|and|&)\\s?damage)?|(?:turf|lawn|plant|overall) (?:health|condition)|condition|overall)';
-const MOVED = '(?:up|down|gain(?:s|ed)?|los(?:es|t)|improved|rose|fell|dropped|climbed|increased|decreased)';
+// Says so by itself, whatever it is about: a score or rating word, "72 out of 100", a change in points
+// ("up 17 points", "up 5 from last visit"). "5 points of entry" is not one.
 const POINTS = '\\d{1,3}\\s?(?:points?|pts?)\\b';
-const QUOTES_A_SCORE = new RegExp([
-  '\\bscor(?:e|es|ed|ing)\\b',
-  '\\b\\d{1,3}\\s?(?:/|out of)\\s?100\\b',
-  // A metric beside its percent, in either order. "50% shade" and "20% off" are not scores.
-  `\\b${METRIC}\\b[^.!?]{0,40}\\b\\d{1,3}\\s?%(?!\\s*(?:shade|sun|humidity|off)\\b)`,
-  `\\b\\d{1,3}\\s?%[^.!?]{0,12}\\b${METRIC}\\b`,
-  // A change in points ("up 17 points since your first assessment") or a rating. "5 points of entry" is neither.
-  `\\b${MOVED}(?:\\s+(?:by|about|another|roughly))*\\s+[+-]?${POINTS}`,
+const SCORE_TALK = new RegExp([
+  '\\bscor(?:e|es|ed|ing)\\b|\\bratings?\\b|\\brated\\b',
+  '\\b\\d{1,3}\\s?(?:/|out of)\\s?100?\\b',
+  `\\b(?:up|down|gain(?:s|ed)?|los(?:es|t)|improved|rose|fell|dropped|climbed|increased|decreased)(?:\\s+(?:by|about|another|roughly))*\\s+[+-]?${POINTS}`,
   `(?<!\\d)[+-]${POINTS}`,
-  '\\b(?:up|down) \\d{1,3} (?:from|since)\\b',
-  // A metric given a bare number: "Lawn health is 80." and "Color: 72, holding". Not "Density is 10 plants a foot".
-  `\\b${METRIC}(?:\\s+(?:is|was|at|of|now|still|reads|holds|stands)){0,3}\\s*:?\\s*\\d{2,3}(?=\\s*(?:[.,;!?)]|$|and\\b|up\\b|down\\b|from\\b|today\\b|now\\b))`,
   `\\b${POINTS}\\s+(?:higher|lower|better|worse|gain|drop|increase|decrease|improvement|since|from (?:last|your|the) )`,
-  '\\bratings?\\b|\\brated\\b',
+  '\\b(?:up|down) \\d{1,3} (?:from|since)\\b',
 ].join('|'), 'i');
+// A sentence about one of the things we scored may keep a number only when it is a plain quantity: a time, a size, a
+// temperature, a date, a share of shade, a fertilizer grade. Any other number there reads as a score, so it goes.
+const SCORED_THING = /\b(?:density|weed (?:suppression|control)|colou?r|fungus control|thatch|stress|(?:turf|lawn|plant) health|condition|overall)\b/i;
+const NUMBER = '\\d+(?:[.,/]\\d+)?';
+const PLAIN_QUANTITY = new RegExp([
+  '\\b\\d{1,2}-\\d{1,2}-\\d{1,2}\\b',
+  '\\b(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\\.? \\d{1,2}(?:, \\d{4})?\\b',
+  `${NUMBER}(?:\\s?(?:-|–|to|or)\\s?${NUMBER})?\\s?(?:["″°]|%\\s(?:shade|sun|humidity)\\b|(?:-\\s?)?(?:degrees?|minutes?|hours?|days?|weeks?|months?|years?|inch(?:es)?|in\\.|feet|foot|ft|yards?|square|sq|pounds?|lbs?|ounces?|oz|gallons?|times?|visits?|applications?|treatments?|plants?|spots?|areas?|am|pm|a\\.m|p\\.m)\\b)`,
+].join('|'), 'gi');
+
+const quotesAScore = (sentence) => SCORE_TALK.test(sentence)
+  || (SCORED_THING.test(sentence) && /\d/.test(sentence.replace(PLAIN_QUANTITY, '')));
 
 // "St. Augustine" is one sentence, not two.
 const SENTENCE_BREAK = /(?<=[.!?])(?<!\bSt\.)\s+/;
 
 function withoutScoreSentences(text) {
-  if (typeof text !== 'string' || !QUOTES_A_SCORE.test(text)) return text;
-  const kept = text.split(SENTENCE_BREAK).filter((sentence) => !QUOTES_A_SCORE.test(sentence)).join(' ').trim();
+  if (typeof text !== 'string') return text;
+  const sentences = text.split(SENTENCE_BREAK);
+  if (!sentences.some(quotesAScore)) return text;
+  const kept = sentences.filter((sentence) => !quotesAScore(sentence)).join(' ').trim();
   // A sentence taken out can have qualified the one before it ("safe once dry"): what is left passes the customer
   // copy screen on its own, or none of it shows.
   return customerCopyViolations(kept).length ? '' : kept;

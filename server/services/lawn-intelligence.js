@@ -276,10 +276,14 @@ async function runBeforeSend(beforeSend) {
   if (beforeSend) return beforeSend();
 }
 
-// The saved between-visit tip, without any sentence that quotes a score. A tip that fails the customer copy screen is
-// left out.
-function customerTipOf(assessment) {
-  let recs = assessment.recommendations;
+// The saved between-visit tip, without any sentence that quotes a score. None when the lawn history cannot place this
+// assessment at one home, or when the tip fails the customer copy screen.
+async function customerTipFor(assessment) {
+  let row = assessment;
+  if (require('../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY')) {
+    row = (await require('./lawn-assessment-history').historyForAssessment(assessment, { knex: db })).current;
+  }
+  let recs = row?.recommendations;
   try { recs = typeof recs === 'string' ? JSON.parse(recs) : recs; } catch { return ''; }
   const tip = recs?.customerTip ? String(recs.customerTip).trim() : '';
   return customerCopyViolations(tip).length ? '' : withoutScoreSentences(tip);
@@ -328,7 +332,7 @@ const LawnIntelligence = {
       const customer = await db('customers').where({ id: assessment.customer_id }).first();
       if (!customer) return null;
 
-      const customerTip = customerTipOf(assessment);
+      const customerTip = await customerTipFor(assessment);
 
       const smsMessage = await renderRequiredSmsTemplate('lawn_health_report_ready', {
         first_name: customer.first_name || 'there',
