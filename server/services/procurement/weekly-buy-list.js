@@ -390,7 +390,7 @@ function itemOf(l, cents) {
     onHand: Math.max(0, l.product.onHand ?? 0), onOrder: l.product.onOrder, shortQty: l.short,
     packs: l.packs, packLabel: l.label,
     // What those packs hold, in the stock unit: a spare container is bought with nothing short.
-    buyQty: Math.max(l.short, (l.packs || 0) * (l.product.pack?.pack || 0)),
+    buyQty: Math.max(l.short, (l.packs || 0) * (l.packSize || l.product.pack?.pack || 0)),
     estCostCents: cents, plusShipping: Boolean(cents != null && l.product.plusShipping), otherBranch: Boolean(l.product.picked?.row && l.product.otherBranch),
     vendorName: l.product.picked?.row?.vendor_name || l.product.picked?.vendorName || null, reasons: l.reasons,
     activeDeal: l.product.activeDeal || null,
@@ -415,7 +415,7 @@ function lowItem({ product, need, short, size }) {
   const packs = Math.max(1, Math.ceil(short / size.amountPerUnit - NOISE));
   const { parsePackIntoUnit } = require('../inventory-order-sizes');
   const samePack = parsePackIntoUnit(product.packLabel, product.unit)?.amount === size.amountPerUnit;
-  return itemOf({ ...line, packs, label: size.label }, samePack ? costCents(product, packs) : null);
+  return itemOf({ ...line, packs, packSize: size.amountPerUnit, label: size.label }, samePack ? costCents(product, packs) : null);
 }
 
 function groupEntry({ key, group, lines, notes, sharing, techs }) {
