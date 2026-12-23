@@ -7,16 +7,16 @@ import { visitProductRates } from "../../lib/visit-product-rates";
 
 const SCOOP_MAX_LB = 10; // past this the bag is quicker
 // The panel's `colors`, which hold when Today opens it outside the admin shell, where the shell's tokens do not exist.
-const colorsFrom = (colors) => ({ "--mix-text": colors.text, "--mix-muted": colors.muted, "--mix-card": colors.card, "--mix-border": colors.border, "--mix-red": `var(--waves-ring-alert, var(--status-red, ${colors.red}))` });
-const MUTED = { fontSize: 14, color: "var(--mix-muted)" };
-const RED = { fontSize: 14, color: "var(--mix-red)", marginTop: 4 };
+export const colorsFrom = (colors) => ({ "--mix-text": colors.text, "--mix-muted": colors.muted, "--mix-card": colors.card, "--mix-border": colors.border, "--mix-red": `var(--waves-ring-alert, var(--status-red, ${colors.red}))` });
+export const MUTED = { fontSize: 14, color: "var(--mix-muted)" };
+export const RED = { fontSize: 14, color: "var(--mix-red)", marginTop: 4 };
 const BIG = { fontSize: 20, fontWeight: 700, whiteSpace: "nowrap" };
 
 const countText = (n) => `${Math.floor(n) || ""}${n % 1 ? "½" : ""}`;
 const scoopText = (n) => `${countText(n)} scoop${n > 1 ? "s" : ""}`;
 const inScoops = ({ lb, scoops }) => scoops > 0 && lb <= SCOOP_MAX_LB;
 
-function Line({ label, value, big = false }) {
+export function Line({ label, value, big = false }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, marginTop: 4 }}>
       <span style={big ? { fontWeight: 500 } : undefined}>{label}</span>
@@ -25,7 +25,7 @@ function Line({ label, value, big = false }) {
   );
 }
 
-function Section({ title, aside, above, children }) {
+export function Section({ title, aside, above, children }) {
   return (
     <section style={{ marginBottom: 18 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 }}>
@@ -38,7 +38,7 @@ function Section({ title, aside, above, children }) {
   );
 }
 
-const Row = ({ children }) => <div style={{ padding: "12px 14px", background: "var(--mix-card)" }}>{children}</div>;
+export const Row = ({ children }) => <div style={{ padding: "12px 14px", background: "var(--mix-card)" }}>{children}</div>;
 
 const amountText = (dose) => (inScoops(dose) ? scoopText(dose.scoops) : `${dose.lb} lb`);
 const poundsBeside = (dose) => (inScoops(dose) ? `${dose.lb} lb` : null);
@@ -69,9 +69,9 @@ const doseLines = (text) => text.split(/(?<=\.)\s+(?=[A-Z])/).map((part) => {
   const [, label, value] = part.match(/^([^:(]{1,60}): (.+?)\.?$/) || [null, "", part.replace(/\.$/, "")];
   return { label, value };
 });
-const neverLines = (text) => (text || "").split(/(?<=\.)\s+(?=[A-Z])/).filter((part) => /\bnever\b/i.test(part));
+const neverLines = (text) => (text || "").split(/(?<=\.)\s+(?=[A-Z])/).filter((part) => /\b(never|not for)\b/i.test(part));
 
-function IfSeenRow({ product, dose, protocol, gallons }) {
+export function IfSeenRow({ product, dose, protocol, gallons }) {
   const rates = visitProductRates(protocol, product, gallons);
   const condition = new Set(rates.map((rate) => rate.condition)).size === 1 && rates[0].condition;
   const warnings = [product.amountNote, ...rates.flatMap((rate) => [rate.warning, ...neverLines(rate.detail)])].filter(Boolean);
@@ -156,17 +156,17 @@ function PropertySizes({ plan, serviceId, request, onSaved }) {
 
 const TANK = { flex: 1, minHeight: 48, borderRadius: 8, fontSize: 16, fontWeight: 500, cursor: "pointer", border: "1px solid var(--border-strong)", background: "var(--mix-card)", color: "var(--mix-text)" };
 const PICKED = { border: "2px solid var(--waves-ocean, var(--mix-text))", background: "var(--waves-ice, var(--surface-hover, transparent))", color: "var(--waves-ocean, var(--mix-text))" };
-function TankPicker({ gallons, onPick }) {
+export function TankPicker({ tanks = [1, 4, 110], gallons, onPick, label = "Tank size", unit = "gal" }) {
   return (
-    <div role="group" aria-label="Tank size" style={{ display: "flex", gap: 8, marginBottom: 8 }}>
-      {[1, 4, 110].map((tank) => (
-        <button key={tank} type="button" aria-pressed={tank === gallons} onClick={() => onPick(tank)} style={{ ...TANK, ...(tank === gallons ? PICKED : {}) }}>{tank} gal</button>
+    <div role="group" aria-label={label} style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+      {tanks.map((tank) => (
+        <button key={tank} type="button" aria-pressed={tank === gallons} onClick={() => onPick(tank)} style={{ ...TANK, ...(tank === gallons ? PICKED : {}) }}>{tank} {unit}</button>
       ))}
     </div>
   );
 }
 
-function SoldRow({ product }) {
+export function SoldRow({ product }) {
   return (
     <Row>
       <div style={{ fontWeight: 500 }}>{product.source ? `${product.name} · ${product.source}` : product.name}</div>

@@ -69,6 +69,7 @@ const { isConsultation } = require('./truck-kit');
 const { ACTIVE_SPRAYER_PRESETS } = require('./product-use-rates');
 const { loadLawnGrass } = require('./job-card-lawn-grass');
 const spreaderSettings = require('./spreader-settings');
+const { lawnDoseForCard } = require('./lawn-dose-plan');
 const { loadPrefsForVisit } = require('./call-notes-by-house');
 
 // Office fallback when a property has no coordinates — the same point the
@@ -1539,7 +1540,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
         planMix: item.mix || null,
         substitutedFor: item.substitution?.originalProductName || null,
         // The plan's own per-line state: a v13 line it marks unavailable (no linked row) gets no spreader number.
-        planUnavailable: Boolean(item.unavailable),
+        planUnavailable: Boolean(item.unavailable), unavailable: item.unavailable, gateNotes: item.gateNotes,
         // A spot row's own staged rate (the plan gives it no mix): the spreader number reads it before any fallback.
         planSpot: item.spot,
         // Only the primary lawn plan's lines take the "Use" tick: the ids ride to the plan engine, never to an add-on's protocol.
@@ -2178,6 +2179,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       forecastGap: verdict.forecastGap,
       ...(verdict.action ? { verdictAction: verdict.action } : {}),
       planned,
+      ...lawnDoseForCard(facts, line, isTankMixable),
       // A chemical area add-on's label text (rate, area, limit, safety).
       governed,
       // The plan's requirement for the shortage line — never an actionable

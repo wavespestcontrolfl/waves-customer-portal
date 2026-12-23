@@ -1,5 +1,6 @@
 import { formatMeasuredRange } from "./mix-amount";
 import { SPRAYERS } from "./protocol-mix-amounts";
+import { lawnDoseForAsk } from "./lawn-doses";
 
 // What to put down for each product on a visit card, read from the visit's own published protocol rows
 // (card.protocol, services/job-card.js): a rate per gallon times each tank the row allows, any other dose as written.
@@ -76,6 +77,7 @@ export function visitProtocolForAsk(card, pending = false) {
       skip_today: today(product)?.skip || undefined,
       rates: visitProductRates(card.protocol, product),
       label_rate: product.governed?.rate,
+      ...lawnDoseForAsk(product),
       warnings: [product.amountNote, product.verdict !== "ok" && product.verdictReason].filter(Boolean),
     })),
   };
