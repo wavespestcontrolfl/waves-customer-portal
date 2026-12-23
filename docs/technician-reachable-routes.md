@@ -363,6 +363,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/knowledge/query` | tech-knowledge |
 | GET | `/api/tech/knowledge/reference` | tech-knowledge |
 | GET | `/api/tech/knowledge/species-photos/:id` | tech-knowledge |
+| GET | `/api/tech/knowledge/species/:slug` | tech-knowledge |
 | POST | `/api/tech/lawn-diagnostic` | tech-lawn-diagnostic |
 | POST | `/api/tech/lawn-diagnostic/:id/lead` | tech-lawn-diagnostic |
 | POST | `/api/tech/lawn-diagnostic/:id/send` | tech-lawn-diagnostic |
