@@ -118,6 +118,7 @@ async function safeFindAcceptedUnscheduledIds(conn, estimates, logger) {
 }
 
 module.exports = {
+  parseEstimateDataSafe,
   TERMINAL_UNBOOKED_STATUSES,
   findAcceptedUnscheduledIds,
   safeFindAcceptedUnscheduledIds,

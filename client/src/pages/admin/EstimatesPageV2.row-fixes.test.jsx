@@ -53,10 +53,10 @@ let archivedRows;
 let requests;
 let failArchive;
 
-function renderPage(width) {
+function renderPage(width, query = "") {
   window.innerWidth = width;
   return render(
-    <MemoryRouter initialEntries={["/admin/pipeline?tab=estimates"]}>
+    <MemoryRouter initialEntries={[`/admin/pipeline?tab=estimates${query}`]}>
       <EstimatesPageV2 />
     </MemoryRouter>,
   );
@@ -317,4 +317,48 @@ it("(mobile) Mark lost opens the lost-reason dialog and changes nothing by itsel
   fireEvent.click(within(await openMenu(container, "lost-1")).getByRole("button", { name: "Lost" }));
   expect(await screen.findByRole("dialog", { name: /lost/i })).toHaveTextContent("Lost Customer");
   expect(requests).toEqual([]);
+});
+
+it.each([
+  ["desktop", 1440, "Follow Up"],
+  ["mobile", 390, "Follow up"],
+])("(%s) Follow up leaves once staff followed up, and returns when the customer opens the quote again", async (_label, width, name) => {
+  const opened = { status: "viewed", viewedAt: ago(DAY), lastViewedAt: ago(DAY) };
+  listRows = [
+    quote("texted", "Texted Customer", { ...opened, lastStaffFollowUpAt: ago(DAY / 2) }),
+    quote("called", "Called Customer", { lastCalledAt: ago(DAY) }),
+    quote("nudged", "Nudged Customer", { ...opened, lastFollowUpAt: ago(DAY / 2) }),
+    quote("reopened", "Reopened Customer", { ...opened, lastViewedAt: ago(DAY / 4), lastStaffFollowUpAt: ago(DAY / 2) }),
+  ];
+  const { container } = renderPage(width);
+  await rowShown(container, "texted");
+  const shows = (id) => Boolean(within(rowOf(container, id)).queryByRole("button", { name }));
+  expect(["texted", "called", "nudged", "reopened"].map(shows)).toEqual([false, false, true, true]);
+  // The quotes are still waiting for an answer.
+  expect(screen.getByText("Awaiting (4)")).toBeInTheDocument();
+});
+
+it.each([
+  ["desktop", 1440],
+  ["mobile", 390],
+])("(%s) an accepted quote leaves All once its own visit is booked, stays under Won, and search still finds it", async (_label, width) => {
+  listRows = [
+    quote("booked", "Booked Customer", { status: "accepted", acceptedAt: ago(DAY), visitBooked: true }),
+    quote("unbooked", "Unbooked Customer", { status: "accepted", acceptedAt: ago(DAY), visitBooked: false, needsScheduling: true }),
+  ];
+  const { container } = renderPage(width);
+  await rowShown(container, "unbooked");
+  expect(rowOf(container, "booked")).toBeNull();
+  fireEvent.click(screen.getByText("Won (2)"));
+  await rowShown(container, "booked");
+  fireEvent.click(screen.getByText("All (1)"));
+  await waitFor(() => expect(rowOf(container, "booked")).toBeNull());
+  fireEvent.change(screen.getAllByRole("searchbox")[0], { target: { value: "Booked Customer" } });
+  await rowShown(container, "booked");
+});
+
+it("(desktop) a link to a booked quote opens it under Won", async () => {
+  listRows = [quote("booked", "Booked Customer", { status: "accepted", acceptedAt: ago(DAY), visitBooked: true })];
+  const { container } = renderPage(1440, "&estimateId=booked");
+  await rowShown(container, "booked");
 });
