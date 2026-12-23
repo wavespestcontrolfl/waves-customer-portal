@@ -746,8 +746,8 @@ async function main() {
             await geometry(page, `reply ${width} ${theme}`);
             await attach(page, [{ name: 'patio.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') }]);
             await page.getByText('(240 KB)', { exact: true }).waitFor();
-            await attach(page, [{ name: 'walkthrough.mov', mimeType: 'video/quicktime', buffer: Buffer.alloc(19 * 1024 * 1024) }]);
-            await page.getByText(/^Not attached: walkthrough\.mov/).waitFor();
+            await attach(page, [{ name: 'walkthrough.zip', mimeType: 'video/quicktime', buffer: Buffer.alloc(19 * 1024 * 1024) }]);
+            await page.getByText(/^Not attached: walkthrough\.zip/).waitFor();
             await shot(page, `theme-reply-${width}-${theme}`);
             await page.close();
           });
