@@ -153,6 +153,7 @@ const AREAS = [
 const DENIED_BEFORE = /\b(?:no|not|none|never|without|didn['’]?t|don['’]?t|doesn['’]?t|isn['’]?t|wasn['’]?t|weren['’]?t|couldn['’]?t|can['’]?t|cannot|unable|possibl[ey]|maybe|might|may|unsure|could|if|except|skipped|instead)\b/i;
 // Work advised, planned or done on another day is not this visit's.
 const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan\w*|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already)\b/i;
+const LOOKED_FOR = /\b(?:check\w*|look\w*|watch\w*|monitor\w*|inspect\w*|explain\w*|discuss\w*|report\w*|concern\w*)\b/i;
 const DENIED_AFTER = /\b(?:not|ruled\s+out|weren['’]?t|wasn['’]?t|couldn['’]?t|can['’]?t|skipped|next\s+(?:visit|time))\b/i;
 // Past tense only: "treating the attic" may be advice.
 const TREATED = /\b(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied)\b/i;
@@ -175,22 +176,36 @@ function clausesOf(sentence) {
   });
 }
 
-// A phrase the clause states plainly: found, and neither denied nor doubtful.
+// A phrase the clause states plainly about today: found, and not denied, doubtful,
+// advised, only looked for, or from another day.
 function states(clause, phrase) {
   const match = phrase.exec(clause);
-  return !!match && !DENIED_BEFORE.test(clause.slice(0, match.index)) && !DENIED_AFTER.test(clause.slice(match.index + match[0].length));
+  if (!match) return false;
+  const before = clause.slice(0, match.index);
+  const after = clause.slice(match.index + match[0].length);
+  // "Live termites and will return" is still about today.
+  const about = `${before} ${after.split(/\b(?:and|then|so)\b/i)[0]}`;
+  return ![DENIED_BEFORE.test(before), DENIED_AFTER.test(after), OTHER_DAY.test(about), LOOKED_FOR.test(before)].includes(true);
 }
 const namesStated = (clauses, list) => list.filter(([, phrase]) => clauses.some((clause) => states(clause, phrase))).map(([name]) => name);
 
-// The parts of the note that say where the tech treated, never where they saw
-// something: "Mud tubes by the garage" does not make the garage a treated area.
+// Another place in a list ("treated the attic, the garage and back crawlspace"):
+// nothing but the place and small words. Any other action is not a list item.
+const LIST_WORDS = /\b(?:the|a|an|or|also|both|all|of|in|on|at|to|around|along|front|back|rear|sides?|left|right|north|south|east|west|interior|exterior|perimeter|framing|areas?)\b/gi;
+const isPlaceOnly = (part) => !/\w/.test(AREAS.reduce((rest, [, phrase]) => rest.replace(phrase, ' '), part).replace(LIST_WORDS, ' '));
+
+// The parts of the note that say where the tech treated: a part with its own
+// "treated", or a bare place listed after one. Inspecting, seeing, advising or
+// planning is not treating, so "Trenched the house, inspected the attic" leaves
+// the attic out.
 function treatedClauses(note) {
   return sentencesOf(note).flatMap((sentence) => {
-    let treating = false;
-    return clausesOf(sentence).filter((clause) => {
-      if (OTHER_DAY.test(clause)) treating = false;
-      else treating = treating || TREATED.test(clause);
-      return treating && !OBSERVED.test(clause);
+    let listing = false;
+    return clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then|after|before|while|when|where)\b/i)).filter((part) => {
+      const treated = TREATED.test(part) && !OTHER_DAY.test(part);
+      const counts = treated ? !OBSERVED.test(part) : listing && isPlaceOnly(part);
+      listing = treated ? !DENIED_BEFORE.test(part) : counts;
+      return counts;
     });
   });
 }
@@ -216,6 +231,6 @@ export function readTermiteNote(note, off = new Set()) {
     termite: off.has(termite) ? '' : termite,
     evidence: evidence.filter((name) => !off.has(name)),
     areas: namesStated(treatedClauses(text), AREAS).filter((name) => !off.has(name)),
-    rodding: clauses.some((clause) => !OTHER_DAY.test(clause) && states(clause, /\brod(?:ded|ding)\b/i)) && !/\btrench/i.test(text),
+    rodding: clauses.some((clause) => states(clause, /\brod(?:ded|ding)\b/i)) && !/\btrench/i.test(text),
   };
 }

@@ -97,6 +97,31 @@ describe('the note', () => {
     expect(read(`Trenched the foundation, ${extra}`).areas).toEqual(['Foundation perimeter']);
   });
 
+  test.each([
+    'inspected the attic', 'checked the attic', 'measured the attic', 'cleared debris from the attic', 'customer asked about the attic',
+    'found the attic clear', 'never treated the attic',
+  ])('another action beside a treatment is not a treated area: %j', (action) => {
+    for (const joined of [`Trenched the foundation, ${action}.`, `Trenched the foundation and ${action}.`, `Trenched the foundation, ${action}, garage.`]) {
+      expect(read(joined).areas, joined).toEqual(['Foundation perimeter']);
+    }
+  });
+
+  test('places listed after a treatment all count', () => {
+    expect(read('Treated the attic, the garage and back crawlspace, then foamed the wall void.').areas).toEqual(['Garage / slab edge', 'Wall void', 'Attic framing', 'Crawlspace']);
+    expect(read('Never treated the attic and garage.').areas).toEqual([]);
+    expect(read('Trenched the foundation after inspecting the attic.').areas).toEqual(['Foundation perimeter']);
+  });
+
+  test.each([
+    'Live termites last year.', 'Watch for swarmers next spring.', 'Checked for frass.', 'Customer reported swarmers.', 'Explained what frass looks like.',
+  ])('evidence only looked for, reported or from another day stays blank: %j', (note) => { expect(read(note).evidence).toEqual([]); });
+
+  test('what was found today counts beside a later plan', () => {
+    expect(read('Found live termites and will return next month. Previous treatment holes in the slab.').evidence).toEqual(['Live termites observed', 'Previous treatment evidence']);
+    expect(read('Treated for subterranean termites and scheduled a follow-up.').termite).toBe('Subterranean termites');
+    expect(read('Was treated for drywood last year.').termite).toBe('');
+  });
+
   test('rodding counts only when it was plainly done', () => {
     expect(read('Preventive treatment. No rodding needed.').rodding).toBe(false);
     expect(read('Might need rodding next visit.').rodding).toBe(false);
