@@ -3,7 +3,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import DispatchPageV2 from './DispatchPageV2';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -33,12 +33,16 @@ const LATE = {
 };
 let day;
 let failDay;
+let others;
+let holdDay;
 
 beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   day = LATE;
   failDay = false;
+  others = [];
+  holdDay = null;
   vi.stubGlobal('innerWidth', 390);
   vi.stubGlobal('scrollTo', vi.fn());
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
@@ -46,7 +50,8 @@ beforeEach(() => {
   adminFetch.mockImplementation(async (url) => {
     if (url.startsWith('/admin/schedule?date=')) {
       if (failDay) throw new Error('Server error');
-      return { date: TODAY, services: [day], technicians: [], products: [], types: [] };
+      if (holdDay) await holdDay;
+      return { date: TODAY, services: [day, ...others], technicians: [], products: [], types: [] };
     }
     return { comms: [], messages: [], types: [] };
   });
@@ -58,7 +63,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-async function openLateText(beforeTap = () => {}) {
+async function tapLate(beforeTap = () => {}) {
   const user = { id: 'staff-admin', role: 'admin' };
   localStorage.setItem('waves_admin_user', JSON.stringify(user));
   render(
@@ -73,6 +78,9 @@ async function openLateText(beforeTap = () => {}) {
   const button = await screen.findByRole('button', { name: 'Message customer about running late' });
   beforeTap();
   fireEvent.click(button);
+}
+async function openLateText(beforeTap) {
+  await tapLate(beforeTap);
   return screen.findByRole('textbox', { name: 'Message to Avery Sample' });
 }
 const CHECK = /Over 2 hours late/;
@@ -93,4 +101,19 @@ it('falls back to the figure on the line when the day cannot be read, and asks f
 it('opens an empty box when the stop is no longer late', async () => {
   const box = await openLateText(() => { day = { ...LATE, driveLateMin: 0 }; });
   expect(box).toHaveValue('');
+});
+
+it('never replaces another customer opened while the late text was still loading', async () => {
+  others = [{
+    ...LATE, id: 'svc-b', customerId: '22222222-2222-4222-8222-222222222222', customerName: 'Blake Sample', customerFirstName: 'Blake',
+    customerPhone: '+19415550102', windowStart: '08:00', windowEnd: '09:00', driveInShown: false, driveLateMin: 0,
+  }];
+  let finish;
+  await tapLate(() => { holdDay = new Promise((resolve) => { finish = resolve; }); });
+  fireEvent.click(screen.getByRole('button', { name: /^Message( Blake Sample)?$/ }));
+  expect(await screen.findByRole('textbox', { name: 'Message to Blake Sample' })).toHaveValue('');
+  await act(async () => { finish(); await holdDay; });
+  await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 50); }); });
+  expect(screen.getByRole('textbox', { name: 'Message to Blake Sample' })).toBeInTheDocument();
+  expect(screen.queryByRole('textbox', { name: 'Message to Avery Sample' })).toBeNull();
 });

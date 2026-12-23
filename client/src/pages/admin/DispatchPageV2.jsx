@@ -594,28 +594,34 @@ const LATE_CHECK_NOTE = "Over 2 hours late. Check this number before you send: a
 
 // The one message sheet of the schedule: who it is open for, and each way in.
 function useScheduleMessages(isAdminRole) {
-  const [messageTarget, setMessageTarget] = useState(null);
+  const [messageTarget, setTarget] = useState(null);
+  // Every open or close takes a turn, so a late text still reading the day never replaces a choice made after it.
+  const turn = useRef(0);
+  const setMessageTarget = useCallback((next) => { turn.current += 1; setTarget(next); }, []);
   const openCustomerMessages = useCallback(
     (svc) => {
       setMessageTarget((prev) => buildScheduleMessageTarget(svc, isAdminRole) || prev);
     },
-    [isAdminRole],
+    [isAdminRole, setMessageTarget],
   );
-  const openOnSiteMessages = useCallback((svc, contact) => { const next = buildOnSiteMessageTarget(isAdminRole, svc, contact); if (next) setMessageTarget(next); }, [isAdminRole]);
+  const openOnSiteMessages = useCallback((svc, contact) => { const next = buildOnSiteMessageTarget(isAdminRole, svc, contact); if (next) setMessageTarget(next); }, [isAdminRole, setMessageTarget]);
   // The late line's Message (owner 2026-12-22): the text says how late the stop is at the tap, so the day is read again
   // first. A slow or failed read falls back to the figure on the line; a stop no longer late opens with an empty box.
   const openLateMessage = useCallback(async (svc, lineService, readDay) => {
+    turn.current += 1;
+    const mine = turn.current;
     const fresh = await Promise.race([
       readDay(),
       new Promise((resolve) => { setTimeout(resolve, LATE_REFRESH_WAIT_MS); }),
     ]);
+    if (turn.current !== mine) return;
     const late = lateTextFigures(fresh?.services || [lineService], svc.id);
     setMessageTarget((prev) => {
       const next = buildScheduleMessageTarget(svc, isAdminRole);
       return next ? { ...next, late: late && { ...late, text: runningLateText(next.customer.id && svc.customerFirstName, late) } } : prev;
     });
-  }, [isAdminRole]);
-  const closeCustomerMessages = useCallback(() => setMessageTarget(null), []);
+  }, [isAdminRole, setMessageTarget]);
+  const closeCustomerMessages = useCallback(() => setMessageTarget(null), [setMessageTarget]);
   return { messageTarget, setMessageTarget, openCustomerMessages, openOnSiteMessages, openLateMessage, closeCustomerMessages };
 }
 
