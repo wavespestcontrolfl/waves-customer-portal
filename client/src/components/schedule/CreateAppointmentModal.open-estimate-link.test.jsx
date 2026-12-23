@@ -176,7 +176,9 @@ describe('the New Appointment form for a customer with an open estimate', () => 
   beforeEach(() => { installFetch(); });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+  const linked = () => waitFor(() => expect(pickerValue()).toBe('est-1'));
   const takeOff = async () => {
+    await linked();
     fireEvent.click(await screen.findByRole('button', { name: 'Remove line item' }));
     await screen.findByRole('button', { name: 'Link it' });
   };
@@ -235,19 +237,21 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     expect(posts(fetcher)[0].serviceId).toBe('svc-pest');
   });
 
-  it('shows no notice for a plan-start or unwon invoice-proposal quote (the server marks it not bookable)', async () => {
+  it('neither links nor offers a plan-start or unwon invoice-proposal quote (the server marks it not bookable)', async () => {
     installFetch({ estimates: [quote({ bookable: false })] });
     mount();
     await waitFor(() => expect(document.querySelector('option[value="est-1"]')).not.toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(pickerValue()).toBe('');
     expect(screen.queryByRole('button', { name: 'Link it' })).toBeNull();
   });
 
-  it('shows no notice for an estimate older than 60 days', async () => {
+  it('neither links nor offers an estimate older than 60 days', async () => {
     installFetch({ estimates: [quote({ sentAt: new Date(Date.now() - 90 * 86400000).toISOString() })] });
     mount();
     await waitFor(() => expect(document.querySelector('option[value="est-1"]')).not.toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(pickerValue()).toBe('');
   });
 
   it('updates when the booking address changes: a quote for the other address no longer counts', async () => {
@@ -257,45 +261,48 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     });
     mount();
     // prop-1 is the default address, and the quote was priced for it.
-    expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
+    await linked();
     const radio = (id) => document.querySelector(`input[name="booking-property"][value="${id}"]`);
     await waitFor(() => expect(radio('prop-2')).not.toBeNull());
     fireEvent.click(radio('prop-2'));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Link it' })).toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(screen.queryByText('Quarterly Lawn Care')).toBeNull();
     fireEvent.click(radio('prop-1'));
     expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
   });
 
-  it('with one active property (picker hidden) a quote for another address gives no notice; an address-free or matching quote does', async () => {
+  it('with one active property (picker hidden) a quote for another address is left alone; an address-free or matching quote links', async () => {
     installFetch({ estimates: [quote({ propertyId: 'old-address' })], properties: [propertyRow('prop-1', true)] });
     mount();
     await waitFor(() => expect(document.querySelector('option[value="est-1"]')).not.toBeNull());
     await waitFor(() => expect(screen.queryByText('Loading estimates...')).toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(pickerValue()).toBe('');
     cleanup();
     installFetch({ estimates: [quote({ propertyId: 'prop-1' })], properties: [propertyRow('prop-1', true)] });
     mount();
-    expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
+    await linked();
     cleanup();
     installFetch({ estimates: [quote({ propertyId: null })], properties: [propertyRow('prop-1', true)] });
     mount();
-    expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
+    await linked();
   });
 
-  it('a quote tied to no property that carries a street of its own gets no notice (it may be for another address)', async () => {
+  it('a quote tied to no property that carries a street of its own is left alone (it may be for another address)', async () => {
     installFetch({ estimates: [quote({ propertyId: null, hasQuotedAddress: true })], properties: [propertyRow('prop-1', true)] });
     mount();
     await waitFor(() => expect(document.querySelector('option[value="est-1"]')).not.toBeNull());
     await waitFor(() => expect(screen.queryByText('Loading estimates...')).toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(pickerValue()).toBe('');
     cleanup();
     installFetch({ estimates: [quote({ propertyId: null, hasQuotedAddress: false })], properties: [propertyRow('prop-1', true)] });
     mount();
-    expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
+    await linked();
   });
 
-  it('a street-only quote beside an address-free quote: no notice at all (fail closed)', async () => {
+  it('a street-only quote beside an address-free quote: nothing links and nothing is offered (fail closed)', async () => {
     installFetch({
       estimates: [quote({ id: 'est-1' }), quote({ id: 'est-2', propertyId: null, hasQuotedAddress: true })],
       properties: [propertyRow('prop-1', true)],
@@ -304,25 +311,27 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     await waitFor(() => expect(document.querySelector('option[value="est-1"]')).not.toBeNull());
     await waitFor(() => expect(screen.queryByText('Loading estimates...')).toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(pickerValue()).toBe('');
     expect(screen.queryByRole('button', { name: 'Link it' })).toBeNull();
   });
 
-  it('two estimates that qualify give no notice at all', async () => {
+  it('two estimates that qualify: nothing links and nothing is offered', async () => {
     installFetch({ estimates: [quote(), quote({ id: 'est-2' })] });
     mount();
     await waitFor(() => expect(document.querySelector('option[value="est-1"]')).not.toBeNull());
     await waitFor(() => expect(screen.queryByText('Loading estimates...')).toBeNull());
     expect(screen.queryByTestId('open-estimate-link-notice')).toBeNull();
+    expect(pickerValue()).toBe('');
     expect(screen.queryByText(/open estimates/)).toBeNull();
   });
 
-  it('one qualifying estimate among quotes for other addresses still gets the notice', async () => {
+  it('one qualifying estimate among quotes for other addresses still links', async () => {
     installFetch({
       estimates: [quote({ id: 'est-1' }), quote({ id: 'est-2', propertyId: 'old-address' })],
       properties: [propertyRow('prop-1', true)],
     });
     mount();
-    expect(await screen.findByRole('button', { name: 'Link it' })).toBeTruthy();
+    await linked();
   });
 
   it('is hidden while the appointment is saving', async () => {
