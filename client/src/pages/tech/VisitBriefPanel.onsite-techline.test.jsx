@@ -43,18 +43,10 @@ const stopOf = (services) => ({
   liveCount: services.length,
 });
 
-describe('VisitBriefPanel — Tech-line on-site Call, Text, and Set Texts (PR 1c)', () => {
-  it('routes Call, Text, Set Texts, and Replies through /tech/line/* with target="onsite" and leaks zero phone digits', async () => {
+describe('VisitBriefPanel — Tech-line on-site Call and Text (PR 1c)', () => {
+  it('routes Call and Text through /tech/line/* with target="onsite" and leaks zero phone digits', async () => {
     const request = vi.fn(async (path) => {
-      if (path.includes('target=onsite')) {
-        return {
-          setText: { kind: 'gate_locked', label: 'Back gate locked', sentAt: '2026-12-15T15:00:00Z' },
-          reply: { body: 'Gate is open now', receivedAt: '2026-12-15T15:02:00Z', mediaCount: 0 },
-          ambiguous: false,
-        };
-      }
       if (path.startsWith('/tech/line/replies')) return { setText: null, reply: null, ambiguous: false };
-      if (path === '/tech/line/set-text') return { success: true, kind: 'gate_locked', body: 'Hi Chris, your back gate is locked.' };
       return { success: true };
     });
 
@@ -95,18 +87,6 @@ describe('VisitBriefPanel — Tech-line on-site Call, Text, and Set Texts (PR 1c
       method: 'POST',
       body: JSON.stringify({ scheduledServiceId: SERVICE.id, body: 'At the driveway now.', target: 'onsite' }),
     });
-
-    // Set text to on-site + reply display
-    fireEvent.click(screen.getByTestId('onsite-set-text-row').querySelector('button'));
-    await act(async () => {
-      fireEvent.click(await screen.findByRole('button', { name: 'Send text' }));
-    });
-    expect(request).toHaveBeenCalledWith('/tech/line/set-text', {
-      method: 'POST',
-      body: JSON.stringify({ scheduledServiceId: SERVICE.id, kind: 'gate_locked', target: 'onsite' }),
-    });
-    expect(screen.getByTestId('onsite-set-text-reply')).toHaveTextContent('Reply from Chris Carter');
-    expect(screen.getByTestId('onsite-set-text-reply')).toHaveTextContent('Gate is open now');
   });
 
   it('without a tech line: shows name+role and office fallback with zero tel:/sms: links or raw phone digits', () => {
@@ -140,14 +120,15 @@ describe('VisitBriefPanel — Tech-line on-site Call, Text, and Set Texts (PR 1c
         request={request}
       />,
     );
-    fireEvent.click(screen.getByTestId('onsite-set-text-row').querySelector('button'));
+    expect(screen.queryByRole('button', { name: 'Back gate locked' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Text on-site/i }));
+    fireEvent.change(screen.getByLabelText('Message to on-site contact'), { target: { value: 'Here now.' } });
     await act(async () => {
-      fireEvent.click(await screen.findByRole('button', { name: 'Send text' }));
+      fireEvent.click(screen.getByTestId('onsite-line-text-compose').querySelector('button'));
     });
-    expect(request).toHaveBeenCalledWith('/tech/line/set-text', {
+    expect(request).toHaveBeenCalledWith('/tech/line/sms', {
       method: 'POST',
-      body: JSON.stringify({ scheduledServiceId: 'svc-active', kind: 'gate_locked', target: 'onsite' }),
+      body: JSON.stringify({ scheduledServiceId: 'svc-active', body: 'Here now.', target: 'onsite' }),
     });
-    expect(request).toHaveBeenCalledWith('/tech/line/replies?scheduledServiceIds=svc-completed%2Csvc-active&target=onsite');
   });
 });

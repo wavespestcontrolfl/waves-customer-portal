@@ -157,7 +157,7 @@ describe('Lean Scoreboard v3 UI cards', () => {
     );
     expect(screen.getByLabelText("Today's win card")).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/5%|preview|to Closer/i);
-    expect(screen.getByRole('link', { name: 'Full scoreboard' })).toHaveAttribute('href', '/admin/timetracking?tab=scoreboard');
+    expect(screen.getByRole('link', { name: 'Full scoreboard' })).toHaveAttribute('href', '/admin/dispatch?tab=scoreboard');
     expect(container.textContent).not.toMatch(/\$/);
   });
 

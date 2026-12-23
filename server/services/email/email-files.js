@@ -1,0 +1,78 @@
+// Files staff attach to an email: stored privately when picked, read back when the email goes out.
+const { randomUUID } = require('crypto');
+const multer = require('multer');
+const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
+const config = require('../../config');
+const db = require('../../models/db');
+
+// Gmail takes 25 MB with attachments encoded, which grows them by about a third.
+const MAX_BYTES = 18 * 1024 * 1024;
+const MAX_FILES = 20;
+const UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const TOO_LARGE = 'Attachments can add up to 18 MB at most.';
+// The types Gmail refuses to send (support.google.com/mail/answer/6590).
+const BLOCKED = new Set(('ade adp apk appx appxbundle bat cab chm cmd com cpl diagcab diagcfg diagpkg dll dmg ex ex_ exe hta img ins iso isp jar jnlp js jse '
+  + 'lib lnk mde mjs msc msi msix msixbundle msp mst nsh pif ps1 scr sct shb sys vb vbe vbs vhd vxd wsc wsf wsh xll').split(' '));
+
+const s3 = new S3Client({
+  region: config.s3?.region,
+  credentials: config.s3?.accessKeyId ? { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey } : undefined,
+});
+const upload = multer({ storage: multer.memoryStorage(), defParamCharset: 'utf8', limits: { fileSize: MAX_BYTES, files: 1 } }).single('file');
+
+// One file in the multipart field `file`, held in memory. A refused upload answers in plain words.
+function receiveFile(req, res, next) {
+  upload(req, res, (err) => {
+    if (err?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: TOO_LARGE });
+    if (err) return res.status(400).json({ error: 'The file could not be read. Try again.' });
+    if (!req.file?.size) return res.status(400).json({ error: 'That file is empty.' });
+    if (BLOCKED.has(req.file.originalname.split('.').pop().trim().toLowerCase())) return res.status(415).json({ error: 'Gmail does not send this type of file.' });
+    return next();
+  });
+}
+
+// The name the recipient sees: no folders or control characters, and its ending survives a cut.
+const fileName = (name) => name.replace(/^.*[\\/]/, '').replace(/\p{C}/gu, '').trim().replace(/^(.{180}).*?(\.[^.]{1,12})?$/su, '$1$2') || 'file';
+
+async function storeFile({ buffer, originalname, mimetype }, createdBy) {
+  const id = randomUUID(), key = `email-files/${id}`;
+  await s3.send(new PutObjectCommand({ Bucket: config.s3.bucket, Key: key, Body: buffer, ContentType: 'application/octet-stream' }));
+  const [row] = await db('email_files').insert({
+    id, name: fileName(originalname), content_type: /^[\w.+-]+\/[\w.+-]+$/.test(mimetype) ? mimetype.slice(0, 255) : 'application/octet-stream', size: buffer.length, s3_key: key, created_by: createdBy || null,
+  }).returning(['id', 'name', 'size']);
+  return row;
+}
+
+// The files a send names: { files: [{ id, name, size }] } in that order, {} for none, or { error }.
+async function chosenFiles({ fileIds }) {
+  if (fileIds === undefined || fileIds === null) return {};
+  if (!Array.isArray(fileIds) || fileIds.length > MAX_FILES || !fileIds.every((id) => UUID_RE.test(id))) return { error: `An email can carry up to ${MAX_FILES} files.` };
+  if (!fileIds.length) return {};
+  const rows = await db('email_files').whereIn('id', fileIds).select('id', 'name', 'size');
+  const files = [...new Set(fileIds)].map((id) => rows.find((row) => row.id === id.toLowerCase()));
+  if (files.includes(undefined)) return { error: 'An attached file is no longer here. Remove it and attach it again.' };
+  if (totalSize(files) > MAX_BYTES) return { error: TOO_LARGE };
+  return { files };
+}
+
+const totalSize = (files) => (files || []).reduce((sum, file) => sum + file.size, 0);
+
+// The attachments themselves. It throws rather than send an email without one of its files.
+async function loadFiles(files, conn = db) {
+  if (!files?.length) return undefined;
+  try {
+    const rows = await conn('email_files').whereIn('id', files.map(({ id }) => id));
+    const attachments = [];
+    for (const { id } of files) {
+      const row = rows.find((candidate) => candidate.id === id);
+      const { Body } = await s3.send(new GetObjectCommand({ Bucket: config.s3.bucket, Key: row.s3_key }));
+      attachments.push({ filename: row.name, contentType: row.content_type, content: Buffer.from(await Body.transformToByteArray()) });
+    }
+    return attachments;
+  } catch (err) {
+    const operatorMessage = 'An attached file could not be opened. Nothing was sent. Try again.';
+    throw Object.assign(new Error(operatorMessage), { operatorMessage });
+  }
+}
+
+module.exports = { MAX_BYTES, receiveFile, storeFile, chosenFiles, totalSize, loadFiles };

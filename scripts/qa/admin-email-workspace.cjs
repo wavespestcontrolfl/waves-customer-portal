@@ -7,6 +7,9 @@ const { previewServer, launchBrowser, waitForFonts, evidence } = require('./brow
 const root = path.resolve(__dirname, '../..');
 const baseline = process.argv.includes('--baseline');
 const output = path.join(root, '.tmp/email-workspace', baseline ? 'before' : 'after');
+// Inbox rows carry only what the real list route selects: a field it leaves out must be missing here too.
+const listColumns = fs.readFileSync(path.join(root, 'server/routes/admin-email.js'), 'utf8').match(/const LIST_COLUMNS = \[([^\]]+)\]/)[1].match(/\w+/g);
+const listRow = (mail) => Object.fromEntries(Object.entries(mail).filter(([name]) => listColumns.includes(name)));
 const stamp = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const fixtureMail = [
   { id: '00000000-0000-4000-8000-000000000001', gmail_thread_id: 'thread-a', from_address: 'avery@example.invalid', from_name: 'Avery Sample', subject: 'A question before tomorrow’s visit', snippet: 'Should I move the patio furniture before you arrive?', body_text: 'Hi Waves,\n\nShould I move the patio furniture before you arrive tomorrow? The side gate will be unlocked and the dog will be inside.\n\nThanks,\nAvery', classification: 'customer_request', is_read: false, is_starred: false, received_at: stamp(6), to_address: 'office@example.invalid', has_attachments: true, attachments: [{ id: 'fixture-file', gmail_attachment_id: 'fixture-attachment', filename: 'Patio notes.pdf', size_bytes: 24576 }] },
@@ -58,7 +61,7 @@ async function main() {
       else if (api === '/admin/notifications/unread-count') body = { count: 0 };
       else if (api === '/admin/communications/unread-count') body = { conversations: 0 };
       else if (api === '/admin/usage/track') body = {};
-      else if (api === '/admin/email/oauth/status') { await state.statusHold; body = { connected: state.connected }; }
+      else if (api === '/admin/email/oauth/status') { await state.statusHold; body = { connected: state.connected, address: 'office@waves.invalid' }; }
       else if (api === '/admin/email/signature') body = { signature: '<div><b>Waves Pest Control</b><br>(941) 555-0100<br>www.wavespestcontrol.com</div>' };
       else if (api === '/admin/email/reclassify-options') body = { categories: [] };
       else if (api === '/admin/email/oauth/auth-url') body = { url: `${server.baseUrl}/synthetic-oauth` };
@@ -68,13 +71,14 @@ async function main() {
         let emails = state.emails.filter((mail) => !search || `${mail.subject} ${mail.from_name}`.toLowerCase().includes(search));
         if (url.searchParams.get('category') === 'unread') emails = emails.filter((mail) => !mail.is_read);
         if (url.searchParams.get('category') === 'starred') emails = emails.filter((mail) => mail.is_starred);
-        body = { emails, total: state.total ?? emails.length };
+        body = { emails: emails.map(listRow), total: state.total ?? emails.length };
       }
       else if (api === '/admin/email/stats') body = { total: 42, unread: 7, today: 12, vendor: 4, starred: 3 };
       else if (api === '/admin/email/daily-digest') body = { total_received: 12, leads_created: 2, spam_quarantined: 1, invoices_processed: 2, domains_blocked_today: 0 };
       else if (api === '/admin/email/blocked') body = { blocked: state.blocked };
       // Schedule send: an empty Scheduled list.
       else if (api === '/admin/email/scheduled') body = { emails: [] };
+      else if (api === '/admin/email/files') { await state.fileHold; const name = request.postDataBuffer().toString().match(/filename="([^"]+)"/)[1]; const sent = request.postDataBuffer().length; body = { file: { id: `file-${name}`, name, size: sent > 20000 ? sent : 245760 } }; }
       else if (api === '/admin/email/send') { record.payload = request.postDataJSON(); state.sends.push(record.payload); await state.sendHold; body = { success: true, messageId: 'fixture-sent' }; }
       else if (api.startsWith('/admin/email/thread/')) { await state.threadHold; body = { thread: state.history || state.emails.filter((mail) => api.endsWith(mail.gmail_thread_id)) }; }
       else if (api.startsWith('/admin/email/message/')) {
@@ -120,6 +124,8 @@ async function main() {
       else if (api === '/admin/call-recordings/live') body = { enabled: false, calls: [] };
       // The SMS composer's mic asks whether server dictation is on (GATE_SERVER_DICTATION, off here).
       else if (api === '/tech/dictation/availability') body = { available: false };
+      else if (api === '/tech/line') body = { line: null };
+      else if (api === '/tech/line/missed-calls') body = { calls: [] };
       else { report.unmatched.push(record); body = { error: 'Unmatched synthetic request' }; status = 500; }
       if (state.fail.has(api)) { status = 503; body = { error: 'Synthetic service unavailable' }; }
       await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -127,6 +133,11 @@ async function main() {
     return { page, state };
   }
   async function scenario(name, run) { stage = name; console.log(`Checking: ${name}`); await run(); report.scenarios.push({ name, passed: true }); }
+  async function attach(page, files) {
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Attach', exact: true }).click();
+    await (await chooser).setFiles(files);
+  }
   async function shot(page, name) {
     await waitForFonts(page);
     const file = `${name}.png`;
@@ -398,6 +409,82 @@ async function main() {
           await shot(page, `sent-reply-${width}`);
           await page.close();
         });
+        await scenario(`Reply all, Cc and Bcc reach everyone and survive a reload at ${width}`, async () => {
+          const { page, state } = await openPage(width);
+          const group = { ...a, to_address: 'office@waves.invalid, Sam <sam@example.invalid>', cc_address: 'jo@example.invalid' };
+          state.emails = [group, ...state.emails.filter((mail) => mail.id !== a.id)]; state.history = [group];
+          await inbox(page); await openMail(page);
+          await page.getByText('Cc: jo@example.invalid', { exact: true }).waitFor();
+          await openReply(page);
+          await shot(page, `reply-before-all-${width}`);
+          await page.getByRole('button', { name: 'Reply all', exact: true }).click();
+          const cc = page.getByLabel('Cc', { exact: true }), bcc = page.getByLabel('Bcc', { exact: true });
+          assert.equal(await cc.inputValue(), 'sam@example.invalid, jo@example.invalid');
+          await bcc.fill('records@example.invalid');
+          await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Thanks, everyone.');
+          await geometry(page, `Reply all ${width}`);
+          await shot(page, `reply-all-${width}`);
+          await page.reload();
+          await page.getByText('Cc: jo@example.invalid', { exact: true }).waitFor();
+          await openReply(page);
+          assert.equal(await bcc.inputValue(), 'records@example.invalid');
+          await page.getByRole('button', { name: 'Send reply', exact: true }).click();
+          await page.getByText('Reply sent.', { exact: true }).waitFor();
+          const { to, cc: sentCc, bcc: sentBcc } = state.sends[0];
+          assert.deepEqual([to, sentCc, sentBcc], [a.from_address, 'sam@example.invalid, jo@example.invalid', 'records@example.invalid']);
+          await page.close();
+        });
+        await scenario(`Attached files go with a reply and survive a reload at ${width}`, async () => {
+          const { page, state } = await openPage(width);
+          await inbox(page); await openMail(page); await openReply(page);
+          await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Here are both.');
+          const send = page.getByRole('button', { name: 'Send reply', exact: true });
+          let release; state.fileHold = new Promise((resolve) => { release = resolve; });
+          await attach(page, [{ name: 'Service agreement for the Palmetto Street property 2026.pdf', mimeType: 'application/pdf', buffer: Buffer.from('pdf') }, { name: 'patio.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') }]);
+          await page.getByText('Attaching…', { exact: true }).first().waitFor();
+          assert.equal(await send.isDisabled(), true, 'Send waits for the upload');
+          release();
+          await page.getByText('(240 KB)', { exact: true }).nth(1).waitFor();
+          // A real 12-megapixel photo, made smaller in the browser before it uploads.
+          const photo = Buffer.from(await page.evaluate(() => {
+            const canvas = Object.assign(document.createElement('canvas'), { width: 4032, height: 3024 });
+            const ctx = canvas.getContext('2d');
+            for (let i = 0; i < 60000; i += 1) { ctx.fillStyle = `hsl(${(i * 37) % 360} 60% ${30 + (i % 40)}%)`; ctx.fillRect((i * 7919) % 4032, (i * 6101) % 3024, 40, 24); }
+            return canvas.toDataURL('image/jpeg', 0.97).split(',')[1];
+          }), 'base64');
+          await attach(page, [{ name: 'lanai.jpg', mimeType: 'image/jpeg', buffer: photo }]);
+          const smaller = await page.getByText(/^\(.+, was .+ MB\)$/).textContent();
+          console.log(`  lanai.jpg ${smaller}`);
+          await geometry(page, `Attached files ${width}`);
+          await shot(page, `files-${width}`);
+          await page.reload(); await openReply(page);
+          await page.getByText(smaller, { exact: true }).waitFor();
+          for (const name of ['patio.jpg', 'lanai.jpg']) await page.getByRole('button', { name: `Remove ${name}`, exact: true }).click();
+          await send.click();
+          await page.getByText('Reply sent.', { exact: true }).waitFor();
+          assert.deepEqual(state.sends[0].fileIds, ['file-Service agreement for the Palmetto Street property 2026.pdf']);
+          await page.close();
+        });
+        await scenario(`Forward carries the original and asks only for a recipient at ${width}`, async () => {
+          const { page, state } = await openPage(width);
+          await inbox(page); await openMail(page);
+          await shot(page, `forward-button-${width}`);
+          await page.getByRole('button', { name: 'Forward', exact: true }).click();
+          const dialog = page.getByRole('dialog', { name: 'New email', exact: true });
+          await dialog.getByText('Attached: Patio notes.pdf', { exact: true }).waitFor();
+          assert.equal(await dialog.getByLabel('Subject', { exact: true }).inputValue(), `Fwd: ${a.subject}`);
+          const send = dialog.getByRole('button', { name: 'Send', exact: true });
+          assert.equal(await send.isDisabled(), true, 'A forward needs a recipient');
+          await dialog.getByLabel(/^To\b/).fill('sam@example.invalid');
+          await dialog.getByLabel('Subject', { exact: true }).click();
+          await geometry(page, `Forward ${width}`);
+          await dialog.getByText('Added under your message', { exact: true }).scrollIntoViewIfNeeded();
+          await shot(page, `forward-${width}`);
+          await send.click();
+          await dialog.waitFor({ state: 'hidden' });
+          assert.equal(state.sends[0].forwardEmailId, a.id);
+          await page.close();
+        });
         await scenario(`Compose recovery, customer lookup, Quick Links and focus at ${width}`, async () => {
           const { page, state } = await openPage(width);
           await inbox(page);
@@ -561,9 +648,28 @@ async function main() {
         await archivedResponse;
         await row(page).click();
         await page.frameLocator('iframe[title="Email body"]').getByText('Fixture HTML email content', { exact: true }).waitFor();
-        assert.equal(await page.locator('iframe[title="Email body"]').getAttribute('sandbox'), 'allow-popups allow-popups-to-escape-sandbox');
+        assert.equal(await page.locator('iframe[title="Email body"]').getAttribute('sandbox'), 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
         assert.equal(await page.evaluate(() => window.fixtureUnsafe), undefined);
         await shot(page, 'html-email-1440');
+        await page.close();
+      });
+      for (const width of [390, 1440]) await scenario(`An opened email fits the page at ${width}, and nothing in it can run`, async () => {
+        const { page, state } = await openPage(width);
+        const picture = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420"><rect width="640" height="420" fill="orange"/></svg>')}`;
+        const attack = "top.postMessage('fixture-ran','*')";
+        state.emails[0].body_html = `<script>${attack}</script><table width="640" style="width:640px"><tr><td style="width:320px"><img src="${picture}" width="320" onload="${attack}"></td><td style="width:320px">Up to 35% off</td></tr></table>`
+          + `<img src="broken:" onerror="${attack}">${'<p>Select garage cabinets, shelving and accessories.</p>'.repeat(40)}<a href="javascript:${attack}" target="_self">Trick link</a><p>End of email</p>`;
+        await page.addInitScript(() => { if (window === top) addEventListener('message', (event) => { if (event.data === 'fixture-ran') window.fixtureRan = true; }); });
+        await inbox(page);
+        await row(page).click();
+        const body = page.frameLocator('iframe[title="Email body"]');
+        await body.getByText('End of email', { exact: true }).waitFor();
+        await body.getByText('Trick link', { exact: true }).click();
+        await page.waitForTimeout(500);
+        const frame = await body.locator('html').evaluate((node) => ({ tall: node.scrollHeight - innerHeight, wide: node.scrollWidth - innerWidth, height: innerHeight }));
+        assert.ok(frame.height > 1000 && frame.tall <= 1 && frame.wide <= 1, `The email must not scroll inside the page: ${JSON.stringify(frame)}`);
+        assert.equal(await page.evaluate(() => window.fixtureRan), undefined);
+        await shot(page, `opened-email-${width}`);
         await page.close();
       });
       await scenario('Long conversations fold older mail and keep it open across a send', async () => {
@@ -597,6 +703,10 @@ async function main() {
             await (await openReply(page)).fill('Hi Avery, no need to move the furniture.');
             await page.getByTitle('Signature preview').first().waitFor();
             await geometry(page, `reply ${width} ${theme}`);
+            await attach(page, [{ name: 'patio.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') }]);
+            await page.getByText('(240 KB)', { exact: true }).waitFor();
+            await attach(page, [{ name: 'walkthrough.mov', mimeType: 'video/quicktime', buffer: Buffer.alloc(19 * 1024 * 1024) }]);
+            await page.getByText(/^Not attached: walkthrough\.mov/).waitFor();
             await shot(page, `theme-reply-${width}-${theme}`);
             await page.close();
           });

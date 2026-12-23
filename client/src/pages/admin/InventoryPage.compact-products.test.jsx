@@ -263,10 +263,10 @@ describe('Inventory compact layout and products controls', () => {
     }
   });
 
-  it('labels Protocols as Product usage on desktop and phone and shows actual heading for hidden bookmarks without highlighting Products', async () => {
+  it('labels Protocols as Usage on desktop and phone and shows actual heading for hidden bookmarks without highlighting Products', async () => {
     mount('tab=products', 'admin');
     await screen.findByText('Synthetic barrier concentrate');
-    expect(screen.getByRole('button', { name: 'Product usage' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Usage' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Protocols' })).not.toBeInTheDocument();
 
     cleanup();
@@ -275,7 +275,7 @@ describe('Inventory compact layout and products controls', () => {
     try {
       mount('tab=products', 'admin');
       await screen.findByText('Synthetic barrier concentrate');
-      expect(screen.getByRole('button', { name: 'Product usage' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Usage' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Protocols' })).not.toBeInTheDocument();
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origWidth });
@@ -287,7 +287,7 @@ describe('Inventory compact layout and products controls', () => {
     expect(screen.getByRole('button', { name: 'Products' })).not.toHaveAttribute('aria-current', 'page');
 
     // A retired tab's saved link opens the tab that holds the same facts.
-    for (const [retired, opens] of [['margins', 'Product usage'], ['scrape', 'Vendors']]) {
+    for (const [retired, opens] of [['margins', 'Usage'], ['scrape', 'Vendors']]) {
       cleanup();
       mount(`tab=${retired}`, 'admin');
       expect(await screen.findByRole('button', { name: opens })).toHaveAttribute('aria-current', 'page');

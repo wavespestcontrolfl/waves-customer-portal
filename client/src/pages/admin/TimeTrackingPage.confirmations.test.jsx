@@ -31,6 +31,7 @@ function setup(status = "pending") {
       posts.push([pathname, JSON.parse(options.body)]);
       return new Response(JSON.stringify({ approved: 1 }));
     }
+    if (pathname.endsWith("/daily")) return new Response("[]");
     return new Response(JSON.stringify(pathname.endsWith("/week-detail")
       ? { dailies: [], entries: [shift] } : { techs: [tech] }));
   }));

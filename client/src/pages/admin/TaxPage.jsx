@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../components/admin/BrandLogo";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import {
   Button,
@@ -20,6 +21,7 @@ import {
   TD,
 } from "../../components/ui";
 import { useState, useEffect, useCallback, useRef } from "react";
+import { Navigate, useNavigate } from "react-router-dom";
 import useIsMobile from "../../hooks/useIsMobile";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import {
@@ -27,7 +29,6 @@ import {
   Download,
   Receipt,
 } from "lucide-react";
-import { AGING_LABELS } from "../../lib/aging-buckets";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { humanize } from "../../components/admin/customer360/activity";
 import {
@@ -37,6 +38,7 @@ import {
   MoneySummaryGrid,
 } from "../../components/admin/MoneyLayout";
 import LedgerInboxTab from "./tax/LedgerInboxTab";
+import TaxIncome from "./tax/TaxIncome";
 import SharedBillsPanel from "./tax/SharedBillsPanel";
 import ReturnTab from "./tax/ReturnTab";
 import SalesTaxTab from "./tax/SalesTaxTab";
@@ -242,19 +244,15 @@ const TAX_SECTIONS = [
   },
   { key: "ledger", label: "Inbox" },
   { key: "return", label: "Return" },
-  { key: "salestax", label: "Sales tax" },
+  { key: "salestax", label: "Sales" },
   { key: "form1099", label: "1099s" },
   {
     key: "mileage",
     label: "Mileage",
   },
   {
-    key: "revenue",
-    label: "Revenue",
-  },
-  {
     key: "pnl",
-    label: "P&L",
+    label: "Income",
   },
   {
     key: "filings",
@@ -268,13 +266,9 @@ const TAX_SECTIONS = [
     key: "exports",
     label: "Exports",
   },
-  {
-    key: "ar",
-    label: "A/R",
-  },
 ];
 
-// The 13-tab bar is grouped into parent sections, each revealing its leaf tabs
+// The tab bar is grouped into parent sections, each revealing its leaf tabs
 // in a sub-row. `activeTab` still holds the LEAF key, so every
 // {activeTab === "..."} render block below is unchanged.
 const TAX_TAB_GROUPS = [
@@ -294,11 +288,6 @@ const TAX_TAB_GROUPS = [
     tabs: ["expenses"],
   },
   {
-    key: "revenue",
-    label: "Revenue",
-    tabs: ["revenue"],
-  },
-  {
     key: "assets",
     label: "Assets",
     tabs: ["equipment", "mileage"],
@@ -309,11 +298,39 @@ const TAX_TAB_GROUPS = [
     tabs: ["pnl", "filings", "advisor"],
   },
   {
-    key: "compliance",
-    label: "Compliance",
-    tabs: ["exports", "ar"],
+    key: "exports",
+    label: "Exports",
+    tabs: ["exports"],
   },
 ];
+// The bank leaves exist while the server says GATE_BANK_IMPORT is on. Income is the Ledger's Tax
+// basis while the Ledger is on, so it is listed here only when it is off or cannot be asked.
+function taxTabGroups(bankImportOn, ledgerOn) {
+  const added = bankImportOn
+    ? { expenses: ["bankimport", "ledger"], reports: ["return", "salestax", "form1099"] }
+    : {};
+  return TAX_TAB_GROUPS.map((g) => ({
+    ...g,
+    tabs: [...g.tabs, ...(added[g.key] || [])].filter((key) => key !== "pnl" || !ledgerOn),
+  }));
+}
+const LEDGER_TAX_INCOME = "/admin/accounting?tab=reports&report=pnl&basis=tax";
+// null while the Ledger is being asked. A failed answer counts as off, so Income always opens somewhere.
+function useLedgerOn() {
+  const [ledgerOn, setLedgerOn] = useState(null);
+  useEffect(() => {
+    let active = true;
+    adminFetch("/admin/accounting/status")
+      .then((s) => active && setLedgerOn(!!s?.enabled))
+      .catch(() => active && setLedgerOn(false));
+    return () => { active = false; };
+  }, []);
+  return ledgerOn;
+}
+function IncomeTab({ ledgerOn }) {
+  if (ledgerOn === null) return <ActionFeedback>Loading P&amp;L...</ActionFeedback>;
+  return ledgerOn ? <Navigate to={LEDGER_TAX_INCOME} replace /> : <TaxIncome />;
+}
 const TAX_LEAF_BY_KEY = Object.fromEntries(TAX_SECTIONS.map((s) => [s.key, s]));
 // The open tab lives in the address (?tab=filings): a reload, a bell or a saved
 // link opens the same tab. A bank's OAuth redirect lands here
@@ -323,6 +340,8 @@ function tabFromAddress() {
   const params = new URLSearchParams(window.location.search);
   if (params.has("oauth_state_id")) return "bankimport";
   const tab = params.get("tab");
+  // Revenue is retired: its quarterly estimate sits on Filings.
+  if (tab === "revenue") return "filings";
   return TAX_SECTIONS.some((section) => section.key === tab) ? tab : "overview";
 }
 
@@ -1664,7 +1683,7 @@ export function ExpensesTab() {
           </span>{" "}
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 10px", flex: 1, minWidth: 0 }}>
             <span style={{ fontSize: 14, color: "var(--text-primary)", flex: "1 1 160px", minWidth: 0, overflowWrap: "anywhere" }}>
-              {e.description}
+              <PayeeName of={e.vendorName || e.description}>{e.description}</PayeeName>
             </span>
             {e.categoryName && <Badge tone="neutral">{e.categoryName}</Badge>}
             {e.vendorName && e.vendorName !== e.description && (
@@ -1708,14 +1727,14 @@ function isPayrollFiling(row) {
   return String(row?.sourceKey || "").startsWith("payroll:");
 }
 
-export function FilingCalendarTab() {
+export function FilingCalendarTab({ onSaved }) {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
   const [filings, setFilings] = useState([]);
   const { ask, dialog, inform } = useAdminDialogs(filings);
   const read = useTaxRead("/admin/tax/filings", setFilings, "filings");
-  const load = read.retry;
+  const load = () => { read.retry(); onSaved?.(); };
   const handleStatusChange = async (id, status) => {
     if (actionRef.current) return;
     actionRef.current = true;
@@ -3264,764 +3283,54 @@ export function MileageTab() {
 // ═══════════════════════════════════════════════════════════════
 // REVENUE TAB (Sales Tax Reconciliation)
 // ═══════════════════════════════════════════════════════════════
-function RevenueTab() {
-  const readSeq = useRef(0);
-  const isMobile = useIsMobile(640);
-  const [month, setMonth] = useState(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-  });
-  const [reconcile, setReconcile] = useState(null);
-  const [quarterly, setQuarterly] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const load = () => {
-    const seq = ++readSeq.current;
-    setLoading(true);
-    // Quarter AND year follow the SELECTED month, not browser-local
-    // "today" — the old derivation left the quarterly card frozen on the
-    // current quarter (and the server on the current year), stacking two
-    // different periods as if related.
-    const [selYear, selMonthStr] = String(month).split("-");
-    const selMonth = parseInt(selMonthStr, 10) || 1;
-    const q = `Q${Math.ceil(selMonth / 3)}`;
-    Promise.all([
-      adminFetch(`/admin/tax/revenue/reconcile?month=${month}`).catch(
-        () => null,
-      ),
-      adminFetch(
-        `/admin/tax/revenue/quarterly-estimate?quarter=${q}&year=${selYear}`,
-      ).catch(() => null),
-    ]).then(([r, qe]) => {
-      if (seq !== readSeq.current) return;
-      setReconcile(r);
-      setQuarterly(qe);
-      setLoading(false);
-    });
-  };
-  useEffect(load, [month]);
-  if (loading)
-    return (
-      <div
-        style={{
-          color: "var(--text-secondary)",
-          padding: 40,
-          textAlign: "center",
-        }}
-      >
-        Loading revenue data...
-      </div>
-    );
-  return (
-    <div>
-      {!reconcile && (
-        <ActionFeedback error onRetry={load}>
-          Could not load revenue reconciliation.
-        </ActionFeedback>
-      )}
-      {!quarterly && (
-        <ActionFeedback error onRetry={load}>
-          Could not load the quarterly estimate.
-        </ActionFeedback>
-      )}
-      {/* Month selector */}
-      <div
-        style={{
-          display: "flex",
-          gap: 8,
-          alignItems: "center",
-          marginBottom: 16,
-        }}
-      >
-        {" "}
-        <Field label="Month" className="min-w-0">
-          <Input
-            type="month"
-            value={month}
-            onChange={(e) => setMonth(e.target.value)}
-            style={{
-              width: 160,
-            }}
-          />
-        </Field>{" "}
-      </div>
-      {/* Reconciliation */}
-      {reconcile && (
-        <div
-          style={{
-            display: "flex",
-            gap: 10,
-            marginBottom: 16,
-            flexWrap: "wrap",
-          }}
-        >
-          {" "}
-          <StatCard
-            label="Revenue"
-            value={fmtM(reconcile.totalRevenue)}
-            color={"var(--text-primary)"}
-          />{" "}
-          <StatCard
-            label="Tax collected"
-            value={fmtM(reconcile.taxCollected)}
-            color={"var(--text-secondary)"}
-          />{" "}
-        </div>
-      )}
-      {reconcile?.note && (
-        <div
-          style={{
-            fontSize: 14,
-            color: "var(--text-secondary)",
-            marginTop: -6,
-            marginBottom: 16,
-          }}
-        >
-          {reconcile.note}
-        </div>
-      )}
-
-      {/* Quarterly Estimate */}
-      {quarterly && (
-        <Card
-          style={{
-            padding: 20,
-            marginBottom: 16,
-          }}
-        >
-          {" "}
-          <div
-            style={{
-              fontSize: 14,
-              fontWeight: 500,
-              color: "var(--text-primary)",
-              marginBottom: 12,
-            }}
-          >
-            Quarterly estimated tax payment: {quarterly.quarter}
-          </div>{" "}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr",
-              gap: 8,
-              fontSize: 14,
-            }}
-          >
-            {[
-              ["YTD revenue (excl. sales tax)", fmtM(quarterly.ytdRevenue)],
-              ["YTD deductible expenses", fmtM(quarterly.ytdExpenses)],
-              ["YTD net income", fmtM(quarterly.estimatedNetIncome)],
-              ["Annualized net income", fmtM(quarterly.annualizedNet)],
-              ["Self-employment tax (15.3%, annual)", fmtM(quarterly.seTax)],
-              ["Estimated income tax (22%, annual)", fmtM(quarterly.incomeTax)],
-              [
-                "Required cumulative through quarter",
-                fmtM(quarterly.requiredCumulative),
-              ],
-              [
-                "Prior 1040-ES payments credited",
-                fmtM(quarterly.priorPaymentsCredited),
-              ],
-              ["Total quarterly payment", fmtM(quarterly.quarterlyPayment)],
-            ].map(([l, v]) => (
-              <div
-                key={l}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  padding: "4px 0",
-                  borderBottom: "1px solid var(--border-subtle)",
-                }}
-              >
-                {" "}
-                <span
-                  style={{
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  {l}
-                </span>{" "}
-                <span className="u-nums"
-                  style={{
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {v}
-                </span>{" "}
-              </div>
-            ))}
-          </div>
-          {quarterly.dueDate && (
-            <div
-              style={{
-                marginTop: 12,
-                fontSize: 14,
-                color: "var(--text-secondary)",
-              }}
-            >
-              Due: {fmtD(quarterly.dueDate)}
-            </div>
-          )}
-          {quarterly.note && (
-            <div
-              style={{
-                marginTop: 8,
-                fontSize: 14,
-                color: "var(--text-secondary)",
-              }}
-            >
-              {quarterly.note}
-            </div>
-          )}
-        </Card>
-      )}
-
-      {!reconcile && !quarterly && (
-        <Card
-          style={{
-            padding: 40,
-            textAlign: "center",
-            color: "var(--text-secondary)",
-          }}
-        >
-          No revenue data available for this period.
-        </Card>
-      )}
-    </div>
-  );
+// The installment to show: the current quarter, or the one before while its
+// payment is still due (Q4 until January 15, Q1 until April 15).
+export function estimateQuarter(today) {
+  const [year, month, day] = today.split("-").map(Number);
+  if (day <= 15 && month === 1) return { quarter: 4, year: year - 1 };
+  if (day <= 15 && month === 4) return { quarter: 1, year };
+  return { quarter: Math.ceil(month / 3), year };
 }
-
-// ═══════════════════════════════════════════════════════════════
-// P&L TAB
-// ═══════════════════════════════════════════════════════════════
-function PnlTab() {
-  const { ask, dialog } = useAdminDialogs();
-  const actionRef = useRef(false);
-  const [pendingAction, setPendingAction] = useState("");
-  const [actionError, setActionError] = useState("");
-  const readSeq = useRef(0);
-  const [readError, setReadError] = useState("");
-  const [pnl, setPnl] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [period, setPeriod] = useState("mtd");
-  // Custom opens on this year so far, like the Exports tab's date range.
-  const [customStart, setCustomStart] = useState(() => `${etDateString().slice(0, 4)}-01-01`);
-  const [customEnd, setCustomEnd] = useState(() => etDateString());
-  const [savingMethod, setSavingMethod] = useState(false);
-  const load = useCallback(async () => {
-    // Custom needs both dates. While one is being retyped the last statement stays.
-    if (period === "custom" && !(customStart && customEnd)) return;
-    const seq = ++readSeq.current;
-    setReadError("");
-    setLoading(true);
-    try {
-      let url = `/admin/tax/pnl?period=${period}`;
-      if (period === "custom") url += `&start_date=${customStart}&end_date=${customEnd}`;
-      const data = await adminFetch(url);
-      if (seq !== readSeq.current) return;
-      setPnl(data);
-    } catch (error) {
-      if (seq === readSeq.current) {
-        setPnl(null);
-        setReadError(error.message);
-      }
-    }
-    if (seq === readSeq.current) setLoading(false);
-  }, [period, customStart, customEnd]);
-  useEffect(() => { load(); }, [load]);
-
-  // Elect (or un-elect) the vehicle deduction method. Persisted on
-  // company_financials via the canonical revenue-settings writer; a confirm
-  // guards the change because it moves real deduction dollars.
-  const setVehicleMethod = async (value) => {
-    if (actionRef.current) return;
-    actionRef.current = true;
-    setPendingAction("setVehicleMethod");
-    setActionError("");
-    try {
-      const method = value === "" ? null : value;
-      const labels = {
-        standard_mileage: "Standard mileage",
-        actual_expenses: "Actual vehicle expenses",
-        null: "Not elected",
-      };
-      if (
-        !(await ask(
-          `Record your intended vehicle deduction method as "${labels[method]}"? This P&L always reports ACTUAL vehicle costs — the setting doesn't change the totals; if you choose standard mileage it just discloses the mileage figure to apply manually with your CPA (line 9 allows one method, not both).`,
-          { confirmLabel: "Save method" },
-        ))
-      ) {
-        return;
-      }
-      setSavingMethod(true);
-      try {
-        await adminFetch("/admin/revenue/settings", {
-          method: "PUT",
-          body: JSON.stringify({
-            vehicleDeductionMethod: method,
-          }),
-        });
-        await load();
-      } catch (e) {
-        setActionError(`Could not save election: ${e.message || e}`);
-      }
-      setSavingMethod(false);
-    } finally {
-      actionRef.current = false;
-      setPendingAction("");
-    }
-  };
-  const downloadPnl = async () => {
-    if (actionRef.current) return;
-    actionRef.current = true;
-    setPendingAction("downloadPnl");
-    setActionError("");
-    try {
-      try {
-        if (period === "custom" && !(customStart && customEnd)) throw new Error("pick a start date and an end date first");
-        let url = `${API_BASE}/admin/tax/export/pnl?period=${period}`;
-        if (period === "custom") url += `&start_date=${customStart}&end_date=${customEnd}`;
-        const resp = await fetch(url, {
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-          },
-        });
-        // Never save an error page as a .csv a CPA might open.
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const blob = await resp.blob();
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = `waves-pnl-${period}-${etDateString()}.csv`;
-        a.click();
-      } catch (e) {
-        setActionError("Download failed: " + e.message);
-      }
-    } finally {
-      actionRef.current = false;
-      setPendingAction("");
-    }
-  };
-  const periods = [
-    { id: "mtd", label: "This month" },
-    { id: "last_month", label: "Last month" },
-    { id: "quarterly", label: "This quarter" },
-    { id: "ytd", label: "YTD" },
-    { id: "last_year", label: "Last year" },
-    { id: "custom", label: "Custom" },
-  ];
-  const PnlRow = ({ label, value, bold, indent, color, heading }) => (
-    <div
-      style={{
-        display: "flex",
-        justifyContent: "space-between",
-        padding: `${bold ? 6 : 4}px 0`,
-        borderBottom: bold ? "1px solid var(--border-default)" : "1px solid var(--border-subtle)",
-        marginLeft: indent ? 20 : 0,
-      }}
-    >
-      {" "}
-      <span
-        style={{
-          fontSize: 14,
-          color: bold ? "var(--text-primary)" : "var(--text-secondary)",
-          fontWeight: bold ? 700 : 400,
-        }}
-      >
-        {label}
-      </span>{" "}
-      <span className="u-nums"
-        style={{
-          fontSize: 14,
-          fontWeight: bold ? 700 : 400,
-          color: color || (bold ? "var(--text-primary)" : "var(--text-primary)"),
-          textAlign: "right",
-        }}
-      >
-        {heading ? null : fmtM(value)}
-      </span>{" "}
-    </div>
-  );
+function QuarterlyEstimateCard() {
+  const [quarterly, setQuarterly] = useState(null);
+  const { quarter, year } = estimateQuarter(etDateString());
+  const read = useTaxRead(`/admin/tax/revenue/quarterly-estimate?quarter=Q${quarter}&year=${year}`, setQuarterly);
+  if (read.error)
+    return (
+      <ActionFeedback error onRetry={read.retry}>
+        Could not load the quarterly estimate.
+      </ActionFeedback>
+    );
+  if (!quarterly) return null;
   return (
-    <div>
-      {dialog}
-      {readError && (
-        <ActionFeedback error onRetry={load}>
-          Could not load P&L: {readError}
-        </ActionFeedback>
-      )}
-      {actionError && (
-        <ActionFeedback error className="mb-4 whitespace-pre-wrap">
-          {actionError}
-        </ActionFeedback>
-      )}{" "}
-      {/* Period selector: one strip; the Custom dates get their own row under it */}
-      <div className="flex items-center gap-1 u-mobile-slider" style={{ marginBottom: 14 }} role="group" aria-label="Period">
-        {periods.map((p) => (
-          <Button
-            key={p.id}
-            onClick={() => setPeriod(p.id)}
-            type="button"
-            aria-pressed={period === p.id}
-            className="min-w-11"
-            disabled={!!pendingAction}
-          >
-            {p.label}
-          </Button>
+    <Card className="mb-4 p-5 text-14 text-[var(--text-secondary)]">
+      <div className="mb-3 font-medium text-[var(--text-primary)]">
+        Quarterly estimated tax payment: {quarterly.quarter}
+      </div>
+      <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+        {[
+          ["YTD revenue (excl. sales tax)", quarterly.ytdRevenue],
+          ["YTD deductible expenses", quarterly.ytdExpenses],
+          ["YTD net income", quarterly.estimatedNetIncome],
+          ["Annualized net income", quarterly.annualizedNet],
+          ["Self-employment tax (15.3%, annual)", quarterly.seTax],
+          ["Estimated income tax (22%, annual)", quarterly.incomeTax],
+          ["Required cumulative through quarter", quarterly.requiredCumulative],
+          ["Prior 1040-ES payments credited", quarterly.priorPaymentsCredited],
+          ["Total quarterly payment", quarterly.quarterlyPayment],
+        ].map(([label, amount]) => (
+          <div key={label} className="flex justify-between gap-3 border-b border-[var(--border-subtle)] py-1">
+            <span>{label}</span>
+            <span className="u-nums text-[var(--text-primary)]">{fmtM(amount)}</span>
+          </div>
         ))}
       </div>
-        {period === "custom" && (
-          <div className="flex flex-wrap items-end gap-2" style={{ marginBottom: 14 }}>
-            <Field label="Start date" className="min-w-0">
-              <Input
-                type="date"
-                value={customStart}
-                onChange={(e) => setCustomStart(e.target.value)}
-                style={{
-                  width: 150,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>{" "}
-            <span className="inline-flex min-h-11 items-center" style={{ color: "var(--text-secondary)", fontSize: 14 }}>
-              to
-            </span>{" "}
-            <Field label="End date" className="min-w-0">
-              <Input
-                type="date"
-                value={customEnd}
-                onChange={(e) => setCustomEnd(e.target.value)}
-                style={{
-                  width: 150,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>{" "}
-          </div>
-        )}
-      <div
-        style={{
-          display: "flex", flexWrap: "wrap", gap: 8,
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 14,
-        }}
-      >
-        <div>
-          {pnl && (
-            <div style={{ fontSize: 14, color: "var(--text-secondary)" }}>
-              {fmtD(pnl.startDate)} to {fmtD(pnl.endDate)}
-            </div>
-          )}
-          {/* Coverage disclosure: refunds/disputes/fees come from the synced
-              payout ledger — when it lags the window, the figures are NOT
-              final and must say so instead of reading as complete. */}
-          {pnl?.coverage?.note && (
-            <div className="mt-1 max-w-[620px] rounded-[10px] border border-warn-fg/25 bg-warn-bg px-3 py-2 text-14 text-warn-fg">
-              {pnl.coverage.note}
-            </div>
-          )}{" "}
-        </div>{" "}
-        <Button
-          onClick={downloadPnl}
-          type="button"
-          variant="primary"
-          className="min-w-11"
-          disabled={!!pendingAction}
-          loading={pendingAction === "downloadPnl"}
-        >
-          Download P&L
-        </Button>{" "}
-      </div>
-      {loading ? (
-        <div
-          style={{
-            padding: 40,
-            textAlign: "center",
-            color: "var(--text-secondary)",
-          }}
-        >
-          Loading P&L...
-        </div>
-      ) : pnl ? (
-        <Card
-          style={{
-            padding: "20px 24px",
-          }}
-        >
-          {" "}
-          <PnlRow label="Revenue" heading bold />{" "}
-          <PnlRow
-            label="Service revenue"
-            value={pnl.revenue?.serviceRevenue}
-            indent
-          />{" "}
-          <PnlRow
-            label="Other revenue"
-            value={pnl.revenue?.otherRevenue}
-            indent
-          />{" "}
-          <PnlRow label="Total revenue" value={pnl.revenue?.total} bold />{" "}
-          <PnlRow
-            label="Sales tax collected (liability, not income)"
-            value={pnl.revenue?.salesTaxCollected}
-            indent
-          />{" "}
-          <div
-            style={{
-              height: 12,
-            }}
-          />{" "}
-          <PnlRow label="Cost of goods sold" heading bold />{" "}
-          <PnlRow label="Labor" value={pnl.cogs?.labor} indent />{" "}
-          {pnl.payroll ? (
-            <div
-              style={{
-                fontSize: 14,
-                color: "var(--text-secondary)",
-                marginLeft: 20,
-                padding: "2px 0 4px",
-              }}
-            >
-              From {pnl.payroll.checks} pay {pnl.payroll.checks === 1 ? "check" : "checks"}: wages{" "}
-              {fmtM(pnl.payroll.wages)}, employer taxes{" "}
-              {fmtM(pnl.payroll.employerTaxes)}
-            </div>
-          ) : null}{" "}
-          <PnlRow
-            label="Materials & supplies"
-            value={pnl.cogs?.materials}
-            indent
-          />{" "}
-          <PnlRow label="Total COGS" value={pnl.cogs?.total} bold />{" "}
-          <div
-            style={{
-              height: 12,
-            }}
-          />{" "}
-          <PnlRow
-            label="Gross profit"
-            value={pnl.grossProfit}
-            bold
-            color={pnl.grossProfit >= 0 ? "var(--text-primary)" : "var(--waves-ring-alert)"}
-          />{" "}
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              padding: "4px 0",
-              borderBottom: "1px solid var(--border-subtle)",
-            }}
-          >
-            {" "}
-            <span
-              style={{
-                fontSize: 14,
-                color: "var(--text-secondary)",
-              }}
-            >
-              Gross margin
-            </span>{" "}
-            <span className="u-nums"
-              style={{
-                fontSize: 14,
-                color: "var(--text-primary)",
-              }}
-            >
-              {((pnl.grossMargin || 0) * 100).toFixed(1)}%
-            </span>{" "}
-          </div>{" "}
-          <div
-            style={{
-              height: 12,
-            }}
-          />{" "}
-          <PnlRow label="Operating expenses" heading bold />
-          {pnl.operatingExpenses?.categories?.map((c, i) => (
-            <PnlRow key={i} label={c.name} value={c.amount} indent />
-          ))}
-          <PnlRow
-            label="Total operating expenses"
-            value={pnl.operatingExpenses?.total}
-            bold
-          />{" "}
-          <div
-            style={{
-              height: 12,
-            }}
-          />{" "}
-          <PnlRow label="Deductions" heading bold />{" "}
-          <PnlRow
-            label="Mileage deduction"
-            value={pnl.deductions?.mileage}
-            indent
-          />{" "}
-          <PnlRow
-            label={
-              pnl.deductions?.depreciationComplete === false
-                ? "Depreciation (incomplete)"
-                : "Depreciation"
-            }
-            value={pnl.deductions?.depreciation}
-            indent
-          />{" "}
-          <PnlRow label="Total deductions" value={pnl.deductions?.total} bold />{" "}
-          {pnl.depreciationDisclosure?.note && (
-            <div
-              style={{
-                marginTop: 6,
-                padding: "8px 10px",
-                border: "1px solid var(--text-secondary)",
-                borderRadius: 6,
-                color: "var(--text-secondary)",
-                fontSize: 14,
-                lineHeight: 1.45,
-              }}
-            >
-              {pnl.depreciationDisclosure.note}
-            </div>
-          )}{" "}
-          {pnl.vehicleDeduction && (
-            <div
-              style={{
-                marginTop: 8,
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                fontSize: 14,
-                color: "var(--text-secondary)",
-              }}
-            >
-              <Field
-                label="Intended vehicle method (for reference: the P&L reports actual costs)"
-                className="min-w-0"
-              >
-                <Select
-                  value={pnl.vehicleDeduction.method || ""}
-                  disabled={!!pendingAction || savingMethod}
-                  onChange={(e) => setVehicleMethod(e.target.value)}
-                  style={{
-                    minWidth: 180,
-                  }}
-                >
-                  <option value="">Not elected</option>
-                  <option value="standard_mileage">Standard mileage</option>
-                  <option value="actual_expenses">
-                    Actual vehicle expenses
-                  </option>
-                </Select>
-              </Field>
-            </div>
-          )}{" "}
-          {pnl.vehicleDeduction &&
-            pnl.vehicleDeduction.standardMileageComputed > 0 &&
-            !pnl.vehicleDeduction.methodConflict && (
-              <div
-                style={{
-                  marginTop: 6,
-                  padding: "8px 10px",
-                  border: "1px solid var(--text-secondary)",
-                  borderRadius: 6,
-                  color: "var(--text-secondary)",
-                  fontSize: 14,
-                  lineHeight: 1.45,
-                }}
-              >
-                This P&amp;L deducts actual vehicle costs. Standard mileage for
-                the period would be{" "}
-                {fmtM(pnl.vehicleDeduction.standardMileageComputed)}. It is not
-                added here (Schedule&nbsp;C line 9 allows actual expenses OR
-                mileage, not both). Apply it with your CPA in place of the
-                actual vehicle costs only if you use the standard method.
-              </div>
-            )}{" "}
-          {pnl.vehicleDeduction?.methodConflict && (
-            <div
-              style={{
-                marginTop: 6,
-                padding: "8px 10px",
-                border: "1px solid var(--waves-ring-alert)",
-                borderRadius: 6,
-                color: "var(--waves-ring-alert)",
-                fontSize: 14,
-                lineHeight: 1.45,
-              }}
-            >
-              {pnl.vehicleDeduction.methodConflict.note}
-            </div>
-          )}{" "}
-          <div
-            style={{
-              height: 16,
-            }}
-          />{" "}
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              padding: "10px 0",
-              borderTop: "2px solid var(--border-default)",
-            }}
-          >
-            {" "}
-            <span
-              style={{
-                fontSize: 16,
-                fontWeight: 500,
-                color: "var(--text-primary)",
-              }}
-            >
-              Net income
-            </span>{" "}
-            <span className="u-nums"
-              style={{
-                fontSize: 18,
-                fontWeight: 500,
-                color: pnl.netIncome >= 0 ? "var(--text-primary)" : "var(--waves-ring-alert)",
-              }}
-            >
-              {fmtM(pnl.netIncome)}
-            </span>{" "}
-          </div>{" "}
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              padding: "4px 0",
-            }}
-          >
-            {" "}
-            <span
-              style={{
-                fontSize: 14,
-                color: "var(--text-secondary)",
-              }}
-            >
-              Net margin
-            </span>{" "}
-            <span className="u-nums"
-              style={{
-                fontSize: 14,
-                color: pnl.netIncome >= 0 ? "var(--text-primary)" : "var(--waves-ring-alert)",
-              }}
-            >
-              {((pnl.netMargin || 0) * 100).toFixed(1)}%
-            </span>{" "}
-          </div>{" "}
-        </Card>
-      ) : (
-        <div
-          style={{
-            padding: 40,
-            textAlign: "center",
-            color: "var(--text-secondary)",
-          }}
-        >
-          No financial data available for this period.
-        </div>
-      )}
-    </div>
+      {quarterly.dueDate && <div className="mt-3">Due: {fmtD(quarterly.dueDate)}</div>}
+      {quarterly.note && <div className="mt-2">{quarterly.note}</div>}
+    </Card>
   );
 }
+
 
 // ═══════════════════════════════════════════════════════════════
 // EXPORTS TAB
@@ -4097,11 +3406,6 @@ function ExportsTab() {
       type: "labor",
       label: "Labor",
       desc: "Hours by technician",
-    },
-    {
-      type: "pnl",
-      label: "P&L statement",
-      desc: "Profit & Loss report",
     },
   ];
   return (
@@ -4287,148 +3591,6 @@ function ExportsTab() {
           </Card>
         ))}
       </div>{" "}
-    </div>
-  );
-}
-
-// ═══════════════════════════════════════════════════════════════
-// ACCOUNTS RECEIVABLE TAB
-// ═══════════════════════════════════════════════════════════════
-function AccountsReceivableTab() {
-  const [data, setData] = useState(null);
-  const read = useTaxRead("/admin/tax/accounts-receivable", setData);
-  const loading = read.loading,
-    loadError = read.error;
-  if (loading)
-    return (
-      <div
-        style={{
-          padding: 40,
-          textAlign: "center",
-          color: "var(--text-secondary)",
-        }}
-      >
-        Loading A/R...
-      </div>
-    );
-  if (loadError)
-    return <TaxReadFeedback read={read} label="accounts receivable" />;
-  const s = data?.summary || {};
-  const invoices = data?.invoices || [];
-  const bucketLabels = Object.fromEntries(AGING_LABELS);
-  return (
-    <div>
-      {/* Aging summary cards */}
-      <div
-        style={{
-          display: "flex",
-          gap: 10,
-          marginBottom: 16,
-          flexWrap: "wrap",
-        }}
-      >
-        {" "}
-        <StatCard
-          label="Total outstanding"
-          value={fmtM(s.total)}
-          color={s.total > 500 ? "var(--waves-ring-alert)" : "var(--text-primary)"}
-          sub={s.count === 1 ? "1 invoice" : `${s.count} invoices`}
-        />{" "}
-        {AGING_LABELS.map(([key, label]) => (
-          <StatCard
-            key={key}
-            label={label}
-            value={fmtM(s[key])}
-            color={key === "over_90" && s[key] > 0 ? "var(--waves-ring-alert)" : "var(--text-primary)"}
-          />
-        ))}{" "}
-      </div>
-      {/* Invoices table */}
-      {invoices.length === 0 ? (
-        <div
-          style={{
-            padding: 30,
-            textAlign: "center",
-            color: "var(--text-secondary)",
-            fontSize: 14,
-          }}
-        >
-          No outstanding invoices. All caught up!
-        </div>
-      ) : (
-        <Card
-          style={{
-            overflow: "hidden",
-            overflowX: "auto",
-            WebkitOverflowScrolling: "touch",
-          }}
-        >
-          {" "}
-          <Table layout="records" className="min-[1101px]:whitespace-nowrap">
-            <THead>
-              <TR>
-                {[
-                  "Customer",
-                  "Invoice",
-                  "Amount",
-                  "Due date",
-                  "Days overdue",
-                  "Bucket",
-                ].map((h) => (
-                  <TH
-                    key={h}
-                    style={{
-                      color: "var(--text-secondary)",
-                      textAlign: "left",
-                    }}
-                  >
-                    {h}
-                  </TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {invoices.map((inv, i) => {
-                const over90 = inv.bucket === "over_90";
-                const lateBg = inv.bucket === "current" ? "transparent" : "var(--surface-hover)";
-                return (
-                  <TR
-                    key={inv.id || i}
-                    style={{
-                      background: over90 ? "var(--waves-tint-alert-bg)" : lateBg,
-                      borderBottom: "1px solid var(--border-subtle)",
-                    }}
-                  >
-                    <TD className="max-[1100px]:font-medium" style={{ color: "var(--text-primary)" }}>
-                      {inv.customerName}
-                    </TD>
-                    <TD data-label="Invoice" style={{ color: "var(--text-secondary)" }}>
-                      {inv.invoiceNumber}
-                    </TD>
-                    <TD data-label="Amount" style={{ color: "var(--text-primary)" }}>
-                      {fmtM(inv.amount)}
-                    </TD>
-                    <TD data-label="Due date" style={{ color: "var(--text-secondary)" }}>
-                      {fmtD(inv.dueDate)}
-                    </TD>
-                    <TD
-                      data-label="Days overdue"
-                      style={{
-                        color: over90 ? "var(--waves-ring-alert)" : "var(--text-primary)",
-                      }}
-                    >
-                      {dayCount(inv.daysOverdue)}
-                    </TD>
-                    <TD data-label="Bucket" className="max-[1100px]:!hidden">
-                      <Badge tone={over90 ? "alert" : "neutral"}>{bucketLabels[inv.bucket]}</Badge>
-                    </TD>
-                  </TR>
-                );
-              })}
-            </TBody>
-          </Table>{" "}
-        </Card>
-      )}
     </div>
   );
 }
@@ -4880,7 +4042,7 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
         <div key={item.id} className="mt-4 border-t border-zinc-200 pt-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-14 font-medium">
-              {item.institutionName || "Bank connection"}
+              <PayeeName of={item.institutionName || "Bank connection"} />
             </span>
             <Badge tone="neutral">
               {PLAID_ITEM_STATUS[item.status] || item.status}
@@ -4893,7 +4055,7 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
                 })}
               </span>
             )}
-            <span className="ml-auto flex flex-wrap gap-2">
+            <span className="u-mobile-slider ml-auto flex flex-wrap gap-2">
               {feedOn && item.status === "login_required" && (
                 <Button type="button" disabled={!!busy} onClick={() => openLink(item.id)}>
                   {busy === `reconnect-${item.id}` ? "Opening…" : "Log in again"}
@@ -6449,7 +5611,21 @@ function OverviewLatestReportCard({ report, onOpen }) {
   );
 }
 
+// A filing marked paid is credited in the estimate, so a save reads it again.
+function FilingsTab() {
+  const [saves, setSaves] = useState(0);
+  return (
+    <>
+      <QuarterlyEstimateCard key={saves} />
+      <FilingCalendarTab onSaved={() => setSaves((count) => count + 1)} />
+    </>
+  );
+}
+
+const UNPAID_INVOICES = "/admin/billing-recovery?tab=unpaid";
+
 export default function TaxPage() {
+  const [retiredReceivables] = useState(() => new URLSearchParams(window.location.search).get("tab") === "ar");
   const [activeTab, setTab] = useState(tabFromAddress);
   const setActiveTab = (key) => {
     setTab(key);
@@ -6462,20 +5638,14 @@ export default function TaxPage() {
   // leaves only exist when the server says the gate is on (status is the one
   // bank-import endpoint that answers while dark).
   const [bankImportOn, setBankImportOn] = useState(false);
-  const tabGroups = bankImportOn
-    ? TAX_TAB_GROUPS.map((g) =>
-        g.key === "expenses"
-          ? { ...g, tabs: [...g.tabs, "bankimport", "ledger"] }
-          : g.key === "reports"
-            ? { ...g, tabs: [...g.tabs, "return", "salestax", "form1099"] }
-            : g,
-      )
-    : TAX_TAB_GROUPS;
+  const ledgerOn = useLedgerOn();
+  const tabGroups = taxTabGroups(bankImportOn, ledgerOn);
   const activeGroup =
     tabGroups.find((g) => g.tabs.includes(activeTab)) || tabGroups[0];
   const [dashboard, setDashboard] = useState(null);
   const [quickPnl, setQuickPnl] = useState(null);
-  const [arSummary, setArSummary] = useState(null);
+  const navigate = useNavigate();
+  const [unpaid, setUnpaid] = useState(null);
   const [dashboardError, setDashboardError] = useState(false);
   // The overview used to render nothing while /admin/tax/dashboard loaded
   // and stay blank forever when it failed; it now says which, with a retry.
@@ -6492,9 +5662,11 @@ export default function TaxPage() {
     loadDashboard();
   }, [loadDashboard]);
   const quickPnlRead = useTaxRead("/admin/tax/pnl?period=mtd", setQuickPnl);
-  const applyArSummary = useCallback((data) => setArSummary(data?.summary), []);
-  const arRead = useTaxRead("/admin/tax/accounts-receivable", applyArSummary);
+  // The same read Recovery's Unpaid tab shows, so the tile and the list it opens agree.
+  const unpaidRead = useTaxRead("/admin/billing-recovery/aging", setUnpaid);
   const d = dashboard;
+  // A/R is retired: an old link opens the list that replaced it.
+  if (retiredReceivables) return <Navigate to={UNPAID_INVOICES} replace />;
   return (
     <UiSurface
       density="comfortable"
@@ -6570,8 +5742,8 @@ export default function TaxPage() {
           Could not load the P&L summary.
         </ActionFeedback>
       )}
-      {activeTab === "overview" && arRead.error && (
-        <ActionFeedback error onRetry={arRead.retry}>
+      {activeTab === "overview" && unpaidRead.error && (
+        <ActionFeedback error onRetry={unpaidRead.retry}>
           Could not load the receivables summary.
         </ActionFeedback>
       )}
@@ -6649,23 +5821,21 @@ export default function TaxPage() {
               {
                 key: "ar",
                 label: "Customer invoices",
-                value: arSummary ? fmtM(arSummary.total) : "—",
-                alert: Boolean(arSummary && arSummary.total > 500),
-                sub: arSummary
-                  ? `${arSummary.count} unpaid ›`
-                  : arRead.error
+                value: unpaid ? fmtM(unpaid.total_outstanding) : "—",
+                alert: Boolean(unpaid && unpaid.total_outstanding > 500),
+                sub: unpaid
+                  ? `${unpaid.invoice_count} unpaid ›`
+                  : unpaidRead.error
                     ? "Unavailable"
-                    : arRead.loading
-                      ? "Loading…"
-                      : "Not loaded",
-                accentSub: Boolean(arSummary),
+                    : "Loading…",
+                accentSub: Boolean(unpaid),
                 extra:
-                  arSummary?.over_90 > 0 ? (
+                  unpaid?.aging?.over_90 > 0 ? (
                     <div className="money-stat-sub text-alert-fg mt-1">
-                      {fmtM(arSummary.over_90)} over 90 days
+                      {fmtM(unpaid.aging.over_90)} over 90 days
                     </div>
                   ) : null,
-                onClick: () => setActiveTab("ar"),
+                onClick: () => navigate(UNPAID_INVOICES),
               },
             ]}
           />
@@ -6674,7 +5844,7 @@ export default function TaxPage() {
             title="Profit & loss"
             className="money-tax-pnl"
             right={
-              <button type="button" className="money-link-btn u-focus-ring" onClick={() => setActiveTab("pnl")}>
+              <button type="button" className="money-link-btn u-focus-ring" onClick={() => (ledgerOn ? navigate(LEDGER_TAX_INCOME) : setActiveTab("pnl"))}>
                 <span>This month</span>
                 <ChevronRight size={15} strokeWidth={1.9} aria-hidden="true" />
               </button>
@@ -6728,12 +5898,10 @@ export default function TaxPage() {
       {activeTab === "salestax" && <SalesTaxTab />}
       {activeTab === "form1099" && <Form1099Tab />}
       {activeTab === "mileage" && <MileageTab />}
-      {activeTab === "revenue" && <RevenueTab />}
-      {activeTab === "filings" && <FilingCalendarTab />}
+      {activeTab === "filings" && <FilingsTab />}
       {activeTab === "advisor" && <AdvisorTab />}
-      {activeTab === "pnl" && <PnlTab />}
+      {activeTab === "pnl" && <IncomeTab ledgerOn={ledgerOn} />}
       {activeTab === "exports" && <ExportsTab />}
-      {activeTab === "ar" && <AccountsReceivableTab />}
     </MobileActionScope></UiSurface>
   );
 }

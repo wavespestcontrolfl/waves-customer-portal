@@ -1,4 +1,5 @@
 import { releaseInAppPush } from '../native/wavesAdminPush';
+import { applyFieldView } from './fieldViewRole';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -190,13 +191,18 @@ export function getAdminAuthToken() {
   return localStorage.getItem('waves_admin_token') || '';
 }
 
+// The signed-in profile as the screens read it: role 'technician' while Field view is on. Never write it back to storage.
 export function getAdminUser() {
   try {
     const raw = localStorage.getItem('waves_admin_user');
-    return raw ? JSON.parse(raw) : null;
+    return raw ? applyFieldView(JSON.parse(raw)) : null;
   } catch {
     return null;
   }
+}
+
+export function isAdminLogin() {
+  return getAdminUser()?.role === 'admin';
 }
 
 export function getAdminDisplayName(fallback = 'Tech') {

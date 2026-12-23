@@ -40,6 +40,7 @@ const {
   formatSmsUnavailableSentence,
   normalizeWalkupTechId,
   resolveWalkupTech,
+  resolveFormTech,
   resolveWalkupLeadSourceId,
   walkupBellSource,
   resolveLeadCityAndLocation,
@@ -48,6 +49,7 @@ const {
   buildExistingCustomerLeadUpdates,
   createLeadCustomer,
 } = require('../services/lead-webhook-intake');
+const { checkWalkupScan, ringWalkupScanReview, stampWalkupScan, walkupScanNote } = require('../services/walkup-scan-credit');
 const {
   blockIfAutomatedEstimateDuplicate,
   systemWriteFields,
@@ -290,7 +292,7 @@ async function resolveLeadSourceId(leadSource, utmContent) {
  * Returns true if the response was already sent (either 400 out_of_area or
  * 200 held); returns false so the caller falls through to the 403 refusal.
  */
-async function handleUnverifiedTokenlessHold(req, res, body, turnstile) {
+async function handleUnverifiedTokenlessHold(req, res, body, turnstile, receivedAt) {
   if (turnstile.reason !== 'missing_token' || !isEnabled('leadUnverifiedHold') || !isHoldableTokenlessPost(req)) {
     return false;
   }
@@ -306,7 +308,7 @@ async function handleUnverifiedTokenlessHold(req, res, body, turnstile) {
     })) {
       return true;
     }
-    const holdAttr = await resolveUnverifiedHoldAttribution(heldIntake);
+    const holdAttr = await resolveUnverifiedHoldAttribution(heldIntake, receivedAt);
     const held = await holdUnverifiedLead({
       intake: heldIntake,
       commercialFields: commercialLeadFields(evaluateLeadEstimateAutomationReadiness({
@@ -402,7 +404,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           `(enforced=${turnstile.enforced}, gate=${isEnabled('leadTurnstile')})`
       );
       if (isEnabled('leadTurnstile') && turnstile.enforced) {
-        if (await handleUnverifiedTokenlessHold(req, res, body, turnstile)) return;
+        if (await handleUnverifiedTokenlessHold(req, res, body, turnstile, leadReceivedAt)) return;
         return res.status(403).json({ error: 'Verification failed. Please try again.' });
       }
     }
@@ -468,10 +470,8 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     const signHostNote = signHost
       ? `Saw our yard sign at: ${signHost} (neighbor page; that home gets a $25 thank-you credit after a new customer's first service)`
       : '';
-    const walkupTech = await resolveWalkupTech(walkupTechId);
-    const walkupTechNote = walkupTech
-      ? `Walk-up QR scanned on site with ${walkupTech.name}`
-      : '';
+    const walkupTech = await resolveFormTech(intake, { receivedAt: leadReceivedAt });
+    const walkupTechNote = walkupScanNote(walkupTech);
     // The quiz pages' three tap answers (services/lead-quiz.js): fixed tokens,
     // never typed text. They ride on the lead's extracted_data, both Customer
     // 360 notes and the new-lead bell.
@@ -538,7 +538,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       }
     }
 
-    let customer;
+    let customer, account; // account: only for a customer this form creates
     let isNewCustomer = false;
 
     if (existing) {
@@ -599,8 +599,10 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           metadata: { leadSource, formId, address: normalizedAddress },
         },
       });
-      customer = created.customer;
+      ({ customer, account } = created);
     }
+    const scan = await checkWalkupScan({ walkupTech, account, leadSource, customerId: customer.id, phoneFormatted, email, fullAddress, zip: normalizedAddress.zip });
+    await ringWalkupScanReview(scan, { customerId: customer.id, firstName, lastName });
 
     estimateAutomationReadiness = applyLeadEstimateAutomationGate(evaluateLeadEstimateAutomationReadiness({
       intake,
@@ -1000,7 +1002,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           service_interest: serviceInterest || null,
           service_key: leadServiceKey,
           ...(declaredUrgency ? { urgency: declaredUrgency } : {}),
-          extracted_data: JSON.stringify(webhookStage),
+          extracted_data: JSON.stringify(stampWalkupScan(webhookStage, scan, { customerId: customer.id, draftEstimateId: createdEstimateId })),
           first_contact_at: new Date(),
           first_contact_channel: 'form',
           status: 'new',
@@ -1036,7 +1038,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       await createLeadDraftEstimate();
       await linkLeadToDraftEstimate(leadRecord, linkableLeadEstimateId());
     }
-    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(linkableLeadEstimateId(), 'lead-webhook');
+    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(linkableLeadEstimateId(), 'lead-webhook', { walkupScan: scan });
 
     // Enroll in the local new_lead automation sequence (SendGrid-backed).
     // Moved here (was originally right after the auto-reply block, before
@@ -1237,7 +1239,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
             }
             await refreshLeadTriageDraftEstimate({
               createdEstimateId, createdEstimateServiceInterest, triageServiceInterestUpdate,
-              intake, customer, body, phone: phoneFormatted, isNewCustomer,
+              intake, customer, body, phone: phoneFormatted, isNewCustomer, scan,
             });
             await db('lead_activities').insert({
               lead_id: leadRecord.id,
@@ -1756,8 +1758,8 @@ function normalizeSignHost(value) {
   return Array.from(cleaned).slice(0, SIGN_HOST_MAX_LENGTH).join('').trim();
 }
 
-async function resolveUnverifiedHoldAttribution(heldIntake) {
-  const walkupTech = await resolveWalkupTech(heldIntake.walkupTechId);
+async function resolveUnverifiedHoldAttribution(heldIntake, receivedAt) {
+  const walkupTech = await resolveFormTech(heldIntake, { receivedAt });
   const baseLeadSourceId = await resolveLeadSourceId(heldIntake.leadSource, heldIntake.utmContent);
   const leadSourceId = await resolveWalkupLeadSourceId({
     walkupTech,
@@ -1883,7 +1885,7 @@ function buildLeadWebhookIntake(body = {}) {
     additionalProperties,
     ...attribution,
     formId: body.form_id || body['Form Id'] || '',
-    formName: body.form_name || body['Form Name'] || body.source || '',
+    formName: body.form_name || body['Form Name'] || body.source || '', formSource: body.source,
     firstName,
     lastName,
     serviceInterest,
@@ -1901,7 +1903,7 @@ function buildLeadWebhookIntake(body = {}) {
     heardAboutPrompt: sanitizeHeardAboutPrompt(body.heard_about_prompt, heardAbout),
     // Exact key only, like `message` below — and kept OUT of `message`.
     signHost: normalizeSignHost(body.sign_host),
-    walkupTechId: normalizeWalkupTechId(body.walkup_tech_id),
+    walkupTechId: normalizeWalkupTechId(body.walkup_tech_id), walkupCode: body.walkup_tech_id,
     // Free-prose message body — the readiness gate's commercial-signal scan
     // reads it (a residential form whose own words describe a commercial
     // premises must park, not auto-price).
@@ -2376,6 +2378,7 @@ async function ringCustomerQuoteFormAlert(customer, { current, serviceInterest }
 module.exports = router;
 module.exports.flushPendingLeadFallbacks = flushPendingLeadFallbacks;
 module.exports._test = {
+  refreshLeadTriageDraftEstimate,
   leadCommercialSignalFromReadiness,
   commercialLeadFields,
   buildExistingCustomerLeadUpdates,
@@ -2384,7 +2387,7 @@ module.exports._test = {
   ringCustomerQuoteFormAlert,
   attachVoicemailPrefillLead,
   attachOpenCallLeadByPhone,
-  buildLeadWebhookIntake,
+  buildLeadWebhookIntake, resolveUnverifiedHoldAttribution,
   quizHandoffFor,
   submitsServiceKey,
   normalizeSignHost,
@@ -2422,7 +2425,7 @@ module.exports._test = {
 
 async function refreshLeadTriageDraftEstimate({
   createdEstimateId, createdEstimateServiceInterest, triageServiceInterestUpdate,
-  intake, customer, body, phone, isNewCustomer,
+  intake, customer, body, phone, isNewCustomer, scan,
 }) {
   if (!createdEstimateId || !triageServiceInterestUpdate) return;
   const triageReadiness = buildLeadTriageReadiness({
@@ -2433,12 +2436,13 @@ async function refreshLeadTriageDraftEstimate({
     customer, body, readiness: triageReadiness,
     measurements: await pendingLeadMeasurements(createdEstimateId),
   });
-  await writeFormDraft(createdEstimateId, (dbi) => scopeDraftServiceInterest(
+  const totals = draftTotalsInsertFields(triageDraftEstimate);
+  const written = await writeFormDraft(createdEstimateId, (dbi) => scopeDraftServiceInterest(
     dbi('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
     createdEstimateServiceInterest,
   ).update({
     service_interest: triageServiceInterestUpdate,
-    ...draftTotalsInsertFields(triageDraftEstimate),
+    ...totals,
     pricing_authority: triageDraftEstimate?.automation?.status === 'generated' ? 'SERVER' : null,
     ...systemWriteFields(dbi, triageDraftEstimate?.estimateData || {
       automation: {
@@ -2447,4 +2451,11 @@ async function refreshLeadTriageDraftEstimate({
       },
     }),
   }));
+  // A scan credits the draft once it has a price, never the empty one: Sold by on an empty draft would stop the
+  // website price page from replacing it (untouchedWebFormShells). `written` is a row count, or an outcome object when a
+  // newer website quote kept this draft from being written.
+  const priced = [totals.monthly_total, totals.annual_total, totals.onetime_total].some((amount) => amount > 0);
+  if (scan && written === 1 && priced) {
+    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(createdEstimateId, 'lead-triage', { walkupScan: scan });
+  }
 }

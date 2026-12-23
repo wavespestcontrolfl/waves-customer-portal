@@ -83,6 +83,11 @@ const answeredBy = (who, t) => () => db(`call_log as ${t}`)
 const RETURNS = [['call', calledBack, 'r'], ['text', textedBack, 's'],
   ['answered', answeredBy('human', 'a'), 'a'], ['ai_answered', answeredBy('ai_agent', 'b'), 'b']];
 
+// The caller of the outer call_log row has not been called back, texted back or answered since.
+function whereNotReturned(q) {
+  RETURNS.forEach(([, query]) => q.whereNotExists(query().select(db.raw('1'))));
+}
+
 async function summary() {
   const row = await db('call_log')
     .where('direction', 'inbound')
@@ -91,7 +96,7 @@ async function summary() {
     .whereNull('voicemail_done_at')
     .whereRaw(`created_at > now() - interval '${WINDOW_DAYS} days'`)
     .modify(whereNotDeadAir)
-    .modify((q) => RETURNS.forEach(([, query]) => q.whereNotExists(query().select(db.raw('1')))))
+    .modify(whereNotReturned)
     .count('* as count')
     .first();
   return { count: Number(row?.count) || 0 };
@@ -128,4 +133,4 @@ async function setDone(callId, done, { technicianId }) {
   return row || null;
 }
 
-module.exports = { summary, returned, setDone, whereVoicemailList, WINDOW_DAYS, RETURNED_IDS_MAX };
+module.exports = { summary, returned, setDone, whereVoicemail, whereVoicemailList, whereNotReturned, WINDOW_DAYS, RETURNED_IDS_MAX };

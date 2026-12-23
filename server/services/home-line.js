@@ -116,16 +116,20 @@ function hubReplyConversationLines(TWILIO_NUMBERS) {
  *   2. else their home line (homeLineCallerId; Bradenton when the address
  *      names no office);
  *   3. else the main line (no customer record).
+ * ownLine: a technician's own Waves number. It joins the lines in 1 and takes
+ * the place of 2 and 3 (owner 2026-12-21), so replies stay where the customer
+ * wrote and a new text leaves from the technician's number.
  * Callers check homeLineLive() first; gate off keeps the old derivation.
  *
- * @param {{ phone: string, customerId?: string|null, includeHubTracking?: boolean, database?: Function, now?: Date }} args
- * @returns {Promise<{ fromNumber: string, reason: 'conversation'|'home_line'|'main' }>}
+ * @param {{ phone: string, customerId?: string|null, includeHubTracking?: boolean, ownLine?: string|null, database?: Function, now?: Date }} args
+ * @returns {Promise<{ fromNumber: string, reason: 'conversation'|'own_line'|'home_line'|'main' }>}
  */
-async function staffTextSender({ phone, customerId = null, includeHubTracking = true, database = db, now = new Date() }) {
+async function staffTextSender({ phone, customerId = null, includeHubTracking = true, ownLine = null, database = db, now = new Date() }) {
   const TWILIO_NUMBERS = require('../config/twilio-numbers');
   const conversationLines = includeHubTracking
     ? hubReplyConversationLines(TWILIO_NUMBERS)
     : [TWILIO_NUMBERS.mainLine.number, ...Object.values(TWILIO_NUMBERS.locations).map((l) => l.number)];
+  if (ownLine) conversationLines.push(ownLine);
   // Full-number identity (NANP: with or without the leading 1; international:
   // the whole number), never a bare last-10 suffix that could match an
   // unrelated sender — the same rule as findSingleCustomerForPhone.
@@ -143,6 +147,7 @@ async function staffTextSender({ phone, customerId = null, includeHubTracking = 
       .first('to_phone');
     if (last?.to_phone) return { fromNumber: last.to_phone, reason: 'conversation' };
   }
+  if (ownLine) return { fromNumber: ownLine, reason: 'own_line' };
   const customer = customerId
     ? await database('customers').where({ id: customerId }).whereNull('deleted_at').first()
     : null;

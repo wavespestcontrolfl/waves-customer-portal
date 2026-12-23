@@ -9,17 +9,26 @@ Migrate one page or shared component at a time. Leave the surrounding style inta
 ## Phone-first standard
 
 1. **Start on the phone.** Check 390 × 844 in light and dark, then 1440px desktop. Use 44px minimum phone targets. Keep essential controls clear of the bottom 140px covered by browser and tab bars. Allow scrolling inside a row without moving the whole page sideways.
-2. **Use one action style.** Use yellow `Button variant="primary"` with navy text. Several actions can appear together. Keep labels readable on hover and press. Use `ghost` for Back, Close and Cancel. For destructive actions, use a quiet trigger and await `useConfirmDialog` with a yellow button naming the action. Omit red and white fills, `secondary`, `danger` and browser popups. Blue identifies navigation, selection and disclosure.
+2. **Use one action style.** Use yellow `Button variant="primary"` with navy text. Several actions can appear together. Use the shortest clear label, one word when it is enough: Call, Text, Done, Reply, Book (owner 2026-12-22). Keep labels readable on hover and press. Use `ghost` for Back, Close and Cancel. For destructive actions, use a quiet trigger and await `useConfirmDialog` with a yellow button naming the action. Omit red and white fills, `secondary`, `danger` and browser popups. Blue identifies navigation, selection and disclosure.
 3. **Put creation above the sections.** Show one full-width create action for the active phone view. Two actions share the available width equally with an 8px gap. A lone way out can share the title row. See [header placement](#header-placement).
 4. **Give three or more actions one swipe row.** Keep action labels on one line and all actions directly reachable. Keep payment methods, safety choices and answer sets fully visible in grids. See [sliders](#sliders).
 5. **Show one page title.** Remove the duplicate blue heading, introductory paragraphs and redundant clock or date. Keep field labels, amounts, deadlines, safety instructions, warnings, errors and helpful empty states.
-6. **Show a magnifying glass in an empty search box.** Use `SearchInput` without visible label or placeholder. Keep an accessible name, specific when there are multiple searches. See [search and dictation](#search-and-dictation).
+6. **Show only the Waves face in a search box at rest.** Use `SearchInput`, which draws it (`WavesFace`, owner 2026-12-22) and shows a gray "Search" once the box is tapped. Add no visible label or placeholder of your own. Keep an accessible name, specific when there are multiple searches. See [search and dictation](#search-and-dictation).
 7. **Put search first.** Replace redundant filters only after proving search finds the same records. Show work queues as sections. Put any remaining phone list filters behind one Filters button beside search. Keep a useful sort order and preserve typed queries.
 8. **Use shared typography and spacing.** Follow [Typography](#typography) and [Page geometry and spacing](#page-geometry-and-spacing). Use the shared Waves theme and 14px card corners.
 9. **Show sections directly.** Use one text-only swipe row per level. Add the smaller second row only for genuine subsections of the selected section. Preserve deep links, keyboard access and the current selection.
 10. **Prove a control is unused before retiring it.** Check callers, routes, history and available usage evidence. Preserve data.
 11. **Verify the workflow.** Trace every changed action through its handler, route, service, storage and response where applicable. Exercise the result with synthetic data, including secondary screens and errors.
 12. **Reduce taps.** Prefer safe defaults, prefilled values and direct actions. Keep permissions, confirmations and existing safeguards.
+13. **Look at the other sections first.** Before designing, mocking up or building a screen, open at least two finished admin sections and the catalog at `/admin/_design-system`. Reuse their header, sections, buttons, rows, search and icons. Add no icon, pill, chip, menu, color or control that no other section has. Where the portal uses words for an action, use words. If nothing existing fits, show the owner the new piece beside the closest existing one and get a yes first, then add it as a shared part. This covers mockups: build them from the real components, never lookalikes. Name the sections you matched in the PR body.
+14. **Make every row readable at a glance.** Lead with the name, then the one fact that decides what to do next. Show at most three facts; put the rest in the record that opens on a tap. Show a status only when it needs attention: leave out "active" and "good", name "service due" or "lost". Keep the same fact in the same place on every row.
+15. **Show each fact once.** Leave out what the page title, section name, row name or badge already says. Do not repeat a section's name in the row of tabs under it.
+16. **Use one word for one thing on every screen.** Use the words staff say. Never show a database field name, such as "Tank capacity gal".
+17. **Drop counts, times and labels nobody acts on.** Keep amounts, deadlines, safety text and anything a decision needs. Do not move needed text into a hover tooltip, because phones have no hover.
+18. **Use the fewest lines and boxes.** Do not put a card inside a card. Add no colored card edge or bullet dot that carries no meaning.
+19. **Show the meaning, never the stored data.** Write each setting the way staff say it. Give every number its unit: $169, 1,500 sq ft, 8 visits. Write a range and its result on one line, such as "Under 1,500 sq ft: $169", "1,500 to 2,500 sq ft: $199", "Over 2,500 sq ft: $249". Check the code for where a range starts and stops. Never build labels from field names, or print a bare dash for "no limit".
+20. **One question per block.** Title a block with the question it answers, such as "German roach, first visit". Nest one level at most. Open a long screen as a short list of blocks, then show one at a time. Keep text or JSON editing out of the everyday view.
+21. **Take the five-second test.** Before pushing, look at the 390px screenshot for five seconds. You must be able to say what the screen is, what needs doing and where to tap. If not, remove or regroup until you can. Put the answers in the PR body.
 
 ## Header placement
 
@@ -41,15 +50,15 @@ Place the active create action before navigation, then show sections, search and
 
 ## Search and dictation
 
-- Use the shared search control for lists and pickers. On a legacy inline-style screen use `InlineSearchInput` with a magnifier, an accessible name and no placeholder. Keep meaningful disabled or loading feedback. Preserve the user's input while opening, closing or clearing filters.
+- Use the shared search control for lists and pickers. On a legacy inline-style screen use `InlineSearchInput`, which draws the Waves face and the same tapped "Search", with an accessible name. Keep meaningful disabled or loading feedback. Preserve the user's input while opening, closing or clearing filters.
 - Use `MobileListFilters` when criteria remain. Expose the expanded state and active count. Clear filters without clearing search or changing sort. Omit the trigger when sections and search cover every criterion. Keep the list's existing query scope and paging.
-- Use `DictationButton` or the existing `button.ui-mic` with `MicGlyph` for staff talk-to-text. Use a yellow button with a navy mic in both themes and light blue while recording. Keep the accessible name and recording state. Keep compact in-field controls clear of typed text.
+- Use `DictationButton` or the existing `button.ui-mic` with `MicGlyph` for staff talk-to-text. Use a yellow button with a navy mic in both themes and light blue while recording. Keep the accessible name and recording state. Keep compact in-field controls clear of typed text. Put a box's own mic and AI button inside it with `BoxWithTools`. Never pin a mic to the window and move it from a scroll listener; place it with `lib/rideWithBox.js` so it scrolls with its box (owner 2026-12-22).
 
 ## Explicitly promoted admin scopes
 
 The following scopes use the full shared admin component foundation rather than the older redesign spec's token-only treatment. These entries are additive to previously accepted migrations; they are not an exhaustive route inventory:
 
-- `/admin/service-library`: one searchable catalog list and one service form at every width, Mixing, Mix safety, Truck cards, and Discounts.
+- `/admin/service-library`: one searchable catalog list and one service form at every width, Mixing (Calculator, Safety and Cards), and Discounts.
 - `/admin/agents`: Overview, Runs and Models, plus the direct-link tabs Drafts, Shadow (including voice profiles, sealed exams and pathology review) and Dispatch.
 - `/admin/referrals`: Overview, Queue, Promoters, Payouts and Settings, with the Submit, Enroll and Convert dialogs.
 - `/admin/lawn-assessments?tab=field`: the assessment hub's field panel, photo/scoring review and turf-profile editor.
@@ -152,8 +161,8 @@ Keep labels short, specific and in sentence case. Omit decorative icons, emojis,
 
 - Desktop, mobile tabs, and mobile Menu navigation must derive from one registry.
 - Every destination has one canonical ID, label, route, group, icon, role policy, and search keywords. Surface-specific overrides must be explicit.
-- The [desktop sidebar](../admin-sidebar-navigation.md#desktop) keeps Daily open. Under Manage, use Money, Field, Growth and Team & System. Follow the [phone directory](../admin-sidebar-navigation.md#phone) for grouping outside the five tabs.
-- Owner phones open on the last active `/admin/*` screen (4-hour TTL) or `/admin/schedule`, with five primary bottom tabs: Schedule, Messages, Quotes, Customers, and Menu (`/admin/more`, compact grouped list). Field View and technician logins keep Today as their primary field tab. Mobile `/admin/settings` opens directly rather than redirecting back to `/admin/more`.
+- The [desktop sidebar](../admin-sidebar-navigation.md#desktop) keeps Daily open. Under Manage, use Money, Field, Growth and Company. Follow the [phone directory](../admin-sidebar-navigation.md#phone) for grouping outside the five tabs.
+- Owner phones open on the last active `/admin/*` screen (4-hour TTL) or `/admin/schedule`, with five primary bottom tabs: Schedule, Messages, Quotes, Customers, and Menu (`/admin/more`, compact grouped list). Technician logins, and an admin in Field view, open on Schedule with Schedule, Messages, Customers, Inventory and Menu. Mobile `/admin/settings` opens directly rather than redirecting back to `/admin/more`.
 - A destination cannot be removed from either surface until usage and replacement-route checks are documented. Retired URLs must redirect during their deprecation window.
 - Active navigation uses both a visible state and `aria-current="page"`.
 - Navigation landmarks require an accessible label; section labels use real headings.
@@ -179,7 +188,7 @@ Keep labels short, specific and in sentence case. Omit decorative icons, emojis,
 
 Customer 360 continues to own its recipient, editor, and composer state in the existing controllers. New form workflows must specify their customer/job key, reset boundary, failed-save behavior, and any persistence/recovery promise. Customer or staff/role changes must not expose another record's draft. Restricted panels must not render for the disallowed role; hiding them is not authorization.
 
-Technicians use the same layout, hierarchy and shared controls as admins, with outdoor contrast and 48px field targets. Limit records to the technician’s assignments. Keep office pricing, monthly rates, costs, margins, revenue, payroll and private coworker data out of technician responses and screens. Preserve the existing visit balance due for collection and the technician’s own permitted quote amounts in the estimate tool. Check with an actual technician role. Admin Field view only changes navigation.
+Technicians use the same layout, hierarchy and shared controls as admins, with outdoor contrast and 48px field targets. Build a feature both roles have as one shared component, and change both views in the same pull request (owner 2026-12-22). Limit records to the technician’s assignments. Keep office pricing, monthly rates, costs, margins, revenue, payroll and private coworker data out of technician responses and screens. Preserve the existing visit balance due for collection and the technician’s own permitted quote amounts in the estimate tool. Check with an actual technician role. Admin Field view shows a technician's screens and answers; it is a preview, not a permission test.
 
 ## Required states
 

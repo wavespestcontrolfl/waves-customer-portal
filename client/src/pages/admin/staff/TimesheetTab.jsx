@@ -1,20 +1,19 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
 import { formatETTime } from "../../../lib/timezone";
-import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
+import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import { Badge, Button, Card, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../../components/ui";
-import { API_BASE, DAYS, STATUS_TONE, adminFetch, dayWords, fmtHrs, paidMinutesOf, sentenceCase, unpaidMinutesOf, weekWords } from "./staffShared";
+import { DAYS, STATUS_TONE, adminFetch, dayWords, fmtHrs, paidMinutesOf, sentenceCase, unpaidMinutesOf, weekWords } from "./staffShared";
 
 // =============================================================================
-// TIMESHEET TAB
+// THE WEEK BY DAY, on Staff > Timesheets under the approval cards. It lists every
+// technician, including one with no time that week.
 // =============================================================================
 const AUTO_CLOCK_IN_SOURCES = new Set(["truck_gps", "geofence_auto"]);
 // Hours of a day: dark once approved or exported, amber while they wait, red when refused or disputed.
 const HOURS_CLASS = { approved: "text-zinc-900", exported: "text-zinc-900", pending: "text-warn-fg", edited: "text-warn-fg" };
 
-export function TimesheetTab({ showToast, onOpenApprovals }) {
-  const [weekStart, setWeekStart] = useState(() => getMonday(new Date()));
+export function TimesheetTab({ weekStart, showToast }) {
   const [dailies, setDailies] = useState([]);
   const [techs, setTechs] = useState([]);
   const [expanded, setExpanded] = useState(null); // { techId, date }
@@ -96,33 +95,6 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
     [expanded, loadCellEntries],
   );
 
-  const exportCSV = useCallback(() => {
-    const token = localStorage.getItem("waves_admin_token");
-    fetch(`${API_BASE}/admin/timesheets/export?weekStart=${weekStart}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          let detail = `HTTP ${response.status}`;
-          try {
-            const body = await response.json();
-            if (body?.error) detail = body.error;
-          } catch { /* non-JSON error */ }
-          throw new Error(detail);
-        }
-        return response.blob();
-      })
-      .then((blob) => {
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement("a");
-        anchor.href = url;
-        anchor.download = `approved_payroll_week_${weekStart}.csv`;
-        anchor.click();
-        URL.revokeObjectURL(url);
-      })
-      .catch((e) => showToast(`Approved payroll export failed: ${e.message}`));
-  }, [weekStart, showToast]);
-
   // Group dailies by tech
   const byTech = useMemo(() => {
     const map = {};
@@ -150,22 +122,7 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
   const week = weekWords(weekStart);
   return (
     <UiSurface density="comfortable" className="grid grid-cols-[minmax(0,1fr)] gap-4">
-      <div className="grid gap-3 sm:flex sm:items-center sm:justify-between">
-        <div className="flex items-center gap-1">
-          <Button variant="ghost" aria-label="Previous week" onClick={() => setWeekStart(addDays(weekStart, -7))}>
-            <ChevronLeft aria-hidden size={18} />
-          </Button>
-          <span className="u-nums font-medium">{week}</span>
-          <Button variant="ghost" aria-label="Next week" onClick={() => setWeekStart(addDays(weekStart, 7))}>
-            <ChevronRight aria-hidden size={18} />
-          </Button>
-        </div>
-        {/* Two actions on one row: it swipes sideways only when it is too narrow. */}
-        <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-          <Button onClick={() => onOpenApprovals(weekStart)}>Approve week</Button>
-          <Button onClick={exportCSV}>Export CSV</Button>
-        </div>
-      </div>
+      <h2 className="m-0 text-ui-title font-semibold">By day</h2>
       {loadFailed && (
         <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
           Could not load the timesheet for {week}.

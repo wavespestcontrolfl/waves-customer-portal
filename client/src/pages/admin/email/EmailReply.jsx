@@ -10,11 +10,12 @@ import useDictationPending from "../../../hooks/dictationPending";
 import useIsMobile from "../../../hooks/useIsMobile";
 import useModalFocus from "../../../hooks/useModalFocus";
 import { appendStaticLinkClause } from "../../../lib/composerLinks";
+import CopyFields from "./CopyFields";
 import EmailBody from "./EmailBody";
 import EmailSendOutcome from "./EmailSendOutcome";
 import EmailSignature from "./EmailSignature";
 import MessageEditor from "./MessageEditor";
-import { replyAddress } from "./replyAddress";
+import { everyoneElse, replyAddress } from "./replyAddress";
 import ScheduleSendMenu from "./ScheduleSendMenu";
 import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 
@@ -32,7 +33,7 @@ function ReplyStatus({ email, editor }) {
 // Send waits for dictated words still on their way, or the email would go out without them.
 function ReplySend({ email, mailbox, editor, busy, wordsPending, opensDown }) {
   const blocked = wordsPending || Boolean(editor.sendAttempts[`reply:${email.id}`])
-    || !(editor.drafts.replies[email.id] || "").trim() || Boolean(editor.scheduling);
+    || editor.uploadsOf(email.id).length > 0 || !(editor.drafts.replies[email.id] || "").trim() || Boolean(editor.scheduling);
   return <div className="flex min-w-0 gap-px">
     <Button onClick={() => editor.handleReply(email, mailbox.loadThread)} loading={busy} disabled={blocked || editor.scheduleUnconfirmed(email.id)} className="min-w-0 flex-1">
       Send reply
@@ -47,14 +48,20 @@ function ReplyEditor({ active, email, mailbox, editor, busy, wordsPending, rows 
   const setText = (next) => editor.setReplyDraft(email.id, next);
   return <MessageEditor active={active} busy={busy} text={text} setText={setText} customerId={email.customer_id} recipient={replyAddress(email)}
     onInsertLink={(link) => setText(appendStaticLinkClause(text, link))}
+    editor={editor} replyId={email.id}
     tools={<Button onClick={() => editor.handleAiDraft(email, mailbox.isSelected)} loading={editor.drafting === email.id} disabled={busy || wordsPending || Boolean(editor.drafting)}>AI draft</Button>}>
     <Textarea value={text} aria-label="Reply" onChange={(event) => setText(event.target.value)} placeholder="Type your reply, or tap the mic and talk" rows={rows} />
   </MessageEditor>;
 }
 
+function ReplyCopies({ email, mailbox, editor, busy }) {
+  return <CopyFields id="email-reply" copies={editor.drafts.copies?.[email.id]} everyone={everyoneElse(email, mailbox.status?.address)} disabled={busy}
+    onChange={(copies) => editor.setReplyCopies(email.id, copies)} />;
+}
+
 function DiscardReply({ email, editor, disabled }) {
   if (!editor.drafts.replies[email.id]) return null;
-  return <Button variant="ghost" onClick={() => editor.setReplyDraft(email.id, "")} disabled={disabled}>Discard reply</Button>;
+  return <Button variant="ghost" onClick={() => editor.setReplyDraft(email.id, "", null)} disabled={disabled}>Discard reply</Button>;
 }
 
 // The whole phone screen is the reply. Send sits at the top, clear of the
@@ -76,6 +83,7 @@ function PhoneReply({ label, onClose, shared }) {
     </div>
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-4 pb-[140px]">
       <p className="m-0 break-words font-medium">{label}</p>
+      <ReplyCopies {...shared} />
       <ReplyEditor {...shared} active rows={9} />
       <ReplyStatus email={email} editor={editor} />
       {editor.storageError && <ActionFeedback error>{editor.recoveryNotice}</ActionFeedback>}
@@ -126,6 +134,7 @@ export default function EmailReply({ active, sender, mailbox, editor }) {
   </>;
   return <section aria-label="Email reply" className="space-y-3 rounded-md border-hairline border-zinc-200 bg-white p-4">
     <p className="m-0 break-words font-medium">{label}</p>
+    <ReplyCopies {...shared} />
     <ReplyEditor {...shared} active={active} rows={7} />
     <ReplyStatus email={email} editor={editor} />
     <div className="flex flex-wrap items-center gap-2">

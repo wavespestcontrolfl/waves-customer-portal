@@ -24,11 +24,12 @@ import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
-import { Search } from 'lucide-react';
-import { HeaderMetaLines, resolveHeaderContact } from './FastCompleteHeaderParts';
+import { WavesFace } from '../WavesIcons';
+import { HeaderMetaLines, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
+import VisitReviewCode from './VisitReviewCode';
 
 // Tips shown before the tech searches or opens the whole list.
 // Mirrors MAX_CUSTOM_TIP_CHARS (server tip-library.js): the server rejects a
@@ -143,6 +144,7 @@ export function customerNameOf(visit, service) {
 // `suspended` (owner 2026-10-09): the appointment details sheet is open over
 // this visit. The sheet stays mounted, so everything entered is kept, but it is
 // hidden and inert until Details closes.
+// `details`: { open, disabled } for the contact row's Details button.
 export function FastCompleteFrame({
   isMobile,
   dialogRef,
@@ -153,6 +155,7 @@ export function FastCompleteFrame({
   dialogClassName,
   darkSurface = false,
   suspended = false,
+  details = null,
   onInputCapture,
   onChangeCapture,
   onClickCapture,
@@ -197,7 +200,7 @@ export function FastCompleteFrame({
           </div>
         )}
         <div style={{ display: 'contents' }} {...(confirmingDiscard ? { 'aria-hidden': true, inert: '' } : {})}>
-          {children}
+          <VisitDetailsContext.Provider value={details}>{children}</VisitDetailsContext.Provider>
         </div>
       </section>
     </UiSurface>
@@ -282,17 +285,15 @@ export function useFastCompleteCloseGuard({ blocked = false, skipConfirm = false
 // unverified, and when the visit drifted (customer, date, property, service or
 // status: the sheet's blockedReason) it is stale. A cancel or move there would
 // act on the current visit by id while showing the old one, so Details is
-// withheld in all three cases.
-export function detailsHandler(ctx, onViewDetails) {
-  return ctx?.loading || ctx?.loadError || ctx?.blockedReason ? undefined : onViewDetails;
+// withheld in all three cases, and once the visit is saved (`done`).
+export function detailsHandler(ctx, onViewDetails, done) {
+  return done || ctx?.loading || ctx?.loadError || ctx?.blockedReason ? undefined : onViewDetails;
 }
 
 // `fullFormOffered` (the pest sheet, owner 2026-10-08): false hides the Full
 // form button until the sheet itself says the visit needs the full form.
-// `onViewDetails` (owner 2026-10-09): a Details pill, shown while the visit is
-// open, that opens the appointment details sheet (quick move, cancel,
-// reschedule, price edit) — the same one the full form's Details pill and the
-// lawn sheet open. Absent (the tech portal mounts no such sheet) = no pill.
+// The title is centred between Close and Full form; Details sits in the contact
+// row (VisitDetailsContext, owner 2026-12-22).
 // The customer's phone as (941) 555-0100; any other shape shows as stored.
 function phoneLabel(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
@@ -351,40 +352,30 @@ export function VisitBody({ service, ctx, children, contact, showFieldContact = 
   );
 }
 
-export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onViewDetails, onClose, fullFormOffered = true, bodyContact = false }) {
+export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onClose, fullFormOffered = true, bodyContact = false }) {
   const compact = useAdminPortalShellClass() && bodyContact;
-  const detailsDisabled = locked || dictationPending;
   const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
   const contactLinks = contactLinksOf(resolveHeaderContact(contact, service), keepsClassicCompleteSheet(service));
   return (
-    <header className={cn('tech-visit-header', compact && 'tech-visit-header--compact')}>
-      <div className="tech-visit-header-text">
-        <h2 id={titleId} className="tech-visit-title">{title}</h2>
-        {compact ? (
-          done && <CompleteServiceContactBlock service={service} visit={visit} contact={contact} />
-        ) : (
-          <>
-            <HeaderMetaLines
-              service={service} visit={visit} contact={contact} customerName={customerNameOf(visit, service)}
-              address={address} contactLinks={contactLinks} done={done} onViewDetails={onViewDetails} detailsDisabled={detailsDisabled}
-            />
-            {!done && <SheetAccessCodes service={service} />}
-          </>
+    <header className={cn('tech-visit-header tech-visit-header--centered', compact && 'tech-visit-header--compact')}>
+      <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} aria-label="Close">×</Button>
+      <h2 id={titleId} className="tech-visit-title">{title}</h2>
+      <div className="tech-visit-header-actions">
+        {!done && fullFormOffered && (
+          <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={locked || dictationPending}>Full form</Button>
         )}
       </div>
-      {/* Details and Full form share one group that wraps (stacks) on a narrow
-          phone, so neither is clipped beside the title and the close button. */}
-      {!done && (
-        <div className="tech-visit-header-actions">
-          {onViewDetails && (
-            <Button variant="ghost" className="tech-visit-action" onClick={() => onViewDetails()} disabled={detailsDisabled}>Details</Button>
-          )}
-          {fullFormOffered && (
-            <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={detailsDisabled}>Full form</Button>
-          )}
+      {compact ? (
+        done && <div className="tech-visit-header-text"><CompleteServiceContactBlock service={service} visit={visit} contact={contact} /></div>
+      ) : (
+        <div className="tech-visit-header-text">
+          <HeaderMetaLines
+            service={service} visit={visit} customerName={customerNameOf(visit, service)}
+            address={address} contactLinks={contactLinks} done={done}
+          />
+          {!done && <SheetAccessCodes service={service} />}
         </div>
       )}
-      <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} aria-label="Close">×</Button>
     </header>
   );
 }
@@ -411,17 +402,20 @@ function SpotFlagReviewLink({ response }) {
   );
 }
 
-export function SavedView({ service, summary, notice, response, onCompleted, children }) {
+export function SavedView({ service, summary, notice, response, onCompleted, reviewCode = true, children }) {
   const advisories = completionAdvisoriesOf(response);
+  const [texting, setTexting] = useState(false);
+  const nextStop = texting ? { variant: 'secondary' } : { className: 'tech-visit-complete' }; // Send is the solid button then
   return (
     <div className="tech-visit-body">
-      <div className="tech-visit-card">
+      <div className="tech-visit-card [&>p:last-child]:!mb-0">
         <p className="tech-visit-muted">{[service?.address, service?.timeLabel].filter(Boolean).join(' · ') || 'This visit'}</p>
         <p>{summary}</p>
         {notice && <p className="tech-visit-muted tech-visit-status--warn" role="status">{notice}</p>}
         {advisories.map((text) => <p key={text} className="tech-visit-muted tech-visit-status--warn" role="status">{text}</p>)}
         {children}
       </div>
+      {reviewCode && <div className="tech-visit-card empty:hidden"><VisitReviewCode visitId={service?.id} texting={texting} setTexting={setTexting} /></div>}
       <div className="tech-visit-actions">
         <SpotFlagReviewLink response={response} />
         {service?.driveway?.nextLabel && service?.driveway?.onOpenNextAfterSave && (
@@ -429,7 +423,7 @@ export function SavedView({ service, summary, notice, response, onCompleted, chi
             {`Next: ${service.driveway.nextLabel} →`}
           </Button>
         )}
-        <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={() => onCompleted?.()}>Next stop</Button>
+        <Button {...nextStop} className={cn('tech-visit-action tech-visit-wide', nextStop.className)} onClick={() => onCompleted?.()}>Next stop</Button>
       </div>
     </div>
   );
@@ -1203,7 +1197,7 @@ function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, on
   );
   return (
     <>
-      {quiet ? <div className="ui-field tech-visit-field relative"><Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
+      {quiet ? <div className="ui-field tech-visit-field relative"><WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
       <div className="tech-visit-tip-list">
         {results.map((tip) => (
           <TipOption key={tip.id} tip={tip} library={library} pressed={false} locked={locked} onPick={onPick} />

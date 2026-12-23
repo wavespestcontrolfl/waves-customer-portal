@@ -36,14 +36,14 @@ function Harness({ initialSearch = "", initialStatus = "all", disabled = false, 
 }
 
 describe("MobileListFilters", () => {
-  it("places magnifier-only search before filter disclosure and toggles the filter region", () => {
+  it("places the face-marked search before filter disclosure and toggles the filter region", () => {
     render(<Harness />);
     const search = screen.getByRole("searchbox", { name: "Search reviews" });
     const toggle = screen.getByRole("button", { name: "Filters" });
 
     expect(search).not.toHaveAttribute("placeholder");
     expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(search.parentElement.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
+    expect(search.parentElement.querySelector('[data-icon="waves-face"]')).toBeInTheDocument();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).not.toHaveAttribute("aria-controls");
     expect(screen.queryByRole("region", { name: "Search reviews filters" })).toBeNull();

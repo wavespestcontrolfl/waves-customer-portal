@@ -76,6 +76,7 @@ const DAY_DATE = weekdayFrom(10);
 const DAY = etDateString(DAY_DATE);
 const LATER_DATE = weekdayFrom(40);
 const LATER = etDateString(LATER_DATE);
+const { warningDate } = require('../services/scheduling/route-warning-detail');
 const TECH = '10000000-0000-4000-8000-000000000001';
 const OLD_TECH = '10000000-0000-4000-8000-000000000002';
 const CUSTOMER = '30000000-0000-4000-8000-000000000001';
@@ -160,7 +161,7 @@ describeDb('staff series/address arrival checks on PostgreSQL', () => {
     const result = await save({ technicianId: TECH, assignmentScope: 'series' });
     expect(result.status).toBe(200);
     expect(result.body.assignmentUpdatedCount).toBe(1);
-    expect(result.body.warnings).toEqual([expect.stringContaining(LATER)]);
+    expect(result.body.warnings).toEqual([expect.stringContaining(warningDate(LATER))]);
     expect(await mockConn('scheduled_services').where({ id: CHILD }).first('technician_id'))
       .toEqual({ technician_id: TECH });
     expect(await mockConn('scheduled_services').where({ id: NEIGHBOUR }).first()).toEqual(before);
@@ -174,7 +175,7 @@ describeDb('staff series/address arrival checks on PostgreSQL', () => {
     });
     const result = await save({ technicianId: TECH, assignmentScope: 'following' }, CHILD);
     expect(result.status).toBe(200);
-    expect(result.body.warnings || []).toEqual(booked ? [expect.stringContaining(LATER)] : []);
+    expect(result.body.warnings || []).toEqual(booked ? [expect.stringContaining(warningDate(LATER))] : []);
   });
 
   test('all affected occupancy dates are locked before the first reassignment write', async () => {
@@ -202,7 +203,7 @@ describeDb('staff series/address arrival checks on PostgreSQL', () => {
       recurringPattern: 'weekly', spawnRecurringChildren: false,
     });
     expect(result.status).toBe(200);
-    expect(result.body.warnings).toEqual(expect.arrayContaining([expect.stringContaining(rewrittenDay)]));
+    expect(result.body.warnings).toEqual(expect.arrayContaining([expect.stringContaining(warningDate(rewrittenDay))]));
     const child = await mockConn('scheduled_services').where({ id: CHILD }).first();
     expect(dateOnly(child.scheduled_date)).toBe(rewrittenDay);
     expect(child.technician_id).toBe(TECH);
@@ -251,7 +252,7 @@ describeDb('staff series/address arrival checks on PostgreSQL', () => {
     const result = await save({ technicianId: TECH, assignmentScope: 'series' });
     expect(result.status).toBe(200);
     expect(result.body.warnings).toEqual(expect.arrayContaining([
-      expect.stringContaining(DAY), expect.stringContaining(LATER),
+      expect.stringContaining(warningDate(DAY)), expect.stringContaining(warningDate(LATER)),
     ]));
     expect(geocodeAddress.mock.calls.filter(([, options]) => options.cacheOnly === false)).toHaveLength(1);
   });
@@ -262,7 +263,7 @@ describeDb('staff series/address arrival checks on PostgreSQL', () => {
     const result = await save({ propertyId: PROPERTY });
     expect(result).toEqual(expect.objectContaining({ status: 200 }));
     expect(result.body.addressUpdatedCount).toBe(2);
-    expect(result.body.warnings).toEqual([expect.stringContaining(LATER)]);
+    expect(result.body.warnings).toEqual([expect.stringContaining(warningDate(LATER))]);
     const rows = await mockConn('scheduled_services').whereIn('id', [PARENT, CHILD]).orderBy('id');
     expect(rows.every(row => row.property_id === PROPERTY)).toBe(true);
     expect(rows.every(row => row.window_start === '09:00:00' && row.window_end === '10:00:00')).toBe(true);
@@ -298,7 +299,7 @@ describeDb('staff series/address arrival checks on PostgreSQL', () => {
     const result = await save({ technicianId: TECH, assignmentScope: 'following' }, CHILD);
     expect(result.status).toBe(200);
     expect(result.body.assignmentUpdatedCount).toBe(1);
-    expect(result.body.warnings).toEqual([expect.stringContaining(LATER)]);
+    expect(result.body.warnings).toEqual([expect.stringContaining(warningDate(LATER))]);
     expect((await mockConn('scheduled_services').where({ id: PARENT }).first()).technician_id).toBe(OLD_TECH);
   });
 
@@ -426,7 +427,7 @@ describeDb('staff series/address arrival checks on PostgreSQL', () => {
       const result = await move({ scheduledDate: DAY, routeOrder: 7 });
       expect(result.status).toBe(200);
       // Number 7 runs the 9 AM visit after the 10 AM stop: the save warns.
-      expect(result.body.warnings).toEqual([expect.stringContaining(DAY)]);
+      expect(result.body.warnings).toEqual([expect.stringContaining(warningDate(DAY))]);
       expect(await numbers()).toEqual({ [NORTH_STOP]: 1, [SOUTH_STOP]: 2, [MOVER]: 7 });
       expect(await mockConn('audit_log').where({ action: 'schedule.route_order_placed' })).toHaveLength(0);
     });

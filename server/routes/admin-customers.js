@@ -5300,7 +5300,7 @@ router.get('/:id/home-note', requireAdmin, async (req, res, next) => {
   try {
     const HomeNote = require('../services/home-note');
     const row = await homeNoteCustomer(req, res);
-    if (row) HomeNote.sendHomeNote(res, await HomeNote.readHomeNote(row));
+    if (row) HomeNote.sendHomeNote(res, await require('../services/home-note-photos').withPhotos(await HomeNote.readHomeNote(row)));
   } catch (err) { next(err); }
 });
 router.put('/:id/home-note', requireAdmin, require('../services/home-note').homeNoteLimiter, async (req, res, next) => {
@@ -5311,6 +5311,21 @@ router.put('/:id/home-note', requireAdmin, require('../services/home-note').home
     HomeNote.sendHomeNote(res, await HomeNote.saveHomeNote(row, { ...HomeNote.saveInput(req), actor: HomeNote.homeNoteActor(req) }));
   } catch (err) { next(err); }
 });
+
+// Photos beside the note (services/home-note-photos.js).   POST body { data (base64), expectedCustomerId }
+const homeNotePhotoRoute = (handle) => async (req, res, next) => {
+  try {
+    const HomeNote = require('../services/home-note');
+    const row = await homeNoteCustomer(req, res);
+    if (row) HomeNote.sendHomeNote(res, await handle(req, HomeNote.homeNoteActor(req), (work) => db.transaction((trx) => work(trx, row))));
+  } catch (err) { next(err); }
+};
+router.post('/:id/home-note/photos', requireAdmin, require('../services/home-note').homeNoteLimiter, homeNotePhotoRoute((req, actor, authorize) => (
+  require('../services/home-note-photos').addPhoto({ ...req.body, actor }, authorize)
+)));
+router.delete('/:id/home-note/photos/:photoId', requireAdmin, require('../services/home-note').homeNoteLimiter, homeNotePhotoRoute((req, actor, authorize) => (
+  require('../services/home-note-photos').removePhoto({ photoId: req.params.photoId, actor }, authorize)
+)));
 
 // PUT /api/admin/customers/:id/property-preferences
 //
@@ -6012,6 +6027,7 @@ async function customerArchiveHandler(req, res, next) {
           .where({ customer_id: req.params.id })
           .whereIn('status', ['open', 'submitted'])
           .update({ status: 'closed', closed_reason: 'cancelled', closed_at: archiveNow, updated_at: archiveNow });
+        await require('../services/customer-contact-requests').supersedeForCustomer(trx, req.params.id, 'archived');
         const familyUnlink = await Family.unlinkMemberInExistingTx(trx, req.params.id, req.technicianId, { reason: 'customer_archived' });
         const result = await relinkSubscribersFromArchivedCustomer(trx, req.params.id);
         await auditCustomerMutation(req, 'customer.archive', req.params.id, {

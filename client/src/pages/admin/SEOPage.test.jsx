@@ -188,6 +188,16 @@ describe("SEOPage workspace navigation", () => {
     );
   });
 
+  it.each([
+    ["performance", "rankings", "Command", "Dashboard"],
+    ["authority", "ai-overview", "Command", "Dashboard"],
+    ["performance", "funnel", "Rankings", "Monitor"],
+  ])("an old %s/%s link opens the view that replaced it", (workspace, view, group, leaf) => {
+    renderPage([`/admin/seo?workspace=${workspace}&view=${view}`]);
+    expect(within(screen.getByRole("navigation", { name: "SEO section" })).getByRole("button", { name: group })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: leaf })).toHaveAttribute("aria-current", "page");
+  });
+
   it.each(["unknown", "constructor", "__proto__", "toString"])("falls back to the command dashboard for invalid URL state %s", async (workspace) => {
     renderPage([`/admin/seo?workspace=${workspace}&view=rankings`]);
     expect(screen.getByRole("button", { name: "Command" })).toHaveAttribute(

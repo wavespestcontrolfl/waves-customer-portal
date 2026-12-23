@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import AdminLink from "../../components/admin/AdminLink";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -415,12 +416,12 @@ export default function SocialMediaPage() {
       />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
         <span>Social platform connections and health live in Settings &gt; Integrations.</span>
-        <a
+        <AdminLink
           href="/admin/settings?tab=integrations&category=social"
           className="font-medium text-[var(--waves-ocean)] underline"
         >
           Open Integrations
-        </a>
+        </AdminLink>
       </div>
       {/* Stats — kept; sit below the platform connection row. */}
       {stats && (

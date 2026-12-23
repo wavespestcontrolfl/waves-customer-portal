@@ -2224,6 +2224,8 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(cards).toHaveLength(2);
     expect(celsius.conditional).toBe(false);
     expect(celsius.line).toBe('Tree & Shrub Care: Celsius WG · Celsius WG');
+    // Each card names the added service it is from; the visit's own products name none.
+    expect(cards.map((c) => c.service)).toEqual([null, 'Tree & Shrub Care']);
   });
 
   test('a failed add-on read fails the card (503); rows carry the catalog category', async () => {

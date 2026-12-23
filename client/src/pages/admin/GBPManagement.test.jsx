@@ -7,7 +7,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GBPManagement, { plainGbpValue } from "./GBPManagement";
@@ -243,16 +242,6 @@ describe("Google profile workspace", () => {
     expect(screen.queryByText("All changes have been reviewed")).toBeNull();
   });
 
-  it("alert preferences cannot be saved until they were read", async () => {
-    routes["GET /admin/gbp/notifications"] = () => response({ error: "down" }, 503);
-    await open();
-    fireEvent.click(screen.getByRole("button", { name: "Alerts" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the saved preferences: HTTP 503: down");
-    expect(screen.getByRole("button", { name: "Save Preferences" })).toBeDisabled();
-    expect(screen.getByRole("note")).toHaveTextContent(/Preferences only.*automatic email delivery is not yet active/);
-    expect(calls.some((c) => c.method === "PUT" && c.path === "/admin/gbp/notifications")).toBe(false);
-  });
-
   it("resets BusinessInfoTab, HoursTab, and ServicesTab cleanly when switching to a location with missing gbp fields", async () => {
     routes["GET /admin/gbp/locations"] = () =>
       response({
@@ -355,61 +344,13 @@ describe("Google profile workspace", () => {
     expect(screen.queryByRole("link", { name: "Manage on Google" })).toBeNull();
   });
 
-  it("BulkEditTab enforces degraded lockout, resets value on field change, and requires confirmation before bulk POST", async () => {
-    // 1. Degraded Places fallback disables BulkEditTab apply.
-    routes["GET /admin/gbp/locations"] = () => response({ error: "gbp offline" }, 503);
-    routes["GET /admin/reviews/gbp-locations"] = () =>
-      response({ locations: [{ id: "sarasota", name: "Fixture Sarasota", placeId: "p-1" }] });
-    render(<GBPManagement />);
-    await screen.findByRole("alert");
-    fireEvent.click(screen.getByRole("button", { name: "Updates" }));
-    fireEvent.click(screen.getByRole("button", { name: "Bulk" }));
-    fireEvent.click(screen.getByRole("button", { name: "Select All" }));
-    expect(screen.getByRole("button", { name: /Apply to 1 Location/ })).toBeDisabled();
-    expect(screen.getByText(/The saved profile could not be loaded, so saving is off/)).toBeInTheDocument();
-
-    // 2. Normal mode: changing field resets value and confirmation dialog gates the bulk POST.
-    cleanup();
-    calls = [];
-    routes["GET /admin/gbp/locations"] = () =>
-      response({
-        locations: [
-          location("sarasota", "Fixture Sarasota"),
-          location("bradenton", "Fixture Bradenton"),
-        ],
-      });
-    routes["POST /admin/gbp/locations/bulk-edit"] = () => response({ success: true });
+  it("offers no Alerts or Bulk tab: Updates holds the queue and its history", async () => {
     await open();
     fireEvent.click(screen.getByRole("button", { name: "Updates" }));
-    fireEvent.click(screen.getByRole("button", { name: "Bulk" }));
-    fireEvent.click(screen.getByRole("button", { name: "Select All" }));
-    fireEvent.change(screen.getByLabelText("Field to Edit"), { target: { value: "phone" } });
-    fireEvent.change(screen.getByLabelText("New Value"), { target: { value: "9415550117" } });
-    expect(screen.getByLabelText("New Value")).toHaveValue("9415550117");
-
-    // Switching field to hide_address resets value to "false", then switching to website_url resets to "".
-    fireEvent.change(screen.getByLabelText("Field to Edit"), { target: { value: "hide_address" } });
-    expect(screen.getByLabelText("New Value")).toHaveValue("false");
-    fireEvent.change(screen.getByLabelText("Field to Edit"), { target: { value: "phone" } });
-    expect(screen.getByLabelText("New Value")).toHaveValue("");
-    fireEvent.change(screen.getByLabelText("New Value"), { target: { value: "9415550117" } });
-
-    fireEvent.click(screen.getByRole("button", { name: "Apply to 2 Location(s)" }));
-    expect(calls.some((c) => c.path === "/admin/gbp/locations/bulk-edit")).toBe(false);
-    const dialog = await screen.findByRole("dialog", { name: "Confirm bulk edit" });
-    expect(dialog).toHaveTextContent("Fixture Sarasota, Fixture Bradenton");
-    expect(dialog).toHaveTextContent("9415550117");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm Bulk Edit" }));
-
-    await waitFor(() =>
-      expect(calls.some((c) => c.path === "/admin/gbp/locations/bulk-edit")).toBe(true),
-    );
-    expect(calls.find((c) => c.path === "/admin/gbp/locations/bulk-edit").body).toEqual({
-      locationIds: ["sarasota", "bradenton"],
-      field: "phone",
-      value: "9415550117",
-    });
-  }, 15000);
+    expect(screen.getByRole("button", { name: "History" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Alerts" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Bulk" })).toBeNull();
+  });
 
   it("UpdateQueueTab guards per-item Approve/Reject busy state and preserves selection when bulk-reject fails; ChangeHistoryTab wraps table in overflow-x-auto", async () => {
     let resolveApprove;

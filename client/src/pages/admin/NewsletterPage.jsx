@@ -2,19 +2,18 @@
 // client/src/pages/admin/NewsletterPage.jsx
 //
 // Top-level newsletter dashboard — first-class admin page under the
-// Marketing sidebar group. Five tabs:
-//   - Dashboard     stats + upcoming events + recent posts
-//   - History       past sends and their results
+// Marketing sidebar group. Four tabs:
+//   - History       subscriber, open-rate and queue figures, then every send and its results
 //   - Subscribers   list + manage
-//   - Events        inbox + sources
+//   - Events        upcoming events, inbox + sources
 //   - Automations   drip + trigger flows
 //
 // There is no manual composer or editorial calendar: the weekly issue is
 // drafted by the Wednesday autopilot and sent through the proof flow. Retired
-// ?tab=compose and ?tab=calendar links open History (RETIRED_TABS).
+// ?tab=dashboard, compose and calendar links open History (RETIRED_TABS).
 //
-// Per-tab URL state via ?tab=dashboard|history|subscribers|events|automations
-// so a refresh or a shared link lands on the right view. Default = dashboard.
+// Per-tab URL state via ?tab=history|subscribers|events|automations
+// so a refresh or a shared link lands on the right view. Default = history.
 //
 // History / Subscribers render named exports from ./NewsletterTabs.
 // Automations renders EmailAutomationsPanelV2 directly.
@@ -43,19 +42,15 @@ import {
 } from "../../components/ui";
 import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 import {
-  Users,
-  Zap,
-  Upload,
   MapPin,
   MailPlus,
-  Send,
   Check,
   X,
   Star,
-  Search,
   GitMerge,
 } from "lucide-react";
 import { HistoryView, SubscribersView } from "./NewsletterTabs";
+import { WavesFace } from "../../components/WavesIcons";
 import EmailAutomationsPanelV2 from "./EmailAutomationsPanelV2";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
@@ -76,11 +71,6 @@ function adminFetch(path, options = {}) {
 }
 const TABS = [
   {
-    key: "dashboard",
-    label: "Dashboard",
-    desc: "Overview",
-  },
-  {
     key: "history",
     label: "History",
     desc: "Performance",
@@ -93,7 +83,7 @@ const TABS = [
   {
     key: "events",
     label: "Events",
-    desc: "Inbox + sources",
+    desc: "Inbox",
   },
   {
     key: "automations",
@@ -105,18 +95,13 @@ const TAB_BY_KEY = Object.fromEntries(TABS.map((t) => [t.key, t]));
 
 // Tabs that no longer exist. Old bookmarks, notification links and emailed
 // links to them open History, where the weekly issue and its results are.
-const RETIRED_TABS = { compose: "history", calendar: "history" };
+const RETIRED_TABS = { dashboard: "history", compose: "history", calendar: "history" };
 
-// The 5-tab bar is grouped into parent sections, each revealing its leaf
+// The 4-tab bar is grouped into parent sections, each revealing its leaf
 // tabs in a sub-row. `tab` still holds the LEAF key (URL ?tab=…), so every
 // {tab === "..."} render block below is unchanged. Default/primary tab
-// (dashboard) is the first group.
+// (history) is the first group.
 const NEWSLETTER_TAB_GROUPS = [
-  {
-    key: "dashboard",
-    label: "Dashboard",
-    tabs: ["dashboard"],
-  },
   {
     key: "history",
     label: "History",
@@ -262,179 +247,25 @@ function EventCard({ event }) {
     </div>
   );
 }
-function QuickActions({ onSelectTab }) {
+// Subscribers, the latest open rate and what is queued, above the campaigns they describe. The figures come from the
+// page's own reads, so they move with the list.
+function HistorySummary({ sendsData, subscribersActive }) {
+  // The latest sent row, even one nobody received: its rate then reads "—" rather than an older issue's.
+  const lastSent = (sendsData?.sends || []).find((s) => s.status === "sent");
+  const openRate = lastSent?.delivered_count > 0
+    ? `${((lastSent.opened_count / lastSent.delivered_count) * 100).toFixed(0)}%`
+    : "—";
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      {" "}
-      <Card
-        className="cursor-pointer hover:bg-zinc-50 transition-colors"
-        onClick={() => onSelectTab("subscribers")}
-      >
-        {" "}
-        <CardBody>
-          {" "}
-          <div className="flex items-center gap-2 mb-2">
-            {" "}
-            <Upload
-              size={18}
-              strokeWidth={1.75}
-              className="text-zinc-900"
-            />{" "}
-            <span className="text-14 font-medium text-ink-primary">
-              Import subscribers
-            </span>{" "}
-          </div>{" "}
-          <div className="text-ui-body text-ink-tertiary">
-            Bulk import subscribers from a CSV.
-          </div>{" "}
-          <Button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectTab("subscribers");
-            }}
-            className="inline-block mt-3"
-          >
-            Go to subscribers →
-          </Button>{" "}
-        </CardBody>{" "}
-      </Card>{" "}
-    </div>
+    <CompactStatSummary columns={3}>
+      <CompactStatItem label="Subscribers" value={subscribersActive != null ? subscribersActive.toLocaleString() : "—"} sub="active list" />
+      <CompactStatItem label="Last open rate" value={openRate} sub="most recent send" />
+      <CompactStatItem label="Scheduled" value={sendsData ? (sendsData.counts?.scheduled ?? 0) : "—"} sub="queued sends" />
+    </CompactStatSummary>
   );
 }
-function ManageTile({ icon: Icon, title, body, onClick }) {
-  return (
-    <Card
-      className="cursor-pointer hover:bg-zinc-50 transition-colors"
-      onClick={onClick}
-    >
-      {" "}
-      <CardBody>
-        {" "}
-        <div className="flex items-start gap-3">
-          {" "}
-          <div className="h-9 w-9 rounded-sm bg-zinc-100 text-zinc-900 inline-flex items-center justify-center flex-shrink-0">
-            {" "}
-            <Icon size={17} strokeWidth={1.75} aria-hidden />{" "}
-          </div>{" "}
-          <div className="min-w-0">
-            {" "}
-            <div className="text-14 font-medium text-ink-primary">
-              {title}
-            </div>{" "}
-            <div className="text-ui-body text-ink-tertiary mt-1 leading-snug">
-              {body}
-            </div>{" "}
-          </div>{" "}
-        </div>{" "}
-      </CardBody>{" "}
-    </Card>
-  );
-}
-function PostStatusBadge({ status }) {
-  if (status === "sent") return <Badge tone="accent">Sent</Badge>;
-  if (status === "sending") return <Badge tone="neutral">Sending…</Badge>;
-  if (status === "scheduled") return <Badge tone="neutral">Scheduled</Badge>;
-  if (status === "failed") return <Badge tone="alert">Failed</Badge>;
-  return <Badge tone="neutral">Draft</Badge>;
-}
-function RecentPosts({ posts, loading }) {
-  if (loading) {
-    return (
-      <div className="p-6 text-center text-ui-body text-ink-secondary">
-        Loading…
-      </div>
-    );
-  }
-  if (!posts || posts.length === 0) {
-    return (
-      <Card>
-        {" "}
-        <CardBody className="text-center">
-          {" "}
-          <div className="text-14 text-ink-primary mb-1">No posts yet</div>{" "}
-          <div className="text-ui-body text-ink-tertiary">
-            The weekly issue appears here after the Wednesday autopilot drafts it.
-          </div>{" "}
-        </CardBody>{" "}
-      </Card>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-2">
-      {posts.map((p) => {
-        const openRate =
-          p.delivered_count > 0 ? p.opened_count / p.delivered_count : null;
-        return (
-          <div
-            key={p.id}
-            className="bg-white border-hairline border-zinc-200 rounded-sm px-3 py-2.5 flex items-center gap-3"
-          >
-            {" "}
-            <div className="flex-1 min-w-0">
-              {" "}
-              <div className="text-ui-body font-medium text-ink-primary truncate">
-                {p.subject || "(untitled)"}
-              </div>{" "}
-              <div className="text-ui-body text-ink-tertiary mt-0.5 u-nums flex items-center gap-2 flex-wrap">
-                {p.sent_at && (
-                  <span>
-                    Sent{" "}
-                    {new Date(p.sent_at).toLocaleDateString("en-US", {
-                      month: "short",
-                      day: "numeric",
-                    })}
-                  </span>
-                )}
-                {openRate != null && (
-                  <span>· {(openRate * 100).toFixed(0)}% open</span>
-                )}
-                {p.recipient_count != null && p.recipient_count > 0 && (
-                  <span>· {p.recipient_count.toLocaleString()} recipients</span>
-                )}
-              </div>{" "}
-            </div>{" "}
-            <PostStatusBadge status={p.status || "draft"} />{" "}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-function DashboardView({
-  onSelectTab,
-  sendsData,
-  sendsLoading,
-  subscribersActive,
-}) {
-  // Recent posts + Last open rate are derived from the sends payload owned
-  // by the parent (NewsletterPage) so the sends/subscribers fetches don't
-  // run twice on the default dashboard tab. Events stay local — only the
-  // dashboard uses them. `loadingPosts` is gated on the parent's loading
-  // flag (not `sendsData == null`) so a fetch error clears the spinner
-  // instead of leaving the panel stuck on "Loading…".
-  const recentPosts = useMemo(
-    () => (sendsData?.sends || []).slice(0, 5),
-    [sendsData],
-  );
-  const lastOpenRate = useMemo(() => {
-    const sends = sendsData?.sends || [];
-    // Most recent sent row, regardless of delivered_count — a send to an
-    // empty segment can land with delivered_count=0, and the tile should
-    // reflect the *true* latest send (rendering '—' when there's nothing
-    // to compute), not skip to an older one.
-    const lastSent = sends.find((s) => s.status === "sent");
-    return lastSent && lastSent.delivered_count > 0
-      ? lastSent.opened_count / lastSent.delivered_count
-      : null;
-  }, [sendsData]);
-  const scheduledCount = sendsData ? (sendsData.counts?.scheduled ?? 0) : null;
-  const loadingPosts = sendsLoading;
-  const stats = {
-    subscribers: subscribersActive,
-    lastOpenRate,
-    scheduledCount,
-  };
+
+// The next 14 days from the event feeds, under the inbox where they are approved.
+function UpcomingEvents() {
   const [events, setEvents] = useState([]);
   const [loadingEvents, setLoadingEvents] = useState(true);
   const [eventsError, setEventsError] = useState("");
@@ -467,42 +298,7 @@ function DashboardView({
     { intervalMs: 120_000 },
   );
   return (
-    <div>
-      {/* Stats strip */}
-      <CompactStatSummary columns={3} className="mb-6">
-        {" "}
-        <CompactStatItem
-          label="Subscribers"
-          value={
-            stats.subscribers != null ? stats.subscribers.toLocaleString() : "—"
-          }
-          sub="active list"
-        />{" "}
-        <CompactStatItem
-          label="Last open rate"
-          value={
-            stats.lastOpenRate != null
-              ? `${(stats.lastOpenRate * 100).toFixed(0)}%`
-              : "—"
-          }
-          sub="most recent send"
-        />{" "}
-        <CompactStatItem
-          label="Scheduled"
-          value={stats.scheduledCount != null ? stats.scheduledCount : "—"}
-          sub="queued sends"
-        />{" "}
-      </CompactStatSummary>
-      {/* Quick actions */}
-      <div className="mb-6">
-        {" "}
-        <SectionHeader title="Quick start" />{" "}
-        <QuickActions onSelectTab={onSelectTab} />{" "}
-      </div>
-      {/* Upcoming events — pulled from event_sources via the daily
-          ingestion cron (server/services/event-ingestion.js). P3a ships
-          RSS-only; iCal + scrape land in P3b. */}
-      <div className="mb-6">
+      <div>
         {" "}
         <SectionHeader
           title="Upcoming events"
@@ -543,50 +339,6 @@ function DashboardView({
           </div>
         ) : null}
       </div>
-      {/* Recent posts */}
-      <div className="mb-6">
-        {" "}
-        <SectionHeader
-          title="Recent posts"
-          action={
-            <Button
-              type="button"
-              onClick={() => onSelectTab("history")}
-              className=""
-            >
-              View all →
-            </Button>
-          }
-        />{" "}
-        <RecentPosts posts={recentPosts} loading={loadingPosts} />{" "}
-      </div>
-      {/* Sub-page tile — Automations */}
-      <div className="mb-6">
-        {" "}
-        <SectionHeader title="Manage" hint="Jump straight to a section" />{" "}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {" "}
-          <ManageTile
-            icon={Send}
-            title="Past sends"
-            body="Review delivered counts, bounces, unsubscribes, and A/B subject performance."
-            onClick={() => onSelectTab("history")}
-          />{" "}
-          <ManageTile
-            icon={Users}
-            title="Audience"
-            body="Search, export, add, and unsubscribe newsletter contacts."
-            onClick={() => onSelectTab("subscribers")}
-          />{" "}
-          <ManageTile
-            icon={Zap}
-            title="Automations"
-            body="Manage referral nudges, payment failed flows, booking triggers, and drips."
-            onClick={() => onSelectTab("automations")}
-          />{" "}
-        </div>{" "}
-      </div>{" "}
-    </div>
   );
 }
 
@@ -892,7 +644,7 @@ function EventInboxView() {
       {/* Filters */}
       <div className="bg-white border-hairline border-zinc-200 rounded-sm p-4 space-y-3">
         {/* Status tabs */}
-        <div className="flex flex-wrap gap-1">
+        <div className="u-mobile-slider flex flex-wrap gap-1">
           {STATUS_FILTERS.map((s) => (
             <Button
               key={s}
@@ -961,7 +713,7 @@ function EventInboxView() {
                 aria-label="Search"
                 className=""
               >
-                <Search size={13} strokeWidth={1.75} aria-hidden />
+                <WavesFace size={20} />
               </Button>
             </div>
           </div>
@@ -1215,23 +967,22 @@ export default function NewsletterPage() {
   const tab = useMemo(() => {
     const requested = searchParams.get("tab");
     const key = RETIRED_TABS[requested] || requested;
-    return TABS.find((t) => t.key === key)?.key || "dashboard";
+    return TABS.find((t) => t.key === key)?.key || "history";
   }, [searchParams]);
 
   // Usage beacon for the leaf that actually RENDERS: the ordinary
-  // query-less landing resolves to 'dashboard' here, which the layout's
+  // query-less landing resolves to 'history' here, which the layout's
   // raw ?tab= beacon can't see — without this, explicit ?tab= leaves
   // outrank the actual default in the Portal Usage report (Codex #2961
-  // r16). A retired ?tab=compose or ?tab=calendar link beacons as
-  // 'history', the tab it opens. There is deliberately NO active-re-click
+  // r16). A retired ?tab=dashboard, compose or calendar link
+  // beacons as 'history', the tab it opens. There is deliberately NO active-re-click
   // guard on setTab below: the lib's dedupe absorbs repeated beacon
   // assertions instead.
   useRenderedTabBeacon("/admin/newsletter", tab, [searchParams]);
 
   // Sends + subscribers are fetched once at the page level and shared with
-  // DashboardView (avoids the duplicate /sends call on the default dashboard
-  // tab). Tab counts and dashboard panels are derived from the same payloads.
-  //   - sendsLoading=true   → badges hidden, dashboard shows "Loading…"
+  // History. Tab counts and History's figures are derived from the same payloads.
+  //   - sendsLoading=true   → badges hidden, History shows "Loading…"
   //   - sendsData present   → counts.sent ?? 0 (empty bucket → "(0)")
   //   - fetch failed        → loading clears, sendsData stays null, badges hidden
   // /sends and /subscribers group rows by status, so absent keys mean zero —
@@ -1262,7 +1013,7 @@ export default function NewsletterPage() {
         }
       })
       // Clear sendsData on error so a failed refresh doesn't silently keep
-      // showing stale History counts and recent-post data — the badge/stats
+      // showing stale History counts and figures — the badge/stats
       // disappearance signals to the admin that the refresh didn't land.
       .catch(() => {
         if (request === summaryRequest.current) {
@@ -1312,13 +1063,12 @@ export default function NewsletterPage() {
     { intervalMs: 120_000 },
   );
 
-  // Refetch on Dashboard or History entry — mirrors the prior per-tab
-  // remounts so a send that changed state, or a subscriber added in
+  // Refetch on History entry — mirrors the prior per-tab remounts so a send that changed state, or a subscriber added in
   // Subscribers, is reflected when the user lands there. Skips refetch on
   // tab switches that land elsewhere (e.g. Events → Subscribers).
   const prevTabRef = useRef(tab);
   useEffect(() => {
-    if ((tab === "dashboard" || tab === "history") && prevTabRef.current !== tab) {
+    if (tab === "history" && prevTabRef.current !== tab) {
       setRefreshKey((k) => k + 1);
     }
     prevTabRef.current = tab;
@@ -1333,7 +1083,7 @@ export default function NewsletterPage() {
   };
   const setTab = (next) => {
     const newParams = new URLSearchParams(searchParams);
-    if (next === "dashboard") newParams.delete("tab");
+    if (next === "history") newParams.delete("tab");
     else newParams.set("tab", next);
     // Retired composer deep-link params must not follow the user to another tab.
     newParams.delete("draftId");
@@ -1388,24 +1138,17 @@ export default function NewsletterPage() {
           variant="workspace"
         />
         {/* Tab content */}
-        {tab === "dashboard" && (
-          <DashboardView
-            onSelectTab={setTab}
-            sendsData={sendsData}
-            sendsLoading={sendsLoading}
-            subscribersActive={subscribersActive}
-          />
-        )}
-        {tab === "history" && (
+        {tab === "history" && <div className="space-y-4">
+          <HistorySummary sendsData={sendsData} subscribersActive={subscribersActive} />
           <HistoryView
             sendsData={sendsData}
             sendsLoading={sendsLoading}
             sendsReads={sendsReads}
             onRefresh={() => setRefreshKey((k) => k + 1)}
           />
-        )}
+        </div>}
         {tab === "subscribers" && <SubscribersView mobileActionTarget={mobileActionSlot} />}
-        {tab === "events" && <EventInboxView />}
+        {tab === "events" && <div className="space-y-6"><EventInboxView /><UpcomingEvents /></div>}
         {tab === "automations" && <EmailAutomationsPanelV2 />}
       </div>
     </UiSurface>

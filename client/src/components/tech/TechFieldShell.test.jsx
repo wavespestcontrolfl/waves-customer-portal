@@ -135,9 +135,9 @@ it('opening a visit (?visit= only) scrolls the admin main back to the top (Codex
 
 it.each([
   ['the chat, once it is known to be on', (read) => read.resolve({ enabled: true, messages: [] }), 'Message office'],
-  ['SOS, once it is known to be off', (read) => read.resolve({ enabled: false }), 'Emergency SOS'],
-  ['SOS when that cannot be read', (read) => read.reject(new TypeError('Load failed')), 'Emergency SOS'],
-  ['SOS when no answer comes in time', () => vi.advanceTimersByTime(4000), 'Emergency SOS'],
+  ['SOS, once it is known to be off', (read) => read.resolve({ enabled: false }), 'Emergency'],
+  ['SOS when that cannot be read', (read) => read.reject(new TypeError('Load failed')), 'Emergency'],
+  ['SOS when no answer comes in time', () => vi.advanceTimersByTime(4000), 'Emergency'],
 ])('"Need office help" said as the app starts opens %s', async (_name, settle, opened) => {
   vi.useFakeTimers();
   const read = {};

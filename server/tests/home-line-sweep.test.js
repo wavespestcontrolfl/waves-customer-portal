@@ -177,6 +177,16 @@ describe('staffTextSender (staff texts, PR 3)', () => {
       .toEqual({ fromNumber: PARRISH, reason: 'home_line' });
   });
 
+  test("a technician's own line: a recent text to it or an office keeps that line, a new text leaves from it", async () => {
+    const OWN = '+15555550100';
+    const customer = { id: 'c', zip: '34219', address_line1: '1 A St' };
+    const fresh = senderDb({ customer });
+    const ask = (database) => staffTextSender({ phone: '+15551234567', customerId: 'c', includeHubTracking: false, ownLine: OWN, database, now });
+    expect(await ask(fresh.database)).toEqual({ fromNumber: OWN, reason: 'own_line' });
+    expect(fresh.seen.sms_log).toEqual(expect.arrayContaining([['whereIn', 'to_phone', expect.arrayContaining([MAIN, OWN])]]));
+    expect(await ask(senderDb({ lastInbound: { to_phone: VENICE }, customer }).database)).toEqual({ fromNumber: VENICE, reason: 'conversation' });
+  });
+
   test('no customer record: main; a customer whose address names no office: Bradenton', async () => {
     expect(await staffTextSender({ phone: '+15551234567', database: senderDb().database, now }))
       .toEqual({ fromNumber: MAIN, reason: 'main' });

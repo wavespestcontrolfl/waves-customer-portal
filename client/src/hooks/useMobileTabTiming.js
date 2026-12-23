@@ -18,8 +18,7 @@ export function beginTabTiming(id) {
 }
 
 export function useTabTimingSession(userId) {
-  // RoutesErrorBoundary remounts the layout on every pathname. Ignore the
-  // temporary null profile while the next page verifies the same session.
+  // Ignore the temporary null profile while a session is being verified.
   useLayoutEffect(() => {
     if (!userId) return;
     const nextEpoch = getStaffDeviceDataEpoch();

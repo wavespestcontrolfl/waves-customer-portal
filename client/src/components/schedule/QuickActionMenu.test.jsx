@@ -87,11 +87,11 @@ describe('QuickActionMenu rows', () => {
     expect(screen.queryByText(/mark prepaid/i)).not.toBeInTheDocument();
   });
 
-  it('technician login: Message, a dialer Call (never the Waves-line bridge) and Quick links as codes', () => {
+  it('technician login: Message, Call on the Waves line (no dialer link that would show their own cell) and Quick links as codes', () => {
     renderMenu({ office: false });
     expect(rowNames()).toEqual(['Message', 'Call', ...CODES, 'Close']);
-    expect(screen.getByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+19415550101');
-    expect(screen.queryByRole('button', { name: 'Call' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Call' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Call' })).toBeNull();
   });
 
   it('technician login: Protocol and En route from the compact card, with no reassignment', () => {
@@ -277,11 +277,11 @@ describe('QuickActionMenu never acts by itself', () => {
 
   it('a press that began before the menu settled does nothing, even when it lifts after', () => {
     const h = renderMenu({ office: false });
-    const call = screen.getByRole('link', { name: 'Call' });
+    const call = screen.getByRole('button', { name: 'Call' });
     now += MENU_SETTLE_MS - 50;
     fireEvent.pointerDown(call);
     now += 100;
-    // false = the click's default was prevented: the phone's dialer never opens.
+    // false = the click was stopped: no call is asked for.
     expect(fireEvent.click(call, { detail: 1 })).toBe(false);
     expect(h.onClose).not.toHaveBeenCalled();
   });

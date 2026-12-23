@@ -553,6 +553,25 @@ describe('Customer360ProfileV2 profile state', () => {
     },
   );
 
+  it('an approved contact request stays approved and says so when the record cannot refresh after it', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+    const ask = { id: 'ask-1', name: 'Robin Sample', relationship: 'tenant', phone: '+19415550142', email: null };
+    let approved = false;
+    vi.stubGlobal('fetch', vi.fn((url, options) => {
+      const path = String(url);
+      if (path.includes('/contact-requests?customerId=customer-a')) return response({ request: approved ? null : ask });
+      if (path.endsWith('/contact-requests/ask-1/preview')) return response({ request: ask, version: 'v1', effects: ['Nothing is sent now.'] });
+      if (path.endsWith('/contact-requests/ask-1/approve') && options?.method === 'POST') { approved = true; return response({ approved: true }); }
+      if (path.endsWith('/customer-a')) return approved ? Promise.reject(new Error('Refresh unavailable')) : response(customerDetail('customer-a', 'Avery'));
+      return response({ timeline: [], payers: [] });
+    }));
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check and approve' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    expect(await screen.findByText('Robin Sample is now a contact.')).toBeInTheDocument();
+    expect(await screen.findByText('The change was saved. Refresh this record to see it.')).toBeInTheDocument();
+  });
+
   it('uses complete server balances instead of summing recent invoices, and tracks recipient changes', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     const detail = customerDetail('customer-a', 'Avery');

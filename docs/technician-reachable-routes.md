@@ -267,6 +267,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/schedule/:id/hold` | admin-schedule |
 | GET | `/api/admin/schedule/:id/home-note` | admin-schedule |
 | PUT | `/api/admin/schedule/:id/home-note` | admin-schedule |
+| POST | `/api/admin/schedule/:id/home-note/photos` | admin-schedule |
+| DELETE | `/api/admin/schedule/:id/home-note/photos/:photoId` | admin-schedule |
 | POST | `/api/admin/schedule/:id/invoice` | admin-schedule |
 | POST | `/api/admin/schedule/:id/onsite-treat-today` | admin-schedule |
 | POST | `/api/admin/schedule/:id/prepay-switch` | admin-schedule |
@@ -283,6 +285,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/schedule/:serviceId/property-areas/fertilizer-map` | admin-property-service-areas#serviceRouter |
 | PUT | `/api/admin/schedule/:serviceId/property-areas/fertilizer-map` | admin-property-service-areas#serviceRouter |
 | POST | `/api/admin/schedule/:serviceId/property-areas/lookup` | admin-property-service-areas#serviceRouter |
+| PUT | `/api/admin/schedule/:serviceId/property-areas/tree-shrub-sizes` | admin-property-service-areas#serviceRouter |
 | GET | `/api/admin/schedule/:visitId/visit-notes` | admin-visit-notes |
 | POST | `/api/admin/schedule/:visitId/visit-notes` | admin-visit-notes |
 | GET | `/api/admin/schedule/annual-prepay-preview` | admin-schedule |
@@ -314,6 +317,11 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/visit-closeouts/:visitId` | admin-visit-closeouts |
 | POST | `/api/admin/visit-closeouts/:visitId` | admin-visit-closeouts |
 | POST | `/api/admin/visit-closeouts/:visitId/resume` | admin-visit-closeouts |
+| GET | `/api/admin/visit-customer-info/:visitId` | admin-visit-customer-info |
+| PUT | `/api/admin/visit-customer-info/:visitId` | admin-visit-customer-info |
+| GET | `/api/admin/visit-customer-info/:visitId/contact` | admin-visit-customer-info |
+| POST | `/api/admin/visit-customer-info/:visitId/contact` | admin-visit-customer-info |
+| POST | `/api/admin/visit-customer-info/:visitId/contact/withdraw` | admin-visit-customer-info |
 | GET | `/api/admin/wiki` | admin-wiki |
 | GET | `/api/admin/wiki/:slug(*)` | admin-wiki |
 | GET | `/api/admin/wiki/log` | admin-wiki |
@@ -349,6 +357,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/lawn-diagnostic/analyze` | tech-lawn-diagnostic |
 | GET | `/api/tech/line` | tech-line |
 | POST | `/api/tech/line/call` | tech-line |
+| GET | `/api/tech/line/missed-calls` | tech-line |
+| GET | `/api/tech/line/missed-calls/:id/voicemail` | tech-line |
 | GET | `/api/tech/line/replies` | tech-line |
 | POST | `/api/tech/line/set-text` | tech-line |
 | POST | `/api/tech/line/sms` | tech-line |
@@ -435,6 +445,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/truck-photo-check/:checkId/disagree` | tech-truck-photo-check |
 | POST | `/api/tech/truck-photo-check/:checkId/retake` | tech-truck-photo-check |
 | GET | `/api/tech/truck-photo-check/status` | tech-truck-photo-check |
+| POST | `/api/tech/visit-review-code/:visitId` | tech-visit-review-code |
 | GET | `/api/tech/visual-moments/clip-week` | visual-service-moments |
 | POST | `/api/tech/walkup-estimates/intakes` | tech-walkup-estimates |
 | GET | `/api/tech/walkup-estimates/intakes/:intakeId` | tech-walkup-estimates |
@@ -446,6 +457,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/walkup-estimates/intakes/:intakeId/send` | tech-walkup-estimates |
 | POST | `/api/tech/walkup-estimates/intakes/:intakeId/turf-preview` | tech-walkup-estimates |
 | GET | `/api/tech/walkup-estimates/setup` | tech-walkup-estimates |
+| POST | `/api/tech/walkup-link-text` | tech-walkup-link-text |
+| GET | `/api/tech/walkup-link-text/setup` | tech-walkup-link-text |
 | DELETE | `/api/visual-moments/:momentId` | visual-service-moments |
 | PATCH | `/api/visual-moments/:momentId` | visual-service-moments |
 
@@ -465,6 +478,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/email/blocked` | admin-email |
 | DELETE | `/api/admin/email/blocked/:id` | admin-email |
 | GET | `/api/admin/email/daily-digest` | admin-email |
+| POST | `/api/admin/email/files` | admin-email |
 | GET | `/api/admin/email/inbox` | admin-email |
 | GET | `/api/admin/email/message/:id` | admin-email |
 | POST | `/api/admin/email/message/:id/ai-draft` | admin-email |

@@ -117,7 +117,8 @@ describePg('visit call notes', () => {
       const id = await visit({ source_call_log_id: callId });
       asTech();
       const { body } = await api(id);
-      const raw = JSON.stringify(body);
+      // Without the random ids: one in about 185 holds a 129 or a 4471.
+      const raw = JSON.stringify(body).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, 'id');
       expect(body.lines[0]).toMatchObject({ text: 'Go in by the side gate.', withheld: true });
       expect(raw).not.toMatch(/4471|129|\$/);
       expect(raw).not.toContain(PERSON.slice(-7));

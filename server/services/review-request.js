@@ -8787,6 +8787,7 @@ ReviewService.firstAskOptOutReasons = firstAskOptOutReasons;
 ReviewService.alreadyReviewedForVisit = alreadyReviewedForVisit;
 ReviewService.reserveSendableReviewSms = reserveSendableReviewSms;
 ReviewService.resultsVisitSkip = resultsVisitSkip;
+ReviewService.resultsVisitSkipFor = resultsVisitSkipFor; // visit-review-code.js
 
 // The review page reads the same delivered-ask evidence the sender trusts.
 ReviewService.reviewAskDeliveryEvidenceFor = reviewAskDeliveryEvidenceFor;

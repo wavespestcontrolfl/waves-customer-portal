@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "../../../components/admin/AdminLink";
 import ActionSlider from "../../../components/admin/ActionSlider";
 import { Badge, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../../components/ui";
 import { TECH_LINE_NUMBERS } from "../../../constants/techLines";
@@ -165,7 +166,7 @@ function OnboardingChecklist({ tech, status, payrollAvailable, onOpenPayroll }) 
         </span>
       ))}
       {payrollAvailable && onOpenPayroll && <button type="button" className={LINK} onClick={onOpenPayroll}>Payroll setup</button>}
-      {status === "prospective" && <a href="/admin/recruiting" className={LINK}>Recruiting</a>}
+      {status === "prospective" && <AdminLink href="/admin/timetracking?tab=recruiting" className={LINK}>Recruiting</AdminLink>}
     </div>
   );
 }

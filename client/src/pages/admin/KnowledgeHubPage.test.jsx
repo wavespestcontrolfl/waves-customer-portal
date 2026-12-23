@@ -34,15 +34,26 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
   },
 }));
 
-// The tab as the page sees it: the state it is told to show, and the two header moves it hands back.
+// The tab as the page sees it: the state it is told to show, the two header moves it hands back, and its question
+// before the page shows another section (once a form was typed in, the move is held until "Leave anyway").
 vi.mock("./knowledge-base/company-facts/CompanyFactsTab", () => ({
-  default: ({ status, onStatus, headerRef }) => {
+  default: ({ status, onStatus, headerRef, leaveGuardRef }) => {
     const [adding, setAdding] = React.useState(false);
+    const [typed, setTyped] = React.useState(false);
+    const [held, setHeld] = React.useState(null);
     React.useEffect(() => {
       headerRef.current = { add: () => setAdding(true), choose: onStatus };
-      return () => { headerRef.current = null; };
+      leaveGuardRef.current = (move) => (typed ? setHeld(() => move) : move());
+      return () => { headerRef.current = null; leaveGuardRef.current = null; };
     });
-    return <div>Company Facts Workspace<output data-testid="fact-state">{status}{adding ? " adding" : ""}</output></div>;
+    return (
+      <div>
+        Company Facts Workspace
+        <output data-testid="fact-state">{status}{adding ? " adding" : ""}</output>
+        <button type="button" onClick={() => setTyped(true)}>Type in a fact form</button>
+        {held && <button type="button" onClick={held}>Leave anyway</button>}
+      </div>
+    );
   },
 }));
 
@@ -142,8 +153,8 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     renderHub("/admin/knowledge", "admin");
 
     expect(screen.getByRole("button", { name: "Articles" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "Company facts" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Health & Gaps" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Facts" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Health" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Tokens" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sources" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Queries" })).not.toBeInTheDocument();
@@ -155,8 +166,8 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
 
     // One section needs no section row, and a technician has no collections to choose from.
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Company facts" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Health & Gaps" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Facts" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Health" })).not.toBeInTheDocument();
     expect(headerActions()).toEqual(["Ask a question"]);
     expect(await screen.findByText("Rodent Guarantee SOP")).toBeInTheDocument();
     expect(screen.queryByText("Company Facts Workspace")).not.toBeInTheDocument();
@@ -176,9 +187,9 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
   it("maps legacy audit/health/company-facts deep links and cleans query params when switching tabs", async () => {
     renderHub("/admin/knowledge?source=alert&area=base&kbTab=audit", "admin");
     expect(screen.getByText("Health and Gaps Workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Health & Gaps" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Health" })).toHaveAttribute("aria-current", "page");
 
-    fireEvent.click(screen.getByRole("button", { name: "Company facts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Facts" }));
     expect(screen.getByText("Company Facts Workspace")).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByTestId("location")).toHaveTextContent("/admin/knowledge?source=alert&tab=company-facts");
@@ -197,11 +208,11 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     expect(await screen.findByRole("button", { name: "Close entry details" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Articles" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByTestId("location")).toHaveTextContent(/\/admin\/knowledge$/);
-    expect(screen.getByRole("button", { name: "Lawn notes" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Lawn" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByText("Mow high.")).toBeInTheDocument();
 
     // Leaving and coming back by the tabs does not reopen it.
-    fireEvent.click(screen.getByRole("button", { name: "Company facts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Facts" }));
     fireEvent.click(await screen.findByRole("button", { name: "Articles" }));
     await screen.findByText("Rodent Guarantee SOP");
     expect(screen.queryByRole("button", { name: "Close entry details" })).not.toBeInTheDocument();
@@ -224,7 +235,7 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
 
     expect(headerActions()).toEqual(["New article", "Ask a question"]);
     const collections = within(screen.getByRole("navigation", { name: "Article collection" })).getAllByRole("button");
-    expect(collections.map((button) => button.textContent)).toEqual(["Written", "Lawn notes", "Ops rules", "Research"]);
+    expect(collections.map((button) => button.textContent)).toEqual(["Written", "Lawn", "Rules", "Research"]);
     expect(collections[0]).toHaveAttribute("aria-current", "page");
     // One way in for each: the list below repeats neither.
     expect(screen.getAllByRole("button", { name: "New article" })).toHaveLength(1);
@@ -259,8 +270,8 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     expect(state()).toBe("approved adding");
 
     // Another section and back: the list starts at Drafts again.
-    fireEvent.click(screen.getByRole("button", { name: "Health & Gaps" }));
-    fireEvent.click(screen.getByRole("button", { name: "Company facts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Health" }));
+    fireEvent.click(screen.getByRole("button", { name: "Facts" }));
     expect(state()).toBe("draft");
   });
 
@@ -271,16 +282,16 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Content" }), { target: { value: "SOP body, half rewritten" } });
 
-    fireEvent.click(screen.getByRole("button", { name: "Lawn notes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lawn" }));
     fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
     expect(screen.getByRole("textbox", { name: "Content" })).toHaveValue("SOP body, half rewritten");
     expect(screen.getByRole("button", { name: "Written" })).toHaveAttribute("aria-current", "page");
     expect(asked("source=lawn-archive")).toBe(false);
 
-    fireEvent.click(screen.getByRole("button", { name: "Lawn notes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lawn" }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(asked("source=lawn-archive")).toBe(true));
-    expect(screen.getByRole("button", { name: "Lawn notes" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Lawn" })).toHaveAttribute("aria-current", "page");
     // The article from the other collection is closed, not carried across.
     expect(screen.queryByRole("button", { name: "Close entry details" })).not.toBeInTheDocument();
   });
@@ -302,14 +313,53 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Content" }), { target: { value: "SOP body, half rewritten" } });
 
-    fireEvent.click(screen.getByRole("button", { name: "Company facts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Facts" }));
     fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
     expect(screen.getByRole("textbox", { name: "Content" })).toHaveValue("SOP body, half rewritten");
     expect(screen.queryByText("Company Facts Workspace")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Company facts" }));
+    fireEvent.click(screen.getByRole("button", { name: "Facts" }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     expect(await screen.findByText("Company Facts Workspace")).toBeInTheDocument();
+  });
+
+  it("asks the open Company facts tab before a section tab replaces it", async () => {
+    renderHub("/admin/knowledge?tab=company-facts", "admin");
+    fireEvent.click(screen.getByRole("button", { name: "Type in a fact form" }));
+    fireEvent.click(screen.getByRole("button", { name: "Health" }));
+    expect(screen.getByText("Company Facts Workspace")).toBeInTheDocument();
+    expect(screen.queryByText("Health and Gaps Workspace")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Leave anyway" }));
+    expect(await screen.findByText("Health and Gaps Workspace")).toBeInTheDocument();
+  });
+
+  it("asks before Escape drops a New article someone typed in, and lets Cancel close it without a question", async () => {
+    renderHub("/admin/knowledge", "admin");
+    const popup = () => screen.queryByRole("dialog", { name: "New article" });
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "New article" }));
+    const escape = () => fireEvent.keyDown(document.activeElement, { key: "Escape" });
+
+    // Nothing typed: Escape closes it at once.
+    open();
+    escape();
+    expect(popup()).not.toBeInTheDocument();
+
+    open();
+    fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "Half an article" } });
+    escape();
+    fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+    expect(screen.getByLabelText(/Title/)).toHaveValue("Half an article");
+    escape();
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(popup()).not.toBeInTheDocument());
+
+    // Cancel is the plain way out.
+    open();
+    fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "Half an article" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(popup()).not.toBeInTheDocument();
+    expect(screen.queryByText("Leave without saving your changes?")).not.toBeInTheDocument();
   });
 
   it("shows the collections as words on a phone too, with no drop-down, and none to a technician", async () => {
@@ -323,7 +373,7 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     renderHub("/admin/knowledge", "admin");
     await screen.findByText("Rodent Guarantee SOP");
     expect(screen.queryByRole("combobox", { name: "Article collection" })).not.toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Article collection" })).getByRole("button", { name: "Lawn notes" }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Article collection" })).getByRole("button", { name: "Lawn" }));
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("source=lawn-archive"))).toBe(true));
 
     // An open article on a phone: a plain Back, no arrow character.

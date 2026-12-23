@@ -56,6 +56,23 @@ it("shows review code scans by office and badge once the counting rows exist", a
   expect(screen.getByText("in last 90d · Parrish 3 · from badges: Sample 1")).toBeInTheDocument();
 });
 
+it("shows the Never asked list to the owner's login only", async () => {
+  let catchUpList = false;
+  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
+    String(input).includes("catch-up") ? { days: 180, more: false, customers: [] } : { customers: [], items: [], catchUpList },
+  ))));
+  const { unmount } = render(<ReviewVelocityEngine />);
+  expect(await screen.findByRole("button", { name: /^Pipeline/ })).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText(/Loading outreach/)).toBeNull());
+  expect(screen.queryByRole("button", { name: "Never asked" })).toBeNull();
+  unmount();
+
+  catchUpList = true;
+  render(<ReviewVelocityEngine />);
+  fireEvent.click(await screen.findByRole("button", { name: "Never asked" }));
+  expect(await screen.findByText("Never asked for a review: 0")).toBeInTheDocument();
+});
+
 describe("Outreach dashboard when only the analytics read fails", () => {
   it("shows the failure with a Retry and dashes, never zeros, while candidates stay usable", async () => {
     let analyticsDown = true;

@@ -950,7 +950,7 @@ function lawnFactReadiness(product) {
 
 function serviceLineForType(serviceType) {
   const value = String(serviceType || '').toLowerCase();
-  if (value.includes('termite') || value.includes('bora-care') || value.includes('bora care') || value.includes('termidor')) return 'termite';
+  if (/termite|bora[- ]care|termidor|foam drill/.test(value)) return 'termite';
   if (value.includes('mosquito')) return 'mosquito';
   if (value.includes('rodent') || value.includes('rat') || value.includes('mouse') || value.includes('mice')) return 'rodent';
   if (value.includes('lawn')) return 'lawn';

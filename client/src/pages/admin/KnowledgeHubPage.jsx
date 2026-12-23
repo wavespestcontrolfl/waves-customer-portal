@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { getAdminUser } from "../../lib/adminAuth";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { Library, MessageSquare, Plus } from "lucide-react";
@@ -9,30 +10,28 @@ import {
   DialogHeader,
   DialogTitle,
   UiSurface,
+  useConfirmDialog,
 } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import BrowseTab from "./knowledge-base/BrowseTab";
 import CompanyFactsTab from "./knowledge-base/company-facts/CompanyFactsTab";
 import { FACT_STATES } from "./knowledge-base/company-facts/factCopy";
-import { ARTICLE_VIEWS } from "./knowledge-base/config";
+import { ARTICLE_VIEWS, LEAVE_UNSAVED } from "./knowledge-base/config";
 import CreateTab from "./knowledge-base/CreateTab";
 import KnowledgeQuestionDialog from "./knowledge/KnowledgeQuestionDialog";
 import { HealthCheck } from "./knowledge/KnowledgeReader";
 
 const ALL_TABS = [
   { key: "articles", label: "Articles" },
-  { key: "company-facts", label: "Company facts" },
-  { key: "health", label: "Health & Gaps" },
+  { key: "company-facts", label: "Facts" },
+  { key: "health", label: "Health" },
 ];
 
 const OWNER_ONLY_TABS = new Set(["company-facts", "health"]);
 
 function readCachedRole() {
-  try {
-    return JSON.parse(localStorage.getItem("waves_admin_user") || "null")?.role || null;
-  } catch {
-    return null;
-  }
+  return getAdminUser()?.role || null;
 }
 
 function resolveTab(searchParams, isAdminRole) {
@@ -115,15 +114,24 @@ function KnowledgeHeader({ tabs, tab, onTab, office, view, onView, factState, fa
   );
 }
 
-function CreateArticleDialog({ open, isMobile, showFeedback, onClose, onCreated }) {
-  if (!open) return null;
+// Once something is typed, Escape, a tap outside and leaving the page ask before they drop it. Cancel is the plain way out.
+function CreateArticleDialog({ isMobile, showFeedback, onClose, onCreated }) {
+  const [typed, setTyped] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  useUnsavedLeaveGuard(typed);
+  const leave = async () => {
+    if (!typed || (await confirm(...LEAVE_UNSAVED))) onClose();
+  };
   return (
-    <Dialog open onClose={onClose} size="lg">
-      <DialogHeader>
-        <DialogTitle>New article</DialogTitle>
-      </DialogHeader>
-      <CreateTab isMobile={isMobile} showFeedback={showFeedback} onCancel={onClose} onCreated={onCreated} />
-    </Dialog>
+    <>
+      <Dialog open onClose={leave} size="lg">
+        <DialogHeader>
+          <DialogTitle>New article</DialogTitle>
+        </DialogHeader>
+        <CreateTab isMobile={isMobile} showFeedback={showFeedback} onTyped={() => setTyped(true)} onCancel={onClose} onCreated={onCreated} />
+      </Dialog>
+      {confirmDialog}
+    </>
   );
 }
 
@@ -152,9 +160,9 @@ export default function KnowledgeHubPage() {
   // The Company facts tab: the state its list shows, and its own header moves ({ add, choose }).
   const [factState, setFactState] = useState("draft");
   const factsRef = useRef(null);
-  // The Articles tab's question about unsaved typing, asked before another section or collection replaces it.
-  const leaveArticlesRef = useRef(null);
-  const leaveArticles = (move) => (leaveArticlesRef.current ? leaveArticlesRef.current(move) : move());
+  // The open tab's question about unsaved typing (Articles, Company facts), asked before another section or collection replaces it.
+  const leaveRef = useRef(null);
+  const leaveTab = (move) => (leaveRef.current ? leaveRef.current(move) : move());
 
   const showTab = (nextTab, open = NO_ARTICLE) => {
     setArticleToOpen(open);
@@ -185,24 +193,22 @@ export default function KnowledgeHubPage() {
     >
       {showQA && <KnowledgeQuestionDialog open onClose={() => setShowQA(false)} />}
 
-      <CreateArticleDialog
-        open={isAdminRole && showCreate}
-        isMobile={isMobile}
-        showFeedback={showFeedback}
-        onClose={() => setShowCreate(false)}
-        onCreated={() => {
-          setShowCreate(false);
-          setRefreshToken((n) => n + 1);
-        }}
-      />
+      {isAdminRole && showCreate && (
+        <CreateArticleDialog
+          isMobile={isMobile}
+          showFeedback={showFeedback}
+          onClose={() => setShowCreate(false)}
+          onCreated={() => { setShowCreate(false); setRefreshToken((n) => n + 1); }}
+        />
+      )}
 
       <KnowledgeHeader
         tabs={tabs}
         tab={tab}
-        onTab={(nextTab) => leaveArticles(() => showTab(nextTab))}
+        onTab={(nextTab) => leaveTab(() => showTab(nextTab))}
         office={isAdminRole}
         view={articleView}
-        onView={(key) => leaveArticles(() => setArticleView(key))}
+        onView={(key) => leaveTab(() => setArticleView(key))}
         factState={factState}
         factsRef={factsRef}
         onAsk={opening(setShowQA)}
@@ -226,12 +232,12 @@ export default function KnowledgeHubPage() {
           view={articleView}
           openId={articleToOpen.id}
           refreshToken={refreshToken}
-          leaveGuardRef={leaveArticlesRef}
+          leaveGuardRef={leaveRef}
         />
       )}
 
       {tab === "company-facts" && isAdminRole && (
-        <CompanyFactsTab showFeedback={showFeedback} status={factState} onStatus={setFactState} headerRef={factsRef} />
+        <CompanyFactsTab showFeedback={showFeedback} status={factState} onStatus={setFactState} headerRef={factsRef} leaveGuardRef={leaveRef} />
       )}
 
       {tab === "health" && isAdminRole && <HealthCheck onOpenArticle={(issue) => showTab("articles", issue)} />}

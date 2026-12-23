@@ -75,7 +75,7 @@ import { estimateLineOf } from '../../lib/assessment-fast-complete';
 import { offersInspectionCredit } from '../../lib/pest-fast-complete';
 import { InspectionCreditToggle, PhotoStripSection, useVisitPhotos } from './FastCompleteReport';
 import {
-  Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, RecoveryOnlyView, SavedView, SheetHeader, VisitNote, useFastCompleteCloseGuard,
+  Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, RecoveryOnlyView, SavedView, SheetHeader, VisitBody, VisitNote, useFastCompleteCloseGuard,
   refusalWithoutContext, submissionHolds, toggleInSet, usePhotoManager,
 } from './FastCompleteParts';
 import { VisitCustomerMessages } from './CustomerMessages';
@@ -340,6 +340,9 @@ function BuildAssessmentForm({ assessment, beforeComplete }) {
   );
 }
 
+// The assessment reads no visit context: the contact block shows the schedule row's.
+const NO_CONTEXT = {};
+
 export default function FastCompleteAssessmentSheet({ service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false }) {
   const isMobile = useIsMobile();
   const closeRef = useRef(null);
@@ -376,6 +379,7 @@ export default function FastCompleteAssessmentSheet({ service, request, operator
   return (
     <FastCompleteFrame
       suspended={suspended}
+      details={{ open: done ? undefined : onViewDetails, disabled: locked || dictationPending }}
       isMobile={isMobile}
       dialogRef={dialogRef}
       titleId={titleId}
@@ -387,6 +391,7 @@ export default function FastCompleteAssessmentSheet({ service, request, operator
       )}
     >
       <SheetHeader
+        bodyContact
         titleId={titleId}
         title={done ? 'Assessment complete' : 'Complete assessment'}
         service={service}
@@ -397,7 +402,6 @@ export default function FastCompleteAssessmentSheet({ service, request, operator
         submitting={submitting}
         onFullForm={onFullForm}
         fullFormOffered={!service?.recoveryOnly}
-        onViewDetails={onViewDetails}
         onClose={close}
       />
       <SheetBody
@@ -419,7 +423,7 @@ function SheetBody({ service, request, recorded, submission, locked, photos, dic
   const assessment = useVisitAssessment(service?.id, request);
   if (submission.done) {
     return (
-      <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView reviewCode={false} service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <VisitAssessment title="Send assessment" assessment={assessment} />
       </SavedView>
     );
@@ -503,7 +507,7 @@ function AssessmentForm({ service, request, row, submission, locked, photos, ass
 
   return (
     <div className="tech-visit-form-area">
-      <div className="tech-visit-body">
+      <VisitBody service={service} ctx={NO_CONTEXT}>
         <fieldset className="tech-visit-form" disabled={locked}>
           <VisitCustomerMessages serviceId={service?.id} request={request} />
           <VisitNote note={note} onChange={setNote} onDictated={appendNote} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked} micInside />
@@ -567,7 +571,7 @@ function AssessmentForm({ service, request, row, submission, locked, photos, ass
           {creditShown && <InspectionCreditToggle checked={offerCredit} locked={locked} onChange={setOfferCredit} />}
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
-      </div>
+      </VisitBody>
       <CompleteFooter
         submission={submission}
         missingReason={missingReason}

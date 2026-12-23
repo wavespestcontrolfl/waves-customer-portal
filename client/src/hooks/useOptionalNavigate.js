@@ -23,6 +23,17 @@ export function isPlainPrimaryClick(event) {
   return Boolean(event) && event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 }
 
+// Whatever would stop a full page load on this page (a send in progress, a photo
+// not saved yet, an unsaved draft) listens for beforeunload. Ask it first.
+const pageHoldsWork = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+
+// Whether a staff link can open inside the app. The browser follows it with a full
+// load in two cases: this page holds work, so its own warning shows, and the link
+// is to the page already open, which may read its address only when it opens.
+export function opensInApp(href) {
+  return new URL(href, window.location.href).pathname !== window.location.pathname && !pageHoldsWork();
+}
+
 export function navigateSpaOrFallback(navigate, href, fallback) {
   const spaTarget = navigate ? sameOriginSpaPath(href) : null;
   if (spaTarget) {

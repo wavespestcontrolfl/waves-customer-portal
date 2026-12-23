@@ -5,8 +5,9 @@ import { resolve } from 'node:path';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
-import { BrandLogo, BrandName } from './BrandLogo';
+import { BrandLogo, BrandName, MakerName, PayeeName } from './BrandLogo';
 import { brandLogo } from '../../lib/brandLogos';
+import { makerLogo } from '../../lib/makerBrands';
 
 afterEach(cleanup);
 
@@ -27,10 +28,16 @@ test.each([
   [undefined],
 ])('gives no logo for %o', (vendor) => expect(brandLogo(vendor)).toBeNull());
 
-test('every shipped vendor logo is used, and every mapped file is shipped', async () => {
+test('every shipped logo is used, and every mapped file is shipped', async () => {
   const folder = resolve(process.cwd(), process.cwd().endsWith('client') ? '.' : 'client', 'public/brands');
   const source = await import('../../lib/brandLogos.js?raw');
-  const mapped = [...source.default.matchAll(/^ {2}\["([^"]+)"/gm)].map((m) => m[1]).sort();
+  const money = await import('../../lib/moneyBrands.js?raw');
+  const makers = await import('../../lib/makerBrands.js?raw');
+  const mapped = [...new Set([
+    ...[...source.default.matchAll(/^ {2}\["([^"]+)"/gm)].map((m) => m[1]),
+    ...[...makers.default.matchAll(/^ {2}\["([^"]+)"/gm)].map((m) => m[1]),
+    ...[...money.default.matchAll(/^ {2}\[b\("([^"]+)"\)/gm)].map((m) => m[1]),
+  ])].sort();
   expect(existsSync(folder)).toBe(true);
   expect(readdirSync(folder).filter((f) => f !== 'README.md').sort()).toEqual(mapped);
 });
@@ -47,4 +54,47 @@ test('an unknown vendor shows its first letter, hidden from screen readers', () 
   const { container } = render(<BrandLogo name="synthetic Supply" />);
   expect(screen.getByText('S')).toBeInTheDocument();
   expect(container.firstChild).toHaveAttribute('aria-hidden', 'true');
+});
+
+test('a payee gets a logo only when it is a brand we know', () => {
+  const { container, rerender } = render(<PayeeName of="Wawa">Fuel, truck 1</PayeeName>);
+  expect(container.querySelector('img')).toHaveAttribute('src', '/brands/wawa.ico');
+  expect(container).toHaveTextContent(/^Fuel, truck 1$/);
+  rerender(<PayeeName of="Pat Example" />);
+  expect(container.innerHTML).toBe('Pat Example');
+});
+
+test.each([
+  ['LESCO Crosscheck Plus', '/brands/siteone.jpg'],
+  ['LESCO / SiteOne', '/brands/siteone.jpg'],
+  ['Bayer / Envu', '/brands/envu.png'],
+  ['FlowZone', '/brands/flowzone.jpg'],
+  ['Control Solutions, Inc.', '/brands/control-solutions.ico'],
+  ['Rain Bird', '/brands/rain-bird.ico'],
+  ['Fordham Supply', null],
+  ['Works with FlowZone tanks', null],
+  ['B&G', '/brands/bg-equipment.jpg'],
+  ['Hunter', '/brands/hunter.jpg'],
+  ['Orbit B-hyve', '/brands/orbit.jpg'],
+  ['Quali-Pro Bifen I/T', '/brands/quali-pro.png'],
+  ['Hunter Green Dye', null],
+  ['Gowan', null],
+  [undefined, null],
+])('finds the maker of %s', (text, logo) => expect(makerLogo(text)).toBe(logo));
+
+test('a maker without a logo gets its first letter', () => {
+  const { container, rerender } = render(<MakerName of="Gowan">Gowan 100</MakerName>);
+  expect(container.querySelector('.waves-brand-logo')).toHaveTextContent('G');
+  expect(container).toHaveTextContent('Gowan 100');
+  rerender(<MakerName of="Ford">Ford Transit</MakerName>);
+  expect(container.querySelector('img')).toHaveAttribute('src', '/brands/ford.svg');
+});
+
+test('no maker on file: the product name can find a logo but never gives a letter', () => {
+  const { container, rerender } = render(<MakerName of={null} product="LESCO Crosscheck Plus">LESCO Crosscheck Plus</MakerName>);
+  expect(container.querySelector('img')).toHaveAttribute('src', '/brands/siteone.jpg');
+  rerender(<MakerName of={null} product="Wetting agent">Wetting agent</MakerName>);
+  expect(container.innerHTML).toBe('Wetting agent');
+  rerender(<MakerName of="Another brand" />);
+  expect(container.innerHTML).toBe('Another brand');
 });

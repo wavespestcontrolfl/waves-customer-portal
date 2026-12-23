@@ -58,6 +58,10 @@ const TECHNICIAN_ALLOW_LIST = [
   // customer's report"). The route returns name, address, service and the report link: no price, no phone.
   { bucket: 'reports-read', methods: READ, pattern: /^\/api\/admin\/report-archive$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/visit-closeouts(\/.*)?$/ },
+  // The visit's Customer info card (sprinklers, pets): the service pins it to the caller's own visit.
+  { bucket: 'own-visits', methods: ['GET', 'HEAD', 'PUT'], pattern: /^\/api\/admin\/visit-customer-info\/[^/]+$/ },
+  // Asking for a second contact and taking the ask back. Deciding is admin-only (/api/admin/contact-requests).
+  { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/admin\/visit-customer-info\/[^/]+\/contact(\/withdraw)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/services(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/line(\/.*)?$/ },
   // Instant answers (next stop, access notes, last treatment): read-only, and the
@@ -105,6 +109,11 @@ const TECHNICIAN_ALLOW_LIST = [
   // Review link by text (GATE_STAFF_REVIEW_TEXT): only a customer of his own visits in the last 60 days, by visit id.
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/review-text\/(setup|customers|prepare)$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/review-text\/(send|ai-options)$/ },
+  // The review code of his own finished visit: a link to show, nothing sent.
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/visit-review-code\/[0-9a-f-]{36}$/i },
+  // Quote link by text (GATE_WALKUP_LINK_TEXT): the person types their own number; no customer is read or shown.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/walkup-link-text\/setup$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/walkup-link-text\/?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/lawn-diagnostic(\/.*)?$/ },
   // Field Tech Hub Bug Snap-to-ID (GATE_TECH_FIELD_PHOTO_ID, dark by default; read-only vision).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/pest-id$/ },

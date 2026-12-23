@@ -25,6 +25,7 @@ import {
   TD,
   Textarea,
 } from "../../components/ui";
+import ReviewCatchUpList from "../../components/admin/ReviewCatchUpList";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import useOutreachPipeline from "./useOutreachPipeline";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
@@ -725,6 +726,7 @@ export default function ReviewVelocityEngine() {
   // GATE_REVIEW_SEQUENCES && GATE_CRON_JOBS as the candidates response reports
   // them; null until known.
   const [sequencesEnabled, setSequencesEnabled] = useState(null);
+  const [catchUpList, setCatchUpList] = useState(false); // the owner's login only
   const [drawerCustId, setDrawerCustId] = useState(null);
   const [sendingRowIds, setSendingRowIds] = useState({});
   const sendingRowIdsRef = useRef(new Set());
@@ -790,6 +792,7 @@ export default function ReviewVelocityEngine() {
     const candidates = adminFetch("/admin/reviews/outreach-candidates")
       .then((d) => {
         setCustomers((d.customers || []).map(apiToCustomer));
+        setCatchUpList(d.catchUpList === true);
         // The gate rides with the rows (codex #4140 r15 P2); an absent value
         // stays unknown, which decisionLine treats as paused.
         setSequencesEnabled(
@@ -974,15 +977,9 @@ export default function ReviewVelocityEngine() {
   );
 
   const tabs = [
-    {
-      key: "dashboard",
-      label: "Dashboard",
-    },
-    {
-      key: "pipeline",
-      label: "Pipeline",
-      count: pipelineList.length,
-    },
+    { key: "dashboard", label: "Dashboard" },
+    { key: "pipeline", label: "Pipeline", count: pipelineList.length },
+    ...(catchUpList ? [{ key: "never-asked", label: "Never asked" }] : []),
     {
       key: "log",
       label: "Activity",
@@ -1061,7 +1058,7 @@ export default function ReviewVelocityEngine() {
       {/* Nav tabs */}
       <div className="flex justify-center mb-[20px]">
         {" "}
-        <Card className="inline-flex flex-wrap items-center gap-[4px] p-[4px]">
+        <Card className="u-mobile-slider inline-flex flex-wrap items-center gap-[4px] p-[4px]">
           {tabs.map((t) => (
             <Button
               key={t.key}
@@ -1130,6 +1127,7 @@ export default function ReviewVelocityEngine() {
           showToast={showToast}
         />
       )}
+      {page === "never-asked" && <ReviewCatchUpList />}
       {page === "log" && (
         <ActivityLogPage
           activityLog={activityLog}
@@ -1746,7 +1744,7 @@ function Pipeline({
             </option>
           ))}
         </Select>
-        <div className="flex gap-[4px] flex-wrap">
+        <div className="u-mobile-slider flex gap-[4px] flex-wrap">
           {filters.map((f) => (
             <Button
               key={f.key}

@@ -129,7 +129,7 @@ describe("Unified Knowledge interactions", () => {
     surface(<Articles showFeedback={vi.fn()} isMobile={false} canEdit />);
     await screen.findByRole("button", { name: /Rodent exclusion protocol/ });
 
-    fireEvent.click(screen.getByRole("button", { name: "Ops rules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rules" }));
     fireEvent.click(await screen.findByRole("button", { name: /Routing Rules/ }));
 
     expect(screen.getByText(/Tested in code/i)).toBeInTheDocument();
@@ -328,8 +328,8 @@ describe("Unified Knowledge interactions", () => {
     await screen.findByRole("button", { name: /Rodent exclusion protocol/ });
 
     // Another collection before the answer: the late article does not open under it.
-    fireEvent.click(screen.getByRole("button", { name: "Ops rules" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Ops rules" })).toHaveAttribute("aria-current", "page"));
+    fireEvent.click(screen.getByRole("button", { name: "Rules" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Rules" })).toHaveAttribute("aria-current", "page"));
     await act(async () => { answer(); });
     expect(screen.queryByText("Article from a health issue")).toBeNull();
     expect(screen.queryByRole("button", { name: "Close entry details" })).toBeNull();
@@ -406,7 +406,7 @@ describe("Unified Knowledge interactions", () => {
     });
 
     // Ops rules have no status: nothing is left to filter, so the Filters button goes too.
-    fireEvent.click(screen.getByRole("button", { name: "Ops rules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rules" }));
     expect(screen.queryByRole("combobox", { name: "Status" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Filters/ })).toBeNull();
     expect(screen.getByRole("searchbox", { name: "Search knowledge base" })).toHaveValue("rodent");
@@ -468,7 +468,7 @@ describe("Unified Knowledge interactions", () => {
       : { entries: [ENTRY], total: 1 }));
     surface(<Articles showFeedback={vi.fn()} isMobile={false} canEdit />);
     await screen.findByRole("button", { name: /Rodent exclusion protocol/ });
-    fireEvent.click(screen.getByRole("button", { name: "Ops rules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rules" }));
     await screen.findByRole("button", { name: /Mixing Rules/ });
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Search knowledge base" }), { target: { value: "rules protocols" } });
@@ -535,7 +535,7 @@ describe("Unified Knowledge interactions", () => {
     for (const leave of [
       () => fireEvent.click(screen.getByRole("button", { name: /Second article/ })),
       () => fireEvent.click(screen.getByRole("button", { name: "Close entry details" })),
-      () => fireEvent.click(screen.getByRole("button", { name: "Lawn notes" })),
+      () => fireEvent.click(screen.getByRole("button", { name: "Lawn" })),
     ]) {
       leave();
       expect(await screen.findByText("Leave without saving your changes?")).toBeInTheDocument();
@@ -550,13 +550,26 @@ describe("Unified Knowledge interactions", () => {
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Content" })).toBeNull());
     expect(screen.getByRole("button", { name: /Second article/ })).toHaveAttribute("aria-pressed", "true");
 
-    // Nothing typed: no question. Edit waits while the editor is open; the other actions do not.
+    // Nothing typed: no question.
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: /Rodent exclusion protocol/ }));
     await waitFor(() => expect(screen.getByRole("button", { name: /Rodent exclusion protocol/ })).toHaveAttribute("aria-pressed", "true"));
     expect(screen.queryByText("Leave without saving your changes?")).toBeNull();
+  });
+
+  it("shows only Save and Cancel while an article is being edited, and its actions again after Cancel", async () => {
+    adminFetch.mockResolvedValue({ entries: [ENTRY], total: 1 });
+    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit />);
+    fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
+    const names = (group) => within(screen.getByRole("group", { name: group })).getAllByRole("button").map((button) => button.textContent);
+    expect(names("Article actions")).toEqual(["Edit", "Show to techs", "Verify", "Flag", "Delete"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.queryByRole("group", { name: "Article actions" })).not.toBeInTheDocument();
+    expect(names("Editing actions")).toEqual(["Save", "Cancel"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(names("Article actions")).toEqual(["Edit", "Show to techs", "Verify", "Flag", "Delete"]);
   });
 
   it("keeps another article's editor open when an earlier save answers late", async () => {

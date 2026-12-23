@@ -25,7 +25,8 @@ const startingValues = (mode, fact) => ({
 // For an edit, `loadCurrent()` reads the fact as it is saved now (used to recover from a 409 STALE_TEXT).
 // The baseline (the fields and wording hash the editor opened) is fixed at open: a list reload behind the form never moves it,
 // so an untouched field is never sent and never overwrites another admin's edit. Only a STALE_TEXT recovery replaces it.
-export default function FactForm({ mode, initial = {}, onSubmit, onCancel, loadCurrent, onStale }) {
+// onTyped() hears every change the editor makes to a field.
+export default function FactForm({ mode, initial = {}, onSubmit, onCancel, loadCurrent, onStale, onTyped }) {
   const [baseline, setBaseline] = useState(() => ({ values: startingValues(mode, initial), hash: initial.text_sha256, updatedAt: initial.updated_at }));
   const [fields, setFields] = useState(baseline.values);
   // After a conflict: per field, what is saved now and what the editor typed (conflicts), and the fields that took the saved value.
@@ -95,7 +96,7 @@ export default function FactForm({ mode, initial = {}, onSubmit, onCancel, loadC
   };
 
   return (
-    <fieldset disabled={busy} className="m-0 min-w-0 space-y-3 border-0 p-0">
+    <fieldset disabled={busy} onChange={onTyped} className="m-0 min-w-0 space-y-3 border-0 p-0">
       <p className="text-ui-body text-ink-secondary">{COPY[mode].note}</p>
       <Field label="Topic" required help="A short title for this list. Customers never see it.">
         <Input value={fields.topic} maxLength={120} onChange={setField("topic")} />

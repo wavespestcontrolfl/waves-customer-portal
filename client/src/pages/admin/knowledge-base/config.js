@@ -18,13 +18,16 @@ export const CATEGORIES = [
 // The Articles collections, as the header's second row names them.
 export const ARTICLE_VIEWS = [
   { key: "written", label: "Written" },
-  { key: "lawn-archive", label: "Lawn notes" },
-  { key: "ops-rules", label: "Ops rules" },
+  { key: "lawn-archive", label: "Lawn" },
+  { key: "ops-rules", label: "Rules" },
   { key: "research", label: "Research" },
 ];
 
 const SPECIAL_LABELS = { sops: "SOPs", apis: "APIs", kb: "Articles" };
 // A stored key as plain words: "pest-ecology" reads "Pest ecology", "very_high" reads "Very high".
+// Asked on every way out of a form someone typed in, through the shared confirm: confirm(...LEAVE_UNSAVED).
+export const LEAVE_UNSAVED = ["Leave without saving your changes?", { confirmLabel: "Discard changes", cancelLabel: "Keep editing" }];
+
 export function plainLabel(value) {
   const key = String(value || "");
   const words = key.replace(/[-_]+/g, " ").trim();

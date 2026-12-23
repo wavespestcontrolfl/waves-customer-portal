@@ -3,6 +3,7 @@
 // nothing. It records who sold; it pays and sends nothing. Three states:
 //   - from a flag: the technician's GPS-checked field flag filled it in;
 //   - from a print piece: a business card, door hanger, or badge QR slot filled it in;
+//   - from a scan: a new neighbor used the technician's Quote QR code or texted link;
 //   - set by the office: an admin chose the technician;
 //   - no one: unset, or an admin cleared it.
 // An admin can pick an active W-2 technician or "No one" until the customer accepts.
@@ -41,6 +42,7 @@ export function soldByDetail(soldBy) {
   if (!soldBy?.source || !soldBy.technicianId) return "";
   if (soldBy.source === "office") return "set by the office";
   if (soldBy.source === "creator") return "made the estimate in the technician tool";
+  if (soldBy.source === "scan") return "the customer used their quote code or texted link";
   if (soldBy.source === "print") {
     const slot = soldBy.printSlotLabel || soldBy.printSlot || "";
     const piece = soldBy.printSource ? soldBy.printSource.toLowerCase() : "print code";

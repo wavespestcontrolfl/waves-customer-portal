@@ -1418,6 +1418,15 @@ describe('bundled same-day invoice fallback and default rodent material costing'
     });
     expect(baitRes.productsCost).toBe(5.88);
 
+    // The list is for one station: a completed check costs every station the technician checked, home or business
+    const baitSvc = { id: 'svc-bait', status: 'completed', service_key_snapshot: 'rodent_bait_quarterly', service_type: 'Quarterly Rodent Bait Station Service' };
+    const { buildTypedReportSnapshot } = require('../services/service-report/activity-indicators');
+    const checked = (values) => ({ id: 'rec-bait', service_data: { typedReportSnapshot: buildTypedReportSnapshot({ projectType: 'rodent_bait_station', values }) } });
+    const { loadVisitProductsCost } = require('../services/job-costing')._internals;
+    const costChecked = (values) => loadVisitProductsCost(fakeCostingDb({ svc: baitSvc, usageRows: baitUsage }), baitSvc, checked(values));
+    expect((await costChecked({ stations_checked: '4' })).productsCost).toBe(23.5);
+    expect((await costChecked({})).productsCost).toBe(5.88);
+
     // Follow-up trap checks (by name OR followup_included / followup_source_service_id) never invent snap trap setup cost
     const followupRes = await calcProductsCost(dbTrap, 'rec-check', null, {
       serviceKey: 'rodent_trap_check_additional',

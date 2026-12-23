@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "./AdminLink";
 import { useCanHandleBilling, useIsStaffAdmin } from "../../hooks/useStaffRole";
 /**
  * The customer record. One layout (`CustomerRecordLayout`) in two frames (`CustomerRecordFrame`):
@@ -31,10 +32,12 @@ import {
 import { customerEstimateHref } from "./StickyActionBar";
 import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessCodePanels";
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
+import ContactRequestReview from "../visit/ContactRequestReview";
 import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS, customerSectionsFor } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
-import { GmailMark } from "./brandMarks";
+import { MakerName } from "./BrandLogo";
+import { CardLabel, GmailMark } from "./brandMarks";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
@@ -4986,7 +4989,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
 const customerDisplayName = (c) =>
   [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || "Unnamed customer";
 
-function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink }) {
+function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink, onContactDecided }) {
   const name = customerDisplayName(c);
   const address = formatAddress(c.address);
   const contacts = ["", "2", "3"]
@@ -5050,6 +5053,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
           </a>
         )}
       </div>
+      {isAdmin && <ContactRequestReview key={c.id} request={adminFetch} customerId={c.id} onDecided={onContactDecided} />}
       {contacts.length > 0 && (
         <details className="c360-additional-contacts c360-fold">
           <summary>Service contacts ({contacts.length})<ChevronDown size={16} aria-hidden="true" /></summary>
@@ -5324,13 +5328,13 @@ function CustomerProfileOverview({
               );
               if (!onSelectCustomer) {
                 return (
-                  <a
+                  <AdminLink
                     key={p.id}
                     href={`/admin/customers?customerId=${encodeURIComponent(p.id)}`}
                     className={cn(className, "block no-underline")}
                   >
                     {content}
-                  </a>
+                  </AdminLink>
                 );
               }
               return (
@@ -5383,13 +5387,13 @@ function CustomerProfileOverview({
               );
               if (!onSelectCustomer) {
                 return (
-                  <a
+                  <AdminLink
                     key={n.id}
                     href={`/admin/customers?customerId=${encodeURIComponent(n.id)}`}
                     className={cn(className, "block no-underline")}
                   >
                     {content}
-                  </a>
+                  </AdminLink>
                 );
               }
               return (
@@ -5452,10 +5456,9 @@ function CustomerPaymentHistory({ payments, setRefundPayment }) {
                 </Badge>
               </div>
               <div className="text-ink-secondary [overflow-wrap:anywhere]">
-                {[
-                  paymentSourceLabel(p),
-                  fmtDateOnly(p.payment_date),
-                ].filter(Boolean).join(" · ")}
+                <CardLabel brand={p.last_four && p.card_brand}>
+                  {[paymentSourceLabel(p), fmtDateOnly(p.payment_date)].filter(Boolean).join(" · ")}
+                </CardLabel>
               </div>
             </div>
             {p.processor === "stripe" &&
@@ -5563,12 +5566,12 @@ function CustomerProfileBilling({
             {invoices.map((inv, i) => (
               <TR key={i}>
                 <TD>
-                  <a
+                  <AdminLink
                     className="c360-invoice-reference u-focus-ring"
                     href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}&invoice=${encodeURIComponent(inv.id)}`}
                   >
                     #{inv.invoice_number || inv.id.slice(0, 8)}
-                  </a>
+                  </AdminLink>
                 </TD>
                 <TD data-label="Date">{fmtDate(inv.created_at || inv.invoice_date)}</TD>
                 <TD align="right" className="u-nums" data-label="Amount">
@@ -5590,12 +5593,12 @@ function CustomerProfileBilling({
       ) : (
         <div className="text-14 text-ink-secondary mb-4">No invoices</div>
       )}
-      <a
+      <AdminLink
         className={buttonStyles({ className: "mb-6 w-full !no-underline sm:w-auto" })}
         href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}`}
       >
         All invoices
-      </a>
+      </AdminLink>
       {paymentHistory}
       {cards.length > 0 && (
         <div className="mt-4">
@@ -5608,7 +5611,7 @@ function CustomerProfileBilling({
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 font-medium text-ink-primary">
-                  {paymentMethodLabel(cd)}
+                  <CardLabel brand={cd.cardBrand || cd.card_brand}>{paymentMethodLabel(cd)}</CardLabel>
                   {cd.is_default && <Badge className="c360-payment-method-default">Default</Badge>}
                 </div>
                 {cd.exp_month && <div className="u-nums text-ink-secondary">Expires {cd.exp_month}/{cd.exp_year}</div>}
@@ -5960,7 +5963,7 @@ function accessPrefsFormatPetsStructured(petsStructured) {
 // Renders one key/value row; empty/missing important values read as a
 // muted "Not set" instead of the row disappearing, so staff can see what's
 // missing at a glance rather than assume it was never asked.
-function AccessPrefRow({ label, value }) {
+function AccessPrefRow({ label, value, maker = false }) {
   const isEmpty =
     value === null ||
     value === undefined ||
@@ -5976,7 +5979,7 @@ function AccessPrefRow({ label, value }) {
           isEmpty ? "text-ink-secondary" : "text-ink-primary",
         )}
       >
-        {isEmpty ? "Not set" : Array.isArray(value) ? value.join(", ") : value}
+        {isEmpty ? "Not set" : <MakerName of={maker ? value : ""}>{Array.isArray(value) ? value.join(", ") : value}</MakerName>}
       </span>{" "}
     </div>
   );
@@ -6230,7 +6233,7 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hi
       <AccessPrefRow label="Run Minutes / Zone" value={p.irrigation_run_minutes} />
       <AccessPrefRow label="Watering Days" value={p.watering_days} />
       <AccessPrefRow label="Controller Location" value={p.irrigation_controller_location} />
-      <AccessPrefRow label="Timer Brand" value={CONTROLLER_BRANDS[p.irrigation_controller_brand]} />
+      <AccessPrefRow label="Timer Brand" value={CONTROLLER_BRANDS[p.irrigation_controller_brand]} maker />
       {p.irrigation_controller_brand === "hunter" && (
         <AccessPrefRow label="Timer Model" value={CONTROLLER_MODELS[p.irrigation_controller_model]} />
       )}
@@ -7698,13 +7701,10 @@ function CustomerProfileEditor({
           )}
         </DialogBody>
         <DialogFooter>
-              <Button
-            variant="ghost"
-                onClick={() => setEditOpen(false)}
-                disabled={savingEdit || deletingCustomer}
-              >
+          <div className="u-mobile-slider flex w-full justify-end gap-2">
+              <Button variant="ghost" onClick={() => setEditOpen(false)} disabled={savingEdit || deletingCustomer}>
                 Cancel
-          </Button>
+              </Button>
               <Button
                 onClick={async () => {
                   setSavingEdit(true);
@@ -7808,6 +7808,7 @@ function CustomerProfileEditor({
           >
             Delete customer
           </Button>
+          </div>
         </DialogFooter>
       </Dialog>
       {confirmDialog}
@@ -10249,12 +10250,12 @@ export default function Customer360ProfileV2({
       customerId={customerId}
       header={
         <CustomerWorkspaceHeader
-          c={c}
-          isAdmin={isAdmin}
+          c={c} isAdmin={isAdmin}
           unreadConversations={unreadConversations}
           onEdit={openEditModal}
           onMessage={openMessages}
           onSendLink={sendLink}
+          onContactDecided={() => refreshAfterSave()}
         />
       }
       activeTab={activeTab}

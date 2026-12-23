@@ -50,13 +50,17 @@ async function resolveTarget(req, { visitId, customerId }) {
   return { visit: visit || null, customer };
 }
 
+// A visit can hold several records: the one its finish saved, else the newest (the closeout-status.js rule).
+async function visitRecord(visitId) {
+  const records = await db('service_records').where({ scheduled_service_id: visitId }).orderBy('created_at', 'desc')
+    .select('id', 'technician_id', 'structured_notes');
+  const finish = await require('./completion-attempts').completionStatusForService({ serviceId: visitId });
+  return records.find((row) => row.id === finish?.serviceRecordId) || records[0];
+}
+
 async function visitContext(visit) {
   if (!visit) return { technicianId: null, techName: null, serviceRecordId: null };
-  // A visit can hold several records: the one its finish saved, else the newest (the closeout-status.js rule).
-  const records = await db('service_records').where({ scheduled_service_id: visit.id }).orderBy('created_at', 'desc')
-    .select('id', 'technician_id');
-  const finish = await require('./completion-attempts').completionStatusForService({ serviceId: visit.id });
-  const record = records.find((row) => row.id === finish?.serviceRecordId) || records[0];
+  const record = await visitRecord(visit.id);
   const technicianId = record?.technician_id || visit.technician_id || null;
   const tech = technicianId ? await db('technicians').where({ id: technicianId }).first('name') : null;
   return { technicianId, techName: tech?.name || null, serviceRecordId: record?.id || null };
@@ -248,4 +252,4 @@ async function aiOptions(req, body) {
   });
 }
 
-module.exports = { ReviewTextRefusal, REVIEW_TEXT_WINDOW_DAYS, searchCustomers, prepare, send, aiOptions };
+module.exports = { ReviewTextRefusal, REVIEW_TEXT_WINDOW_DAYS, searchCustomers, prepare, send, aiOptions, visitRecord };

@@ -70,10 +70,10 @@ beforeEach(() => {
   applyTechMowingDayCaptureToPrefs.mockResolvedValue({ ok: true, mowingDays: ['Wed'] });
   mockTrx.first = jest.fn(async () => ({ id: 'svc-1' }));
   mockTrx.where = jest.fn(() => ({ forUpdate: () => ({ first: mockTrx.first }), first: mockTrx.first }));
-  mockDb.transaction.mockImplementation(async (fn) => fn((table) => {
+  mockDb.transaction.mockImplementation(async (fn) => fn(Object.assign((table) => {
     if (table === 'scheduled_services') return { where: mockTrx.where };
     throw new Error(`Unexpected table ${table}`);
-  }));
+  }, { raw: jest.fn() })));
 });
 
 describe('POST /api/admin/lawn-assessment/mowing-day authz & responses', () => {

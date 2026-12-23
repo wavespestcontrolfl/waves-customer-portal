@@ -32,7 +32,7 @@ it("refreshes send history without hiding it, and offers Retry after a failed ba
     return { ok: true, json: async () => ({ templates: [], groups: [] }) };
   }));
   render(<EmailTemplatesPanelV2 />);
-  fireEvent.click(await screen.findByRole("button", { name: "Send history" }));
+  fireEvent.click(await screen.findByRole("button", { name: "History" }));
   await screen.findByText("Synthetic delivery");
   expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
   await act(async () => window.dispatchEvent(new Event("focus")));
@@ -48,7 +48,7 @@ it("refreshes send history without hiding it, and offers Retry after a failed ba
 
 it.each([
   {
-    button: "Send history",
+    button: "History",
     endpoint: "send-history",
     oldPayload: { messages: [{ id: "old-message", subject_snapshot: "Older history" }] },
     newPayload: { messages: [{ id: "new-message", subject_snapshot: "Newer history" }] },
@@ -127,6 +127,8 @@ it("discards a stale template detail response when switching templates quickly",
   }));
 
   render(<EmailTemplatesPanelV2 />);
+  // Template A opens on its own. Click B only once A's request is out, so its answer is the late one.
+  await waitFor(() => expect(resolveFirst).toBeTypeOf("function"));
   fireEvent.click(await screen.findByText("Template B"));
   expect(await screen.findByDisplayValue("Subject B")).toBeInTheDocument();
 

@@ -364,7 +364,7 @@ test('a stop landing on an occupied block MOVES with an advisory warning naming 
   });
 
   expect(result).toMatchObject({ success: true, moved_count: 1 });
-  expect(result.warning).toMatch(/2099-01-15/);
+  expect(result.warning).toMatch(/Jan 15, 2099/);
   expect(result.overlap_ids).toEqual(['svc-1']);
   expect(updateChain.update).toHaveBeenCalled();
 });

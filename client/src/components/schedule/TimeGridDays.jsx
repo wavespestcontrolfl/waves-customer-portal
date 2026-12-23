@@ -25,6 +25,7 @@ import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import { SERIES_ACK_REQUIRED, apiErrorMessage, parseSeriesAckError } from './seriesMove';
 import { etStartOfWeek } from '../../lib/timezone';
+import { effectiveDuration, rangeTotals } from './rangeTotals';
 import { useBoardOpenTimes, LitHours } from './BoardOpenTimes';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -117,16 +118,6 @@ function DayRainChip({ rainChance }) {
 
 function minutesToTopPx(min) {
   return ((min - DAY_START_HOUR * 60) / SLOT_MIN) * SLOT_HEIGHT;
-}
-
-// Prefer the actual window (windowEnd - windowStart) since the DB's
-// estimated_duration_minutes column is often null. Falls back to 30.
-function effectiveDuration(svc) {
-  if (svc?.estimatedDuration && svc.estimatedDuration > 0) return svc.estimatedDuration;
-  const start = parseHHMM(svc?.windowStart);
-  const end = parseHHMM(svc?.windowEnd);
-  if (start != null && end != null && end > start) return end - start;
-  return 30;
 }
 
 // The week with `svc` moved from `fromDate` to `toDate` at `toMin`: what a
@@ -839,44 +830,7 @@ export default function TimeGridDays({
   useEffect(() => {
     if (typeof onStatsChange !== 'function') return;
     if (loading || !data || data.startDate !== monday) return;
-    const allServices = days.flatMap((d) => d.services || []);
-    const totalCount = allServices.length;
-    const completedCount = allServices.filter((s) => s.status === 'completed').length;
-    const skippedCount = allServices.filter((s) => s.status === 'skipped').length;
-    // Sum only the actual planned figures from the visible services. A
-    // service without an estimated price/duration contributes 0 — using
-    // a fallback inflates the totals (e.g. 2 priced appts at $617 read
-    // as $867 once two unpriced rows added a $125 placeholder each).
-    const revenue = allServices.reduce(
-      (sum, s) => sum + (typeof s.estimatedPrice === 'number' ? s.estimatedPrice : 0),
-      0,
-    );
-    // Use effectiveDuration so the badge matches how blocks actually
-    // render: prefer estimatedDuration, fall back to (windowEnd -
-    // windowStart), then 30. The week feed leaves
-    // estimated_duration_minutes nullable, so a raw sum would read 0
-    // for services whose only signal is an explicit time window.
-    const totalMin = allServices.reduce((sum, s) => sum + effectiveDuration(s), 0);
-    const remainingMin = allServices.reduce((sum, s) => {
-      if (s.status === 'completed' || s.status === 'skipped') return sum;
-      return sum + effectiveDuration(s);
-    }, 0);
-    onStatsChange({
-      // Range identity — DispatchPageV2 validates these against its
-      // current date/viewMode before rendering, so a late emission from a
-      // prior range never leaks into the new range's stats row.
-      startDate: monday,
-      dayCount,
-      totalCount,
-      completedCount,
-      skippedCount,
-      remainingCount: totalCount - completedCount - skippedCount,
-      revenue,
-      totalMin,
-      remainingMin,
-      isSingleDay: dayCount === 1,
-      services: allServices,
-    });
+    onStatsChange(rangeTotals({ startDate: monday, dayCount, services: days.flatMap((d) => d.services || []) }));
   }, [days, dayCount, onStatsChange, loading, data, monday]);
 
   const unassignedList = useMemo(() => {

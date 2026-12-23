@@ -43,7 +43,7 @@ test('an unverified route (a stop with no pin): the warning is worded, base_warn
   mockStops.rows = [stop('P', '08:00', { lat: null })];
   mockStops.target = stop('T', '10:00');
   const result = await probe();
-  expect(result.rows[0].warning).toMatch(/Stop 1 \(8–10 AM window\) has no map pin/);
+  expect(result.rows[0].warning).toMatch(/Stop 1 \(8–10 AM\) has no map pin/);
   expect(result.rows[0].base_warning).toMatch(/^Could not verify the route's arrival windows/);
   expect(JSON.stringify(result.snapshot)).toContain(result.rows[0].base_warning);
   expect(JSON.stringify(result.snapshot)).not.toContain('has no map pin');

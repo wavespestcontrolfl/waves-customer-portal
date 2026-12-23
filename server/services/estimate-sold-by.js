@@ -5,7 +5,7 @@
  * 3b-2 and reads only estimates.sold_by_technician_id. Nothing here pays, texts, emails or
  * charges anyone.
  *
- * Five ways the column gets its value:
+ * Six ways the column gets its value:
  *  - 'flag': a GPS-verified field lead of an active W-2 technician that the office built this
  *    estimate from (leads.estimate_id), for the place the GPS proved (the visited customer, or
  *    the Neighbor's typed address); one flag credits one estimate. The auto-fill runs from
@@ -15,6 +15,8 @@
  *    holding that slot on the lead's Eastern date (owner 2026-12-01, "build slots");
  *  - 'creator': an active W-2 technician made the estimate with the technician estimate tool
  *    (GATE_TECH_ESTIMATES, owner 2026-11-05: "Sold by = the creator"); written by creditCreator;
+ *  - 'scan': a new neighbor scanned an active W-2 technician's Quote QR code and the estimate was made
+ *    from that lead (owner 2026-12-21; services/walkup-scan-credit.js);
  *  - 'office': an admin chose the technician;
  *  - 'cleared': an admin chose no one. Auto-fill never refills a cleared estimate.
  * Once the customer accepts (accepted_at set) or a commission sale is recorded, the value is locked.
@@ -22,6 +24,7 @@
 const db = require('../models/db');
 const { recordAuditEvent } = require('./audit-log');
 const { extractPrintSlotFromLead, resolveSlotTechnicianAt } = require('./print-tech-slots');
+const { creditWalkupScan } = require('./walkup-scan-credit');
 
 const FLAG_LOOKBACK_DAYS = 60;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -255,16 +258,27 @@ async function findMatchingSpotFlag(trx, estimate, now) {
 }
 
 /**
- * Auto-fill, inside the estimate's write transaction. Gate off or an accepted estimate changes
- * nothing. A flag-filled estimate is re-checked first (recheckFlagCredit); an office choice,
- * creator credit, print credit or clear is kept. A GPS-verified field flag takes precedence over
- * a yard-finding spot flag and a print slot tag. Returns the estimate row, with the Sold by columns when this call filled them.
+ * Auto-fill, inside the estimate's write transaction. An accepted estimate changes nothing. The
+ * gated sources go first; a scanned Quote QR code fills what they left empty, gate on or off
+ * (services/walkup-scan-credit.js). Returns the estimate row, with the Sold by columns when filled.
  */
 async function autoFillSoldBy(trx, estimate, { now = () => new Date() } = {}) {
-  if (!soldByLive() || !estimate?.id || estimate.accepted_at) return estimate;
+  if (!estimate?.id || estimate.accepted_at) return estimate;
+  const at = now();
+  const current = soldByLive() ? await fillFromGatedSources(trx, estimate, at) : estimate;
+  if (current.sold_by_source) return current;
+  const scanned = await creditWalkupScan(trx, current, { at, columns: SOLD_BY_COLUMNS });
+  return scanned ? { ...current, ...scanned } : current;
+}
+
+/**
+ * The sources behind GATE_COMMISSION_SOLD_BY. A flag-filled estimate is re-checked first
+ * (recheckFlagCredit); an office choice, creator credit, print credit or clear is kept. A GPS-verified field flag takes precedence over
+ * a yard-finding spot flag and a print slot tag. Returns the estimate row, with the Sold by columns when this call filled them.
+ */
+async function fillFromGatedSources(trx, estimate, at) {
   const current = estimate.sold_by_source === 'flag' ? await recheckFlagCredit(trx, estimate) : estimate;
   if (current.sold_by_source) return current;
-  const at = now();
   const flag = (await findMatchingFlag(trx, current, at)) || (await findMatchingSpotFlag(trx, current, at));
   const match = flag ? { ...flag, source: 'flag' } : await findMatchingPrintSlot(trx, current, at);
   if (!match) return current;
@@ -297,10 +311,11 @@ async function autoFillSoldBy(trx, estimate, { now = () => new Date() } = {}) {
 
 /**
  * Standalone transactional auto-fill for website draft writers (public-quote.js, lead-webhook.js).
- * Returns null with zero DB queries while GATE_COMMISSION_SOLD_BY is off.
+ * Returns null with zero DB queries while GATE_COMMISSION_SOLD_BY is off, unless the form came from a
+ * scanned Quote QR code (walkupScan).
  */
-async function autoFillSoldByEstimateId(estimateId, { database = db, now = () => new Date() } = {}) {
-  if (!soldByLive() || typeof estimateId !== 'string' || !UUID_RE.test(estimateId)) return null;
+async function autoFillSoldByEstimateId(estimateId, { database = db, now = () => new Date(), walkupScan = null } = {}) {
+  if (!(soldByLive() || walkupScan) || typeof estimateId !== 'string' || !UUID_RE.test(estimateId)) return null;
   return database.transaction(async (trx) => {
     const estimate = await trx('estimates').where({ id: estimateId }).forUpdate().first('*');
     if (!estimate) return null;
@@ -314,7 +329,7 @@ async function autoFillSoldByBestEffort(estimateId, callerTag, options) {
   try {
     return await autoFillSoldByEstimateId(estimateId, options);
   } catch (err) {
-    require('./logger').warn(`[${callerTag || 'estimate-sold-by'}] print slot Sold by auto-fill skipped: ${err.code || err.name || 'error'}`);
+    require('./logger').warn(`[${callerTag || 'estimate-sold-by'}] Sold by auto-fill skipped: ${err.code || err.name || 'error'}`);
     return null;
   }
 }
@@ -324,7 +339,8 @@ async function autoFillSoldByBestEffort(estimateId, callerTag, options) {
  * the technician who made the estimate is the seller. It does NOT read GATE_COMMISSION_SOLD_BY on purpose:
  * the tool has its own gate (GATE_TECH_ESTIMATES) and the owner ruled the creator is the seller, so the
  * credit is recorded from the first tool estimate; the commission ledger keeps its own gate and pays
- * nothing until that is on. Only an active W-2 technician, only an estimate that is not accepted and has
+ * nothing until that is on. Only an active W-2 technician, never an admin (owner 2026-12-21: admin
+ * codes credit nobody), only an estimate that is not accepted and has
  * no Sold by yet (an earlier flag, an office choice or a clear stays); the guards ride the UPDATE so a
  * concurrent accept or admin choice wins. Returns the estimate row, with the Sold by columns when this
  * call filled them.
@@ -339,6 +355,7 @@ async function creditCreator(trx, estimate, { technicianId, now = () => new Date
       this.select(trx.raw('1')).from('technicians')
         .where('technicians.id', technicianId)
         .where('technicians.employment_type', 'w2')
+        .whereNot('technicians.role', 'admin')
         .where('technicians.active', true);
     })
     .update({ sold_by_technician_id: technicianId, sold_by_source: 'creator', sold_by_set_at: now() })
