@@ -29,13 +29,14 @@ jest.mock('../services/email/spam-blocker', () => ({ unblockSender: jest.fn(), m
 jest.mock('../services/staff-oauth-state', () => ({}));
 // S3, reduced to a map of what was stored.
 const mockStored = new Map();
+let mockOnDelete = null;
 jest.mock('@aws-sdk/client-s3', () => ({
   DeleteObjectCommand: class { constructor(input) { this.gone = input; } },
   PutObjectCommand: class { constructor(input) { this.put = input; } },
   GetObjectCommand: class { constructor(input) { this.get = input; } },
   S3Client: class {
     async send({ put, get, gone }) {
-      if (gone) { if (mockStored.get(gone.Key) === 'stuck') throw new Error('S3 is down'); return mockStored.delete(gone.Key); }
+      if (gone) { await mockOnDelete?.(gone.Key); if (mockStored.get(gone.Key) === 'stuck') throw new Error('S3 is down'); return mockStored.delete(gone.Key); }
       if (put) return mockStored.set(put.Key, put.Body);
       if (!mockStored.has(get.Key)) throw new Error('NoSuchKey');
       return { Body: { transformToByteArray: async () => mockStored.get(get.Key) } };
@@ -269,6 +270,21 @@ jest.setTimeout(30000);
       mockStored.set(`email-files/${ids.stuck}`, 'ok');
       expect(await deleteOldFiles()).toBe(1);
       expect(await send([ids.stuck])).toMatchObject({ status: 400, body: { error: expect.stringContaining('attach it again') } });
+    });
+
+    test('a file chosen for an email while the cleanup runs is kept, or refused if it has just gone', async () => {
+      const first = (await attach('first.pdf')).body.file.id, second = (await attach('second.pdf')).body.file.id;
+      await database('email_files').update({ created_at: database.raw("now() - interval '31 days'") });
+      await database('email_files').where({ id: first }).update({ created_at: database.raw("now() - interval '32 days'") });
+      let late;
+      mockOnDelete = async () => {
+        late = queue({ fileIds: [first] });
+        expect((await queue({ fileIds: [second] })).status).toBe(200);
+      };
+      expect(await deleteOldFiles().finally(() => { mockOnDelete = null; })).toBe(1);
+      expect(await late).toMatchObject({ status: 400, body: { error: expect.stringContaining('attach it again') } });
+      expect([...mockStored.keys()]).toEqual([`email-files/${second}`]);
+      expect(await database('email_files').pluck('id')).toEqual([second]);
     });
 
     test('a forward and the files beside it share one size limit', async () => {
