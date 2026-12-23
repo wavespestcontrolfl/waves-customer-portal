@@ -84,7 +84,7 @@ it('uploads one JPEG with the chosen type and caption', async () => {
   fireEvent.click(await screen.findByRole('button', TAKE));
   expect(await screen.findByText(STARTING)).toBeInTheDocument();
   expect(screen.getByRole('button', TAKE)).toBeDisabled();
-  expect(screen.getByRole('button', { name: /Add Photos/ })).toBeDisabled();
+  expect(screen.getByRole('button', { name: /^Add \(/ })).toBeDisabled();
   await answer();
   await screen.findByText(/Photo saved — it will attach/);
   expect(screen.queryByText(STARTING)).not.toBeInTheDocument();
@@ -155,7 +155,7 @@ it('drops a photo after a visit change, even when the first visit is open again'
   await screen.findByRole('button', TAKE);
   await press('shortPress');
   rerender(<TechServicePhotosModal serviceId="visit-b" onClose={vi.fn()} />);
-  await waitFor(() => expect(screen.getByRole('button', { name: /Add Photos/ })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Add \(/ })).toBeEnabled());
   expect(screen.getByRole('button', TAKE)).toBeDisabled();
   rerender(<TechServicePhotosModal serviceId="visit-a" onClose={vi.fn()} />);
   await answer();
