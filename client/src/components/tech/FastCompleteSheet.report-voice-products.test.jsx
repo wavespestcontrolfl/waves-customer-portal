@@ -6,7 +6,7 @@
 //  - the read rides beside the note's facts, before the report is written, and
 //    the report is written from the rows as the read leaves them;
 //  - every row the read set waits on a ✓, and every Check on a tap, before
-//    Complete & send;
+//    Send and finish;
 //  - a failed read fills nothing and holds nothing;
 //  - the note's mic hands its clip to the sheet (our transcriber), not the
 //    browser's speech recognition.
@@ -98,7 +98,7 @@ async function generate(label = 'Generate AI report') {
   fireEvent.click(screen.getByRole('button', { name: label }));
   await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
 }
-const completeButton = () => screen.getByRole('button', { name: 'Complete & send' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const confirmList = () => screen.getByRole('region', { name: 'Confirm what I filled' });
 const sent = (request) => request.bodies('/complete')[0];
 

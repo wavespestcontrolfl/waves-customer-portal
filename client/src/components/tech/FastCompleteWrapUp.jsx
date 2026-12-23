@@ -512,17 +512,27 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   );
 }
 
-// Compact status strip right above sticky Complete & send: highlights accidental OFF toggles
+// Compact status strip right above the send button: highlights accidental OFF toggles
 // in warning color and surfaces any selected estimate or queued follow-up text.
-export function WrapUpFooterStrip({ wrapUp }) {
+// `undoSend` (the context's): it also says the send is held a minute, unless the button is still `waiting` on something.
+export function WrapUpFooterStrip({ wrapUp, undoSend = null, waiting = false }) {
   const { warnings, notes } = wrapUpFooterStatus(wrapUp);
-  if (!warnings.length && !notes.length) return null;
+  const held = !waiting && undoSend?.enabled === true && undoSend.acceptNew !== false;
+  if (!warnings.length && !notes.length) return held ? <SendHeldNote wrapUp={wrapUp} /> : null;
   return (
+    <>
     <div className="tech-wrapup-footer-strip" role="status" aria-label="Wrap-up status">
       {warnings.map((text) => <span key={text} className="tech-wrapup-footer-pill tech-wrapup-footer-pill--warn">{text}</span>)}
       {notes.map((text) => <span key={text} className="tech-wrapup-footer-pill">{text}</span>)}
     </div>
+    {held && <SendHeldNote wrapUp={wrapUp} />}
+    </>
   );
+}
+
+function SendHeldNote({ wrapUp }) {
+  const sends = !wrapUp?.enabled || wrapUp.view?.choice?.sendSms !== false;
+  return <p className="tech-visit-muted">{sends ? 'Sends the report. You have 60 seconds to undo.' : 'You have 60 seconds to undo.'}</p>;
 }
 
 // The Time on-site clock, shown with the Wrap-up (the lawn sheet's own, shared) and nothing while it is off.

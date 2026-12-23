@@ -17,6 +17,9 @@ import FastCompleteLawnSheet, { LAWN_CONDITION_OPTIONS, plainRefusalMessage } fr
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PROJECT_TYPES } from '../../../../server/services/project-types.js';
+import { keepExtrasOpen } from './openExtrasInTests';
+
+keepExtrasOpen();
 
 vi.mock('./TechTreatmentZoneModal', () => ({
   default: ({ onClose, onSaved, lawnMode, serviceId, openVisitOnly }) => (
@@ -626,7 +629,7 @@ describe('the screen', () => {
 });
 
 describe('what Complete says while it is off', () => {
-  test('Add Front & Close-up photos, Confirm photos, then Complete service; one thing at a time, in the button', async () => {
+  test('Add Front & Close-up photos, Confirm photos, then Send and finish; one thing at a time, in the button', async () => {
     await openSheet();
     expect(completeButton().textContent).toBe('Add Front & Close-up photos');
     expect(completeButton().disabled).toBe(true);
@@ -634,7 +637,7 @@ describe('what Complete says while it is off', () => {
     await waitFor(() => expect(completeButton().textContent).toBe('Confirm photos'));
     expect(completeButton().disabled).toBe(false);
     await confirm();
-    await waitFor(() => expect(completeButton().textContent).toBe('Complete service'));
+    await waitFor(() => expect(completeButton().textContent).toBe('Send and finish'));
     expect(completeButton().disabled).toBe(false);
     expect(footerNote()).toBe('');
   });
@@ -666,7 +669,7 @@ describe('what Complete says while it is off', () => {
       addedDetails: [],
     });
     expect(completeCalls()).toHaveLength(0);
-    await waitFor(() => expect(completeButton().textContent).toBe('Complete service'));
+    await waitFor(() => expect(completeButton().textContent).toBe('Send and finish'));
     await submit();
     expect(completeCalls()[0].body.lawnAssessmentId).toBe('assessment-1');
   });
@@ -705,7 +708,7 @@ describe('what Complete says while it is off', () => {
     await waitFor(() => expect(completeButton().textContent).toBe('Products applied required'));
     expect(completeButton().disabled).toBe(true);
     await addProductByName('Iron Plus');
-    await waitFor(() => expect(completeButton().textContent).toBe('Complete service'));
+    await waitFor(() => expect(completeButton().textContent).toBe('Send and finish'));
     expect(completeButton().disabled).toBe(false);
   });
 
@@ -2167,11 +2170,11 @@ describe('header and customer block, as on the full form\'s Complete service pag
     }
   });
 
-  test('the bottom pill reads Complete service when ready, and the page\'s own wording while off', async () => {
+  test('the bottom pill reads Send and finish when ready, and the page\'s own wording while off', async () => {
     await openSheet();
     expect(completeButton().textContent).toBe('Add Front & Close-up photos');
     await analyze();
-    await waitFor(() => expect(completeButton().textContent).toBe('Complete service'));
+    await waitFor(() => expect(completeButton().textContent).toBe('Send and finish'));
   });
 });
 

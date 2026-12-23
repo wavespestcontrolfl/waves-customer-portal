@@ -81,7 +81,7 @@ async function openSheet(request, props = {}) {
 }
 const writeNote = () => fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
 const reportCalls = (request) => request.bodies('/generate-report');
-const completeButton = () => screen.getByRole('button', { name: 'Complete & send' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const STEP_BUTTON = /^(Generate AI report|Back to the report)$/;
 async function openReport() {
   await waitFor(() => expect(screen.getByRole('button', { name: STEP_BUTTON }).disabled).toBe(false), { timeout: 10000 });

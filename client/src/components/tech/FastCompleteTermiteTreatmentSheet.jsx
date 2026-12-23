@@ -112,7 +112,6 @@ function TreatmentForm(props) {
   return (
     <TermiteVisitForm
       {...props}
-      work={WORK}
       placeholder="What you treated, where, and what you saw"
       slots={PHOTO_SLOTS}
       state={state}

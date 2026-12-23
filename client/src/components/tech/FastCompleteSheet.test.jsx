@@ -90,7 +90,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
-    const submit = screen.getByRole('button', { name: 'Complete re-service' });
+    const submit = screen.getByRole('button', { name: 'Send and finish' });
     expect(submit.disabled).toBe(true);
     expect(screen.getByText('Select at least one pest.')).toBeTruthy();
 
@@ -130,7 +130,7 @@ describe('FastCompleteSheet', () => {
     expect(screen.queryByText('Enter the linear feet you sprayed.')).toBeNull();
     fireEvent.change(screen.getByLabelText('Linear ft sprayed'), { target: { value: '140' } });
     fireEvent.click(screen.getByRole('button', { name: 'Heavy' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     await waitFor(() => {
       expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true);
@@ -155,7 +155,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Roaches' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByRole('button', { name: 'Next stop' })).toBeTruthy();
     expect(screen.getAllByText(advisory)).toHaveLength(1);
   }, 15000);
@@ -170,7 +170,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Roaches' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     await waitFor(() => {
       expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true);
@@ -252,11 +252,11 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText('Completion failed.')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Roaches' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(completeBodies(request)).toHaveLength(2));
     const [first, second] = completeBodies(request);
     expect(second.idempotencyKey).not.toBe(first.idempotencyKey);
@@ -272,7 +272,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText(/couldn't confirm it saved/)).toBeTruthy();
 
     // Edits and switching forms are locked until the attempt resolves.
@@ -305,7 +305,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
@@ -329,7 +329,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     expect(await screen.findByText(/This visit was already saved/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
@@ -355,7 +355,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText(/already saved. The office will finish anything still pending/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
@@ -376,7 +376,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText('Refused words: "safe".')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Send as is' })).toBeNull();
   });
@@ -399,11 +399,11 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     expect(await screen.findByText(/Close and reopen it from the schedule to see where it stands/)).toBeTruthy();
     expect(screen.queryByText('Re-service complete')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete re-service' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();
   });
@@ -425,10 +425,10 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     expect(await screen.findByText('This visit is scheduled for a future date.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete re-service' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();
@@ -441,7 +441,7 @@ describe('FastCompleteSheet', () => {
     expect(screen.queryByText('Activity seen')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => {
       expect(off.calls.some((c) => c.path.endsWith('/complete'))).toBe(true);
     });
@@ -507,7 +507,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={{ ...SERVICE, routedCustomerId: 'cust-other' }} request={request} onClose={onClose} />);
 
     expect(await screen.findByText('This visit changed since your schedule loaded. Close and reopen it from the schedule.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete re-service' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
     // Reopening must route from the live schedule, not the same stale row.
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledWith({ refresh: true });
@@ -522,7 +522,7 @@ describe('FastCompleteSheet', () => {
     />);
 
     expect(await screen.findByText('This visit changed since your schedule loaded. Close and reopen it from the schedule.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete re-service' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
   });
 
   test('a visit moved to another unit at the same street is not completed here', async () => {
@@ -535,7 +535,7 @@ describe('FastCompleteSheet', () => {
     />);
 
     expect(await screen.findByText('This visit changed since your schedule loaded. Close and reopen it from the schedule.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete re-service' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
     // The header names the live unit, so the tech sees where the visit went.
     expect(screen.getByText('100 Bay Dr Apt 5, Bradenton')).toBeTruthy();
   });
@@ -549,7 +549,7 @@ describe('FastCompleteSheet', () => {
     />);
 
     expect(await screen.findByText('This visit changed since your schedule loaded. Close and reopen it from the schedule.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete re-service' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
   });
 
   test('a row with no property is stale once the live visit has one', async () => {
@@ -573,7 +573,7 @@ describe('FastCompleteSheet', () => {
       onClose={() => {}}
     />);
 
-    expect(await screen.findByRole('button', { name: 'Complete re-service' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Send and finish' })).toBeTruthy();
     expect(screen.queryByText(/changed since your schedule loaded/)).toBeNull();
   });
 
@@ -586,7 +586,7 @@ describe('FastCompleteSheet', () => {
       onClose={() => {}}
     />);
 
-    expect(await screen.findByRole('button', { name: 'Complete re-service' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Send and finish' })).toBeTruthy();
     expect(screen.queryByText(/changed since your schedule loaded/)).toBeNull();
   });
 
@@ -600,7 +600,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
     return JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
   };
@@ -691,7 +691,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={{ ...SERVICE, routedCustomerId: 'cust-1' }} request={request} onClose={() => {}} />);
 
     expect(await screen.findByText('This visit needs the full form.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete re-service' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
   });
 
   test('the header shows the live visit\'s customer and address once loaded', async () => {
@@ -722,7 +722,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     expect(await screen.findByText('Re-service complete')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
   });
@@ -744,7 +744,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     expect(await screen.findByText('This visit is no longer a pest re-service. Use the full form.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete re-service' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Full form' }).disabled).toBe(false);
   });
 
@@ -763,7 +763,7 @@ describe('the re-service form and the swept eaves and webs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
     const body = JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
     expect(body.protocolActionsCompleted).toEqual(['Swept eaves, window frames, door frames, and lanai']);
@@ -779,7 +779,7 @@ describe('the re-service form and the swept eaves and webs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
     const body = JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
     expect(body).not.toHaveProperty('protocolActionsCompleted');

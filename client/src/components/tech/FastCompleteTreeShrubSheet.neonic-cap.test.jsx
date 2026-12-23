@@ -75,7 +75,7 @@ const addPhoto = async (slot, name) => {
   fireEvent.change(screen.getByLabelText(`${slot} photo file`), { target: { files: [new File(['x'], name, { type: 'image/jpeg' })] } });
   await screen.findByAltText(`${slot} photo`);
 };
-const completeButton = () => screen.getByRole('button', { name: 'Complete tree & shrub' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 
 // Everything the sheet needs except the product amount, so only the cap can hold Complete.
 async function readyVisit(context) {

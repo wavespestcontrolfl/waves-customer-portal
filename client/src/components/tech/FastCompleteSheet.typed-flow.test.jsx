@@ -140,7 +140,7 @@ const pick = (field, option, card = recordCard()) => {
   fireEvent.click(within(card).getByRole('button', { name: `Change ${field}` }));
   fireEvent.click(within(within(card).getByRole('group', { name: field })).getByRole('button', { name: option }));
 };
-const sendButton = () => screen.getByRole('button', { name: 'Complete & send' });
+const sendButton = () => screen.getByRole('button', { name: 'Send and finish' });
 
 // Owner 2026-10-08: no short sheet has a "Swept eaves and webs" box; a plain pest
 // visit's sweep is read from its note, and a typed visit records none.
@@ -223,7 +223,7 @@ describe('the typed record on the sheet', () => {
     // The words heard were for another value.
     expect(within(fieldRow('Species (required)')).queryByText('“german roaches”')).toBeNull();
     expect(screen.getByText(/You changed the visit after this report was written/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete & send' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
@@ -746,7 +746,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     expect(screen.queryByTestId('product-sizing-badge')).toBeNull();
     expect(screen.queryByRole('group', { name: 'Tank size' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Protocol product options' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Complete & send' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Preview report' })).toBeNull();
     expect(screen.getByRole('note', { name: 'Same-driveway progress' }).textContent).toContain('Service 1 of 2');
     expect(screen.getByRole('button', { name: 'Not home — partial access' }).getAttribute('aria-pressed')).toBe('true');
@@ -888,7 +888,7 @@ describe('a typed visit already invoiced from the payment flow', () => {
     await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 10000 });
     await generate('German roaches, low. Inspected and talked with the customer about sanitation.');
     await waitFor(() => expect(sendButton().disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalledWith(response);

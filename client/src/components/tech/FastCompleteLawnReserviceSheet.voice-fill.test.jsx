@@ -93,7 +93,7 @@ async function fill(request, count = 1) {
 const tile = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 const editorFor = (name) => screen.getByRole('group', { name });
 const confirmList = () => screen.getByRole('region', { name: 'Confirm what I filled' });
-const completeButton = () => screen.getByRole('button', { name: 'Complete lawn re-service' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 
 describe('lawn re-service, voice fill off', () => {
   test('no fill button, and the mic is as it was', async () => {
