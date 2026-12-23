@@ -704,7 +704,8 @@ const CUSTOMER_VALUE_LABELS = {
 const REQUIRED_FINDINGS_FIELDS = {
   pest_inspection: ['severity'],
   one_time_pest_treatment: ['activity_level', 'work_completed'],
-  mosquito_event: ['activity_level', 'standing_water'],
+  // No activity level: the owner dropped the question (2026-12-23). One that is sent still leads the report.
+  mosquito_event: ['standing_water'],
   palm_injection: ['palm_condition'],
   one_time_lawn_treatment: ['lawn_condition'],
   cockroach: ['species', 'activity_level'],

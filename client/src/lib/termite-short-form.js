@@ -153,7 +153,7 @@ const AREAS = [
 ];
 export const DENIED_BEFORE = /\b(?:no|not|none|never|without|didn['’]?t|haven['’]?t|hasn['’]?t|hadn['’]?t|don['’]?t|doesn['’]?t|isn['’]?t|wasn['’]?t|weren['’]?t|couldn['’]?t|can['’]?t|cannot|unable|possibl[ey]|maybe|might|may|unsure|could|if|except|skipped|instead)\b/i;
 // Work advised, planned or done on another day is not this visit's.
-export const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan\w*|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already)\b/i;
+export const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan(?:s|ned|ning)?|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already)\b/i;
 const LOOKED_FOR = /\b(?:check\w*|look\w*|watch\w*|monitor\w*|inspect\w*|explain\w*|discuss\w*|report\w*|concern\w*)\b/i;
 const DENIED_AFTER = /\b(?:not|ruled\s+out|weren['’]?t|wasn['’]?t|couldn['’]?t|can['’]?t|skipped|next\s+(?:visit|time))\b/i;
 // Past tense only: "treating the attic" may be advice.
@@ -199,7 +199,7 @@ const isPlaceOnly = (part, areas) => !/\w/.test(areas.reduce((rest, [, phrase]) 
 // `did` verb and no `other` one, or a bare place listed after one. Seeing, advising
 // or planning is not treating, so "Trenched the house, inspected the attic" leaves
 // the attic out of the areas treated.
-function placeClauses(note, { did, other = null, areas }) {
+export function placeClauses(note, { did, other = null, areas }) {
   return sentencesOf(note).flatMap((sentence) => {
     let listing = false;
     return clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then|after|before|while|when|where)\b/i)).filter((part) => {

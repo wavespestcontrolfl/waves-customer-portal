@@ -230,7 +230,11 @@ const FastCompleteRodentTrappingSheet = lazyPanel(
   () => import("../../components/tech/FastCompleteRodentTrappingSheet"),
   { dialog: "Complete rodent trapping" },
 );
-const SHORT_FORMS = { termite_inspection: FastCompleteTermiteInspectionSheet, rodent_trapping: FastCompleteRodentTrappingSheet };
+const FastCompleteMosquitoSheet = lazyPanel(
+  () => import("../../components/tech/FastCompleteMosquitoSheet"),
+  { dialog: "Complete mosquito visit" },
+);
+const SHORT_FORMS = { termite_inspection: FastCompleteTermiteInspectionSheet, rodent_trapping: FastCompleteRodentTrappingSheet, mosquito: FastCompleteMosquitoSheet };
 const shortFormFor = (row) => SHORT_FORMS[shortFormKindOf(row)] || FastCompleteTermiteTreatmentSheet;
 const FastCompleteSheet = lazyPanel(
   () => import("../../components/tech/FastCompleteSheet"),
@@ -378,7 +382,7 @@ const NO_SCHEDULE_ACTIONS = new URLSearchParams();
 // Tech Home scopes them (staffIdForDevice), so either page finds them: the
 // profile AdminLayout verified, the stored copy only as a fallback (a failed
 // cache write can leave it missing; GitHub Codex P2 on #6001).
-// What the lawn re-service, termite and trapping sheets read from the schedule row: its labels, and
+// What the lawn re-service, termite, trapping and mosquito sheets read from the schedule row: its labels, and
 // the visit the user opened, checked against the live context (the same fields
 // TechHomePage routes the sheet with).
 function onSiteAtOf(row) {
@@ -1482,7 +1486,7 @@ export default function DispatchPageV2({
     const openSheet = fullForm ? null : {
       lawn_reservice: setLawnReserviceFastService,
       tree_shrub: setTreeShrubFastService,
-      termite_treatment: setShortFormService, termite_inspection: setShortFormService, rodent_trapping: setShortFormService,
+      termite_treatment: setShortFormService, termite_inspection: setShortFormService, rodent_trapping: setShortFormService, mosquito: setShortFormService,
       lawn: setLawnFastService,
       assessment: setAssessmentFastService,
       pest: setPestFastService,

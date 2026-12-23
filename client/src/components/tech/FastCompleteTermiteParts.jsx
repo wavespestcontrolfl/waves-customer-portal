@@ -1,6 +1,6 @@
 // client/src/components/tech/FastCompleteTermiteParts.jsx
 //
-// What the termite treatment, termite inspection and rodent trapping short forms
+// What the termite treatment, termite inspection, rodent trapping and mosquito short forms
 // share (owner 2026-12-23): the sheet around the form, the visit's context, the note and what
 // is read from it, the photos, and the steps every one-screen form ends with.
 // Each sheet brings its own questions, holds and /complete record.
@@ -90,9 +90,9 @@ function useTermiteContext({ path, request, service, extra }) {
 /**
  * The sheet around one form. `work` names it ("termite treatment"), `contextPath`
  * is its fast-context route segment, `contextExtra` (a module-level function) reads
- * its own context fields, `serviceLine` files a staged completion, and `form` is the form component.
+ * its own context fields, `serviceLine` files a staged completion, `savedAs` tags a saved attempt whose body does not name its sheet, and `form` is the form component.
  */
-export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 'termite', form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
+export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 'termite', savedAs, form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
   const isMobile = useIsMobile();
   const closeRef = useRef(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -103,7 +103,7 @@ export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 't
   const base = `/admin/dispatch/${service?.id}`;
   const ctx = useTermiteContext({ path: `${base}/${contextPath}/fast-context`, request, service, extra: contextExtra });
   const submission = useFastCompleteSubmit({
-    base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine, stageLoading: stageWaitingForContext(ctx, service),
+    base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine, sheet: savedAs, stageLoading: stageWaitingForContext(ctx, service),
   });
   const { submitting, done } = submission;
   const [dictationPending, setDictationPending] = useState(false);
