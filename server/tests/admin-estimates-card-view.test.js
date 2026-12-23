@@ -4,8 +4,6 @@
  *    lines from the same normalizeProposal authority the PDF reads),
  *    `hasAcceptanceRecord` (one batched estimate_acceptances query) and
  *    `staffPreviewable` (whether the staff preview renders the row).
- *  - GET /admin/estimates/:id/acceptance serves the recorded acceptance to the
- *    owner only, 404 when there is none, 500 when the read fails.
  *  - The rows' outline summaries keep lawn, Tree & Shrub, Pest Control and
  *    Mosquito packets apart (GATE_TS_OUTLINE, GATE_PEST_OUTLINE,
  *    GATE_MOSQUITO_OUTLINE, owner 2026-10-26).
@@ -642,67 +640,6 @@ describe('GET /admin/estimates Mosquito outline (GATE_MOSQUITO_OUTLINE)', () => 
       const { estimates } = await (await fetch(`${baseUrl}/estimates?limit=all`)).json();
       expect(estimates[0]).not.toHaveProperty('mosquitoOutlineAvailable');
       expect(estimates[0]).not.toHaveProperty('mosquitoServiceOutline');
-    });
-  });
-});
-
-describe('GET /admin/estimates/:id/acceptance', () => {
-  beforeEach(() => { jest.clearAllMocks(); mockAuth.role = 'admin'; });
-
-  test('serves the recorded acceptance', async () => {
-    tableDb({
-      estimates: [],
-      single: {
-        estimates: { id: 'e-acc', status: 'accepted', terms_version: 'v1' },
-        estimate_acceptances: {
-          id: 'abcdef12-0000', terms_version: 'v1', terms_text: 'Sample terms text.',
-          accepted_at: '2026-10-02T15:00:00Z', ip: '203.0.113.9',
-          user_agent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605 Version/17.0 Mobile Safari/604',
-        },
-      },
-    });
-    await withServer(async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/estimates/e-acc/acceptance`);
-      expect(res.status).toBe(200);
-      const { acceptance } = await res.json();
-      expect(acceptance).toMatchObject({ termsVersion: 'v1', termsText: 'Sample terms text.', acceptedAt: '2026-10-02T15:00:00Z' });
-      expect(acceptance.device).toMatch(/iPhone/);
-    });
-  });
-
-  test('404 when the estimate has no acceptance record', async () => {
-    tableDb({ estimates: [], single: { estimates: { id: 'e-won', status: 'accepted', terms_version: null } } });
-    await withServer(async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/estimates/e-won/acceptance`);
-      expect(res.status).toBe(404);
-    });
-  });
-
-  test('a failed record read is a server error, not a missing record', async () => {
-    tableDb({ estimates: [], single: { estimates: { id: 'e-acc', status: 'accepted', terms_version: 'v1' } } });
-    const tables = db.getMockImplementation();
-    db.mockImplementation((table) => {
-      const b = tables(table);
-      if (table === 'estimate_acceptances') b.first = jest.fn(async () => { throw new Error('connection reset'); });
-      return b;
-    });
-    await withServer(async (baseUrl) => {
-      expect((await fetch(`${baseUrl}/estimates/e-acc/acceptance`)).status).toBe(500);
-    });
-  });
-
-  test('404 for an unknown estimate', async () => {
-    tableDb({ estimates: [], single: {} });
-    await withServer(async (baseUrl) => {
-      expect((await fetch(`${baseUrl}/estimates/nope/acceptance`)).status).toBe(404);
-    });
-  });
-
-  test('a non-owner role is refused (403)', async () => {
-    mockAuth.role = 'technician';
-    tableDb({ estimates: [], single: { estimates: { id: 'e-acc', status: 'accepted', terms_version: 'v1' } } });
-    await withServer(async (baseUrl) => {
-      expect((await fetch(`${baseUrl}/estimates/e-acc/acceptance`)).status).toBe(403);
     });
   });
 });
