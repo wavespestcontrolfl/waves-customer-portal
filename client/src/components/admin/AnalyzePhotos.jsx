@@ -26,7 +26,8 @@ export function collectAnalyzablePhotos(messages, allowedMime) {
       if (!media?.url || !media?.key) continue;
       const mime = String(media.contentType || media.mimeType || "").toLowerCase();
       if (!allowedMime.has(mime)) continue;
-      items.push({ messageId: m.id, key: media.key, url: media.url, createdAt: m.createdAt, customerId: m.customerId || null });
+      // customerId is who a reply goes to, and is null on a text from a customer's second number; linkedCustomerId is whose record the text is on.
+      items.push({ messageId: m.id, key: media.key, url: media.url, createdAt: m.createdAt, customerId: m.linkedCustomerId || m.customerId || null });
     }
   }
   items.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
