@@ -1,5 +1,6 @@
 import { formatMeasuredRange } from "./mix-amount";
 import { SPRAYERS } from "./protocol-mix-amounts";
+import { lawnDoseForAsk } from "./lawn-doses";
 import { fillAmounts, pestTankPlan } from "./pest-tank-plan";
 import { tankFills } from "./pest-tanks";
 
@@ -90,6 +91,7 @@ export function visitProtocolForAsk(card, pending = false, pickedFeet = null) {
       skip_today: today(product)?.skip || undefined,
       rates: visitProductRates(card.protocol, product),
       label_rate: product.governed?.rate,
+      ...lawnDoseForAsk(product),
       warnings: [product.amountNote, product.verdict !== "ok" && product.verdictReason].filter(Boolean),
     })),
   };
