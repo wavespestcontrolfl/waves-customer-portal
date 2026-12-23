@@ -2350,6 +2350,15 @@ function stockLeft(item, optional) {
   return item.lowWhy ? { hold: false, share: share(4 * item.lowAt), note: `Low stock, ${lowDetail(item)}` } : null;
 }
 
+// What the visit takes along, for the Truck page: each planned product once, with its amount where the plan states one.
+function plannedProducts(selected) {
+  const byId = new Map();
+  for (const { productId, name, need, inventory } of selected.map(stockItem)) {
+    if (!byId.get(productId)?.need) byId.set(productId, { productId, name, need: need > 0 ? need : null, unit: String(inventory?.unit || '').replace(/_/g, ' ') });
+  }
+  return [...byId.values()];
+}
+
 function stockTiles(merged) {
   const planned = merged.filter((line) => line.selected !== false);
   const plannedIds = new Set(planned.map((line) => String(line.product.id)));
@@ -2393,7 +2402,7 @@ function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = nu
   });
   if (!tank.calibrated && needsCarrier) issues.push({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
   issues.push(...planIssues({ blocks, lawnGrass, planReason, stockHeld: stock.some((issue) => issue.status === 'hold') }));
-  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockTiles(merged) };
+  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockTiles(merged), products: plannedProducts(selected) };
 }
 
 // The warnings beside a month-reference mix (owner 2026-11-26: warned, never blocked), every check that used to withhold it
