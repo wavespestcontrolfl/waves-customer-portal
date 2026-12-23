@@ -323,14 +323,6 @@ export const ADMIN_NAV_ITEMS = {
     icon: Landmark,
     adminOnly: true,
   },
-  books: {
-    id: "books",
-    path: "/admin/accounting",
-    label: "Ledger",
-    keywords: ["accounting", "general ledger", "books", "chart of accounts", "balance sheet", "reconcile", "quickbooks"],
-    icon: BookOpen,
-    adminOnly: true,
-  },
   taxes: {
     id: "taxes",
     path: "/admin/tax",
@@ -387,7 +379,7 @@ const FIELD_OPS_ITEM_IDS = [
 
 const NAV_SECTION_DEFINITIONS = [
   { section: "Daily", itemIds: ["alerts", "today", "schedule", "communications", "pipeline", "customers", "dashboard"] },
-  { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes", "books"] },
+  { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
   { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
   { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
   { section: "Company", itemIds: ["staff", "contracts", "agents", "settings"] },
@@ -483,7 +475,7 @@ const WORKSPACE_GROUPS = [
     id: "money",
     label: "Money",
     icon: Landmark,
-    itemIds: ["invoices", "recovery", "payers", "banking", "taxes", "books"],
+    itemIds: ["invoices", "recovery", "payers", "banking", "taxes"],
     section: "Manage",
   },
   {
@@ -512,7 +504,7 @@ const WORKSPACE_GROUPS = [
 // Phone Menu (/admin/more) keeps every non-tab destination inside 5
 // collapsible business groups (no Quick access block).
 const MOBILE_BUSINESS_GROUPS = [
-  { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes", "books"] },
+  { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes"] },
   { id: "fieldOps", label: "Field", icon: Wrench, itemIds: ["today", ...FIELD_OPS_ITEM_IDS] },
   { id: "salesExtras", label: "Sales", icon: ClipboardList, itemIds: ["pipeline", "bids", "contracts"] },
   { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals"] },
