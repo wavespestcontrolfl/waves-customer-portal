@@ -1,11 +1,12 @@
 // admin-ui-standard: v1
 // What a tech needs before the door, on the phone's current stop (owner 2026-12-22): how to get in, the home's notes,
 // what the customer asked for, the last visit and what to collect. The rest of the brief sits behind one tap.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import { Button, buttonStyles } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
+import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { formatETDateOnly } from '../../lib/timezone';
 import CustomerAskedSection, { mergedItems } from '../../pages/tech/CustomerAskedSection';
@@ -23,17 +24,27 @@ function useStopBriefs(services) {
   // A visit moved to another of the customer's homes is asked about again.
   const key = JSON.stringify(services.map((s) => [s.id, s.customerId, s.propertyId, s.address]));
   const [state, setState] = useState(EMPTY);
-  useEffect(() => {
-    let live = true;
+  const turn = useRef(0);
+  const load = () => {
+    turn.current += 1;
+    const mine = turn.current;
     const ids = JSON.parse(key).map(([id]) => id);
-    Promise.allSettled(ids.map((id) => adminFetch(`/admin/schedule/${encodeURIComponent(id)}/visit-brief?peek=1`))).then((results) => {
-      if (!live) return;
-      const byService = {};
-      results.forEach((r, i) => { if (r.status === 'fulfilled' && r.value) byService[ids[i]] = { brief: r.value }; });
-      setState({ key, byService, failed: results.some((r) => r.status === 'rejected') });
+    return Promise.allSettled(ids.map((id) => adminFetch(`/admin/schedule/${encodeURIComponent(id)}/visit-brief?peek=1`))).then((results) => {
+      if (turn.current !== mine) return;
+      setState((prev) => {
+        // A later read that fails leaves what is already shown.
+        const byService = prev.key === key ? { ...prev.byService } : {};
+        results.forEach((r, i) => { if (r.status === 'fulfilled' && r.value) byService[ids[i]] = { brief: r.value }; });
+        return { key, byService, failed: results.some((r, i) => r.status === 'rejected' && !byService[ids[i]]) };
+      });
     });
-    return () => { live = false; };
+  };
+  useEffect(() => {
+    load();
+    return () => { turn.current += 1; };
   }, [key]);
+  // A request the customer sends on the drive over shows on the way back from Maps, and within a minute at the door.
+  useVisiblePageRefresh(load, { intervalMs: 60_000 });
   // Another stop's answer never shows on this one.
   return state.key === key ? state : EMPTY;
 }

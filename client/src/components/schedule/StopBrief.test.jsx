@@ -37,3 +37,16 @@ it.each([['property', { propertyId: 'home-2' }], ['address', { address: '9 Elm S
     expect(screen.getByText('New home words')).toBeVisible();
     expect(screen.queryByText('Old home words')).toBeNull();
   });
+
+it('shows a request sent since on the way back to the app, and keeps it when a later read fails', async () => {
+  adminFetch.mockResolvedValueOnce(brief({ text: 'Skip the back yard' })).mockResolvedValueOnce(brief({ text: 'Wasps by the garage' }));
+  render(show(VISIT));
+  expect(await screen.findByText('Skip the back yard')).toBeVisible();
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(screen.getByText('Wasps by the garage')).toBeVisible();
+  expect(screen.queryByText('Skip the back yard')).toBeNull();
+  adminFetch.mockRejectedValue(new Error('offline'));
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(adminFetch).toHaveBeenCalledTimes(3);
+  expect(screen.getByText('Wasps by the garage')).toBeVisible();
+});
