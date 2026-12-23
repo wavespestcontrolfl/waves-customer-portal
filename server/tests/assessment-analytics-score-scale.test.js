@@ -49,6 +49,8 @@ test('ROI improvement buckets: first to last on each customer\'s latest score sc
     visit('b', '2026-06-01', 80), visit('b', '2026-08-01', 60),
     // New scale only: 70 -> 95 is a big improvement.
     visit('c', '2026-11-01', 70, 2), visit('c', '2026-12-01', 95, 2),
+    // Lawns are no longer scored: a visit without a score is left out, never a drop to 0.
+    visit('c', '2026-12-23', null), visit('d', '2026-12-01', 90, 2), visit('d', '2026-12-23', null),
   ] : []));
   const roi = await analytics.computeROI();
   expect(roi.improvementBuckets).toEqual({ bigImprovers: 1, smallImprovers: 0, decliners: 1 });
@@ -91,4 +93,9 @@ describe('neighbor benchmarks', () => {
     await analytics.getCustomerBenchmark('c1');
     expect(keysRead).toEqual(['34202|st-augustine|s2', '34202|st-augustine']);
   });
+});
+
+test('a latest visit without a score gives no health signal from older scores', async () => {
+  useDb((table) => (table === 'lawn_assessments' ? [visit('a', '2026-12-23', null), visit('a', '2026-11-01', 90), visit('a', '2026-09-01', 60)] : []));
+  expect(await analytics.getLawnHealthSignal('a')).toMatchObject({ signal: 'neutral', score: 0 });
 });

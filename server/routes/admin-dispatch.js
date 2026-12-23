@@ -5487,7 +5487,8 @@ router.post('/:lawnFastServiceId/lawn-fast/watering-preview', async (req, res, n
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/dispatch/:lawnFastServiceId/lawn-fast/treatment-guide?assessmentId=
+// GET /api/admin/dispatch/:lawnFastServiceId/lawn-fast/treatment-guide?assessmentId=&weeds=dollarweed,sedge
+// (`weeds`: the known weed keys the technician's note names, never its words; see shared/lawn-named-weeds.cjs)
 // The "Suggested from this lawn" cards for the visit's confirmed lawn assessment (owner 2026-10-08):
 // one card per photo finding from a fixed rule table, each with its check to do first and a product
 // the technician taps. Read-only; no model call. Dark behind GATE_LAWN_TREATMENT_GUIDE (404
@@ -5499,7 +5500,8 @@ router.get('/:lawnFastServiceId/lawn-fast/treatment-guide', async (req, res, nex
     const serviceId = await lawnFastRequestId(req, res);
     if (!serviceId) return;
     const productIds = lawnFastProductIds(req);
-    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(productIds ? { productIds } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
+    const namedWeeds = require('../../shared/lawn-named-weeds.cjs').parseWeedKeys(req.query.weeds);
+    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(namedWeeds.length ? { namedWeeds } : {}), ...(productIds ? { productIds } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
     if (!result.ok) {
       const status = TREATMENT_GUIDE_STATUS[result.reason] || recapStatusForReason(result.reason);
       return res.status(status).json({ error: result.reason, code: result.reason });
