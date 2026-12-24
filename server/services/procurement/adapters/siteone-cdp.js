@@ -135,7 +135,8 @@ const SELECTORS = Object.freeze({
   makeMyStore: (id) => `form[action$="/make-my-store/${id}"] button, form[action$="/make-my-store/${id}"] a, form[action$="/make-my-store/${id}"] input[type="submit"]`,
   // Walked live 11-24: a signed-out Chrome stays on the same URL (no redirect, no
   // Okta box); the only marker is a shown header node reading exactly "Sign In".
-  signInMarker: 'header span, header a, header button',
+  // The text is matched by the browser: reading all 1,000 header nodes one by one took 10 s a check (live 12-24, now under 1 s).
+  signInMarker: 'header span:text-is("Sign In"), header a:text-is("Sign In"), header button:text-is("Sign In")',
   continueCheckout: 'button.js-continue-checkout-button',
   // Walked live 12-24: with a line only a nearby branch has, Checkout first opens "Potential Order Delay".
   acceptDelay: '#colorbox.nearby-continue a.accept-delay',

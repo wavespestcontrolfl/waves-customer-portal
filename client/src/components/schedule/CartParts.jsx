@@ -108,7 +108,7 @@ export function StoreQuote({ quote, store, branch, buying, disabled, onBuy }) {
   const why = quote.why && <ActionFeedback error>{quote.name ? `${quote.why}: ${quote.name}` : quote.why}</ActionFeedback>;
   if (quote.totalCents == null) return why;
   const stock = quote.inStock == null ? '' : `${quote.inStock} of ${quote.count} in stock`;
-  const short = quote.short?.length ? `Not in stock at this branch: ${quote.short.join(', ')}. The store usually brings it from another branch, which takes a couple of days.` : '';
+  const short = quote.short?.length ? `Not in stock at this branch: ${quote.short.join(', ')}. The store usually brings it from another branch, which takes a couple of days and may add a charge.` : '';
   return (
     <div className="order-cart-quote">
       <div className="text-ink-secondary">{`From ${store?.name || 'the store'}'s checkout`}</div>
