@@ -583,5 +583,16 @@ describe('StationMarkingStep', () => {
       expect(onMoveStation).toHaveBeenCalledTimes(1);
       expect(screen.getByRole('status')).toHaveTextContent(/occupied by another pin/i);
     });
+
+    it('zooms out from an opening view that is only slightly zoomed in', () => {
+      const corners = [[0.15, 0.35], [0.85, 0.35], [0.85, 0.65], [0.15, 0.65]];
+      const { container } = render(
+        <StationMarkingStep {...baseProps} program="rodent" stations={corners.map(([cx, cy], i) => station(`st-${i}`, i + 1, cx, cy))} />,
+      );
+      const svg = container.querySelector('svg');
+      expect(svg.getAttribute('viewBox')).not.toBe('0 0 640 340');
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+      expect(svg.getAttribute('viewBox')).toBe('0 0 640 340');
+    });
   });
 });

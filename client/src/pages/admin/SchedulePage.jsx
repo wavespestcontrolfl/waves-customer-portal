@@ -11629,7 +11629,7 @@ export function StationMarkingStep({
   const statusOf = (key) => statuses[key] || "ok";
   const activityCount = pinned.filter((station) => statusOf(station.key) === "activity").length;
 
-  const zoomLevel = Math.round(1 / viewScale);
+  const zoomLevel = 1 / viewScale;
   const canPan = view.w < STATION_FRAME_W;
 
   const svgPointFromEvent = (evt) => svgPointFromClient({
