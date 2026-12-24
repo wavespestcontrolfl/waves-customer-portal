@@ -12,13 +12,19 @@ const shortDay = (day) => formatETDateOnly(day, { month: "short", day: "numeric"
 
 const counted = (rows) => rows.map(([label, amount, color]) => ({ key: label, label, amount, color, value: count(amount) }));
 
-export function AiAnswersExhibit({ total = 0, withAIO = 0, wavesCited = 0 }) {
-  const leftOut = Math.max(0, withAIO - wavesCited);
-  // An answer is counted only when its sources were stored, so zero can mean "not read", never a sure "none".
+// Who an AI answer names is known only where its sources were read (`withSources`). An answer nobody
+// read the sources of counts as an answer, never as one that leaves us out.
+export function AiAnswersExhibit({ total = 0, withAIO = 0, withSources = 0, wavesCited = 0 }) {
   if (total === 0 || withAIO === 0) return null;
+  const leftOut = Math.max(0, withSources - wavesCited);
+  const unread = Math.max(0, withAIO - withSources);
+  const none = ["No AI answer", Math.max(0, total - withAIO), TONE.soft];
+  const rows = withSources > 0
+    ? [["Names Waves", wavesCited], ["Leaves us out", leftOut, TONE.bad], unread > 0 && ["Not read", unread, TONE.soft], none]
+    : [["AI answer", withAIO], none];
   return (
-    <Exhibit className="mb-5" label="AI answers" headline={aiAnswersHeadline({ named: wavesCited, leftOut })}>
-      <BarRows rows={counted([["Names Waves", wavesCited], ["Leaves us out", leftOut, TONE.bad], ["No answer read", Math.max(0, total - withAIO), TONE.soft]])} />
+    <Exhibit label="AI answers" headline={aiAnswersHeadline({ named: wavesCited, leftOut, shown: withAIO, total })}>
+      <BarRows rows={counted(rows.filter(Boolean))} />
     </Exhibit>
   );
 }
@@ -67,7 +73,7 @@ export function GoogleCharts({ positions, up, down }) {
     load();
   }, [load]);
   return (
-    <div className="mb-5 space-y-3">
+    <div className="space-y-3">
       {failed && <ActionFeedback error onRetry={load}>Google clicks could not be loaded.</ActionFeedback>}
       <ChartSlides label="Google charts">
         <RankingsExhibit positions={positions} up={up} down={down} />
