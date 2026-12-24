@@ -56,13 +56,13 @@ describe('a physical count', () => {
 
   // Owner 2026-12-24 "switch into blocks": counted in blocks, saved in the pounds the stock is kept in.
   it('counts bait in blocks and saves pounds', async () => {
-    product = { ...product, inventoryOnHand: 4.25, inventoryUnit: 'lb', unitWeightOz: 1, lowStockThreshold: 1 };
+    product = { ...product, inventoryOnHand: 4.25, inventoryUnit: 'lb', unitWeightOz: 1, rateUnit: 'oz', lowStockThreshold: 1 };
     const showToast = await openProduct();
     expect(screen.getAllByText('68 blocks').length).toBeGreaterThan(0);
     expect(screen.getByText('16 blocks')).toBeInTheDocument();
     chooseCount();
     fireEvent.change(screen.getByLabelText('Counted total (blocks)'), { target: { value: '60' } });
-    expect(screen.getByText(/On hand 68 →/)).toHaveTextContent('On hand 68 → 60 blocks');
+    expect(screen.getByText(/On hand 68 →/)).toHaveTextContent(/^On hand 68 → 60 blocks$/);
     fireEvent.click(screen.getByRole('button', { name: 'Save count' }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith('Count saved'));
     expect(bodies('/adjust')[0]).toMatchObject({ movementType: 'correction', setTotal: 3.75, unit: 'lb' });
@@ -134,5 +134,41 @@ describe('a physical count', () => {
     expect(screen.getByLabelText(/^Amount/)).toHaveAttribute('inputmode', 'decimal');
     fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'correction' } });
     expect(screen.getByLabelText(/^Amount/)).not.toHaveAttribute('inputmode');
+  });
+});
+
+describe('a dry product rated in ounces', () => {
+  beforeEach(() => { Object.assign(product, { name: 'Arena 50 WDG', inventoryOnHand: 3.5709, lowStockThreshold: 0.5, inventoryUnit: 'lb', rateUnit: 'oz' }); });
+
+  it('reads in ounces, while a count is asked for, sent and saved in pounds', async () => {
+    const showToast = await openProduct();
+    expect(screen.getAllByText('57.1 oz').length).toBe(2);
+    expect(screen.getByText('8 oz')).toBeInTheDocument();
+    chooseCount();
+    fireEvent.change(screen.getByLabelText('Counted total (lb)'), { target: { value: '2.5' } });
+    expect(screen.getByText(/On hand 3.5709 →/)).toHaveTextContent('On hand 3.5709 → 2.5 lb (40 oz)');
+    fireEvent.click(screen.getByRole('button', { name: 'Save count' }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('Count saved'));
+    expect(bodies('/adjust')[0]).toMatchObject({ setTotal: 2.5, unit: 'lb' });
+  });
+
+  it('history converts each movement from the unit it was saved in', async () => {
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, opts) => String(url).endsWith('/movements') ? response({ movements: [
+      { id: 'use', movementType: 'usage', quantity: 0.125, unit: 'lb', stockBefore: 3.6959, stockAfter: 3.5709 },
+      { id: 'first-count', movementType: 'correction', quantity: 20, unit: 'oz', stockBefore: 0, stockAfter: 20 },
+    ] }) : answer(url, opts));
+    await openProduct();
+    expect(await screen.findByText('-2 oz')).toBeInTheDocument();
+    expect(screen.getByText('59.1 → 57.1')).toBeInTheDocument();
+    expect(screen.getByText('+20 oz')).toBeInTheDocument();
+    expect(screen.getByText('0 → 20')).toBeInTheDocument();
+  });
+
+  it('the edit form names the pounds its boxes hold', async () => {
+    await openProduct();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByLabelText('On hand (lb)')).toHaveValue(3.5709);
+    expect(screen.getByLabelText('Low at (lb)')).toHaveValue(0.5);
   });
 });

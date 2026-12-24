@@ -29,6 +29,7 @@ import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { ItemAskList, NO_ASK, useAskToAdd } from "./InventoryItemAsks";
 import { OrderAddCard } from "./InventoryOrderSection";
+import MissedStockTab from "./InventoryMissedStock";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
 import { MappingTab, PriceChangeCard, useVendorPriceUpdates, VendorPriceUpdates, VendorsTab } from "./InventoryVendorsSection";
 import "./inventoryCompact.css";
@@ -50,6 +51,7 @@ import {
   unitText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
+import { readStock } from "../../lib/dry-ounces";
 import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
 import ProductStockPanel from "./ProductStockPanel";
 import { blocksPerStockUnit, shownStock, storedStock } from "../../lib/bait-blocks";
@@ -138,7 +140,7 @@ const TAB_GROUPS = [
     key: "planning",
     label: "Planning",
     Icon: ShoppingCart,
-    tabs: ["forecast", "limits", "unit-review"],
+    tabs: ["forecast", "missed-stock", "limits", "unit-review"],
   },
   {
     key: "content",
@@ -182,6 +184,10 @@ const LEAF_META = {
     label: "Limits",
     heading: "Reorder Limits",
     Icon: ShoppingCart,
+  },
+  "missed-stock": {
+    label: "Missed",
+    Icon: ClipboardList,
   },
   "unit-review": {
     label: "Units",
@@ -236,6 +242,8 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   // Unit review exists to fix inventory units (POST .../unit-review/:id/fix is
   // admin-only): a technician tab that could only ever 403 on its one action.
   "unit-review",
+  // Names customers (GET /missed-stock is requireAdmin).
+  "missed-stock",
   // Suggested reorder limits: the read and the save (PUT /:id) are owner-only.
   "limits",
 ]);
@@ -274,6 +282,7 @@ const PLAIN_TABS = {
   "price-match": PriceMatchPage,
   approvals: ApprovalsSection,
   limits: ReorderLimitsTab,
+  "missed-stock": MissedStockTab,
   "unit-review": UnitReviewTab,
 };
 // The tab this role may open; anything else opens Products.
@@ -596,7 +605,7 @@ function LawnFactsTab({ showToast }) {
                   </TD>
                   <TD data-label="Product">
                     {row.product ? (
-                      <BesideProductPhoto productId={row.product.id}>
+                      <BesideProductPhoto productId={row.product.id} enlarge={row.product.name}>
                         <div className="font-medium text-zinc-900">
                           {row.product.name}
                         </div>
@@ -1034,7 +1043,7 @@ function WaveGuardForecastTab({
               {products.map((product) => (
                 <TR key={product.productId}>
                   <TD>
-                    <BesideProductPhoto productId={product.productId}>
+                    <BesideProductPhoto productId={product.productId} enlarge={product.productName}>
                       <strong>{product.productName}</strong>
                       <div className="text-ink-secondary text-ui-body">{product.category || "Product"}</div>
                     </BesideProductPhoto>
@@ -1194,7 +1203,7 @@ function ReorderLimitRow({ row, saving, onUse }) {
   return (
     <TR>
       <TD>
-        <BesideProductPhoto productId={row.productId}>
+        <BesideProductPhoto productId={row.productId} enlarge={row.name}>
           <strong>{row.name}</strong>
           <div className="text-ink-secondary text-ui-body">
             {row.vendor ? <BrandName name={row.vendor} /> : "No vendor"}
@@ -1439,7 +1448,7 @@ function UnitReviewTab({ showToast }) {
                   return (
                     <TR key={product.id}>
                       <TD>
-                        <BesideProductPhoto productId={product.id}>
+                        <BesideProductPhoto productId={product.id} enlarge={product.name}>
                           <strong>{product.name}</strong>
                           <div className="text-ink-secondary text-ui-body">{product.category || "Product"} · {product.formulation || "unspecified"}</div>
                         </BesideProductPhoto>
@@ -1500,7 +1509,7 @@ function UnitReviewTab({ showToast }) {
                   key={row.productId}
                   className="text-ink-secondary text-ui-body mb-[8px]"
                 >
-                  <BesideProductPhoto productId={row.productId}>
+                  <BesideProductPhoto productId={row.productId} enlarge={row.productName}>
                     <strong className="text-zinc-900">{row.productName}</strong>:{" "}
                     {row.unconvertedDemand} {unitText(row.demandUnit) || "unknown unit"}{" "}
                     could not convert to {unitText(row.inventoryUnit) || "inventory unit"}{" "}
@@ -2651,7 +2660,7 @@ function VendorPriceRow({ vp }) {
 }
 
 function ProductFacts({ product }) {
-  const low = shownStock(product, product.lowStockThreshold);
+  const low = readStock(product, product.lowStockThreshold);
   const facts = [
     ["Full name", product.displayName && product.name],
     ["Formulation", product.formulation],
@@ -2696,7 +2705,7 @@ function PhotoEditor({ product, showToast, onInventoryChanged }) {
   };
   return (
     <div className="flex items-center gap-3 pb-3">
-      <ProductPhoto url={product.photoUrl} size={72} />
+      <ProductPhoto url={product.photoUrl} size={72} enlarge={product.name} />
       <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={savePhoto} aria-label={`Photo of ${product.name}`} className="hidden" />
       <Button onClick={() => input.current?.click()} disabled={saving}>
         {saving ? "Saving…" : product.photoUrl ? "Replace photo" : "Add photo"}
@@ -2729,7 +2738,7 @@ function ExpandedProduct({
   return (
     <div className="p-3">
       <ProductFacts product={product} />
-      {canAuthor ? <PhotoEditor {...shared} /> : <ProductPhoto url={product.photoUrl} size={72} />}
+      {canAuthor ? <PhotoEditor {...shared} /> : <ProductPhoto url={product.photoUrl} size={72} enlarge={product.name} />}
       {canAuthor && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />

@@ -17,6 +17,7 @@ const { buildWaveGuardInventoryForecast, forecastForTechnician, DEFAULT_FORECAST
 const { passwordWriteAction, vendorCredentialKey, encryptedPasswordRaw } = require('../services/vendor-credentials');
 const {
   normalizeInventoryUnit,
+  productRateUnit,
   unitDefinition,
 } = require('../services/inventory-units');
 const { applyInventoryUnitFix, looksLiquidProduct } = require('../services/inventory-unit-review');
@@ -724,7 +725,7 @@ function mapProduct(product, vendorPricing = []) {
     costPerUnit: product.cost_per_unit != null ? parseFloat(product.cost_per_unit) : null,
     costUnit: product.cost_unit || null,
     unitSizeOz: product.unit_size_oz || null, unitWeightOz: numberOrNull(product.unit_weight_oz),
-    unitType: product.unit_type || null,
+    unitType: product.unit_type || null, rateUnit: productRateUnit(product),
     monthlyCost: product.monthly_cost_estimate || null,
     inventoryOnHand,
     inventoryUnit: product.inventory_unit || null,
@@ -3155,6 +3156,13 @@ router.post('/waveguard-forecast/:productId/restock-request', async (req, res, n
     if (err.code === '23514') return res.status(400).json({ error: 'Invalid priority or request status' });
     next(err);
   }
+});
+
+// GET /missed-stock — finished visits' product lines that did not come off stock. Owner-only: it names customers.
+router.get('/missed-stock', async (req, res, next) => {
+  try {
+    res.json(await require('../services/missed-stock').listMissedStock());
+  } catch (err) { next(err); }
 });
 
 // GET /unit-review — products and forecast rows with inventory unit issues.

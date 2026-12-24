@@ -8,6 +8,7 @@ import { Button, Field, Input, Select } from "../../components/ui";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
 import { shownStock, storedStock } from "../../lib/bait-blocks";
 import { formatETDate } from "../../lib/timezone";
+import { readStock, stockInOunces } from "../../lib/dry-ounces";
 import { DetailSection, LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
 
 // One key per draft: the server applies a draft once, so a repeat send (a
@@ -114,6 +115,7 @@ function StockAdjustment({ product, showToast, onSaved }) {
         {after != null && (
           <div className="col-span-full text-ui-body u-nums">
             On hand {onHand ?? 0} → <strong>{after}</strong> {unitText(stockUnit || draft.unit)}
+            {stockInOunces(product, after) != null && ` (${stockInOunces(product, after)} oz)`}
           </div>
         )}
         <Field label="Lot number"><Input value={draft.lotNumber} onChange={set("lotNumber")} /></Field>
@@ -131,9 +133,9 @@ const movementLabel = (type) =>
   type === "damaged_lost" ? "Damaged/Lost" : String(type || "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
 // Read in the movement's own unit: the product's stock unit can have changed since.
-const shownThen = (movement, product, amount) => shownStock({ ...product, inventoryUnit: movement.unit }, amount);
+const shownThen = (movement, product, amount) => readStock({ ...product, inventoryUnit: movement.unit }, amount);
 
-// The amount as it was recorded, signed by what it did to the stock. A use
+// The amount, signed by what it did to the stock. A use
 // recorded after a later count leaves the stock alone, so it carries no sign.
 function movementAmount(movement, product) {
   const { stockBefore, stockAfter: left } = movement;

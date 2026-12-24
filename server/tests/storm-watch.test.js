@@ -110,7 +110,7 @@ describe('storm-watch sweep', () => {
     await StormWatch.sweep(NOON_ET);
     const { message } = notifInsert.mock.calls[0][0];
     expect(PushService.sendToAdminUser.mock.calls).toEqual([['tech-1', {
-      title: 'Storm near your next stop', body: message, url: '/admin/today', tag: 'storm_watch_alert:svc-1', expiresAt: expect.any(String),
+      title: 'Storm near your next stop', body: message, url: '/admin/dispatch?tab=schedule&notices=1', tag: 'storm_watch_alert:svc-1', expiresAt: expect.any(String),
     }]]);
     // A phone that was off never gets an old forecast: the banner lives two hours.
     const lifeMin = (Date.parse(PushService.sendToAdminUser.mock.calls[0][1].expiresAt) - Date.now()) / 60000;

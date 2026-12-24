@@ -4,7 +4,7 @@
 // to keep god-file growth minimal and avoid complexity bumps in legacy components.
 
 import React from 'react';
-import { pestFeetInUse, pestTankPatches, productSizingBadge, topchoiceLimitNote } from '../../lib/fast-complete-dosage';
+import { pestFeetInUse, pestGallonsPatches, pestTankPatches, pestTankRows, productSizingBadge, topchoiceLimitNote } from '../../lib/fast-complete-dosage';
 import { gallonsText, pestHomeSize, pickerFeet } from '../../lib/pest-tanks';
 import { amountText, hasAmount, rowAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
@@ -45,6 +45,24 @@ export function SprayGallons({ row, method, locked, onChange }) {
       {gallons && <p className="tech-visit-muted" role="status">{`${gallonsText(gallons)} = ${mixText(round3(each.amount * gallons), each.unit)}`}</p>}
     </GallonsPicker>
   );
+}
+
+const TANKS = [['taurus', 'Taurus tank: gallons sprayed?'], ['crosscheck', 'Crosscheck tank: gallons sprayed?']];
+
+/** The gallons question for the pest house mix, one for each outside tank. Not answered, the visit still closes on the planned amounts. */
+export function PestTankGallons({ rows, locked, onScale }) {
+  return TANKS.map(([tank, ask]) => {
+    const row = pestTankRows(rows, tank).find((item) => item.row.active)?.row;
+    if (!row) return null;
+    const gallons = gallonsOf(row);
+    return (
+      <section key={tank} className="tech-visit-choice-section">
+        <GallonsPicker row={row} ask={ask} planned={row.plannedGallons} locked={locked} onChange={(change) => onScale(pestGallonsPatches(rows, tank, change))}>
+          <p className="tech-visit-muted" role="status">{gallons ? rowAmountText(row) : `Planned ${gallonsText(row.plannedGallons)}. Tap what you sprayed.`}</p>
+        </GallonsPicker>
+      </section>
+    );
+  });
 }
 
 export function ProductSizingBadge({ badge }) {

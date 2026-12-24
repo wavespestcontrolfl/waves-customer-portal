@@ -2,6 +2,7 @@
 import { blockText, blocksPerStockUnit, shownStock } from "../../lib/bait-blocks";
 import { MakerName } from "../../components/admin/BrandLogo";
 import ProductPhoto from "../../components/ProductPhoto";
+import { stockInOunces } from "../../lib/dry-ounces";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, X } from "lucide-react";
 import {
@@ -66,11 +67,14 @@ export function UnitSelect({ value, ...rest }) {
 
 const AMOUNT = { type: "number", inputMode: "decimal", step: "0.0001" };
 // The form takes the place of a tall opened product, so its top can start above the screen.
-const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
+export const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
 // New product and Edit. A new product picks its default unit; a saved one shows its package size.
 // Bait blocks are counted in blocks, so their form has no stock unit to pick.
 export function ProductForm({ title, form, setForm, saving, inBlocks = false, onCancel, onSave }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  // Bait is typed in blocks. Any other amount is typed in the stock unit, whatever unit the list shows it in.
+  const amountUnit = inBlocks ? "blocks" : unitText(form.inventoryUnit);
+  const amountLabel = (label) => amountUnit ? `${label} (${amountUnit})` : label;
   const box = (key, label, input) => <Field label={label}><Input value={form[key]} onChange={set(key)} {...input} /></Field>;
   return (
     <div ref={showForm} tabIndex={-1} className="inv-product-form">
@@ -88,9 +92,9 @@ export function ProductForm({ title, form, setForm, saving, inBlocks = false, on
             </Select>
           </Field>
         ) : box("containerSize", "Size")}
-        {box("inventoryOnHand", inBlocks ? "On hand (blocks)" : "On hand", AMOUNT)}
+        {box("inventoryOnHand", amountLabel("On hand"), AMOUNT)}
         {!inBlocks && <Field label="Stock unit"><UnitSelect value={form.inventoryUnit} onChange={set("inventoryUnit")} /></Field>}
-        {box("lowStockThreshold", inBlocks ? "Low at (blocks)" : "Low at", AMOUNT)}
+        {box("lowStockThreshold", amountLabel("Low at"), AMOUNT)}
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Button variant="ghost" onClick={onCancel}>Cancel</Button>
@@ -125,6 +129,8 @@ function sizeUnit(size) {
 export const formatStockText = (p) => {
   if (blocksPerStockUnit(p)) return blockText(shownStock(p, p.inventoryOnHand ?? 0).amount);
   const amount = p.inventoryOnHand ?? 0;
+  const ounces = stockInOunces(p, amount);
+  if (ounces != null) return `${ounces} oz`;
   return `${amount} ${unitText(p.inventoryUnit || (amount === 0 && sizeUnit(p.containerSize)))}`.trim();
 };
 
@@ -133,7 +139,7 @@ export function ProductNameButton({ product, expanded, canAuthor }) {
   return (
     <div className="flex items-center gap-[10px]">
       {/* The picture's space stays when there is none, so the names line up. */}
-      <span className="w-[40px] shrink-0"><ProductPhoto url={product.photoUrl} size={40} /></span>
+      <span className="w-[40px] shrink-0"><ProductPhoto url={product.photoUrl} size={40} enlarge={label} /></span>
       <button type="button" aria-label={label} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
         <span className="inv-row-name">
           <MakerName of={product.manufacturer} product={product.name}>{label}</MakerName>

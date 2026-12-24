@@ -319,6 +319,11 @@ function requiresSqftForReportApplication(method, serviceLine = 'pest') {
   return serviceLine === 'lawn' && ['broadcast_spray', 'granular_broadcast'].includes(normalized);
 }
 
+// The technician tapped "Treated" on something the customer reported, so the visit was not one with no activity.
+function anyAskTreated(asks) {
+  return Object.values(asks?.answers || {}).some((answer) => answer?.answer === 'treated');
+}
+
 function shouldInsertNoActivityFinding({
   visitOutcome,
   observations = [],
@@ -326,11 +331,11 @@ function shouldInsertNoActivityFinding({
   recommendations = [],
   concernText = '',
   activityScore = null,
+  reserviceAsks,
 } = {}) {
   return visitOutcome === 'completed'
-    && !observations.length
-    && !formObservations.length
-    && !recommendations.length
+    && !anyAskTreated(reserviceAsks)
+    && ![...observations, ...formObservations, ...recommendations].length
     && !String(concernText || '').trim()
     // A non-zero activity rating means SOMETHING was seen — stamping "All
     // inspected zones were clear of pest activity" beside a 2/5 rating made
@@ -3103,9 +3108,11 @@ function completionStructuredObservationAllowlist({
   resolvedSpecialtyServiceKey = null,
   completionProfile = null,
 }) {
+  // A specialty lane on the lawn line (dethatching, plugging, top dressing, soil test) sends its own findings.
+  const specialtyObservations = observationsForSpecialtyService(resolvedSpecialtyServiceKey);
   const legacyObservations = reportServiceLine === 'lawn' && !typedFindingsType
-    ? LAWN_STRUCTURED_OBSERVATIONS
-    : observationsForSpecialtyService(resolvedSpecialtyServiceKey);
+    ? [...LAWN_STRUCTURED_OBSERVATIONS, ...specialtyObservations]
+    : specialtyObservations;
   const completionIdentity = `${reportServiceLine}:${typedFindingsType || 'untyped'}`;
   let routineFamily = resolvedSpecialtyServiceKey
     ? null
@@ -9335,7 +9342,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             // activityScore only arrives on typed completions (which are
             // already excluded above) — without the client rating the guard
             // never fired on ordinary visits (codex P1 #3043).
-            activityScore: activityScore ?? effectiveClientPestRating,
+            activityScore: activityScore ?? effectiveClientPestRating, reserviceAsks: reserviceAsksFrozen,
           })
         ) {
           await trx('service_findings').insert({
@@ -9558,17 +9565,17 @@ async function completeScheduledService(completionInput, packetContext = null) {
               blackoutStatus: p.blackoutStatus || null,
             });
 
-            const deduction = await deductProductInventory(trx, {
-              product,
-              productInput: p,
-              serviceProduct,
-              serviceRecord: record,
-              scheduledService: svc,
-              overCeiling,
-            });
-            inventoryDeductions.push(deduction);
+            inventoryDeductions.push(await deductProductInventory(trx, {
+              product, productInput: p, serviceProduct, serviceRecord: record, scheduledService: svc, overCeiling,
+            }));
           }
         }
+
+        // The traps a setup visit puts out have no product line (trap-stock-usage.js), so they come off stock here.
+        inventoryDeductions.push(...await require('./trap-stock-usage').takeSetupTraps(trx, {
+          isIncompleteVisit, visitPerformed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
+          deduct: deductProductInventory, serviceRecord: record, scheduledService: svc,
+        }));
 
         // 2b. FDACS compliance ledger (property_application_history) — the
         // application-record rows the DACS inspector export

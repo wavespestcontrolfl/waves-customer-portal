@@ -206,12 +206,24 @@ describe('Today on an office phone', () => {
     expect(statusWrites()).toEqual([]);
   });
 
-  it('Go marks the stop en route in one tap, and On site follows in the same spot', async () => {
+  it('Go marks the stop en route in one tap, and Close out follows in the same spot', async () => {
     appointments = [NEXT];
     renderPage({ role: 'admin' });
     fireEvent.click(await screen.findByRole('link', { name: 'Go' }));
-    expect(await screen.findByRole('button', { name: 'On site' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Close out' })).toBeVisible();
     expect(statusWrites()).toEqual([['/admin/schedule/visit-1/status', 'en_route']]);
+  });
+
+  it("Go on a person's own stop uses the route that also moves their other visits in that driveway, and reads the day again", async () => {
+    appointments = [{ ...NEXT, technicianId: 'staff-admin' }];
+    renderPage({ role: 'admin' });
+    const go = await screen.findByRole('link', { name: 'Go' });
+    const reads = () => adminFetch.mock.calls.filter(([url]) => String(url).startsWith('/admin/schedule?date=')).length;
+    const before = reads();
+    fireEvent.click(go);
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(adminFetch).toHaveBeenCalledWith('/tech/services/visit-1/en-route', { method: 'POST', keepalive: true });
+    expect(statusWrites()).toEqual([['/tech/services/visit-1/en-route', undefined]]);
   });
 
   it('asks before leaving a stop still on site, and opens Maps only once the answer is yes', async () => {
@@ -249,23 +261,13 @@ describe('Today on an office phone', () => {
     expect(document.querySelectorAll('[data-place-id]')).toHaveLength(2);
   });
 
-  it.each([['their own stop', 'staff-admin', '/tech/services/visit-1/on-site'], ["someone else's stop", 'tech-1', '/admin/schedule/visit-1/status']])(
-    'marks %s on site through its own route', async (_label, technicianId, url) => {
-      appointments = [{ ...NEXT, technicianId, status: 'en_route' }];
-      renderPage({ role: 'admin' });
-      fireEvent.click(await screen.findByRole('button', { name: 'On site' }));
-      await screen.findByRole('button', { name: 'Close out' });
-      expect(statusWrites().map(([path]) => path)).toEqual([url]);
-    });
-
-  it('keeps an On site tap made without signal and sends it later', async () => {
-    appointments = [{ ...NEXT, technicianId: 'staff-technician', status: 'en_route' }];
-    renderPage({ role: 'technician' });
-    const answer = adminFetch.getMockImplementation();
-    adminFetch.mockImplementation((url, init) => (init?.method === 'POST' ? Promise.reject(new TypeError('Failed to fetch')) : answer(url, init)));
-    fireEvent.click(await screen.findByRole('button', { name: 'On site' }));
-    expect(await screen.findByRole('button', { name: 'Close out' })).toBeVisible();
-    expect(JSON.stringify({ ...localStorage })).toContain('visit-1');
+  it.each(['admin', 'technician'])('closes out a stop still en route for %s without marking it on site first', async (role) => {
+    appointments = [{ ...NEXT, technicianId: `staff-${role}`, status: 'en_route' }];
+    renderPage({ role });
+    fireEvent.click(await screen.findByRole('button', { name: 'Close out' }));
+    expect(await screen.findByTestId(/completion-panel|detail-sheet/)).toHaveTextContent('visit-1');
+    expect(screen.queryByRole('button', { name: 'On site' })).toBeNull();
+    expect(statusWrites()).toEqual([]);
   });
 
   it('uses the day strip as the only date picker, with appointment search beside it', async () => {
