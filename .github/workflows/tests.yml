@@ -57,9 +57,10 @@ permissions:
 
 # Installs are cached between runs (2026-11-20, owner *a*): .github/actions/npm-install.
 # Kept only if 20 first-try PR runs show the median run 30 s or more faster.
-# Jest's cache folder is NOT restored: it also holds Jest's saved test times, which
-# reorder the files in each shard (slowest and last-failed first). With it, a
-# server-unit (4) worker crashed (SIGTERM near a 4 GB heap) in most runs (#8175).
+# Of Jest's cache only the prepared code is restored (.github/actions/jest-transforms).
+# NOT the rest: it holds Jest's saved test times, which reorder the files in each
+# shard (slowest and last-failed first). With them, a server-unit (4) worker
+# crashed (SIGTERM near a 4 GB heap) in most runs (#8175).
 jobs:
   # Fast diff-only scope classifier (no npm install, blobless checkout).
   # Every scope defaults to fail-open ('true' / 'full') on empty/unreadable diff,
@@ -150,6 +151,7 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+      - uses: ./.github/actions/jest-transforms
       - uses: ./.github/actions/pg-migrate-cached
         with:
           ports: '5432 5433 5434'
@@ -475,6 +477,7 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+      - uses: ./.github/actions/jest-transforms
       - uses: ./.github/actions/pg-migrate-cached
         with:
           ports: '5432 5433 5434'
@@ -874,6 +877,7 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+      - uses: ./.github/actions/jest-transforms
       - uses: ./.github/actions/pg-migrate-cached
         with:
           ports: '5432 5433'
@@ -940,6 +944,8 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+      - uses: ./.github/actions/jest-transforms
+        id: transforms
       - name: Server tests (no DB — golden masters keep in-memory semantics)
         working-directory: server
         # Recycle cumulative worker heaps between suites before V8 exhausts its limit.
@@ -962,6 +968,14 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=6144
         run: npx jest --ci --silent --maxWorkers=3 --shard=${{ matrix.shard }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
+      - name: Save Jest's prepared code (main, once a day)
+        # A PR cannot save: what it saved would only be visible to itself.
+        if: github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.transforms.outputs.save-key != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.transforms.outputs.path }}
+          key: ${{ steps.transforms.outputs.save-key }}
 
   client:
     needs: scope
