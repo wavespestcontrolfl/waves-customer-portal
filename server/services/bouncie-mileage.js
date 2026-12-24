@@ -377,7 +377,7 @@ async function vehicleForTracker(imei) {
   const assignedVehicle = equipment || (technician
     ? await db('equipment')
       .where({ assigned_to: technician.id, category: 'vehicle' })
-      .whereNot('status', 'retired')
+      .whereNotIn('status', ['retired', 'sold', 'lost'])
       .first()
     : null);
   return { technician, assignedVehicle };

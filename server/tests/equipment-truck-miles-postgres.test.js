@@ -60,6 +60,14 @@ postgres('truck miles on PostgreSQL', () => {
     expect(await milesOf(row)).toBe(50010);
   });
 
+  test('a sold or lost truck still assigned to the technician never takes the miles of the live one', async () => {
+    const assigned_to = await tech(`h-${tag}`);
+    const gone = [await truck({ assigned_to, status: 'sold' }), await truck({ assigned_to, status: 'lost' })];
+    const live = await truck({ assigned_to });
+    await mileage.saveTruckMiles([{ imei: `h-${tag}`, vin: `VINNEW${tag}`, odometer: 50020 }]);
+    expect(await Promise.all([...gone, live].map(milesOf))).toEqual([47500, 47500, 50020]);
+  });
+
   test("another car's tracker never writes on a truck with a different VIN", async () => {
     const row = await truck({ vin: `VINREAL${tag}`, assigned_to: await tech(`d-${tag}`) });
     await mileage.saveTruckMiles([{ imei: `d-${tag}`, vin: `VINOTHER${tag}`, odometer: 9 }]);
