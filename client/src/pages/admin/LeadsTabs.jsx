@@ -1536,7 +1536,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             onShowAllLeads={showAllLeads}
             onClearFilters={clearFilters}
           />
-          <LeadSpeedChart />
+          <LeadSpeedChart hidden={Boolean(filters.search.trim())} />
           <div role="status" aria-live="polite" className="text-ui-body text-ink-secondary u-nums">
             {{
               loading: "Loading leads…",

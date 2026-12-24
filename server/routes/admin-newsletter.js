@@ -24,6 +24,8 @@ const {
 } = require('../services/event-freshness');
 const { parseETDateTime, addETDays, etDateString } = require('../utils/datetime-et');
 const { computeSendRates, ratesFromTotals } = require('../services/newsletter-analytics');
+const { hasQuizToken } = require('../services/newsletter-quiz');
+const { applySubscriberSearch, applyEventSearch, scopeEventsByDate } = require('../services/newsletter-admin-search');
 const { newsletterAutoSendLive } = require('../config/feature-gates');
 const { PEST_INSIDER_TYPE } = require('../config/newsletter-types');
 const { moveIssueForSend } = require('../services/pest-insider/schedule');
@@ -66,7 +68,7 @@ router.get('/subscribers', async (req, res, next) => {
     } else if (status) {
       query.where({ status });
     }
-    if (q) query.where('email', 'ilike', `%${q}%`);
+    applySubscriberSearch(query, q);
     const rows = await query;
 
     const counts = await db('newsletter_subscribers')
@@ -86,33 +88,54 @@ router.get('/subscribers', async (req, res, next) => {
 });
 
 // POST /api/admin/newsletter/subscribers
-// Body: { email, firstName?, lastName?, source? }
+// Body: { email, firstName?, lastName?, source?, confirmResubscribe? }
 //
 // Routes through services/newsletter-subscribers.js#subscribeOrResubscribe
-// — same flow as the public signup and quote-wizard dual-write. strict=false
-// preserves the historical behavior (admin can paste anything that looks
-// vaguely like an email; the public path is stricter).
+// — same flow as the public signup and quote-wizard dual-write, with one rule
+// of its own: an address that unsubscribed comes back only when the operator
+// says so a second time (confirmResubscribe: true). Without it the answer is
+// 409 and the row is left alone.
 router.post('/subscribers', async (req, res, next) => {
   try {
-    const { email, firstName, lastName, source } = req.body;
-    const result = await subscribeOrResubscribe({
-      email,
-      firstName: firstName || null,
-      lastName: lastName || null,
-      source: source || 'admin_manual',
-      strict: false,
-      // An operator deliberately adding this address may bring a waitlist
-      // row into sends (Codex #4737 r3 P2); bulk imports never do.
-      promoteWaitlist: true,
+    const { email, firstName, lastName, source, confirmResubscribe } = req.body;
+    const lc = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const result = await db.transaction(async (trx) => {
+      // The row stays locked until the add is done, so an unsubscribe that
+      // arrives meanwhile waits for it and wins.
+      const row = lc
+        ? await trx('newsletter_subscribers').where({ email: lc }).forUpdate().first('status', 'unsubscribed_at')
+        : null;
+      if (row?.status === 'unsubscribed' && confirmResubscribe !== true) return { optedOut: row };
+      return subscribeOrResubscribe({
+        email,
+        firstName: firstName || null,
+        lastName: lastName || null,
+        source: source || 'admin_manual',
+        // An operator deliberately adding this address may bring a waitlist
+        // row into sends (Codex #4737 r3 P2); bulk imports never do.
+        promoteWaitlist: true,
+        dbh: trx,
+      });
     });
+    if (result.optedOut) {
+      return res.status(409).json({
+        error: 'This address unsubscribed.',
+        code: 'UNSUBSCRIBED',
+        unsubscribedAt: result.optedOut.unsubscribed_at,
+      });
+    }
     res.json({
       success: true,
       subscriber: result.subscriber,
+      // What the add did: created, already_active, confirmed (was pending),
+      // resubscribed (also a waitlist row brought in), skipped_inactive or
+      // already_pending.
+      action: result.action,
       resubscribed: result.action === 'resubscribed',
     });
   } catch (err) {
     if (err.code === 'EMAIL_REQUIRED' || err.code === 'INVALID_EMAIL') {
-      return res.status(400).json({ error: err.message });
+      return res.status(400).json({ error: 'Enter a valid email address.' });
     }
     next(err);
   }
@@ -132,7 +155,7 @@ router.get('/subscribers.csv', async (req, res, next) => {
     } else if (status) {
       query.where({ status });
     }
-    if (q) query.where('email', 'ilike', `%${q}%`);
+    applySubscriberSearch(query, q);
     const rows = await query;
 
     // CSV formula-injection defense: Excel / Google Sheets execute cells
@@ -282,12 +305,20 @@ router.delete('/subscribers/:subscriberId', async (req, res, next) => {
     if (!Number.isInteger(subscriberId) || subscriberId <= 0) {
       return res.status(400).json({ error: 'invalid subscriber id' });
     }
-    await db('newsletter_subscribers').where({ id: subscriberId }).update({
-      status: 'unsubscribed',
-      unsubscribed_at: new Date(),
-      updated_at: new Date(),
-    });
-    res.json({ success: true });
+    // The address the operator was looking at, when the screen sends it: an
+    // id that now belongs to another address (a customer email change moves
+    // it) is refused, never unsubscribed in its place.
+    const match = { id: subscriberId };
+    if (typeof req.body?.email === 'string') match.email = req.body.email.trim().toLowerCase();
+    // An earlier unsubscribe keeps its date, unless a public re-signup is
+    // still waiting for its click: then the date moves up, so that emailed
+    // link stops confirming (the rule every opt-out writer follows).
+    const changed = await NewsletterSubscribers.whereOptOutNeedsWrite(db('newsletter_subscribers').where(match))
+      .update({ status: 'unsubscribed', unsubscribed_at: new Date(), updated_at: new Date() });
+    if (!changed && !(await db('newsletter_subscribers').where(match).first('id'))) {
+      return res.status(409).json({ error: 'This subscriber changed. Reload the list.', code: 'SUBSCRIBER_CHANGED' });
+    }
+    res.json({ success: true, alreadyUnsubscribed: !changed });
   } catch (err) { next(err); }
 });
 
@@ -321,6 +352,7 @@ router.get('/sends', async (req, res, next) => {
         'newsletter_sends.*',
         'technicians.name as created_by_name',
         db.raw('EXISTS (?) AS has_outstanding', [outstandingExists()]),
+        db.raw('EXISTS (SELECT 1 FROM newsletter_send_deliveries d WHERE d.send_id = newsletter_sends.id) AS has_deliveries'),
       )
       .orderByRaw('COALESCE(newsletter_sends.sent_at, newsletter_sends.created_at) DESC');
     const recentRows = await listSends().limit(SENDS_LIST_LIMIT);
@@ -338,8 +370,14 @@ router.get('/sends', async (req, res, next) => {
     // Attach derived engagement rates per send so the History view renders
     // open/click/bounce/unsub/complaint rates without re-deriving the math
     // client-side.
-    const sends = rows.map((row) => ({
+    // The list never carries the two bodies (megabytes across a few dozen
+    // campaigns): History only needs to know whether one holds a quiz.
+    const sends = rows.map(({ html_body: html, text_body: text, has_deliveries: seeded, ...row }) => ({
       ...row,
+      has_quiz: hasQuizToken(html) || hasQuizToken(text),
+      // A failed or stalled campaign nobody was queued for has no list to
+      // finish: Resume mails its whole audience (prepareResumeCampaign).
+      resume_sends_to_all: ['failed', 'sending'].includes(row.status) && seeded !== true,
       rates: computeSendRates(row),
       sending_stale: NewsletterSender.sendingClaimIsStale(row),
       correctable: ['failed', 'sent'].includes(row.status) && row.has_outstanding === true,
@@ -780,9 +818,8 @@ router.get('/events/inbox', async (req, res, next) => {
     if (source_id) {
       query = query.where('e.source_id', source_id);
     }
-    if (q) {
-      query = query.where('e.title', 'ilike', `%${q}%`);
-    }
+    applyEventSearch(query, q);
+    scopeEventsByDate(query, req.query);
     if (date_from) {
       query = query.where('e.start_at', '>=', parseETDateTime(`${date_from}T00:00:00`));
     }
@@ -800,13 +837,15 @@ router.get('/events/inbox', async (req, res, next) => {
       query = query.orderByRaw('e.freshness_score DESC NULLS LAST').orderByRaw('e.start_at ASC NULLS LAST');
     }
 
-    const rows = await query.limit(limit).offset(offset);
+    // The id breaks ties, so a second page never repeats or skips a row.
+    const rows = await query.orderBy('e.id').limit(limit).offset(offset);
 
     // Status counts for filter tabs
-    const counts = await db('events_raw')
-      .select('admin_status')
+    const counts = await db('events_raw as e')
+      .modify(scopeEventsByDate, req.query)
+      .select('e.admin_status')
       .count('* as count')
-      .groupBy('admin_status');
+      .groupBy('e.admin_status');
     const byStatus = { all: 0, pending: 0, approved: 0, rejected: 0, featured: 0 };
     for (const r of counts) {
       byStatus[r.admin_status] = Number(r.count);

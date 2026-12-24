@@ -2676,7 +2676,7 @@ function ExpandedProduct({
         // The schedule's low-stock tiles show this photo too.
         ? <PhotoEditor url={product.photoUrl} name={product.name} path={`/admin/inventory/${product.id}/photo`} showToast={showToast}
           onSaved={() => { forgetProductPhotos(); onInventoryChanged?.(); }} />
-        : <ProductPhoto url={product.photoUrl} size={72} />}
+        : <ProductPhoto url={product.photoUrl} size={72} enlarge={product.name} />}
       {canAuthor && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />

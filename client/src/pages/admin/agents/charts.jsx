@@ -1,12 +1,14 @@
 // admin-ui-standard: v1
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { Button, Card, CardBody, cn } from "../../../components/ui";
+import SmoothLine from "../../../components/dashboard/SmoothLine";
 import { MEASURES, bucketLabel } from "./usage";
 
-// The Agents charts: a card with one figure, one line saying what it is, and the marks under it. Colors and motion
+// The Agents charts: a card that opens with what the chart shows (`say`), one gray line on what it is (`sub`), then the marks. Days and
+// hours are a line; things compared are bars. Colors and motion
 // are the .waves-fig rules in admin-waves.css.
 
-// Marks grow in when the card comes on screen, and again each time it is swiped back to. The figure and the labels
+// Marks grow in when the card comes on screen, and again each time it is swiped back to. The words and the labels
 // never wait for it. Reduced motion, print and old browsers get the finished chart.
 function useGrow() {
   const ref = useRef(null);
@@ -25,53 +27,36 @@ function useGrow() {
   return [ref, grow];
 }
 
-export function Fig({ name, value, note, bad = false, children }) {
+// `name` goes over the headline only where the card needs a name of its own, such as a model.
+export function Fig({ name, say, sub, bad = false, children }) {
   const [ref, grow] = useGrow();
   return (
     <div ref={ref} data-grow={grow} className="waves-fig flex w-full min-w-0">
       <Card className="w-full min-w-0"><CardBody>
-        <h3 className="m-0 text-16 font-semibold text-ink-secondary">{name}</h3>
-        <div className={cn("text-28 font-semibold leading-tight u-nums", bad ? "text-alert-fg" : "text-zinc-900")}>{value}</div>
-        <p className="m-0 mb-4 text-16 text-ink-secondary">{note}</p>
+        {name && <div className="mb-2 text-16 font-medium">{name}</div>}
+        <h3 className={cn("m-0 text-22 font-semibold leading-tight u-nums", bad ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{say}</h3>
+        <p className="m-0 mb-4 mt-1 text-14 text-ink-secondary">{sub}</p>
         {children}
       </CardBody></Card>
     </div>
   );
 }
 
-// A number over every column only while each has room for one.
-const FEW = 8;
-
-// One column per day (or hour). On calls, the red foot of a column is the calls that failed.
-export function Columns({ points, unit, measure }) {
+// How something went over days or hours. On calls, the red line is the calls that failed.
+export function Line({ points, unit, measure }) {
   const { short, format } = MEASURES[measure];
-  const most = Math.max(...points.map((p) => p[measure])) || 1;
-  const few = points.length <= FEW;
-  const label = (p, brief) => bucketLabel(p.t, unit, brief);
-  const ends = few ? points : [points[0], points.at(-1)];
   const failed = (p) => (measure === "calls" ? p.errors : 0);
   return (
-    <div>
-      <ol className={cn("waves-fig-columns", few && "waves-fig-few")}>
-        {points.map((p, i) => (
-          <li key={p.t} aria-label={`${label(p)}: ${format(p[measure])}${failed(p) ? `, ${failed(p)} failed` : ""}`}>
-            {few && <span aria-hidden="true">{short(p[measure])}</span>}
-            <i style={{ height: `${(p[measure] / most) * 82}%`, "--delay": `${Math.round((i / points.length) * 250)}ms` }}>
-              {failed(p) > 0 && <b style={{ height: `${(failed(p) / p.calls) * 100}%` }} />}
-            </i>
-          </li>
-        ))}
-      </ol>
-      <div aria-hidden="true" className={cn("flex justify-between pt-1.5 text-14 text-ink-secondary", few && "[&>span]:flex-1 [&>span]:text-center")}>
-        {ends.map((p) => <span key={p.t}>{label(p, few)}</span>)}
-      </div>
-    </div>
+    <SmoothLine points={points.map((p) => ({
+      key: p.t, value: p[measure], text: short(p[measure]), bad: failed(p), label: bucketLabel(p.t, unit, points.length <= 8), name: bucketLabel(p.t, unit),
+      spoken: `${format(p[measure])}${failed(p) ? `, ${failed(p)} failed` : ""}`,
+    }))} />
   );
 }
 
-const SHOWN = 8;
+const SHOWN = 5;
 
-// Things compared with each other, longest first; a row opens what it names. More than ten start as eight and Load.
+// Things compared with each other, longest first; a row opens what it names. More than seven start as five and Load.
 export function Bars({ rows }) {
   const [all, setAll] = useState(false);
   const shown = all || rows.length <= SHOWN + 2 ? rows : rows.slice(0, SHOWN);

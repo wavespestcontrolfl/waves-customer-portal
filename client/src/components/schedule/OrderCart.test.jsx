@@ -204,11 +204,12 @@ describe('the order cart', () => {
   it('shows the store total with Buy instead of Order, and Buy sends exactly that total', async () => {
     lines = [line('a', 'Synthetic spray')];
     // With no choice of branch the price still says which branch it is for.
-    orders = { orderStores: ['s1'], pickup: null, sent: [], quotes: { s1: { id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10058, branchId: '238' } } };
+    orders = { orderStores: ['s1'], pickup: null, sent: [], quotes: { s1: { id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10058, branchId: '238', branch: 'branch #238' } } };
     mount({ at: '/admin/schedule?cart=1' });
     const buy = await screen.findByRole('button', { name: 'Buy from North Supply for $100.58' });
     expect(screen.getByText('$100.58 with tax')).toBeTruthy();
     expect(screen.getByText('1 of 1 in stock')).toBeTruthy();
+    expect(screen.getByText('Pick up: branch #238')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Order from/ })).toBeNull();
     fireEvent.click(buy);
     fireEvent.click(buy);

@@ -56,6 +56,7 @@ const { etParts, etDateString, parseETDateTime } = require('../utils/datetime-et
 const logger = require('./logger');
 const sweep = require('./lead-reminder-sweep');
 const { isOpenLeadRow } = require('./lead-statuses');
+const { REACH_KEYS } = require('./lead-one-alert');
 
 const LABEL = 'new-lead-reminder';
 const PUSH_STAMP = 'newLeadRealertAt';
@@ -111,7 +112,8 @@ function kind() {
   const repeatForm = repeatFormClass();
   return {
     stamp: PUSH_STAMP,
-    match: [{ categories: ['new_lead'] }, { categories: repeatForm.categories, keyPrefixes: [repeatForm.prefix] }],
+    // The other "reach this lead" bells too: one may be the only bell its lead has left (lead-one-alert.js).
+    match: [{ categories: ['new_lead'] }, { categories: repeatForm.categories, keyPrefixes: [...new Set([repeatForm.prefix, ...REACH_KEYS])] }],
     // A row that rang again after its stamp is news again (lead-reminder-sweep.js candidateQuery); leadClaim decides.
     rearm: true,
   };

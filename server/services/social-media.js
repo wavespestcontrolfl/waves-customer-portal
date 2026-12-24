@@ -454,6 +454,7 @@ const PLATFORM_FLAG_MAP = {
   instagram: 'instagramEnabled',
   gbp: 'gbpEnabled',
   linkedin: 'linkedinEnabled',
+  twitter: 'twitterEnabled',
 };
 
 const PLATFORM_ENV_REQS = {
@@ -465,6 +466,7 @@ const PLATFORM_ENV_REQS = {
   instagram: ['FACEBOOK_ACCESS_TOKEN', 'FACEBOOK_PAGE_ID', 'INSTAGRAM_ACCOUNT_ID'],
   gbp: [],
   linkedin: [], // OAuth tokens live in system_settings (like GBP), not env
+  twitter: ['ZERNIO_API_KEY'], // twitter.configured, which publishToAll skips X on
 };
 
 async function assertSocialPublishingReady(platform, locationId) {

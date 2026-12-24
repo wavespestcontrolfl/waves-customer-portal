@@ -5355,6 +5355,8 @@ const SERVICE_CARD_HEADLINES = {
   rodent_bait: 'Rodent Defense by Waves — exterior stations monitored on schedule',
   palm_injection: 'Palm Care by Waves — injection care timed to your palms',
 };
+// A card with one choice does not ask the customer to pick a program.
+const HEADLINES_BY_CHOICES = { 1: { lawn_care: 'Lawn Care by Waves' } };
 
 // One-time work that belongs to a service renders INSIDE that service's box
 // (owner directive 2026-07-10: the Advance Installation lives with Termite
@@ -6110,7 +6112,7 @@ export function ServiceSection({
           // flow on phones.
           paddingRight: showTierBadge && !compactTierBadge ? 170 : 0,
         }}>
-          {SERVICE_CARD_HEADLINES[sectionSlug]
+          {{ ...SERVICE_CARD_HEADLINES, ...HEADLINES_BY_CHOICES[frequencies.length] }[sectionSlug]
             || (frozen ? 'Same protection — at today\'s price' : 'Same protection — pick the rhythm that fits your home')}
         </h2>
         {showSlider ? (

@@ -17,6 +17,7 @@ const { stampedDivergesSql } = require('../services/stamped-address');
 const CompletionRecap = require('../services/completion-recap');
 const { buildRecapVisitContext } = require('../services/recap-visit-context');
 const CompletionAttempts = require('../services/completion-attempts');
+const LinkedDayHold = require('./linked-day-hold');
 // How long a NEGATIVE pending_setup_fee marker (a completion mid-mint) stays
 // an in-flight lease that no other completion may adopt: the SAME window after
 // which the owning completion attempt itself is stale and its own retry takes
@@ -3798,7 +3799,9 @@ async function finalizePacketEffectsAttemptClaim({ lockTrx, packetEffects, attem
   }
 }
 
-async function refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput) {
+async function refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput, { linked, submittedBody }) {
+  const linkedHoldReply = linked ? null : await LinkedDayHold.heldReply(lockTrx, svc.id, submittedBody);
+  if (linkedHoldReply) return linkedHoldReply;
   const holdConflict = await refuseIfActiveStagedHold(lockTrx, svc.id, completionInput);
   if (holdConflict) return holdConflict;
   const cardHoldConflict = await refuseCloseoutSkipBeforeClaim(lockTrx, svc, completionInput);
@@ -3806,12 +3809,15 @@ async function refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, complet
   return revalidatePricingSnapshotUnderStopLock({ lockTrx, svc, idempotencyKey });
 }
 
-async function completeScheduledService(completionInput, packetContext = null) {
+// `linked` is set only by linked-day-release.js, which resumes a job held with the customer's other jobs of the day
+// (its roles: LinkedDayHold.runOf).
+async function completeScheduledService(completionInput, packetContext = null, linked = null) {
   // Internal packet context is supplied separately from the HTTP body. All
   // member writes share its OUTER transaction; no member starts post-commit
   // work until the packet's billing/delivery coordinator owns that phase.
   const packetRecords = packetContext?.phase === 'records';
   const packetEffects = packetContext?.phase === 'effects';
+  const run = LinkedDayHold.runOf(linked, packetEffects, packetRecords);
   const db = packetRecords ? packetContext.trx : require('../models/db');
   if (packetContext && (!packetContext.itemId || (!packetRecords && !packetEffects)
       || (packetRecords && (!db?.isTransaction || !Array.isArray(packetContext.uploadedPhotoRows))))) {
@@ -4608,7 +4614,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // office review with a billing hold (codex #4058 r5 P1). The pure
     // shape checks above still run: the saved form is the committed form.
     const stationProgram = TermiteStations.stationProgramForProfile(completionProfile);
-    if (!packetEffects && !stationBlanketSkip && Array.isArray(termiteStations) && termiteStations.length && stationProgram && svc.customer_id
+    if (!run.replay && !stationBlanketSkip && Array.isArray(termiteStations) && termiteStations.length && stationProgram && svc.customer_id
       && await TermiteStations.stationCapWouldOverflow(db, svc.customer_id, termiteStations, stationProgram)) {
       return ({ status: 400, body: {
         error: `this property is at the ${TermiteStations.MAX_ACTIVE_STATIONS}-station cap — remove extra pins (or retire stations) before completing`,
@@ -5181,7 +5187,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     });
     let typedDeliveryMode = deliveryPosture.typedDeliveryMode;
     let suppressTypedCustomerComms = deliveryPosture.suppressCustomerComms;
-    let effectiveSendCompletionSms = sendCompletionSms && !suppressTypedCustomerComms && !packetEffects;
+    let effectiveSendCompletionSms = sendCompletionSms && !suppressTypedCustomerComms && !run.quiet;
     // Backfill = quiet by contract: no completion SMS / report email / review
     // ask regardless of the operator toggles or the delivery posture.
     // (Re-forced after the frozen-posture re-derivation below, which could
@@ -5466,7 +5472,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const invalidStructuredObservation = formObservations.find(
       (value) => !allowedStructuredObservations.has(value),
     );
-    const invalidStructuredObservationError = invalidStructuredObservation && !packetEffects
+    const invalidStructuredObservationError = invalidStructuredObservation && !run.replay
       ? { status: 422, body: {
         error: 'A structured observation is not valid for customer report publication.',
         code: 'invalid_structured_observation',
@@ -5498,7 +5504,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           visitOutcome,
         },
       );
-    const structuredObservationConflictError = structuredObservationConflict && !packetEffects
+    const structuredObservationConflictError = structuredObservationConflict && !run.replay
       ? { status: 422, body: {
         error: structuredObservationConflict,
         code: 'conflicting_structured_observations',
@@ -5516,7 +5522,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const invalidSpecialtyArea = validateSpecialtyAreas(resolvedSpecialtyServiceKey, [...completionAreas, ...productApplicationAreas], {
       enforcePresetAreas: explicitSpecialtyLane,
     });
-    if (invalidSpecialtyArea && !packetEffects) {
+    if (invalidSpecialtyArea && !run.replay) {
       return ({ status: 422, body: { error: invalidSpecialtyArea, code: 'invalid_specialty_area' } });
     }
     // report-data treats treatmentApplied as authoritative for applicationMade,
@@ -5592,14 +5598,14 @@ async function completeScheduledService(completionInput, packetContext = null) {
           const packetCheck = await resolveLockedPacketOwnership({ lockTrx, svc, member, packetContext, packetEffects, idempotencyKey });
           if (packetCheck.conflict) return packetCheck.conflict;
           ownedPacketVisitId = packetCheck.ownedPacketVisitId;
-          const preClaimConflict = await refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput);
-          if (preClaimConflict) return preClaimConflict;
           const submittedBody = bodyAsSubmitted(completionInput.body, productIdsAsSubmitted);
+          const preClaimConflict = await refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput, { linked, submittedBody });
+          if (preClaimConflict) return preClaimConflict;
           const attemptClaim = await CompletionAttempts.claimCompletionAttempt({
             serviceId: svc.id,
             idempotencyKey,
             // Both packet phases hash what the effects resume will present.
-            requestHash: CompletionAttempts.hashCompletionRequest(packetContext
+            requestHash: run.requestHash || CompletionAttempts.hashCompletionRequest(packetContext
               ? CompletionAttempts.withoutPhotoBytes(submittedBody)
               : submittedBody),
           }, lockTrx);
@@ -5613,7 +5619,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       }
     }
     if (claim.action === 'conflict') return ({ status: claim.status, body: claim.payload });
-    if ((packetRecords && claim.action !== 'proceed') || (packetEffects && claim.action === 'proceed')) {
+    if ((packetRecords && claim.action !== 'proceed') || (run.replay && claim.action === 'proceed')) {
       return { status: 409, body: { code: 'visit_member_already_recorded', error: 'Resume the saved visit closeout.' } };
     }
     if (claim.action === 'replay') {
@@ -7383,6 +7389,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
 
         completionTimerEntriesSnapshot = null;
         let lockedIssuedInvoice = null;
+        // Finished, but with the customer's other jobs of the day still open (GATE_LINKED_JOBS_ONE_INVOICE)? Anything but
+        // a plain close-out goes out by itself.
+        run.day = await LinkedDayHold.dayToHold(svc, [
+          packetContext, linked, !visitPerformed, isIncompleteVisit, isBackfillCompletion, issuedInvoiceCloseout, systemQuietCloseout,
+          suppressTypedCustomerComms, isInternalOnlyCompletion, recapReviewOnly, invoiceAlreadySent, skipCardChargeReason, includePayLink === false,
+        ]);
         const persistRecord = async (trx) => {
           // Invoice-issued closeout: the pre-claim check above ran unlocked
           // (pre-push P1). Re-check the issued invoice HERE, locked, in the
@@ -9719,10 +9731,11 @@ async function completeScheduledService(completionInput, packetContext = null) {
             .update({ structured_notes: serializeJsonb(record.structured_notes) });
         }
 
-        // Packets keep photo identities, not retryable image bytes. Every
-        // submitted photo must therefore be durable before the record phase
-        // returns; a failed upload rolls the packet back for a complete retry.
-        if (treeShrubPhotoGateRequired || awayWatchPhotoGateRequired || (packetRecords && completionPhotos?.length)) {
+        // Packets and linked jobs keep photo identities, not retryable image
+        // bytes. Every submitted photo must therefore be durable before the
+        // record phase returns; a failed upload rolls a packet back for a
+        // complete retry.
+        if (treeShrubPhotoGateRequired || awayWatchPhotoGateRequired || (run.photosFirst && completionPhotos?.length)) {
           completionPhotoUploadResult = await uploadServicePhotoDataUrls({
             serviceRecordId: record.id,
             photos: completionPhotos,
@@ -9768,7 +9781,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           if (packetRecords && completionPhotoUploadResult.failed > 0) {
             throw packetPhotoUploadRequiredError(completionPhotoUploadResult);
           }
-          completionPhotosUploadedBeforeCommit = true;
+          completionPhotosUploadedBeforeCommit = run.photosDone(completionPhotoUploadResult);
           const photoNotes = {
             ...parseJsonObject(record.structured_notes),
             ...(treeShrubCloseoutWarnings.length ? { treeShrubCloseoutWarnings } : {}),
@@ -9990,32 +10003,22 @@ async function completeScheduledService(completionInput, packetContext = null) {
         // of replaying a partial success response.
         await CompletionAttempts.markCompletionAttemptSideEffectsPending(
           completionAttempt,
-          {
-            record,
-            deferred: packetRecords,
-            response: {
-              success: true,
-              serviceRecordId: record.id,
-              invoiceId: null,
-              invoiceTotal: null,
-            },
-          },
+          { record, deferred: packetRecords, response: { success: true, serviceRecordId: record.id, invoiceId: null, invoiceTotal: null } },
           trx
         );
+        await LinkedDayHold.hold(trx, run, { svc, record, attempt: completionAttempt, input: completionInput, body: bodyAsSubmitted(completionInput.body, productIdsAsSubmitted) });
         };
         // A savepoint's executionPromise resolves before the packet commits.
         // Pass the outer handle to the status/alert writers so their broadcasts
         // cannot escape if a later member rejects the closeout.
         if (packetRecords) await persistRecord(db);
-        else await withTrackedServicePhotoTransaction({
-          knex: db,
-          newlyUploadedObjects,
-        }, persistRecord);
+        else await withTrackedServicePhotoTransaction({ knex: db, newlyUploadedObjects }, persistRecord);
         if (packetRecords) {
           packetContext.uploadedPhotoRows.push(...preCommitCompletionPhotoRows.filter((photo) => !promotedPhotoIds.has(photo.id)));
           return { status: 202, body: { serviceRecordId: record.id } };
         }
         durableCompletionCommitted = true;
+        effectiveSendCompletionSms = effectiveSendCompletionSms && !run.quiet;
         // Owner ruling 2026-10-01: completing a street-level address hold's visit counts as confirming
         // its address — released only now that the completion is durably committed (a rejected
         // completion never approves the address) and before any customer delivery below, so the
@@ -10246,7 +10249,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           // top (typed completions), and the backfill re-force after it no
           // longer fires — every read of these flags sits below both.
           suppressTypedCustomerComms = deliveryPosture.suppressCustomerComms;
-          effectiveSendCompletionSms = sendCompletionSms && !suppressTypedCustomerComms && !packetEffects;
+          effectiveSendCompletionSms = sendCompletionSms && !suppressTypedCustomerComms && !run.quiet;
         }
       }
       // The FROZEN required-mint posture replaces the commit-time live
@@ -10505,7 +10508,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // and froze the counts on the record; the saved form the effects phase
     // replays carries no bytes, so re-uploading would fail every photo,
     // overwrite those counts and strip the typed photo summary.
-    if (packetEffects && Array.isArray(completionPhotos) && completionPhotos.length) {
+    if (run.replay && Array.isArray(completionPhotos) && completionPhotos.length) {
       completionPhotosUploadedBeforeCommit = true;
       completionPhotoUploadResult = parseJsonObject(record.structured_notes)?.completionPhotos || null;
     }
@@ -11184,7 +11187,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     if (
       reportServiceLine === 'tree_shrub'
       && !isIncompleteVisit
-      && Array.isArray(completionPhotos) && completionPhotos.length
+      && run.scoresPhotos(completionPhotos)
     ) {
       let uploadedRows = Array.isArray(preCommitCompletionPhotoRows) ? preCommitCompletionPhotoRows : [];
       // Resume recovery: on a post-commit retry the in-memory upload result is empty
@@ -11220,7 +11223,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // submitted set and the vision input loads from S3 by key. A signed
       // preview review uses the packet's server-verified original photo hash;
       // older packets without that verification still re-score the durable set.
-      const durableReplay = packetEffects && completionPhotos.every((p) => !(p && p.data));
+      const durableReplay = run.replay && completionPhotos.every((p) => !(p && p.data));
       const submitted = completionPhotos.filter((p) => p && (p.data || durableReplay));
       const scorable = submitted
         .map((p, i) => ({ p, row: rowFor(p, i) }))
@@ -11238,7 +11241,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // same count, or edited the observation copy) can't forge the HMAC, so it falls
       // back to re-scoring rather than persisting arbitrary client-supplied content.
       const reviewPhotosHash = durableReplay
-        ? packetContext.verifiedTreeShrubPhotosHash
+        ? run.photosHash(packetContext)
         : treeShrubPhotosHash(submitted.map((p) => p.data));
       const reviewSigned = reviewPhotosHash && review && review.signature
         && review.signature === treeShrubReviewSignature(reviewedRead(review), review.scoredCount, svc.id, reviewPhotosHash, review.observations);
@@ -11403,7 +11406,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // accept: fee + row prices intentionally NULL) completes UNINVOICED — flag
     // it loudly so the visit gets billed manually instead of leaking.
     // (An unpriced consultation — Waves Assessment — bills nothing by design.)
-    if (!packetEffects && (perApplicationBilling && !reviewedVisitPrice && !(invoiceAmount > 0)
+    if (!run.noBill && (perApplicationBilling && !reviewedVisitPrice && !(invoiceAmount > 0)
       && !svc.is_callback && !isAlwaysFreeServiceType(svc.service_type)
       && !require('./no-cost-visit-types').isConsultationServiceType(svc.service_type))) {
       logger.warn(`[dispatch] per-application visit ${svc.id} (customer ${svc.customer_id}) completed with no billable amount on file (no visit price, no per_application_fee — multi-service plan?) — invoice manually`);
@@ -11412,7 +11415,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // their monthly-rate fallback is suppressed (the dues number is not a
     // per-visit price — Codex r4), so an unpriced billable visit completes
     // uninvoiced and must be billed manually.
-    if (!packetEffects && (['per_visit', 'one_time'].includes(svc.cust_billing_mode || '') && !perApplicationBilling && !reviewedVisitPrice
+    if (!run.noBill && (['per_visit', 'one_time'].includes(svc.cust_billing_mode || '') && !perApplicationBilling && !reviewedVisitPrice
       && !(invoiceAmount > 0) && !svc.is_callback && !isAlwaysFreeServiceType(svc.service_type))) {
       logger.warn(`[dispatch] ${svc.cust_billing_mode} visit ${svc.id} (customer ${svc.customer_id}) completed with no billable amount on file (monthly-rate fallback suppressed for explicit non-monthly lanes) — invoice manually`);
     }
@@ -11452,9 +11455,11 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // A system quiet closeout is nobody's bill: it adopts no invoice linked
     // to the visit — one minted concurrently (queued behind this completion's
     // mint lock) belongs to whoever minted it, and is never back-linked,
-    // credited or charged here (Codex r8 P1 #5903). Same for the two
-    // lookups below.
-    if (!packetEffects && !systemQuietCloseout) {
+    // credited or charged here (Codex r8 P1 #5903).
+    const billsHere = !run.noBill && !systemQuietCloseout;
+    // Billing by this run that a report-only recap never does either.
+    const billsVisit = !run.noBill && !recapReviewOnly;
+    if (billsHere) {
       try {
         if (!recapReviewOnly) {
           const existingPaid = await db('invoices')
@@ -11495,7 +11500,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // refunded-invoice check below does. An issued-invoice closeout pins its
     // own invoice.
     let reportAfterPayHeld = null;
-    if (!packetEffects && !systemQuietCloseout && !issuedInvoiceCloseout) {
+    if (billsHere && !issuedInvoiceCloseout) {
       try {
         reportAfterPayHeld = await require('../services/invoice-issued-closeout').linkReportAfterPayHold(db, {
           visitId: svc.id, serviceRecordId: record.id, technicianId: svc.technician_id || null,
@@ -11519,7 +11524,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     let terminalCompletionInvoice = null;
     let completionLiveBesideInvoice = null;
     let completionTerminalIncludedSetupFee = false;
-    if (!packetEffects && !systemQuietCloseout) {
+    if (billsHere) {
       try {
         // Invoice-issued closeout: the invoice that triggered it IS this
         // visit's invoice — pinned by id, never "the newest linked row"
@@ -11529,11 +11534,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
         // validated live + linked before the claim and re-checked locked in
         // the record transaction; voided since → null, and no sibling row
         // stands in for it.
-        if (issuedInvoiceCloseout) {
-          existingCompletionInvoice = await completionSuppressorInvoiceLookup(db, { id: issuedInvoiceCloseout.invoiceId, scheduled_service_id: svc.id });
-        } else {
-          existingCompletionInvoice = await completionSuppressorInvoiceLookup(db, { service_record_id: record.id });
-        }
+        existingCompletionInvoice = await completionSuppressorInvoiceLookup(db, issuedInvoiceCloseout
+          ? { id: issuedInvoiceCloseout.invoiceId, scheduled_service_id: svc.id } : { service_record_id: record.id });
         // GATE_REPORT_AFTER_PAY: the held payment read above.
         if (reportAfterPayHeld) existingCompletionInvoice = reportAfterPayHeld;
         if (!existingCompletionInvoice && !issuedInvoiceCloseout) {
@@ -11590,7 +11592,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // paid. The service_record is already committed, so a failure releases
     // the attempt for resume and 503s — the same exit as a required mint
     // failure; the retry re-runs this check.
-    if (!packetEffects && (!recapReviewOnly)) {
+    if (billsVisit) {
       let refundedOnVisit = null;
       let newestLiveOnVisit = null;
       try {
@@ -11639,7 +11641,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // duplicate (see reconcileLiveVsRefunded).
       completionLiveBesideInvoice = reconciled.liveBeside;
     }
-    if (!packetEffects) {
+    if (!run.noBill) {
       try {
         if (!existingCompletionInvoice && !terminalCompletionInvoice) {
           const siblingFirstApplication = await findFirstApplicationInvoiceForEstimateService(svc, db);
@@ -11701,7 +11703,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             }
           }
         }
-        const holdExistingUnpaid = Boolean(existingCompletionInvoice) && !packetEffects && unrecordedChemicalAddOnHold
+        const holdExistingUnpaid = Boolean(existingCompletionInvoice) && !run.noBill && unrecordedChemicalAddOnHold
           && !['paid', 'prepaid'].includes(existingCompletionInvoice.status);
         if (existingCompletionInvoice) {
           invoice = existingCompletionInvoice;
@@ -11762,8 +11764,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     let unmintedSetupFeeObligation = null;
     let terminalSetupFeeNote = '';
     let setupFeeReconcileAfterCommit = false;
-    if (!packetEffects && (!recapReviewOnly
-      && svc.source_estimate_id && process.env.GATE_UNMINTED_SETUP_FEE_PARK === 'true')) {
+    if (billsVisit && svc.source_estimate_id && process.env.GATE_UNMINTED_SETUP_FEE_PARK === 'true') {
       try {
         const { findUnmintedSetupFeeObligation } = require('../services/setup-fee-obligation');
         const obligationArgs = {
@@ -12042,7 +12043,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // If the tech already minted an invoice for this visit pre-completion
     // (Charge now → Tap-to-Pay flow), reuse it instead of cutting a second one.
     let preMintedInvoice = null;
-    if (!packetEffects && !systemQuietCloseout) {
+    if (billsHere) {
       try {
         if (!recapReviewOnly) {
           // The issued invoice is pinned above (existingCompletionInvoice) —
@@ -12110,10 +12111,10 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // Default OFF = behaviour identical to before.
     // Hoisted so the terminal-invoice alert below can re-ask the SAME gate
     // with only the terminal flag cleared (deciding-reason check).
-    const unpaidPreMintedOnChemicalHold = !packetEffects && unrecordedChemicalAddOnHold && !recapReviewOnly
+    const unpaidPreMintedOnChemicalHold = billsVisit && unrecordedChemicalAddOnHold
       && Boolean(preMintedInvoice && !['paid', 'prepaid'].includes(preMintedInvoice.status));
     const unpaidExistingOnChemicalHold = unpaidPreMintedOnChemicalHold
-      || (!packetEffects && unrecordedChemicalAddOnHold && !recapReviewOnly
+      || (billsVisit && unrecordedChemicalAddOnHold
         && Boolean(existingCompletionInvoice && !['paid', 'prepaid'].includes(existingCompletionInvoice.status)));
     const completionInvoiceGateInput = {
       issuedInvoiceCloseout: neverMints,
@@ -12170,7 +12171,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       isBackfillCompletion,
       annualPrepayCovered,
     };
-    const shouldInvoice = !packetEffects && shouldAutoInvoiceCompletion(completionInvoiceGateInput);
+    const shouldInvoice = !run.noBill && shouldAutoInvoiceCompletion(completionInvoiceGateInput);
     // Shared counterfactual gate input with all three hold suppressors cleared
     // together so competing holds (e.g., chemical add-on hold + unminted setup
     // fee hold or refunded-invoice hold) cannot mutually silence office alerts.
@@ -12242,8 +12243,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // the fail-closed billing review alert here. Using the counterfactual
     // shouldAutoInvoiceCompletion check directly ensures out-of-band prepaid backfills
     // (where backfill requires a review invoice despite prepaidCovered) still alert.
-    const chemicalAddOnBillingHoldApplies = !packetEffects && unrecordedChemicalAddOnHold
-      && !recapReviewOnly && (!alreadyPaid || stampedHeldInvoiceIds.length > 0) && !autopayCoversVisit
+    const chemicalAddOnBillingHoldApplies = billsVisit && unrecordedChemicalAddOnHold
+      && (!alreadyPaid || stampedHeldInvoiceIds.length > 0) && !autopayCoversVisit
       && ((anyUnpaidHeldOnVisit && !annualPrepayCovered)
         || (!shouldInvoice && shouldAutoInvoiceCompletion(completionGateWithoutHoldSuppressors)));
     if (chemicalAddOnBillingHoldApplies) {
@@ -12286,7 +12287,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // priced add-on invoices normally — Codex round-11) means the term
     // expired and renewal hasn't happened — flag it loudly for the renewal
     // flow / manual invoicing instead of leaking a free visit.
-    if (!packetEffects && (annualPrepayBilling && !shouldInvoice && !recapReviewOnly && !prepaidCovered && !alreadyPaid
+    if (billsVisit && (annualPrepayBilling && !shouldInvoice && !prepaidCovered && !alreadyPaid
       && !svc.is_callback && !isAlwaysFreeServiceType(svc.service_type))) {
       logger.warn(`[dispatch] annual-prepay visit ${svc.id} (customer ${svc.customer_id}) completed WITHOUT prepay coverage — term expired/refunded? Renewal or manual invoice needed`);
     }
@@ -12302,7 +12303,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // (callback, always-free type, visit not performed, unpriced, no billing
     // trigger): such a visit owes nothing, so it must neither ring the
     // manual-billing bell nor expose the closeout to the alert-failure 503.
-    if (!packetEffects && (terminalCompletionInvoice && !shouldInvoice && !recapReviewOnly
+    if (billsVisit && (terminalCompletionInvoice && !shouldInvoice
       && !alreadyPaid && !prepaidCovered && !autopayCoversVisit && !preMintedInvoice && !existingCompletionInvoice
       && shouldAutoInvoiceCompletion(completionGateWithoutHoldSuppressors))) {
       logger.warn(`[dispatch] visit ${svc.id}: prior invoice ${terminalCompletionInvoice.invoice_number || terminalCompletionInvoice.id} is ${terminalCompletionInvoice.status} — NO replacement invoice minted; manual billing alert parked`);
@@ -12625,7 +12626,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const setupFeePrepaidBeside = !!(unmintedSetupFeeObligation && prepaidCovered
       && !annualPrepayCovered
       && !terminalCompletionInvoice && !recapReviewOnly);
-    if (!packetEffects && (setupFeeChargeNowBeside || setupFeePrepaidBeside
+    if (!run.noBill && (setupFeeChargeNowBeside || setupFeePrepaidBeside
       || (unmintedSetupFeeObligation && !terminalCompletionInvoice && !shouldInvoice && !recapReviewOnly
         && !alreadyPaid && !prepaidCovered && !autopayCoversVisit && !preMintedInvoice && !existingCompletionInvoice
         && shouldAutoInvoiceCompletion(completionGateWithoutHoldSuppressors)))) {
@@ -12968,7 +12969,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // billable recurring add-on must not vanish silently; the alert copy
     // tells the office to KEEP the series' price (clearing it would make
     // future occurrences complete silently with no alert — Codex r2).
-    if (!packetEffects && (!shouldInvoice && autopayCoversVisit && hasVisitPrice && !recapReviewOnly
+    if (billsVisit && (!shouldInvoice && autopayCoversVisit && hasVisitPrice
       && !alreadyPaid && !prepaidCovered && !preMintedInvoice && !existingCompletionInvoice)) {
       logger.info(`[dispatch] visit ${svc.id}: monthly membership dues cover this recurring visit — stamped estimated_price $${Number(svc.estimated_price).toFixed(2)} NOT invoiced`);
       try {
@@ -13022,7 +13023,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       if (frozenDelivery && frozenDelivery !== typedDeliveryMode) {
         typedDeliveryMode = frozenDelivery;
         suppressTypedCustomerComms = typedDeliveryMode !== 'auto_send';
-        effectiveSendCompletionSms = sendCompletionSms && !suppressTypedCustomerComms && !packetEffects;
+        effectiveSendCompletionSms = sendCompletionSms && !suppressTypedCustomerComms && !run.quiet;
       }
     }
     // Backfill (re-derived from the structured_notes freeze above, before the
@@ -13287,7 +13288,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // recap is queued behind it (an approved recap would text a second,
     // differently worded completion message). recap-delivery.js also refuses
     // the completionSmsRecapMode marker, for a row queued before completion.
-    if (!packetEffects && process.env.PEST_RECAP === 'true' && typedDeliveryMode === 'auto_send' && String(record.service_line || '').toLowerCase() === 'pest' && record.scheduled_service_id && !reserviceFixedRecap) {
+    if (!run.quiet && process.env.PEST_RECAP === 'true' && typedDeliveryMode === 'auto_send' && String(record.service_line || '').toLowerCase() === 'pest' && record.scheduled_service_id && !reserviceFixedRecap) {
       if (isBackfillCompletion) {
         logger.info(`[dispatch] backfill completion: pest recap render NOT enqueued for visit ${svc.id} — quiet closeout, nothing to approve or send`);
       } else {
@@ -14446,8 +14447,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // completion. FAIL CLOSED: if the park cannot be persisted the stamp is
     // still armed, so the completion attempt is released for resume (503)
     // rather than finalized with the fee queued behind a swallowed error.
-    if (!packetEffects && visitPerformed && require('../services/setup-fee-obligation').isPlanApplicationRow(svc) && !isIncompleteVisit && !isBackfillCompletion
-      && !recapReviewOnly && !svc.is_callback && !isAlwaysFreeServiceType(svc.service_type)) {
+    if (billsVisit && visitPerformed && require('../services/setup-fee-obligation').isPlanApplicationRow(svc) && !isIncompleteVisit && !isBackfillCompletion
+      && !svc.is_callback && !isAlwaysFreeServiceType(svc.service_type)) {
       try {
         const feeParentId = svc.recurring_parent_id || svc.id;
         const feeParent = await db('scheduled_services').where({ id: feeParentId }).first('pending_setup_fee');
@@ -14484,7 +14485,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // dues, paid or minted invoice behind it rings the office once per visit
     // (GATE_SERIES_PRICE_GUARDS; off = the two log lines above only).
     // Non-blocking: the closeout is already committed.
-    if (!packetEffects && !recapReviewOnly && !systemQuietCloseout && !isBackfillCompletion
+    if (billsVisit && !systemQuietCloseout && !isBackfillCompletion
       && !chemicalAddOnBillingHoldApplies && !prepaidReconciliationHold
       && SeriesPriceGuards.seriesPriceGuardsLive()
       && SeriesPriceGuards.unbilledCompletionAlertDue({
@@ -14508,7 +14509,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       const { reconcileCoveredVisitInvoice } = require('../services/annual-prepay-addon-billing');
       const covered = await reconcileCoveredVisitInvoice({
         svc, record, invoice, payUrl, alreadyPaid, invoiceCreated,
-        issuedInvoiceCloseout, recapReviewOnly, visitPerformed, terminalCompletionInvoice, packetEffects, invoiceLookupFailed,
+        issuedInvoiceCloseout, recapReviewOnly, visitPerformed, terminalCompletionInvoice, packetEffects: run.quiet, invoiceLookupFailed,
         unrecordedChemicalAddOnHold,
         addonBillingReview,
         heldExistingInvoice: unpaidExistingOnChemicalHold ? (preMintedInvoice || existingCompletionInvoice) : null,
@@ -14650,7 +14651,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           // re-checked against the LOCKED invoice — an invoice edit racing
           // this window must not have credit consumed past the anchor.
           ...(extendedChargeCandidate && !apptCardOneTimeCharge ? {
-            maxAuthorizedSubtotal: extendedLaneAnchor != null ? extendedLaneAnchor : 0,
+            maxAuthorizedSubtotal: extendedLaneAnchor != null ? extendedLaneAnchor + await require('./linked-day-jobs').ridersTotal(db, invoice, { noCardRequest: true }) : 0,
             requireSelfPayScheduledServiceId: svc.id,
             // Stopped-dunning honored before credit moves (pre-push P0
             // round 9) — a stop instruction must not have credit consumed
@@ -14775,7 +14776,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // receipt facts, so it must honor the same opt-outs the separate
       // receipt SMS does (preflighted here; the send itself still runs the
       // completion policy).
-      const combinedReceiptArmed = await isOptInSmsTemplateEnabled('service_complete_paid_receipt')
+      const combinedReceiptArmed = (run.bills || await isOptInSmsTemplateEnabled('service_complete_paid_receipt'))
         && await customerWantsReceiptTexts(svc.customer_id);
       try {
         const { customerOnAutopay: customerOnAutopayFresh, getChargeableAutopayMethod, isChargeableAutopayMethod } = require('../services/autopay-eligibility');
@@ -15059,7 +15060,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // (enrollPostService below). The link still never rides inside the pay-link text:
     // shouldBundleReview keeps refusing an unpaid invoice.
     const clientSuppressionBlocksReview = require('./post-visit-followup').completionReviewSuppressed(reviewSuppression, visitComposerPlan);
-    const standardRequestReview = !packetEffects && !!requestReview && !clientSuppressionBlocksReview
+    const standardRequestReview = !run.quiet && !!requestReview && !clientSuppressionBlocksReview
       && !suppressTypedCustomerComms
       // The fixed re-service text is the ONE text: no review ask rides it or
       // follows it (scope: "leave it off on re-services"). A re-service asks for
@@ -15071,7 +15072,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // A kept late-close ask (backdated closeout, GATE_REVIEW_LATE_CLOSE_ASK) reads ONLY its frozen verdict: the same answer
     // the first close made, a resumed completion restores from the record, and the paid-invoice enrollment reads. A live
     // re-check of the suppression or the re-service recap gate could not agree with it. The packet-effects guard stays.
-    const effectiveRequestReview = effectiveReviewAskDecision({ lateCloseReviewKept, packetEffects, standardRequestReview });
+    const effectiveRequestReview = effectiveReviewAskDecision({ lateCloseReviewKept, packetEffects: run.quiet, standardRequestReview });
     // NOTE: includePayLink (the "report only, no pay link" operator choice) is
     // deliberately NOT folded in here. suppressCompletionInvoiceLink also drives
     // invoicePaymentActionRequired (the mobile in-person payment sheet), so
@@ -15291,7 +15292,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // visit dated to the record's service day — so a first visit closed out
     // this way still anchors the customer's card.
     const cardMintOutcomePerformed = !['inspection_only', 'customer_declined', 'incomplete'].includes(visitOutcome);
-    if (!packetEffects && (!isInternalOnlyCompletion || issuedInvoiceCloseout) && cardMintOutcomePerformed) {
+    if (!run.quiet && (!isInternalOnlyCompletion || issuedInvoiceCloseout) && cardMintOutcomePerformed) {
       try {
         const CustomerCardService = require('../services/customer-card');
         void CustomerCardService.ensureCardForCompletion({
@@ -15502,7 +15503,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           const attempted = Number(paymentFailedSmsContext.attemptedAmount);
           const paymentFailedBody = await renderTemplate('payment_failed', {
             first_name: svc.first_name || '',
-            service_type: normalizeServiceTypeForTemplate(svc.service_type),
+            service_type: run.serviceName || normalizeServiceTypeForTemplate(svc.service_type),
             service_date: new Date().toLocaleDateString('en-US', {
               weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York',
             }),
@@ -15710,7 +15711,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // token there is nothing to email either; the retry that re-mints
     // re-enters both lanes.
     const queueServiceReportEmailIfEligible = async () => {
-      if (packetEffects) return;
+      if (run.noReportEmail) return;
       const serviceReportEmailEnabled = serviceReportV1Delivery
         ? await runtimeServiceReportFlag(
             completionInput.actor,
@@ -15764,6 +15765,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
               delayMs: emailHoldMs,
               payload: {
                 scheduled_service_id: svc.id,
+                contacts_only: run.shared, // the account holder's one email lists every report (linked-day-messages.js)
                 source: emailHoldMs ? 'dispatch_complete_held_for_grounding' : 'dispatch_complete',
                 // The delivery worker enforces grounding readiness itself for
                 // held jobs (elapsed time is not proof the settlement ran —
@@ -15825,7 +15827,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // (GitHub Codex #3745 r6 P1). Idempotent — the status check skips an
     // invoice already sent/finalized on a resumed attempt.
     const sendPayerInvoiceToApIfEligible = async () => {
-      if (packetEffects) return;
+      if (run.quiet) return;
       // Third-party Bill-To: a payer-billed auto-invoice is intentionally NOT
       // carried by the homeowner completion SMS (pay link suppressed) and is never
       // collected in person, so the homeowner channel can't finalize it. Route it
@@ -15966,7 +15968,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // The completion text was REQUESTED (operator toggle, not suppressed,
       // not a grouped stop's packet effects); its own failure or withholding
       // still sends the watering text.
-      completionTextRequested: effectiveSendCompletionSms === true,
+      completionTextRequested: (run.rides ? sendCompletionSms : effectiveSendCompletionSms) === true,
       noClaim: wateringNoClaim,
       completingTechnicianId: wateringCompletingTechId,
     }, {
@@ -16488,17 +16490,11 @@ async function completeScheduledService(completionInput, packetContext = null) {
             }
           }
         }
-        // The lawn score/tip fold-in was REMOVED 2026-08-01 (owner ruling).
-        // It appended the confirmed assessment's score line and a
-        // recommendation-derived tip — watering advice among it — to lawn
-        // completion texts, and budgeted two segments to fit them. That is the
-        // same content the synthesis lead-in carried, arriving by a second
-        // route: lawn texts still read nothing like pest, and still ran long.
-        // The score and the tip belong on the report, which the text links to.
-        // buildCompletionScoreBlock existed only to format that fold-in and had
-        // no other caller, so it is removed with it; computeAssessmentScoreParts
-        // stays — sendAssessmentNotification (unlinked assessments, manual
-        // re-send) still uses it.
+        // One text for all the linked jobs, in place of this one job's. It throws like any missing template: retryable.
+        const linkedText = await require('./linked-day-messages').combinedText({
+          run, svc, invoice, payUrl, reviewSuffix, type: sentSmsType, paidNow: autoChargedReceiptPending && await customerWantsReceiptTexts(svc.customer_id),
+        });
+        if (linkedText) ({ type: sentSmsType, body: sentSmsBody, truncated: completionSmsWasTruncated, previewAsset: serviceReportPreviewAsset } = linkedText);
         // Send-time click guard for the bundled review line: the provider
         // call below runs under the per-customer review lock, right after
         // the click check (queued completions run the same gate inside
@@ -16549,6 +16545,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           // The fixed re-service text is not a DB template: name it, so the
           // sms_log row and the office read what it really is.
           if (reserviceFixedBody) smsMetadata.templateKey = ReserviceFixedRecap.TEMPLATE_KEY;
+          if (linkedText) smsMetadata.templateKey = linkedText.templateKey;
           if (bundledReviewRequestId) smsMetadata.bundled_review_request_id = bundledReviewRequestId;
           if (serviceReportV1Delivery || String(sentSmsType || '').startsWith('service_report_v1')) {
             smsMetadata.report_template_version = 'service_report_v1';
@@ -17419,7 +17416,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // thank-you email goes out at the next 9:00 AM ET as on every credit
     // (referral-engine sendDueReferralRewardEmails, owner 2026-10-29).
     const referralVisitPerformed = closedDealVisitPerformed && (!isBackfillCompletion || !!issuedInvoiceCloseout);
-    if (referralVisitPerformed && !packetEffects) {
+    if (referralVisitPerformed && !run.referralLater) {
       try {
         const referralEngine = require('../services/referral-engine');
         await referralEngine.creditReferralOnFirstService({ customerId: svc.customer_id, serviceId: svc.id });
@@ -17570,6 +17567,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         ...(typedDeliveryMode !== 'auto_send' ? { typedDeliveryMode } : {}),
       }),
     };
+    if (run.held) return await LinkedDayHold.closed(run, { svc, attempt: completionAttempt, payload: responsePayload });
     // Refresh the stored response with the final invoice info — this is an
     // UPDATE of an already-succeeded row (set above immediately after the
     // trx commit), not a state transition.
@@ -17884,6 +17882,7 @@ module.exports.inferServiceReportApplicationMethod = inferServiceReportApplicati
 module.exports.requiresLinearFtForReportApplication = requiresLinearFtForReportApplication;
 module.exports.requiresSqftForReportApplication = requiresSqftForReportApplication;
 module.exports.isWaveGuardLawnCompletion = isWaveGuardLawnCompletion;
+module.exports.runtimeServiceReportFlag = runtimeServiceReportFlag;
 module.exports.isPestStockAdvisoryCompletion = isPestStockAdvisoryCompletion;
 module.exports.isLawnTsStockAdvisoryCompletion = isLawnTsStockAdvisoryCompletion;
 module.exports.isStockAdvisoryCompletion = isStockAdvisoryCompletion;

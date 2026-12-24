@@ -135,3 +135,23 @@ describe('a sent or saved quote never re-prices', () => {
     }
   });
 });
+
+describe('a call draft whose unit is only settled at the end', () => {
+  const { buildEngineInput } = require('../services/estimator-engine/draft-builder');
+  // The home was measured on the street address; `address` is the one the draft is written for.
+  const draftFor = (address) => {
+    const input = buildEngineInput({
+      intent: { address, services: { termite: { system: 'trelona' } } },
+      propertyFacts: { home: { value: 2000, source: 'county_assessed' }, lot: { value: 9000, source: 'county_assessed' }, propertyType: 'single_family' },
+      context: {}, lookupEnriched: { termiteBaitWalls: { ...WALLS } },
+    });
+    return generateEstimate({ ...input, services: TRELONA }).lineItems.find((line) => line.service === 'termite_bait');
+  };
+
+  test('the whole home counts on the county walls; a unit, a leading one too, never does', () => {
+    expect(draftFor('1 Test St, Bradenton, FL 34205')).toMatchObject({ perimeterSource: 'county_walls', perimeter: 300 });
+    for (const address of ['1 Test St Apt 2, Bradenton, FL 34205', '1 Test St, Unit B, Bradenton, FL 34205', 'Apt 2, 1 Test St, Bradenton, FL 34205']) {
+      expect(draftFor(address).perimeterSource).toBe('computed_from_footprint');
+    }
+  });
+});

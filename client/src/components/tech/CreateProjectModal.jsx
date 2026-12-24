@@ -12,8 +12,18 @@ import { HOLD_UNKNOWN_MESSAGE } from '../admin/CollectionHoldNotice';
 import WdoIntelligenceBar from './WdoIntelligenceBar';
 import ProjectSignStep, { heldInvoiceOffered, canEditSignStep, signStepActions } from './ProjectSignStep';
 import WdoSignaturePad from './WdoSignaturePad';
+import { OFFICIAL_FORMS, PRE_TREATMENT_CERTIFICATE_TYPE, WDO_PROJECT_TYPE } from '../../lib/officialForms';
+import useWdoLookup from '../../hooks/useWdoLookup';
+import useSavedReport from '../../hooks/useSavedReport';
 import { fdacsFormUrl, saveReportFields, saveWdoSignature, uploadPhotos } from '../../lib/projectReportSave';
-import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from '../../lib/wdoProfileToFindings';
+import { ReportBox, ReportBoxRow } from './ReportBox';
+import CertificateFields from './CertificateFields';
+import useCertificateAnswers from '../../hooks/useCertificateAnswers';
+import { certificateIssue, methodAnswer } from '../../lib/certificateAnswers';
+import { wdoAnswersLine } from '../../lib/officialFormLabels';
+import CompleteServiceContactBlock from './CompleteServiceContactBlock';
+import { VisitDetailsContext } from './FastCompleteHeaderParts';
+import { applyProfileToWdoFindings, applyHistoryToWdoFindings, applyRecordedTreatment, withPreviousTreatment } from '../../lib/wdoProfileToFindings';
 import { invoiceDeliveryNote, isDeliveryEmailUncertain, sendMayHaveGoneOut } from '../../lib/projectAutoClose';
 import {
   isWdoFieldVisible,
@@ -26,7 +36,7 @@ import PhotoPickButton from './PhotoPickButton';
 import useDictationPending from '../../hooks/dictationPending';
 import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import {
-  ActionFeedback, Button, Checkbox, Field, Input, SearchInput, Select, Sheet, SheetBody, SheetFooter, SheetHeader, UiSurface, useConfirmDialog,
+  ActionFeedback, Button, Field, Input, SearchInput, Select, Sheet, SheetBody, SheetFooter, SheetHeader, UiSurface, useConfirmDialog,
 } from '../ui';
 import {
   useCustomerCards,
@@ -35,8 +45,12 @@ import {
   isCardExpired,
 } from '../../hooks/useCustomerCards';
 
-const WDO_PROJECT_TYPE = 'wdo_inspection';
-const PRE_TREATMENT_CERTIFICATE_TYPE = 'pre_treatment_termite_certificate';
+// Tells the page behind this form to stay where it is: tapping the visit again opens the saved form here.
+const SAVED_FOR_LATER = { savedForLater: true };
+const DATE_LABELS = { [WDO_PROJECT_TYPE]: 'Inspection date', [PRE_TREATMENT_CERTIFICATE_TYPE]: 'Date of treatment' };
+const WDO_BOX_PHOTOS = {
+  live_wdo: 'wdo_evidence', wdo_evidence: 'wdo_evidence', wdo_damage: 'wdo_damage', inaccessible_areas: 'inaccessible_area', comments: 'other', recommendations: 'other',
+};
 const BANK_PAYMENT_METHOD_TYPES = new Set(['ach', 'us_bank_account', 'bank', 'bank_account']);
 // project_photos.caption is varchar(200) — a longer description (typed or
 // seeded by the prior-treatment extractor) fails the INSERT after the image
@@ -55,7 +69,6 @@ const RESULTS = 'overflow-hidden rounded-[10px] border border-solid border-zinc-
  *   onClose, onCreated         modal callbacks
  *   defaultCustomerId          pre-fill customer (e.g. from a scheduled service)
  *   defaultScheduledServiceId  link back to the scheduled visit
- *   allowAiDraft               admin-only report writer helper
  *
  * Audit focus:
  * - Photo upload pipeline: photos are attached client-side before save.
@@ -246,12 +259,10 @@ function chemistryNote(key, chemistry) {
   const notes = {
     ok: {
       concentration_pct: 'Auto-filled with the label’s standard pre-construction dilution — overtype to record a different labeled rate.',
-      gallons_applied: chemistry?.needsDepth ? chemistry.note : chemistry?.note && `Auto-calculated: ${chemistry.gallonsAutoNote}`,
     },
     not_applicable: {
       product_name: chemistry?.note,
       concentration_pct: 'Not applicable for this product — kept blank on the certificate.',
-      gallons_applied: 'Not applicable for this product — kept blank on the certificate.',
     },
   };
   return notes[chemistry?.status]?.[key];
@@ -302,6 +313,23 @@ function assertDelivered(sent, documentLabel, withInvoice = false) {
   throw new Error(`${noun} not delivered. Please retry.`);
 }
 
+// In the order fieldsSnapshot writes them, so an untouched report is not called unsaved.
+function savedReportFields(project) {
+  const findings = typeof project.findings === 'string' ? JSON.parse(project.findings) : project.findings;
+  return {
+    projectDate: dateInputValueFrom(project.project_date),
+    title: project.title || '',
+    findings: findings || {},
+    recommendations: project.recommendations || '',
+  };
+}
+
+function SavedReportNotice({ status, photos, retry }) {
+  if (status === 'failed') return <ActionFeedback error onRetry={retry}>Could not load the saved report.</ActionFeedback>;
+  if (status === 'loading') return <ActionFeedback>Loading the saved report…</ActionFeedback>;
+  return photos > 0 && <p className="m-0">{photos} photo{photos === 1 ? '' : 's'} already saved with this report.</p>;
+}
+
 // The licensee signing is the person on this phone; the server withholds an expired license number.
 function signerFrom({ applicators, sessionTechnicianId }) {
   const technician = applicators?.find(({ id }) => id === sessionTechnicianId);
@@ -332,19 +360,28 @@ function SaveFooter({ projectType, isSheet, error, saving, uploadProgress, readi
 
 // Populate the WDO contact/address fields from the selected customer. With
 // overwrite=false (on selection) only blank fields are filled so typed values
-// are preserved; the explicit "Fill from customer" button passes overwrite=true.
-function applyCustomerToWdoFindings(prev, customer, overwrite = false) {
+// are preserved.
+function applyCustomerToWdoFindings(prev, customer) {
   const address = formatCustomerAddress(customer);
   const contact = formatCustomerContact(customer);
   const structures = formatStructuresInspected(customer);
   const structureType = formatStructureType(customer);
   const next = { ...prev };
-  if (address && (overwrite || !hasMeaningfulValue(next.property_address))) next.property_address = address;
-  if (contact && (overwrite || !hasMeaningfulValue(next.requested_by))) next.requested_by = contact;
-  if (contact && (overwrite || !hasMeaningfulValue(next.report_sent_to))) next.report_sent_to = contact;
-  if (structures && (overwrite || !hasMeaningfulValue(next.structures_inspected))) next.structures_inspected = structures;
-  if (structureType && (overwrite || !hasMeaningfulValue(next.structure_type))) next.structure_type = structureType;
+  if (address && !hasMeaningfulValue(next.property_address)) next.property_address = address;
+  if (contact && !hasMeaningfulValue(next.requested_by)) next.requested_by = contact;
+  if (contact && !hasMeaningfulValue(next.report_sent_to)) next.report_sent_to = contact;
+  if (structures && !hasMeaningfulValue(next.structures_inspected)) next.structures_inspected = structures;
+  if (structureType && !hasMeaningfulValue(next.structure_type)) next.structure_type = structureType;
   return next;
+}
+
+// The visit, as the contact row of every Complete service sheet reads it.
+function headerVisit(customerId, customerName, customer, typeCfg) {
+  const { address_line1: line1, city, state, zip, phone, email } = customer || {};
+  return {
+    customerId, customerName, serviceType: typeCfg?.label, customerPhone: phone, customerEmail: email,
+    address: line1 ? { line1, city, state, zip } : formatCustomerAddress(customer),
+  };
 }
 
 // The exact field values applyCustomerToWdoFindings derives from a customer.
@@ -363,13 +400,12 @@ function customerWdoAutoFillValues(customer) {
 // Which customer-derived values did an apply ACTUALLY write? Only fields the
 // apply changed count as auto-filled — a hand-typed value the blank-only
 // apply preserved (even one that coincidentally matches the customer) must
-// stay owned by the tech, or "Change" would clear it. After an explicit
-// overwrite, any field holding the customer's value is customer-sourced.
-function recordAppliedAutoFill(prev, next, customer, { overwrite = false } = {}) {
+// stay owned by the tech, or "Change" would clear it.
+function recordAppliedAutoFill(prev, next, customer) {
   const applied = {};
   for (const [key, value] of Object.entries(customerWdoAutoFillValues(customer))) {
     if (!hasMeaningfulValue(value) || next[key] !== value) continue;
-    if (overwrite || prev[key] !== next[key]) applied[key] = value;
+    if (prev[key] !== next[key]) applied[key] = value;
   }
   return applied;
 }
@@ -380,10 +416,9 @@ function mergeSuggestionsIntoFindings(current, suggestions, overwrite = false) {
     'structures_inspected',
     'structure_type',
     'inspection_scope',
-    'previous_treatment_evidence',
     'previous_treatment_notes',
   ];
-  const next = { ...current };
+  const next = { ...withPreviousTreatment(current, suggestions?.previous_treatment_evidence) };
   for (const key of allowed) {
     const value = suggestions?.[key];
     if (!hasMeaningfulValue(value)) continue;
@@ -392,9 +427,47 @@ function mergeSuggestionsIntoFindings(current, suggestions, overwrite = false) {
   return next;
 }
 
+// The customer of a report that was not opened from a visit.
+function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, setCustomerQuery, customerResults, customerSearchFailed, onPick, onChange }) {
+  if (customerId) {
+    return (
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="m-0 text-16 font-semibold">{customerLabel || customerId}</p>
+          {typeLabel && <p className="m-0 text-ink-secondary">{typeLabel}</p>}
+        </div>
+        {onChange && <Button className="shrink-0" onClick={onChange}>Change</Button>}
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-2">
+      <Field id="create-project-customer" label="Customer" required>
+        <SearchInput aria-label="Search customers" value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} />
+      </Field>
+      {customerSearchFailed && <ActionFeedback>Couldn't search customers. Try again.</ActionFeedback>}
+      {customerResults.length > 0 && (
+        <div className={RESULTS}>
+          {renderWithDidYouMean(customerResults, (customer) => (
+            <ResultRow
+              title={formatCustomerName(customer) || formatPhone(customer.phone) || 'Unnamed customer'}
+              onPick={() => onPick(customer)}
+            >
+              {[formatCustomerName(customer) && formatPhone(customer.phone), customer.city].filter(Boolean).join(' · ')}
+            </ResultRow>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const fieldNote = (key, lookupNotes, chemistry) => lookupNotes[key] || chemistryNote(key, chemistry);
+
 export default function CreateProjectModal({
   onClose, onCreated, onPendingPhotosChange,
   defaultCustomerId, defaultScheduledServiceId,
+  resumeProjectId = null, // an official form saved for later: it opens here again
   defaultCustomerLabel,
   defaultProjectDate,
   // The linked visit's NET price (estimated_price = final price after line
@@ -406,7 +479,6 @@ export default function CreateProjectModal({
   defaultInspectionFee = '',
   defaultProjectType = '',
   allowedProjectTypes = null,
-  allowAiDraft = false,
   // Invoice delivery + project close endpoints are admin-only, so only the office
   // gets them. A technician sends the signed report alone; the office bills and closes.
   allowInvoiceCompletion = false,
@@ -424,9 +496,9 @@ export default function CreateProjectModal({
   const [confirm, confirmDialog] = useConfirmDialog();
   const isSheet = presentation === 'sheet';
   const [typesRegistry, setTypesRegistry] = useState(null);
+  const [wdoAutoLookup, setWdoAutoLookup] = useState(false);
   const [typesFailed, setTypesFailed] = useState(false);
   const [productCatalog, setProductCatalog] = useState([]);
-  const [scheduledApplicationPrefill, setScheduledApplicationPrefill] = useState(null);
   const [projectType, setProjectType] = useState(defaultProjectType || '');
   const [customerId, setCustomerId] = useState(defaultCustomerId || '');
   // Only the office can charge a saved card from here, so only the office asks for them.
@@ -490,11 +562,9 @@ export default function CreateProjectModal({
   const [findings, setFindings] = useState({});
   const [recommendations, setRecommendations] = useState('');
   const [saving, setSaving] = useState(false);
-  const [aiWriting, setAiWriting] = useState(false);
   // A mic (the recommendations box or a finding field) is recording or transcribing: its words
-  // are still on the way, so Save and AI draft wait instead of reading the fields without them.
+  // are still on the way, so Save waits instead of reading the fields without them.
   const dictationPending = useDictationPending();
-  const [aiUseComms, setAiUseComms] = useState(true);
   const [error, setError] = useState(null);
   const [createdProject, setCreatedProject] = useState(null);
   // The fields as the server last stored them; null until the first save.
@@ -520,15 +590,19 @@ export default function CreateProjectModal({
   );
   const signaturePadRef = useRef(null);
   const sendNowRef = useRef(false);
+  const treatmentAnsweredRef = useRef(Boolean(resumeProjectId)); // a saved report's answers are the licensee's
   // Invoice-first official-document completion is two durable server actions:
   // deliver the invoice with the report, then close the service.
   // Keep its own lock so no sign-step exit can unmount either request.
   const [completionBusy, setCompletionBusy] = useState(false);
   const [completionAction, setCompletionAction] = useState(null);
 
+  // What the page behind is told about a saved report that was not finished here.
+  const savedOutcome = OFFICIAL_FORMS.includes(projectType) ? SAVED_FOR_LATER : undefined;
+
   async function requestClose() {
     if (hasUnsavedEdits && !(await confirm('Discard unsaved report edits?', { confirmLabel: 'Discard' }))) return;
-    if (createdProject && onCreated) onCreated(createdProject);
+    if (createdProject && onCreated) onCreated(createdProject, savedOutcome);
     onClose?.();
   }
 
@@ -733,13 +807,11 @@ export default function CreateProjectModal({
   }, []);
 
   function restoreDraft() {
-    const d = savedDraft;
-    if (!d) return;
-    // Restored content is user content — keep the draft armed so further
-    // edits stay protected.
+    const d = savedDraft; // the button shows only while there is one
+    // Restored content is user content: it stays armed as a draft, and the lookup never changes its answers.
     userDirtyRef.current = true;
-    // Only restore the type (and its findings) if it's permitted in this modal;
-    // findings are type-specific, so drop them when the type isn't restored.
+    treatmentAnsweredRef.current = true;
+    // The findings belong to the type: both come back, or neither when this modal does not allow the type.
     const typeAllowed = d.projectType && (!allowedProjectTypes || allowedProjectTypes.includes(d.projectType));
     if (typeAllowed) {
       setProjectType(d.projectType);
@@ -759,6 +831,22 @@ export default function CreateProjectModal({
     setShowDraftPrompt(false);
   }
 
+  const savedReport = useSavedReport(resumeProjectId, {
+    onDraft: (project) => {
+      const saved = savedReportFields(project);
+      setFindings(saved.findings);
+      setProjectDate(saved.projectDate);
+      setTitle(saved.title);
+      setRecommendations(saved.recommendations);
+      setWdoPropertyProfile(project.property_profile || null);
+      setWdoHistory(project.wdo_history || null);
+      setSavedFields(JSON.stringify(saved));
+      setCreatedProject(project);
+    },
+    // It went out since the list loaded: the page behind opens it in the report editor.
+    onSent: (project) => { onCreated?.(project); onClose?.(); },
+  });
+
   const loadTypes = useCallback(async () => {
     setTypesFailed(false);
     try {
@@ -766,6 +854,7 @@ export default function CreateProjectModal({
       const d = await r.json();
       if (!r.ok || !d.types) throw new Error('no types');
       setTypesRegistry(d.types);
+      setWdoAutoLookup(Boolean(d.wdoAutoLookup));
     } catch {
       setTypesFailed(true);
     }
@@ -817,7 +906,8 @@ export default function CreateProjectModal({
     return () => { active = false; clearTimeout(t); };
   }, [serviceSearch]);
 
-  const typeCfg = typesRegistry && projectType ? typesRegistry[projectType] : null;
+  // The fields wait for a saved report: the fills below only ever write blanks, and must not run ahead of it.
+  const typeCfg = savedReport.status === 'ready' && typesRegistry && projectType ? typesRegistry[projectType] : null;
   const addressFieldKey = getProjectAddressFieldKey(typeCfg?.findingsFields);
   const typeFieldKeys = useMemo(
     () => new Set((typeCfg?.findingsFields || []).map((f) => f.key)),
@@ -919,7 +1009,6 @@ export default function CreateProjectModal({
       && defaultCustomerId
       && String(customerId) === String(defaultCustomerId);
     if (linkedCustomerIsActive) return;
-    setScheduledApplicationPrefill(null);
     const applied = scheduledApplicationAutoFillRef.current;
     if (!applied) return;
     scheduledApplicationAutoFillRef.current = null;
@@ -948,7 +1037,6 @@ export default function CreateProjectModal({
   }, [projectType, customerId, defaultCustomerId, defaultScheduledServiceId]);
 
   useEffect(() => {
-    setScheduledApplicationPrefill(null);
     if (projectType !== PRE_TREATMENT_CERTIFICATE_TYPE
       || !defaultScheduledServiceId
       || !defaultCustomerId
@@ -989,13 +1077,14 @@ export default function CreateProjectModal({
           if (prefillSqft && !hasMeaningfulValue(previous.square_footage)) {
             next.square_footage = prefillSqft;
             auto.squareFootage = prefillSqft;
+            // The estimate that gave the size says which warranty was sold.
+            next.warranty_type = previous.warranty_type || body.warrantyType || '';
             changed = true;
           }
           if (!changed) return previous;
           scheduledApplicationAutoFillRef.current = auto;
           return next;
         });
-        if (applications.length) setScheduledApplicationPrefill({ count: applications.length });
       })
       .catch(() => { /* optional convenience — manual fields remain available */ });
     return () => { cancelled = true; };
@@ -1043,7 +1132,7 @@ export default function CreateProjectModal({
     // preserved hand-typed value is never tagged auto-filled. The updater
     // stays idempotent, so a StrictMode double invocation is harmless.
     setFindings(prev => {
-      const next = applyCustomerToWdoFindings(prev, selectedCustomer, false);
+      const next = applyCustomerToWdoFindings(prev, selectedCustomer);
       wdoAutoFillRef.current = recordAppliedAutoFill(prev, next, selectedCustomer);
       return next;
     });
@@ -1216,12 +1305,31 @@ export default function CreateProjectModal({
     clearWdoFindingsFromCustomer();
   }
 
+  // Fills a blank construction and says if it did. Both fills clear a signature: it covers the answers it was given for.
+  function fillFromProperty({ propertyProfile, suggestedFindings }) {
+    if (propertyProfile) setWdoPropertyProfile(propertyProfile);
+    const found = !hasMeaningfulValue(findings.structure_type) && suggestedFindings?.structure_type;
+    if (!found) return false;
+    signaturePadRef.current?.clear();
+    applyWdoSuggestions({ structure_type: found });
+    return true;
+  }
+
+  // A past treatment on record turns "previous treatment" to Yes, unless the licensee already answered it.
+  function fillFromHistory(history) {
+    setWdoHistory(history);
+    if (treatmentAnsweredRef.current || applyRecordedTreatment(findings, history) === findings) return;
+    signaturePadRef.current?.clear();
+    setFindings((prev) => applyRecordedTreatment(prev, history));
+  }
+
   function handleFindingChange(key, value) {
     // Every field control routes here — including chips, steppers, and
     // selects, which don't bubble an input event to the container
     // listener (Codex r13 P2).
     userDirtyRef.current = true;
-    setFindings(prev => ({ ...prev, [key]: value }));
+    if (key === 'previous_treatment_evidence') treatmentAnsweredRef.current = true;
+    setFindings(prev => ({ ...prev, [key]: value, ...(isCertificate && methodAnswer(key, value)) }));
   }
 
   function handleApplicatorChange(value) {
@@ -1244,30 +1352,6 @@ export default function CreateProjectModal({
   function handleProductSelect(change) {
     userDirtyRef.current = true;
     setFindings(prev => ({ ...prev, ...productFacts(typeCfg?.findingsFields, prev, change) }));
-  }
-
-  function fillWdoAddressFromCustomer() {
-    if (!selectedCustomer) return;
-    userDirtyRef.current = true;
-    // Explicit action — overwrite address + contact fields from the customer.
-    // After an explicit replace, every field holding the customer's value IS
-    // customer-sourced, so record them all for the Change-clears map.
-    setFindings(prev => {
-      const next = applyCustomerToWdoFindings(prev, selectedCustomer, true);
-      wdoAutoFillRef.current = recordAppliedAutoFill(prev, next, selectedCustomer, { overwrite: true });
-      return next;
-    });
-  }
-
-  // Explicit "Fill from customer" for a non-WDO address field — overwrites and
-  // marks the value as auto-filled so a later customer switch still re-syncs it.
-  function fillAddressFromCustomer() {
-    if (!addressFieldKey) return;
-    const address = formatCustomerAddress(selectedCustomer);
-    if (!address) return;
-    userDirtyRef.current = true;
-    projectAddressAutoFillRef.current = { key: addressFieldKey, value: address };
-    setFindings(prev => ({ ...prev, [addressFieldKey]: address }));
   }
 
   // Called when the tech un-picks the customer ("Change"): drop the WDO fields
@@ -1341,40 +1425,6 @@ export default function CreateProjectModal({
   function applyWdoHistory(history) {
     userDirtyRef.current = true;
     setFindings(prev => applyHistoryToWdoFindings(prev, history, { overwrite: true }));
-  }
-
-  async function handleAiDraft() {
-    if (dictationPending) return setError('Finish dictating first. The words are still being typed in.');
-    if (!projectType) return setError('Pick a project type first');
-    const hasFindings = Object.values(findings).some(v => String(v || '').trim());
-    if (!hasFindings && !recommendations.trim()) return setError('Add at least one finding or quick note before drafting');
-    if (recommendations.trim() && recommendations.includes('WHAT WE INSPECTED')
-      && !(await confirm('Replace the current AI draft?', { confirmLabel: 'Replace' }))) return;
-    setAiWriting(true);
-    setError(null);
-    try {
-      const d = await adminFetch('/admin/projects/ai-write-preview', {
-        method: 'POST',
-        body: {
-          customer_id: customerId || null,
-          project_type: projectType,
-          project_date: projectDate || null,
-          findings,
-          recommendations,
-          include_communications: aiUseComms,
-        },
-      });
-      const data = await d.json();
-      if (!d.ok) throw new Error(data?.error || 'AI draft failed');
-      if (data.report) {
-        userDirtyRef.current = true;
-        setRecommendations(data.report.trim());
-      }
-    } catch (e) {
-      setError(e.message || 'AI draft failed');
-    } finally {
-      setAiWriting(false);
-    }
   }
 
   // When a tech looks up and picks a client, pull their most recent scheduled
@@ -1455,7 +1505,7 @@ export default function CreateProjectModal({
   }
 
   async function handleTreatmentPhotoExtract(file) {
-    if (!file || saving || aiWriting) return;
+    if (!file || saving) return;
     const seq = ++treatmentExtractSeqRef.current;
     const started = {
       customer: customerIdRef.current,
@@ -1649,14 +1699,14 @@ export default function CreateProjectModal({
   const handleSave = () => runSave(async () => {
     const project = await persistReport();
     if (!project) return;
-    onCreated?.(project);
+    onCreated?.(project, savedOutcome);
     onClose?.();
   });
 
   // One tap signs, saves and sends. The ink is read first, so nothing is saved under a missing signature.
   const handleSignAndSend = () => runSave(async () => {
     const isWdo = projectType === WDO_PROJECT_TYPE;
-    const issue = isWdo ? wdoSectionTwoIssueClient(findings) : '';
+    const issue = isWdo ? wdoSectionTwoIssueClient(findings) : certificateIssue(findings);
     if (issue) throw new Error(issue);
     const ink = isWdo ? signaturePadRef.current.read() : null;
     const project = await persistReport();
@@ -2011,42 +2061,71 @@ export default function CreateProjectModal({
       if (options?.completed) {
         onCreated(project, { completed: true, invoice: options.invoice || null });
       } else {
-        onCreated(project);
+        onCreated(project, savedOutcome);
       }
     }
     onClose?.();
   }
 
   // The button beside a field's label.
-  function fieldAction(key) {
-    if (projectType === WDO_PROJECT_TYPE && key === 'previous_treatment_notes') {
-      const shared = { disabled: saving || aiWriting || readingPhoto, onPick: ([file]) => handleTreatmentPhotoExtract(file) };
-      return (
-        <div className="flex gap-2">
-          <PhotoPickButton {...shared} label="Previous treatment photo, camera" camera data-wdo-prior-treatment-source="camera">{readingPhoto ? 'Reading…' : 'Camera'}</PhotoPickButton>
-          <PhotoPickButton {...shared} label="Previous treatment photo, library" data-wdo-prior-treatment-source="library">{readingPhoto ? 'Reading…' : 'Library'}</PhotoPickButton>
-        </div>
-      );
-    }
-    const [addressKey, fill] = projectType === WDO_PROJECT_TYPE
-      ? ['property_address', fillWdoAddressFromCustomer]
-      : [addressFieldKey, fillAddressFromCustomer];
-    if (key !== addressKey || !formatCustomerAddress(selectedCustomer)) return null;
-    return <Button className="shrink-0" onClick={fill}>Fill from customer</Button>;
+  // A photo taken in a box is filed under that box's subject. The previous treatment photo is also read for its details.
+  function fieldPhotos(key) {
+    const disabled = saving || readingPhoto;
+    if (isCertificate) return { disabled, onPick: (files) => files.forEach((file) => queuePhoto(file, 'other')) };
+    if (projectType !== WDO_PROJECT_TYPE) return undefined;
+    if (key === 'previous_treatment_notes') return { disabled, multiple: false, onPick: ([file]) => handleTreatmentPhotoExtract(file) };
+    const category = WDO_BOX_PHOTOS[key];
+    return category && { disabled, onPick: (files) => files.forEach((file) => queuePhoto(file, category)) };
+  }
+
+  const Row = OFFICIAL_FORMS.includes(projectType) ? ReportBoxRow : ProjectFindingRow;
+  // Opened from a visit, the customer is the visit's.
+  const visitCustomer = isSheet && defaultCustomerId;
+  const isCertificate = projectType === PRE_TREATMENT_CERTIFICATE_TYPE;
+  const looksUpItself = [wdoAutoLookup, visitCustomer, projectType === WDO_PROJECT_TYPE].every(Boolean);
+  const lookupNotes = useWdoLookup({
+    ready: [looksUpItself, savedReport.status === 'ready', !showDraftPrompt, !saving, !signStep].every(Boolean),
+    known: { profile: wdoPropertyProfile, history: wdoHistory }, onProperty: fillFromProperty, onHistory: fillFromHistory,
+    reportId: createdProject?.id, customerId, visitId: defaultScheduledServiceId, address: findings.property_address,
+  });
+  const fillsCertificate = [isCertificate, visitCustomer, savedReport.status === 'ready', !showDraftPrompt].every(Boolean);
+  useCertificateAnswers({ active: fillsCertificate, resumed: Boolean(resumeProjectId), customer: selectedCustomer, projectDate, warrantyType: findings.warranty_type, setFindings });
+  const dateBox = <Row field={{ key: 'project_date', type: 'date', label: DATE_LABELS[projectType] || 'Inspection / project date' }} id="create-project-date" value={projectDate} onChange={setProjectDate} />;
+
+  function renderField(field, previous) {
+    // The applicator is one of our licensed technicians; free text stays for when the list did not load.
+    const picksApplicator = field.key === 'applicator_name' && applicators.length > 0;
+    const photoNote = field.key === 'previous_treatment_notes' && (readingPhoto ? 'Reading the photo…' : treatmentExtract.message);
+    return (
+      <Row
+        key={field.key}
+        field={picksApplicator ? { ...field, type: 'select', options: applicatorOptions } : field}
+        previous={previous}
+        id={`create-project-${projectType}-${field.key}`}
+        photos={fieldPhotos(field.key)}
+        note={photoNote || fieldNote(field.key, lookupNotes, chemAuto)}
+        noteError={Boolean(photoNote) && treatmentExtract.status === 'error'}
+        dictationContext={{ customerId }}
+        // A name and license that match no technician show as the typed name.
+        value={(picksApplicator && selectedApplicator?.id) || findings[field.key] || ''}
+        onChange={picksApplicator ? handleApplicatorChange : (value) => handleFindingChange(field.key, value)}
+        products={productCatalog}
+        onProductSelect={handleProductSelect}
+      />
+    );
   }
 
   const heading = isSheet ? 'Complete Service Report' : 'Create Project Report';
   const readingPhoto = treatmentExtract.status === 'working';
-  const cannotSave = saving || dictationPending || readingPhoto || !projectType || !customerId;
+  const cannotSave = saving || savedReport.status !== 'ready' || dictationPending || readingPhoto || !projectType || !customerId;
   const sendActions = { card: chargeCardAndFinish, hold: sendHeldInvoiceAndFinish, invoice: () => sendInvoiceAndFinish(), report: sendReportAndFinish };
 
   return (
-    <Sheet open onClose={leave} layer={200} width="lg" ariaLabel={heading}>
+    <Sheet open onClose={leave} layer={200} width="lg" className="admin-shell-v2" ariaLabel={heading}>
       <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col text-14 text-zinc-900">
         <SheetHeader className="gap-2">
           <h2 className="m-0 min-w-0 text-18 font-semibold">{heading}</h2>
           <div className="flex shrink-0">
-            {isSheet && onViewDetails && !signStep && <Button variant="ghost" onClick={openDetails}>Details</Button>}
             <Button variant="ghost" className="!px-3" aria-label="Close" onClick={leave}><X size={20} aria-hidden="true" /></Button>
           </div>
         </SheetHeader>
@@ -2054,7 +2133,8 @@ export default function CreateProjectModal({
         <SheetBody onInput={() => { userDirtyRef.current = true; }}>
           {/* Locked from the first tap, so what is signed, saved and sent is what the form shows. */}
           <fieldset disabled={saving || Boolean(signStep)} className="m-0 grid min-w-0 grid-cols-1 content-start gap-4 border-0 p-0 disabled:pointer-events-none">
-          {showDraftPrompt && !createdProject && (
+          <SavedReportNotice {...savedReport} />
+          {showDraftPrompt && !createdProject && !resumeProjectId && (
             <div className="grid gap-3 rounded-[14px] border border-solid border-zinc-200 p-3">
               <h3 className="m-0 text-16 font-semibold">Restore saved draft?</h3>
               <p className="m-0 text-ink-secondary">
@@ -2076,36 +2156,16 @@ export default function CreateProjectModal({
               </Select>
             </Field>
           )}
-          {customerId ? (
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="m-0 text-16 font-semibold">{customerLabel || customerId}</p>
-                {typeCfg && <p className="m-0 text-ink-secondary">{typeCfg.label}</p>}
-              </div>
-              {/* Opened from a visit, the customer is the visit's. */}
-              {!(isSheet && defaultCustomerId) && !saving && !createdProject && (
-                <Button className="shrink-0" onClick={changeCustomer}>Change</Button>
-              )}
-            </div>
-          ) : (
-            <div className="grid gap-2">
-              <Field id="create-project-customer" label="Customer" required>
-                <SearchInput aria-label="Search customers" value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} />
-              </Field>
-              {customerSearchFailed && <ActionFeedback>Couldn't search customers. Try again.</ActionFeedback>}
-              {customerResults.length > 0 && (
-                <div className={RESULTS}>
-                  {renderWithDidYouMean(customerResults, (customer) => (
-                    <ResultRow
-                      title={formatCustomerName(customer) || formatPhone(customer.phone) || 'Unnamed customer'}
-                      onPick={() => pickCustomer(customer)}
-                    >
-                      {[formatCustomerName(customer) && formatPhone(customer.phone), customer.city].filter(Boolean).join(' · ')}
-                    </ResultRow>
-                  ))}
-                </div>
-              )}
-            </div>
+          {visitCustomer && (
+            <VisitDetailsContext.Provider value={{ open: onViewDetails && openDetails, disabled: saving }}>
+              <CompleteServiceContactBlock showNumber={false} service={headerVisit(customerId, customerLabel, selectedCustomer, typeCfg)} />
+            </VisitDetailsContext.Provider>
+          )}
+          {!visitCustomer && (
+            <CustomerPicker
+              {...{ customerId, customerLabel, customerQuery, setCustomerQuery, customerResults, customerSearchFailed }}
+              typeLabel={typeCfg?.label} onPick={pickCustomer} onChange={saving || createdProject ? null : changeCustomer}
+            />
           )}
 
           {typeCfg && (
@@ -2130,17 +2190,8 @@ export default function CreateProjectModal({
                   <TermiteInspectionHint query={serviceSearch} loading={serviceLoading} error={serviceSearchError} />
                 </div>
               )}
-              {/* A certificate prints this date as its date of treatment. */}
-              <Field id="create-project-date" label={projectType === PRE_TREATMENT_CERTIFICATE_TYPE ? 'Date of treatment' : 'Inspection / project date'}>
-                <Input type="date" value={projectDate} onChange={(e) => setProjectDate(e.target.value)} />
-              </Field>
-              {projectType === PRE_TREATMENT_CERTIFICATE_TYPE && scheduledApplicationPrefill?.count > 0 && (
-                <p className="m-0">
-                  <strong>{scheduledApplicationPrefill.count} planned application{scheduledApplicationPrefill.count === 1 ? '' : 's'} found on the scheduled service.</strong>{' '}
-                  Confirm the product and actual coverage before saving the certificate.
-                </p>
-              )}
-              {projectType === WDO_PROJECT_TYPE && (
+              {!isCertificate && dateBox}
+              {projectType === WDO_PROJECT_TYPE && !looksUpItself && (
                 // Keyed by customer: a lookup for the last customer's property can never land on this filing.
                 <WdoIntelligenceBar
                   key={customerId || 'none'}
@@ -2157,66 +2208,31 @@ export default function CreateProjectModal({
                   onApplyProfile={applyWdoProfile}
                   onApplyHistory={applyWdoHistory}
                   onEvidencePhotoSelected={(file) => queuePhoto(file, 'previous_treatment')}
-                  disabled={saving || aiWriting}
+                  disabled={saving}
                 />
               )}
-              {typeCfg.findingsFields
-                .filter((field) => isWdoFieldVisible(projectType, field.key, findings))
-                .map((field, index, visible) => {
-                  // The applicator is one of our licensed technicians; free text stays for when the list did not load.
-                  const picksApplicator = field.key === 'applicator_name' && applicators.length > 0;
-                  const photoNote = field.key === 'previous_treatment_notes' && treatmentExtract.message;
-                  return (
-                    <ProjectFindingRow
-                      key={field.key}
-                      field={picksApplicator ? { ...field, type: 'select', options: applicatorOptions } : field}
-                      previous={visible[index - 1]}
-                      id={`create-project-${projectType}-${field.key}`}
-                      action={fieldAction(field.key)}
-                      note={photoNote || chemistryNote(field.key, chemAuto)}
-                      noteError={Boolean(photoNote) && treatmentExtract.status === 'error'}
-                      dictationContext={{ customerId }}
-                      // A name and license that match no technician show as the typed name.
-                      value={(picksApplicator && selectedApplicator?.id) || findings[field.key] || ''}
-                      onChange={picksApplicator ? handleApplicatorChange : (value) => handleFindingChange(field.key, value)}
-                      products={productCatalog}
-                      onProductSelect={handleProductSelect}
-                    />
-                  );
-                })}
-              <div className="grid gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="ui-label" htmlFor="create-project-notes">Recommendations / notes</label>
-                  {allowAiDraft && (
-                    <Button className="shrink-0" onClick={handleAiDraft} disabled={aiWriting || saving || !projectType || dictationPending}>
-                      {aiWriting ? 'Drafting...' : 'AI draft'}
-                    </Button>
-                  )}
-                </div>
-                {allowAiDraft && (
-                  <Checkbox
-                    id="create-project-ai-comms"
-                    name="ai_include_communications"
-                    label="Include recent customer calls/texts/emails in AI draft"
-                    checked={aiUseComms}
-                    onChange={(e) => setAiUseComms(e.target.checked)}
+              {isCertificate
+                ? <CertificateFields fields={typeCfg.findingsFields} findings={findings} chemistry={chemAuto} onAnswer={handleFindingChange} dateBox={dateBox} renderBox={(field) => renderField(field, field)} />
+                : typeCfg.findingsFields
+                  .filter((field) => isWdoFieldVisible(projectType, field.key, findings))
+                  .map((field, index, visible) => renderField(field, visible[index - 1]))}
+              {(!isCertificate || recommendations) && (
+                <ReportBox id="create-project-notes" label="Recommendations">
+                  <DictationTextarea
+                    id="create-project-notes"
+                    rows={3}
+                    value={recommendations}
+                    onChange={(e) => setRecommendations(e.target.value)}
+                    dictationContext={{ customerId }}
+                    micDisabled={saving}
+                    photos={fieldPhotos('recommendations')}
+                    onDictate={(text) => {
+                      userDirtyRef.current = true;
+                      setRecommendations((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')} ${text}` : text));
+                    }}
                   />
-                )}
-                {/* The AI draft replaces this text, so the microphone stops while it runs and a late chunk is dropped. */}
-                <DictationTextarea
-                  id="create-project-notes"
-                  rows={6}
-                  value={recommendations}
-                  onChange={(e) => setRecommendations(e.target.value)}
-                  dictationContext={{ customerId }}
-                  micDisabled={aiWriting || saving}
-                  onDictate={(text) => {
-                    if (aiWriting) return;
-                    userDirtyRef.current = true;
-                    setRecommendations((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')} ${text}` : text));
-                  }}
-                />
-              </div>
+                </ReportBox>
+              )}
 
               <PhotoQueue
                 key={projectType}
@@ -2230,6 +2246,7 @@ export default function CreateProjectModal({
               {projectType === WDO_PROJECT_TYPE && (
                 <>
                   <Button onClick={previewFdacsPdf} disabled={readingPhoto || dictationPending}>Preview form</Button>
+                  <p className="m-0 text-ink-secondary">{wdoAnswersLine(findings)}</p>
                   <WdoSignaturePad projectId="new" captureRef={signaturePadRef} {...signer} />
                 </>
               )}

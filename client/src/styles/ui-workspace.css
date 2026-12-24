@@ -238,11 +238,6 @@ button.ui-mic:disabled { opacity: 0.5; cursor: not-allowed; }
 input[type="search"]:has(+ :where([data-focused-box-mic-anchor])) { padding-right: 44px !important; }
 /* Words in a multi-line box wrap before the shared mic in its corner. */
 textarea:has(+ :where([data-focused-box-mic-anchor])) { padding-right: 68px !important; }
-/* A date, time or dropdown keeps its words clear of its own mic (VoicePickers.jsx). */
-:is(input, select):has(+ :where([data-voice-pick-anchor])) { padding-right: 62px !important; }
-@media (pointer: coarse) { input:has(+ :where([data-voice-pick-anchor])) { padding-right: 40px !important; } }
-button.ui-mic.voice-pick-mic { position: absolute; z-index: 3; }
-button.ui-mic.voice-pick-mic::after { content: ""; position: absolute; inset: -8px; }
 /* The area a box's mic sits in so both scroll as one (lib/rideWithBox.js). */
 [data-box-area] { position: relative; }
 

@@ -35,7 +35,7 @@ import { SearchInput } from "../../components/ui/SearchInput";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
-import { Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Badge, Button, Card, Switch, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from "../../components/ui";
+import { ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Badge, Button, Card, Switch, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -53,18 +53,40 @@ function adminFetch(path, options = {}) {
   });
 }
 
+// Switching a sequence back on sends every step that came due while it was off,
+// on the next one-minute tick (automation-runner.js processDueSteps).
+const turnOnQuestion = (name, waiting) =>
+  `Turn on ${name}? ${waiting} ${waiting === 1 ? "person is" : "people are"} partway through it. Steps already due start sending within a minute.`;
+
+// What a test send did, from the server's answer for each step: sent, could
+// not be sent, or left out because the step has no content.
+function testSendAnswer(results = [], toEmail) {
+  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const sent = results.filter((r) => r.sent).length;
+  const failed = results.filter((r) => r.sent === false).length;
+  const empty = results.filter((r) => r.skipped).length;
+  const parts = [sent ? `Sent ${count(sent, "test email", "test emails")} to ${toEmail}.` : "Nothing was sent."];
+  if (failed) parts.push(`${count(failed, "step", "steps")} could not be sent.`);
+  if (empty) parts.push(`${count(empty, "step has", "steps have")} no content yet.`);
+  return { text: parts.join(" "), error: failed > 0 || sent === 0 };
+}
+
 export default function EmailAutomationsPanelV2() {
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [selectedKey, setSelectedKey] = useState(null);
   const [sendTemplate, setSendTemplate] = useState(null);
   const [toast, setToast] = useState("");
+  // A yes counts only for the list it was asked about.
+  const { ask, dialog } = useAdminDialogs(templates.map((t) => `${t.key}:${!!t.enabled}:${t.enrollment_counts?.active || 0}`).join("|"));
 
   const load = useCallback(() => {
     setLoading(true);
+    setLoadError(false);
     adminFetch("/admin/automations/templates")
       .then((d) => setTemplates(d.templates || []))
-      .catch((e) => setToast("Load failed: " + e.message))
+      .catch(() => setLoadError(true))
       .finally(() => setLoading(false));
   }, []);
   useEffect(() => {
@@ -72,14 +94,21 @@ export default function EmailAutomationsPanelV2() {
   }, [load]);
 
   const toggleEnabled = async (tpl) => {
+    const waiting = tpl.enrollment_counts?.active || 0;
+    setToast("");
+    if (!tpl.enabled && waiting > 0) {
+      const yes = await ask(turnOnQuestion(tpl.name, waiting), { confirmLabel: "Turn on" });
+      if (yes === null) setToast("The list changed while you were asked. Nothing was turned on.");
+      if (!yes) return;
+    }
     try {
       await adminFetch(`/admin/automations/templates/${tpl.key}`, {
         method: "PUT",
         body: JSON.stringify({ enabled: !tpl.enabled }),
       });
       load();
-    } catch (e) {
-      setToast("Toggle failed: " + e.message);
+    } catch {
+      setToast(`Could not turn ${tpl.name} ${tpl.enabled ? "off" : "on"}. Try again.`);
     }
   };
 
@@ -102,45 +131,33 @@ export default function EmailAutomationsPanelV2() {
             enrollments automatically.
           </p>{" "}
         </div>
-        {toast && <span className="text-14 text-ink-secondary">{toast}</span>}
       </div>
-      {loading ? (
-        <div className="text-14 text-ink-secondary p-6 text-center">
+      {dialog}
+      {toast && <ActionFeedback error>{toast}</ActionFeedback>}
+      {loadError && <ActionFeedback error onRetry={load}>Could not load automations.</ActionFeedback>}
+      {loading && !templates.length && (
+        <div role="status" className="text-14 text-ink-secondary p-6 text-center">
           Loading…
         </div>
-      ) : (
+      )}
+      {templates.length > 0 && (
         <Card className="p-0 overflow-hidden">
-          {" "}
           <Table layout="records">
-            {" "}
             <THead>
-              {" "}
               <TR>
-                {" "}
-                <TH>
-                  Name
-                </TH>{" "}
-                <TH>
-                  Group
-                </TH>{" "}
-                <TH>
-                  Steps
-                </TH>{" "}
-                <TH>
-                  Active
-                </TH>{" "}
-                <TH>
-                  Enabled
-                </TH>{" "}
-                <TH></TH>{" "}
-              </TR>{" "}
-            </THead>{" "}
+                <TH>Name</TH>
+                <TH>Group</TH>
+                <TH>Steps</TH>
+                <TH>Active</TH>
+                <TH>Enabled</TH>
+                <TH></TH>
+              </TR>
+            </THead>
             <TBody>
               {templates.map((t) => {
                 const activeCount = t.enrollment_counts?.active || 0;
                 return (
                   <TR key={t.key}>
-                    {" "}
                     <TD data-label="Name"><div className="min-w-0">
                       {" "}
                       <div className="text-14 font-medium text-zinc-900">
@@ -149,13 +166,13 @@ export default function EmailAutomationsPanelV2() {
                       <div className="text-14 text-ink-tertiary">
                         {t.description}
                       </div>{" "}</div>
-                    </TD>{" "}
+                    </TD>
                     <TD data-label="Group"><div className="min-w-0">
                       {" "}
                       <Badge tone="neutral">
                         {t.asm_group}
                       </Badge>{" "}</div>
-                    </TD>{" "}
+                    </TD>
                     <TD data-label="Steps"><div className="min-w-0">
                       {" "}
                       <span className="u-nums text-zinc-900 mr-2">
@@ -164,17 +181,18 @@ export default function EmailAutomationsPanelV2() {
                       {t.step_count === 0 && (
                         <Badge tone="alert">No steps — won't send</Badge>
                       )}</div>
-                    </TD>{" "}
+                    </TD>
                     <TD data-label="Active" className="u-nums text-ink-secondary">
                       {activeCount}
-                    </TD>{" "}
+                    </TD>
                     <TD data-label="Enabled"><div className="min-w-0">
                       {" "}
                       <Switch
+                        aria-label={t.name}
                         checked={!!t.enabled}
                         onChange={() => toggleEnabled(t)}
                       />{" "}</div>
-                    </TD>{" "}
+                    </TD>
                     <TD className="text-right whitespace-nowrap">
                       {" "}
                       <Button
@@ -196,12 +214,12 @@ export default function EmailAutomationsPanelV2() {
                       >
                         Edit steps
                       </Button>{" "}
-                    </TD>{" "}
+                    </TD>
                   </TR>
                 );
               })}
-            </TBody>{" "}
-          </Table>{" "}
+            </TBody>
+          </Table>
         </Card>
       )}
       {selectedKey && (
@@ -608,9 +626,10 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
   const [steps, setSteps] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [toast, setToast] = useState("");
+  const [toast, setToast] = useState(null);
   const [testEmail, setTestEmail] = useState("contact@wavespestcontrol.com");
   const [testing, setTesting] = useState(false);
+  const [adding, setAdding] = useState(false);
   // Only the newest detail request may write state, so a slow earlier
   // response can never overwrite a retry.
   const loadSeq = useRef(0);
@@ -627,8 +646,10 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
       })
       .catch((e) => {
         if (loadSeq.current !== requestId) return;
-        if (!background) setLoadError(e.message);
-        setToast("Load failed: " + e.message);
+        // A first load that fails shows the Retry state; only a refresh after
+        // a change needs its own line, so no stale one outlives a retry.
+        if (background) setToast({ text: "Could not reload the steps. Close and reopen this window.", error: true });
+        else setLoadError(e.message);
       })
       .finally(() => {
         if (loadSeq.current === requestId && !background) setLoading(false);
@@ -649,6 +670,8 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
   }, [load, onSaved]);
 
   const addStep = async () => {
+    // One step per press: a second tap while the first is saving adds nothing.
+    setAdding(true);
     try {
       await adminFetch(`/admin/automations/templates/${templateKey}/steps`, {
         method: "POST",
@@ -656,14 +679,15 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
       });
       handleStepChanged();
     } catch (e) {
-      setToast("Add failed: " + e.message);
+      setToast({ text: "Add failed: " + e.message, error: true });
     }
+    setAdding(false);
   };
 
   const sendTest = async () => {
     if (!testEmail) return;
     setTesting(true);
-    setToast("");
+    setToast(null);
     try {
       const r = await adminFetch(
         `/admin/automations/templates/${templateKey}/test`,
@@ -672,10 +696,9 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
           body: JSON.stringify({ toEmail: testEmail }),
         },
       );
-      const ok = r.results?.filter((x) => x.sent).length || 0;
-      setToast(`Test sent — ${ok}/${r.results?.length || 0} step(s) delivered`);
+      setToast(testSendAnswer(r.results, testEmail));
     } catch (e) {
-      setToast("Test failed: " + e.message);
+      setToast({ text: "Test failed: " + e.message, error: true });
     } finally {
       setTesting(false);
     }
@@ -703,9 +726,7 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
               onChanged={handleStepChanged}
             />
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-hairline border-zinc-200">
-              <Button onClick={addStep}>
-                + Add step
-              </Button>
+              <Button onClick={addStep} disabled={adding}>+ Add step</Button>
               <div className="ml-auto flex items-center gap-2">
                 <input
                   type="email"
@@ -715,15 +736,12 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
                   className="bg-white border-hairline border-zinc-300 rounded-sm py-1.5 px-2 text-14 text-zinc-900 font-mono w-56"
                   placeholder="test@wavespestcontrol.com"
                 />
-                <Button
-                  onClick={sendTest}
-                  disabled={testing || steps.length === 0}
-                >
+                <Button onClick={sendTest} disabled={testing || steps.length === 0}>
                   {testing ? "Sending…" : "Send test sequence"}
                 </Button>
               </div>
             </div>
-            {toast && <div className="text-14 text-ink-secondary">{toast}</div>}
+            {toast && <ActionFeedback error={toast.error}>{toast.text}</ActionFeedback>}
           </>
         )}
       </DialogBody>
@@ -816,7 +834,7 @@ function EditorSteps({ steps, templateKey, onChanged }) {
 
 function StepEditor({ step, stepIndex, totalSteps, templateKey, onSaved, onDeleted }) {
   const { ask, dialog } = useAdminDialogs(step.id);
-  const [delayHours, setDelayHours] = useState(step.delay_hours || 0);
+  const [delayText, setDelayText] = useState(String(step.delay_hours ?? 0));
   const [subject, setSubject] = useState(step.subject || "");
   const [previewText, setPreviewText] = useState(step.preview_text || "");
   const [htmlBody, setHtmlBody] = useState(step.html_body || "");
@@ -843,6 +861,9 @@ function StepEditor({ step, stepIndex, totalSteps, templateKey, onSaved, onDelet
   };
 
   const save = async () => {
+    // A blank box is not 0: a delay of 0 sends the step at once.
+    if (!/^\d{1,5}$/.test(delayText.trim())) return setStatus("Enter the delay in whole hours, 0 or more.");
+    const delayHours = Number(delayText);
     setSaving(true);
     setStatus("");
     try {
@@ -902,18 +923,15 @@ function StepEditor({ step, stepIndex, totalSteps, templateKey, onSaved, onDelet
   return (
     <Card className="p-4">
       {dialog}
-      {" "}
       <div className="flex items-center justify-between mb-3">
-        {" "}
         <div className="flex items-center gap-2">
-          {" "}
           <span className="text-14 font-medium text-zinc-900">
             Step {stepIndex + 1}
           </span>{" "}
           <span className="text-14 text-ink-tertiary">
             {stepIndex === 0
-              ? `Fires ${delayHours}h after enroll`
-              : `Fires ${delayHours}h after step ${stepIndex}`}
+              ? `Fires ${step.delay_hours}h after enroll`
+              : `Fires ${step.delay_hours}h after step ${stepIndex}`}
           </span>{" "}
         </div>{" "}
         <div className="flex items-center gap-2">
@@ -943,17 +961,16 @@ function StepEditor({ step, stepIndex, totalSteps, templateKey, onSaved, onDelet
         </div>{" "}
       </div>{" "}
       <div className="grid grid-cols-3 gap-3 mb-3">
-        {" "}
         <div>
-          {" "}
           <label className="block text-14 uppercase tracking-label text-ink-secondary mb-1">
             Delay (hours)
           </label>{" "}
           <input
-            type="number"
-            min="0"
-            value={delayHours}
-            onChange={(e) => setDelayHours(Number(e.target.value))}
+            type="text"
+            inputMode="numeric"
+            aria-label="Delay in hours"
+            value={delayText}
+            onChange={(e) => setDelayText(e.target.value)}
             className="w-full bg-white border-hairline border-zinc-300 rounded-sm py-1.5 px-2 text-14 text-zinc-900 font-mono"
           />{" "}
         </div>{" "}

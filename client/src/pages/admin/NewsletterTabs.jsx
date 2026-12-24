@@ -30,16 +30,13 @@ import {
   Checkbox,
   UiSurface,
 } from "../../components/ui";
-import { BarColumns, Exhibit } from "../../components/dashboard/exhibits";
+import SmoothLine from "../../components/dashboard/SmoothLine";
+import { Exhibit } from "../../components/dashboard/exhibits";
 import { MIN_BASE } from "../../lib/chartHeadlines";
 import { newsletterHeadline } from "../../lib/salesHeadlines";
 import { formatETDate } from "../../lib/timezone";
 import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-// Mirrors the server QUIZ_TOKEN_PATTERN (newsletter-quiz.js) — matches
-// {{quiz}}, {{quiz:id}}, {{quiz-text}}, {{quiz-text:id}}. Used to detect
-// whether the body already carries a quiz (one quiz per email).
-const QUIZ_TOKEN_RE = /\{\{quiz(?:-text)?(?::[a-z0-9-]+)?\}\}/i;
 function formatEtDateTime(value) {
   if (!value) return "";
   return new Date(value).toLocaleString("en-US", {
@@ -111,10 +108,17 @@ function adminFetch(path, options = {}) {
     ...options,
   }).then(async (r) => {
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data?.error || `HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(data?.error || `HTTP ${r.status}`), { status: r.status, code: data?.code, detail: data });
     return data;
   });
 }
+
+// What POST /subscribers did, by its `action`. Anything else was a plain add.
+const ADD_ANSWERS = {
+  already_active: "{email} is already subscribed.",
+  confirmed: "{email} was pending and is now subscribed.",
+  already_pending: "{email} is still pending.",
+};
 
 // ── History ────────────────────────────────────────────────────────
 
@@ -129,8 +133,8 @@ function OpenRates({ sends }) {
     .map((s) => ({ key: s.id, value: s.rates.openRate, label: formatETDate(s.sent_at, { month: "short", day: "numeric" }) }));
   if (rows.length < 3) return null;
   return (
-    <Exhibit card={false} className="border-b border-hairline border-zinc-200 p-4" label="Open rate" headline={newsletterHeadline(rows.map((row) => row.value))}>
-      <BarColumns rows={rows} format={(rate) => `${Math.round(rate * 100)}%`} />
+    <Exhibit card={false} className="border-b border-hairline border-zinc-200 p-4" headline={newsletterHeadline(rows.map((row) => row.value))}>
+      <SmoothLine points={rows.map((row) => ({ ...row, name: row.label, text: `${Math.round(row.value * 100)}%` }))} />
     </Exhibit>
   );
 }
@@ -371,9 +375,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                 : 0;
               const isAb = !!s.subject_b;
               const isOpen = expandedId === s.id;
-              const hasQuiz =
-                QUIZ_TOKEN_RE.test(s.html_body || "") ||
-                QUIZ_TOKEN_RE.test(s.text_body || "");
+              const hasQuiz = s.has_quiz === true;
               const quizIsOpen = quizOpenId === s.id;
               return (
                 <div
@@ -907,6 +909,79 @@ function subscriberQuery(filter, q, offset) {
   qs.set("offset", String(offset));
   return qs;
 }
+// The Add subscriber box. `onAdded` gets the line that says what the add did.
+function AddSubscriberDialog({ open, onClose, onAdded }) {
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState("");
+  const [adding, setAdding] = useState(false);
+  // The address the server said unsubscribed, and when: the next press of the
+  // button, for that same address, is the second yes that re-adds it.
+  const [optedOut, setOptedOut] = useState(null);
+  const inFlightRef = useRef(false);
+  const again = optedOut?.email === email;
+  const close = () => {
+    if (inFlightRef.current) return;
+    setEmail("");
+    setError("");
+    setOptedOut(null);
+    onClose();
+  };
+  const addSubscriber = async () => {
+    if (!email || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setAdding(true);
+    setError("");
+    try {
+      const { action } = await adminFetch("/admin/newsletter/subscribers", {
+        method: "POST",
+        body: JSON.stringify(again ? { email, confirmResubscribe: true } : { email }),
+      });
+      inFlightRef.current = false;
+      if (action === "skipped_inactive") {
+        setError(`Not added: ${email} was paused for not opening.`);
+      } else {
+        onAdded(again ? `${email} is subscribed again.` : (ADD_ANSWERS[action] || "Added {email}.").replace("{email}", email));
+        close();
+      }
+    } catch (e) {
+      if (e.code === "UNSUBSCRIBED") setOptedOut({ email, at: e.detail?.unsubscribedAt });
+      // A refused address comes back as a sentence; anything else is a fault to try again.
+      else setError(e.status === 400 ? e.message : "Could not add this address. Try again.");
+    } finally {
+      inFlightRef.current = false;
+      setAdding(false);
+    }
+  };
+  return (
+    <Dialog open={open} onClose={close} size="sm">
+      <DialogHeader>
+        <DialogTitle>Add subscriber</DialogTitle>
+      </DialogHeader>
+      <form onSubmit={(event) => { event.preventDefault(); addSubscriber(); }}>
+        <DialogBody className="space-y-3">
+          <Field label="Email address" required>
+            <Input autoFocus type="text" inputMode="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+          </Field>
+          {error && <ActionFeedback error>{error}</ActionFeedback>}
+          {again && (
+            <ActionFeedback error>
+              {email} unsubscribed{optedOut.at ? ` on ${formatETDate(optedOut.at, { month: "short", day: "numeric", year: "numeric" })}` : ""}. Add them again only if they asked.
+            </ActionFeedback>
+          )}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={close} disabled={adding}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={adding} disabled={!email}>
+            {again ? "Resubscribe" : "Add subscriber"}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  );
+}
+
 export function SubscribersView({ mobileActionTarget }) {
   const [subs, setSubs] = useState([]);
   const [counts, setCounts] = useState({});
@@ -921,9 +996,6 @@ export function SubscribersView({ mobileActionTarget }) {
   const [statusError, setStatusError] = useState(false);
   const [importPreConsented, setImportPreConsented] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
-  const [addEmail, setAddEmail] = useState("");
-  const [addError, setAddError] = useState("");
-  const [adding, setAdding] = useState(false);
   const [importConfirmation, setImportConfirmation] = useState(null);
   const [importError, setImportError] = useState("");
   const [importing, setImporting] = useState(false);
@@ -932,19 +1004,12 @@ export function SubscribersView({ mobileActionTarget }) {
   const [unsubscribing, setUnsubscribing] = useState(false);
   const importInputRef = useRef(null);
   const subscribersAbortRef = useRef(null);
-  const addInFlightRef = useRef(false);
   const importInFlightRef = useRef(false);
   const unsubscribeInFlightRef = useRef(false);
 
   const showStatus = (message, error = false) => {
     setStatus(message);
     setStatusError(error);
-  };
-  const closeAddDialog = () => {
-    if (addInFlightRef.current) return;
-    setAddOpen(false);
-    setAddEmail("");
-    setAddError("");
   };
   const closeImportDialog = () => {
     if (importInFlightRef.current) return;
@@ -1047,27 +1112,6 @@ export function SubscribersView({ mobileActionTarget }) {
       showStatus("CSV downloaded.");
     } catch (e) {
       showStatus("Export failed: " + e.message, true);
-    }
-  };
-  const addSubscriber = async () => {
-    if (!addEmail || addInFlightRef.current) return;
-    addInFlightRef.current = true;
-    setAdding(true);
-    setAddError("");
-    try {
-      await adminFetch("/admin/newsletter/subscribers", {
-        method: "POST",
-        body: JSON.stringify({ email: addEmail }),
-      });
-      showStatus(`Added ${addEmail}.`);
-      setAddOpen(false);
-      setAddEmail("");
-      load();
-    } catch (e) {
-      setAddError("Failed: " + e.message);
-    } finally {
-      addInFlightRef.current = false;
-      setAdding(false);
     }
   };
   const importCsv = async (event) => {
@@ -1186,7 +1230,6 @@ export function SubscribersView({ mobileActionTarget }) {
             <SectionCreateButton target={mobileActionTarget} icon={UserPlus} className="gap-2"
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
-                setAddError("");
                 setAddOpen(true);
               }}
             >
@@ -1320,37 +1363,11 @@ export function SubscribersView({ mobileActionTarget }) {
           </div>
         )}
       </Card>
-      <Dialog
+      <AddSubscriberDialog
         open={addOpen}
-        onClose={closeAddDialog}
-        size="sm"
-      >
-        <DialogHeader>
-          <DialogTitle>Add subscriber</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={(event) => { event.preventDefault(); addSubscriber(); }}>
-          <DialogBody className="space-y-3">
-            <Field label="Email address" required>
-              <Input
-                autoFocus
-                type="text"
-                inputMode="email"
-                value={addEmail}
-                onChange={(event) => setAddEmail(event.target.value)}
-              />
-            </Field>
-            {addError && <ActionFeedback error>{addError}</ActionFeedback>}
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="ghost" onClick={closeAddDialog} disabled={adding}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={adding} disabled={!addEmail}>
-              Add subscriber
-            </Button>
-          </DialogFooter>
-        </form>
-      </Dialog>
+        onClose={() => setAddOpen(false)}
+        onAdded={(message) => { showStatus(message); load(); }}
+      />
       <Dialog
         open={Boolean(importConfirmation)}
         onClose={closeImportDialog}

@@ -426,9 +426,6 @@
     "client/src/pages/admin/TerritoryReadoutCard.jsx": {
       "raw-hex-color": 1
     },
-    "client/src/pages/admin/alerts/AlertsFeedTab.jsx": {
-      "raw-hex-color": 1
-    },
     "client/src/pages/admin/autonomous-content/ImpactTab.jsx": {
       "raw-hex-color": 2
     },

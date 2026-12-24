@@ -47,6 +47,7 @@ const { awayWatchCardLines } = require('./away-watch');
 
 const { redactAccessCodes } = contextAggregator;
 const { matchServiceProtocol, followupVisitMatch, monthVisit } = require('./protocol-matcher');
+const { cardKeyFor, CARD_COLUMNS } = require('./reservice-pest-card');
 const { isLaterPackageVisit } = require('./protocol-package-stage');
 const { stripPriceTokensFromText } = require('./protocol-reader');
 const { isMistingDesignConsultation, isMistingSystemServiceUnconfigured } = require('../utils/mosquito-misting-system');
@@ -66,6 +67,7 @@ const { getAreaRainfall } = require('./lawn-water-area');
 const { latestComparableGroupApplication, evaluateWaveGuardManagerApprovals } = require('./waveguard-approval-engine');
 const { fertilizerSafetyRules } = require('./lawn-fertilizer-safety');
 const { resolveProductIn, noProductSentence, governedRateFor, addOnKeyOfVisit } = require('./area-addon-governed-rate');
+const { coveredByBackup, planOnHand } = require('../utils/protocol-backup-product');
 const { labelUseRate, labelRateCarrier, labelRateHoldText, perGallonRate, normalizeEpa } = require('../utils/protocol-label-rate');
 const { previewText } = require('../utils/visit-notes');
 const { isConsultation } = require('./truck-kit');
@@ -632,7 +634,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
       // irrigation.
       dbh.raw(`(${stampedDivergesSql('ss', 'c')}) as address_diverges`),
       'c.waveguard_tier',
-      'ss.customer_request', 'ss.customer_request_source', 'ss.customer_request_pests', 'ss.area_addon_scope',
+      'ss.customer_request', 'ss.customer_request_source', 'ss.customer_request_pests', 'ss.area_addon_scope', 'ss.is_callback',
     )
     .first();
   if (!svc) return null;
@@ -696,7 +698,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
     scheduledDate: etCalendarDayOf(svc.scheduled_date),
     serviceType: svc.service_type,
     serviceCategory: svc.service_category || null,
-    serviceKey: svc.service_key || null,
+    serviceKey: svc.service_key || null, cardKey: cardKeyFor(svc, svc.service_key),
     // Booked as a follow-up of a finished visit, or a later visit of a package booked up front: the card is the program's
     // follow-up card, not the first visit's.
     isFollowup: svc.followup_source_service_id != null || await isLaterPackageVisit(dbh, svc, { protocols: deps.protocols }),
@@ -844,6 +846,18 @@ function paragraphForVisit(facts) {
 
 // ── Spray check ─────────────────────────────────────────────────────────────
 
+// Work the wind and rain cautions do not apply to (owner 2026-12-24: "wind caution doesn't apply to inside work"): the
+// services rain-fit.js classes rain-OK (cockroach, flea, bed bug, rodent, inspections ...). Any other service, one with
+// no known work included, keeps its cautions.
+const weatherExempt = (service) => require('./scheduling/rain-fit').rainClassOf(service) === 'ok';
+// Outside work where rain matters and wind does not (owner 2026-12-24): termite bait stations, and trench-and-rod termite
+// work, which goes into the soil. A slab pre-treat sprays open ground, so it keeps its label's wind line.
+const WIND_FREE_KEYS = new Set([
+  'termite_bait', 'termite_installation_setup', 'termite_active_annual', 'termite_active_bait_quarterly', 'termite_monitoring',
+  'termite_cartridge_replacement', 'termite_liquid', 'termite_trenching',
+]);
+const windExempt = (service) => WIND_FREE_KEYS.has(service?.serviceKey) || weatherExempt(service);
+
 // The Waves rain rule of a product (owner 2026-10-26, D2 = A), for a tank spray whose label
 // has no rain rule: the weather rebooker's own classifier and table (reschedule-rules.js serviceSensitivity), the
 // strictest among the services whose lines name the product on the visit (a Tree & Shrub add-on's product on a pest
@@ -851,10 +865,9 @@ function paragraphForVisit(facts) {
 // ranker classes rain-OK (rain-fit.js: Bora-Care, termite foam, palm injection, rodent checks ...) needs no dry hours,
 // so it adds no rule (owner 2026-11-01). Null when none needs rain-free time (granular lawn, interior pest).
 function wavesRainRule(serviceTypes) {
-  const { rainClassOf } = require('./scheduling/rain-fit');
   let strictest = null;
   for (const service of serviceTypes) {
-    if (rainClassOf(service) === 'ok') continue;
+    if (weatherExempt(service)) continue;
     const key = require('./service-sensitivity').classifyServiceSensitivity(service?.name ?? service, service?.serviceKey);
     const sensitivity = RESCHEDULE_RULES.serviceSensitivity[key];
     if (sensitivity?.needs_rain_free && sensitivity.rain_free_hours > (strictest?.hours ?? 0)) strictest = { key, hours: sensitivity.rain_free_hours };
@@ -872,10 +885,16 @@ function lineService(line, facts) {
 
 // The rain rules' inputs, on the card and in the tank search alike: each product's Waves rule and the services whose
 // lines name it (a label line for one kind of job, Cyper TC's termite wind line, reads the same services, by name).
+// exempt: the checks dropped because every one of those services is exempt from them, so one outdoor service using the
+// product keeps its cautions. A temperature limit is always judged.
 function rainRulesFor(products, servicesOf) {
   return {
     waves: Object.fromEntries(products.map((p) => [p.id, wavesRainRule(servicesOf(p))])),
     services: Object.fromEntries(products.map((p) => [p.id, servicesOf(p).map((s) => s?.name ?? s)])),
+    exempt: Object.fromEntries(products.map((p) => {
+      const every = (test) => servicesOf(p).length > 0 && servicesOf(p).every(test);
+      return [p.id, { wind: every(windExempt), rain: every(weatherExempt) }];
+    })),
   };
 }
 
@@ -1089,7 +1108,7 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
       dry && rainCheck({ hours: dry, source: 'label advice', gapIsUnknown: false, text: (pct) => `rain ${pct}% within ${dry} h — label advises ${dry} h to dry` }),
       limits.rainFreeHours != null && rainCheck({ hours: limits.rainFreeHours, source: 'product limit', text: (pct) => `rain ${pct}% inside ${limits.rainFreeHours} h` }),
       waves && rainCheck({ hours: waves.hours, source: 'Waves rule', text: (pct) => `rain ${pct}% inside ${waves.hours} h — Waves rule` }),
-    ].filter(Boolean);
+    ].filter((c) => c && !rainRules.exempt?.[product.id]?.[c.kind]);
   };
 
   const judge = (productId, checks, review) => {
@@ -1528,12 +1547,14 @@ function procedureIdentity(programKey, match, visitNumber, visitMonth) {
   return { programKey: programKey || match?.programKey || null, visitNumber: visitNumber ?? null, visitMonth: month };
 }
 
+// The key the card is matched by: a re-service's own card for the pest it was booked for, else the service key.
+const cardKeyOf = (facts) => facts.cardKey || facts.serviceKey || null;
 async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps = {}, now = new Date(), selectedConditionalProductIds = [] }) {
   // Identity gates the primary line before any branch — a catalog
   // inspection or assessment resolves no treatment products even when its
   // name reads as lawn or pest. A legacy row without identity keeps the
   // name-based classification.
-  const identityKey = facts.serviceCategory ? addonProgramKey(facts.serviceCategory, facts.serviceType, protocols, facts.serviceKey) : undefined;
+  const identityKey = facts.serviceCategory ? addonProgramKey(facts.serviceCategory, facts.serviceType, protocols, cardKeyOf(facts)) : undefined;
   if (identityKey === null) {
     const stepsOnly = procedureOnlyResolve({ category: facts.serviceCategory, name: facts.serviceType, serviceKey: facts.serviceKey, scheduledDate: facts.scheduledDate, isFollowup: facts.isFollowup }, protocols);
     return { visit: null, note: noProtocolNote(facts.serviceCategory, facts.serviceKey), ...stepsOnly, lines: [], blocks: [] };
@@ -1598,7 +1619,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
       bermudaRequired: requiredNotes(planned.filter((item) => item.bermudaStep)),
     };
   }
-  return { ...resolveProtocolLines(facts.serviceType, facts.scheduledDate, protocols, catalog, { programKey: identityKey || null, serviceKey: facts.serviceKey || null, isFollowup: facts.isFollowup === true }), blocks: [] };
+  return { ...resolveProtocolLines(facts.serviceType, facts.scheduledDate, protocols, catalog, { programKey: identityKey || null, serviceKey: cardKeyOf(facts), isFollowup: facts.isFollowup === true }), blocks: [] };
 }
 
 /**
@@ -1752,7 +1773,8 @@ function plannedVisitUse(facts, { catalog, protocols = require('../config/protoc
 // The visit's own service as one entry of plannedVisitUse, or null for one the lawn forecast plans. `unknown`: no protocol claims
 // it, so what it takes is not known. An inspection or a mechanical job takes nothing, which is.
 function ownServiceEntry(facts, { catalog, protocols }) {
-  const { serviceType: name, serviceKey } = facts;
+  const name = facts.serviceType;
+  const serviceKey = cardKeyOf(facts);
   const key = primaryProgramKey({ service_key: serviceKey, service_type: name, service_category: facts.serviceCategory }, protocols);
   if (key === 'lawn' || (key === undefined && detectServiceLine(name) === 'lawn')) return null;
   const { visit = null, lines = [], procedure = null } = key === null ? {}
@@ -1944,10 +1966,10 @@ function linesFromLineMeta(visit, catalog) {
       // Conditional when the line sits in the visit's secondary text OR is
       // phrased as a condition (isConditionalLine).
       const conditional = Boolean(raw && (secondary.includes(raw) || isConditionalLine(raw)));
-      lines.push({ raw, product, role: conditional ? 'conditional' : 'base', selected: !conditional, ...declaredTankRate(meta, meta.catalogProductHints, product) });
+      lines.push({ raw, product, role: conditional ? 'conditional' : 'base', selected: !conditional, backupFor: meta.backupFor, ...declaredTankRate(meta, meta.catalogProductHints, product) });
     }
   }
-  return lines;
+  return planOnHand(lines);
 }
 
 // A protocol line that hangs on a diagnosis or a judgement call — "if
@@ -2112,7 +2134,7 @@ const stockItem = (line) => {
   const stock = stockForLine(line);
   const outlookLow = lowReason(line.outlook, stock.inventory?.onHand, stock.inventory?.unit);
   const lowAt = Number(outlookLow ? line.outlook.lowAt : line.product.low_stock_threshold);
-  return { productId: String(line.product.id), name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), lowAt, ...stock };
+  return { productId: String(line.product.id), name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), lowAt, ...stock, short: stock.short && !coveredByBackup(line, stock.need) };
 };
 
 // The identity of a card: the product AND, for a chemical area add-on riding a host visit, the add-on. It is the identity the
@@ -2708,7 +2730,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
         .where('ss.id', serviceId)
         .select(
           'ss.customer_id', 'ss.technician_id', 'ss.scheduled_date', 'ss.service_type', 'ss.assigned_equipment_system_id', 'ss.assigned_calibration_id', 'ss.window_start',
-          'ss.followup_source_service_id', 'ss.recurring_parent_id', 'ss.recurring_ongoing', 'ss.area_addon_scope',
+          'ss.followup_source_service_id', 'ss.recurring_parent_id', 'ss.recurring_ongoing', 'ss.area_addon_scope', ...CARD_COLUMNS.map((column) => `ss.${column}`),
           // The primary line's catalog identity, by the card's own rule.
           dbh.raw('COALESCE(ss.service_category_snapshot, s.category) as service_category'),
           dbh.raw('COALESCE(ss.service_key_snapshot, s.service_key) as service_key'),
@@ -3782,7 +3804,8 @@ function protocolHitRate(h) {
 
 async function protocolLineForProduct(dbh, serviceId, svc, product, scheduledDate, deps = {}, pickedSystemId) {
   const protocols = deps.protocols || require('../config/protocols.json');
-  const primaryKey = primaryProgramKey(svc, protocols);
+  const cardKey = cardKeyFor(svc, svc.service_key);
+  const primaryKey = primaryProgramKey({ ...svc, service_key: cardKey }, protocols);
   const treatment = primaryKey !== null;
   const primaryIsLawn = treatment && (primaryKey === undefined ? detectServiceLine(svc.service_type) === 'lawn' : primaryKey === 'lawn');
   const addons = (await loadAddons(dbh, serviceId))
@@ -3795,7 +3818,7 @@ async function protocolLineForProduct(dbh, serviceId, svc, product, scheduledDat
   // The card's own follow-up rule (loadJobCardFacts): a booked follow-up, or a later visit of a package booked up front.
   const isFollowup = svc.followup_source_service_id != null || await isLaterPackageVisit(dbh, { ...svc, id: serviceId }, { protocols: deps.protocols });
   const candidates = [
-    ...(primaryKey !== null && !primaryIsLawn ? [{ addon: null, name: svc.service_type, programKey: primaryKey || null, serviceKey: svc.service_key || null, isFollowup, scope: soldScopeOf(svc.area_addon_scope) }] : []),
+    ...(primaryKey !== null && !primaryIsLawn ? [{ addon: null, name: svc.service_type, programKey: primaryKey || null, serviceKey: cardKey, isFollowup, scope: soldScopeOf(svc.area_addon_scope) }] : []),
     ...addons.filter((a) => a.programKey && a.programKey !== 'lawn'),
   ];
   if (!candidates.length) return found(null);

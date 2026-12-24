@@ -130,7 +130,7 @@ function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit, on
         <ChevronRight size={16} aria-hidden="true" className={cn("shrink-0 text-ink-tertiary transition-transform", expanded && "rotate-90")} />
       </button>
       {expanded && <div className="px-3 pb-3">
-          {canEdit ? <PhotoEditor size={160} url={e.photoUrl} name={e.name} path={`/admin/equipment/equipment/${e.id}/photo`} showToast={showToast} onSaved={onPhoto} /> : <ProductPhoto url={e.photoUrl} size={160} />}
+          {canEdit ? <PhotoEditor size={160} url={e.photoUrl} name={e.name} path={`/admin/equipment/equipment/${e.id}/photo`} showToast={showToast} onSaved={onPhoto} /> : <ProductPhoto url={e.photoUrl} size={160} enlarge={e.name} />}
           <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-14">
             {facts.map(([label, value], index) => <Fragment key={index}><dt className="text-ink-secondary">{label}</dt><dd className="m-0 min-w-0 text-ink-primary [overflow-wrap:anywhere]">{value}</dd></Fragment>)}
           </dl>

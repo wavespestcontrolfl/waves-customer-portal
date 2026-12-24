@@ -10,6 +10,12 @@ const { spokenAnswer, SAY } = require('../services/glasses-commands');
 const full = (response, tools = ['query_stock'], more = {}) => ({ response, toolActivity: tools.map((tool) => ({ tool, status: 'done' })), pendingActions: [], taskState: 'responded', ...more });
 const card = (over = {}) => ({ id: 'c1', tool: 'reschedule_appointment', contract_hash: 'h1', contract: { action_label: 'Move a visit' }, ...over });
 
+test("a card of the full bar is said in the card's own plain words", () => {
+  const cancel = card({ tool: 'cancel_appointment', contract: { action_label: 'Cancel appointment', plain: { title: "Cancel Jane's quarterly pest control visit?" } } });
+  expect(spokenAnswer(full('Here is the card.', [], { pendingActions: [cancel] })).say).toBe("Cancel Jane's quarterly pest control visit. It waits on your phone.");
+  expect(spokenAnswer(full('Here is the card.', [], { pendingActions: [card()] })).say).toBe('Move a visit. It waits on your phone.');
+});
+
 describe('an answer of the full bar', () => {
   test('its first line is said when every tool behind it is marked', () => {
     expect(spokenAnswer(full('You have 3 gallons of Fixol.\n\n- shelf 2', ['discover_capabilities', 'query_stock']))).toEqual({ outcome: 'answered', say: 'You have 3 gallons of Fixol.', ends: null, asksAloud: false, action: 'discover_capabilities' });

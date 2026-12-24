@@ -2322,6 +2322,14 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "add_house_note": {
+    "module": "house-note-tools.js",
+    "domain": "customers",
+    "kind": "internal_write",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "update_property_access": {
     "module": "tools.js",
     "domain": "customers",
@@ -2461,6 +2469,38 @@
   "cancel_payout": {
     "module": "payout-tools.js",
     "domain": "banking",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "staff_login": {
+    "module": "staff-login-tools.js",
+    "domain": "staff",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "price_store_order": {
+    "module": "store-order-tools.js",
+    "domain": "procurement",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "buy_store_order": {
+    "module": "store-order-tools.js",
+    "domain": "procurement",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "none"
+  },
+  "post_to_social": {
+    "module": "social-post-tools.js",
+    "domain": "content",
     "kind": "external_action",
     "role": "admin",
     "approval": "ui_confirm",

@@ -65,6 +65,13 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   'change_invoice_amounts',
   'send_payout',
   'cancel_payout',
+  // Staff logins from the bar (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
+  'staff_login',
+  // Ordering the office's cart from a store (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
+  'price_store_order',
+  'buy_store_order',
+  // Posting to our own social pages (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
+  'post_to_social',
 ]);
 
 // General admin reads (owner ruling 2026-10-12, GATE_IB_GENERAL_READ):
@@ -91,6 +98,7 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'set_estimate_presentation',
   'create_customer',
   'update_property_access',
+  'add_house_note',
   'optimize_all_routes',
   'optimize_tech_route',
   'assign_technician',
@@ -137,6 +145,13 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   // send_payout / cancel_payout (owner ruling 2026-12-24): the Banking page's payout, and cancelling one, behind a card; owner login only.
   'send_payout',
   'cancel_payout',
+  // staff_login (owner ruling 2026-12-24): the Staff page's add, email, turn off and turn on handlers, behind a card; owner login only.
+  'staff_login',
+  // price_store_order / buy_store_order (owner ruling 2026-12-24): Order and Buy in the office's cart, each behind a card; owner login only.
+  'price_store_order',
+  'buy_store_order',
+  // Posting to our own social pages (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
+  'post_to_social',
   // switch_visit_to_annual_prepay (owner request 2026-11-05): the Schedule on-site switch's own
   // one-transaction switch (runPrepaySwitch), in process behind a card; voids the per-application
   // draft and mints an UNPAID prepay invoice. Sends nothing, charges nothing.

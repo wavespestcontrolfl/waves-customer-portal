@@ -670,8 +670,7 @@ describe('termite annual renewal charge', () => {
     return { invoiceCreate, createTermForAnnualPrepay, recordDecision, lockAndAssertNoAnnualPrepayOverlap };
   }
 
-  // Codex round-5 P1: the three exception-bell scans (bellNoWitnessTerms /
-  // bellUnanchoredOriginalTerms / bellStaleOverdueTerms) each exclude
+  // Codex round-5 P1: the exception-bell scans (bellUnanchoredOriginalTerms / bellStaleOverdueTerms) each exclude
   // renewal_exception_belled_at in SQL directly, and stamp it once a
   // term's bell has actually been asked for — never relying on
   // notifyAdmin's own dedupe alone to keep a backlog from starving newer
@@ -718,48 +717,6 @@ describe('termite annual renewal charge', () => {
       return { conn, scanQ, stampUpdates };
     }
 
-    test('bellNoWitnessTerms excludes/stamps renewal_no_witness_belled_at — its OWN kind-specific column', async () => {
-      mockCommon();
-      const term = { id: 'term-1', customer_id: 'cust-1', term_end: '2026-09-01' };
-      const { conn, scanQ, stampUpdates } = makeBellConn([term]);
-      const notifyAdmin = jest.fn(async () => ({ id: 'n1', deduped: false, suppressed: false }));
-      jest.doMock('../services/notification-service', () => ({ notifyAdmin }));
-
-      const { _private } = require('../services/termite-annual-renewal-charge');
-      const counts = { noWitnessBelled: 0 };
-      await _private.bellNoWitnessTerms({ conn, limit: 1, today: '2026-09-26', counts });
-
-      expect(scanQ.whereNull).toHaveBeenCalledWith('t.renewal_no_witness_belled_at');
-      expect(scanQ.whereNull).not.toHaveBeenCalledWith('t.renewal_exception_belled_at');
-      expect(scanQ.limit).toHaveBeenCalledWith(1);
-      expect(counts.noWitnessBelled).toBe(1);
-      expect(stampUpdates.renewal_no_witness_belled_at).toHaveBeenCalledWith(expect.objectContaining({
-        renewal_no_witness_belled_at: expect.any(Date),
-      }));
-    });
-
-    // The exact scenario the round-5 finding named: with limit 1, an older
-    // already-belled term must not be in the result set at all (the real
-    // SQL exclusion already filtered it out before LIMIT), so the ONE slot
-    // goes to whatever newer term still needs its bell.
-    test('bellNoWitnessTerms: with limit 1, a newer term still gets its bell — an older already-belled one never occupies the slot', async () => {
-      mockCommon();
-      const newerTerm = { id: 'term-newer', customer_id: 'cust-2', term_end: '2026-09-20' };
-      const { conn, stampUpdates } = makeBellConn([newerTerm]);
-      const notifyAdmin = jest.fn(async () => ({ id: 'n2', deduped: false, suppressed: false }));
-      jest.doMock('../services/notification-service', () => ({ notifyAdmin }));
-
-      const { _private } = require('../services/termite-annual-renewal-charge');
-      const counts = { noWitnessBelled: 0 };
-      await _private.bellNoWitnessTerms({ conn, limit: 1, today: '2026-09-26', counts });
-
-      expect(notifyAdmin).toHaveBeenCalledWith('billing', expect.any(String), expect.any(String), expect.objectContaining({
-        dedupeKey: 'termite-renewal-no-witness:term-newer',
-      }));
-      expect(counts.noWitnessBelled).toBe(1);
-      expect(stampUpdates.renewal_no_witness_belled_at).toHaveBeenCalledTimes(1);
-    });
-
     test('bellUnanchoredOriginalTerms excludes/stamps renewal_unanchored_belled_at — its OWN kind-specific column', async () => {
       mockCommon();
       const term = { id: 'term-2', customer_id: 'cust-1', term_end: '2026-09-01' };
@@ -802,11 +759,11 @@ describe('termite annual renewal charge', () => {
       jest.doMock('../services/notification-service', () => ({ notifyAdmin: jest.fn(async () => ({ id: 'n1', deduped: true })) }));
 
       const { _private } = require('../services/termite-annual-renewal-charge');
-      const counts = { noWitnessBelled: 0 };
-      await _private.bellNoWitnessTerms({ conn, limit: 1, today: '2026-09-26', counts });
+      const counts = { unanchoredBelled: 0 };
+      await _private.bellUnanchoredOriginalTerms({ conn, limit: 1, today: '2026-09-26', counts });
 
-      expect(counts.noWitnessBelled).toBe(0);
-      expect(stampUpdates.renewal_no_witness_belled_at).toHaveBeenCalledTimes(1);
+      expect(counts.unanchoredBelled).toBe(0);
+      expect(stampUpdates.renewal_unanchored_belled_at).toHaveBeenCalledTimes(1);
     });
 
     // Codex #4971 post-push audit round-2 P1: notifyAdmin returns null on a
@@ -814,22 +771,8 @@ describe('termite annual renewal charge', () => {
     // swallowed) — NOT the same as a dedupe hit or a fresh success. Staff
     // were never actually told, so stamping the exclusion column would
     // permanently drop this term from every future scan on a mere
-    // transient failure. All three passes share this fix; pinned once per
+    // transient failure. Both passes share this fix; pinned once per
     // pass.
-    test('bellNoWitnessTerms: notifyAdmin returning null (persistence failure) never stamps — stays retryable', async () => {
-      mockCommon();
-      const term = { id: 'term-5', customer_id: 'cust-1', term_end: '2026-09-01' };
-      const { conn, stampUpdates } = makeBellConn([term]);
-      jest.doMock('../services/notification-service', () => ({ notifyAdmin: jest.fn(async () => null) }));
-
-      const { _private } = require('../services/termite-annual-renewal-charge');
-      const counts = { noWitnessBelled: 0 };
-      await _private.bellNoWitnessTerms({ conn, limit: 1, today: '2026-09-26', counts });
-
-      expect(counts.noWitnessBelled).toBe(0);
-      expect(stampUpdates.renewal_no_witness_belled_at).toBeUndefined();
-    });
-
     test('bellUnanchoredOriginalTerms: notifyAdmin returning null (persistence failure) never stamps — stays retryable', async () => {
       mockCommon();
       const term = { id: 'term-6', customer_id: 'cust-1', term_end: '2026-09-01' };
@@ -4275,7 +4218,6 @@ describe('termite annual renewal charge', () => {
 
       const successor = baseSuccessor({ renewed_from_term_id: 'parent-1', annual_plan_version: 'v3' });
       const parent = baseParent();
-      const noWitness = tableQuery([]);
       const unanchored = tableQuery([]);
       const staleOverdue = tableQuery([]);
       const candidates = tableQuery([]);
@@ -4288,10 +4230,10 @@ describe('termite annual renewal charge', () => {
       const conn = jest.fn((table) => {
         if (table === 'annual_prepay_terms as t') {
           asTCall += 1;
-          // Passes run in order: no-witness, unanchored, stale, candidates,
+          // Passes run in order: unanchored, stale, candidates,
           // withdraw (4b), grace-lapses, lapse-effects, never-attempted,
           // never-reached-stripe, charge follow-through (7c).
-          const order = [noWitness, unanchored, staleOverdue, candidates, tableQuery([]), graceLapses, lapseEffects, neverAttempted, neverReachedStripe, tableQuery([])];
+          const order = [unanchored, staleOverdue, candidates, tableQuery([]), graceLapses, lapseEffects, neverAttempted, neverReachedStripe, tableQuery([])];
           return order[Math.min(asTCall - 1, order.length - 1)];
         }
         if (table === 'annual_prepay_terms') {
@@ -4348,7 +4290,7 @@ describe('termite annual renewal charge', () => {
       const conn = jest.fn((table) => {
         if (table === 'annual_prepay_terms as t') {
           asTCall += 1;
-          const order = [empty, empty, empty, empty, empty, empty, empty, neverAttempted, empty, empty];
+          const order = [empty, empty, empty, empty, empty, empty, neverAttempted, empty, empty];
           return order[Math.min(asTCall - 1, order.length - 1)];
         }
         if (table === 'annual_prepay_terms') {
@@ -4415,7 +4357,7 @@ describe('termite annual renewal charge', () => {
       const conn = jest.fn((table) => {
         if (table === 'annual_prepay_terms as t') {
           asTCall += 1;
-          const order = [empty, empty, empty, empty, empty, empty, empty, empty, neverReachedStripe, empty];
+          const order = [empty, empty, empty, empty, empty, empty, empty, neverReachedStripe, empty];
           return order[Math.min(asTCall - 1, order.length - 1)];
         }
         if (table === 'annual_prepay_terms') return eligibleParentQuery;
@@ -4465,7 +4407,7 @@ describe('termite annual renewal charge', () => {
       const conn = jest.fn((table) => {
         if (table === 'annual_prepay_terms as t') {
           asTCall += 1;
-          const order = [empty, empty, empty, empty, empty, empty, empty, empty, neverReachedStripe, empty];
+          const order = [empty, empty, empty, empty, empty, empty, empty, neverReachedStripe, empty];
           return order[Math.min(asTCall - 1, order.length - 1)];
         }
         if (table === 'annual_prepay_terms') return eligibleParentQuery;

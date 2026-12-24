@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyProfileToWdoFindings } from './wdoProfileToFindings';
+import { applyHistoryToWdoFindings, applyProfileToWdoFindings, withPreviousTreatment } from './wdoProfileToFindings';
 import {
   isWdoFieldVisible,
   wdoSectionTwoContradictionClient,
@@ -55,5 +55,29 @@ describe('wdoReportFields — Section 4 visibility & Section 2 validation', () =
       wdo_finding: 'Visible evidence of WDO observed',
       wdo_damage: 'Surface galleries on east door trim',
     })).toBeNull();
+  });
+});
+
+describe('previous treatment and Section 2 rules', () => {
+  const No = { previous_treatment_evidence: 'No' };
+  const Yes = { previous_treatment_evidence: 'Yes' };
+  it('a treatment that was found turns No to Yes, and nothing turns Yes back', () => {
+    expect(withPreviousTreatment(No, 'Yes')).toEqual(Yes);
+    expect(withPreviousTreatment(Yes, 'No')).toEqual(Yes);
+    expect(withPreviousTreatment({}, 'No')).toEqual(No);
+    expect(withPreviousTreatment(No, '')).toEqual(No);
+    expect(applyHistoryToWdoFindings(No, { previousTreatment: 'yes', treatmentNotes: 'Tented 2019' }))
+      .toEqual({ ...Yes, previous_treatment_notes: 'Tented 2019' });
+    expect(applyHistoryToWdoFindings(Yes, { previousTreatment: 'unknown' })).toEqual(Yes);
+  });
+
+  it('asks what was seen only after visible evidence, and never hides words already there', () => {
+    const none = { wdo_finding: 'No visible signs of WDO observed' };
+    for (const key of ['live_wdo', 'wdo_evidence', 'wdo_damage']) {
+      expect(isWdoFieldVisible('wdo_inspection', key, {})).toBe(false);
+      expect(isWdoFieldVisible('wdo_inspection', key, none)).toBe(false);
+      expect(isWdoFieldVisible('wdo_inspection', key, { ...none, [key]: 'Frass by the door' })).toBe(true);
+      expect(isWdoFieldVisible('wdo_inspection', key, { wdo_finding: 'Visible evidence of WDO observed' })).toBe(true);
+    }
   });
 });

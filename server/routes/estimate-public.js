@@ -3898,14 +3898,6 @@ function proposalPestRecurringOnly(proposal, estimate = {}) {
     && (recurringClasses.includes('pest') || identityIsPest);
 }
 
-function proposalPriceLabel(estimate) {
-  const monthly = Number(estimate?.monthly_total || 0);
-  if (monthly > 0) return `${fmtMoney(monthly)}/mo as proposed`;
-  const oneTime = Number(estimate?.onetime_total || 0);
-  if (oneTime > 0) return `${fmtMoney(oneTime)} one-time as proposed`;
-  return `${fmtMoney(0)}/mo as proposed`;
-}
-
 function roundPositiveMoney(value) {
   const amount = Number(value || 0);
   return Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) / 100 : 0;
@@ -10153,10 +10145,7 @@ async function handleEstimateView(req, res, next) {
         logger.warn(`[estimate-view] linked lead view status update failed: ${e.message}`);
       }
 
-      try {
-        const NotificationService = require('../services/notification-service');
-        await NotificationService.notifyAdmin('estimate', `Estimate viewed: ${estimate.customer_name}`, `${estimate.address || 'no address'} \u2014 ${proposalPriceLabel(estimate)}`, { icon: '\u{1F4CB}', link: `/admin/estimates?estimateId=${estimate.id}`, metadata: { estimateId: estimate.id, customerId: estimate.customer_id } });
-      } catch (e) { logger.error(`[notifications] Estimate viewed notification failed: ${e.message}`); }
+      await require('../services/estimate-event-bells').ringEstimateViewed(estimate);
     }
 
     const linkedAppointment = await withDayOnlyDisplay(await findLinkedUpcomingAppointment(estimate, estData, {
@@ -17273,7 +17262,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         link: `/admin/estimates?estimateId=${estimate.id}`,
         subject: { type: 'estimate', id: estimate.id },
         doneWhen: notificationPayload.adminDoneWhen || 'already_done',
-        who: 'person',
+        who: 'person', ...require('../services/alert-call-button').callButtonField({ customerId, estimateId: estimate.id }),
       }, { icon: '\u2705', bell: true, fyiRow: true, detail: notificationPayload.adminBody, metadata: { triggerKey: 'estimate_accepted', estimateId: estimate.id, customerId, invoiceId } });
       if (customerId) {
         await NotificationService.notifyCustomer(customerId, 'account', notificationPayload.customerTitle, notificationPayload.customerBody, {
@@ -21028,13 +21017,9 @@ router.put('/:token/decline', acceptDeclineLimiter, async (req, res, next) => {
     }
 
     // Notify admin of declined estimate
-    try {
-      const NotificationService = require('../services/notification-service');
-      const reasonSuffix = customerReason
-        ? ` \u2014 ${customerReason.decline_reason}${customerReason.competitor_name ? ` (${customerReason.competitor_name}${customerReason.competitor_price != null ? ` at $${customerReason.competitor_price}` : ''})` : ''}`
-        : '';
-      await NotificationService.notifyAdmin('estimate', `Estimate declined: ${estimate.customer_name}`, `${estimate.address || 'no address'} \u2014 $${estimate.monthly_total || 0}/mo${reasonSuffix}`, { icon: '\u274C', link: `/admin/estimates?estimateId=${estimate.id}`, metadata: { estimateId: estimate.id, customerId: estimate.customer_id, reason: customerReason?.disposition || null } });
-    } catch (e) { logger.error(`[notifications] Estimate declined notification failed: ${e.message}`); }
+    const rival = customerReason?.competitor_name
+      ? ` (${customerReason.competitor_name}${customerReason.competitor_price != null ? ` at $${customerReason.competitor_price}` : ''})` : '';
+    await require('../services/estimate-event-bells').ringEstimateDeclined(estimate, customerReason && `${customerReason.decline_reason}${rival}`);
 
     res.json({ success: true });
   } catch (err) { next(err); }
@@ -27755,7 +27740,14 @@ function frequencyFromRecurringService(recurringService = {}, key, recurringDisc
   };
 }
 
-function sectionFrequenciesForRecurringService(key, recurringService = {}, baseFrequencies = [], recurringDiscount = 0, { preserveSelectableKeys = false } = {}) {
+// Beside pest, a service sold on one schedule (rodent stations, recurring foam, lawn or shrubs with no cadence combos)
+// has the same visits and price on every pest schedule. Listing the pest schedules on its card offers a choice it does
+// not have: the page moves every card that has the picked key, so the pick changed pest and the total.
+const sameOnEverySchedule = (rows) => rows.length > 1 && new Set(rows.map((row) => JSON.stringify([
+  row?.displayPrice, row?.perTreatment, row?.perVisit, row?.monthly, row?.monthlyBase, row?.visitsPerYear, row?.visits, row?.frequency,
+]))).size === 1;
+
+function sectionFrequenciesForRecurringService(key, recurringService = {}, baseFrequencies = [], recurringDiscount = 0, { preserveSelectableKeys = false, besidePest } = {}) {
   // The misting plan has ONE cadence of its own (monthly, 12 applications): never the mirrored pest ladder.
   if (key === 'mosquito_misting') {
     const misting = mistingFrequencyFromRow(recurringService);
@@ -27779,6 +27771,7 @@ function sectionFrequenciesForRecurringService(key, recurringService = {}, baseF
       firstPositiveNumber(row?.displayPrice, row?.perTreatment, row?.perVisit)
       && firstPositiveNumber(row?.visitsPerYear, row?.visits, row?.frequency)
     );
+    const ownSchedule = besidePest && sameOnEverySchedule(baseFrequencies.map((frequency) => treatmentRowForServiceFrequency(frequency, key)));
     const rowFrequencies = baseFrequencies
       .map((frequency) => {
         const row = treatmentRowForServiceFrequency(frequency, key);
@@ -27790,7 +27783,7 @@ function sectionFrequenciesForRecurringService(key, recurringService = {}, baseF
           // pest-keyed ladder onto it: that renders an active
           // Quarterly/Bi-monthly/Monthly selector on a program with exactly
           // one cadence (codex #2911 r2).
-          useBaseFrequencyKey: preserveSelectableKeys && key !== 'termite_bait' && !isFlatMonthlyRow(row),
+          useBaseFrequencyKey: preserveSelectableKeys && !ownSchedule && key !== 'termite_bait' && !isFlatMonthlyRow(row),
         }) : null;
       })
       .filter(Boolean);
@@ -28610,7 +28603,7 @@ function buildPricingServices(payload = {}, estimate = {}, estData = {}) {
           : (ownLadder && ownLadder.length)
             ? ownLadder
             : sectionFrequenciesForRecurringService(key, recurringService, frequencies, recurringDiscount, {
-              preserveSelectableKeys: !hasRecurringPestSection || hasSelectableLadder,
+              preserveSelectableKeys: !hasRecurringPestSection || hasSelectableLadder, besidePest: hasRecurringPestSection,
             });
         if (!sectionFrequencies.length && payload.quoteRequired !== true) return null;
         return buildServiceSection({
@@ -34149,15 +34142,7 @@ router.get('/:token/data', dataLimiter, async (req, res, next) => {
         logger.warn(`[estimate-data] linked lead view status update failed: ${e.message}`);
       }
 
-      try {
-        const NotificationService = require('../services/notification-service');
-        await NotificationService.notifyAdmin(
-          'estimate',
-          `Estimate viewed: ${estimate.customer_name}`,
-          `${estimate.address || 'no address'} — ${proposalPriceLabel(estimate)}`,
-          { icon: '\u{1F4CB}', link: `/admin/estimates?estimateId=${estimate.id}`, metadata: { estimateId: estimate.id, customerId: estimate.customer_id } }
-        );
-      } catch (e) { logger.error(`[notifications] Estimate viewed notification failed: ${e.message}`); }
+      await require('../services/estimate-event-bells').ringEstimateViewed(estimate);
     }
 
     // scrubMapsKeysDeep: last line of defense — no server Maps key in this

@@ -4,6 +4,8 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
+import protocols from '../../../../server/config/protocols.json';
 import { JobCardTab, ProtocolPanel } from './SchedulePage';
 
 vi.mock('../../hooks/useFeatureFlag', () => ({ useFeatureFlagReady: () => ({ enabled: false, ready: true }) }));
@@ -25,7 +27,7 @@ const CARD = {
   products: [],
 };
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); pickedFeetByStop.clear(); shownFeetByStop.clear(); });
 
 describe('JobCardTab About this home integration', () => {
   it('loads and saves About this home via /admin/schedule/:id/home-note and recovers cleanly on 409 conflicts', async () => {
@@ -107,5 +109,27 @@ describe('Job tab Customer info integration', () => {
     const card = within(await screen.findByTestId('customer-info-card'));
     expect(await card.findByText(/now belongs to another customer/)).toBeInTheDocument();
     expect(card.queryByText('Other dogs inside')).toBeNull();
+  });
+});
+
+describe('Job tab feet around the home', () => {
+  it('sends a corrected size to be saved for the home of this visit', async () => {
+    const mixRates = protocols.pest.visits.find((visit) => visit.visit === 1).mixRates.map((row) => ({ ...row, productId: row.product }));
+    const card = {
+      ...CARD, addons: [], planBlocks: [], serviceLine: 'pest', products: mixRates.map((row) => ({ id: row.product, name: row.product, verdict: 'ok' })),
+      protocol: { procedure: { mixRates }, addons: [] }, pestSizing: { linearFtPerimeter: 220, taurusYearly: { eligible: true, count: 1 } },
+    };
+    const saved = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts = {}) => {
+      const s = String(url);
+      if (s.includes('/job-card')) return { ok: true, status: 200, json: async () => card };
+      if (s.endsWith('/home-feet')) { saved.push([s.replace(/^.*\/admin\//, ''), opts.method, JSON.parse(opts.body)]); return { ok: true, status: 200, json: async () => ({ feet: 300 }) }; }
+      return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
+    });
+    render(<MemoryRouter><ProtocolPanel service={{ id: 'svc-42', serviceType: 'Quarterly Pest Control', customerId: 'cust-42' }} onClose={() => {}} /></MemoryRouter>);
+    const sizes = await screen.findByRole('group', { name: 'Feet around the home' });
+    fireEvent.click(within(sizes).getByRole('button', { name: '300 ft' }));
+    expect(await screen.findByText('Size saved for this home.')).toBeInTheDocument();
+    expect(saved).toEqual([['dispatch/svc-42/home-feet', 'POST', { feet: 300 }]]);
   });
 });

@@ -368,6 +368,10 @@ describe('admin communications SMS route', () => {
     expect(prompt).toContain('Keep the Waves style');
     expect(prompt).toContain('Preserve the operator\'s exact meaning');
     expect(prompt).toContain('Do not invent details');
+    expect(prompt).toContain('Remove filler words');
+    expect(prompt).toContain('Apply spoken self-corrections');
+    expect(prompt).toContain('Keep every number, clock time, gate code, and negation');
+    expect(prompt).toContain('Keep an amount spelled out in words exactly as written');
     expect(prompt).toContain('Customer context: name: Taylor Reed, city: Sarasota, tier: Green');
     expect(prompt).toContain('Customer: Can you confirm price?');
     expect(prompt).toContain('Draft:\nwe will b their at 8 and it is $250');
@@ -415,12 +419,8 @@ describe('admin communications SMS route', () => {
     });
   });
 
-  // Codex 07-18: the registry defines smsToneRewrite on SMS_SONNET
-  // (config/models.js) and sms-draft-canary deliberately skips a separate
-  // probe because this endpoint shares the save-the-sale model. Dispatching
-  // the generic customer-copy policy (MODEL_VOICE) here would silently run
-  // rewrites on the wrong model whenever MODEL_SMS_SONNET/MODEL_VOICE
-  // diverge, bypassing the SMS override/canary contract. Identity pins (toBe)
+  // Dispatching the generic customer-copy policy (MODEL_VOICE) here would
+  // silently run rewrites on the wrong model. Identity pins (toBe)
   // so an equal-but-different route object still fails.
   test('rewrite-sms dispatches the dedicated smsToneRewrite registry route with the Terra backup', async () => {
     const MODELS = require('../config/models');

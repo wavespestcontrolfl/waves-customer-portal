@@ -13,7 +13,7 @@
  * structure-footprint helper is not rendered; WDO pricing is flat by default.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { render, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('./WdoIntelligenceBar', () => ({
   default: (props) => (
@@ -46,6 +46,8 @@ vi.mock('../ui', async (importOriginal) => ({
   useConfirmDialog: () => [async (question) => confirm(question), null],
 }));
 
+import { etDateString } from '../../lib/timezone';
+import { warrantyRenewalDate } from '../../lib/pretreatWarrantyValues';
 import CreateProjectModal, { wdoFeeSeedFromVisit } from './CreateProjectModal';
 import * as projectTypesModule from '../../../../server/services/project-types.js';
 
@@ -121,7 +123,7 @@ function renderWdoSheet(overrides = {}) {
 
 const field = (key) => document.querySelector(`#create-project-wdo_inspection-${key}`);
 const dateInput = () => document.querySelector('input[type="date"]');
-const reportNoSigns = () => fireEvent.change(field('wdo_finding'), { target: { value: 'No visible signs of WDO observed' } });
+const reportNoSigns = () => answer('wdo_finding', 'None visible');
 const signatures = () => fetch.mock.calls.filter(([url, opts]) => String(url).endsWith('/wdo-signature') && opts?.method === 'POST');
 // The office says No to the first question, so the signed report waits under the form with its ways to send.
 async function stopBeforeSending(button) {
@@ -132,6 +134,9 @@ async function stopBeforeSending(button) {
   confirm.mockReset();
   confirm.mockReturnValue(true);
 }
+// The camera, then the library, of one text box.
+const answer = (key, name) => fireEvent.click(within(field(key)).getByRole('button', { name }));
+const boxPhotoInputs = (key) => Array.from(field(key).closest('.tech-tap').querySelectorAll('input[type="file"]'));
 const scrim = () => screen.getByRole('dialog').firstChild;
 
 async function queueReportPhoto(name = 'evidence.jpg') {
@@ -176,8 +181,7 @@ describe('CreateProjectModal WDO Property & scope prefill', () => {
   it('offers both camera and photo-library sources for prior-treatment extraction', async () => {
     renderWdoSheet();
     await waitFor(() => expect(field('previous_treatment_notes')).toBeTruthy());
-    const camera = document.querySelector('input[data-wdo-prior-treatment-source="camera"]');
-    const library = document.querySelector('input[data-wdo-prior-treatment-source="library"]');
+    const [camera, library] = boxPhotoInputs('previous_treatment_notes');
     expect(camera).toBeTruthy();
     expect(camera.getAttribute('capture')).toBe('environment');
     expect(library).toBeTruthy();
@@ -185,6 +189,42 @@ describe('CreateProjectModal WDO Property & scope prefill', () => {
     const photoCategory = Array.from(document.querySelectorAll('select'))
       .find((select) => Array.from(select.options).some((option) => option.value === 'wdo_evidence'));
     expect(photoCategory.value).toBe('other');
+  });
+
+  it('starts with the usual answers, and reads them back above the signature', async () => {
+    renderWdoSheet();
+    await waitFor(() => expect(field('previous_treatment_evidence')).toBeTruthy());
+    const pressed = (key) => within(field(key)).queryByRole('button', { pressed: true })?.textContent;
+    expect(pressed('previous_treatment_evidence')).toBe('No');
+    expect(pressed('treated_at_inspection')).toBe('No');
+    expect(field('notice_location').value).toBe('Electrical Panel');
+    // The licensee's own finding and the areas they looked at are never filled in for them.
+    expect(pressed('wdo_finding')).toBeUndefined();
+    expect(field('inspection_scope').value).toBe('');
+    screen.getByText('Your answers: signs of WDO not answered · previous treatment no · treated today no · notice at electrical panel');
+    reportNoSigns();
+    screen.getByText(/^Your answers: none visible/);
+    expect(screen.queryByRole('button', { name: 'Fill from customer' })).toBeNull();
+  });
+
+  it('turns previous treatment to Yes when a photo shows one', async () => {
+    const baseFetch = fetch;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => (String(url).includes('/admin/projects/wdo-treatment-photo')
+      ? jsonResponse({ suggestedFindings: { previous_treatment_evidence: 'Yes', previous_treatment_notes: 'Treated in 2022' } })
+      : baseFetch(url, opts))));
+    renderWdoSheet();
+    await waitFor(() => expect(field('previous_treatment_notes')).toBeTruthy());
+    fireEvent.change(boxPhotoInputs('previous_treatment_notes')[0], { target: { files: [new File(['p'], 's.jpg', { type: 'image/jpeg' })] } });
+    await screen.findByText(/^Your answers: .*previous treatment yes/);
+    expect(field('previous_treatment_notes').value).toBe('Treated in 2022');
+  });
+
+  it('files a photo taken in a box under that box', async () => {
+    renderWdoSheet();
+    await waitFor(() => expect(field('inaccessible_areas')).toBeTruthy());
+    fireEvent.change(boxPhotoInputs('inaccessible_areas')[1], { target: { files: [new File(['p'], 'attic.jpg', { type: 'image/jpeg' })] } });
+    const row = (await screen.findByText('attic.jpg')).closest('.grid');
+    expect(row.textContent).toMatch(/inaccessible area/);
   });
 
   it('keeps a technician-edited photo caption when AI extraction finishes later', async () => {
@@ -198,7 +238,7 @@ describe('CreateProjectModal WDO Property & scope prefill', () => {
     renderWdoSheet();
     await waitFor(() => expect(field('previous_treatment_notes')).toBeTruthy());
     const file = new File(['photo'], 'sticker.jpg', { type: 'image/jpeg' });
-    fireEvent.change(document.querySelector('input[data-wdo-prior-treatment-source="library"]'), {
+    fireEvent.change(boxPhotoInputs('previous_treatment_notes')[1], {
       target: { files: [file] },
     });
     const caption = await screen.findByLabelText('Photo description for sticker.jpg');
@@ -274,30 +314,121 @@ describe('CreateProjectModal queued-photo exits', () => {
   });
 });
 
-describe('CreateProjectModal dictation vs AI draft', () => {
-  it('stops the notes mic while an AI draft is in flight and drops a late chunk the draft would overwrite', async () => {
-    const draft = deferred();
-    fetch.mockImplementation((url) => {
+describe('the WDO form looks up its property by itself', () => {
+  const TREATED = { previousTreatment: 'yes', confidence: 'high', treatmentNotes: 'Tented for drywood termites in 2019.', permits: [{ type: 'Roof', date: '2020' }] };
+  const lookups = () => fetch.mock.calls.map(([url]) => String(url)).filter((url) => /wdo-(intelligence|history)$/.test(url));
+  const pressed = () => within(field('previous_treatment_evidence')).getByRole('button', { pressed: true }).textContent;
+
+  function open({ history = TREATED, wait, on = true, saved } = {}) {
+    const base = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts = {}) => {
       const u = String(url);
-      if (u.includes('/admin/projects/ai-write-preview')) return draft.promise;
-      if (u.includes('/admin/projects/types')) return jsonResponse({ types: PROJECT_TYPES });
-      if (u.includes('/estimates-summary')) return jsonResponse({ customer: customerPayload, estimates: [] });
-      return jsonResponse({});
+      if (u.includes('/admin/projects/types')) return jsonResponse({ types: PROJECT_TYPES, wdoAutoLookup: on });
+      if (u.endsWith('/wdo-intelligence')) return jsonResponse({ propertyProfile: { yearBuilt: 1999 }, suggestedFindings: { structure_type: 'Wood Frame', inspection_scope: 'Attic' } });
+      if (u.endsWith('/wdo-history')) return Promise.resolve(wait).then(() => (history ? jsonResponse({ history }) : { ok: false, json: async () => ({ error: 'x' }) }));
+      if (saved && u.endsWith('/admin/projects/p-1')) return jsonResponse({ project: saved, photos: [] });
+      return base(url, opts);
     });
-    renderWdoSheet({ allowAiDraft: true });
-    const notes = await screen.findByLabelText('Recommendations / notes');
-    const notesMic = () => notes.parentElement.querySelector('[data-testid="dictation-mock"]');
-    fireEvent.change(notes, { target: { value: 'mud tubes on the east wall' } });
-    expect(notesMic().dataset.disabled).toBe('false');
+    renderWdoSheet(saved ? { resumeProjectId: 'p-1' } : {});
+    return waitFor(() => expect(field('property_address').value).toContain('High Bell'));
+  }
 
-    fireEvent.click(screen.getByRole('button', { name: 'AI draft' }));
-    await waitFor(() => expect(notesMic().dataset.disabled).toBe('true'));
-    fireEvent.click(notesMic()); // a chunk lands mid-request
-    expect(notes.value).toBe('mud tubes on the east wall');
+  it('fills the construction and a treatment on record, once, and leaves what only the licensee knows', async () => {
+    await open();
+    await screen.findByText('Records show a past treatment. Check it before you sign.');
+    expect(pressed()).toBe('Yes');
+    expect(field('previous_treatment_notes').value).toBe('Per property records: Tented for drywood termites in 2019.');
+    await waitFor(() => expect(field('structure_type').value).toBe('Wood Frame'));
+    expect(field('inspection_scope').value).toBe('');
+    expect(field('comments').value).toBe('');
+    expect(pad.clear).toHaveBeenCalled();
+    expect(lookups()).toHaveLength(2);
+    expect(screen.queryByText('mock-load-profile')).toBeNull();
+  });
 
-    draft.resolve({ ok: true, json: () => Promise.resolve({ report: 'WHAT WE INSPECTED: the east wall.' }) });
-    await waitFor(() => expect(notes.value).toBe('WHAT WE INSPECTED: the east wall.'));
-    expect(notesMic().dataset.disabled).toBe('false');
+  it('never changes an answer the licensee already tapped', async () => {
+    const gate = deferred();
+    await open({ wait: gate.promise });
+    await waitFor(() => expect(field('structure_type').value).toBe('Wood Frame'));
+    pad.clear.mockClear();
+    answer('previous_treatment_evidence', 'No');
+    gate.resolve();
+    await screen.findByText(/^Records show a past treatment/);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+    expect(pad.clear).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a guess', { ...TREATED, confidence: 'low' }, /^Records may show a past treatment/],
+    ['nothing found', { previousTreatment: 'no' }, /^No past treatment found/],
+    ['no clear answer', { previousTreatment: 'unknown' }, /^Records do not say/],
+    ['a failed lookup', null, /^Could not check records/],
+  ])('says so and keeps No after %s', async (_name, history, line) => {
+    await open({ history });
+    await screen.findByText(line);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+  });
+
+  it('drops an answer about an address that was changed meanwhile', async () => {
+    const gate = deferred();
+    await open({ wait: gate.promise });
+    await screen.findByText(/^Checking records/);
+    fireEvent.change(field('property_address'), { target: { value: '2 Other Road' } });
+    gate.resolve();
+    await waitFor(() => expect(screen.queryByText(/^Checking records/)).toBeNull());
+    expect(pressed()).toBe('No');
+    expect(lookups()).toHaveLength(2);
+  });
+
+  it('clears a signature drawn before the construction was filled in', async () => {
+    await open({ history: { previousTreatment: 'no' } });
+    await waitFor(() => expect(field('structure_type').value).toBe('Wood Frame'));
+    expect(pressed()).toBe('No');
+    expect(pad.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it('still warns of a possible past treatment when the report is opened again', async () => {
+    const saved = {
+      id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', property_profile: { yearBuilt: 1999 },
+      wdo_history: { ...TREATED, confidence: 'low' }, findings: { property_address: '15766 High Bell Pl', previous_treatment_evidence: 'No' },
+    };
+    await open({ saved });
+    await screen.findByText(/^Records may show a past treatment/);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+    expect(lookups()).toHaveLength(0);
+  });
+
+  it.each(['a saved report', 'a draft on this phone'])('keeps the No in %s that has no lookup yet, and says what the records show', async (kind) => {
+    const findings = { property_address: '15766 High Bell Pl', previous_treatment_evidence: 'No' };
+    if (kind === 'a saved report') {
+      await open({ saved: { id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', findings } });
+    } else {
+      const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation((key) => (
+        key.startsWith('waves_project_draft_') ? JSON.stringify({ projectType: 'wdo_inspection', customerId: '9', findings }) : null));
+      await open();
+      fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+      read.mockRestore();
+    }
+    await screen.findByText(/^Records show a past treatment/);
+    expect(pressed()).toBe('No');
+    expect(field('previous_treatment_notes').value).toBe('');
+  });
+
+  it('does not pay again for a saved report, or run at all while switched off', async () => {
+    const saved = {
+      id: 'p-1', status: 'draft', project_type: 'wdo_inspection', project_date: '2026-07-16', property_profile: { yearBuilt: 1999 }, wdo_history: TREATED,
+      findings: { property_address: '15766 High Bell Pl', previous_treatment_evidence: 'No' },
+    };
+    await open({ saved });
+    expect(pressed()).toBe('No');
+    expect(lookups()).toHaveLength(0);
+    cleanup();
+    await open({ on: false });
+    expect(screen.getByText('mock-load-profile')).toBeTruthy();
+    expect(lookups()).toHaveLength(0);
   });
 });
 
@@ -437,7 +568,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(confirm).not.toHaveBeenCalled();
-    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }), { savedForLater: true });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -467,7 +598,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(confirm).toHaveBeenCalledWith('Discard unsaved report edits?');
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }), { savedForLater: true });
   });
 
   it('preserves a photo selected while an earlier upload is in flight', async () => {
@@ -933,7 +1064,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     await waitFor(() => expect(field('wdo_finding')).toBeTruthy());
     reportNoSigns();
     fireEvent.click(screen.getByRole('button', { name: 'Sign and send report' }));
-    await waitFor(() => expect(field('wdo_finding').matches(':disabled')).toBe(true));
+    await waitFor(() => expect(field('wdo_finding').querySelector('button').matches(':disabled')).toBe(true));
     gate.resolve(await jsonResponse({ project: { id: 'p-1', project_type: 'wdo_inspection' } }));
     await screen.findByText(/report was delivered/);
     expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/send'))).toHaveLength(1);
@@ -949,7 +1080,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     reportNoSigns();
     fireEvent.click(screen.getByRole('button', { name: 'Sign and send report' }));
     expect(await screen.findByText('Inspector’s FDACS license expired')).toBeTruthy();
-    expect(field('wdo_finding').matches(':disabled')).toBe(false);
+    expect(field('wdo_finding').querySelector('button').matches(':disabled')).toBe(false);
     expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/send'))).toBe(false);
   });
 
@@ -971,6 +1102,54 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     await waitFor(() => expect(screen.getByTestId('sign-pad').dataset).toMatchObject({ signer: 'Adam Benetti', idcard: 'JE362022' }));
   });
 
+  describe('a report saved for later', () => {
+    const saved = {
+      id: 'p-1', project_type: 'wdo_inspection', status: 'draft', project_date: '2026-07-15T00:00:00.000Z',
+      findings: { wdo_finding: 'No visible signs of WDO observed', inspection_scope: 'Garage and attic', inspection_fee: '210' },
+    };
+
+    it('opens filled in on the same form and is updated, never saved twice', async () => {
+      detailPayload = saved;
+      const onCreated = vi.fn();
+      const onClose = vi.fn();
+      renderWdoSheet({ resumeProjectId: 'p-1', onCreated, onClose });
+      await waitFor(() => expect(field('inspection_scope')?.value).toBe('Garage and attic'));
+      expect(field('inspection_fee').value).toBe('210');
+      expect(dateInput().value).toBe('2026-07-15');
+      fireEvent.click(screen.getByRole('button', { name: 'Save for later' }));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      const writes = fetch.mock.calls.filter(([, opts]) => opts?.method).map(([url, opts]) => `${opts.method} ${String(url).replace(/^.*(?=\/admin)/, '')}`);
+      expect(writes).toEqual(['PUT /admin/projects/p-1']);
+      expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }), { savedForLater: true });
+    });
+
+    it('says when it did not load, saves nothing over it, and loads on Retry', async () => {
+      const baseFetch = fetch;
+      let fail = true;
+      detailPayload = saved;
+      vi.stubGlobal('fetch', vi.fn((url, opts) => (fail && String(url).endsWith('/admin/projects/p-1')
+        ? Promise.resolve({ ok: false, json: async () => ({}) }) : baseFetch(url, opts))));
+      renderWdoSheet({ resumeProjectId: 'p-1' });
+      await screen.findByText('Could not load the saved report.');
+      expect(screen.getByRole('button', { name: 'Save for later' }).disabled).toBe(true);
+      expect(field('wdo_finding')).toBeNull();
+      fail = false;
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(field('inspection_scope')?.value).toBe('Garage and attic'));
+    });
+
+    it.each([{ status: 'sent' }, { sent_at: '2026-07-16' }, { report_hold_status: 'held' }, { delivery_status: 'sending' }])(
+      'goes to the report editor once anything went out (%o)', async (change) => {
+        detailPayload = { ...saved, ...change };
+        const onCreated = vi.fn();
+        renderWdoSheet({ resumeProjectId: 'p-1', onCreated });
+        // No outcome: the page behind opens the report editor.
+        await waitFor(() => expect(onCreated.mock.calls).toEqual([[detailPayload]]));
+        expect(field('wdo_finding')).toBeNull();
+      },
+    );
+  });
+
   it('closing from the sign step still reports the created project', async () => {
     const onCreated = vi.fn();
     const onClose = vi.fn();
@@ -978,7 +1157,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
-    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }), { savedForLater: true });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -990,7 +1169,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     // The overlay only closes on a DIRECT scrim click (target === currentTarget).
     fireEvent.click(scrim());
 
-    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }), { savedForLater: true });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
@@ -1085,6 +1264,8 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
 
     // The primary application (the form's sync effect) and an additional row (the repeater) follow the same label chart.
     const base = 'create-project-pre_treatment_termite_certificate';
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    fireEvent.change(document.getElementById(`${base}-foundation_type`), { target: { value: '' } });
     for (const prefix of [base, `${base}-additional_applications-0`]) {
       const input = (key) => document.getElementById(`${prefix}-${key}`);
       fireEvent.change(input('linear_feet'), { target: { value: '200' } });
@@ -1142,9 +1323,91 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
 
     expect(await screen.findByDisplayValue('Termidor SC')).toBeTruthy();
     expect(screen.getByDisplayValue('Bora-Care')).toBeTruthy();
-    expect(screen.getByText(/2 planned applications found on the scheduled service/)).toBeTruthy();
     expect(screen.getByText(/Scheduled · Termite Pretreatment Service/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: '+ Add unplanned application' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '+ Add another product' })).toBeTruthy();
+  });
+
+  function openCertificate({ prefill, customer = {}, projects = {} } = {}) {
+    const baseFetch = fetch;
+    const saved = [];
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      const u = String(url);
+      if (u.includes('/application-prefill')) return jsonResponse(prefill || {
+        squareFootage: 2400,
+        warrantyType: 'Builder 1-year, renewable yearly to year 5',
+        applications: [{ treatment_method: 'Soil barrier (chemical)', product_name: 'Termidor SC', epa_registration: '7969-210', active_ingredient: 'fipronil' }],
+      });
+      if (u.includes('/estimates-summary')) return jsonResponse({ customer: { ...customerPayload, ...customer }, estimates: [] });
+      if (/\/admin\/projects(\/cert-1)?$/.test(u) && opts.method) saved.push(JSON.parse(opts.body).findings);
+      return baseFetch(url, opts);
+    }));
+    renderCertificateSheet(projects);
+    return { saved, input: (key) => document.getElementById(`create-project-pre_treatment_termite_certificate-${key}`) };
+  }
+
+  it('opens filled in from the estimate, and asks only what this job needs', async () => {
+    const { input } = openCertificate({ projects: { defaultProjectDate: etDateString() } });
+    await waitFor(() => expect(input('gallons_applied')?.value).toBe('240'));
+    expect(screen.getByText('EPA 7969-210 · fipronil · 0.060%')).toBeTruthy();
+    expect(input('warranty_type').value).toBe('Builder 1-year, renewable yearly to year 5');
+    await waitFor(() => expect(input('renewal_due').value).toBe(warrantyRenewalDate(etDateString(), 'Builder 1-year')));
+    expect(input('treatment_time').value).toMatch(/^\d{2}:\d{2}$/);
+    expect(screen.getByText('Subterranean termites')).toBeTruthy();
+    for (const key of ['epa_registration', 'treatment_method', 'linear_feet', 'foundation_type', 'framing_inspection_date', 'final_exterior_date']) {
+      expect(input(key)).toBeNull();
+    }
+    // The applicator's own statement is never ticked for them.
+    expect(screen.getByRole('checkbox').checked).toBe(false);
+  });
+
+  it('leaves the time blank for another day, and the renewal date for a builder’s lot', async () => {
+    const { input } = openCertificate({ customer: { company_name: 'Sample Homes LLC' }, projects: { defaultProjectDate: '2026-01-05' } });
+    await waitFor(() => expect(input('builder_contractor')?.value).toBe('Sample Homes LLC'));
+    await waitFor(() => expect(input('warranty_type').value).toBe('Builder 1-year, renewable yearly to year 5'));
+    expect(input('treatment_time').value).toBe('');
+    expect(input('renewal_due').value).toBe('');
+  });
+
+  it('adds the trench to the gallons, asks for its feet before sending, and clears it on No', async () => {
+    const { input, saved } = openCertificate();
+    await waitFor(() => expect(input('gallons_applied')?.value).toBe('240'));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save and send certificate' }));
+    expect(await screen.findByText(/Enter the feet around the slab/)).toBeTruthy();
+    expect(saved).toEqual([]);
+    fireEvent.change(input('linear_feet'), { target: { value: '215' } });
+    await waitFor(() => expect(input('gallons_applied').value).toBe('326'));
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
+    await waitFor(() => expect(input('gallons_applied').value).toBe('240'));
+    expect(input('linear_feet')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save and send certificate' }));
+    await waitFor(() => expect(saved.length).toBe(1));
+    expect(saved[0]).toMatchObject({ linear_feet: '', trench_depth_ft: '', gallons_applied: '240', applicator_attestation: expect.stringContaining('I am the licensed Florida applicator') });
+  });
+
+  it('changes the method with the product, and asks the Bora-Care questions only for Bora-Care', async () => {
+    const { input } = openCertificate();
+    await waitFor(() => expect(input('product_name')?.value).toBe('Termidor SC'));
+    fireEvent.change(input('product_name'), { target: { value: 'Bora-Care' } });
+    await waitFor(() => expect(input('framing_inspection_date')).toBeTruthy());
+    expect(input('treatment_method')).toBeNull();
+    expect(input('gallons_applied')).toBeNull();
+    fireEvent.change(input('product_name'), { target: { value: 'Something new' } });
+    await waitFor(() => expect(input('treatment_method')).toBeTruthy());
+    expect(input('epa_registration')).toBeTruthy();
+    // Clearing the answer keeps the question: the certificate cannot be sent without it.
+    fireEvent.change(input('treatment_method'), { target: { value: '' } });
+    expect(input('treatment_method')).toBeTruthy();
+  });
+
+  it('records a final exterior treatment when it is asked for', async () => {
+    const { input } = openCertificate();
+    await waitFor(() => expect(input('product_name')?.value).toBe('Termidor SC'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add a final exterior treatment' }));
+    fireEvent.change(input('final_exterior_date'), { target: { value: '2026-12-20' } });
+    expect(input('final_exterior_date').value).toBe('2026-12-20');
+    expect(input('final_exterior_applicator_name')).toBeTruthy();
   });
 
   it('uses the saved applicator attestation, sends the invoice with the certificate, and closes the service', async () => {
@@ -1444,7 +1707,7 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     expect(field('treatment_method')).toBeNull();
     expect(field('spot_treatment_location')).toBeNull();
 
-    fireEvent.change(field('treated_at_inspection'), { target: { value: 'Yes' } });
+    answer('treated_at_inspection', 'Yes');
     expect(field('pesticide_used')).toBeTruthy();
     expect(field('treatment_method')).toBeTruthy();
     expect(field('spot_treatment_location')).toBeNull();
@@ -1456,8 +1719,12 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
   it('blocks saving a contradictory Section 2 finding before POSTing', async () => {
     renderWdoSheet();
     await waitFor(() => expect(field('wdo_finding')).toBeTruthy());
-    fireEvent.change(field('wdo_finding'), { target: { value: 'No visible signs of WDO observed' } });
+    expect(field('live_wdo')).toBeNull();
+    answer('wdo_finding', 'Visible evidence');
     fireEvent.change(field('live_wdo'), { target: { value: 'Live swarmers in garage' } });
+    // The text stays in view after the answer changes, so it can be cleared.
+    answer('wdo_finding', 'None visible');
+    expect(field('live_wdo').value).toBe('Live swarmers in garage');
     fireEvent.click(screen.getByRole('button', { name: 'Sign and send report' }));
     expect(await screen.findByText(/Section 2 contradiction/i)).toBeTruthy();
     expect(fetch.mock.calls.filter(([url, opts]) => /\/admin\/projects$/.test(String(url)) && opts?.method === 'POST')).toHaveLength(0);
@@ -1506,7 +1773,7 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     expect(postedBody.property_profile).toEqual({ foundationType: 'Slab', yearBuilt: 2015 });
     expect(postedBody.wdo_history).toEqual({ previousTreatment: 'no', permits: [] });
     expect(signatures()).toHaveLength(0);
-    expect(field('wdo_finding').matches(':disabled')).toBe(false);
+    expect(field('wdo_finding').querySelector('button').matches(':disabled')).toBe(false);
     expect(screen.getByTestId('wdo-intel-mock').getAttribute('data-project-id')).toBe('p-1');
   });
 });

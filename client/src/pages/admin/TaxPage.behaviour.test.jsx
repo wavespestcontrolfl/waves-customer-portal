@@ -8,6 +8,7 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { etDateString } from '../../lib/timezone';
 import TaxPage, { estimateQuarter, EquipmentTab, ExpensesTab, MileageTab } from './TaxPage.jsx';
 
 let calls;
@@ -165,6 +166,8 @@ it('Add equipment with no purchase date says what is missing beside Save and sen
   fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Sample spreader' } });
   fireEvent.change(screen.getByLabelText('Cost *'), { target: { value: '450' } });
   const save = screen.getByRole('button', { name: 'Save' });
+  expect(screen.getByLabelText('Purchase date *')).toHaveValue(etDateString());
+  fireEvent.change(screen.getByLabelText('Purchase date *'), { target: { value: '' } });
   fireEvent.click(save);
   expect(await screen.findByText('Enter a name, a purchase date and a purchase cost.')).toBeInTheDocument();
   expect(messageBefore(save)).toHaveTextContent('Enter a name, a purchase date and a purchase cost.');
@@ -180,6 +183,7 @@ it('Save on an expense with no amount says what is missing beside Save and sends
   render(<MemoryRouter><ExpensesTab /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: '+ Add expense' }));
   fireEvent.change(screen.getByLabelText('Description *'), { target: { value: 'Sample hose reel' } });
+  expect(screen.getByLabelText('Date *')).toHaveValue(etDateString());
   const save = screen.getByRole('button', { name: 'Save' });
   fireEvent.click(save);
   expect(await screen.findByText('Enter a description, an amount and a date.')).toBeInTheDocument();

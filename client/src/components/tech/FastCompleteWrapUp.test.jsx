@@ -382,6 +382,9 @@ describe('custom review time', () => {
   test('an empty or past time stops the submit with the full form\'s words', async () => {
     await show();
     pickTiming('custom');
+    // It starts at tomorrow 8 AM; a cleared box still stops the submit.
+    expect(screen.getByLabelText('Custom review time').value).toMatch(/T08:00$/);
+    fireEvent.change(screen.getByLabelText('Custom review time'), { target: { value: '' } });
     let ok;
     await act(async () => { ok = await wrapUp.check(); });
     expect(ok).toBe(false);

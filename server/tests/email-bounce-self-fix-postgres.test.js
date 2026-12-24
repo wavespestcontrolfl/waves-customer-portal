@@ -82,9 +82,13 @@ describeOrSkip('bounce self-fix SQL (Postgres)', () => {
     await db.destroy();
   });
 
+  // A number of its own for every customer, and not a 941 one: a later call is matched by phone, and other suites leave
+  // calls on random +1941555NNNN numbers.
+  let lastNumber = Math.floor(Math.random() * 9000);
   async function seedCustomer(email) {
     const id = randomUUID();
-    const phone = `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    lastNumber += 1;
+    const phone = `+1772555${String(lastNumber).padStart(4, '0')}`;
     await db('customers').insert({ id, first_name: 'Rae', last_name: 'Wilde', email, phone, active: true, pipeline_stage: 'new_lead' });
     created.customers.push(id);
     return { id, phone };

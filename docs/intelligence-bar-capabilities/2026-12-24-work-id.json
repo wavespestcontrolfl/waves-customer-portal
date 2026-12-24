@@ -1,0 +1,25 @@
+[
+  {
+    "id": "ee2c18348ffd6b403dee8c00",
+    "module": "staff",
+    "ui": {
+      "file": "client/src/pages/admin/staff/WorkIdDialog.jsx",
+      "line": 75,
+      "handler": "MyWorkId"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/timetracking/technicians",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "OTnGbqy0Chey14u-B5TdgBtu--01oLgWY6X2Vp612c4",
+    "evidence": [
+      "client/src/pages/admin/staff/WorkIdDialog.test.jsx"
+    ],
+    "exception": {
+      "review": "Work ID from the top bar logo (owner 2026-12-24): reads the existing GET /admin/timetracking/technicians and shows only the signed-in person's own row. Covered by WorkIdDialog.test.jsx.",
+      "reason": "A read that shows staff their own badge. It changes no record and sends nothing. Not an Intelligence Bar action; parity remains unsupported and unverified."
+    }
+  }
+]

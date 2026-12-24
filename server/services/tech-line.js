@@ -37,7 +37,7 @@ const { parseMetaObj } = require('../utils/call-link-override');
 const { REPLY_WINDOW_MS } = require('./tech-set-texts')._test;
 
 const GATE = 'GATE_TECH_LINES';
-const TEXT_CARD_TYPE = 'tech_line_sms';
+const { writeTextCard, TEXT_CARD_TYPE } = require('./tech-text-card');
 const PUSH_SNIPPET_CHARS = 80;
 const CARD_BODY_CHARS = 500;
 
@@ -338,12 +338,12 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
   const snippet = text || mediaText || '(empty message)';
   const cardId = require('node:crypto').randomUUID();
   try {
-    await db('tech_notifications').insert({
+    await writeTextCard(db, {
       id: cardId,
-      technician_id: tech.id,
-      type: TEXT_CARD_TYPE,
+      technicianId: tech.id,
+      maxBody: CARD_BODY_CHARS,
       message: `Text from ${card.senderName}: ${snippet.slice(0, PUSH_SNIPPET_CHARS)}`,
-      payload: JSON.stringify({
+      payload: {
         headline: card.headline,
         line: lineNumber,
         from,
@@ -354,7 +354,7 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
         reply_visit_id: card.replyVisitId,
         ...(card.replyTarget ? { reply_target: card.replyTarget } : {}),
         ...(card.onSiteRoleLabel ? { onsite_role_label: card.onSiteRoleLabel } : {}),
-      }),
+      },
     });
   } catch (err) {
     logger.error(`[tech-line] text card failed for technician ${tech.id} (${errorTag(err)})`);

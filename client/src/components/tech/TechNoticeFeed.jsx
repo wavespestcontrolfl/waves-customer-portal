@@ -89,6 +89,7 @@ const WATERING_NOTE_TYPES = new Set(['lawn_watering_tech_note']);
 // behaviour (marked read on the 5-minute clock) so it cannot sit unread
 // and eat the 20-row feed. Only rendered cards wait to be seen.
 const TIMED_RENDERED_TYPES = new Set(['storm_watch_alert', 'weather_safety_advisory']);
+const newestFirst = (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0);
 const timedNoticeKey = (n) => {
   const base = `${n.type}:${n.payload?.job_id || n.id}`;
   if (n.type !== 'weather_safety_advisory') return base;
@@ -136,7 +137,8 @@ function reconcileFeedCards(prev, notifications, fresh, seenIds, seenAt, replySt
 }
 
 // The cards that wait for a tap. `collapsed`: the page shows its own line for them (FieldNotices) and none show here.
-// Storm and heat warnings are not among them, so they stay on screen.
+// Storm and heat warnings are not among them, so they stay on screen. Neither is a visit with no departure or arrival
+// marked ("Leave now"): it is never folded, capped or counted as folded (owner 2026-12-24).
 function pickVisitCards(ranked, replyStates, collapsed) {
   // Only one milestone at a time, even when every pending notice is a win.
   const limit = WIN_TYPES.has(ranked[0]?.type) ? 1 : MAX_VISIT_CARDS;
@@ -152,10 +154,9 @@ function pickVisitCards(ranked, replyStates, collapsed) {
 const writing = (state) => Boolean(state?.open || state?.sending);
 const heldByReply = (replyStates, id) => !writing(replyStates.get(id)) && [...replyStates.values()].some(writing);
 
-// How many cards wait for a tap, and how many of them are a visit with no arrival marked.
-function useNoticeCount(active, total, onCount) {
-  const late = active.filter((n) => n.type === 'follow_through_tracking' && n.payload?.stage === 2).length;
-  useEffect(() => { onCount?.({ total, late }); }, [total, late, onCount]);
+// How many cards wait for a tap behind the page's own line.
+function useNoticeCount(total, onCount) {
+  useEffect(() => { onCount?.({ total }); }, [total, onCount]);
 }
 
 function useTrackingNoticesSync({ active, dismiss, loaded, error, refresh, onChange }) {
@@ -258,11 +259,13 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
   const { cards, hiddenStormCount, hiddenVisitCount, waitingCount, keptCount } = useMemo(() => {
     const stormByJob = new Map();
     const otherCards = [];
+    const trackingCards = [];
     const visitCards = [];
     const inline = inlineScheduleChanges && active.some((n) => VISIT_TYPES.has(n.type));
     for (const n of active) {
       // Shown in the page instead (TechScheduleChanges), not floated here.
       if (inline && (VISIT_TYPES.has(n.type) || WIN_TYPES.has(n.type))) continue;
+      if (TRACKING_TYPES.has(n.type)) { trackingCards.push(n); continue; }
       if (KEPT_TYPES.has(n.type)) { visitCards.push(n); continue; }
       if (!TIMED_RENDERED_TYPES.has(n.type)) { otherCards.push(n); continue; }
       const jobKey = timedNoticeKey(n);
@@ -271,33 +274,26 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
         stormByJob.set(jobKey, n);
       }
     }
-    const stormAlerts = [...stormByJob.values()].sort(
-      (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0),
-    );
-    // Away from Today nothing renders; every card is counted for the
+    const stormAlerts = [...stormByJob.values()].sort(newestFirst);
+    trackingCards.sort((a, b) => (b.payload?.stage || 1) - (a.payload?.stage || 1) || newestFirst(a, b));
+    // Away from Today only those render; every other card is counted for the
     // "notices on Today" line and left unread.
     if (elsewhere) {
       return {
-        cards: [],
+        cards: trackingCards,
         hiddenStormCount: 0, hiddenVisitCount: 0,
         waitingCount: visitCards.length + stormAlerts.length, keptCount: 0,
       };
     }
     const shownStorms = stormAlerts.slice(0, MAX_STORM_CARDS);
-    // Tracking cards (follow_through_tracking) rank ahead of routine kept
-    // cards inside the cap — stage 2 first, then stage 1 — so two newer
-    // routine visit/text cards can never push a stage-2 "needs an arrival
-    // check" card into the hidden-count summary. Recency alone was the only
-    // sort before this, and both buckets share MAX_VISIT_CARDS (codex P1).
-    const trackingTier = (n) => (n.type === 'follow_through_tracking' ? (n.payload?.stage === 2 ? 2 : 1) : WIN_TYPES.has(n.type) ? -1 : 0);
-    const visitsRanked = visitCards.sort((a, b) => trackingTier(b) - trackingTier(a)
-      || new Date(b.created_at || 0) - new Date(a.created_at || 0));
+    const winLast = (n) => (WIN_TYPES.has(n.type) ? 1 : 0);
+    const visitsRanked = visitCards.sort((a, b) => winLast(a) - winLast(b) || newestFirst(a, b));
     const { shownVisits, replying, hiddenVisitCount } = pickVisitCards(visitsRanked, replyStates, collapsed);
     // Order: storm warnings (on a timer that marks them read), then the
     // persistent visit cards — nothing that can expire unseen ever sits below
     // something that waits for a tap.
     return {
-      cards: [...otherCards, ...shownStorms, ...shownVisits, ...replying],
+      cards: [...otherCards, ...trackingCards, ...shownStorms, ...shownVisits, ...replying],
       hiddenStormCount: stormAlerts.length - shownStorms.length,
       hiddenVisitCount,
       waitingCount: 0, keptCount: visitsRanked.length,
@@ -365,7 +361,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
   }, []);
 
   useTrackingNoticesSync({ active, dismiss: dismissVisitCard, loaded: feedLoaded, error: feedError, refresh: poll, onChange: onTrackingNoticesChange });
-  useNoticeCount(active, keptCount, onCount);
+  useNoticeCount(keptCount, onCount);
 
   // Only types with a card render (and wait to be seen); the rest ride the timer above.
   const shownCards = cards.filter((n) => TIMED_RENDERED_TYPES.has(n.type) || KEPT_TYPES.has(n.type));

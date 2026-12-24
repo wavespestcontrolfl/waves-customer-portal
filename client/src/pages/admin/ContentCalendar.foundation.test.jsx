@@ -14,6 +14,8 @@ afterEach(() => {cleanup();vi.unstubAllGlobals();localStorage.clear();});
 it('groups timestamps in Eastern time and preserves date-only entries and month navigation',async()=>{
   render(<ContentCalendar/>);
   const dateButton = await screen.findByRole('button',{name:/12, .*2 scheduled items/});
+  // The phone grid has no room for titles, so the day carries its count.
+  expect(within(dateButton).getByText('2')).toBeInTheDocument();
   fireEvent.click(dateButton);
   // Each item shows twice: once in the month cell, once in the selected-day
   // list. The cell prefixes the content type so it is readable without colour.
@@ -31,7 +33,7 @@ it('validates a draft and preserves the blog schedule payload and selected date'
   fireEvent.click(screen.getByRole('button',{name:'Schedule Blog'}));
   const dialog=screen.getByRole('dialog');
   fireEvent.click(within(dialog).getByRole('button',{name:'Schedule',exact:true}));
-  expect(screen.getByRole('status')).toHaveTextContent('Pick a blog draft');
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('Pick a draft');
   expect(fetch.mock.calls.some(([,o])=>o.method==='POST')).toBe(false);
   await screen.findByRole('option',{name:'Synthetic draft'});
   fireEvent.change(screen.getByLabelText('Draft'),{target:{value:'draft-1'}});
@@ -39,6 +41,7 @@ it('validates a draft and preserves the blog schedule payload and selected date'
   fireEvent.click(within(dialog).getByRole('button',{name:'Schedule',exact:true}));
   await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/admin/content/schedule-blog/draft-1',expect.objectContaining({method:'POST',body:JSON.stringify({publishAt:`${day}T09:00:00`,autoShareSocial:false})})));
   await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.getByRole('status')).toHaveTextContent('Scheduled');
 });
 it('preserves social scheduling payload and keeps errors in the dialog',async()=>{
   render(<ContentCalendar/>);
@@ -47,7 +50,7 @@ it('preserves social scheduling payload and keeps errors in the dialog',async()=
   fireEvent.change(screen.getByLabelText('Title'),{target:{value:' Synthetic post '}});
   fetch.mockImplementationOnce(async()=>({ok:false,status:503}));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Schedule',exact:true}));
-  await screen.findByText('Failed: HTTP 503');
+  expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent("Couldn't schedule: HTTP 503");
   expect(screen.getByLabelText('Title')).toHaveValue(' Synthetic post ');
   expect(fetch).toHaveBeenLastCalledWith('/api/admin/content/schedule-social',expect.objectContaining({method:'POST',body:JSON.stringify({title:'Synthetic post',description:'',link:'',scheduledFor:`${day}T09:00:00`,platforms:[]})}));
 });
@@ -93,22 +96,20 @@ it('ignores a slow earlier month response that resolves after the current month 
     await act(async()=>{releaseOctober({calendar:[{title:'Old October item',type:'blog',scheduledDate:'2026-11-12',status:'scheduled'},{title:'Another',type:'blog',scheduledDate:'2026-11-13',status:'scheduled'}]});});
     expect(screen.getByTitle('Social: November item')).toBeInTheDocument();
     expect(screen.queryByTitle('Blog: Old October item')).not.toBeInTheDocument();
-    expect(screen.getByText('1 posts this month')).toBeInTheDocument();
+    expect(screen.queryByTitle('Blog: Another')).not.toBeInTheDocument();
   } finally {
     vi.useRealTimers();
   }
 });
 
-it('shows an unavailable state with retry on a failed read, and the plain empty state on an empty one',async()=>{
+it('shows an unavailable state with retry on a failed read, and clears it once the read works',async()=>{
   let fail=true;
   vi.stubGlobal('fetch',calendarFetch(()=>fail?new Error('down'):{calendar:[]}));
   render(<ContentCalendar/>);
   expect(await screen.findByRole('alert')).toHaveTextContent('Calendar unavailable: HTTP 503');
-  expect(screen.queryByText(/posts this month/)).not.toBeInTheDocument();
   fail=false;
   fireEvent.click(screen.getByRole('button',{name:'Retry'}));
-  expect(await screen.findByText('0 posts this month')).toBeInTheDocument();
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  await waitFor(()=>expect(screen.queryByRole('alert')).not.toBeInTheDocument());
 });
 
 // Audit 2026-10-30 (BLOG-02, 03, 05, 11): a scheduled blog reads as the steps
@@ -142,7 +143,6 @@ it('offers only drafts the scheduled run can publish and says how many it left o
   await screen.findByRole('option',{name:'Synthetic draft'});
   for (const hidden of ['Open preview','Failed publish','No body']) expect(screen.queryByRole('option',{name:hidden})).not.toBeInTheDocument();
   const dialog=screen.getByRole('dialog');
-  expect(dialog).toHaveTextContent('A preview PR opens at this time. The post goes live after you approve it in the post editor.');
   expect(dialog).toHaveTextContent('3 drafts with a PR, a failed publish or no body are not listed.');
 });
 
@@ -153,7 +153,10 @@ it('says when the draft list could not load instead of showing an empty picker',
   expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't load drafts: database unavailable");
 });
 
-it('labels a scheduled blog by its step and withdraws a pending one',async()=>{
+// Unschedule asks first; the yellow button in the question carries the action's name.
+const confirmUnschedule = async () => fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button',{name:'Unschedule'}));
+
+it('labels a scheduled blog by its step and withdraws a pending one after the question',async()=>{
   const calendar=[
     {id:'b1',title:'Queued blog',type:'blog',scheduledDate:day,status:'pending'},
     {id:'b2',title:'Preview blog',type:'blog',scheduledDate:day,status:'pending_review',astroStatus:'pr_open'},
@@ -170,6 +173,12 @@ it('labels a scheduled blog by its step and withdraws a pending one',async()=>{
   expect(unschedule).toHaveLength(2);
   const calendarReads=fetch.mock.calls.filter(([u])=>String(u).includes('/calendar?')).length;
   fireEvent.click(unschedule[0]);
+  // Cancel leaves the post scheduled.
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button',{name:'Cancel'}));
+  await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(fetch.mock.calls.some(([,o])=>o?.method==='DELETE')).toBe(false);
+  fireEvent.click(unschedule[0]);
+  await confirmUnschedule();
   await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/admin/content/schedule/b1',expect.objectContaining({method:'DELETE'})));
   expect(await screen.findByRole('status')).toHaveTextContent('Unscheduled');
   await waitFor(()=>expect(fetch.mock.calls.filter(([u])=>String(u).includes('/calendar?')).length).toBeGreaterThan(calendarReads));
@@ -183,7 +192,8 @@ it('shows the server reason when the run already started',async()=>{
   render(<ContentCalendar/>);
   fireEvent.click(await screen.findByRole('button',{name:/12, .*1 scheduled items/}));
   fireEvent.click(screen.getByRole('button',{name:'Unschedule'}));
-  expect(await screen.findByRole('status')).toHaveTextContent("Couldn't unschedule: Publishing already started for this post");
+  await confirmUnschedule();
+  expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't unschedule: Publishing already started for this post");
 });
 
 // SOC-01: Schedule Social can pick a saved Social Studio draft; the draft id
@@ -206,7 +216,7 @@ it('lists saved drafts in Schedule Social and submits the draft id and time',asy
   render(<ContentCalendar/>);
   fireEvent.click(await screen.findByRole('button',{name:/12, .*0 scheduled items/}));
   fireEvent.click(screen.getByRole('button',{name:'Schedule Social'}));
-  await screen.findByRole('option',{name:'Synthetic campaign (facebook, gbp)'});
+  await screen.findByRole('option',{name:'Synthetic campaign (Facebook, Google Business)'});
   fireEvent.change(screen.getByLabelText('Saved draft'),{target:{value:'sd-1'}});
   // a picked draft supplies its own title, so the typed-title field goes away
   expect(screen.queryByLabelText('Title')).not.toBeInTheDocument();
@@ -226,11 +236,14 @@ it('says when saved drafts could not load and still lets a typed post through',a
 
 it('offers Unschedule on a social post held by a dry run (nothing has posted)',async()=>{
   vi.stubGlobal('fetch',socialFetch({calendar:[
-    {id:'s3',title:'Dry-run social',type:'social',scheduledDate:day,status:'dry_run'},
+    {id:'s3',title:'Dry-run social',type:'social',scheduledDate:day,status:'dry_run',platforms:['facebook','gbp']},
   ]}));
   render(<ContentCalendar/>);
   fireEvent.click(await screen.findByRole('button',{name:/12, .*1 scheduled item/}));
+  // Channels and state read as words, once: never the stored keys.
+  expect(screen.getByText('Dry-run social').parentElement).toHaveTextContent('Facebook, Google Business · Dry run');
   fireEvent.click(screen.getByRole('button',{name:'Unschedule'}));
+  await confirmUnschedule();
   await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/admin/content/schedule/s3',expect.objectContaining({method:'DELETE'})));
 });
 
@@ -241,8 +254,11 @@ it('offers Unschedule on a social post that waits for its time, not on a publish
   ]}));
   render(<ContentCalendar/>);
   fireEvent.click(await screen.findByRole('button',{name:/12, .*2 scheduled items/}));
+  // A waiting post reads the way a waiting blog does.
+  expect(screen.getByText('Waiting social').parentElement).toHaveTextContent('Social · Scheduled');
   const unschedule=screen.getAllByRole('button',{name:'Unschedule'});
   expect(unschedule).toHaveLength(1);
   fireEvent.click(unschedule[0]);
+  await confirmUnschedule();
   await waitFor(()=>expect(fetch).toHaveBeenCalledWith('/api/admin/content/schedule/s1',expect.objectContaining({method:'DELETE'})));
 });

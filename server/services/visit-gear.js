@@ -14,11 +14,11 @@ const truckKit = require('./truck-kit');
 const { matchServiceProtocol } = require('./protocol-matcher');
 const { photoFor } = require('./product-photos');
 
-// Gear key -> its short name and, where we own one, the name of the machine in Equipment, whose picture it uses.
+// Gear key -> its short name and, where there is one, the name in Equipment or the picture file (product-thumbs.js) it is shown with.
 const GEAR = {
   bg_sprayer: { name: 'B&G sprayer', machine: 'B&G 1 gal sprayer N124-S' },
   backpack_sprayer: { name: 'FlowZone backpack', machine: 'FlowZone Typhoon 2.5 #1' },
-  flowzone_battery: { name: 'FlowZone battery' },
+  flowzone_battery: { name: 'FlowZone battery', machine: 'FlowZone 18V battery' },
   milwaukee_batteries: { name: 'Milwaukee batteries', machine: 'Milwaukee M18 battery' },
   lawn_spray_gun: { name: 'Lawn spray gun', machine: 'LESCO Lawn Spray Gun' },
   push_spreader: { name: 'LESCO spreader', machine: 'LESCO 50 lb broadcast spreader' },
@@ -27,7 +27,6 @@ const GEAR = {
   eye_ear_protection: { name: 'Eye and ear protection' },
   soil_probe: { name: 'Soil probe' },
   soil_thermometer: { name: 'Soil thermometer' },
-  bait_gun: { name: 'Gel bait gun (optional)' },
   cobweb_duster: { name: 'Webster duster' },
   flashlight: { name: 'Flashlight' },
   probe: { name: 'Probe or screwdriver' },
@@ -35,8 +34,8 @@ const GEAR = {
   bait_station_key: { name: 'Bait station key' },
   foam_drill_kit: { name: 'Foam drill kit' },
   hand_lens: { name: 'Hand lens' },
-  vacuum: { name: 'Vacuum' },
-  glue_boards: { name: 'Glue boards (optional)' },
+  vacuum: { name: 'Hoover vacuum' },
+  glue_boards: { name: 'Glue boards (optional)', machine: 'Catchmaster 288i' },
   rat_traps: { name: 'Rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
   peanut_butter: { name: 'Peanut butter', machine: 'Peanut butter' },
   driver: { name: 'Driver, screws and zip ties' },
@@ -64,7 +63,7 @@ const LIGHT_AND_GLOVES = ['headlamp', 'gloves'];
 const TRAPS = ['rat_traps', 'peanut_butter', ...LIGHT_AND_GLOVES];
 const EXCLUDE = ['exclusion', 'driver', 'marker', 'safety_glasses', ...LIGHT_AND_GLOVES];
 const CLEAN = ['bleach', 'respirator', 'safety_glasses', ...LIGHT_AND_GLOVES];
-const INDOOR_ROACH = ['bg_sprayer', 'bait_gun', 'vacuum', 'glue_boards', 'flashlight'];
+const INDOOR_ROACH = ['bg_sprayer', 'vacuum', 'glue_boards', 'flashlight'];
 
 // Program and protocol visit number -> gear. `only`: the job is all indoors with the B&G, so the rest of the pest checklist (the
 // backpack, the web duster) stays on the shelf.
@@ -148,6 +147,8 @@ async function gearForVisit({ facts, products, conn = db }) {
       const { lines, promote, restrict } = truckKit.requirementsFor(name, { serviceKey, serviceCategory: category });
       required.push(await truckKit.requiredToolsForLines(lines, conn, promote, restrict));
     }
+    // A re-service booked for a named pest brings that card's gear (reservice-pest-card.js); its checklist stays the service's.
+    services[0].serviceKey = facts.cardKey || facts.serviceKey;
     return gearFor({ services, required, products, isLawn: facts.isLawn === true });
   } catch (err) {
     logger.warn(`[visit-gear] not read for ${facts.serviceId}: ${err.message}`);

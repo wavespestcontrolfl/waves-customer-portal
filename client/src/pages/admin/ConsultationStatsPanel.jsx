@@ -1,10 +1,9 @@
 // Consultation (Waves Assessment) outcomes for Dashboard -> Growth, from
 // GET /api/admin/consultations/stats (server/routes/admin-consultations.js).
 import React from "react";
-import { Card, CardBody, UiSurface } from "../../components/ui";
-import { ChartFigures, DrawIn } from "../../components/dashboard/chartPrimitives";
+import { ChartFigures } from "../../components/dashboard/chartPrimitives";
 import { BarRows, ChartSlides, Exhibit, TONE } from "../../components/dashboard/exhibits";
-import { consultationHeadline } from "../../lib/salesHeadlines";
+import { closeRateHeadline, consultationHeadline, leaderHeadline } from "../../lib/salesHeadlines";
 
 // server/services/consultation-outcomes.js LOST_REASON_VALUES.
 const LOST_REASON_LABELS = {
@@ -52,16 +51,13 @@ function outcomeRows({ booked, showed, noShow, lost, open, won }) {
   }));
 }
 
-function Breakdown({ title, rows, max, emptyText }) {
+// `closing` rows are close rates: a leader needs enough visits to mean something. Otherwise the leader is the longest row.
+function Breakdown({ title, rows, closing = false, emptyText }) {
+  if (rows.length === 0) return <Exhibit headline={{ say: emptyText, sub: title }} />;
   return (
-    <UiSurface as={Card} density="comfortable">
-      <CardBody>
-        <figure className="m-0">
-          <figcaption className="mb-4 text-16 font-medium text-zinc-900">{title}</figcaption>
-          {rows.length > 0 ? <DrawIn><BarRows rows={rows} max={max} /></DrawIn> : <div className="text-14 text-ink-secondary">{emptyText}</div>}
-        </figure>
-      </CardBody>
-    </UiSurface>
+    <Exhibit headline={closing ? closeRateHeadline(rows, title) : leaderHeadline(rows, title)}>
+      <BarRows rows={rows} max={closing ? 100 : undefined} />
+    </Exhibit>
   );
 }
 
@@ -73,7 +69,7 @@ function shareRows(entries, labelOf) {
 
 // Close rate, on a scale that ends at 100%.
 const rateRows = (rows) => rows.map(({ key, label, showed = 0, won = 0 }) => ({
-  key, label,
+  key, label, showed,
   amount: showed > 0 ? (won / showed) * 100 : 0,
   value: showed > 0 ? `${won} of ${showed}, ${pct(won, showed)}` : "None showed",
 }));
@@ -104,17 +100,17 @@ export default function ConsultationStatsPanel({ stats: s }) {
 
   return (
     <div>
-      <Exhibit card={false} className="mb-5" label="Results" headline={consultationHeadline({ booked, won, open: warm + cold, noShow, topReason })}>
+      <Exhibit card={false} className="mb-5" headline={consultationHeadline({ booked, won, open: warm + cold, noShow, topReason })}>
         <BarRows rows={outcomeRows({ booked, showed, noShow, lost, open: warm + cold, won })} />
         <div className="mt-3">
           <ChartFigures items={[["Warm", warm], ["Cold", cold], ["Usual time to close", medianDays]]} />
         </div>
       </Exhibit>
       <ChartSlides label="Consultation breakdowns">
-        <Breakdown title="Lost by reason" rows={shareRows(lostReasons, reasonLabel)} emptyText="No lost consultations yet" />
-        <Breakdown title="Won by channel" rows={shareRows(wonByVia, (key) => WON_VIA_LABELS[key] || humanize(key))} emptyText="No wins yet" />
-        <Breakdown title="Close rate by technician" rows={byTechnician} max={100} emptyText="No technician data yet" />
-        <Breakdown title="Close rate by lead source" rows={bySource} max={100} emptyText="No source data yet" />
+        <Breakdown title="Lost by reason, last 90 days" rows={shareRows(lostReasons, reasonLabel)} emptyText="No lost consultations yet" />
+        <Breakdown title="Won by channel, last 90 days" rows={shareRows(wonByVia, (key) => WON_VIA_LABELS[key] || humanize(key))} emptyText="No wins yet" />
+        <Breakdown title="Close rate by technician, last 90 days" rows={byTechnician} closing emptyText="No technician data yet" />
+        <Breakdown title="Close rate by lead source, last 90 days" rows={bySource} closing emptyText="No source data yet" />
       </ChartSlides>
     </div>
   );
