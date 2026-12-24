@@ -52,7 +52,7 @@ import { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp'
 import CloseoutExtras from './CloseoutExtras';
 import FastCompleteReserviceAsks, { useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import {
-  UNIT_CHOICES, amountText, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
+  amountText, categoryLabel, hasAmount, measureUnit, productUnits, recordedDimension, seededAmount, stockHolds,
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import { prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
@@ -156,12 +156,7 @@ const CUSTOMER_TEXT_FLAGS = { sendCompletionSms: true, requestReview: false, inc
 function productRow(product, { last = null, added = false, ctx }) {
   const own = productUnits(product, { method: '' });
   const lastAmount = Number(last?.totalAmount);
-  // Read last time's unit in the product's own measure first: a bare "oz" is a
-  // fluid ounce for a liquid and a weight ounce for a dry product. Only a unit
-  // that belongs to another measure (a "lb" on a liquid row) moves the row.
-  const lastDimension = measureUnit(last?.amountUnit, own.dimension)
-    ? own.dimension
-    : Object.keys(UNIT_CHOICES).find((name) => measureUnit(last?.amountUnit, name));
+  const lastDimension = recordedDimension(last?.amountUnit, own.dimension);
   let dimension = own.dimension;
   let seeded = { amount: '', unit: own.unit };
   if (lastDimension && lastAmount > 0) {

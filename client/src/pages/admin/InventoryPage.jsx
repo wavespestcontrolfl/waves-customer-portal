@@ -1688,7 +1688,7 @@ export function ProductsTab({
   const startEdit = (p, e) => {
     e && e.stopPropagation();
     const form = { inBlocks: !!blocksPerStockUnit(p), ...Object.fromEntries(EDIT_FIELDS.map((field) => [field, STOCK_AMOUNTS.includes(field) ? shownStock(p, p[field] ?? "").amount : p[field] ?? ""])) };
-    editStart.current = { ...form, held: p.inventoryOnHand ?? "" };
+    editStart.current = { ...form, held: p.inventoryOnHand ?? "", product: p };
     setEditing(p.id);
     setEditForm(form);
   };
@@ -1708,7 +1708,7 @@ export function ProductsTab({
       setEditing(null);
       return;
     }
-    for (const field of STOCK_AMOUNTS) if (field in changes) Object.assign(changes, { [field]: storedStock(p, changes[field]) }, blocksPerStockUnit(p) && { expectedInventoryUnit: p.inventoryUnit });
+    for (const field of STOCK_AMOUNTS) if (field in changes) Object.assign(changes, { [field]: storedStock(start.product, changes[field]) }, blocksPerStockUnit(start.product) && { expectedInventoryUnit: start.product.inventoryUnit });
     if ("inventoryOnHand" in changes) changes.inventoryOnHandBefore = start.held;
     setSaving(true);
     try {

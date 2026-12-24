@@ -167,6 +167,13 @@ export function measureUnit(unit, dimension) {
   return UNIT_ALIASES[dimension]?.[baseUnit(unit)] || null;
 }
 
+/**
+ * The measure last time's unit belongs to. The product's own comes first: a bare "oz" is a fluid ounce for a liquid and a
+ * weight ounce for a dry product or a bait block. Only a unit of another measure (a "lb" on a liquid row) moves the row.
+ */
+export const recordedDimension = (unit, own) =>
+  [own, own === "block" ? "weight" : own, ...Object.keys(UNIT_CHOICES)].find((name) => measureUnit(unit, name));
+
 // The row unit a reading is written in: "1½ tsp" → tsp, "4 fl oz" → fl_oz.
 function readingUnit(text, dimension) {
   const label = String(text || "").replace(/^-?[\d.]*[⅛¼⅜½⅝¾⅞]?\s+/, "");

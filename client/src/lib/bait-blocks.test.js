@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { blockText, blocksPerStockUnit, shownStock, storedStock } from './bait-blocks';
-import { UNIT_CHOICES, productUnits, stockHolds, usualAmountFor, usualAmountText } from './fast-complete-products';
+import { UNIT_CHOICES, productUnits, recordedDimension, stockHolds, usualAmountFor, usualAmountText } from './fast-complete-products';
 
 const TOMCAT = { name: 'Tomcat Bait Chunx with Bromethalin', category: 'rodenticide', inventory_unit: 'lb', unit_weight_oz: '1.0000', inventory_on_hand: '4.2500' };
 
@@ -24,6 +24,13 @@ describe('bait blocks', () => {
       expect(shownStock(product, 5)).toEqual({ amount: 5, unit: product.inventoryUnit || '' });
       expect(storedStock(product, '5')).toBe('5');
     }
+  });
+
+  test.each([
+    ['oz', 'block', 'weight'], ['each', 'block', 'block'], ['oz', 'liquid', 'liquid'], ['lb', 'liquid', 'weight'], ['oz', 'weight', 'weight'],
+    [undefined, 'block', undefined],
+  ])('last time in %s on a %s product reads as %s', (unit, own, dimension) => {
+    expect(recordedDimension(unit, own)).toBe(dimension);
   });
 
   test('a visit records them in blocks, sent as each', () => {
