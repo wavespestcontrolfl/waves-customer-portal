@@ -15,8 +15,10 @@ export function IntelligenceBarPageDataProvider({ pathname = null, children }) {
   const closeRecordRef = useRef(null);
   // Hands a photo picked in the Schedule search, and its words, to the Waves AI box. Returns false when the box is busy.
   const askPhotoRef = useRef(null);
+  // The bell's Explain: asks the Waves AI box about one alert. Returns false when the box holds a draft or a running question.
+  const askAlertRef = useRef(null);
   const value = useMemo(() => ({ pageData: (scopes.filter(scope => scope.overlay).at(-1) || scopes.at(-1))?.data || null,
-    setScopes, askSlot, setAskSlot, closeRecordRef, askPhotoRef, lastMutation, notifyMutation }), [scopes, askSlot, lastMutation, notifyMutation]);
+    setScopes, askSlot, setAskSlot, closeRecordRef, askPhotoRef, askAlertRef, lastMutation, notifyMutation }), [scopes, askSlot, lastMutation, notifyMutation]);
   return <PageDataContext.Provider value={value}>{children}</PageDataContext.Provider>;
 }
 

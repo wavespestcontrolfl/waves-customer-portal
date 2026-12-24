@@ -1,6 +1,8 @@
 // admin-ui-standard: v1
 import { useId, useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
+import { useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
+import { staffRoleFromToken } from '../../lib/adminAlertRow';
 import AuthenticatedCallAudio from './AuthenticatedCallAudio';
 
 const NOTE_MAX = 500;
@@ -76,10 +78,30 @@ function ClaudeComposer({ n, copy, onSend, onClose }) {
   );
 }
 
+// Explain: the Ask box at the top of the page answers, so the bell closes. A box in use keeps the bell open and says so.
+// The Ask bar's alert tool is office only, so a technician's bell has none.
+function ExplainButton({ n, onAsked }) {
+  const { askAlertRef } = useIntelligenceBarActions();
+  const [inUse, setInUse] = useState(false);
+  if (!askAlertRef || staffRoleFromToken() !== 'admin') return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring"
+        onClick={() => (askAlertRef.current?.(n.id) ? onAsked?.() : setInUse(true))}
+      >
+        Explain
+      </button>
+      {inUse && <div role="status" className="admin-bell-claude-hint">The Ask box is in use. Clear it, then tap Explain again.</div>}
+    </>
+  );
+}
+
 function MoreMenuPanel({
   n, detailOpen, onToggleDetail, reportLink, onOpenReport,
   canSendToClaude, canCopyToClaude, onSendToClaude, onSendCopyToClaude,
-  claudeOpen, setClaudeOpen, onCloseAll,
+  claudeOpen, setClaudeOpen, onCloseAll, onAsked,
 }) {
   const showCopy = !canSendToClaude && canCopyToClaude;
   return (
@@ -111,6 +133,7 @@ function MoreMenuPanel({
           >
             {detailOpen ? 'Hide full text' : 'Show full text'}
           </button>
+          <ExplainButton n={n} onAsked={onAsked} />
           {reportLink && (
             <button
               type="button"
@@ -312,7 +335,7 @@ export default function AdminBellActions(props) {
   const {
     n, actions = [], replyHref, draftQuoteUrl, openHref, openLabel, fullText, reportLink, allowDone,
     canSendToClaude, canCopyToClaude, moreOpen, setMoreOpen, detailOpen, setDetailOpen,
-    onReply, onRunAction, onDone, onOpenReport, onOpen, onSendToClaude, onSendCopyToClaude, keepOpen, doneBusy,
+    onReply, onRunAction, onDone, onOpenReport, onOpen, onSendToClaude, onSendCopyToClaude, onAsked, keepOpen, doneBusy,
   } = props;
   const [claudeOpen, setClaudeOpen] = useState(false);
   const runner = useRowActionRunner(onRunAction);
@@ -360,7 +383,7 @@ export default function AdminBellActions(props) {
           reportLink={reportLink} onOpenReport={onOpenReport}
           canSendToClaude={canSendToClaude} canCopyToClaude={canCopyToClaude}
           onSendToClaude={onSendToClaude} onSendCopyToClaude={onSendCopyToClaude}
-          claudeOpen={claudeOpen} setClaudeOpen={setClaudeOpen} onCloseAll={closeMore}
+          claudeOpen={claudeOpen} setClaudeOpen={setClaudeOpen} onCloseAll={closeMore} onAsked={onAsked}
         />
       )}
       {errorEl}

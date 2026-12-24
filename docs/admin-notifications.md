@@ -1085,6 +1085,10 @@ may do), and never resolve a `person` item.
 - Route: `GET /api/admin/needs-me?who=&area=&limit=` (`server/routes/admin-needs-me.js`),
   scoped to the caller's role like the bell list.
 - Intelligence Bar tool: `needs_me` (`server/services/intelligence-bar/needs-me-tools.js`).
+- One alert in full: `explain_alert` in the same file (`server/services/alert-explain.js`), behind **Explain** in a bell row's
+  More menu (office logins; owner 2026-12-23, "ok build steps"). It says who the alert is about, whether it is still true
+  (`yes` or `no` only from a live rule of `admin-alert-relevance.js` or a live count, else `cannot_tell`), and one next step.
+  The tap sends fixed words and the alert's id, never its title: a title can hold a customer's words.
 - CLI: `railway run --service Postgres node ops/agents/needs-me.js --who claude`
   (`--json` for the full object). It always gives each alert's customer id ("Customer id:" under the row, `customer`
   in JSON), read from the record behind the alert; the route and the bar tool do so too. The id only (Codex security review): a customer sets their own name, so a session that reports on an alert

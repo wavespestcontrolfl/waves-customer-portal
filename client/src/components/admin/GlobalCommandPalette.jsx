@@ -478,7 +478,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const dictationContext = ibPageData?.customer_id ? { customerId: String(ibPageData.customer_id) } : undefined;
   // The mic itself drops words spoken for another customer; an open invoice or lead it does not know, so it remounts.
   const micKey = [micEpoch, ibPageData?.invoice_id, ibPageData?.lead_id].join(":");
-  const { notifyMutation, askSlot, closeRecordRef, askPhotoRef } = useIntelligenceBarActions();
+  const { notifyMutation, askSlot, closeRecordRef, askPhotoRef, askAlertRef } = useIntelligenceBarActions();
   const context = detectContext(location.pathname, location.search, location.hash, user);
 
   const openPageSearch = () => { if (canFindPages) setNavigationOpen(true); };
@@ -734,7 +734,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
 
   // The query request for the thread this palette holds. thread_reopened marks a
   // History open or a restored saved task, so the server's idle rule keeps it.
-  const queryPayloadFor = useCallback((q, selectedTarget, fromComposer = true) => ({
+  const queryPayloadFor = useCallback((q, selectedTarget, fromComposer = true, about = null) => ({
     prompt: q,
     conversationHistory,
     context,
@@ -744,7 +744,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       ...(Number.isInteger(threadSeqRef.current) ? { thread_seq: threadSeqRef.current } : {}),
       ...(threadReopenedRef.current ? { thread_reopened: true } : {}),
     } : {}),
-    pageData: { ...ibPageData, route: location.pathname, search: location.search },
+    pageData: { ...ibPageData, route: location.pathname, search: location.search, ...about },
     ...(attachments.length
       ? { images: attachments.map(({ mediaType, data: d }) => ({ mediaType, data: d })) }
       : {}),
@@ -775,7 +775,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   }, [startNewConversation]);
 
   const submit = useCallback(
-    async (text, selectedTarget) => {
+    async (text, selectedTarget, about) => {
       const q = (text || prompt).trim();
       const busy = [loading, submittingRef.current, attachmentsLoadingRef.current, dictationPendingRef.current].some(Boolean);
       if (!q || busy) return;
@@ -784,7 +784,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       // Always the thread this palette holds: the server alone decides whether
       // an idle thread starts a new conversation (threadRolledOver on the reply),
       // so a retry goes out byte for byte as first sent.
-      const request = queryPayloadFor(q, selectedTarget, !text);
+      const request = queryPayloadFor(q, selectedTarget, !text, about);
       // The owner's own typed (or dictated) words, page route and record ids for this exchange, read before the composer
       // clears. Only the composer's text counts: a tapped choice, quick action or recent is not what he wrote for this
       // answer, and photos can't go. Pasted text gets no answer button: it may be a customer's words, and those never
@@ -989,6 +989,17 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     appendTranscript(text);
     if (text) pastedRef.current = true;
     addAttachments(files);
+    return true;
+  });
+
+  // The bell's Explain. The question is fixed text and only the alert's id goes with it: an alert's title can hold a
+  // customer's words, and those must never be sent as the operator's own request. An answer clears the box, so a draft
+  // or a photo in it stays and nothing is sent.
+  useImperativeHandle(askAlertRef, () => (alertId) => {
+    if (prompt.trim() || attachments.length || choicesDisabled || submittingRef.current) return false;
+    stayOpen();
+    barRef.current?.scrollIntoView?.({ block: "start" });
+    submit("What is this alert?", undefined, { alert_id: alertId });
     return true;
   });
 
