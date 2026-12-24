@@ -118,7 +118,7 @@ const autoPrimary = () => ({
 const COLUMN_ROWS = [
   ['id', null], ['first_name', null], ['last_name', null], ['phone', null], ['email', null], ['state', "'FL'::character varying"],
   ['created_at', 'now()'], ['updated_at', 'now()'], ['deleted_at', null], ['active', 'true'],
-  ['waveguard_tier', null], ['monthly_rate', '0.00'], ['account_credits', '0.00'], ['crm_notes', null], ['technician_notes', null],
+  ['waveguard_tier', null], ['monthly_rate', "'0'::numeric"], ['account_credits', "'0'::numeric"], ['irrigation_email_contacts', "'[]'::jsonb"], ['crm_notes', null], ['technician_notes', null],
   ['service_contact_name', null], ['service_contact2_phone', null],
   ['gate_code', null], ['access_notes', null], ['pet_info', null], ['follow_up_notes', null], ['secondary_phone', null],
   ['referred_by_customer_id', null], ['reservice_token', "encode(gen_random_bytes(32), 'hex'::text)"], ['autopay_enabled', 'false'],

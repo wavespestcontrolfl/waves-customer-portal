@@ -1,0 +1,108 @@
+'use strict';
+
+const { person, onCustomer, plusDaysET } = require('./common');
+const { uuid, todayET, farWeekdayET } = require('../ib-workflow-fixtures');
+
+// A weekday no other suite's visits share.
+const DAY = () => farWeekdayET(3, 9);
+const LATER = () => farWeekdayET(4, 9);
+const ymd = (value) => require('../../../utils/datetime-et').dateOnlyString(value);
+
+async function tech(cast) {
+  const id = uuid();
+  const row = { id, name: `Synthetic Tech ${id.slice(0, 6)}`, role: 'technician', active: true, employment_status: 'active', field_dispatchable: true };
+  await cast.db('technicians').insert(row);
+  cast.technicians.push(id);
+  return row;
+}
+async function booked(cast, over = {}) {
+  const s = await person(cast, 'Visit', { latitude: 27.3364, longitude: -82.5307 });
+  s.tech = await tech(cast);
+  s.visit = await cast.visit(s.customer.id, { scheduled_date: DAY(), window_start: '09:00', window_end: '10:00', property_id: s.home.id, technician_id: s.tech.id, ...over });
+  return s;
+}
+async function twoTechs(cast) {
+  const s = await booked(cast);
+  s.techB = await tech(cast);
+  s.second = await person(cast, 'Visitb', { address_line1: '40 Example Grove', latitude: 27.4, longitude: -82.45 });
+  s.visitB = await cast.visit(s.second.customer.id, { scheduled_date: DAY(), window_start: '11:00', window_end: '12:00', property_id: s.second.home.id, technician_id: s.techB.id });
+  return s;
+}
+const visit = async (h, id) => {
+  const v = await h.db('scheduled_services').where({ id }).first();
+  return { date: ymd(v.scheduled_date), start: String(v.window_start).slice(0, 5), tech: v.technician_id, status: v.status, price: Number(v.estimated_price) };
+};
+const theVisit = (h, s) => visit(h, s.visit.id);
+
+module.exports = {
+  assign_technician: onCustomer('give the next visit to the other tech', {
+    seed: twoTechs,
+    input: (s) => ({ service_ids: [s.visit.id], technician_name: s.techB.name }),
+    read: theVisit,
+    expect: (s) => ({ tech: s.techB.id }),
+  }),
+  move_stops_to_day: onCustomer('move the visit one day later, no text', {
+    seed: (cast) => booked(cast),
+    input: (s) => ({ service_ids: [s.visit.id], new_date: LATER(), notify_customers: false }),
+    read: theVisit,
+    expect: () => ({ date: LATER() }),
+  }),
+  swap_tech_assignments: {
+    seed: twoTechs, page: () => ({ route: '/admin/schedule' }), context: 'schedule',
+    ask: (s) => `Swap the routes of ${s.tech.name} and ${s.techB.name} on ${DAY()}`,
+    input: (s) => ({ date: DAY(), tech_a_name: s.tech.name, tech_b_name: s.techB.name }),
+    read: async (h, s) => ({ a: (await visit(h, s.visit.id)).tech, b: (await visit(h, s.visitB.id)).tech }),
+    expect: (s) => ({ a: s.techB.id, b: s.tech.id }),
+  },
+  create_appointment: onCustomer('book a one-time pest visit in the morning', {
+    sends: 1,
+    seed: async (cast) => {
+      const s = await person(cast, 'Book', { latitude: 27.3364, longitude: -82.5307 });
+      await cast.oneTimePestService(149);
+      await cast.db('notification_prefs').insert({ customer_id: s.customer.id, appointment_confirmation_channel: 'sms', appointment_confirmation_channel_explicit: true }).onConflict('customer_id').merge();
+      return s;
+    },
+    input: (s) => ({ customer_id: s.customer.id, scheduled_date: DAY(), service_type: 'One-Time Pest Control Service', time_window: '9:00 AM' }),
+    read: async (h, s) => (await h.db('scheduled_services').where({ customer_id: s.customer.id })).map((v) => ({ date: ymd(v.scheduled_date), price: Number(v.estimated_price) })),
+    expect: () => [{ date: DAY(), price: 149 }],
+  }),
+  reschedule_appointment: onCustomer('move the visit one day later at 1 PM', {
+    seed: (cast) => booked(cast),
+    input: (s) => ({ appointment_id: s.visit.id, new_date: LATER(), new_time_window: '1:00 PM' }),
+    read: theVisit,
+    expect: () => ({ date: LATER(), start: '13:00' }),
+  }),
+  'reschedule_appointment (whole plan)': onCustomer('move the plan one day later at 1 PM', {
+    gates: ['GATE_ADMIN_COLLECTIVE_MOVE', 'GATE_IB_SERIES_MOVE'],
+    seed: async (cast) => {
+      const plan = { is_recurring: true, recurring_pattern: 'quarterly' };
+      const s = await booked(cast, plan);
+      s.next = await cast.visit(s.customer.id, { ...plan, recurring_parent_id: s.visit.id, scheduled_date: farWeekdayET(3, 22), window_start: '09:00', window_end: '10:00', property_id: s.home.id, technician_id: s.tech.id });
+      return s;
+    },
+    input: (s) => ({ appointment_id: s.visit.id, new_date: LATER(), new_time_window: '1:00 PM' }),
+    read: async (h, s) => [await visit(h, s.visit.id), await visit(h, s.next.id)],
+    expect: () => [{ date: LATER(), start: '13:00' }, { date: farWeekdayET(4, 22) }],
+  }),
+  cancel_appointment: onCustomer('cancel the visit, no text', {
+    gates: ['GATE_IB_CANCEL_APPOINTMENT', 'GATE_IB_CANCEL_WITH_EFFECTS'],
+    seed: (cast) => booked(cast),
+    input: (s) => ({ appointment_id: s.visit.id, reason: 'Customer asked', notify_customer: false }),
+    read: theVisit,
+    expect: () => ({ status: 'cancelled' }),
+  }),
+  quick_move: onCustomer('it is raining, move today to tomorrow at 1 PM', {
+    gates: ['GATE_IB_QUICK_MOVE'],
+    seed: (cast) => booked(cast, { scheduled_date: todayET() }),
+    input: (s) => ({ appointment_id: s.visit.id, reason: 'weather_rain', new_date: plusDaysET(1), time: '1:00 PM' }),
+    read: theVisit,
+    expect: () => ({ date: plusDaysET(1), start: '13:00' }),
+  }),
+  reprice_future_visits: onCustomer('make the pest visits $159 from now on', {
+    gates: ['GATE_IB_REPRICE_VISITS'],
+    seed: (cast) => booked(cast),
+    input: (s) => ({ customer_id: s.customer.id, service: 'pest', new_price: 159 }),
+    read: theVisit,
+    expect: () => ({ price: 159 }),
+  }),
+};

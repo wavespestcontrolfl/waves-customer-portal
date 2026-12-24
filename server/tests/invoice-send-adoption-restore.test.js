@@ -1215,7 +1215,9 @@ describe('the approved invoice text at the text leg', () => {
   const templates = require('../routes/admin-sms-templates');
   let invoices;
   const base = { id: 'inv-1', invoice_number: 'WPC-2026-2001', status: 'draft', customer_id: 'cust-1', payer_id: null, token: 'tok-1', total: 100, credit_applied: 0, send_claim_token: null };
-  const echo = (body) => templates.getTemplate.mockImplementation(async (_key, vars) => body.replace('{first}', vars.first_name).replace('{pay}', vars.pay_url));
+  const { stripSmsUrlScheme } = require('../services/messaging/sms-link-policy');
+  // As the real renderer does: the text carries links without their https://.
+  const echo = (body) => templates.getTemplate.mockImplementation(async (_key, vars) => stripSmsUrlScheme(body.replace('{first}', vars.first_name).replace('{pay}', vars.pay_url)));
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -1240,7 +1242,8 @@ describe('the approved invoice text at the text leg', () => {
     const result = await InvoiceService.sendViaSMS('inv-1', { expectedSmsDigest: invoiceSmsDigest(card, INVOICE_SMS_PAY_LINK_TOKEN) });
     expect(result).toMatchObject({ sent: true });
     const sent = sendCustomerMessage.mock.calls[0][0];
-    expect(sent.body).toBe(`Hi Pat, your invoice is ready: ${result.payUrl}`);
+    expect(result.payUrl).toMatch(/^https:/);
+    expect(sent.body).toBe(`Hi Pat, your invoice is ready: ${stripSmsUrlScheme(result.payUrl)}`);
     expect(invoiceSmsDigest({ body: sent.body, renderedTemplateKey: 'invoice_sent' }, result.payUrl)).toBe(invoiceSmsDigest(card, INVOICE_SMS_PAY_LINK_TOKEN));
   });
 

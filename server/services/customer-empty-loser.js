@@ -225,21 +225,21 @@ function parseColumnDefault(expr) {
   return { kind: 'unknown' };
 }
 
+const isNumeric = (v) => typeof v === 'number' || (typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v));
+
+function objectMatchesDefault(value, text) {
+  if (value instanceof Date || typeof text !== 'string') return false;
+  // An empty array column: '{}' for a Postgres array, '[]' for jsonb.
+  if (Array.isArray(value) && text.trim() === '{}') return value.length === 0;
+  try { return JSON.stringify(JSON.parse(text)) === JSON.stringify(value); } catch { return false; }
+}
+
 function valueMatchesDefault(value, def) {
-  if (def.kind === 'generated') return true;
-  if (def.kind !== 'literal') return false; // no default, or one that cannot be read: any value is data
-  const d = def.value;
-  if (typeof value === 'boolean') return typeof d === 'boolean' && value === d;
-  if (typeof value === 'number' || (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value) && typeof d === 'number')) {
-    return typeof d === 'number' && Number(value) === d;
-  }
-  if (Array.isArray(value)) return typeof d === 'string' && d.trim() === '{}' && value.length === 0;
-  if (value && typeof value === 'object' && !(value instanceof Date)) {
-    if (typeof d !== 'string') return false;
-    try { return JSON.stringify(JSON.parse(d)) === JSON.stringify(value); } catch { return false; }
-  }
-  if (typeof value === 'string') return typeof d === 'string' && value === d;
-  return false;
+  if (def.kind !== 'literal') return def.kind === 'generated'; // no default, or one that cannot be read: any value is data
+  if (value && typeof value === 'object') return objectMatchesDefault(value, def.value);
+  // Postgres reports a numeric default as '0'::numeric and hands the value back as "0.00", so numbers compare as numbers.
+  if (isNumeric(value) && isNumeric(def.value)) return Number(value) === Number(def.value);
+  return value === def.value;
 }
 
 let columnMetaCache = null;
