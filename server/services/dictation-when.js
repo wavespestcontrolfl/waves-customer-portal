@@ -13,7 +13,7 @@ const YEAR_SAID = /\b20 ?\d\d\b/;
 const DAY_OF_MONTH = /\bthe \d{1,2}(?:st|nd|rd|th)\b/;
 const WEEKDAY_SAID = new RegExp(`\\b(?:${WEEKDAYS.join('|')})\\b`);
 const NEXT_SAID = /\b(?:next|(?:up)?coming)\b/;
-const LAST_SAID = /\b(?:last|previous) (?:the )?(?:\d|january|february|march|april|may|june|july|august|september|october|november|december)/;
+const LAST_SAID = /\b(?:last|previous|prior|past) (?:the )?(?:\d|january|february|march|april|may|june|july|august|september|october|november|december)/;
 // A length of time counted from today: "in 2 weeks", "3 days ago". Not the end of "2 or 3 days ago" or "1.5 weeks ago".
 const COUNTED = /(?<![\d.]|\d (?:or|to|and) )\b(?:(?:in )?(a|\d{1,3}) (day|week)s? (ago|from (?:now|today))|in (a|\d{1,3}) (day|week)s?)\b/g;
 // A length of time still there once the days are read changes them: "in 2 weeks and 1 day", "in a week and a half".
@@ -32,7 +32,7 @@ function plainDays(folded, now) {
   const on = (days) => slashed(etDateString(addETDays(now, days)));
   return folded
     .replace(/\byesterday\b/g, () => on(-1))
-    .replace(new RegExp(`\\blast (${WEEKDAYS.join('|')})\\b`, 'g'), (m, name) => on(-(((etParts(now).dayOfWeek - WEEKDAYS.indexOf(name) + 6) % 7) + 1)))
+    .replace(new RegExp(`\\b(?:last|previous|prior|past) (${WEEKDAYS.join('|')})\\b`, 'g'), (m, name) => on(-(((etParts(now).dayOfWeek - WEEKDAYS.indexOf(name) + 6) % 7) + 1)))
     .replace(COUNTED, (m, n1, unit1, way, n2, unit2) => {
       const count = Number((n1 || n2).replace('a', '1'));
       return on(count * ((unit1 || unit2) === 'week' ? 7 : 1) * (way === 'ago' ? -1 : 1));
@@ -73,8 +73,9 @@ function readDays(said, kind, { now, min, max }) {
   const counted = said.search(COUNTED) >= 0 && days.length > 1; // "in 2 weeks on Friday" is neither day
   const pastTime = kind !== 'date' && LAST_SAID.test(folded);
   const leftOver = kind === 'date' && numberLeft(rest, timesIn(rest).times);
+  const pastLeft = /\b(?:last|previous|prior|past)\b/.test(rest) && !LAST_SAID.test(folded);
   const unclear = RULED_OUT.test(folded) || LENGTH_LEFT.test(rest);
-  if (unclear || unsupported || counted || pastTime || leftOver || DAY_LEFT.test(rest) || days.some((day) => !day.readings.length)) return { days: null, unclear, rest };
+  if (unclear || unsupported || counted || pastTime || pastLeft || leftOver || DAY_LEFT.test(rest) || days.some((day) => !day.readings.length)) return { days: null, unclear, rest };
   const today = etDateString(now);
   const read = (day) => (kind === 'date' ? day.readings.flatMap((date) => withPast(date, ownWords(folded, day), { today, min, max })) : day.readings);
   return { days: days.map((day) => ({ index: day.index, readings: read(day) })), rest };

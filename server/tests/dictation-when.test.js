@@ -26,6 +26,8 @@ describe('a spoken send time', () => {
     expect(send('send it immediately')).toEqual({ values: [], missing: 'time' });
     expect(send('Friday evening')).toEqual({ values: [], missing: 'time' });
     expect(send('Friday morning')).toEqual({ values: [], missing: 'time' });
+    expect(send('previous Friday at 8 am')).toEqual({ values: [], missing: 'range' });
+    expect(send('the previous one Friday at 8 am').values).toEqual([]);
     expect(send('today at 8 am')).toEqual({ values: [], missing: 'range' });
     expect(send('sometime next week at 8 am')).toEqual({ values: [], missing: 'day' });
   });
@@ -59,6 +61,9 @@ describe('a spoken date', () => {
     ['yesterday', ['2026-12-23']],
     ['last Friday', ['2026-12-18']],
     ['last Thursday', ['2026-12-17']],
+    ['previous Friday', ['2026-12-18']],
+    ['this past Friday', ['2026-12-18']],
+    ['previous March 5th', ['2026-03-05']],
     ['3 days ago', ['2026-12-21']],
     ['December 3rd', ['2026-12-03']],
     ['March 5th', ['2027-03-05']],
