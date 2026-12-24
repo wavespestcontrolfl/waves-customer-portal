@@ -125,7 +125,7 @@ async function invoiceExtraction(emailId, conn) {
 }
 
 /**
- * @returns {Promise<null | {pending: true} | {number, problem, lines, purchaseOrder?, branchName?, branchNumber?, purchasedOn?}>}
+ * @returns {Promise<null | {pending: true} | {number, problem, lines, taxed?, purchaseOrder?, branchName?, branchNumber?, purchasedOn?}>}
  *   null: the email names no invoice number (nothing to key it by).
  *   pending: not read into lines yet, still inside the grace window.
  *   problem: null (use the lines), 'unreadable' (never read, or read with
@@ -134,7 +134,8 @@ async function invoiceExtraction(emailId, conn) {
  *   branchName: the SiteOne branch/store name printed on the invoice, or null.
  *   branchNumber: the SiteOne branch/store number printed on the invoice, or null.
  *   purchasedOn: the day printed on the invoice (YYYY-MM-DD), or null.
- *   lines: [{ title, quantity, lineNo, uom }] — lineNo is the invoice line's
+ *   taxed: the invoice prints a sales tax. Without one, its unit prices may include it.
+ *   lines: [{ title, quantity, lineNo, uom, unitPrice }] — unitPrice is before tax, or null; lineNo is the invoice line's
  *   own position, so both copies of an invoice key the same line the same
  *   way; uom is the line's unit of measure, upper-cased, or null.
  */
@@ -153,11 +154,13 @@ async function readSiteOneInvoice(email, now = Date.now(), conn = db) {
   const problem = verificationProblem(extracted, number);
   const lines = items.map((line, index) => ({
     title: String(line.description || ''), quantity: Number(line.quantity), lineNo: index + 1, uom: lineUom(line),
+    unitPrice: realNumber(line.unit_price),
   }));
   return {
     number,
     problem,
     lines,
+    taxed: Number(extracted.tax) > 0,
     purchaseOrder: extractedPurchaseOrder(extracted),
     branchName: extractedBranchName(extracted),
     branchNumber: extractedBranchNumber(extracted),
