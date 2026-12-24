@@ -6,6 +6,7 @@ import React, { useState } from 'react';
 import { Button } from '../ui';
 import { Checkbox } from '../ui/Checkbox';
 import { ReportBox, TwoAnswers } from './ReportBox';
+import StickerButton from './StickerButton';
 import { TRENCH_KEYS, certificateBoxes, gallonsLine, has, trenchAnswers } from '../../lib/certificateAnswers';
 
 const CHEMISTRY_KEYS = ['epa_registration', 'active_ingredient', 'concentration_pct'];
@@ -45,7 +46,7 @@ function Attestation({ field, value, onChange }) {
   );
 }
 
-export default function CertificateFields({ fields, findings, chemistry, dateBox, renderBox, onAnswer }) {
+export default function CertificateFields({ fields, findings, chemistry, dateBox, sticker, renderBox, onAnswer }) {
   const [editsChemistry, setEditsChemistry] = useState(false);
   const { trenched, asksMethod, asksTrench, chemistryMissing, shows } = certificateBoxes(findings, fields);
   const byKey = Object.fromEntries(fields.map((field) => [field.key, field]));
@@ -100,6 +101,9 @@ export default function CertificateFields({ fields, findings, chemistry, dateBox
         {box('applicator_name', HALF)}
         {box('applicator_fdacs_id', HALF)}
         <Attestation field={byKey.applicator_attestation} value={findings.applicator_attestation} onChange={(value) => onAnswer('applicator_attestation', value)} />
+        <div className={`${FULL} grid`}>
+          <StickerButton certificate findings={findings} {...sticker}>Preview sticker and certificate</StickerButton>
+        </div>
       </Section>
     </div>
   );

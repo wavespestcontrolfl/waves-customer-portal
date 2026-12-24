@@ -830,12 +830,15 @@ function AtAGlance({ rows }) {
  * a later inspector and is left off the web copy. The certificate fields the
  * label has no blank for render under it (CertificateOfCompliance).
  */
-function stickerDate(value) {
+export function stickerDate(value) {
   const day = dateOnly(String(value || ''));
   if (!day) return '';
   const [y, m, d] = day.split('-');
   return `${m}/${d}/${y}`;
 }
+
+// An older certificate can hold its renewal as words ("June 2027").
+const stickerRenewal = (value) => stickerDate(value) || value;
 
 function stickerMaterials(product, activeIngredient) {
   return [product, activeIngredient].filter(Boolean).join(' / ');
@@ -849,7 +852,7 @@ function stickerAmount(value, unit) {
   return `${Number(raw).toLocaleString('en-US')} ${unit}`;
 }
 
-function StickerBlank({ label, value }) {
+export function StickerBlank({ label, value }) {
   return (
     <div style={{ minWidth: 0 }}>
       <div style={{
@@ -983,7 +986,7 @@ export function TermiteNoticeSticker({ findings, technicianName, projectDateLabe
           <StickerBlank label="Gallons Applied" value={stickerAmount(f.gallons_applied, 'gal')} />
           <StickerBlank label="Concentration" value={concentration ? `${concentration}%` : ''} />
           <StickerBlank label="Applicator's Name" value={f.applicator_name || technicianName} />
-          <StickerBlank label="Renewal Due By" value={f.renewal_due} />
+          <StickerBlank label="Renewal Due By" value={stickerRenewal(f.renewal_due)} />
         </div>
       </div>
 
