@@ -724,6 +724,7 @@ function mapProduct(product, vendorPricing = []) {
     costPerUnit: product.cost_per_unit != null ? parseFloat(product.cost_per_unit) : null,
     costUnit: product.cost_unit || null,
     unitSizeOz: product.unit_size_oz || null,
+    unitWeightOz: numberOrNull(product.unit_weight_oz),
     unitType: product.unit_type || null,
     monthlyCost: product.monthly_cost_estimate || null,
     inventoryOnHand,

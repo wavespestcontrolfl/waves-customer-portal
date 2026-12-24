@@ -52,6 +52,7 @@ import {
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
 import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
 import ProductStockPanel from "./ProductStockPanel";
+import { blocksPerStockUnit, shownStock, storedStock } from "../../lib/bait-blocks";
 import {
   ActionFeedback,
   Badge,
@@ -1521,6 +1522,7 @@ function UnitReviewTab({ showToast }) {
 const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low" };
 const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
   "inventoryOnHand", "inventoryUnit", "lowStockThreshold"];
+const STOCK_AMOUNTS = ["inventoryOnHand", "lowStockThreshold"];
 const NEW_PRODUCT = {
   name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "oz",
   inventoryOnHand: "", inventoryUnit: "", lowStockThreshold: "",
@@ -1577,6 +1579,7 @@ export function ProductsTab({
   const [editForm, setEditForm] = useState({});
   // The values the open edit row started from (saveEdit sends only changes).
   const editStart = useRef({});
+  const editFrom = useRef("");
   const [vendors, setVendors] = useState([]);
   const [newProduct, setNewProduct] = useState({ ...NEW_PRODUCT, name: ask.name });
   const [saving, setSaving] = useState(false);
@@ -1677,11 +1680,13 @@ export function ProductsTab({
   const startEdit = (p, e) => {
     e && e.stopPropagation();
     const form = Object.fromEntries(EDIT_FIELDS.map((field) => [field, p[field] ?? ""]));
+    for (const field of STOCK_AMOUNTS) form[field] = shownStock(p, form[field]).amount;
     editStart.current = form;
+    editFrom.current = p.inventoryOnHand ?? "";
     setEditing(p.id);
     setEditForm(form);
   };
-  const saveEdit = async (id) => {
+  const saveEdit = async (p) => {
     if (!hasName(editForm)) return;
     // The row was filled from the list as it loaded, and a visit closeout
     // since then may have used stock, so an untouched count sent back would
@@ -1697,11 +1702,13 @@ export function ProductsTab({
       setEditing(null);
       return;
     }
+    for (const field of STOCK_AMOUNTS) if (field in changes) changes[field] = storedStock(p, changes[field]);
+    // The count the form opened on, as the server holds it.
     if ("inventoryOnHand" in changes)
-      changes.inventoryOnHandBefore = start.inventoryOnHand;
+      changes.inventoryOnHandBefore = editFrom.current;
     setSaving(true);
     try {
-      await adminFetch(`/admin/inventory/${id}`, {
+      await adminFetch(`/admin/inventory/${p.id}`, {
         method: "PUT",
         body: JSON.stringify(changes),
       });
@@ -1786,7 +1793,7 @@ export function ProductsTab({
                 <TR key={p.id} className="inv-expanded-row">
                   <TD colSpan={11}>
                     <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
-                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p.id)} />
+                      inBlocks={!!blocksPerStockUnit(p)} onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
                   </TD>
                 </TR>
               );
@@ -2649,14 +2656,14 @@ function VendorPriceRow({ vp }) {
 }
 
 function ProductFacts({ product }) {
-  const unit = unitText(product.inventoryUnit);
+  const low = shownStock(product, product.lowStockThreshold);
   const facts = [
     ["Full name", product.displayName && product.name],
     ["Formulation", product.formulation],
     ["Size (oz)", product.unitSizeOz],
     ["SKU", product.sku],
     ["Stock", formatStockText(product)],
-    ["Low at", product.lowStockThreshold != null && `${product.lowStockThreshold} ${unit}`],
+    ["Low at", product.lowStockThreshold != null && `${low.amount} ${unitText(low.unit)}`],
   ];
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1 pb-3 text-ui-body">

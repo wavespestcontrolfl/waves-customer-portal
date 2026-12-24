@@ -19,6 +19,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     const path = String(url);
     if (path.endsWith('/adjust')) return response({ success: true });
+    if (path.endsWith('/inventory/product-1')) return response({ success: true });
     if (path.endsWith('/movements')) return response({ movements: [] });
     if (path.includes('/inventory?')) return response({ products: [product], total: 1 });
     if (path.endsWith('/vendors')) return response({ vendors: [] });
@@ -51,6 +52,30 @@ describe('a physical count', () => {
     const [sent] = bodies('/adjust');
     expect(sent).toMatchObject({ movementType: 'correction', setTotal: total, unit: 'oz' });
     expect(sent).not.toHaveProperty('quantity');
+  });
+
+  // Owner 2026-12-24 "switch into blocks": counted in blocks, saved in the pounds the stock is kept in.
+  it('counts bait in blocks and saves pounds', async () => {
+    product = { ...product, inventoryOnHand: 4.25, inventoryUnit: 'lb', unitWeightOz: 1, lowStockThreshold: 1 };
+    const showToast = await openProduct();
+    expect(screen.getAllByText('68 blocks').length).toBeGreaterThan(0);
+    expect(screen.getByText('16 blocks')).toBeInTheDocument();
+    chooseCount();
+    fireEvent.change(screen.getByLabelText('Counted total (blocks)'), { target: { value: '60' } });
+    expect(screen.getByText(/On hand 68 →/)).toHaveTextContent('On hand 68 → 60 blocks');
+    fireEvent.click(screen.getByRole('button', { name: 'Save count' }));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('Count saved'));
+    expect(bodies('/adjust')[0]).toMatchObject({ movementType: 'correction', setTotal: 3.75, unit: 'lb' });
+  });
+
+  it('edits bait stock in blocks, from the pounds the server holds', async () => {
+    product = { ...product, inventoryOnHand: 4.25, inventoryUnit: 'lb', unitWeightOz: 1, lowStockThreshold: 1 };
+    await openProduct();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    expect(screen.getByLabelText('On hand (blocks)')).toHaveValue(68);
+    fireEvent.change(screen.getByLabelText('On hand (blocks)'), { target: { value: '64' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(bodies('/inventory/product-1')).toEqual([{ inventoryOnHand: 4, inventoryOnHandBefore: 4.25 }]));
   });
 
   it('refuses a count below zero before anything is sent', async () => {

@@ -133,6 +133,8 @@ const DRY_NAME_RE = /\b(granul\w*|dust|baits?|blox|pellets?|wsg|wdg|wg|wp|df|sg)
 const regexRule = (re, measure) => (text) => (re.test(text) ? measure : null);
 const MEASURE_RULES = [
   [['name', 'category', 'formulation'], regexRule(GEL_RE, 'weight')],
+  // A bait block is recorded by the block (client/src/lib/bait-blocks.js).
+  [['unit_weight_oz', 'inventory_unit'], regexRule(/^(?=.*[1-9])[\d.]+ (lb|pound|oz|ounce)s?$/i, 'count')],
   [['inventory_unit'], unitMeasure],
   [['usual_unit'], unitMeasure],
   [['default_unit'], unitMeasure],
@@ -157,7 +159,7 @@ const UNIT_ALIASES = Object.freeze({
   g: 'g', gram: 'g', grams: 'g',
   oz: 'oz', ounce: 'oz', ounces: 'oz',
   lb: 'lb', lbs: 'lb', pound: 'lb', pounds: 'lb',
-  each: 'each',
+  each: 'each', block: 'each', blocks: 'each',
 });
 
 // A unit the model returned as one the sheet offers for this measure, or null.

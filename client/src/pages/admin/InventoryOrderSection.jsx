@@ -8,6 +8,7 @@ import { ActionFeedback, Button, Card, Field, Input, Radio, SearchInput, cn } fr
 import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { uuid } from "../../utils/ibSession";
+import { blocksPerStockUnit, shownStock } from "../../lib/bait-blocks";
 import { LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
 
 const SEARCH_PAUSE_MS = 180;
@@ -15,11 +16,11 @@ const SEARCH_PAUSE_MS = 180;
 function StockLeft({ product }) {
   if (product.inventoryOnHand == null) return <div className="text-ink-secondary">Not counted</div>;
   // Below zero only means the count is behind: there is none left. Cents of a unit matter only when little is left.
-  const onHand = Math.max(0, product.inventoryOnHand);
+  const onHand = Math.max(0, shownStock(product, product.inventoryOnHand).amount);
   const left = onHand >= 10 ? Math.round(onHand) : Math.round(onHand * 100) / 100;
   return (
     <div className={cn("u-nums", product.low ? "text-alert-fg font-semibold" : "text-ink-secondary")}>
-      {product.low ? "Low: " : ""}{left} {unitText(product.inventoryUnit)} left
+      {product.low ? "Low: " : ""}{left} {blocksPerStockUnit(product) ? "blocks" : unitText(product.inventoryUnit)} left
     </div>
   );
 }

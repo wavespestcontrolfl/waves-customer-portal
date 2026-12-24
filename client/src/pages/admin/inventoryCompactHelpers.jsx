@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { blockText, blocksPerStockUnit, shownStock } from "../../lib/bait-blocks";
 import { MakerName } from "../../components/admin/BrandLogo";
 import ProductPhoto from "../../components/ProductPhoto";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -67,7 +68,8 @@ const AMOUNT = { type: "number", inputMode: "decimal", step: "0.0001" };
 // The form takes the place of a tall opened product, so its top can start above the screen.
 const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
 // New product and Edit. A new product picks its default unit; a saved one shows its package size.
-export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) {
+// Bait blocks are counted in blocks, so their form has no stock unit to pick.
+export function ProductForm({ title, form, setForm, saving, inBlocks = false, onCancel, onSave }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const box = (key, label, input) => <Field label={label}><Input value={form[key]} onChange={set(key)} {...input} /></Field>;
   return (
@@ -86,9 +88,9 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) 
             </Select>
           </Field>
         ) : box("containerSize", "Size")}
-        {box("inventoryOnHand", "On hand", AMOUNT)}
-        <Field label="Stock unit"><UnitSelect value={form.inventoryUnit} onChange={set("inventoryUnit")} /></Field>
-        {box("lowStockThreshold", "Low at", AMOUNT)}
+        {box("inventoryOnHand", inBlocks ? "On hand (blocks)" : "On hand", AMOUNT)}
+        {!inBlocks && <Field label="Stock unit"><UnitSelect value={form.inventoryUnit} onChange={set("inventoryUnit")} /></Field>}
+        {box("lowStockThreshold", inBlocks ? "Low at (blocks)" : "Low at", AMOUNT)}
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Button variant="ghost" onClick={onCancel}>Cancel</Button>
@@ -121,6 +123,7 @@ function sizeUnit(size) {
 // A product nobody has counted reads 0 (owner 2026-12-24). Only a zero may borrow its package's unit:
 // an amount saved without a unit could be in any.
 export const formatStockText = (p) => {
+  if (blocksPerStockUnit(p)) return blockText(shownStock(p, p.inventoryOnHand ?? 0).amount);
   const amount = p.inventoryOnHand ?? 0;
   return `${amount} ${unitText(p.inventoryUnit || (amount === 0 && sizeUnit(p.containerSize)))}`.trim();
 };
