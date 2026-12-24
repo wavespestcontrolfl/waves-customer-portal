@@ -121,7 +121,7 @@ import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import useTipBlogPairing from './useTipBlogPairing';
 import {
   CollectPayment, CustomerTextResult, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
-  BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, PromisesSection, ReportCard, SentSummary, StepFooter, SweepChip,
+  BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, PromiseReminders, ReportCard, SentSummary, StepFooter, SweepChip,
   TechNoteBoxPhotos, TraceSection, TypedRecordCard, changeTypedRecord, laneWorkHold, mergeTypedRecord, scoreTypedRecord, typedCardFields,
   typedScoreIsTechs,
   WritingView, changeLaneRecord, customerHomeWriterLabel, mergeLaneRecord, perimeterFeetOf, photoCaptionsOf, useBlogPostOffer,
@@ -2719,17 +2719,8 @@ function ReportStep({
 
 const openPromisesOf = (visitPromises) => (visitPromises.available ? visitPromises.promises : []);
 
-function VisitPromisesSlot({ visitPromises, marks, locked, onChange }) {
-  if (!openPromisesOf(visitPromises).length) return null;
-  return (
-    <PromisesSection
-      promises={visitPromises.promises}
-      total={visitPromises.total}
-      marks={marks}
-      locked={locked}
-      onChange={onChange}
-    />
-  );
+function VisitPromisesSlot({ visitPromises }) {
+  return openPromisesOf(visitPromises).length ? <PromiseReminders promises={visitPromises.promises} /> : null;
 }
 
 function VisitStepProducts({
@@ -2855,10 +2846,11 @@ function VisitStep({
         <fieldset className="tech-visit-form" disabled={locked}>
           <VisitContextStrips enabled={phase1} ctx={ctx} suppressCustomerRequest={asks.shows} classic={keepsClassicCompleteSheet(service)} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
+          <VisitPromisesSlot visitPromises={visitPromises} />
           {/* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the note's mic
               waits while a photo's description is open or a change is
               saving, so one microphone records at a time. */}
-          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={dictating.note} serviceId={service?.id} locked={locked || !!photoHold} onClip={noteClip.onClip} noteClip={noteClip} micInside placeholder={diagUi.notePlaceholder}>
+          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={dictating.note} serviceId={service?.id} locked={locked || !!photoHold} onClip={noteClip.onClip} noteClip={noteClip} micInside addPhoto={noteBoxPhotos ? { onAdd: onPhotos, disabled: locked || dictationPending || !!photoHold } : null} placeholder={diagUi.notePlaceholder}>
             {noteBoxPhotos ? (
               <TechNoteBoxPhotos
                 serviceId={service.id}
@@ -2895,7 +2887,6 @@ function VisitStep({
             onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }}
           />
           <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost, openPromisesOf(visitPromises).length]}>
-            <VisitPromisesSlot visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
             <VisitTipAndBlogSection
               tips={tips} blog={blog} form={form} setCustomTip={setCustomTip} tipBlog={tipBlog} locked={locked}
               mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}

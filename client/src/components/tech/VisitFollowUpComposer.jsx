@@ -12,6 +12,7 @@ import {
 import { formatETDate } from '../../lib/timezone';
 import { Button, Input } from '../ui';
 import ReviewAiRewriteBar from './ReviewAiRewriteBar';
+import TapBar from './TapBar';
 import { FollowUpVisitCard, VisitLineSwitch, useFollowUpVisit } from './FollowUpVisitCard';
 import '../../styles/tech-workflow.css';
 
@@ -87,9 +88,9 @@ function hasReviewComposerEdits(state) {
   );
 }
 
-function ReviewComposerCard({ meta, state, reviewHint, disabled, request, onHide = null }) {
+// The review text's timing, preview and AI choices. `note`: the full form's own text field, between them.
+function ReviewComposerControls({ meta, state, reviewHint, disabled, request, note = null }) {
   const daysId = useId();
-  const noteId = useId();
   const parsedDays = parseDelayDaysInput(state.reviewDelayDays);
   const daysInvalid = Number.isNaN(parsedDays);
   const hasNote = Boolean(state.reviewCustomNote.trim());
@@ -103,18 +104,7 @@ function ReviewComposerCard({ meta, state, reviewHint, disabled, request, onHide
     : (reviewHint || 'Automatic review timing');
 
   return (
-    <div className="tech-wrapup-block tech-followup-card" aria-label="Custom review text">
-      <div className="tech-visit-section-head">
-        <span className="tech-product-editor-label" style={{ marginBottom: 0 }}>Review text &amp; timing</span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {check && <span className="tech-visit-muted">{`${check.septets}/160 · ${check.segmentCount} part ($0 extra)`}</span>}
-          {onHide && (
-            <Button type="button" variant="ghost" className="tech-visit-action tech-followup-remove" aria-expanded="true" disabled={disabled} onClick={onHide}>
-              Hide
-            </Button>
-          )}
-        </div>
-      </div>
+    <>
       <div className="tech-followup-days-row">
         <DayQuickChips options={REVIEW_DAY_CHIPS} value={state.reviewDelayDays} onSelect={state.setReviewDelayDays} disabled={disabled} ariaLabel="Review wait days" />
         <label htmlFor={daysId} className="tech-followup-days-label">
@@ -124,50 +114,47 @@ function ReviewComposerCard({ meta, state, reviewHint, disabled, request, onHide
       </div>
       <p className="tech-visit-muted">{scheduleLine}</p>
       {daysInvalid && <p className="tech-followup-err" role="alert">{`Wait days must be 0 to ${MAX_FOLLOWUP_DAYS}.`}</p>}
-      <label htmlFor={noteId} className="tech-visit-muted">Personal middle line (optional — Waves adds greeting &amp; link)</label>
-      <textarea id={noteId} rows={2} disabled={disabled} className="ui-control tech-visit-control tech-followup-textarea" placeholder="e.g. Swept the spider webs around your lanai" value={state.reviewCustomNote} onChange={(e) => state.setReviewCustomNote(e.target.value)} />
+      {note}
       {check && (
         <div className="tech-followup-preview" aria-label="Review text preview">{check.rendered}</div>
       )}
       <ReviewAiRewriteBar meta={meta} state={state} parsedDays={parsedDays} disabled={disabled} request={request} />
       {check?.errors.map((err) => <p key={err} className="tech-followup-err" role="alert">{err}</p>)}
       {check?.warnings.map((w) => <p key={w} className="tech-followup-warn">{w}</p>)}
+    </>
+  );
+}
+
+function ReviewComposerCard({ state, disabled, ...rest }) {
+  const noteId = useId();
+  return (
+    <div className="tech-wrapup-block tech-followup-card" aria-label="Custom review text">
+      <span className="tech-product-editor-label" style={{ marginBottom: 0 }}>Review text &amp; timing</span>
+      <ReviewComposerControls
+        {...rest}
+        state={state}
+        disabled={disabled}
+        note={(
+          <>
+            <label htmlFor={noteId} className="tech-visit-muted">Personal middle line (optional — Waves adds greeting &amp; link)</label>
+            <textarea id={noteId} rows={2} disabled={disabled} className="ui-control tech-visit-control tech-followup-textarea" placeholder="e.g. Swept the spider webs around your lanai" value={state.reviewCustomNote} onChange={(e) => state.setReviewCustomNote(e.target.value)} />
+          </>
+        )}
+      />
     </div>
   );
 }
 
+// The Fast Complete sheets: one open bar to type or say the review's own line in. Its timing and AI choices come up
+// under it once it is tapped, and stay while anything in them is set.
 function ReviewComposerSlot({ compactReview, meta, state, reviewHint, disabled, request }) {
-  const edited = hasReviewComposerEdits(state);
-  const [open, setOpen] = useState(() => !compactReview || edited);
-  useEffect(() => {
-    if (edited) setOpen(true);
-  }, [edited]);
-
-  if (!compactReview || open) {
-    return (
-      <ReviewComposerCard
-        meta={meta}
-        state={state}
-        reviewHint={reviewHint}
-        disabled={disabled}
-        request={request}
-        onHide={compactReview && !edited ? () => setOpen(false) : null}
-      />
-    );
-  }
+  const [open, setOpen] = useState(false);
+  if (!compactReview) return <ReviewComposerCard meta={meta} state={state} reviewHint={reviewHint} disabled={disabled} request={request} />;
   return (
-    <div className="tech-wrapup-compact-row">
-      {reviewHint && <span className="tech-visit-muted">{reviewHint}</span>}
-      <Button
-        type="button"
-        variant="secondary"
-        className="tech-visit-action tech-wrapup-compact-btn"
-        aria-expanded="false"
-        disabled={disabled}
-        onClick={() => setOpen(true)}
-      >
-        Customize
-      </Button>
+    <div className="tech-followup-primary" onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+      {reviewHint && <p className="tech-visit-muted">{reviewHint}</p>}
+      <TapBar multiline title="Customize review text" label="Customize review text" value={state.reviewCustomNote} locked={disabled} serviceId={meta.serviceId} onFocus={() => setOpen(true)} onChange={state.setReviewCustomNote} />
+      {(open || hasReviewComposerEdits(state)) && <ReviewComposerControls meta={meta} state={state} reviewHint={reviewHint} disabled={disabled} request={request} />}
     </div>
   );
 }
@@ -280,7 +267,6 @@ function FollowUpPrimaryControls({ row, delayDays, text, meta, visit, disabled, 
 }
 
 function FollowUpPrimaryBar({ row, extraCount = 0, meta, visit, disabled, onText, onDays, onVisit, onRemove }) {
-  const textId = useId();
   const [active, setActive] = useState(false);
   const [draftDays, setDraftDays] = useState('7');
   const delayDays = row ? row.delayDays : draftDays;
@@ -295,17 +281,7 @@ function FollowUpPrimaryBar({ row, extraCount = 0, meta, visit, disabled, onText
 
   return (
     <div className="tech-followup-primary" onBlur={handleBlur}>
-      <textarea
-        id={textId}
-        rows={expanded ? 2 : 1}
-        disabled={disabled}
-        aria-label="Follow-up 1 message"
-        className={expanded ? 'ui-control tech-visit-control tech-followup-textarea' : 'ui-control tech-visit-control tech-followup-bar'}
-        placeholder="Type a follow-up text (optional, no review link)…"
-        value={text}
-        onFocus={() => setActive(true)}
-        onChange={(e) => onText(e.target.value, delayDays)}
-      />
+      <TapBar multiline title="Follow-up text" label="Follow-up 1 message" value={text} locked={disabled} serviceId={meta.serviceId} onFocus={() => setActive(true)} onChange={(value) => onText(value, delayDays)} />
       {expanded && (
         <FollowUpPrimaryControls
           row={row}
@@ -356,11 +332,8 @@ function FollowUpSectionCard({ meta, state, visit, disabled }) {
   const canAddSecond = Boolean(primaryRow?.text?.trim()) && usedCount < MAX_PENDING_FOLLOWUPS && !disabled;
 
   return (
-    <div className="tech-wrapup-block tech-followup-card" aria-label="Follow-up texts without review link">
-      <div className="tech-visit-section-head">
-        <span className="tech-product-editor-label" style={{ marginBottom: 0 }}>Follow-up text</span>
-        {usedCount > 0 && <span className="tech-visit-muted">{`${usedCount}/${MAX_PENDING_FOLLOWUPS} queued`}</span>}
-      </div>
+    <div className="tech-followup-primary" aria-label="Follow-up texts without review link">
+      {usedCount > 0 && <span className="tech-visit-muted">{`${usedCount}/${MAX_PENDING_FOLLOWUPS} queued`}</span>}
       {pending.map((p) => (
         <div key={p.id} className="tech-followup-queued">
           <span className="tech-followup-queued-date">

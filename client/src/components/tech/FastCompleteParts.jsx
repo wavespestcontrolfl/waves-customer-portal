@@ -24,8 +24,10 @@ import SlideRow from './SlideRow';
 import { ProductPhotoById } from '../ProductPhoto';
 import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
+import TapBar, { TapTools } from './TapBar';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
-import { UiSurface, ActionFeedback, Button, Field, Input, SearchInput, Select, Textarea, cn } from '../ui';
+import { Plus } from 'lucide-react';
+import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
 import { HeaderMetaLines, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
@@ -1056,10 +1058,11 @@ function noteMaxHeight(el) {
 
 export function VisitNote({
   note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, noteClip, children,
-  micInside = false, placeholder = 'What you treated, where, and what you saw',
+  micInside = false, addPhoto = null, placeholder = 'What you treated, where, and what you saw',
 }) {
   const noteId = useId();
   const noteRef = useRef(null);
+  const [talking, setTalking] = useState(false);
   const maxHeight = useCallback(() => noteMaxHeight(noteRef.current), []);
   useAutoGrowTextarea(noteRef, note, maxHeight);
   const text = (
@@ -1081,14 +1084,20 @@ export function VisitNote({
       <h3 className="sr-only"><label htmlFor={noteId}>Tell me about the visit</label></h3>
       <div className={cn('tech-visit-note-row', micInside && 'tech-visit-note-row--inside')}>
         {micInside ? (
-          // The mic sits in the text area's own corner, so photos in the box (children) never run under it.
+          // The mic and the photo plus sit in the text area's own corner while the box is in use, so photos in the box
+          // (children) never run under them. `addPhoto`: { onAdd, disabled }, on a sheet with photos in the box.
           (() => {
             const field = (
-              <div className="tech-visit-note-field">
+              <div className="tech-visit-note-field tech-tap">
                 {text}
-                <span className="tech-visit-note-mic">
-                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} />
-                </span>
+                <TapTools busy={talking} className="tech-visit-note-mic">
+                  {addPhoto && !talking && (
+                    <button type="button" className="ui-mic u-focus-ring" style={{ '--mic-size': '40px' }} title="Add a photo" aria-label="Add a photo" disabled={addPhoto.disabled} onClick={addPhoto.onAdd}>
+                      <Plus size={22} aria-hidden />
+                    </button>
+                  )}
+                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} onActiveChange={setTalking} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} />
+                </TapTools>
               </div>
             );
             return children ? <div className="tech-visit-note-box">{field}{children}</div> : field;
@@ -1225,20 +1234,10 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
 // `onPendingChange`, `error`.
 // Search-only before typing (owner rulings 2026-10-12 & 2026-12-19): no pre-listed
 // tip chips above the search box; section heading is "Tips".
-// A search bar that says its own section's title and shows its mic (Tips, Blog post; owner 2026-12-24).
-export function TitledSearchBar({ title, label, value, locked, serviceId, onChange }) {
-  return (
-    <div className="tech-product-bar" data-own-mic="true">
-      <SearchInput density="touch" className="tech-product-bar-search" aria-label={label} restHint={title} disabled={locked} value={value} onChange={(e) => onChange(e.target.value)} />
-      <DictationButton onAppend={onChange} size={40} title={label} disabled={locked} uploadServiceId={serviceId} />
-    </div>
-  );
-}
-
 function TipBrowsePanel({ library, query, q, results, serviceId, locked, onQuery, onPick }) {
   return (
     <>
-      <TitledSearchBar title="Tips" label="Search tips" value={query} locked={locked} serviceId={serviceId} onChange={onQuery} />
+      <TapBar title="Tips" label="Search tips" value={query} locked={locked} serviceId={serviceId} onChange={onQuery} />
       <div className="tech-visit-tip-list">
         {results.map((tip) => (
           <TipOption key={tip.id} tip={tip} library={library} pressed={false} locked={locked} onPick={onPick} />

@@ -42,20 +42,18 @@ export function FollowUpVisitCard({ meta, followUpVisit, disabled }) {
     adopt(appointment);
   };
   return (
-    <div className="tech-wrapup-block tech-followup-card" aria-label="Follow-up visit">
-      <span className="tech-product-editor-label" style={{ marginBottom: 0 }}>Follow-up visit</span>
-      {visit ? (
+    <div className="tech-followup-visit" aria-label="Follow-up visit">
+      {visit && (
         <div className="tech-followup-queued" role="status">
           <span className="tech-followup-queued-date">{`Booked · ${formatETDateOnly(visit.date, VISIT_DAY)}`}</span>
           <span className="tech-visit-muted">{visit.line}</span>
         </div>
-      ) : null}
+      )}
       {status.state === 'failed' && <p className="tech-followup-err" role="alert">{status.message}</p>}
-      <div>
-        <Button type="button" variant="secondary" className="tech-visit-action tech-followup-add" disabled={disabled || status.state === 'reading'} onClick={() => setOpen(true)}>
-          + Visit
-        </Button>
-      </div>
+      {/* One tap opens the booking form for this customer. */}
+      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={disabled || status.state === 'reading'} onClick={() => setOpen(true)}>
+        + Follow-up visit
+      </Button>
       {open && (
         <Suspense fallback={null}>
           <CreateAppointmentModal defaultCustomer={meta.customer} onClose={() => setOpen(false)} onCreated={booked} />

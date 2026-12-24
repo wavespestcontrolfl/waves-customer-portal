@@ -11,7 +11,8 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import {
   PROMISE_MARKS, STILL_LEFT_MAX, currentMark, promiseSourceLabel, toggledMarks,
 } from '../schedule/PromiseCheck';
-import { Chip, ChoiceSection, TitledSearchBar } from './FastCompleteParts';
+import TapBar from './TapBar';
+import { Chip, ChoiceSection } from './FastCompleteParts';
 import { blogPostPath, useBlogPostSearch } from '../schedule/BlogPostPicker';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
@@ -286,7 +287,7 @@ export function TechNoteBoxPhotos({
   return (
     <>
       <NoteBoxPhotos
-        photos={photos} max={10} inlineCaptions={Boolean(inlineCaptions)} disabled={globalBusy || !!removing}
+        photos={photos} max={10} addInNote inlineCaptions={Boolean(inlineCaptions)} disabled={globalBusy || !!removing}
         savingKeys={inlineCaptions ? savingCounts : null} palette={NOTE_PHOTO_PALETTE}
         dictationServiceId={serviceId} addLockedWhileEditing onAdd={onAdd} onEditingChange={setDescribing}
         onDescribeWithAi={aiDraft.onDescribeWithAi} describing={aiDraft.describing} describeError={aiDraft.describeError}
@@ -409,7 +410,7 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
         </>
       ) : (
         <>
-          <TitledSearchBar title="Blog post" label="Search the Waves blog" value={query} locked={locked} serviceId={serviceId} onChange={setQuery} />
+          <TapBar title="Blog post" label="Search the Waves blog" value={query} locked={locked} serviceId={serviceId} onChange={setQuery} />
           <div className="tech-visit-tip-list">
             {results.map((post) => <BlogPostOption key={post.id} post={post} locked={locked} onPick={() => onChange(post)} />)}
             {status === 'searching' && <p className="tech-visit-muted">Searching…</p>}
@@ -422,43 +423,21 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
   );
 }
 
-export function PromisesSection({ promises, total, marks, locked, onChange }) {
-  // Each mark keeps the wording version it was made against (PromiseCheck).
-  const setMark = (promise, mark) => onChange(toggledMarks(marks, promise, mark));
+// What we told this customer we would do, as a reminder near the top of the sheet: nothing to tap (owner 2026-12-24).
+export function PromiseReminders({ promises }) {
   return (
-    <section className="tech-visit-choice-section" aria-label="Promises we made">
+    <section aria-label="Promises we made" className="tech-visit-choice-section">
       <h3 className="sr-only">Promises we made</h3>
-      {promises.map((promise) => {
-        const entry = currentMark(marks, promise);
-        return (
-          <div key={promise.id} className="tech-visit-promise">
-            <p className="tech-visit-promise-text">{promise.description}</p>
-            <p className="tech-visit-muted">{promiseSourceLabel(promise)}</p>
-            <div className="tech-visit-tile-grid tech-visit-tile-grid--3" role="group" aria-label={`Mark: ${promise.description}`}>
-              {PROMISE_MARKS.map((option) => (
-                <Chip
-                  key={option.value}
-                  disabled={locked}
-                  label={option.label}
-                  pressed={entry?.mark === option.value}
-                  onClick={() => setMark(promise, option.value)}
-                />
-              ))}
-            </div>
-            {entry?.mark === 'partly' && (
-              <Field label="What’s still left?" className="tech-visit-field">
-                <Input
-                  className="tech-visit-control"
-                  value={entry.stillLeft || ''}
-                  maxLength={STILL_LEFT_MAX}
-                  disabled={locked}
-                  onChange={(e) => onChange({ ...marks, [promise.id]: { ...entry, stillLeft: e.target.value } })}
-                />
-              </Field>
-            )}
-          </div>
-        );
-      })}
+      <ul className="tech-brief-list">
+        {promises.map((promise) => (
+          <li key={promise.id} className="tech-brief-row">
+            <span className="tech-brief-text">
+              <strong>{`Reminder: ${promise.description}`}</strong>
+              <span className="tech-visit-muted">{promiseSourceLabel(promise)}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

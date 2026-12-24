@@ -190,6 +190,7 @@ export default function NoteBoxPhotos({
   onSummary,
   onAddSummaryToNotes,
   captionPresets = [],
+  addInNote = false,
 }) {
   // The open description: which photo, and a session count that remounts
   // its editor (and the editor's own mic) for every photo opened.
@@ -233,6 +234,8 @@ export default function NoteBoxPhotos({
     opacity: disabled ? 0.5 : 1,
   };
 
+  // `addInNote`: the note's own plus adds photos, so with none yet there is nothing to show.
+  if (addInNote && !photos.length && !describeError && !summary) return null;
   return (
     <div style={{ display: 'grid', gap: 10, padding: '10px 12px 12px', borderTop: `1px solid ${palette.border}` }}>
       <PhotoListGrid
@@ -275,7 +278,7 @@ export default function NoteBoxPhotos({
         addLocked={addLockedWhileEditing && editing != null}
         button={button}
         palette={palette}
-        onAdd={onAdd}
+        onAdd={addInNote ? null : onAdd}
         onDescribeWithAi={onDescribeWithAi}
         describing={describing}
       />
@@ -538,10 +541,12 @@ function PhotoActions({ count, max, disabled, editing, inlineCaptions, addLocked
   const hint = photoActionHint(count, editing, inlineCaptions);
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-      <button type="button" onClick={onAdd} disabled={addOff} style={{ ...button, opacity: addOff ? 0.5 : 1 }}>
-        <Camera size={15} strokeWidth={2.2} aria-hidden="true" />
-        {count && limited ? `Add photo (${count}/${max})` : 'Add photo'}
-      </button>
+      {onAdd && (
+        <button type="button" onClick={onAdd} disabled={addOff} style={{ ...button, opacity: addOff ? 0.5 : 1 }}>
+          <Camera size={15} strokeWidth={2.2} aria-hidden="true" />
+          {count && limited ? `Add photo (${count}/${max})` : 'Add photo'}
+        </button>
+      )}
       {count > 0 && onDescribeWithAi && (
         <button
           type="button"

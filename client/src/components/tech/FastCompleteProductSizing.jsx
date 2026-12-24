@@ -58,7 +58,7 @@ export function PestTankGallons({ rows, locked, onScale }) {
     return (
       <section key={tank} className="tech-visit-choice-section">
         <GallonsPicker row={row} ask={ask} planned={row.plannedGallons} locked={locked} onChange={(change) => onScale(pestGallonsPatches(rows, tank, change))}>
-          <p className="tech-visit-muted" role="status">{gallons ? rowAmountText(row) : `Planned ${gallonsText(row.plannedGallons)}. Tap what you sprayed.`}</p>
+          {gallons && <p className="tech-visit-muted" role="status">{rowAmountText(row)}</p>}
         </GallonsPicker>
       </section>
     );
