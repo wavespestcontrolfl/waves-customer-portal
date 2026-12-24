@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn() }));
@@ -90,4 +90,16 @@ it('a receipt that was just saved shows without closing the page', async () => {
   server = { ...server, today: [ALERT] };
   window.dispatchEvent(new Event(RECEIPTS_SAVED_EVENT));
   expect(await screen.findByRole('button', { name: 'Not useful' })).toBeInTheDocument();
+});
+
+it('an older read that arrives after a save does not put the old value back', async () => {
+  render(<SpokenAlertsCard />);
+  const toggle = await screen.findByRole('switch');
+  let answerLate;
+  adminFetch.mockImplementationOnce(() => new Promise((resolve) => { answerLate = () => resolve({ ok: true, json: async () => ({ available: true, on: false, today: [ALERT] }) }); }));
+  window.dispatchEvent(new CustomEvent(RECEIPTS_SAVED_EVENT));
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle).toBeChecked());
+  await act(async () => { answerLate(); });
+  expect(toggle).toBeChecked();
 });

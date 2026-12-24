@@ -1,6 +1,6 @@
 // Spoken alerts in the glasses (server spoken-alert-push.js): the on/off switch and today's list, each alert with what
 // the iPhone did with it and a "Not useful" button. Shown only to a staff member whose iPhone can speak.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Switch } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETTime } from "../../lib/timezone";
@@ -67,7 +67,13 @@ export default function SpokenAlertsCard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const load = useCallback(() => adminFetch("/admin/push/spoken").then(saved).then(setState), []);
+  // Only the latest read counts: an older one can arrive after a save and would put the old value back.
+  const reads = useRef(0);
+  const load = useCallback(async () => {
+    const mine = reads.current += 1;
+    const next = await saved(await adminFetch("/admin/push/spoken"));
+    if (mine === reads.current) setState(next);
+  }, []);
   // A card that cannot load stays away; the rest of the settings page works without it.
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === "visible") load().catch(() => {}); };
