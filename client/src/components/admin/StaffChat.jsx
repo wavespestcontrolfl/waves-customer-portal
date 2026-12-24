@@ -212,7 +212,7 @@ export function StaffChatComposer({ path, fields, onSent, onSending, onDraft, ac
           className="ask-bar__input"
         />}
       </SmsTalkComposer>
-      <SmsDictationAssist dict={dict} busyFlags={sending} />
+      <SmsDictationAssist dict={dict} busyFlags={sending} undoBar />
       <PhotoTray photos={photos} disabled={sending} onRemove={remove} />
       {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
       <div className="mt-2 flex items-center gap-2">
