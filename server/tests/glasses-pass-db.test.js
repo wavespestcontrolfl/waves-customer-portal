@@ -409,6 +409,11 @@ suite('the glasses pass and the money of a long answer', () => {
         expect(counted).not.toHaveBeenCalled();
         await chain(); // asked and failed: counted
         expect(counted).toHaveBeenCalledTimes(1);
+        // The first is refused here, the second answers: that chain is counted too.
+        global.fetch = jest.fn(async () => ({ ok: true, status: 200, headers: new Map(), json: async () => ({ candidates: [{ content: { parts: [{ text: '{"a":1}' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } }) }));
+        const saved = await Wallet.within({ ...wallet, state: 'open', left: 1, mostFor: ({ provider }) => (provider === 'openai' ? 5 : 0.1) }, chain);
+        expect(saved).toMatchObject({ ok: true, provider: 'gemini', failures: [{ reason: 'not_sent' }] });
+        expect(counted).toHaveBeenCalledTimes(2);
       } finally {
         counted.mockRestore(); global.fetch = realFetch;
         for (const [key, value] of Object.entries(keys)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }

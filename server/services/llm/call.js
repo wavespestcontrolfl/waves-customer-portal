@@ -1294,7 +1294,7 @@ async function runFallbackChain(policy, payload, { validate, onIncomplete, befor
 // digest. Lazy-required and fire-and-forget so the metrics path can never
 // slow down or break the dispatch it observes.
 function recordDispatchOutcome(policy, outcome) {
-  if (outcome.failures?.length && outcome.failures.every(({ reason }) => reason === NOT_SENT)) return; // no provider was asked
+  if (!outcome.ok && outcome.failures.length && outcome.failures.every(({ reason }) => reason === NOT_SENT)) return; // no provider was asked
   try {
     metrics.recordDispatch(policy, outcome);
   } catch (err) {

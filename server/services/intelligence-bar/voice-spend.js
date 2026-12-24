@@ -92,7 +92,7 @@ async function payForCall(params, call) {
     throw Wallet.unpaid('The monthly limit for spoken commands is reached', 'SPOKEN_LIMIT');
   }
   if (wallet.state !== 'open') { // it ended while the reserve was being made
-    await giveBack(claim);
+    await giveBack(claim).catch(() => {}); // not given back = it keeps counting
     throw Wallet.unpaid('This spoken command has ended');
   }
   // One try only: the reserve covers one, and each try can be billed.
