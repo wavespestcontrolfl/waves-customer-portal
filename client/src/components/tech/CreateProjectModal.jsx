@@ -428,6 +428,41 @@ function mergeSuggestionsIntoFindings(current, suggestions, overwrite = false) {
   return next;
 }
 
+// The customer of a report that was not opened from a visit.
+function CustomerPicker({ customerId, customerLabel, typeLabel, customerQuery, setCustomerQuery, customerResults, customerSearchFailed, onPick, onChange }) {
+  if (customerId) {
+    return (
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="m-0 text-16 font-semibold">{customerLabel || customerId}</p>
+          {typeLabel && <p className="m-0 text-ink-secondary">{typeLabel}</p>}
+        </div>
+        {onChange && <Button className="shrink-0" onClick={onChange}>Change</Button>}
+      </div>
+    );
+  }
+  return (
+    <div className="grid gap-2">
+      <Field id="create-project-customer" label="Customer" required>
+        <SearchInput aria-label="Search customers" value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} />
+      </Field>
+      {customerSearchFailed && <ActionFeedback>Couldn't search customers. Try again.</ActionFeedback>}
+      {customerResults.length > 0 && (
+        <div className={RESULTS}>
+          {renderWithDidYouMean(customerResults, (customer) => (
+            <ResultRow
+              title={formatCustomerName(customer) || formatPhone(customer.phone) || 'Unnamed customer'}
+              onPick={() => onPick(customer)}
+            >
+              {[formatCustomerName(customer) && formatPhone(customer.phone), customer.city].filter(Boolean).join(' · ')}
+            </ResultRow>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const fieldNote = (key, lookupNotes, chemistry) => lookupNotes[key] || chemistryNote(key, chemistry);
 
 export default function CreateProjectModal({
@@ -1276,10 +1311,9 @@ export default function CreateProjectModal({
   // What the property looks like it is built with, when nothing is chosen yet. True when it filled that in.
   function fillFromProperty({ propertyProfile, suggestedFindings }) {
     if (propertyProfile) setWdoPropertyProfile(propertyProfile);
-    const { structure_type: structureType } = suggestedFindings || {};
-    if (!structureType || hasMeaningfulValue(findings.structure_type)) return false;
-    applyWdoSuggestions({ structure_type: structureType });
-    return true;
+    const found = !hasMeaningfulValue(findings.structure_type) && suggestedFindings?.structure_type;
+    if (found) applyWdoSuggestions({ structure_type: found });
+    return Boolean(found);
   }
 
   // A past treatment on record turns "previous treatment" to Yes, unless the licensee already answered it.
@@ -2053,9 +2087,8 @@ export default function CreateProjectModal({
   const looksUpItself = [wdoAutoLookup, visitCustomer, projectType === WDO_PROJECT_TYPE].every(Boolean);
   const lookupNotes = useWdoLookup({
     ready: [looksUpItself, savedReport.status === 'ready', !showDraftPrompt, !saving, !signStep].every(Boolean),
-    known: { profile: wdoPropertyProfile, history: wdoHistory },
+    known: { profile: wdoPropertyProfile, history: wdoHistory }, onProperty: fillFromProperty, onHistory: fillFromHistory,
     reportId: createdProject?.id, customerId, visitId: defaultScheduledServiceId, address: findings.property_address,
-    onProperty: fillFromProperty, onHistory: fillFromHistory,
   });
   const fillsCertificate = [isCertificate, visitCustomer, savedReport.status === 'ready', !showDraftPrompt].every(Boolean);
   useCertificateAnswers({ active: fillsCertificate, resumed: Boolean(resumeProjectId), customer: selectedCustomer, projectDate, warrantyType: findings.warranty_type, setFindings });
@@ -2130,35 +2163,12 @@ export default function CreateProjectModal({
               <CompleteServiceContactBlock showNumber={false} service={headerVisit(customerId, customerLabel, selectedCustomer, typeCfg)} />
             </VisitDetailsContext.Provider>
           )}
-          {visitCustomer ? null : customerId ? (
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="m-0 text-16 font-semibold">{customerLabel || customerId}</p>
-                {typeCfg && <p className="m-0 text-ink-secondary">{typeCfg.label}</p>}
-              </div>
-              {!saving && !createdProject && (
-                <Button className="shrink-0" onClick={changeCustomer}>Change</Button>
-              )}
-            </div>
-          ) : (
-            <div className="grid gap-2">
-              <Field id="create-project-customer" label="Customer" required>
-                <SearchInput aria-label="Search customers" value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} />
-              </Field>
-              {customerSearchFailed && <ActionFeedback>Couldn't search customers. Try again.</ActionFeedback>}
-              {customerResults.length > 0 && (
-                <div className={RESULTS}>
-                  {renderWithDidYouMean(customerResults, (customer) => (
-                    <ResultRow
-                      title={formatCustomerName(customer) || formatPhone(customer.phone) || 'Unnamed customer'}
-                      onPick={() => pickCustomer(customer)}
-                    >
-                      {[formatCustomerName(customer) && formatPhone(customer.phone), customer.city].filter(Boolean).join(' · ')}
-                    </ResultRow>
-                  ))}
-                </div>
-              )}
-            </div>
+          {!visitCustomer && (
+            <CustomerPicker
+              {...{ customerId, customerLabel, customerQuery, setCustomerQuery, customerResults, customerSearchFailed }}
+              typeLabel={typeCfg?.label} onPick={pickCustomer}
+              onChange={saving || createdProject ? null : changeCustomer}
+            />
           )}
 
           {typeCfg && (
