@@ -53,7 +53,7 @@ test('the page checks stored lines again: a finding that fails is left off', () 
 });
 
 test('a stored action the sod holds stop is not printed, whatever the report says', () => {
-  const findings = [{ ...FINDINGS[0], action_ids: ['check_roots', 'treat_weeds', 'feed'] }];
+  const findings = [{ ...FINDINGS[1], action_ids: ['check_roots', 'treat_weeds', 'feed'] }];
   const visit = (laidOn) => pageOf({ sod: { ...SOD, laid_on: laidOn }, cards: { findings } }).findings[0].visit;
   expect(visit('2026-12-14')).toBe('We check whether the sod has rooted.');
   expect(pageOf({ sod: null, cards: { findings } }).findings[0].visit).toContain('We spot treat the weeds.');
