@@ -32,6 +32,9 @@ export function mixRateFor(product, ctx) {
   return houseMix || cardDefaults?.programKey === 'pest' ? PER_GALLON[houseMixKey(product.name)] : undefined;
 }
 
+/** The strength this visit mixes a product it adds at, and the tested sprayer its label's most per gallon is worked out for. */
+export const mixFor = (product, ctx) => ({ mixRate: mixRateFor(product, ctx), sprayBand: ctx?.dosageHints?.pestBand || null });
+
 // What a product this visit adds opens at around the home; null for any other way of spraying it, and on a lawn.
 const aroundHome = (row, method) => (method === 'perimeter_spray' && !row.lane
   ? resolveRatePrefill(row.product, { serviceLine: 'pest', applicationMethod: method }) : null);

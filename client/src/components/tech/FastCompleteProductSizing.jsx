@@ -3,7 +3,7 @@
 // GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL). Extracted out of FastCompleteSheet.jsx
 // to keep god-file growth minimal and avoid complexity bumps in legacy components.
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { pestFeetInUse, pestGallonsPatches, pestTankPatches, pestTankRows, productSizingBadge, topchoiceLimitNote,
 } from '../../lib/fast-complete-dosage';
 import { gallonsText, pestHomeSize, pickedFeetByStop, pickerFeet } from '../../lib/pest-tanks';
@@ -90,6 +90,7 @@ export function TopchoiceLimitNotice({ note }) {
 /** The feet buttons. A tap sizes this visit's sprays and, with `onSave`, is kept for the home (owner 2026-12-24). */
 export function PestHomeSizeSwitcher({ rows, dosageHints, locked, onScale, onSave = null, visitId = null }) {
   const [kept, setKept] = useState(null); // null, 'saved' or 'failed'
+  const lastSave = useRef(null);
   if (!Array.isArray(rows) || !rows.length) return null;
   const home = pestHomeSize(dosageHints);
   const band = dosageHints?.pestBand;
@@ -98,9 +99,12 @@ export function PestHomeSizeSwitcher({ rows, dosageHints, locked, onScale, onSav
     onScale(pestTankPatches(rows, feet, band));
     // The next spray added on this visit is sized for the same home.
     if (visitId) pickedFeetByStop.set(visitId, feet);
-    // This home's own size is already on file, or only a guess: it is saved when it puts back a size saved just now.
-    if (!onSave || (home.known && feet === home.feet && !kept)) return;
-    onSave(feet).then(() => setKept('saved'), () => setKept('failed'));
+    // This home's own size is already on file, or only a guess: it is saved when it puts back a size tapped just now.
+    if (!onSave || (home.known && feet === home.feet && !lastSave.current)) return;
+    // One at a time, in the order tapped, so the last tap is the one that stays.
+    const save = Promise.resolve(lastSave.current).then(() => onSave(feet)).then(() => 'saved', () => 'failed');
+    lastSave.current = save;
+    save.then((result) => { if (lastSave.current === save) setKept(result); });
   };
   return (
     <>

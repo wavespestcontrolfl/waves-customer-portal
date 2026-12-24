@@ -74,7 +74,7 @@ import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorT
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
-import { mixRateFor, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
+import { mixFor, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
@@ -362,7 +362,7 @@ function rowMethod(row, sprayMethod) {
 // the record unseen (owner ruling: the application record holds only what
 // the tech confirmed). The house mix starts at the rate the full form seeds.
 function rowRate(row, sprayMethod) {
-  const resolved = resolveRatePrefill(row.product, { applicationMethod: rowMethod(row, sprayMethod), serviceLine: laneProductLine(row.lane).serviceLine });
+  const resolved = resolveRatePrefill(row.product, { applicationMethod: rowMethod(row, sprayMethod), serviceLine: laneProductLine(row.lane).serviceLine, band: row.sprayBand });
   // An added product has a rate only in its label's own unit: never the pest
   // house default (the house mix's amount), nor the resolver's bare "oz"
   // for a catalog row that names no unit at all.
@@ -930,8 +930,11 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
 
 // A row with a change made to it. A new way of putting it down also sizes it for the home, or takes that amount back.
 function patchedRow(row, patch, ctx, visitMethod = DEFAULT_METHOD) {
-  const next = mergeRowPatch(row, patch);
-  return 'methodInput' in patch ? sizedForMethod(next, ctx, rowMethod(next, visitMethod)) : next;
+  if (!('methodInput' in patch)) return mergeRowPatch(row, patch);
+  const method = rowMethod({ ...row, ...patch }, visitMethod);
+  // The amount for the feet is taken back first, while the row still says it was worked out and not entered.
+  const before = row.takesFeet ? sizedForMethod(row, ctx, method) : row;
+  return sizedForMethod(mergeRowPatch(before, patch), ctx, method);
 }
 
 // The products on the sheet: the house mix it opened with, plus what the tech
@@ -943,7 +946,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     [...ctx.rows, ...seedAddOnRows(areaAddOnOwn, ctx.products, (product) => productRow(product, { serviceType, lane }))],
     restoredFromUndo,
     ctx.products,
-    (product) => ({ ...productRow(product, { serviceType, added: true, lane }), mixRate: mixRateFor(product, ctx) }),
+    (product) => ({ ...productRow(product, { serviceType, added: true, lane }), ...mixFor(product, ctx) }),
   ));
   const [editingId, setEditingId] = useState(null);
   const removedIdsRef = useRef(new Set());
@@ -958,7 +961,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   // A product the technician adds: its row, this visit's strength and sprayers for it, and its amount when it is an outside spray.
   const addedRow = useCallback((product, visitMethod, { method = null, ...set } = {}) => {
     const row = productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane });
-    const own = { ...row, ...(method && { methodInput: method }), ...set, mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx) };
+    const own = { ...row, ...(method && { methodInput: method }), ...set, ...mixFor(product, ctx), sprayers: sprayersFor(product, ctx) };
     return withOutsideSpray(own, ctx, rowMethod(own, visitMethod));
   }, [ctx, serviceType, commonById, lane]);
   const addProduct = useCallback((product, visitMethod) => {
@@ -1067,7 +1070,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
   // prop): off, nothing below renders and the sheet is as it always was.
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
-    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service?.serviceType, added: true, ...extras }), mixRate: mixRateFor(product, ctx) }),
+    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service?.serviceType, added: true, ...extras }), ...mixFor(product, ctx) }),
   }), [service?.serviceType, ctx]);
   const voice = useVoiceFillSheet({
     enabled: voiceFillEnabled,
@@ -2377,7 +2380,7 @@ function ReportFlowForm({
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
     ...(mode ? { followsVisitMethod: () => false } : {}),
-    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }), mixRate: mixRateFor(product, ctx) }),
+    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }), ...mixFor(product, ctx) }),
   }), [service.serviceType, mode, productLane, ctx]);
   // One-tap: no AI read of the note for products (the tech picks them); the note's mic and its facts read stay.
   const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode });

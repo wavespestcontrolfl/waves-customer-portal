@@ -786,6 +786,63 @@ describe('FastCompleteSheet added product method', () => {
     expect(sized).not.toContain('1 fl oz');
   });
 
+  // Onslaught Fastcap at a 240 ft home: 1 fl oz. `hints` adds to the home's own facts, `saveFeet` answers the size saves.
+  const openAtHome = (hints = {}, saveFeet = async (feet) => ({ feet })) => {
+    const base = makeRequest({ products: CATALOG.map((product) => (product.id === 'onslaught' ? { ...product, epa_reg_number: '1021-2574' } : product)) });
+    return openSheet(vi.fn(async (path, options) => {
+      if (path.endsWith('/home-feet')) return saveFeet(JSON.parse(options.body).feet);
+      const data = await base(path, options);
+      return path.split('?')[0].endsWith('/pest-recap/context') ? { ...data, dosageHints: { linearFtPerimeter: 240, ...hints }, propertySizedAutofill: true } : data;
+    }));
+  };
+
+  test("a product's own How takes the worked-out amount back, and leaves one the tech entered", async () => {
+    await openAtHome();
+    fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Perimeter spray' }));
+    const editor = addProduct('Onslaught Fastcap');
+    const tile = () => screen.getByRole('button', { name: /^Onslaught Fastcap/ }).textContent;
+    fireEvent.click(howChoice(editor, 'Spot treatment'));
+    fireEvent.click(howChoice(editor, 'Perimeter spray'));
+    enterAmount(editor, 3);
+    fireEvent.click(howChoice(editor, 'Spot treatment'));
+    fireEvent.click(within(editor).getByRole('button', { name: 'Done' }));
+    expect(tile()).toContain('3 fl oz');
+    cleanup();
+
+    await openAtHome();
+    fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Perimeter spray' }));
+    const again = addProduct('Onslaught Fastcap');
+    fireEvent.click(howChoice(again, 'Spot treatment'));
+    fireEvent.click(within(again).getByRole('button', { name: 'Done' }));
+    expect(tile()).toContain('How much?');
+  });
+
+  test("a typed rate is held to the most the label allows at a tested sprayer's own output", async () => {
+    // 6 gal per 1,000 sq ft carries 1 fl oz per 1,000 at 0.1666 fl oz a gallon.
+    await openAtHome({ pestBand: { status: 'tested', galPer1000: 6, crosscheckPerGal: 0.3 } });
+    fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Perimeter spray' }));
+    addProduct('Onslaught Fastcap');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByLabelText('Onslaught Fastcap rate'), { target: { value: '0.2' } });
+    expect(screen.getByText('> label max 0.1666')).toBeTruthy();
+  });
+
+  test('a tap back to this home while the last size is still saving is saved after it', async () => {
+    const waiting = [];
+    await openAtHome({}, (feet) => new Promise((resolve) => { waiting.push({ feet, finish: () => resolve({ feet }) }); }));
+    fireEvent.click(within(visitHowRow()).getByRole('button', { name: 'Perimeter spray' }));
+    addProduct('Onslaught Fastcap');
+    const tap = (name) => fireEvent.click(within(screen.getByRole('group', { name: 'Feet around the home' })).getByRole('button', { name }));
+    tap('400 ft');
+    tap('This home, 240 ft');
+    await waitFor(() => expect(waiting.map((save) => save.feet)).toEqual([400]));
+    waiting[0].finish();
+    await waitFor(() => expect(waiting.map((save) => save.feet)).toEqual([400, 240]));
+    expect(screen.queryByText('Size saved for this home.')).toBeNull();
+    waiting[1].finish();
+    expect(await screen.findByText('Size saved for this home.')).toBeTruthy();
+  });
+
   test('a rate typed for one way of going down is cleared when the tech picks another', async () => {
     // Tekko Pro has no rule around the home, so its rate is blank there for
     // the tech to read off the label. A rate typed for spot work must not
