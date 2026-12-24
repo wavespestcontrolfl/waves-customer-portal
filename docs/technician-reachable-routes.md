@@ -261,8 +261,6 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/push/handled-alerts` | admin-push |
 | POST | `/api/admin/push/native-subscribe` | admin-push |
 | POST | `/api/admin/push/native-unsubscribe` | admin-push |
-| GET | `/api/admin/push/preferences` | admin-push |
-| PUT | `/api/admin/push/preferences` | admin-push |
 | POST | `/api/admin/push/subscribe` | admin-push |
 | GET | `/api/admin/push/subscription-status` | admin-push |
 | POST | `/api/admin/push/test` | admin-push |
