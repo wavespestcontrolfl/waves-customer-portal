@@ -66,6 +66,8 @@ postgres('one reminder for a customer\'s day', () => {
       const consent = require('../services/messaging/validators/consent');
       const verdict = await consent.checkConsentForPurpose(input, require('../services/messaging/policy').PURPOSE_POLICY[input.purpose], await consent.loadContactState(input));
       if (!verdict.ok) return { sent: false, blocked: true, code: verdict.code };
+      const ready = input.preDispatchCheck ? await input.preDispatchCheck({ channel: 'sms' }) : { ok: true };
+      if (!ready.ok) return { sent: false, blocked: true, code: ready.code };
       const refused = refuse(input);
       if (refused) return refused;
       if (auditDown) return { sent: true, providerMessageId: 'SMunlogged', deliveryOutcome: 'accepted', auditLogId: null };
@@ -126,8 +128,8 @@ postgres('one reminder for a customer\'s day', () => {
     return row;
   }
   // One pass of the scan at an ET clock time today. Only Date is faked.
-  async function scan(clock = '12:00') {
-    jest.useFakeTimers({ now: parseETDateTime(`${TODAY}T${clock}`), doNotFake: REAL_TIMERS });
+  async function scan(clock = '12:00', day = TODAY) {
+    jest.useFakeTimers({ now: parseETDateTime(`${day}T${clock}`), doNotFake: REAL_TIMERS });
     const results = await Reminders.checkAndSendReminders();
     jest.useRealTimers();
     expect(results.errors).toBe(0);
@@ -535,6 +537,54 @@ postgres('one reminder for a customer\'s day', () => {
     expect(about()).toEqual([a.id, b.id]);
     await scan('12:45');
     expect(about()).toEqual([a.id, b.id]);
+  });
+
+  test('a muted text for a quiet first stop sends no email either', async () => {
+    const c = await makeCustomer(['own_home', RENTAL], { prefs: { service_reminder_24h_channel: 'both' } });
+    const a = await visit(c, 1, '08:00'); await visit(c, 0, '09:00');
+    muted = true;
+    await scan();
+    expect(about()).toContain(a.id);
+    expect(emails()).not.toContain(a.id);
+  });
+
+  test('the only home with reminders on is cancelled while the text is written: the quiet home stays silent', async () => {
+    for (const [day, clock] of [[TOMORROW, '12:00'], [dayPlus(3), '12:00']]) {
+      const c = await makeCustomer(['own_home', RENTAL]);
+      const a = await visit(c, 1, '11:00', { day }); const b = await visit(c, 0, '12:00', { day });
+      const spy = during(require('../routes/admin-sms-templates'), 'getTemplate', () => mockPg('scheduled_services').where({ id: b.id }).update({ status: 'cancelled' }));
+      await scan(clock);
+      spy.mockRestore();
+      const answers = await Promise.all(sendCustomerMessage.mock.results.map((r) => r.value));
+      expect(answers.map((r) => [r.sent, r.code])).toEqual([[false, 'REMINDER_PREFERENCES_HOLD']]);
+      expect(emails()).not.toContain(a.id);
+      await scan('12:15');
+      expect(answers.length).toBe(sendCustomerMessage.mock.calls.length);
+      sendCustomerMessage.mockClear();
+    }
+  });
+
+  test('both of the first stop\'s texts are out, then it is cancelled: only the 24-hour reminder comes back', async () => {
+    const c = await makeCustomer(['own_home', 'family_home']);
+    const [a, b] = [await visit(c, 0, '08:00', { reminder: { reminder_72h_sent: false } }), await visit(c, 1, '15:00', { reminder: { reminder_72h_sent: false } })];
+    await scan('08:00', dayPlus(-2));
+    await scan('08:00');
+    expect(texts().map((m) => [m.appointmentId, m.purpose])).toEqual([[a.id, 'appointment_reminder_72h'], [a.id, 'appointment_reminder_24h']]);
+    await mockPg('scheduled_services').where({ id: a.id }).update({ status: 'cancelled' });
+    for (const clock of ['08:15', '08:30', '15:00', '15:15']) await scan(clock);
+    expect(texts().slice(2).map((m) => [m.appointmentId, m.purpose])).toEqual([[b.id, 'appointment_reminder_24h']]);
+  });
+
+  test('text and email changed to text only right before the send: planned again, no email', async () => {
+    const c = await makeCustomer(['own_home', 'family_home'], { prefs: { service_reminder_72h_channel: 'both' } });
+    const day = dayPlus(3);
+    const a = await visit(c, 0, '11:00', { day }); await visit(c, 1, '12:00', { day });
+    const plans = await require('../services/reminder-day').planReminderDays(await mockPg('appointment_reminders').where({ customer_id: c.id }), parseETDateTime(`${TODAY}T12:00`), Reminders._test.sameDayDigestHelpers());
+    const row = await mockPg('appointment_reminders').where({ scheduled_service_id: a.id }).first();
+    const lead = plans.leadOf(row, '72h');
+    expect(await lead.stillHolds()).toBe(true);
+    await mockPg('notification_prefs').where({ customer_id: c.id }).update({ service_reminder_72h_channel: 'sms' });
+    expect(await lead.stillHolds()).toBe(false);
   });
 
   test('a landline customer\'s day is never planned around a text', async () => {

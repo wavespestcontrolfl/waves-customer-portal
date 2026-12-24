@@ -36,7 +36,7 @@ const HOLD_CODES = ['QUIET_HOURS_HOLD', 'MOVE_HOLD', 'PUSH_IN_FLIGHT', 'REMINDER
 
 const digest = () => require('./same-day-reminder-digest');
 const hoursUntil = (m, now) => (m.apptTime.getTime() - now.getTime()) / HOUR;
-const planKey = (plan) => plan && [plan.lead, ...plan.covered].map((m) => `${m.r.id}@${m.apptTime.getTime()}@${Boolean(m.dayOnly)}`).join('|');
+const planKey = (plan) => plan && [plan.lead, ...plan.covered].map((m) => `${m.r.id}@${m.apptTime.getTime()}@${Boolean(m.dayOnly)}@${m.prefs.channel}`).join('|');
 
 // The visit's reminder settings, when a text would really carry this tier's reminder; else null.
 async function textPrefs(r, tier, helpers, lend = null) {
@@ -46,7 +46,7 @@ async function textPrefs(r, tier, helpers, lend = null) {
   const channel = tier === '72h'
     ? await helpers.resolve72hChannel(prefs.reminder72hChannel, r.scheduled_service_id, { explicitChoice: prefs.reminder72hChannelExplicit, emailEnabled: prefs.emailEnabled })
     : helpers.resolve24hChannelForPrefs(prefs);
-  return prefs.smsEnabled && TEXT_CHANNELS.includes(channel) && prefs.raw?.appointment_notify_primary !== false ? prefs : null;
+  return prefs.smsEnabled && TEXT_CHANNELS.includes(channel) && prefs.raw?.appointment_notify_primary !== false ? { ...prefs, channel } : null;
 }
 
 // One visit's part in the day, or null when it keeps its own path. `on`: its own rules send this reminder.
@@ -111,7 +111,7 @@ async function planDay({ tier, entries, now, helpers }) {
   return { tier, day, customerId, lead, covered, state, link };
 }
 
-// Is the plan still true, read fresh at the send? Same first stop, same covered visits, same hours, same promises.
+// Is the plan still true, read fresh at the send? Same first stop, same covered visits, same hours, promises and channels.
 async function stillHolds(plan, now, helpers) {
   try {
     const rows = await db('appointment_reminders').where({ customer_id: plan.customerId, cancelled: false, confirmation_sent: true, windows_preclosed: false })
@@ -139,7 +139,7 @@ async function closeCovered(tier, { r, dayOnly }, coveredAt, servedPhones, helpe
 }
 
 // What a visit that speaks for itself alone gets from leadOf: nothing lent, nothing stamped, nothing to close.
-const ALONE = { lend: null, link: null, pageLine: null, coveredIds: [], stillHolds: async () => true, stamp: () => {}, settle: async () => {} };
+const ALONE = { lend: null, link: null, pageLine: null, coveredIds: [], stillHolds: async () => true, preDispatchCheck: null, stamp: () => {}, settle: async () => {} };
 
 // A text a phone company really took: a muted template or a gated send is also reported as sent, with no message id.
 const REAL_TEXT = "provider_message_id ~ '^(SM|MM)'";
@@ -216,6 +216,9 @@ class DayPlans {
       pageLine: plan.link.line,
       coveredIds: plan.covered.map((m) => m.r.scheduled_service_id),
       stillHolds: () => stillHolds(plan, this.now, this.helpers),
+      // Asked once more at the handoff to the phone company: the day may change while the text is written.
+      preDispatchCheck: async () => (await stillHolds(plan, this.now, this.helpers) ? { ok: true }
+        : { ok: false, code: 'REMINDER_PREFERENCES_HOLD', reason: 'The day changed before the provider handoff' }),
       stamp: (meta, body) => this.stamp(plan, meta, body),
       settle: (smsOutcome, reached) => this.settle(plan, smsOutcome, reached),
     };
@@ -289,11 +292,13 @@ async function reopenLostDays(now) {
       .where('a.sent_at', '>=', new Date(now.getTime() - 5 * 24 * HOUR))
       .whereRaw("jsonb_exists(a.metadata, 'day_reminder') AND jsonb_exists(a.metadata, 'digest_members')")
       .select('a.purpose', 'a.appointment_id', 'a.metadata', 's.customer_id', 's.status', db.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"));
+    // A visit a 24-hour text stood for is past its 72-hour reminder: only the 24-hour one comes back.
+    const past72h = new Set(told.filter((t) => t.purpose === TIERS['24h'].purpose).flatMap((t) => t.metadata.digest_service_ids));
     for (const row of told) {
       if (!RETAINED_HISTORY_STATUSES.includes(row.status) && row.day === row.metadata.day_reminder.day && await dayStillListed(row)) continue;
       const [tier, { sent }] = Object.entries(TIERS).find(([, t]) => t.purpose === row.purpose);
       const query = db('appointment_reminders').where({ cancelled: false, [sent]: true })
-        .whereIn('scheduled_service_id', row.metadata.digest_service_ids.filter((id) => id !== row.appointment_id))
+        .whereIn('scheduled_service_id', row.metadata.digest_service_ids.filter((id) => id !== row.appointment_id && !(tier === '72h' && past72h.has(id))))
         .where(`${sent}_at`, new Date(row.metadata.day_reminder.covered_at));
       if (tier === '72h') query.where('appointment_time', '>', new Date(now.getTime() + 24.25 * HOUR));
       else query.whereRaw("(appointment_time AT TIME ZONE 'America/New_York')::date = ?::date", [etDateString(addETDays(now, 1))]);

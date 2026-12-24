@@ -1031,7 +1031,7 @@ async function deliverHolderNotice({ channel, kind, customerId, scheduledService
   // superseded pass's behalf (codex #3677 P1). Null = unconditional.
   const legPermitted = async () => !stillOwnsClaim || !!(await stillOwnsClaim());
   // A quiet home speaks for the holder's day only by a text that was accepted (reminder-day.js): without one, no email either.
-  const sendEmailLeg = async (allowSkip) => ((!lentHome || smsOutcome?.servedPhones?.length) && await legPermitted()) ? sendAppointmentNoticeEmail(emailArgsNow(allowSkip)) : { ok: false, reason: 'claim_lost' };
+  const sendEmailLeg = async (allowSkip) => ((!lentHome || smsOutcome?.textAccepted) && await legPermitted()) ? sendAppointmentNoticeEmail(emailArgsNow(allowSkip)) : { ok: false, reason: 'claim_lost' };
   const sendEmailFallback = async () => !lentHome && deliverAppointmentEmailFallback({ ...emailArgsNow(), smsOutcome, requestedChannel: ch });
   const runSms = async () => {
     if (!(await legPermitted())) return false;
@@ -2556,7 +2556,8 @@ async function safeSend(customerId, phone, body, messageType = 'appointment_remi
   // by the provider, a later contact's throw must not classify the whole
   // fanout as retryable — a retry would double-text the accepted
   // recipient. Callers finalize 'sent' when this is set.
-  if (sendOutcome && typeof sendOutcome === 'object') sendOutcome.providerAccepted = true;
+  // textAccepted: not for a muted template or a gated send, which also report sent.
+  if (sendOutcome && typeof sendOutcome === 'object') Object.assign(sendOutcome, { providerAccepted: true, textAccepted: result.deliveryOutcome !== 'not_sent' });
   return true;
 }
 
@@ -5541,7 +5542,7 @@ const AppointmentReminders = {
                 noteDayRender(reminder72Meta, day72State, rendered72);
                 day72.stamp(reminder72Meta, rendered72.body);
                 return rendered72.body;
-              }, 'reminder_72h', 'appointment_reminder_72h', Object.assign(reminder72Meta, { scheduled_service_id: r.scheduled_service_id, visit_id: svcVisitId, rendered_slot_ms: apptCopy72 ? apptCopy72.getTime() : undefined, notificationEventKey: ownsVisit72 ? claim72.dedupeKey : undefined }), { sendOutcome: smsOutcome72, expectedChannel: channel72 }),
+              }, 'reminder_72h', 'appointment_reminder_72h', Object.assign(reminder72Meta, { scheduled_service_id: r.scheduled_service_id, visit_id: svcVisitId, rendered_slot_ms: apptCopy72 ? apptCopy72.getTime() : undefined, notificationEventKey: ownsVisit72 ? claim72.dedupeKey : undefined }), { sendOutcome: smsOutcome72, expectedChannel: channel72, preDispatchCheck: day72.preDispatchCheck }),
             }));
             if (reached72 === null) smsOutcome72.blockedCode = 'MOVE_HOLD';
             await day72.settle(smsOutcome72, reached72);
@@ -5853,7 +5854,7 @@ const AppointmentReminders = {
                   if (ladder.templateKey) reminder24Meta.templateKey = ladder.templateKey;
                   day24.stamp(reminder24Meta, rendered24);
                   return rendered24;
-                }, 'appointment_reminder', 'appointment_reminder_24h', Object.assign(reminder24Meta, { scheduled_service_id: r.scheduled_service_id, visit_id: svcVisitId, rendered_slot_ms: apptCopy24 ? apptCopy24.getTime() : undefined, notificationEventKey: ownsVisit24 ? claim24.dedupeKey : undefined }), { sendOutcome: smsOutcome24, expectedChannel: check.channel }),
+                }, 'appointment_reminder', 'appointment_reminder_24h', Object.assign(reminder24Meta, { scheduled_service_id: r.scheduled_service_id, visit_id: svcVisitId, rendered_slot_ms: apptCopy24 ? apptCopy24.getTime() : undefined, notificationEventKey: ownsVisit24 ? claim24.dedupeKey : undefined }), { sendOutcome: smsOutcome24, expectedChannel: check.channel, preDispatchCheck: day24.preDispatchCheck }),
                 smsOutcome: smsOutcome24,
               });
             }, { extraLockCustomerId: prefs.primaryCustomerId });
