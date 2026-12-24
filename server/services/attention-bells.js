@@ -95,13 +95,19 @@ async function alreadyCovered(kind, items) {
   return new Set(rows.map((row) => row.id));
 }
 
-// Which records are counted together instead of ringing by name.
-function backlogFor(kind, known, live, unrung) {
+// The records already counted together that still need a person, by the same rule that closes a named bell.
+async function stillCounted(kind, known, liveIds) {
+  if (!known?.length) return known;
+  const done = await settledReasons(db, kind, known, liveIds);
+  return known.filter((id) => !done.has(id));
+}
+
+// Which records are counted together instead of ringing by name: `kept` from earlier runs, plus a new burst.
+function backlogFor(kind, kept, live, unrung) {
   const liveIds = live.map(({ id }) => id);
   if (kind.groupOnly) return liveIds;
   if (!kind.backlog) return [];
-  if (!known) return liveIds;
-  const kept = known.filter((id) => liveIds.includes(id));
+  if (!kept) return liveIds;
   const fresh = unrung.filter(({ id }) => !kept.includes(id));
   return fresh.length > MAX_NEW_BY_NAME ? [...kept, ...fresh.map(({ id }) => id)] : kept;
 }
@@ -130,12 +136,13 @@ async function syncGroup(kind, ids) {
 async function reconcileKind(kind, backlog) {
   const live = kind.load ? await kind.load() : null;
   const standing = await episodes.openAdminAlertKeys(db, kind.prefix);
-  const result = { raised: 0, closed: await closeSettled(kind, standing, live && new Set(live.map(({ id }) => id))) };
+  const liveIds = live && new Set(live.map(({ id }) => id));
+  const result = { raised: 0, closed: await closeSettled(kind, standing, liveIds) };
   if (!live) return result;
 
   const rung = new Set(standing);
   const unrung = live.filter(({ id }) => !rung.has(`${kind.prefix}${id}`));
-  const grouped = backlogFor(kind, backlog[kind.prefix], live, unrung);
+  const grouped = backlogFor(kind, await stillCounted(kind, backlog[kind.prefix], liveIds), live, unrung);
   // Saved before anything rings: a run cut short never rings its backlog by name on the next one.
   if (kind.backlog && JSON.stringify(backlog[kind.prefix]) !== JSON.stringify(grouped)) {
     backlog[kind.prefix] = grouped;

@@ -23,6 +23,7 @@ const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-e
 
 const OVERDUE_DAYS = 30;
 const CARD_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const RISK_LEVELS = ['at_risk', 'critical', 'high'];
 const SETTLED_STATUSES = { accepted: 'Estimate was accepted', declined: 'Estimate was declined', expired: 'Estimate expired' };
 
@@ -137,6 +138,18 @@ async function loadUnsent() {
   }));
 }
 
+// The list above shows two weeks of drafts. An older one is asked again with the list reaching back to it.
+async function unsentSettled(conn, ids) {
+  const reasons = await estimatesSettledBy(unsentDone)(conn, ids);
+  const drafts = await conn('estimates').whereRaw('id::text = ANY(?::text[])', [ids]).where({ status: 'draft' }).whereNull('sent_at').select('id', 'created_at');
+  if (!drafts.length) return reasons;
+  const oldest = Math.min(...drafts.map((row) => new Date(row.created_at).getTime()));
+  const lookbackDays = Math.ceil((Date.now() - oldest) / DAY_MS) + 1;
+  const waiting = await require('./estimate-stuck-alert').loadActionableUnsentDrafts({ conn, lookbackDays });
+  waiting.forEach((draft) => reasons.delete(String(draft.id)));
+  return reasons;
+}
+
 async function loadNeedsEstimate() {
   const callers = await require('./lead-followup-queue').loadQuietCallersBucket(db, new Date());
   return callers.filter((caller) => !isTest(caller.name)).map((caller) => item({
@@ -146,6 +159,13 @@ async function loadNeedsEstimate() {
     link: `/admin/leads?lead=${caller.leadId}`, subject: { type: 'lead', id: String(caller.leadId) },
     doneWhen: 'estimate_sent_or_booked', customerId: caller.customerId, refs: { leadId: String(caller.leadId) },
   }));
+}
+
+// The list above shows two weeks of callers. An older one is still waiting until an estimate, a visit or a person says so.
+async function callersDone(conn, ids) {
+  const { query } = await require('./lead-followup-queue').leadsWaitingForEstimate(conn);
+  const waiting = new Set((await query.whereRaw('l.id::text = ANY(?::text[])', [ids]).select('l.id')).map((row) => String(row.id)));
+  return new Map(ids.filter((id) => !waiting.has(id)).map((id) => [id, 'No longer waiting for an estimate']));
 }
 
 // The dashboard's own unpaid list, past due by more than 30 days. A bill a payer owes is not the customer's to be called about.
@@ -263,8 +283,8 @@ const KINDS = [
   { prefix: 'estimate-expiring:', category: 'estimate', load: loadExpiring, settled: estimatesSettledBy(expiringDone), backlog: true,
     group: { area: 'Estimates', action: (n) => `${plural(n, 'more estimate expires', 'more estimates expire')} by tomorrow`, link: '/admin/pipeline?tab=estimates' } },
   // The morning unsent-drafts digest counts the older ones.
-  { prefix: 'estimate-unsent:', category: 'estimate', load: loadUnsent, settled: estimatesSettledBy(unsentDone), backlog: true, coveredBy: 'estimateId' },
-  { prefix: 'needs-estimate:', category: 'lead', load: loadNeedsEstimate, backlog: true, coveredBy: 'leadId', done: 'No longer waiting for an estimate',
+  { prefix: 'estimate-unsent:', category: 'estimate', load: loadUnsent, settled: unsentSettled, backlog: true, coveredBy: 'estimateId' },
+  { prefix: 'needs-estimate:', category: 'lead', load: loadNeedsEstimate, backlog: true, coveredBy: 'leadId', settled: callersDone,
     group: { area: 'Leads', action: (n) => `${plural(n, 'older caller needs', 'older callers need')} an estimate`, link: '/admin/leads' } },
   { prefix: 'invoice-overdue:', category: 'billing', load: loadOverdueInvoices, backlog: true, done: 'Invoice was paid or closed',
     group: { area: 'Billing', action: (n) => `${plural(n, 'older invoice is', 'older invoices are')} overdue`, link: '/admin/invoices' } },

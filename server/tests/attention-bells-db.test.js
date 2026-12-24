@@ -25,11 +25,17 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     return saved;
   };
   const change = (table, row, patch) => db(table).where({ id: row.id }).update(patch);
-  // The real kind, over this suite's records only: a migrated database carries its own products and visits.
+  // The real kind, over this suite's records only: a migrated database carries its own products and visits, and another
+  // suite's bells may stand in it.
   const kindOf = (prefix) => {
     const kind = KINDS.find((entry) => entry.prefix === prefix);
-    const ours = (rows) => rows.filter(({ id }) => made.some(([, madeId]) => String(madeId) === id));
-    return kind.load ? { ...kind, load: async () => ours(await kind.load()) } : kind;
+    const isOurs = (id) => made.some(([, madeId]) => String(madeId) === id);
+    const settled = kind.settled || (async (_conn, ids) => new Map(ids.map((id) => [id, kind.done])));
+    return {
+      ...kind,
+      ...(kind.load ? { load: async () => (await kind.load()).filter(({ id }) => isOurs(id)) } : {}),
+      settled: async (conn, ids) => new Map([...await settled(conn, ids)].filter(([id]) => isOurs(id))),
+    };
   };
   const run = (prefix) => runAttentionBells({ kinds: [kindOf(prefix)] });
   const bell = (key) => db('notifications').whereRaw("metadata->>'dedupeKey' = ?", [key]).orderBy('created_at', 'desc').first();
@@ -139,12 +145,42 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     expect(await bell(`estimate-unsent:${other.id}`)).toBeUndefined();
   });
 
+  test('an unsent estimate older than two weeks is still unsent', async () => {
+    const est = await estimate({ status: 'draft', sent_at: null, customer_phone: '+15555557301', service_interest: 'Pest Control', created_at: addETDays(new Date(), -2) });
+    await run('estimate-unsent:');
+    await change('estimates', est, { created_at: addETDays(new Date(), -20) });
+    await run('estimate-unsent:');
+    expect(await bell(`estimate-unsent:${est.id}`)).toMatchObject({ done_at: null });
+    await change('estimates', est, { archived_at: new Date() });
+    await run('estimate-unsent:');
+    expect(await bell(`estimate-unsent:${est.id}`)).toMatchObject({ resolution: 'Estimate was archived' });
+  });
+
   test('a caller with no estimate: clears once one is sent', async () => {
     const lead = await insert('leads', { first_name: 'Lee', last_name: 'Fixture', phone: '+15555557304', status: 'new', created_at: addETDays(new Date(), -4) });
     const opened = await opensThenClears('needs-estimate:', lead.id,
       async () => { const sent = await estimate({ customer_id: null }); await change('leads', lead, { estimate_id: sent.id }); }, 'No longer waiting for an estimate');
     expect(opened.title).toBe('Leads — Lee Fixture needs an estimate');
     await change('leads', lead, { estimate_id: null });
+  });
+
+  test('a caller older than the two-week list still needs an estimate, named or counted', async () => {
+    const caller = (name) => insert('leads', { first_name: name, last_name: 'Fixture', phone: '+15555557306', status: 'new', created_at: addETDays(new Date(), -4) });
+    const age = (lead) => change('leads', lead, { created_at: addETDays(new Date(), -20) });
+    const [named, counted] = [await caller('Named'), await caller('Counted')];
+    await setBacklog({ 'needs-estimate:': [String(counted.id)] });
+    await run('needs-estimate:');
+    await Promise.all([age(named), age(counted)]);
+    await run('needs-estimate:');
+    expect(await bell(`needs-estimate:${named.id}`)).toMatchObject({ done_at: null });
+    expect(await bell('attention-group:needs-estimate')).toMatchObject({ title: 'Leads — 1 older caller needs an estimate', done_at: null });
+    const { textDraftFor } = require('../services/alert-text-draft');
+    expect((await textDraftFor((await bell(`needs-estimate:${named.id}`)).id)).body).toMatch(/^Hi Named, /);
+
+    await Promise.all([named, counted].map((lead) => change('leads', lead, { status: 'lost' })));
+    await run('needs-estimate:');
+    expect(await bell(`needs-estimate:${named.id}`)).toMatchObject({ resolution: 'No longer waiting for an estimate' });
+    expect(await bell('attention-group:needs-estimate')).toMatchObject({ resolution: 'All of them are done' });
   });
 
   test('an invoice 31 days late: clears once paid; one 20 days late does not ring', async () => {

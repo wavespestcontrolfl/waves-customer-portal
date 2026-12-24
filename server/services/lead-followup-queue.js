@@ -305,17 +305,13 @@ async function loadStaleDraftsBucket(conn, now) {
   return rankTech2First(items);
 }
 
-async function loadQuietCallersBucket(conn, now) {
-  const olderThan = new Date(now.getTime() - QUIET_CALLER_MIN_DAYS * 24 * 3600 * 1000);
-  const newerThan = new Date(now.getTime() - QUIET_CALLER_MAX_DAYS * 24 * 3600 * 1000);
-  const rows = await conn('leads as l')
+// Leads nobody has sent an estimate to, booked, billed, won or put away, whatever their age. The quiet-caller list
+// shows a window of these; whether one lead still waits is asked of this query alone.
+async function leadsWaitingForEstimate(conn) {
+  const query = conn('leads as l')
     .whereNull('l.deleted_at')
     .whereNull('l.converted_at')
-    .whereRaw('COALESCE(l.is_commercial, false) = false')
     .whereIn('l.status', ['new', 'contacted'])
-    .whereRaw("COALESCE(trim(l.phone), '') <> ''")
-    .where('l.created_at', '<=', olderThan)
-    .where('l.created_at', '>=', newerThan)
     .whereNotExists(function noSentEstimate() {
       this.select(1)
         .from('estimates as e')
@@ -334,7 +330,19 @@ async function loadQuietCallersBucket(conn, now) {
     .whereNotExists(function noExistingCustomer() {
       this.select(1).from('customers as c').whereRaw('c.id = l.customer_id').whereIn('c.pipeline_stage', CUSTOMER_STAGES);
     })
-    .whereNotIn('l.id', [...await loadDismissedSet(conn, 'quiet_caller')])
+    .whereNotIn('l.id', [...await loadDismissedSet(conn, 'quiet_caller')]);
+  return { query };
+}
+
+async function loadQuietCallersBucket(conn, now) {
+  const olderThan = new Date(now.getTime() - QUIET_CALLER_MIN_DAYS * 24 * 3600 * 1000);
+  const newerThan = new Date(now.getTime() - QUIET_CALLER_MAX_DAYS * 24 * 3600 * 1000);
+  const { query } = await leadsWaitingForEstimate(conn);
+  const rows = await query
+    .whereRaw('COALESCE(l.is_commercial, false) = false')
+    .whereRaw("COALESCE(trim(l.phone), '') <> ''")
+    .where('l.created_at', '<=', olderThan)
+    .where('l.created_at', '>=', newerThan)
     .orderBy('l.created_at', 'desc')
     .limit(QUEUE_READ_LIMIT)
     .select(
@@ -942,6 +950,7 @@ module.exports = {
   dismissFollowUpItem,
   loadStaleDraftsBucket,
   loadQuietCallersBucket,
+  leadsWaitingForEstimate,
   approveAndSendWinback,
   classifyTrack,
   basicLeadWinbackBlock,
