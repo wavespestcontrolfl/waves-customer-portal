@@ -26,10 +26,12 @@
  *   6. default: denied
  */
 const db = require('../models/db');
+const { LIST_TRIGGERS } = require('./admin-alert-levels');
 const logger = require('./logger');
 const { isEnabled } = require('../config/feature-gates');
 
 const TRIGGER_BELL_ALLOWLIST = new Set([
+  ...LIST_TRIGGERS, // written already read, and never pushed (admin-alert-levels.js)
   // Owner ruling 2026-08-28: bell, push banner and app badge are for
   // CUSTOMER COMMUNICATION only — a customer reaching us by any channel.
   // Everything else (money failures, billing proposals, applications,

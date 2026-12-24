@@ -524,8 +524,7 @@ function mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing, { forceA
 }
 
 // A quiet-list row (admin-alert-levels.js) is written already read, so nothing counts it or shows it as new.
-const isListed = (metadata) => metadata?.level === 'list';
-const listedAsRead = (metadata) => (isListed(metadata) ? { read_at: new Date() } : {});
+const listedAsRead = (metadata) => (metadata?.level === 'list' ? { read_at: new Date() } : {});
 
 // create()'s bell-policy drop (GATE_ADMIN_BELL_POLICY): no row, one log line and the muted record. Pulled out of
 // create() to keep its complexity down.
@@ -603,7 +602,7 @@ async function refreshStandingRow(trx, ctx) {
   // Likewise a row that leaves Claude's queue for the bell is news to the owner: it rings back in,
   // unless the emission itself asked for a quiet refresh.
   const leftClaudeQueue = Boolean(existingMeta.claudeQueue) && !useMeta.claudeQueue;
-  const shouldRing = (adjusted?.quiet || forceActivityFeed || isListed(useMeta)) ? false : (enteredOwner || leftClaudeQueue || entersBellFromActivity(existingMeta, useMeta) || await resolveRingOnRefresh(ringOnRefresh, existing, existingMeta));
+  const shouldRing = (adjusted?.quiet || forceActivityFeed) ? false : (enteredOwner || leftClaudeQueue || entersBellFromActivity(existingMeta, useMeta) || await resolveRingOnRefresh(ringOnRefresh, existing, existingMeta));
   const mergedMetadata = mergeRefreshMetadata(existingMeta, useMeta, shouldRing, { forceActivityFeed: Boolean(forceActivityFeed) });
   const bump = shouldRing && bumpOnRefresh;
   const refreshed = {
@@ -731,7 +730,7 @@ const NotificationService = {
         icon: icon || getCategoryIcon(category),
         link: link || null,
         metadata: rowMetadata ? JSON.stringify(rowMetadata) : null,
-        ...listedAsRead(isAdmin && rowMetadata),
+        ...listedAsRead(rowMetadata),
       }).returning('*');
       return notif;
     } catch (err) {
@@ -750,7 +749,10 @@ const NotificationService = {
     // Off or the quiet list (admin-alert-levels.js), for every admin alert alike.
     const level = alertLevel({ dedupeKey: opts.dedupeKey, metadata: opts.metadata, bell: opts.bell });
     if (level === 'off') return silenceForBellPolicy({ category, title, metadata: opts.metadata });
-    if (level === 'list') return this.writeAdmin(category, title, body, { ...writeOpts, bell: true, metadata: { ...opts.metadata, level } });
+    if (level === 'list') {
+      const row = await this.writeAdmin(category, title, body, { ...writeOpts, bell: true, ringOnRefresh: false, metadata: { ...opts.metadata, level } });
+      return row && { ...row, listed: true };
+    }
     const written = await this.writeAdmin(category, title, body, bannerKind ? writeOpts : opts);
     require('./bell-banners').bannerAfterWrite(written, { metadata: bannerKind ? { ...opts.metadata, triggerKey: bannerKind } : opts.metadata, trx: opts.trx });
     return written;

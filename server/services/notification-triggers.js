@@ -19,7 +19,6 @@ const crypto = require('crypto');
 const logger = require('./logger');
 const NotificationService = require('./notification-service');
 const { rescueClaudeFault } = require('./admin-alert-routing');
-const { LIST_TRIGGERS } = require('./admin-alert-levels');
 const PushService = require('./push-notifications');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { stripEmoji } = require('../utils/strip-emoji');
@@ -2023,8 +2022,6 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     // silenced categories) still buzzed the phone — and a push-only admin
     // bypassed it entirely (hook P1). Category overrides re-enable both.
     let policySilenced = false;
-    // A quiet-list type (admin-alert-levels.js) writes its row and never pushes, whatever the policy says of it.
-    const quietList = LIST_TRIGGERS.has(triggerKey);
     // A customer alert (the type's rule declares `contact`/`promise`, or it is
     // bill_payment_error) passes the policy, and its bell write below carries `bell: true` so
     // NotificationService.create's own policy check, which sees only the category and the trigger key, agrees.
@@ -2036,7 +2033,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
         // tags bell: true). The push keeps that answer instead of judging the event again without the tag, so the
         // banner does not depend on the customer-alert ring.
         const authorized = pushOnly && bellAuthorized ? { options: { bell: true } } : {};
-        policySilenced = !quietList && !(await bellPolicy.bellAllowed({ category: trigger.category, triggerKey, declared: trigger.rule, ...authorized }));
+        policySilenced = !(await bellPolicy.bellAllowed({ category: trigger.category, triggerKey, declared: trigger.rule, ...authorized }));
         // Guarded: a test that mocks the policy module without the helper keeps today's bell write.
         declaredCustomerAlert = !policySilenced && typeof bellPolicy.ringsAsCustomerAlert === 'function'
           && bellPolicy.ringsAsCustomerAlert({ triggerKey, declared: trigger.rule });
@@ -2167,7 +2164,6 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     if (pushFailed) stats.pushFailed = pushFailed;
     if (shouldContinue && bellSuppressed && !bellWritten) stats.suppressed = true;
     onBell?.(bellWritten); // durable bell result is available before badge lookup or push
-    if (quietList) return { ...stats, push: { sent: 0, skipped: 'quiet_list' } };
     if (dedupedNoPush) return { ...stats, deduped: true };
     if (relayFailureCall && !bellWritten) return stats; // an unclaimed callback never dispatches a push
     // Every active admin turned BOTH channels off: that is deliberate
@@ -2420,11 +2416,11 @@ async function claimKeyedPushLease(opts) {
   return { state: acquired.state, key, ownerToken: acquired.ownerToken };
 }
 
+// A quiet-list row (admin-alert-levels.js) never pushes, new or repeated.
 function shouldSkipPushOnBellDedupe(created, { dedupeKey, pushOnDedupe, deliveredSubscriptionIds, keyedPushLeaseEligible }) {
-  return Boolean(
-    created?.deduped && !created.refreshed && dedupeKey && !pushOnDedupe
-    && !Array.isArray(deliveredSubscriptionIds) && !keyedPushLeaseEligible
-  );
+  const repeated = created?.deduped && !created.refreshed && dedupeKey && !pushOnDedupe
+    && !Array.isArray(deliveredSubscriptionIds) && !keyedPushLeaseEligible;
+  return Boolean(repeated || created?.listed);
 }
 
 function leaseNonAcquiredResult(lease, stats) {

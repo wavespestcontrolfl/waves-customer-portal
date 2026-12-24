@@ -46,6 +46,18 @@ describeDb('quiet and off admin alerts', () => {
     expect((await stored(nothing.id)).read_at).toEqual(expect.any(Date));
   });
 
+  test('a job application writes a read row and never reaches a phone', async () => {
+    const { triggerNotification } = require('../services/notification-triggers');
+    const { sendToAdminUsers } = require('../services/push-notifications');
+    const applicationId = randomUUID();
+    const result = await triggerNotification('new_job_application', { applicationId, name: 'QA' });
+    const [row] = await db('notifications').where({ link: `/admin/recruiting?application=${applicationId}` });
+    ids.push(row.id);
+    expect(result.bellWritten).toBe(true);
+    expect(row).toMatchObject({ read_at: expect.any(Date), done_at: null });
+    expect(sendToAdminUsers).not.toHaveBeenCalled();
+  });
+
   test('a job application waits in the list; other alerts keep the policy\'s answer', () => {
     expect(alertLevel({ metadata: { triggerKey: 'new_job_application' } })).toBe('list');
     expect(alertLevel({ metadata: { doneWhen: 'already_done' } })).toBeNull();
