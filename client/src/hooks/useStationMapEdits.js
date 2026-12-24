@@ -89,10 +89,19 @@ export default function useStationMapEdits({ serviceId, request, program, regist
     setError('');
     try {
       // The stations this map showed (`seen`): the save is refused if they have changed since. A plan is saved whole.
-      const [path, body] = planned
-        ? ['station-plan', { stations: planEntries(stations, registry.image) }]
-        : ['stations', { program, stations: stationMapEntries(edits, registry.image), seen: { ids: registry.stations.map((station) => station.id), nextNumber: registry.nextNumber } }];
-      await request(`/admin/dispatch/${serviceId}/${path}`, { method: 'PUT', body: JSON.stringify(body) });
+      if (planned) {
+        await request(`/admin/dispatch/${serviceId}/station-plan`, { method: 'PUT', body: JSON.stringify({ stations: planEntries(stations, registry.image) }) });
+      } else {
+        await request(`/admin/dispatch/${serviceId}/stations`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            program,
+            stations: stationMapEntries(edits, registry.image),
+            // The stations this map showed: the save is refused if they have changed since.
+            seen: { ids: registry.stations.map((station) => station.id), nextNumber: registry.nextNumber },
+          }),
+        });
+      }
       reset(false);
       // New or retired stations are a new roster; a moved pin is not.
       if (edits.added.length || edits.retired.length) onRosterChanged();

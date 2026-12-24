@@ -56,7 +56,7 @@ async function savePlan(conn, { visitId, entries }) {
 // ── Finishing the visit ───────────────────────────────────────────────────
 
 /** The sheet's planned stations: every entry new, and the sheet saw no station on record. */
-const isPlanCompletion = (entries, stationRosterSeen) => Array.isArray(stationRosterSeen) && !stationRosterSeen.length
+const isPlanCompletion = ({ visitOutcome, entries, stationRosterSeen }) => visitOutcome === 'completed' && Array.isArray(stationRosterSeen) && !stationRosterSeen.length
   && entries.length > 0 && entries.every((entry) => entry?.id == null && entry?.shape != null && entry.retire !== true);
 
 /** Whether the visit's open plan is the one these entries came from, read under the visit's row lock. */

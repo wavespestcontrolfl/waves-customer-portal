@@ -371,10 +371,11 @@ function installWriterLines(program, count) {
 async function stationChecksWriterLinesForVisit(db, { scheduledServiceId, structuredFindings, stationChecks, inspectionOnly = false }) {
   if (inspectionOnly) return inspectionChecksWriterLines(structuredFindings, stationChecks);
   const program = STATION_SHEET_PROGRAMS[structuredFindings?.type];
-  const installed = program && scheduledServiceId && Array.isArray(stationChecks) ? await installedCount(db, { scheduledServiceId, program }) : 0;
+  const readable = program && scheduledServiceId && Array.isArray(stationChecks);
+  const installed = readable ? await installedCount(db, { scheduledServiceId, program }) : 0;
   if (installed) return installWriterLines(program, installed);
   let total = null;
-  if (program && scheduledServiceId && Array.isArray(stationChecks) && stationChecks.length) {
+  if (readable && stationChecks.length) {
     try {
       const svc = await db('scheduled_services').where({ id: scheduledServiceId }).first('customer_id');
       const rows = svc?.customer_id
@@ -414,7 +415,7 @@ async function assertStationRosterUnderLock(trx, { customerId, visitId, visitOut
   // An install finished from its plan has no stations on record yet: its entries are the planned ones, all new, and only a
   // visit closed as Completed installs them. The registry must still be empty, which the roster check below holds.
   const StationPlan = require('./station-plan');
-  const installs = program && visitOutcome === 'completed' && StationPlan.isPlanCompletion(entries, stationRosterSeen);
+  const installs = program && StationPlan.isPlanCompletion({ visitOutcome, entries, stationRosterSeen });
   if (!installs && (new Set(entryIds.map(String)).size !== entryIds.length || !stationRosterMatches(entryIds, stationRosterSeen))) {
     throw Object.assign(new Error('station checks do not cover the roster'), { code: 'station_checks_incomplete' });
   }
@@ -453,7 +454,7 @@ async function writeSheetStationChecksInCompletion(trx, { customerId, visitId, p
   const entries = visitOutcome === 'inspection_only' ? sent.filter((entry) => entry?.touched === true) : sent;
   const plain = entries.length > 0 && entries.every((entry) => entry && entry.id != null && entry.shape == null && entry.retire !== true);
   // The planned stations of an install (assertStationRosterUnderLock let them through) are created here, with their check.
-  const installs = visitOutcome === 'completed' && require('./station-plan').isPlanCompletion(entries, stationRosterSeen);
+  const installs = require('./station-plan').isPlanCompletion({ visitOutcome, entries, stationRosterSeen });
   if (!program || !(plain || installs) || !serviceRecordId) return null;
   let written = null;
   try {
