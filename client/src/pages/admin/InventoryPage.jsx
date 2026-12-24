@@ -45,7 +45,7 @@ import {
   adminFetch,
   unitText,
 } from "./inventoryCompactHelpers";
-import ProductPhoto from "../../components/ProductPhoto";
+import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
 import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
 import ProductStockPanel from "./ProductStockPanel";
 import {
@@ -603,7 +603,7 @@ function LawnFactsTab({ showToast }) {
                   </TD>
                   <TD data-label="Product">
                     {row.product ? (
-                      <div>
+                      <BesideProductPhoto productId={row.product.id}>
                         <div className="font-medium text-zinc-900">
                           {row.product.name}
                         </div>
@@ -614,7 +614,7 @@ function LawnFactsTab({ showToast }) {
                           · {row.product.contentStatus} ·{" "}
                           {String(row.product.customerVisibility || "").replaceAll("_", " ")}
                         </div>
-                      </div>
+                      </BesideProductPhoto>
                     ) : (
                       <span className="text-alert-fg">No product match</span>
                     )}
@@ -1041,10 +1041,10 @@ function WaveGuardForecastTab({
               {products.map((product) => (
                 <TR key={product.productId}>
                   <TD>
-                    <strong>{product.productName}</strong>
-                    <div className="text-ink-secondary text-ui-body">
-                      {product.category || "Product"}
-                    </div>
+                    <BesideProductPhoto productId={product.productId}>
+                      <strong>{product.productName}</strong>
+                      <div className="text-ink-secondary text-ui-body">{product.category || "Product"}</div>
+                    </BesideProductPhoto>
                   </TD>
                   <TD nums data-label="Demand">
                     <div>
@@ -1201,11 +1201,13 @@ function ReorderLimitRow({ row, saving, onUse }) {
   return (
     <TR>
       <TD>
-        <strong>{row.name}</strong>
-        <div className="text-ink-secondary text-ui-body">
-          {row.vendor ? <BrandName name={row.vendor} /> : "No vendor"}
-          {row.autoReorder ? " · reorder when low on" : ""}
-        </div>
+        <BesideProductPhoto productId={row.productId}>
+          <strong>{row.name}</strong>
+          <div className="text-ink-secondary text-ui-body">
+            {row.vendor ? <BrandName name={row.vendor} /> : "No vendor"}
+            {row.autoReorder ? " · reorder when low on" : ""}
+          </div>
+        </BesideProductPhoto>
       </TD>
       <TD nums data-label="On hand">
         <div>
@@ -1444,11 +1446,10 @@ function UnitReviewTab({ showToast }) {
                   return (
                     <TR key={product.id}>
                       <TD>
-                        <strong>{product.name}</strong>
-                        <div className="text-ink-secondary text-ui-body">
-                          {product.category || "Product"} ·{" "}
-                          {product.formulation || "unspecified"}
-                        </div>
+                        <BesideProductPhoto productId={product.id}>
+                          <strong>{product.name}</strong>
+                          <div className="text-ink-secondary text-ui-body">{product.category || "Product"} · {product.formulation || "unspecified"}</div>
+                        </BesideProductPhoto>
                       </TD>
                       <TD nums data-label="Current">
                         <div>
@@ -1506,11 +1507,12 @@ function UnitReviewTab({ showToast }) {
                   key={row.productId}
                   className="text-ink-secondary text-ui-body mb-[8px]"
                 >
-                  <strong className="text-zinc-900">{row.productName}</strong>:{" "}
-                  {row.unconvertedDemand} {unitText(row.demandUnit) || "unknown unit"}{" "}
-                  could not convert to {unitText(row.inventoryUnit) || "inventory unit"}{" "}
-                  across {row.unitMismatchCount} appointment
-                  {row.unitMismatchCount === 1 ? "" : "s"}.
+                  <BesideProductPhoto productId={row.productId}>
+                    <strong className="text-zinc-900">{row.productName}</strong>:{" "}
+                    {row.unconvertedDemand} {unitText(row.demandUnit) || "unknown unit"}{" "}
+                    could not convert to {unitText(row.inventoryUnit) || "inventory unit"}{" "}
+                    across {row.unitMismatchCount} appointment{row.unitMismatchCount === 1 ? "" : "s"}.
+                  </BesideProductPhoto>
                 </div>
               ))}
             </div>
@@ -2178,11 +2180,11 @@ function RestockRequestRow({
 }) {
   const [open, setOpen] = useState(startOpen);
   const words = (
-    <span className="min-w-0">
+    <BesideProductPhoto as="span" productId={request.productId}>
       <span className="block font-semibold line-clamp-2">{request.shortName || request.productName}</span>
       <span className="block font-normal text-ink-secondary u-nums">{requestSummary(request, canAuthor)}</span>
       {request.cameIn && <span className="block font-normal text-ink-secondary u-nums">{cameInText(request, canAuthor)}</span>}
-    </span>
+    </BesideProductPhoto>
   );
   const toBuy = canAuthor && request.status === "open" && !orderOutstanding(request.order);
   const stateDay = request.boughtAt || request.closedAt;
