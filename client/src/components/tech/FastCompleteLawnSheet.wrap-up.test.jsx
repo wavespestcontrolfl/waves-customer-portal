@@ -167,10 +167,16 @@ describe('wrapUp key in the context', () => {
     expect(body).not.toHaveProperty('reentryExteriorMinutes');
   });
 
-  test('the plan\'s spray row asks for the re-entry seeds with applicationsRecorded=1', async () => {
+  test('the countdown shows what the label says and cannot go below it', async () => {
+    await openSheet({ request: makeRequest({ seeds: { exteriorMinutes: 720, interiorMinutes: 0, labelNote: 'Label: 12 hours (Example).' } }) });
+    expect(await screen.findByText('Label: 12 hours (Example).')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Decrease Exterior/ }).disabled).toBe(true);
+  });
+
+  test('the plan\'s spray row asks for the re-entry seeds with its products and applicationsRecorded=1', async () => {
     await openSheet();
     await screen.findByRole('heading', { name: 'Wrap-up' });
-    await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual(['applicationsRecorded=1']));
+    await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual([expect.stringMatching(/^applicationsRecorded=1&productIds=.+/)]));
   });
 
   test('Phase 1 on (fastCompletePhase1: true): renders inline Send an estimate chips above always-open Wrap-up with zero reveal clicks', async () => {

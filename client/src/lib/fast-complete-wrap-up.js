@@ -136,7 +136,13 @@ const seedSide = (value) => {
   const minutes = Number(value);
   return Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : 0;
 };
-export const reentrySeedsFrom = (data) => ({ exteriorMinutes: seedSide(data?.exteriorMinutes), interiorMinutes: seedSide(data?.interiorMinutes) });
+// `labelNote` is what the picked products' labels say (the lawn sheet): then the exterior seed is also the minimum.
+export const reentrySeedsFrom = (data) => ({
+  exteriorMinutes: seedSide(data?.exteriorMinutes),
+  interiorMinutes: seedSide(data?.interiorMinutes),
+  ...(typeof data?.labelNote === 'string' && data.labelNote ? { labelNote: data.labelNote } : {}),
+});
+export const exteriorFloor = (seeds) => (seeds?.labelNote ? seeds.exteriorMinutes : 0);
 
 // A side whose seed drops to 0 hides its stepper, so its value follows to 0; a side the tech never
 // moved adopts the new seed; a moved side is never clobbered.
@@ -145,7 +151,7 @@ export const adoptSeed = (current, previousSeed, seed) => (seed === 0 || current
 // A stepper value is posted only once it is off its seed.
 export const reentryMoved = (value, seed) => value != null && value !== (seed ?? null);
 
-export const stepReentry = (delta) => (current) => Math.min(REENTRY_MAX, Math.max(0, (current ?? 0) + delta));
+export const stepReentry = (delta, floor = 0) => (current) => Math.min(REENTRY_MAX, Math.max(floor, (current ?? 0) + delta));
 
 // The review timing keys. `reviewTiming` always posts, unless `omitAutoTiming` (a sheet that posted
 // no `reviewTiming` before keeps the key absent while the timing is Automatic). The explicit delay

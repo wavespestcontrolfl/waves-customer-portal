@@ -4,14 +4,14 @@
 // the full Complete Service form's own read: the re-entry stepper seeds, the customer's next
 // scheduled visit, and the server preview of the "Automatic" review send time.
 import { useEffect, useRef, useState } from 'react';
-import { adoptSeed, reentrySeedsFrom, stepReentry } from '../lib/fast-complete-wrap-up';
+import { adoptSeed, exteriorFloor, reentrySeedsFrom, stepReentry } from '../lib/fast-complete-wrap-up';
 import { alreadyReviewedFrom, firstAskReasonsFrom, firstReviewAskFrom, reviewPreviewSubmitVerdict, reviewSendPreviewPath } from '../lib/completion-review-timing';
 import { composerMetaFrom } from '../lib/visit-followup-composer';
 
 const PREVIEW_POLL_MS = 60 * 1000;
 
 // What a hands-off completion would persist, per side. A failed read hides the steppers and posts nothing.
-export function useReentrySteppers({ enabled, serviceId, base, requestRef, applicationsRecorded, initialExt = null, initialInt = null }) {
+export function useReentrySteppers({ enabled, serviceId, base, requestRef, applicationsRecorded, productIds = '', initialExt = null, initialInt = null }) {
   const [seeds, setSeeds] = useState(null);
   const [ext, setExt] = useState(initialExt);
   const [int, setInt] = useState(initialInt);
@@ -24,7 +24,7 @@ export function useReentrySteppers({ enabled, serviceId, base, requestRef, appli
       const prev = seedsRef.current;
       seedsRef.current = next;
       setSeeds(next);
-      setExt((cur) => adoptSeed(cur, prev?.exteriorMinutes, next.exteriorMinutes));
+      setExt((cur) => Math.max(exteriorFloor(next), adoptSeed(cur, prev?.exteriorMinutes, next.exteriorMinutes)));
       setInt((cur) => adoptSeed(cur, prev?.interiorMinutes, next.interiorMinutes));
     };
     const clear = () => {
@@ -33,12 +33,12 @@ export function useReentrySteppers({ enabled, serviceId, base, requestRef, appli
       setExt((cur) => (initialExt != null ? cur : null));
       setInt((cur) => (initialInt != null ? cur : null));
     };
-    requestRef.current(`${base}/reentry-defaults?applicationsRecorded=${applicationsRecorded ? 1 : 0}`)
+    requestRef.current(`${base}/reentry-defaults?applicationsRecorded=${applicationsRecorded ? 1 : 0}${productIds ? `&productIds=${encodeURIComponent(productIds)}` : ''}`)
       .then((data) => { if (live) adopt(data); })
       .catch(() => { if (live) clear(); });
     return () => { live = false; };
-  }, [enabled, serviceId, base, applicationsRecorded, requestRef, initialExt, initialInt]);
-  return { seeds, ext, int, stepExt: (delta) => setExt(stepReentry(delta)), stepInt: (delta) => setInt(stepReentry(delta)) };
+  }, [enabled, serviceId, base, applicationsRecorded, productIds, requestRef, initialExt, initialInt]);
+  return { seeds, ext, int, stepExt: (delta) => setExt(stepReentry(delta, exteriorFloor(seeds))), stepInt: (delta) => setInt(stepReentry(delta)) };
 }
 
 export function useNextVisit({ enabled, customerId, requestRef }) {
