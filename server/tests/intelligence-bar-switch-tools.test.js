@@ -7,7 +7,8 @@ const mockGates = [
   gate('GATE_RAIN_MOVER', { summary: 'Moves stops after rain.', description: 'owner 2026-12-01: moves stops after rain; needs GATE_RAIN_CHECK' }),
   gate('GATE_RAIN_CHECK', { value: 'true', readsOn: true, summary: 'Reads the radar.', description: 'Reads the radar.' }),
   gate('GATE_PARTNER_LIST', { value: null, readsOn: false, summary: 'Partner logins.', description: 'Partner logins.' }),
-  gate('GATE_MYSTERY_BADGE'),
+  gate('GATE_SOLVER', { value: 'shadow', readsOn: false, summary: 'Plans several days.', description: 'Plans several days.' }),
+  gate('GATE_MYSTERY_BADGE', { set: false, value: null }),
 ];
 jest.mock('../services/gate-list', () => ({ listGates: () => mockGates, mentionedGates: (name, text) => (String(text || '').match(/GATE_[A-Z_]+/g) || []).filter((n) => n !== name) }));
 const { executeSwitchTool } = require('../services/intelligence-bar/switch-tools');
@@ -21,14 +22,15 @@ beforeEach(() => {
   ];
 });
 
-test('says it is off, what it needs, and the dated decision', async () => {
+test('says it is off, the switch its note names, and the dated decision', async () => {
   const { switches: [found] } = await ask('why is the rain mover off?');
-  expect(found).toMatchObject({ switch: 'GATE_RAIN_MOVER', is_on: false, also_needs: [{ switch: 'GATE_RAIN_CHECK', is_on: true }] });
+  expect(found).toMatchObject({ switch: 'GATE_RAIN_MOVER', is_on: false, related_switches: [{ switch: 'GATE_RAIN_CHECK', is_on: true }] });
   expect(found.owner_decisions).toEqual([{ date: '2026-12-02', summary: 'Keep rain moves off until the second technician starts.' }]);
 });
 
 test('a switch with nothing on file says the reason is not known', async () => {
   const { switches: [found] } = await ask('GATE_MYSTERY_BADGE');
+  expect(found).toMatchObject({ is_on: false, not_set_now: true });
   expect(found.why).toMatch(/do not know why/);
 });
 
@@ -36,6 +38,12 @@ test('a list or mode is neither on nor off, and its value never leaves', async (
   const { switches: [found] } = await ask('partner list');
   expect(found.is_on).toBeNull();
   expect(found).not.toHaveProperty('value');
+});
+
+test('a mode such as shadow is not called off', async () => {
+  const { switches: [found] } = await ask('GATE_SOLVER');
+  expect(found.is_on).toBeNull();
+  expect(JSON.stringify(found)).not.toMatch(/shadow/);
 });
 
 test('a decision with no switch is found by its words', async () => {

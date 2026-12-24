@@ -21,7 +21,7 @@ const COMMON = new Set(('a an and are be but can did do does for from get has ha
 const SWITCH_TOOLS = [
   {
     name: 'explain_switch',
-    description: `Say whether a portal feature is switched on or off, what else it needs, and why, from its own note and the owner's dated decisions. Reads only; never shows a setting's value.
+    description: `Say whether a portal feature is switched on or off, the switches its note names, and why, from its own note and the owner's dated decisions. Reads only; never shows a setting's value.
 Use for: "why is this off?", "why isn't the ad filler running?", "is the review bonus on?", "what did I decide about rain moves?", "when did we turn that off?"`,
     input_schema: {
       type: 'object',
@@ -49,8 +49,9 @@ function best(rows, asked, nameOf, textOf) {
   return scored.filter(({ hits }) => hits >= most - 1).sort((a, b) => b.score - a.score).slice(0, MAX_FOUND).map(({ row }) => row);
 }
 
-/** On, off, or null when the setting is a list or a mode this read will not judge. */
-const isOn = (gate) => (gate.set && gate.value === null ? null : gate.readsOn);
+/** On or off only for a plain on/off word or no setting; null for a mode, date or list ("shadow" runs, but it is not "on"). */
+const PLAIN_WORD = /^(true|false|on|off|1|0|yes|no)?$/i;
+const isOn = (gate) => (gate.set && (gate.value === null || !PLAIN_WORD.test(gate.value.trim())) ? null : gate.readsOn);
 
 function describeSwitch(gate, all, decisions) {
   const on = isOn(gate);
@@ -60,10 +61,11 @@ function describeSwitch(gate, all, decisions) {
     switch: gate.name,
     what_it_does: gate.summary,
     is_on: on,
-    ...(on === null ? { is_on_note: 'It is set to a list or a mode, not plain on or off.' } : {}),
+    ...(on === null ? { is_on_note: 'It is set to a mode, a date or a list, not plain on or off, so it may be running in part.' } : {}),
     ...(gate.inverted ? { caution: 'This switch turns something off: on means the thing is off.' } : {}),
-    ...(gate.set ? {} : { never_set: true }),
-    also_needs: gateList.mentionedGates(gate.name, gate.description).filter((n) => all.has(n)).slice(0, MAX_FOUND).map((n) => ({ switch: n, is_on: isOn(all.get(n)) })),
+    ...(gate.set ? {} : { not_set_now: true }),
+    // Named in its note, which does not make it a requirement: the note says how the two relate.
+    related_switches: gateList.mentionedGates(gate.name, gate.description).filter((n) => all.has(n)).slice(0, MAX_FOUND).map((n) => ({ switch: n, is_on: isOn(all.get(n)) })),
     note_on_file: note,
     owner_decisions: mine,
     ...(mine.length || note ? {} : { why: 'No reason is on file. Say you do not know why.' }),
