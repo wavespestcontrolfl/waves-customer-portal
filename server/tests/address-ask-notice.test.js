@@ -148,3 +148,42 @@ test('a check made for a different customer shows ahead of its unit ask, until s
 test('no open card, no box', () => {
   expect(judge([], { selected: {} })).toBeNull();
 });
+
+describe('Confirm is offered only when a yes settles it', () => {
+  const at = '2026-12-23T18:05:00.000Z';
+  const doubt = (over) => card('address_unverified', heard('418 Oak St'), { updated_at: at, ...over });
+  const offered = (cards, over) => judge(cards, { saved: true, ...over })?.confirm;
+
+  test('an unproven address, and a call that may mean another home', () => {
+    expect(offered(doubt())).toEqual({ address: '418 Oak St, Bradenton, 34205', cards: [{ id: 'address_unverified-1', updated_at: at }] });
+    const moved = { calls: [call({ call_summary: 'Caller just moved into a house.' })] };
+    expect(offered(card('missing_service_address', heard(null)), moved)).toMatchObject({ cards: [{ id: 'missing_service_address-1' }] });
+  });
+
+  test('one yes covers every call that heard this address, and no call that did not', () => {
+    const calls = [call(), call({ id: 'call-2' }), call({ id: 'call-3', call_summary: 'Caller just moved into a house.' })];
+    const second = doubt({ id: 'second', call_log_id: 'call-2' });
+    const other = card('missing_service_address', heard(null), { id: 'other', call_log_id: 'call-3' });
+    const judged = judge([second, doubt(), other], { saved: true, calls });
+    // The other home asks first; its yes closes only its own card.
+    expect(judged).toMatchObject({ kind: 'other_home', confirm: { cards: [{ id: 'other' }] } });
+    expect(offered([second, doubt()], { calls }).cards.map((c) => c.id)).toEqual(['address_unverified-1', 'second']);
+  });
+
+  test('a retired recovery closes with its call, so it cannot bring the box back', () => {
+    const retired = card('address_recovered', { ...heard('418 Oak St'), recovery_superseded_at: at });
+    expect(offered([doubt(), retired]).cards).toHaveLength(2);
+  });
+
+  test.each([
+    ['a different house number', doubt({ payload: heard('412 Oak St') }), {}],
+    ['a missing unit', card('missing_unit_number', heard('418 Oak St')), {}],
+    ['an incomplete address', doubt(), { selected: { ...HOME, zip: '' } }],
+    ['an address that is not saved on the customer', doubt(), { saved: false }],
+    ['several homes and none picked', doubt(), { homes: [HOME, { ...HOME, line1: '9 Pine Ct' }] }],
+    ['a house-number card on the same call', [doubt(), card('on_file_house_number_conflict', { address_dispute_cleared_at: at })], {}],
+  ])('not for %s', (_label, cards, over) => {
+    expect(judge(cards, { saved: true, ...over })).toBeTruthy();
+    expect(offered(cards, over)).toBeNull();
+  });
+});

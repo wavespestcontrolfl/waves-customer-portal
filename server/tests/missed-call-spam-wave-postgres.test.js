@@ -471,8 +471,8 @@ jest.setTimeout(30000);
       expect((await stored(row)).metadata.missed_call_spam_wave).toBe('screen_quiet');
     });
 
-    test('screen gate on with all-unknown trial off: failed and abandoned screen calls still quiet', async () => {
-      isEnabled.mockImplementation((name) => name !== 'callScreenAllUnknown');
+    test('screen gate on: failed and abandoned screen calls still quiet', async () => {
+      isEnabled.mockImplementation(() => true);
       for (const stamp of ['failed', 'abandoned']) {
         triggerNotification.mockClear();
         const row = officeCall('+15125550101', 10, { metadata: { preconnect_screen: stamp } });

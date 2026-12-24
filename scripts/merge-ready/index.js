@@ -10,6 +10,7 @@
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const config = require('./config');
+const { testedCommit } = require('./carry-over');
 const { decide } = require('./decide');
 const { byCodex, latest } = require('./review');
 const { enabled, isBatchRun, members, batchRuns } = require('./batch');
@@ -25,7 +26,7 @@ const QUERY = `query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){re
     comments(first:1){nodes{createdAt body ${AUTHOR} originalCommit{oid}}}}}}}}`;
 const OPEN_QUERY = `query($owner:String!,$name:String!,$main:String!,$stamp:String!){repository(owner:$owner,name:$name){
   pullRequests(states:OPEN,baseRefName:$main,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{
-    headRefOid commits(last:1){nodes{commit{status{context(name:$stamp){state}}}}}}}}}`;
+    headRefOid commits(last:1){nodes{commit{parents(first:2){nodes{oid}} status{context(name:$stamp){state}}}}}}}}}`;
 
 const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 const api = (...args) => JSON.parse(run('gh', ['api', ...args]));
@@ -72,8 +73,9 @@ function lastEvent(pr, runs) {
 function check(number, finished) {
   const pr = fetchPr(number);
   const git = openGit(pr);
-  const runs = [...fetchRuns(pr.headRefOid, finished), ...batchRuns({ sha: pr.headRefOid, git, api, repo: REPO, fetchRuns, eventRun: finished })];
-  return { pr, answer: { ...decide({ pr, runs, git }), lastEvent: lastEvent(pr, runs) } };
+  const runsOf = (sha) => [...fetchRuns(sha, finished), ...batchRuns({ sha, git, api, repo: REPO, fetchRuns, eventRun: finished })];
+  const { sha: tested, runs, carried } = testedCommit({ git, head: pr.headRefOid, base: git.base, runsOf });
+  return { pr, answer: { ...decide({ pr, runs, git, carried }), tested, lastEvent: lastEvent(pr, runs) } };
 }
 
 function post(sha, { state, description }) {
@@ -82,12 +84,13 @@ function post(sha, { state, description }) {
     '-f', `context=${config.statusContext}`, '-f', `target_url=${server}/${REPO}/actions/runs/${id}`);
 }
 
-/** The commit this event is about, and the open PRs into main that end on it. */
+/** The commit this event is about, the open PRs into main that end on it, and the final commits of those that moved on from it. */
 function subject(event) {
   const sha = event.workflow_run?.head_sha || api(`repos/${REPO}/pulls/${event.issue.number}`).head.sha;
   const pulls = api(`repos/${REPO}/commits/${sha}/pulls?per_page=100`);
-  const main = event.repository.default_branch;
-  return { sha, numbers: pulls.filter((p) => p.state === 'open' && p.base.ref === main && p.head.sha === sha).map((p) => p.number) };
+  const open = pulls.filter((p) => p.state === 'open' && p.base.ref === event.repository.default_branch);
+  const later = new Set(open.map((p) => p.head.sha).filter((head) => head !== sha));
+  return { sha, numbers: open.filter((p) => p.head.sha === sha).map((p) => p.number), later };
 }
 
 /** A finished batch is about every PR in it. */
@@ -119,14 +122,15 @@ function answerOn({ sha, numbers }, eventRun) {
   return answers.find((a) => a.state !== 'success') || answers[0];
 }
 
-/** Final commits of open PRs into main that have green tests and no green stamp yet. */
+/** Final commits of open PRs into main that have green tests, or merge main into a commit that has, and no green stamp yet. */
 function unstamped(main) {
   const [owner, name] = REPO.split('/');
   const runs = api(`repos/${REPO}/actions/workflows/${config.testsWorkflowFile}/runs?event=pull_request&status=success&per_page=100`).workflow_runs;
   const green = new Set(runs.map((r) => r.head_sha));
   const pulls = api('graphql', '-f', `query=${OPEN_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-f', `main=${main}`, '-f', `stamp=${config.statusContext}`)
     .data.repository.pullRequests.nodes;
-  const waiting = pulls.filter((p) => green.has(p.headRefOid) && p.commits.nodes[0].commit.status?.context?.state !== 'SUCCESS');
+  const mergedFrom = (p) => { const { nodes } = p.commits.nodes[0].commit.parents; return nodes.length === 2 && nodes[0].oid; };
+  const waiting = pulls.filter((p) => (green.has(p.headRefOid) || green.has(mergedFrom(p))) && p.commits.nodes[0].commit.status?.context?.state !== 'SUCCESS');
   return new Set(waiting.map((p) => p.headRefOid));
 }
 
@@ -155,12 +159,22 @@ function stampOthers(event, done) {
   }
 }
 
+/** A run on an earlier commit also answers for a final commit that carries its result, so a re-run takes back that stamp too. */
+function stampCarried(event, { sha, later }) {
+  if (!event.workflow_run) return;
+  for (const head of later) {
+    const answer = answerOn(subject({ ...event, workflow_run: { head_sha: head } }), event.workflow_run);
+    if (answer && (answer.tested === sha || answer.state === 'error')) post(head, answer);
+  }
+}
+
 function postAll() {
   const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
   const own = subjects(event);
   for (const one of own) {
     const answer = answerOn(one, event.workflow_run);
     if (answer) post(one.sha, answer);
+    stampCarried(event, one);
   }
   stampOthers(event, own.map((one) => one.sha));
 }

@@ -12,8 +12,10 @@ Adam approved this on 2026-12-23: GitHub refuses a portal merge unless the full 
 
 | Half | Passes when |
 | --- | --- |
-| Tests | the newest `tests` run on the final commit is green |
+| Tests | the newest `tests` run on the final commit is green; or the final commit has no run, only automatic merges of `main` came after an earlier commit, and that commit's newest run is green |
 | Codex | it passed the final commit; or it passed an earlier one and only automatic merges of `main` came after; or the small-fix rule holds (at most 40 lines after a round with no P0 or P1, no risky files, every note resolved) |
+
+**After merging `main` into a PR (Adam, 2026-12-24).** Start no new `tests` run when git merged it without a conflict: the earlier green counts. Comment `/ready` and it is checked. A run you start anyway decides, so the PR waits for it, and a re-run on the earlier commit updates the check too. A merge fixed by hand, or any other new commit, needs its own run. What this gives up: a clash between the PR and newer code on `main` shows in `main`'s own full run, after the merge. That was already possible, because GitHub does not ask for a PR to be up to date.
 
 **Batches (off).** Adam asked for this on 2026-12-24. While the repository variable `MERGE_BATCH` is `on`, PRs that Codex has passed share one full `tests` run instead of each having its own.
 

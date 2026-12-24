@@ -156,7 +156,7 @@ describe('the real scripts against a stand-in GitHub', () => {
       const fs = require('fs'); const args = process.argv.slice(2); const a = args.join(' '); const d = JSON.parse(fs.readFileSync(__dirname + '/data.json'));
       const none = { nodes: [], pageInfo: { hasPreviousPage: false, hasNextPage: false } };
       if (a.includes('POST') || a.includes('DELETE')) { fs.appendFileSync(__dirname + '/sent', a + '\\n'); if (!a.includes('/dispatches')) console.log('{}'); process.exit(0); }
-      const bySha = (sha) => d.pulls.find((p) => p.head.sha === sha);
+      const bySha = (sha) => d.pulls.find((p) => p.head.sha === sha || (p.commits || []).includes(sha));
       const page = () => { const p = d.pulls.find((x) => a.endsWith('pr=' + x.number)); return [{ data: { repository: { pullRequest: { number: p.number, state: 'OPEN', baseRefName: 'main', headRefOid: p.head.sha,
         labels: { nodes: [{ name: 'owner-exception' }] }, early: none, comments: none, reviews: none, reviewThreads: none } } } }]; };
       const runs = () => { const sha = a.match(/head_sha=(\\w+)/); const by = a.match(/event=(\\w+)/)[1]; return { workflow_runs: d.runs.filter((r) => r.event === by && (!sha || r.head_sha === sha[1])) }; };
@@ -211,6 +211,20 @@ describe('the real scripts against a stand-in GitHub', () => {
 
     test('green stamps both', () => {
       expect(stamps(runScript('scripts/merge-ready', ['--post'], ended('success')))).toEqual([[shas[1], 'success'], [shas[2], 'success']]);
+    });
+    test('green also counts for a PR that git merged main into since', () => {
+      const facts = ended('success');
+      git(work, 'fetch', '-q', 'origin', shas[1]);
+      const origin = path.join(dir, 'origin');
+      git(origin, 'commit', '-q', '--allow-empty', '-m', 'main moved');
+      git(origin, 'checkout', '-q', 'pr1');
+      git(origin, 'merge', '-q', '--no-edit', 'main');
+      const later = git(origin, 'rev-parse', 'HEAD');
+      git(origin, 'update-ref', 'refs/pull/1/head', later);
+      git(origin, 'checkout', '-q', 'main');
+      git(work, 'fetch', '-q', 'origin', 'main:refs/remotes/origin/main');
+      const moved = { ...facts.pulls[0], head: { ...facts.pulls[0].head, sha: later }, commits: [shas[1]] };
+      expect(stamps(runScript('scripts/merge-ready', ['--post'], { ...facts, pulls: [moved, facts.pulls[1]] }))).toEqual([[later, 'success'], [shas[2], 'success']]);
     });
     test('green stamps nobody while batches are off', () => {
       expect(runScript('scripts/merge-ready', ['--post'], { ...ended('success'), on: '' })).toEqual([]);

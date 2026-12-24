@@ -1,0 +1,3 @@
+[
+  {"id":"8668f4fd522b7d7951fc0198","module":"PhotoAssessmentsPage.jsx","ui":{"file":"client/src/pages/admin/PhotoAssessmentsPage.jsx","line":231,"handler":"SodLaidOn"},"operation":{"method":"GET","endpoint":"/admin/customers/:param/new-sod","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"8N_mIo-ttd2542Yz6apxFJcSy4QAObUnqWs0Mjj67Wo","exception":{"review":"2026-12-24 New assessment dialog, new-sod date: PhotoAssessmentsPage.customer-picker.test.jsx.","reason":"Read-only load of the picked customer's saved new-sod record to fill the date box. No write or Intelligence Bar action."}}
+]

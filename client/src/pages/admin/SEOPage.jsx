@@ -35,6 +35,7 @@ import {
   Textarea,
   UiSurface,
 } from "../../components/ui";
+import { VisitsExhibit, useVisits } from "./seo/SeoExhibits";
 const SEODashboardPage = lazyPanel(() => import("./SEODashboardPage"));
 // Pillar 3 V2 — real Google-map heat map overlay. Lazy so the Maps SDK only
 // loads when a user opens the Geo-Grid tab's Map view (not on every SEO page).
@@ -5965,6 +5966,7 @@ function AnalyticsTab() {
   const [dataManagerResult, setDataManagerResult] = useState(null);
   const [loading, setLoading] = useState(true);
   const [days, setDays] = useState(30);
+  const [visits, loadVisits] = useVisits(days);
   useEffect(() => {
     setLoading(true);
     Promise.all([
@@ -5989,6 +5991,7 @@ function AnalyticsTab() {
       adminFetch(`/admin/analytics/data-manager/readiness?period=${days}`).catch((e) => ({
         error: e.message,
       })),
+      loadVisits(),
     ])
       .then(([o, t, p, l, dm]) => {
         setOverview(o);
@@ -6340,13 +6343,11 @@ function AnalyticsTab() {
           </UiCard>
         </>
       )}
+      <VisitsExhibit windows={visits} days={days} onRetry={loadVisits} />
       {/* KPI Row */}
       <div className="seo-kpi-grid-3 grid max-sm:!grid-cols-1 [grid-template-columns:repeat(3,_1fr)] [gap:12px]">
         {[
-          {
-            label: "Sessions",
-            value: fmt(data.sessions),
-          },
+          { label: "Sessions", value: fmt(data.sessions) },
           {
             label: "Users",
             value: fmt(data.users),
@@ -6355,12 +6356,6 @@ function AnalyticsTab() {
             label: "New Users",
             value: fmt(data.newUsers),
           },
-        ].map((k) => (
-          <KpiCard key={k.label} label={k.label} value={k.value} />
-        ))}
-      </div>{" "}
-      <div className="seo-kpi-grid-3 grid max-sm:!grid-cols-1 [grid-template-columns:repeat(3,_1fr)] [gap:12px]">
-        {[
           {
             label: "Bounce Rate",
             value: pct(data.bounceRate),
@@ -6381,7 +6376,7 @@ function AnalyticsTab() {
               ? Number(data.pageviewsPerSession).toFixed(1)
               : "—",
           },
-        ].map((k) => (
+        ].filter((k) => visits?.now == null || k.label !== "Sessions").map((k) => (
           <KpiCard
             key={k.label}
             label={k.label}
