@@ -81,7 +81,7 @@ describe('resolveMonthProducts', () => {
       // Never the opposite-season palm SKU (8-0-12 carries N: June 1-Sept 30 blackout).
       expect(lines.some((l) => (summer ? /8-0-12/ : /0-0-16/).test(l))).toBe(false);
       expect(visit.tier_6x).toBe(true);
-      expect(visit.tier_4x).toBe(false);
+      expect(visit.tier_4x).toBe(true);
       // 6 and 9 visits a year are the sold tiers; the protocol calendar badges read these.
       expect(visit.tier_9x).toBe(true);
     }

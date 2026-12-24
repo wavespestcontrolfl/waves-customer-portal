@@ -9804,23 +9804,23 @@ async function scheduleCreateHandler(req, res, next) {
         });
         if (limitRefusal) return res.status(409).json(limitRefusal.body);
       }
-      // A not-yet-accepted quote on the retired 4x/quarterly T&S cadence
-      // (retired 2026-09-24) must not be booked-and-accepted here: the
+      // A not-yet-accepted quote on a retired T&S cadence (old 4x,
+      // 2026-09-24; 9x, 2026-12-24) must not be booked-and-accepted here: the
       // appointment commits BEFORE the best-effort acceptance, which would
       // then refuse it (codex P1 r9). Already-accepted plans still book.
       if (linkedEstimate.status !== 'accepted') {
-        const { recurringTreeShrubRowAtRetiredCadence } = require('./estimate-public');
+        const { retiredTreeShrubPlanSold } = require('./estimate-public');
         let data = linkedEstimate.estimate_data || {};
         if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = {}; } }
-        if (recurringTreeShrubRowAtRetiredCadence(data)) {
+        if (retiredTreeShrubPlanSold(data)) {
           return res.status(409).json({
-            error: 'This estimate’s tree & shrub plan uses a retired schedule. Requote it with the 6x or 9x program before booking from it.',
+            error: 'This estimate’s tree & shrub plan uses a retired schedule. Requote it with the 6x or 4x program before booking from it.',
             code: 'RETIRED_TREE_SHRUB_CADENCE',
           });
         }
       }
     }
-    // Retired-for-sale catalog rows (quarterly T&S, retired 2026-09-24) book
+    // Retired-for-sale catalog rows (quarterly and 9x T&S) book
     // only for a customer already on that plan — the same exception the
     // new-appointment picker applies (service-library getServices sellable).
     // Runs AFTER the linked estimate is loaded (codex r18 P1): an ACCEPTED
@@ -30390,7 +30390,6 @@ router.get('/services-dropdown', async (req, res, next) => {
           S('Lawn Aeration Service'),
         ]},
         { category: 'tree_shrub', items: [
-          S('Every 6 Weeks Tree & Shrub Care Service', 60, 'tree_shrub_6week'),
           S('Bi-Monthly Tree & Shrub Care Service', 60, 'tree_shrub_program'),
         ]},
         { category: 'specialty', items: [

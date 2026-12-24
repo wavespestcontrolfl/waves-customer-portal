@@ -1728,18 +1728,17 @@ describe('Agent Estimate compute input boundary', () => {
     expect(mockGenerateEstimate).not.toHaveBeenCalled();
   });
 
-  test('rejects the already-retired tier:"premium" too, and still allows the sold tiers', async () => {
-    const retired = await executeEstimateTool('compute_estimate', {
-      homeSqFt: 2000,
-      services: { treeShrub: { tier: 'premium' } },
-    });
-    expect(retired.error).toMatch(/not a currently sold program/i);
+  test('rejects the already-retired tiers "premium" and "enhanced" (9x) too, and still allows the sold tier', async () => {
+    for (const tier of ['premium', 'enhanced']) {
+      const retired = await executeEstimateTool('compute_estimate', { homeSqFt: 2000, services: { treeShrub: { tier } } });
+      expect(retired.error).toMatch(/not a currently sold program/i);
+    }
     expect(mockGenerateEstimate).not.toHaveBeenCalled();
 
     mockGenerateEstimate.mockReturnValueOnce(LAWN_TREE_ENGINE_RESULT);
     const sold = await executeEstimateTool('compute_estimate', {
       homeSqFt: 2000,
-      services: { treeShrub: { tier: 'enhanced' } },
+      services: { treeShrub: { tier: 'standard' } },
     });
     expect(sold.error).toBeUndefined();
     expect(mockGenerateEstimate).toHaveBeenCalled();
@@ -1764,7 +1763,7 @@ describe('Agent Estimate compute input boundary', () => {
   // used by both create_agent_estimate_draft and the revise-after-feedback
   // flow) — the same retired-tier check, tested directly since it's a pure
   // function.
-  test('validateAgentEngineInput rejects retired T&S tiers and unknown tiers, allows the sold ones and an absent tier', () => {
+  test('validateAgentEngineInput rejects retired T&S tiers and unknown tiers, allows the sold one and an absent tier', () => {
     expect(_private.validateAgentEngineInput({
       homeSqFt: 2000, services: { treeShrub: { tier: 'light' } },
     })).toMatch(/not a currently sold program/i);
@@ -1776,6 +1775,9 @@ describe('Agent Estimate compute input boundary', () => {
     })).toMatch(/not a currently sold program/i);
     expect(_private.validateAgentEngineInput({
       homeSqFt: 2000, services: { treeShrub: { tier: 'enhanced' } },
+    })).toMatch(/not a currently sold program/i);
+    expect(_private.validateAgentEngineInput({
+      homeSqFt: 2000, services: { treeShrub: { tier: 'standard' } },
     })).toBeNull();
     expect(_private.validateAgentEngineInput({
       homeSqFt: 2000, services: { treeShrub: {} },

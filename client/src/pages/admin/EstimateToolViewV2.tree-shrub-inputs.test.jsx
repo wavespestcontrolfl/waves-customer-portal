@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 // Tree & Shrub program + access selects (estimator pricing audit INP-004):
-// the builder used to hardcode the 6x program with easy access, so the 9x
-// program was unsellable from the admin path and access minutes never
-// priced. Both selects exist ONLY while Tree & Shrub is selected, default to
+// the builder used to hardcode the 6x program with easy access, so access
+// minutes never priced. Both selects exist ONLY while Tree & Shrub is selected, default to
 // the mandated standard/easy, and the program names are application counts
-// (owner directive 2026-08-04 — no Standard/Enhanced/Premium names). 4x
-// Light/Quarterly is dropped from this picker (owner directive 2026-09-24:
-// stop offering quarterly tree & shrub care) — only standard/enhanced offer.
+// (owner directive 2026-08-04 — no Standard/Enhanced/Premium names). The
+// office picks 6x or 4x; 9x left the picker 2026-12-24 (owner).
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -58,7 +56,7 @@ afterEach(() => {
 });
 
 describe("tree & shrub program and access selects", () => {
-  it("render only while Tree & Shrub is selected, default standard/easy, and offer the 9x program", async () => {
+  it("render only while Tree & Shrub is selected, default standard/easy, and offer 6x and 4x, never 9x", async () => {
     const { container } = render(
       <MemoryRouter>
         <EstimateToolViewV2 />
@@ -71,7 +69,7 @@ describe("tree & shrub program and access selects", () => {
       expect(tsBox).toBeTruthy();
     });
     expect(tsBox.checked).toBe(false);
-    expect(findSelectWithOption(container, "enhanced")).toBeUndefined();
+    expect(findSelectWithOption(container, "four_x")).toBeUndefined();
     expect(findSelectWithOption(container, "difficult")).toBeUndefined();
 
     fireEvent.click(tsBox);
@@ -79,7 +77,7 @@ describe("tree & shrub program and access selects", () => {
     let program;
     let access;
     await waitFor(() => {
-      program = findSelectWithOption(container, "enhanced");
+      program = findSelectWithOption(container, "four_x");
       access = findSelectWithOption(container, "difficult");
       expect(program).toBeTruthy();
       expect(access).toBeTruthy();
@@ -87,12 +85,10 @@ describe("tree & shrub program and access selects", () => {
 
     expect(Array.from(program.options).map((o) => o.value)).toEqual([
       "standard",
-      "enhanced",
       "four_x",
     ]);
     expect(Array.from(program.options).map((o) => o.textContent)).toEqual([
       "6x applications/yr",
-      "9x applications/yr",
       "4x applications/yr",
     ]);
     expect(program.value).toBe("standard");
@@ -103,29 +99,29 @@ describe("tree & shrub program and access selects", () => {
     ]);
     expect(access.value).toBe("easy");
 
-    fireEvent.change(program, { target: { value: "enhanced" } });
+    fireEvent.change(program, { target: { value: "four_x" } });
     fireEvent.change(access, { target: { value: "moderate" } });
-    expect(program.value).toBe("enhanced");
+    expect(program.value).toBe("four_x");
     expect(access.value).toBe("moderate");
 
     // Clear All resets both billable choices to the mandated defaults so a
-    // 9x / moderate pick never rides into the next property's quote.
+    // 4x / moderate pick never rides into the next property's quote.
     const clearAll = Array.from(container.querySelectorAll("button")).find((b) =>
       /^\s*Clear All\s*$/i.test(b.textContent || ""),
     );
     expect(clearAll).toBeTruthy();
     fireEvent.click(clearAll);
     await waitFor(() => {
-      const p = findSelectWithOption(container, "enhanced");
+      const p = findSelectWithOption(container, "four_x");
       const a = findSelectWithOption(container, "difficult");
       expect(p).toBeTruthy();
       expect(a).toBeTruthy();
       expect(p.value).toBe("standard");
       expect(a.value).toBe("easy");
     });
-    program = findSelectWithOption(container, "enhanced");
+    program = findSelectWithOption(container, "four_x");
     access = findSelectWithOption(container, "difficult");
-    fireEvent.change(program, { target: { value: "enhanced" } });
+    fireEvent.change(program, { target: { value: "four_x" } });
     fireEvent.change(access, { target: { value: "moderate" } });
 
     // Commercial estimates price through the commercial ornamental pricer
@@ -134,34 +130,34 @@ describe("tree & shrub program and access selects", () => {
     expect(commercial).toBeTruthy();
     fireEvent.change(commercial, { target: { value: "YES" } });
     await waitFor(() => {
-      expect(findSelectWithOption(container, "enhanced")).toBeUndefined();
+      expect(findSelectWithOption(container, "four_x")).toBeUndefined();
     });
     fireEvent.change(commercial, { target: { value: "NO" } });
     await waitFor(() => {
-      expect(findSelectWithOption(container, "enhanced")).toBeTruthy();
+      expect(findSelectWithOption(container, "four_x")).toBeTruthy();
     });
 
     // Deselecting the service hides the controls again.
     fireEvent.click(tsBox);
     await waitFor(() => {
-      expect(findSelectWithOption(container, "enhanced")).toBeUndefined();
+      expect(findSelectWithOption(container, "four_x")).toBeUndefined();
     });
   });
 });
 
 describe("sellableTreeShrubTier — what the builder submits", () => {
-  it("submits the retired 4x light tier as 6x, matching what the picker shows", () => {
+  it("submits the retired 4x light and 9x tiers as 6x, matching what the picker shows", () => {
     expect(sellableTreeShrubTier("light")).toBe("standard");
     expect(sellableTreeShrubTier(undefined)).toBe("standard");
     expect(sellableTreeShrubTier("")).toBe("standard");
     expect(sellableTreeShrubTier("standard")).toBe("standard");
-    expect(sellableTreeShrubTier("enhanced")).toBe("enhanced");
+    expect(sellableTreeShrubTier("enhanced")).toBe("standard");
     expect(sellableTreeShrubTier("four_x")).toBe("four_x");
   });
 
   it("offers 4x to the office and not to a technician", () => {
-    expect(treeShrubProgramOptions({ walkup: false }).map((o) => o.value)).toEqual(["standard", "enhanced", "four_x"]);
-    expect(treeShrubProgramOptions({ walkup: true }).map((o) => o.value)).toEqual(["standard", "enhanced"]);
+    expect(treeShrubProgramOptions({ walkup: false }).map((o) => o.value)).toEqual(["standard", "four_x"]);
+    expect(treeShrubProgramOptions({ walkup: true }).map((o) => o.value)).toEqual(["standard"]);
   });
 });
 

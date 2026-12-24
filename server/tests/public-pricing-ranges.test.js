@@ -159,10 +159,10 @@ describe('public pricing ranges', () => {
     expect(lawn.notes).not.toMatch(/applications per year by tier/i);
   });
 
-  test('tree & shrub notes name only the sold cadences (4x/quarterly retired 2026-09-24)', () => {
+  test('tree & shrub notes name only the sold cadence (4x retired 2026-09-24, 9x 2026-12-24)', () => {
     const ts = payload.services.find((s) => s.key === 'tree_shrub_care');
-    expect(ts.notes).toMatch(/6 or 9 applications per year depending on the schedule you choose/);
-    expect(ts.notes).not.toMatch(/\b4,?\s*6,?\s*or\s*9\b/);
+    expect(ts.notes).toMatch(/6 applications per year/);
+    expect(ts.notes).not.toMatch(/\b9\b|schedule you choose/);
     expect(ts.notes).not.toMatch(/applications per year by tier/i);
   });
 
@@ -187,9 +187,9 @@ describe('public pricing ranges', () => {
     const ts = payload.services.find((s) => s.key === 'tree_shrub_care');
     const sp = require('../services/pricing-engine/service-pricing');
     expect(ts.unit).toBe('per application');
-    // Recompute the row's own sweep (standard + enhanced only; light stays retired).
+    // Recompute the row's own sweep (standard only; light and enhanced are retired).
     const results = [5400, 7000, 8900, 12700, 22500].flatMap((lotSqFt) =>
-      ['standard', 'enhanced'].flatMap((tier) => [
+      ['standard'].flatMap((tier) => [
         sp.priceTreeShrub({ footprint: 1865, lotSqFt }, { tier }),
         sp.priceTreeShrub({ footprint: 1865, lotSqFt, bedArea: 4000 }, { tier, treeCount: 6, access: 'moderate' }),
       ]));
@@ -199,7 +199,7 @@ describe('public pricing ranges', () => {
     expect(ts.high).toBe(Math.ceil(Math.max(...perApp)));
     const avg = `$${Math.floor(Math.min(...monthly))}-$${Math.ceil(Math.max(...monthly))} a month, averaged over the year`;
     expect(ts.notes).toContain(avg);
-    expect(ts.notes).toMatch(/^Billed after each application; 6 or 9 applications per year depending on the schedule you choose/);
+    expect(ts.notes).toMatch(/^Billed after each application; 6 applications per year/);
     expect(ts.notes).not.toMatch(/Monthly-billed/i);
     expect(ts.notes).not.toMatch(/\/\s*mo\b/i);
     // The per-application price is the price: it sits above the monthly average.

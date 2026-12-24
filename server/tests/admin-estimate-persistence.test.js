@@ -1770,14 +1770,14 @@ describe('serverRecomputeFromEstimateData — retired Tree & Shrub tier on raw e
   });
   const inputs = (tier) => ({ engineInputs: { homeSqFt: 2000, lotSqFt: 8000, services: { treeShrub: { tier, access: 'easy', treeCount: 4 } } } });
 
-  test.each(['light', 'LIGHT', 'premium', 'gold'])('a browser save with tier %p fails closed with a 400', async (tier) => {
+  test.each(['light', 'LIGHT', 'enhanced', 'premium', 'gold'])('a browser save with tier %p fails closed with a 400', async (tier) => {
     const d = deps();
     await expect(serverRecomputeFromEstimateData(inputs(tier), d))
       .rejects.toMatchObject({ statusCode: 400, code: 'TREE_SHRUB_INPUT_INVALID', failClosed: true });
     expect(d.generateEstimate).not.toHaveBeenCalled();
   });
 
-  test.each(['standard', 'enhanced', '', undefined])('a browser save with tier %p prices', async (tier) => {
+  test.each(['standard', 'four_x', '', undefined])('a browser save with tier %p prices', async (tier) => {
     const d = deps();
     await serverRecomputeFromEstimateData(inputs(tier), d);
     expect(d.generateEstimate).toHaveBeenCalledTimes(1);

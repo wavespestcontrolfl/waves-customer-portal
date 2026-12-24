@@ -1247,7 +1247,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     const tsTier = v1Input.services?.treeShrub?.tier;
     const tierAbsent = tsTier === undefined || tsTier === null || (typeof tsTier === 'string' && tsTier.trim() === '');
     if (!tierAbsent && !require('./pricing-engine/retired-sale-catalog').isStaffTreeShrubTier(tsTier)) {
-      const err = new Error('Tree & Shrub program must be 6x, 9x or 4x.');
+      const err = new Error('Tree & Shrub program must be 6x or 4x.');
       err.statusCode = 400;
       err.code = 'TREE_SHRUB_INPUT_INVALID';
       err.failClosed = true;

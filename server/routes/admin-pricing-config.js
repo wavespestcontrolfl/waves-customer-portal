@@ -812,7 +812,7 @@ async function ensureTable() {
       // existing production row needed that read-modify-write migration to
       // correct (ensureTable's onConflict('config_key').ignore() never
       // updates an existing row's note).
-      { config_key: 'ts_material_rates', name: 'T&S Material Model (annual)', category: 'tree_shrub', sort_order: 1, data: JSON.stringify({ fixed: 15, per_tree: 4, per_sqft: 0.055, light_factor: 0.75, note: 'v4.6 protocol-derived annual material model: fixed foliar/micros load + 8-2-12 per tree/palm + Snapshot/13-0-13/spray per bed sqft. Light 4x runs light_factor of the spend. 6-visit Standard is the mandated default. Light 4x is RETIRED for new sales (owner directive 2026-09-24) — grandfathered/legacy pricing only, never offered or auto-recommended. Enhanced 9x is a live, customer-selectable upsell (owner directive 2026-07-23), never auto-recommended. Premium 12x stays retired.' }) },
+      { config_key: 'ts_material_rates', name: 'T&S Material Model (annual)', category: 'tree_shrub', sort_order: 1, data: JSON.stringify({ fixed: 15, per_tree: 4, per_sqft: 0.055, light_factor: 0.75, note: 'v4.6 protocol-derived annual material model: fixed foliar/micros load + 8-2-12 per tree/palm + Snapshot/13-0-13/spray per bed sqft. Light 4x runs light_factor of the spend. 6-visit Standard is the mandated default. Light 4x is RETIRED for new sales (owner directive 2026-09-24) — grandfathered/legacy pricing only, never offered or auto-recommended. Enhanced 9x is RETIRED for new sales (owner directive 2026-12-24), kept only to replay saved data. Premium 12x stays retired.' }) },
       { config_key: 'ts_monthly_floors', name: 'T&S Monthly Floor Prices', category: 'tree_shrub', sort_order: 2, data: JSON.stringify({ light: 22, standard: 35, note: 'Backstops, not expected prices — the v4.6 formula prices nearly all real properties above these. Keep light <= 2/3 of standard so a floored Light never exceeds Standard per month.' }) },
 
       // Palm
@@ -1320,10 +1320,7 @@ router.post('/margin-check', async (req, res) => {
     const SERVICE_ORDER = [
       ['pest', { frequency: 'quarterly' }],
       ['lawn', { track: 'st_augustine', tier: 'enhanced' }],
-      // Standard is the documented T&S default/recommendation — while
-      // Enhanced was retired this request silently fell back to Standard,
-      // and the margin preview must keep sampling the default now that
-      // 'enhanced' prices as the real 9x upsell (never auto-recommended).
+      // Standard (6x) is the T&S program we sell; the margin preview samples it.
       ['treeShrub', { tier: 'standard' }],
       ['mosquito', { tier: 'monthly' }],
     ];
@@ -1710,13 +1707,13 @@ async function resolvePricingQuoteInput(body) {
   const { sanitizeClientIdentityFields, applyAuthoritativeRecurringCustomer } = require('../services/estimate-client-identity-fields');
   const input = sanitizeClientIdentityFields({ ...(body || {}) });
   // These calculators mint NEW quotes: only a currently-sold T&S program is
-  // accepted (4x Light retired 2026-09-24). Absent means the engine default.
+  // accepted (4x Light retired 2026-09-24, 9x 2026-12-24). Absent means the engine default.
   const tsTier = input.services?.treeShrub?.tier;
   const tsTierAbsent = tsTier === undefined || tsTier === null || (typeof tsTier === 'string' && tsTier.trim() === '');
   if (!tsTierAbsent) {
     const { isSellableTreeShrubTier } = require('../services/pricing-engine/retired-sale-catalog');
     if (!isSellableTreeShrubTier(tsTier)) {
-      const err = new Error('Tree & Shrub program must be standard or enhanced.');
+      const err = new Error('Tree & Shrub program must be standard.');
       err.status = 400;
       err.statusCode = 400;
       err.isOperational = true;

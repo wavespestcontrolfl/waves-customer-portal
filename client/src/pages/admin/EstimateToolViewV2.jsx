@@ -2059,16 +2059,17 @@ function WaveGuardSetupWaiverControl({ checked, reason, applicable, onToggle, on
 // ═══════════════════════════════════════════════════════════════
 // MAIN COMPONENT — EstimateToolViewV2
 // ═══════════════════════════════════════════════════════════════
-// The tree & shrub programs a staff quote can price: 6x, 9x, and the
+// The tree & shrub programs a staff quote can price: 6x and the
 // office-only 4x (four_x, owner 2026-12-22). Anything else a reopened estimate
-// carries (light, retired 2026-09-24) is shown as 6x in the Program picker and
-// submitted as 6x, never as a tier the builder rejects.
+// carries (light, retired 2026-09-24; 9x, 2026-12-24) is shown as 6x in the Program picker and
+// submitted as 6x, never as a tier the builder rejects. A saved quote's 9x price row
+// shows only if that was the plan quoted.
 export const treeShrubProgramOptions = ({ walkup }) => Object.entries(TREE_SHRUB_PROGRAM_LABELS)
   .map(([value, label]) => ({ value, label }))
   .filter((option) => !(walkup && option.value === "four_x"));
 
 export function sellableTreeShrubTier(tier) {
-  return ["enhanced", "four_x"].includes(tier) ? tier : "standard";
+  return tier === "four_x" ? tier : "standard";
 }
 
 export function hasAnyRecurringServiceSelected(form = {}) {
@@ -6875,7 +6876,7 @@ function EstimateToolViewV2({
                       palmProduct: "Tree-Age G-4",
                       palmLicensedApplicator: false,
                       treeCount: "",
-                      // Billable per-property T&S choices — a 9x / difficult
+                      // Billable per-property T&S choices — a 4x / difficult
                       // pick must not ride into the next property's quote
                       // (pre-push r8 P1).
                       tsTier: "standard",
@@ -7507,14 +7508,9 @@ function EstimateToolViewV2({
                       {/* Residential only: the commercial ornamental pricer
                           has a fixed cadence and no access term, so these
                           would be inert there. Tier names are application
-                          counts (owner directive 2026-08-04) and the 9x
-                          program is sellable here — the builder used to
-                          hardcode standard (audit INP-004). Keys stay
-                          light/standard/enhanced (light retained server-side
-                          for the one grandfathered quarterly customer), but
-                          4x — Light/Quarterly is dropped from this picker
-                          (owner directive 2026-09-24). A reopened estimate
-                          that still carries tsTier=light displays 6x here
+                          counts (owner directive 2026-08-04). A reopened
+                          estimate that still carries a retired program
+                          (light, or 9x since 2026-12-24) displays 6x here
                           and the payload builder submits 6x to match. The
                           office-only 4x (four_x, owner 2026-12-22) is a
                           different, full-product program: listed last, and
@@ -10099,10 +10095,10 @@ function EstimateToolViewV2({
                               <div className="text-14 text-ink-secondary mb-2">{treeShrubPalmAddText(R.tsMeta)}</div>
                             )}
                             <TierGridV2>
-                              {R.ts.map((t, i) => (
+                              {R.ts.filter((t) => Number(t.v) !== 9 || t.selected).map((t, i) => (
                                 <TierRowV2
                                   key={i}
-                                  name={TREE_SHRUB_PROGRAM_LABELS[t.tier] || t.name}
+                                  name={TREE_SHRUB_PROGRAM_LABELS[t.tier] || (t.v ? `${t.v}x applications/yr` : t.name)}
                                   detail={`${fmt(t.pa)}/app x ${t.v}`}
                                   price={`${fmt(t.mo)}/mo`}
                                   recommended={t.recommended}

@@ -2777,10 +2777,11 @@ The same accept path answers 409 `{ error, reason:
 'retired_tree_shrub_cadence_selection' }` when a recurring tree & shrub row
 still resolves to a retired T&S cadence — 4x/Light/quarterly (hidden via
 `TREE_SHRUB.tiers.light.hidden` since 2026-09-24, catalog key
-`tree_shrub_quarterly`) or the already-retired 12x/Premium — by explicit
+`tree_shrub_quarterly`), 9x/Enhanced (since 2026-12-24, catalog key
+`tree_shrub_6week`) or the already-retired 12x/Premium — by explicit
 cadence, visit count, cadence wording, catalog key, or an explicit tier field
 (`tier` / `tierKey` / `serviceTier` / `selectedTier`, any spelling).
-9x/Enhanced and 6x/Standard stay current. One existing customer's already-scheduled quarterly program is
+6x/Standard stays current, as does the office-only `four_x`. One existing customer's already-scheduled quarterly program is
 grandfathered and untouched by this gate; it only blocks a NEW self-serve
 accept from landing on the retired cadence.
 
@@ -3489,18 +3490,21 @@ gate has never been on, no agreement carries that wording, so the field is absen
 byte-identical to before. No message is sent because of this field.
 
 GET `/api/estimates/:token/data` narrows to match (2026-09-24): a saved
-estimate's `pricing.frequencies` tree & shrub ladder omits any 4x/Light (and
-12x/Premium) entry, so only Standard 6x / Enhanced 9x cards render. What the
+estimate's `pricing.frequencies` tree & shrub ladder omits any 4x/Light,
+12x/Premium and (since 2026-12-24) 9x/Enhanced entry, so only the Standard 6x
+card renders. What the
 response does next depends on what is left:
-- **Mixed ladder** (the saved ladder still has a 6x or 9x entry): self-service
+- **Mixed ladder** (the saved ladder still has a 6x entry, and the quote was not sold at 9x): self-service
   stays on and no quote requirement is added, even when the stored recurring
   T&S row is itself 4x. The customer must pick a current card: the selection
   restamps the row to that tier (cadence, visit count, catalog key and tier
   fields) before accept. A PUT `/accept` that still carries the retired row
   (no current T&S selection) gets the 409 `retired_tree_shrub_cadence_selection`
   above.
-- **All-retired ladder** (only Light and/or Premium entries), or no tier ladder
-  at all with a stored recurring T&S row at a retired cadence: the response's
+- **All-retired ladder** (only Light, Enhanced and/or Premium entries), a quote
+  sold at 9x even with a 6x entry beside it (its row, tier, price or frozen page
+  says so), or no tier ladder at all with a stored recurring T&S row at a
+  retired cadence: the response's
   quote requirement is `{ quoteRequired: true, reason:
   'retired_tree_shrub_cadence_requote' }` with the friendly "call Waves to
   refresh your tree & shrub plan" copy, so the page shows the requote state
@@ -11788,7 +11792,8 @@ Office messages for a technician (`technicians.can_use_office_messages`, off for
 - `PUT /api/ai/admin/escalations/:id` lets a technician send `status: "resolved"` only; any other change answers `403`, and a chat about a bill or payment answers `404`.
 
 Office-only 4x tree & shrub program (`four_x`, owner 2026-12-22; `server/services/pricing-engine/retired-sale-catalog.js`, `server/routes/estimate-public.js`, `server/routes/property-lookup-v2.js`): no new public or `/:token` route, body or token change. The public quote and the Intelligence Bar still refuse it, and `light` and any 4-visit row not marked `four_x` on every tier key stay retired (409, above).
-- `/api/estimates/:token/data` on an office 4x quote returns one `tree_shrub` frequency, key `four_x`, label "Quarterly (4 visits)", at the billed amount a visit (after the bundle or member discount). The accept path takes that key and books 4 quarterly visits, except when the customer reserves another service's slot first: as for a 6x bundle whose visit counts differ, the shrub visits are then left for the office to schedule. A 6x or 9x quote never lists `four_x`.
+- `/api/estimates/:token/data` on an office 4x quote returns one `tree_shrub` frequency, key `four_x`, label "Quarterly (4 visits)", at the billed amount a visit (after the bundle or member discount). The accept path takes that key and books 4 quarterly visits, except when the customer reserves another service's slot first: as for a 6x bundle whose visit counts differ, the shrub visits are then left for the office to schedule. A 6x quote never lists `four_x`.
+- 9x tree & shrub retired (owner 2026-12-24, migration `20261224220000_tree_shrub_retire_6week.js`): no route, body or token change. `/data` no longer lists a `tree_shrub` frequency or combination keyed `enhanced`, including on a quote whose page was frozen when it was sent; the 6x price beside it is unchanged and accepts. A quote sold at 9x answers `quoteRequired` with reason `retired_tree_shrub_cadence_requote`; `/accept` and the deposit and card routes refuse it on that same quote gate, before the `retired_tree_shrub_cadence_selection` check above is reached. `/api/public/quote/calculate` answers 400 for `treeShrub.tier: "enhanced"`; a form post keyed `tree_shrub_6week` still files a quote request, never an instant price. Lawn's `enhanced` 9x is unchanged.
 - Staff only: `POST /api/admin/estimator/calculate-estimate` answers a technician who asks for `four_x` with 403 `{ error, code: 'TECH_OFFICE_ONLY_PROGRAM' }`, as the technician walk-up routes do.
 
 Spoken alerts in the glasses (owner 2026-12-21, `server/services/spoken-alert-push.js`): not public routes, listed because their router also serves the public VAPID key.

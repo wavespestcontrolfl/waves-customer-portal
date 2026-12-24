@@ -979,14 +979,14 @@ describe('section ladders stamp billedPerApplication (owner 2026-07-23: billing 
     ],
   };
 
-  test('tree & shrub ladder (incl. the 9x Enhanced upsell) flags every sold tier (light/4x retired 2026-09-24)', () => {
+  test('tree & shrub ladder flags the sold 6x tier (light/4x retired 2026-09-24, 9x 2026-12-24)', () => {
     const ladder = bundleSectionLadderForService(
       'tree_shrub',
       { results: TS_RESULT_STATS },
       { name: 'Tree & Shrub', service: 'tree_shrub' },
       0,
     );
-    expect(ladder.map((e) => e.key)).toEqual(['standard', 'enhanced']);
+    expect(ladder.map((e) => e.key)).toEqual(['standard']);
     for (const entry of ladder) {
       expect(entry.billedPerApplication).toBe(true);
     }
@@ -1019,14 +1019,14 @@ describe('section ladders stamp billedPerApplication (owner 2026-07-23: billing 
   });
 });
 
-describe('retired T&S Premium AND Light are not combo axes (estimator audit 2026-07-24; light retired 2026-09-24)', () => {
+describe('retired T&S Premium, Enhanced and Light are not combo axes (estimator audit 2026-07-24; light retired 2026-09-24, 9x 2026-12-24)', () => {
   // Pre-v4.5 estimates still store the 12x Premium row, and pre-2026-09-24
-  // estimates still store the 4x Light row. The section ladder now
-  // whitelists only standard/enhanced, so a premium or light combo priced
+  // estimates still store the 4x Light row (9x Enhanced until 2026-12-24).
+  // The section ladder whitelists only standard, so any other combo priced
   // totals the accept-time tier restamp could never apply — the accept
   // committed that combo's dollars while the recurring rows kept their
-  // stored cadence (billed ≠ scheduled). Both must vanish from the tier map
-  // so no such combo exists; Enhanced (9x) stays — un-retired by #2968.
+  // stored cadence (billed ≠ scheduled). All must vanish from the tier map
+  // so no such combo exists.
   const TS_ROWS_WITH_PREMIUM = [
     { name: 'Light', v: 4, mo: 30, ann: 360, pa: 90 },
     { name: 'Standard', v: 6, mo: 40, ann: 480, pa: 80 },
@@ -1034,12 +1034,12 @@ describe('retired T&S Premium AND Light are not combo axes (estimator audit 2026
     { name: 'Premium', v: 12, mo: 80, ann: 960, pa: 80 },
   ];
 
-  test('nonPestTierBaseMap drops premium AND light, keeps standard/enhanced', () => {
+  test('nonPestTierBaseMap drops premium, enhanced and light, keeps standard', () => {
     const map = nonPestTierBaseMap({ ts: TS_ROWS_WITH_PREMIUM });
-    expect(Object.keys(map.tree_shrub).sort()).toEqual(['enhanced', 'standard']);
+    expect(Object.keys(map.tree_shrub)).toEqual(['standard']);
   });
 
-  test('no combo carries a tree_shrub:premium or tree_shrub:light selection', () => {
+  test('no combo carries a retired tree_shrub selection', () => {
     const v1 = {
       pestTiers: [
         { label: 'Quarterly', mo: 95, pa: 285, apps: 4 },
@@ -1060,9 +1060,9 @@ describe('retired T&S Premium AND Light are not combo axes (estimator audit 2026
       expect(combo.key).not.toContain('tree_shrub:premium');
       expect(combo.key).not.toContain('tree_shrub:light');
     }
-    // Only the two live tiers fan out.
+    // The one live tier stays on every combo, so accept stamps its 6 visits.
     const tsKeys = new Set(combos.map((c) => c.selection.tree_shrub));
-    expect([...tsKeys].sort()).toEqual(['enhanced', 'standard']);
+    expect([...tsKeys]).toEqual(['standard']);
   });
 });
 

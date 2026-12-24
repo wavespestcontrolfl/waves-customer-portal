@@ -2,10 +2,9 @@
 // Display only: the saved row names stay as they are, because older quotes
 // match their rows by name.
 
-// Program names are visit counts (owner 2026-08-04), keyed by the row's tier.
+// The programs staff can quote. Names are visit counts (owner 2026-08-04), keyed by the row's tier.
 export const TREE_SHRUB_PROGRAM_LABELS = {
   standard: "6x applications/yr",
-  enhanced: "9x applications/yr",
   four_x: "4x applications/yr",
 };
 
