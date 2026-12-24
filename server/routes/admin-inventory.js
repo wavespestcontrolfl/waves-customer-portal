@@ -1002,6 +1002,12 @@ function productMatchesWord(word, isAdminRequest) {
   };
 }
 
+// The stock tabs: each list (GET /) and its count (GET /stats) read one rule.
+const STOCK_RULES = new Map([
+  ['in', 'inventory_on_hand > 0'],
+  ['low', 'inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold'],
+]);
+
 function buildInventoryListQuery(params, isAdminRequest) {
   const { search, category, stock, sort = 'name' } = params;
   // A technician's list carries no price or pricing flag, so a sort or a
@@ -1023,12 +1029,7 @@ function buildInventoryListQuery(params, isAdminRequest) {
   // flagged for a price review lists under Needs Price, even while an older
   // best_price remains (metrics audit 2026-11-01).
   if (needsPricing === 'false') query = query.where('needs_pricing', false);
-  if (stock === 'low') {
-    query = query
-      .whereNotNull('inventory_on_hand')
-      .whereNotNull('low_stock_threshold')
-      .whereRaw('inventory_on_hand <= low_stock_threshold');
-  }
+  if (STOCK_RULES.has(stock)) query = query.whereRaw(STOCK_RULES.get(stock));
   return query;
 }
 
@@ -2995,7 +2996,8 @@ router.get('/stats', async (req, res, next) => {
       db.raw('COUNT(*) as total_products'),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = false) as priced"),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),
-      db.raw('COUNT(*) FILTER (WHERE inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold) as low_stock'),
+      db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('in')}) as in_stock`),
+      db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('low')}) as low_stock`),
       db.raw("AVG(best_price) FILTER (WHERE best_price > 0) as avg_price"),
     );
 
@@ -3037,6 +3039,7 @@ router.get('/stats', async (req, res, next) => {
           // The pricing flag is owner-only (A17): no priced / needs-price split.
           priced: null,
           needsPrice: null,
+          inStock: parseInt(productStats.in_stock || 0),
           lowStock: parseInt(productStats.low_stock || 0),
           avgPrice: null,
         },
@@ -3049,6 +3052,7 @@ router.get('/stats', async (req, res, next) => {
         total: parseInt(productStats.total_products),
         priced: parseInt(productStats.priced),
         needsPrice: parseInt(productStats.needs_price),
+        inStock: parseInt(productStats.in_stock || 0),
         lowStock: parseInt(productStats.low_stock || 0),
         avgPrice: productStats.avg_price,
       },
