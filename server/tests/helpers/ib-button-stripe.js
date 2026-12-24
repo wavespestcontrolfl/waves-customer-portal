@@ -10,7 +10,7 @@ const intent = (params, id = 'pi_test_new') => ({ id, status: 'succeeded', amoun
 const payout = (over) => ({ id: 'po_test_new', object: 'payout', amount: 25000, currency: 'usd', method: 'standard', automatic: false, status: 'pending', created: 1764547200, arrival_date: 1764720000, metadata: {}, ...over });
 const ANSWERS = {
   'balance.retrieve': () => ({ available: [{ amount: 90000, currency: 'usd' }], pending: [], instant_available: [{ amount: 90000, currency: 'usd' }] }),
-  'payouts.retrieve': (id) => payout({ id, status: calls.some((c) => c.name === 'payouts.cancel') ? 'canceled' : 'pending' }),
+  'payouts.retrieve': (id) => payout({ id, ...calls.find((c) => c.name === 'payouts.create')?.params, status: calls.some((c) => c.name === 'payouts.cancel') ? 'canceled' : 'pending' }),
   'payouts.create': (params) => payout({ amount: params.amount, method: params.method }),
   'payouts.cancel': (id) => payout({ id, status: 'canceled' }),
   'customers.retrieve': (id) => ({ id, metadata: {}, invoice_settings: {} }),
@@ -32,7 +32,8 @@ const client = new Proxy({}, {
     },
   }),
 });
-/** The writes asked of Stripe, as `resource.verb amount-in-cents` (no amount: the verb alone). */
-const writes = () => calls.filter((c) => !/\.(retrieve|list)$/.test(c.name)).map((c) => (c.params.amount === undefined ? c.name : `${c.name} ${c.params.amount}`));
+/** The writes asked of Stripe, as `resource.verb amount-in-cents`, then the payout speed when there is one. */
+const writes = () => calls.filter((c) => !/\.(retrieve|list)$/.test(c.name))
+  .map((c) => [c.name, c.params.amount, c.name === 'payouts.create' ? c.params.method : undefined].filter((part) => part !== undefined).join(' '));
 
 module.exports = { client, calls, writes };

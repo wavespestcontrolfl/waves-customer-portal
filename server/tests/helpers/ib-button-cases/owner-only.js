@@ -3,16 +3,16 @@
 const { uuid } = require('../ib-workflow-fixtures');
 
 /** The five buttons the owner alone presses, through /execute and an explicit yes; `params` is what the button sends. */
-const payouts = async (h) => ({ payouts: (await h.db('stripe_payouts').where({ stripe_payout_id: 'po_test_new' }).select('status', 'amount')).map((p) => ({ status: p.status, amount: Number(p.amount) })) });
+const payouts = async (h) => ({ payouts: (await h.db('stripe_payouts').where({ stripe_payout_id: 'po_test_new' }).select('status', 'amount', 'method')).map((p) => ({ status: p.status, amount: Number(p.amount), method: p.method })) });
 const noPayout = async (cast) => { cast.onRetire(async (db) => { await db('stripe_payouts').where({ stripe_payout_id: 'po_test_new' }).del(); await db('stripe_payout_idempotency_attempts').where({ stripe_payout_id: 'po_test_new' }).del(); }); return {}; };
-const payOut = (writes) => ({ seed: noPayout, params: () => ({ amount: 250 }), stripe: writes, read: payouts, expect: () => ({ payouts: [{ status: 'pending', amount: 250 }] }) });
+const payOut = (method) => ({ seed: noPayout, params: () => ({ amount: 250 }), stripe: [`payouts.create 25000 ${method}`], read: payouts, expect: () => ({ payouts: [{ status: 'pending', amount: 250, method }] }) });
 
 module.exports = {
-  request_standard_payout: payOut(['payouts.create 25000']),
-  request_instant_payout: payOut(['payouts.create 25000']),
+  request_standard_payout: payOut('standard'),
+  request_instant_payout: payOut('instant'),
   cancel_pending_payout: {
     seed: async (cast) => { await noPayout(cast); await cast.db('stripe_payouts').insert({ stripe_payout_id: 'po_test_new', amount: 250, currency: 'usd', status: 'pending', method: 'standard' }); return {}; },
-    params: () => ({ payout_id: 'po_test_new' }), stripe: ['payouts.cancel'], read: payouts, expect: () => ({ payouts: [{ status: 'canceled', amount: 250 }] }),
+    params: () => ({ payout_id: 'po_test_new' }), stripe: ['payouts.cancel'], read: payouts, expect: () => ({ payouts: [{ status: 'canceled', amount: 250, method: 'standard' }] }),
   },
   approve_seo_action: {
     seed: async (cast) => {

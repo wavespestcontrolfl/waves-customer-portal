@@ -36,6 +36,8 @@ module.exports = {
   },
   run_tax_advisor: {
     context: 'tax', page: () => ({ route: '/admin/tax' }),
+    // No Stripe sync has run here, so the report is saved and says its revenue is not final.
+    outcome: 'partially_completed',
     seed: async (cast) => { const s = { since: new Date() }; cast.onRetire((db) => db('tax_advisor_reports').where('created_at', '>=', s.since).del()); return s; },
     ask: () => 'Run the tax advisor', input: () => ({}),
     read: async (h, s) => ({ reports: (await h.db('tax_advisor_reports').where('created_at', '>=', s.since)).length }), expect: () => ({ reports: 1 }),

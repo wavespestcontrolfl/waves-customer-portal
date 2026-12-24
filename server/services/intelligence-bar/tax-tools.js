@@ -105,7 +105,7 @@ Use for: "P&L this month", "compare this quarter's profit to last quarter", "net
   },
   {
     name: 'run_tax_advisor',
-    description: `Build and save a fresh tax report from portal records: revenue, sales tax, expenses and open filings, with an alert for each open filing. It does not search for law changes or savings ideas; the Tax page's own Run button does that.
+    description: `Build and save a fresh tax report from portal records: revenue, sales tax, expenses and upcoming filings. It adds or updates alerts for upcoming filings (the next 10 at most; a filing already past due is not included) and clears duplicate alerts. It does not search for law changes or savings ideas; the Tax page's own Run button does that.
 Use for: "run the tax advisor", "run a fresh tax report"`,
     input_schema: {
       type: 'object',
@@ -405,17 +405,26 @@ async function getPnl(period) {
 
 
 // The same report the weekly job builds, from portal records: no AI or search charge.
+// What a saved report is missing, so a partial one is never reported as done.
+function partialTaxReport({ gaps = [], alerts_stored: alertsStored }) {
+  const parts = ['The report was saved, but it is not complete.'];
+  if (gaps.length) parts.push(`Not read or not final: ${gaps.join(', ')}.`);
+  if (!alertsStored) parts.push('The filing alerts were not saved.');
+  return parts.join(' ');
+}
+
 async function runTaxAdvisor() {
   const report = await require('../tax-advisor').generateWeeklyReport({ useAi: false });
   if (report.status === 'failed') return { error: 'The tax report could not be saved.' };
   return {
     success: true,
+    ...(report.status === 'partial' ? { partial: true, warning: partialTaxReport(report) } : {}),
     report: {
       summary: report.executive_summary,
       compliance_alerts: report.compliance_alerts.length,
       records_not_read: report.gaps,
     },
-    note: 'Fresh report saved. It is on the Tax page, with any filing alerts.',
+    note: 'Fresh report saved. It is on the Tax page.',
   };
 }
 

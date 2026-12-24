@@ -218,7 +218,8 @@ const JOB_EFFECTS = {
     ['billing', 'Inserts a runtime-dependent set of price_approvals rows for the approval queue (nothing is approved or purchased by this action)'],
   ],
   run_tax_advisor: [
-    ['operational', 'Saves a fresh tax report built from portal records, with an alert for each open filing (no AI or search charge, no message)'],
+    ['operational', 'Saves a fresh tax report built from portal records (no AI or search charge, no message)'],
+    ['operational', 'Adds or updates alerts for upcoming filings, the next 10 at most, and clears duplicate alerts. A filing already past due is not included'],
   ],
 };
 
