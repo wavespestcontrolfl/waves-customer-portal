@@ -8,7 +8,7 @@
 import shortForm from '../../../shared/mosquito-short-form.json';
 import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
-import { clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
+import { OTHER_DAY, clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
 
 export const MOSQUITO_SHORT_FORM = 'mosquito';
 export const MOSQUITO_EVENT_TYPE = 'mosquito_event';
@@ -98,10 +98,13 @@ function statementsOf(sentence) {
   const parts = clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then)\b/i));
   return parts.reduce((list, part) => (list.length && !NEW_STATEMENT.test(part) ? [...list.slice(0, -1), [...list.at(-1), part]] : [...list, [part]]), []);
 }
+// What someone else said or did is not what the tech saw or did.
+const REPORTED = /\b(?:said|says|mentioned|report(?:s|ed)|thinks|claim(?:s|ed))\b|\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|they)\s+(?:\w+\s+)?(?:had|has|have|dumped|tipped|emptied|drained|flipped|poured|found|saw|sees?)\b/i;
+const waterStatements = (note) => sentencesOf(note).flatMap(statementsOf).filter((parts) => !REPORTED.test(parts.join(', ')));
 // The whole statement is judged at once, so "no", "will" or "should" anywhere in it covers
 // every item it lists: the tech is not shown what was read, so a doubtful one stays out.
 function waterSources(note) {
-  const named = sentencesOf(note).flatMap(statementsOf).flatMap((parts) => {
+  const named = waterStatements(note).flatMap((parts) => {
     const from = parts.findIndex((part) => ABOUT_WATER.test(part));
     if (from < 0) return [];
     const aboutWater = parts.slice(from).join(', ');
@@ -113,6 +116,9 @@ function waterSources(note) {
 // Standing water is not asked (owner 2026-12-24): the record holds only what the note says. '' when it says nothing plain.
 const DUMPED = [['dumped', /\b(?:dumped|tipped|emptied|drained|flipped|poured)\b/i]];
 const NO_WATER = /\bno\s+standing\s+water\b/i;
+// "No standing water" is today's finding only in a sentence that plainly says so: not as a goal, a condition, advice, history or hearsay.
+const NOT_A_FINDING = /\b(?:so|keep\w*|kept|make|making|ensur\w*|avoid\w*|prevent\w*|tell|told|if|when|until|unless|once|yesterday|weeks?|months?|usually|normally)\b/i;
+const saysNoWater = (sentence) => NO_WATER.test(sentence) && ![OTHER_DAY, REPORTED, NOT_A_FINDING].some((phrase) => phrase.test(sentence));
 const NAMES_WATER = [/\bwater\b|\blarva[el]?\b|\bwigglers?\b/i, ...WATER_SOURCES.map(([, phrase]) => phrase)];
 const POINTS_BACK = /\b(?:it|them|those|that|these)\b/i;
 // "Dumped it" speaks of the water named just before; a tank or sprayer emptied at the truck is not the customer's water.
@@ -124,10 +130,10 @@ function dumpedIn(statements) {
 }
 const STANDING_WATER = [['found', /\bstanding\s+water\b|\blarva[el]?\b|\bwigglers?\b/i]];
 function waterIn(note, sources) {
-  const statements = sentencesOf(note).flatMap(statementsOf).map((parts) => parts.join(', '));
+  const statements = waterStatements(note).map((parts) => parts.join(', '));
   const found = sources.length > 0 || namesStated(statements, STANDING_WATER).length > 0;
   if (found) return dumpedIn(statements) ? 'dumped' : 'found';
-  return NO_WATER.test(note) ? 'none' : '';
+  return sentencesOf(note).some(saysNoWater) ? 'none' : '';
 }
 
 /** What the note plainly says. `zones` are the one-time form's places and `areas` the plan's. */

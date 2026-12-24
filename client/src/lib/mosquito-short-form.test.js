@@ -120,6 +120,13 @@ test.each([
   ['Standing water in the birdbath, emptied it.', 'dumped'],
   ['Found standing water by the shed and dumped the water.', 'dumped'],
   ['No standing water today.', 'none'],
+  ['Sprayed the shrubs. Checked the yard and found no standing water.', 'none'],
+  ['Recommend keeping buckets covered so there is no standing water.', ''],
+  ['Customer said there was no standing water last week.', ''],
+  ['Told them to make sure there is no standing water.', ''],
+  ['Customer said there was standing water by the shed.', ''],
+  ['Customer dumped the birdbath.', ''],
+  ['Homeowner emptied the buckets. Sprayed the shrubs.', ''],
   ['Sprayed the shrubs.', ''],
   ['Dumped nothing.', ''],
 ])('standing water is what the note says, never a question: %s', (note, water) => {
