@@ -15,7 +15,9 @@ const mockStripe = require('./helpers/ib-button-stripe');
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
 jest.mock('stripe', () => jest.fn(() => mockStripe.client));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
-jest.mock('../services/email/gmail-client', () => ({ ...jest.requireActual('../services/email/gmail-client'), sendMessage: jest.fn(), getSendAsSignature: jest.fn(async () => '<b>Waves</b>') }));
+jest.mock('../services/email/gmail-client', () => ({ ...jest.requireActual('../services/email/gmail-client'), sendMessage: jest.fn(), getSendAsSignature: jest.fn(async () => '<b>Waves</b>'), getAuthClient: jest.fn(async () => ({})), listAllMessages: jest.fn(async () => ({ messages: [] })) }));
+const mockGmailFilters = { create: jest.fn(async () => ({ data: { id: 'stub-filter' } })), delete: jest.fn(async () => ({})) };
+jest.mock('googleapis', () => ({ google: { ...jest.requireActual('googleapis').google, gmail: () => ({ users: { settings: { filters: mockGmailFilters } } }) } }));
 jest.mock('../services/sendgrid-mail', () => ({ ...jest.requireActual('../services/sendgrid-mail'), isConfigured: () => true, sendOne: (...args) => mockSendOne(...args) }));
 // The non-production mail fallback opens a socket the harness does not block: refuse it.
 jest.mock('nodemailer', () => ({ createTransport: () => { throw new Error('no SMTP in this suite'); } }));
@@ -92,13 +94,17 @@ suite('every write button works from card to saved row (scripted model)', () => 
       if (!confirmed.body?.success) throw new Error(`Confirm refused: ${confirmed.status} ${JSON.stringify(confirmed.body).slice(0, 700)}`);
       const receipt = await h.receipt(actor, turn.card);
       expect(receipt.body).toMatchObject({ success: true, tool });
+      // Success alone also covers "partly done": the whole action must have finished.
+      expect([confirmed.body.outcome, receipt.body.outcome]).toEqual([c.outcome || 'completed', c.outcome || 'completed']);
       const after = await c.read(h, s);
       expect(after).toMatchObject(c.expect(s));
       expect(after).not.toEqual(before);
+      const emails = () => h.providers.gmail.mock.calls.length + mockSendOne.mock.calls.length;
+      for (let i = 0; i < 50 && emails() < (c.emails || 0); i += 1) await new Promise((r) => setTimeout(r, 100));
       expect(await h.settle({ expect: c.sends || 0 })).toBe(c.sends || 0);
-      if (!c.emails) expect(h.providers.gmail.mock.calls.length + mockSendOne.mock.calls.length).toBe(0);
-      // The same card cannot run twice, and Stripe was asked for exactly the declared writes, once.
+      // The same card cannot run twice, and the emails and Stripe writes are exactly the declared ones, once.
       expect((await h.confirm(actor, turn.card)).status).toBe(409);
+      expect(emails()).toBe(c.emails || 0);
       expect(mockStripe.writes()).toEqual(c.stripe || []);
     } finally {
       for (const [name, value] of Object.entries(gates)) if (value === undefined) delete process.env[name]; else process.env[name] = value;

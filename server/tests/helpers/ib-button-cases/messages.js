@@ -5,6 +5,8 @@ const { uuid } = require('../ib-workflow-fixtures');
 
 const writable = (cast, over) => person(cast, 'Message', { pipeline_stage: 'active_customer', ...over });
 const outbound = async (h, s) => (await h.db('messaging_audit_log').where({ customer_id: s.customer.id })).length;
+// Twilio or Gmail took it; delivery is a later fact.
+const SENT = 'provider_accepted';
 const OFFICE = () => require('../../../config/twilio-numbers').getOutboundNumber();
 
 async function draft(cast) {
@@ -30,11 +32,11 @@ async function email(cast) {
 
 module.exports = {
   send_sms: onCustomer('text them: are you home Friday morning?', {
-    sends: 1, seed: (cast) => writable(cast), input: (s) => ({ customer_id: s.customer.id, message: 'Hi, are you home Friday morning?' }),
+    sends: 1, outcome: SENT, seed: (cast) => writable(cast), input: (s) => ({ customer_id: s.customer.id, message: 'Hi, are you home Friday morning?' }),
     read: async (h, s) => ({ sent: await outbound(h, s) }), expect: () => ({ sent: 1 }),
   }),
   reply_via_sms: onCustomer('text them back about their email', {
-    sends: 1, seed: email, input: (s) => ({ email_id: s.email.id, customer_id: s.customer.id, message: 'Yes, we treat ants.' }),
+    sends: 1, outcome: SENT, seed: email, input: (s) => ({ email_id: s.email.id, customer_id: s.customer.id, message: 'Yes, we treat ants.' }),
     read: async (h, s) => ({ sent: await outbound(h, s) }), expect: () => ({ sent: 1 }),
   }),
   schedule_sms: onCustomer('text them tomorrow at 10 AM: see you soon', {
@@ -51,16 +53,16 @@ module.exports = {
     input: (s) => ({ message_id: s.sms.id, customer_id: s.customer.id, channel: 'sms' }),
     read: (h, s) => h.db('sms_log').where({ id: s.sms.id }).first('status'), expect: () => ({ status: 'canceled' }),
   }),
-  approve_agent_review_draft: onDraft('send the drafted reply', { sends: 1, expect: () => ({ status: 'accepted' }) }),
-  revise_agent_review_draft: onDraft('answer: Thursday at 10 works', { sends: 1, input: (s) => ({ decision_id: s.decision.id, revised_text: 'Thursday at 10 works.' }), expect: () => ({ status: 'corrected' }) }),
+  approve_agent_review_draft: onDraft('send the drafted reply', { sends: 1, outcome: SENT, expect: () => ({ status: 'accepted' }) }),
+  revise_agent_review_draft: onDraft('answer: Thursday at 10 works', { sends: 1, outcome: SENT, input: (s) => ({ decision_id: s.decision.id, revised_text: 'Thursday at 10 works.' }), expect: () => ({ status: 'corrected' }) }),
   ignore_agent_review_draft: onDraft('ignore the drafted reply', { expect: () => ({ status: 'ignored' }) }),
   compose_email: onCustomer('email them that we are closed Friday', {
-    gates: ['GATE_IB_COMPOSE_EMAIL'], emails: true, seed: (cast) => writable(cast),
+    gates: ['GATE_IB_COMPOSE_EMAIL'], emails: 1, outcome: SENT, seed: (cast) => writable(cast),
     input: (s) => ({ customer_id: s.customer.id, subject: 'Closed Friday', body: 'Hi,\n\nWe are closed Friday.' }),
     read: async (h) => ({ emailed: h.providers.gmail.mock.calls.length }), expect: () => ({ emailed: 1 }),
   }),
   send_email_reply: onCustomer('reply to their email: yes, we treat ants', {
-    emails: true, seed: email, input: (s) => ({ email_id: s.email.id, body: 'Yes, we treat ants.' }),
+    emails: 1, outcome: SENT, seed: email, input: (s) => ({ email_id: s.email.id, body: 'Yes, we treat ants.' }),
     read: async (h) => ({ emailed: h.providers.gmail.mock.calls.length }), expect: () => ({ emailed: 1 }),
   }),
   unblock_sender: {

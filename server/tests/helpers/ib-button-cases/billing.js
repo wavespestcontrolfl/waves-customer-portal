@@ -91,7 +91,7 @@ module.exports = {
     read: theInvoice('status', 'scheduled_send_at'), expect: () => ({ status: 'scheduled', scheduled_send_at: true }),
   }),
   create_payment_plan: onInvoice('set up $39 a month', {
-    gates: ['GATE_IB_PAYMENT_PLAN'], emails: true, input: (s) => ({ invoice_id: s.invoice.id, payment_amount: 39, payment_frequency: 'monthly', next_payment_date: plusDaysET(7) }),
+    gates: ['GATE_IB_PAYMENT_PLAN'], emails: 1, input: (s) => ({ invoice_id: s.invoice.id, payment_amount: 39, payment_frequency: 'monthly', next_payment_date: plusDaysET(7) }),
     read: thePlan, expect: () => ({ status: 'active' }),
   }),
   cancel_payment_plan: onInvoice('cancel the payment plan', {
@@ -104,14 +104,14 @@ module.exports = {
     read: thePlan, expect: () => ({ status: 'cancelled' }),
   }),
   charge_saved_card: onInvoice('charge the card on file', {
-    gates: ['GATE_IB_CHARGE_SAVED_CARD'], sends: 1, emails: true, stripe: ['paymentIntents.create 11700'], seed: withCard, read: theInvoice('status'), expect: () => ({ status: 'paid' }),
+    gates: ['GATE_IB_CHARGE_SAVED_CARD'], sends: 1, emails: 1, stripe: ['paymentIntents.create 11700'], seed: withCard, read: theInvoice('status'), expect: () => ({ status: 'paid' }),
   }),
   remove_saved_payment_method: onCustomer('remove the Visa ending 4242', {
     stripe: ['paymentMethods.detach'], seed: withCard, input: (s) => ({ customer_id: s.customer.id, payment_method_id: s.method.id }),
     read: async (h, s) => ({ saved: (await h.db('payment_methods').where({ customer_id: s.customer.id })).length }), expect: () => ({ saved: 0 }),
   }),
   refund_payment: onCustomer('refund the $117 card payment', {
-    gates: ['GATE_IB_REFUND_PAYMENT'], emails: true, stripe: ['refunds.create 11700'],
+    gates: ['GATE_IB_REFUND_PAYMENT'], emails: 1, stripe: ['refunds.create 11700'],
     seed: async (cast, h) => {
       const s = await withCard(cast, h);
       s.payment = { id: uuid(), customer_id: s.customer.id, payment_date: plusDaysET(-3), amount: 117, status: 'paid', processor: 'stripe', payment_method_type: 'card', stripe_payment_intent_id: `pi_test${s.customer.id.slice(0, 8)}`, stripe_charge_id: `ch_test${s.customer.id.slice(0, 8)}` };
