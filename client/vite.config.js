@@ -25,6 +25,7 @@ const devContext = createRequire(import.meta.url)('../scripts/dev/context.js');
 const coverageFloorFiles = createRequire(import.meta.url)('./coverage-floor-files.json');
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 const apiProxyTarget = process.env.VITE_API_PROXY_TARGET || 'http://localhost:3001';
 // Cap local Vitest worker count on the 24 GB Mac so parallel worktrees do not
@@ -71,6 +72,18 @@ export default defineConfig({
         .map(fileName => `/${fileName}`)
         .sort();
       this.emitFile({ type: 'asset', fileName: 'build-assets.json', source: JSON.stringify(assets) });
+    },
+  }, {
+    // PDF.js asks for these two by name, from the folder pdfDocument.js gives it, to read some scanned pictures. The portal's
+    // security policy blocks its WebAssembly readers, so only their plain script versions ship.
+    name: 'waves-pdf-picture-readers',
+    apply: 'build',
+    generateBundle() {
+      const from = createRequire(import.meta.url);
+      const { version } = from('pdfjs-dist/package.json');
+      for (const name of ['jbig2_nowasm_fallback.js', 'openjpeg_nowasm_fallback.js']) {
+        this.emitFile({ type: 'asset', fileName: `assets/pdfjs-${version}/${name}`, source: readFileSync(from.resolve(`pdfjs-dist/wasm/${name}`)) });
+      }
     },
   }, customerBuildAssetsPlugin(), adminCoreBuildAssetsPlugin(), fieldViewAssetsPlugin(), {
     // Every production build names itself in index.html: a short hash of the

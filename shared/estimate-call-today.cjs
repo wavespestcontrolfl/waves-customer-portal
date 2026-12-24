@@ -54,9 +54,9 @@ function lastEngagementMs(estimate) {
 }
 
 // The row checks every Call today row passes, held rows on the page too: a VIEWED, unarchived offer someone delivered,
-// with a phone to call.
+// with a phone to call, whose customer has not booked since it went out (owner 2026-12-23).
 function isCallableEstimate(estimate) {
-  if (estimate?.status !== 'viewed' || estimate.archivedAt || estimate.undeliveredSelfServe) return false;
+  if (estimate?.status !== 'viewed' || estimate.archivedAt || estimate.undeliveredSelfServe || estimate.bookedSinceSent) return false;
   return !!String(estimate.customerPhone || '').trim();
 }
 
