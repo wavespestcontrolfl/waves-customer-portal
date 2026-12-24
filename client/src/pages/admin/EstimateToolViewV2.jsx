@@ -53,6 +53,7 @@ import { addressAskNotice, filterAddressAsks } from "../../lib/addressAsks";
 import { describeTurfProvenance } from "../../lib/turfProvenance";
 import { TurfProvenanceDetail, TurfProvenanceCallouts } from "../../components/estimates/TurfProvenanceNotice";
 import { useAutoPropertyLookup, useQuoteDraftAutosave } from "../../lib/quoteDraftAutosave";
+import EstimateTalkPanel from "../../components/estimates/EstimateTalkPanel";
 import { QuickTopPlansBar, RestoredQuoteDraftNotice } from "../../components/estimates/QuotePhoneControls";
 import PestProductionDiagnosticsPanel from "../../components/admin/PestProductionDiagnosticsPanel";
 import { ExternalLink } from "lucide-react";
@@ -1033,7 +1034,7 @@ const PROPERTY_FORM_FIELDS = [
   "stingSpecies", "stingTier", "stingRemoval", "stingAggressive", "stingHeight", "stingConfined",
 ];
 const SEND_FIELDS = new Set(["scheduleSend", "scheduledAt"]);
-const DELIVERY_OPTION_FIELDS = new Set(["showOneTimeOption", "billByInvoice"]);
+const DELIVERY_OPTION_FIELDS = new Set(["showOneTimeOption", "billByInvoice", "notes", "clientNoteShown"]);
 
 // Good / Better / Best (GATE_ESTIMATE_OFFER_TIERS). The calculate result carries
 // offerTiersAvailable: true when the office may offer tiers on this estimate
@@ -2413,7 +2414,7 @@ const NO_SEED = { form: null, unsaved: false, lookUpAddress: "", groupAnchorId: 
 // One builder per quote. A new hand-off and every "start new" button mount a fresh builder, so nothing of the
 // last quote can reach the next one; only `seed` carries something over. `shows` is the hand-off the builder on
 // screen stands for: a save moves it to the saved estimate and keeps the builder.
-export default function EstimateBuilder({ onBack, onStartNew, onDraftSaved, walkupScope = null, ...props }) {
+export default function EstimateBuilder({ onBack, onStartNew, onDraftSaved, walkupScope = null, sayIt = false, ...props }) {
   const arriving = handoffOf(props);
   const [job, setJob] = useState({ run: 0, arrived: arriving, shows: arriving, seed: NO_SEED });
   if (job.arrived !== arriving) {
@@ -2431,6 +2432,7 @@ export default function EstimateBuilder({ onBack, onStartNew, onDraftSaved, walk
         {...Object.fromEntries(JSON.parse(job.shows).map((value, i) => [HANDOFF_PROPS[i], value]))}
         seed={job.seed}
         walkupScope={walkupScope}
+        sayIt={sayIt}
         onBack={onBack}
         onStartNew={(seed) => {
           setJob((now) => ({ ...now, run: now.run + 1, shows: handoffOf({}), seed: { ...NO_SEED, ...seed } }));
@@ -2463,6 +2465,8 @@ function EstimateToolViewV2({
   // What "Next estimate", "Add another property" or an offline note starts this quote with (NO_SEED).
   seed,
   walkupScope,
+  // Start on the quick screen (EstimateTalkPanel). An estimate the office reopens, a move and a grouped property start on the full form.
+  sayIt,
   onDraftSaved,
   onBack,
   onStartNew,
@@ -3094,6 +3098,7 @@ function EstimateToolViewV2({
   // updater later, when the ref already holds the new person's values.
   const typedContact = (f, key, picked) => (f[key] && f[key] !== picked[key] ? f[key] : "");
   const [generating, setGenerating] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(!sayIt || !!moveId || !!seed.groupAnchorId || (!!editEstimateId && !walkupScope));
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
   const token = localStorage.getItem("waves_admin_token");
@@ -4408,6 +4413,7 @@ function EstimateToolViewV2({
   }, []);
 
   const [discountPresets, setDiscountPresets] = useState([]);
+  const [discountsReady, setDiscountsReady] = useState(false);
   const [serviceCreditPresets, setServiceCreditPresets] = useState([]);
   const [fleaPricingConfig, setFleaPricingConfig] = useState(null);
   // Whether the SERVER will actually honor a rented-stations selection.
@@ -4519,10 +4525,9 @@ function EstimateToolViewV2({
     }
   }, [cageTwoSizes, form.poolCageSize, form._poolCageSizeEdited, form._manualFields, loadedCageSize, enrichedProfile, lookupMeta]);
   useEffect(() => {
-    if (isWalkupScope) return;
     (async () => {
       try {
-        const r = await adminFetch("/admin/discounts");
+        const r = await adminFetch(transport.discountsPath);
         if (!r.ok) return;
         const rows = await r.json();
         const manual = (rows || [])
@@ -4533,6 +4538,7 @@ function EstimateToolViewV2({
           .sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999));
         setDiscountPresets(manual);
         setServiceCreditPresets(serviceCredits);
+        setDiscountsReady(true);
       } catch {
         /* ignore */
       }
@@ -5184,6 +5190,8 @@ function EstimateToolViewV2({
 
   async function doGenerate(overrides = {}) {
     const calcForm = overrides.form || form;
+    // The quick screen shows what went wrong in place; the full form keeps its dialog.
+    const tell = overrides.tell || inform;
     if (editEstimateId && !editMode) return null;
     if (generating) return null;
     // An open scope question blocks pricing (the server refuses it too).
@@ -5191,7 +5199,7 @@ function EstimateToolViewV2({
     const wholeHomeBlock = wholeHomeRegenerateBlock(calcForm, exclusionWholeHomeAvailable)
       || roofStyleRegenerateBlock(calcForm, exclusionRoofStyleAvailable);
     if (wholeHomeBlock) {
-      await inform(wholeHomeBlock);
+      await tell(wholeHomeBlock);
       return null;
     }
     // Snapshot the invalidation version. Inputs stay editable while the
@@ -5250,11 +5258,11 @@ function EstimateToolViewV2({
       // null for a NONE type — so without this the estimate regenerated at
       // full price with no error and the discount vanished. Fail loudly.
       if (manualDiscountType === "NONE" && manualDiscountValue > 0) {
-        await inform("Pick a discount type (Percent % or Dollar $) — a discount amount with no type is not applied.");
+        await tell("Pick a discount type (Percent % or Dollar $) — a discount amount with no type is not applied.");
         return null;
       }
       if (manualDiscountType !== "NONE" && (form.manualDiscountPreset || manualDiscountValue > 0) && manualDiscountValue <= 0) {
-        await inform("Manual discount amount must be greater than zero.");
+        await tell("Manual discount amount must be greater than zero.");
         return null;
       }
       if (
@@ -5263,7 +5271,7 @@ function EstimateToolViewV2({
         (!selectedManualPreset || isCustomDiscountTemplate(selectedManualPreset)) &&
         !String(form.manualDiscountInternalReason || "").trim()
       ) {
-        await inform("Enter an internal reason for custom discounts.");
+        await tell("Enter an internal reason for custom discounts.");
         return null;
       }
       const manualDiscount = buildManualDiscountPayload({
@@ -5273,11 +5281,11 @@ function EstimateToolViewV2({
       });
       const firstVisitDiscountResolved = resolveOperatorFirstVisitDiscount(calcForm, isAdminOperator);
       if (firstVisitDiscountResolved.invalid) {
-        await inform("First-visit discount amount must be greater than zero.");
+        await tell("First-visit discount amount must be greater than zero.");
         return null;
       }
       if (firstVisitDiscountResolved.active && !firstVisitDiscountResolved.reason) {
-        await inform("Enter an internal reason for the first-visit discount.");
+        await tell("Enter an internal reason for the first-visit discount.");
         return null;
       }
       const operatorFirstVisitDiscount = firstVisitDiscountResolved.active
@@ -5335,7 +5343,7 @@ function EstimateToolViewV2({
       // intent schema.
       if (form.svcTs && String(form.palmCount || "").trim() !== ""
         && !(propertyPalmCount && propertyPalmCount <= 200)) {
-        await inform("Palm count must be a whole number between 1 and 200.");
+        await tell("Palm count must be a whole number between 1 and 200.");
         return null;
       }
       // Large palms (canopy wider than ~15 ft) are a subset of the palms
@@ -5343,7 +5351,7 @@ function EstimateToolViewV2({
       const largePalmRaw = String(form.largePalmCount ?? "").trim();
       if (form.svcTs && largePalmRaw !== ""
         && !(/^\d+$/.test(largePalmRaw) && Number(largePalmRaw) <= (propertyPalmCount || 0))) {
-        await inform("Large palms must be a whole number no greater than the palm count.");
+        await tell("Large palms must be a whole number no greater than the palm count.");
         return null;
       }
       // Tree count: a typed value must be a whole number (0 allowed — an
@@ -5351,23 +5359,23 @@ function EstimateToolViewV2({
       // with a 400, so surface it here before the request.
       if (form.svcTs && String(form.treeCount || "").trim() !== ""
         && !/^\d+$/.test(String(form.treeCount).trim())) {
-        await inform("Tree count must be a whole number (0 or more).");
+        await tell("Tree count must be a whole number (0 or more).");
         return null;
       }
       if (form.svcInjection) {
         if (hasInvalidPositiveInteger(form.palmCount) || hasInvalidPositiveInteger(form.palmTreatmentCount)) {
-          await inform("Palm count must be a positive whole number.");
+          await tell("Palm count must be a positive whole number.");
           return null;
         }
         if (!palmTreatmentCount) {
-          await inform("Palm count is required for palm injection pricing.");
+          await tell("Palm count is required for palm injection pricing.");
           return null;
         }
       }
       // Plugging is priced only from the area to plug, never the whole lawn
       // (owner 2026-10-31).
       if (form.svcPlugging && !(parseInt(form.plugArea, 10) > 0)) {
-        await inform("Enter the area to plug (sq ft).");
+        await tell("Enter the area to plug (sq ft).");
         return null;
       }
 
@@ -5396,7 +5404,7 @@ function EstimateToolViewV2({
       const standaloneRoachFeeOverrideRelevant =
         form.svcRoach && form.roachType === "REGULAR" && !standaloneRoachDuplicate;
       if (roachFeeOverrideRelevant && roachFeeOverrideRaw && !roachFeeOverride) {
-        await inform("Roach one-time fee override must be a positive dollar amount — leave it blank to use the engine price.");
+        await tell("Roach one-time fee override must be a positive dollar amount — leave it blank to use the engine price.");
         return null;
       }
       if (
@@ -5404,7 +5412,7 @@ function EstimateToolViewV2({
         standaloneRoachFeeOverrideRaw &&
         !standaloneRoachFeeOverride
       ) {
-        await inform("Standalone roach fee override must be a positive dollar amount — leave it blank to use the engine price.");
+        await tell("Standalone roach fee override must be a positive dollar amount — leave it blank to use the engine price.");
         return null;
       }
       // Per-line price overrides / upward-only price raises.
@@ -5412,7 +5420,7 @@ function EstimateToolViewV2({
         overrides.linePriceOverrides ?? form.linePriceOverrides,
       );
       if (linePriceOverridesBuilt.error) {
-        await inform(linePriceOverridesBuilt.error);
+        await tell(linePriceOverridesBuilt.error);
         return null;
       }
       const linePriceOverrides = linePriceOverridesBuilt.payload;
@@ -5737,7 +5745,7 @@ function EstimateToolViewV2({
       // Quotes priced without the home/lot footprint need no property data, so an
       // operator can quote them before a property lookup (lib/estimate-footprint.js).
       if (!isFootprintFreeSelection(selectedServices, form.areaAddOns) && profile.homeSqFt <= 0 && profile.lotSqFt <= 0) {
-        await inform("Enter home sq ft or lot size.");
+        await tell("Enter home sq ft or lot size.");
         return null;
       }
       const hasPricedTurfService =
@@ -5752,7 +5760,7 @@ function EstimateToolViewV2({
         !profile.estimatedTurfSf &&
         !profile.measuredTurfSf
       ) {
-        await inform("Enter lot size or run Property Lookup for lawn pricing.");
+        await tell("Enter lot size or run Property Lookup for lawn pricing.");
         return null;
       }
 
@@ -5768,7 +5776,7 @@ function EstimateToolViewV2({
         isAdminOperator,
       );
       if (setupFeeWaiver.active && !setupFeeWaiver.reason) {
-        await inform("Enter an internal reason to waive the $99 WaveGuard setup fee.");
+        await tell("Enter an internal reason to waive the $99 WaveGuard setup fee.");
         return null;
       }
       const operatorSetupFeeWaiver = setupFeeWaiver.active
@@ -5801,7 +5809,7 @@ function EstimateToolViewV2({
       }
       const result = await r.json();
       if (result.error) {
-        await inform(result.error);
+        await tell(result.error);
         setLookupStatus((s) => ({ ...s, type: "err", msg: result.error }));
         return null;
       }
@@ -5825,7 +5833,7 @@ function EstimateToolViewV2({
         setTermiteRentalAvailable(false);
         setForm((f) => ({ ...f, termiteOwnership: "own" }));
         setEstimate(null);
-        await inform("The server did not price this quote as a station rental (the rental option is off or not priceable for this configuration). The form has been reset to purchased stations — generate again to see the purchase quote.");
+        await tell("The server did not price this quote as a station rental (the rental option is off or not priceable for this configuration). The form has been reset to purchased stations — generate again to see the purchase quote.");
         return null;
       }
 
@@ -5843,7 +5851,7 @@ function EstimateToolViewV2({
           boracareAtticDifficulty: "standard",
         }));
         setEstimate(null);
-        await inform("Bora-Care attic v2 pricing is currently off on the server. The form has been reset to standard Bora-Care — generate again to see the standard quote.");
+        await tell("Bora-Care attic v2 pricing is currently off on the server. The form has been reset to standard Bora-Care — generate again to see the standard quote.");
         return null;
       }
       setBoraCareAtticV2Available(serverBoraCareV2Live);
@@ -5878,7 +5886,7 @@ function EstimateToolViewV2({
         // total with an unknown story count (footprintUnknown): what is
         // missing is the story count, which is what unlocks the footprint
         // (buildTurfRequestProfile) — ask for that (codex r2 P2).
-        await inform(profile.footprintUnknown === true
+        await tell(profile.footprintUnknown === true
           ? `Enter the number of stories. ${names} ${verb} priced by the home's footprint, and this property's home size is a building total with an unknown story count.`
           : `Enter home sq ft. ${names} ${verb} priced by the home's size, and without it the price is a guess at a 2,000 sq ft house.`);
         return null;
@@ -5912,7 +5920,7 @@ function EstimateToolViewV2({
       setLookupStatus((s) => ({ ...s, type: "ok" }));
       return result;
     } catch (e) {
-      await inform("Estimate calculation failed: " + e.message);
+      await tell("Estimate calculation failed: " + e.message);
       return null;
     } finally {
       setGenerating(false);
@@ -6403,6 +6411,25 @@ function EstimateToolViewV2({
   const presentQuoteRequired = !!estimate && estimateRequiresQuote(estimate);
   const generateBusy = generating || saving || sending || (!!editEstimateId && !editMode) || moveSeedPending;
 
+  const openDetails = (section) => {
+    setDetailsOpen(true);
+    requestAnimationFrame(() => document.getElementById(`estimate-${section}`)?.scrollIntoView?.({ block: "start", behavior: "instant" }));
+  };
+  // Everything the quick screen may use. It changes the same form and calls the same Generate, Save and Send.
+  const quickTool = () => ({
+    form, set, toggle, estimate, savedId, savedViewUrl, saveError, reopenNotice, lookupStatus, generating, saving, sending, openDetails, discountsReady, ask,
+    generate: doGenerate, save: () => doSave(), send: reviewAndSend, lookup: doLookup,
+    blocked: (!!editEstimateId && !editMode) || moveSeedPending, loadError: editLoadError, retryLoad: () => setEditLoadAttempt((n) => n + 1),
+    isLive: ["sent", "viewed"].includes(editMode?.status), canPreview: !isWalkupScope, quoteRequired: presentQuoteRequired,
+    hasProfile: !!enrichedProfile, lawnSqFt: effectiveTurfSqFt, commercial: commercialDetected,
+    scopeOpen: !!scopeQuestion,
+    scope: { profile: enrichedProfile, question: scopeQuestion, answer: "", notice: scopeQuestion === SCOPE_STALE_NOTICE ? SCOPE_STALE_NOTICE : "", busy: lookupStatus.type === "loading", onAnswer: answerScope },
+    discounts: discountPresets.filter((row) => !isCustomDiscountTemplate(row)), applyDiscount: applyDiscountPreset, canCustomDiscount: !isWalkupScope,
+    flags: { newServices: estimatorNewServicesV1Available, misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
+    canChangeCustomer: canUnlink && !isWalkupScope && !moveMode,
+    who: { search: customerSearch, setSearch: setCustomerSearch, customers, leads: canChangeLeadLink ? leadMatches : [], status: customerSearchStatus, leadStatus: leadSearchStatus, pickCustomer: (row) => applyCustomerLink(row, { adoptAddress: true }), pickLead: applyLeadLink },
+  });
+
   // ═══════════════════════════════════════════════════════════════
   // RENDER
   // ═══════════════════════════════════════════════════════════════
@@ -6411,15 +6438,19 @@ function EstimateToolViewV2({
       <UiSurface density="comfortable" className="estimate-builder">
       {dialog}
       <header className="pt-4 pb-3">
-        <Button variant="ghost" className="min-h-11 mb-2" onClick={async () => {
+        <div className="mb-2 flex items-center justify-between gap-2"><Button variant="ghost" className="min-h-11" onClick={async () => {
           if (!dirty || await confirmLeave()) onBack?.();
         }}>{transport.backLabel}</Button>
+        {sayIt && <Button variant="ghost" className="min-h-11" onClick={() => setDetailsOpen(!detailsOpen)}>{detailsOpen ? "Quick estimate" : "All details"}</Button>}</div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="ui-record-title">{editMode ? "Edit estimate" : "Create estimate"}</h1>
-          <span role="status" className="text-14 text-zinc-600">{saving ? "Saving…" : generating ? "Recalculating pricing…" : dirty ? "Unsaved changes" : editMode ? "Saved estimate loaded" : "New estimate"}</span>
+          <span hidden={!detailsOpen} role="status" className="text-14 text-zinc-600">{saving ? "Saving…" : generating ? "Recalculating pricing…" : dirty ? "Unsaved changes" : editMode ? "Saved estimate loaded" : "New estimate"}</span>
         </div>
-        <OfficeOnly hide={isWalkupScope}>{form.customerPhone && <Button variant="primary" className="mt-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
+        <OfficeOnly hide={isWalkupScope || !detailsOpen}>{form.customerPhone && <Button variant="primary" className="mt-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
       </header>
+      {!detailsOpen && <RestoredQuoteDraftNotice restoredAt={restoredAt} onDiscard={() => startNew("Discard this restored quote draft?")} />}
+      {!detailsOpen && <EstimateTalkPanel tool={quickTool()} />}
+      <div hidden={!detailsOpen}>
       <EstimateSections />
       {" "}
       <div
@@ -9318,7 +9349,7 @@ function EstimateToolViewV2({
             </section>
             <section tabIndex={-1} id="estimate-pricing" className="estimate-workflow-section space-y-4" aria-label="Pricing and terms">
             <h2 className="text-18 font-medium">Pricing & terms</h2>
-            <OfficeOnly hide={isWalkupScope}><Field label="Customer-visible notes" help="These notes appear on the customer estimate. Keep internal instructions in the lead activity record."><Textarea rows={4} value={form.notes || ""} onChange={(event) => set("notes", event.target.value)} /></Field></OfficeOnly>
+            <OfficeOnly hide={isWalkupScope}><Field label="Customer-visible notes" help="These notes appear on the customer estimate. Keep internal instructions in the lead activity record."><Textarea rows={4} value={form.notes || ""} onChange={(event) => { set("notes", event.target.value); if (!form.clientNoteShown) set("clientNoteShown", true); }} /></Field></OfficeOnly>
                 <div className="mb-3 p-3 border-hairline border-zinc-300 rounded-xs bg-zinc-50">
                   {" "}
                   <div className="text-14 font-medium text-zinc-900 mb-2">
@@ -10918,6 +10949,7 @@ function EstimateToolViewV2({
           </aside>{" "}
         </div>{" "}
       </div>{" "}
+      </div>
       </UiSurface>
     </FormCtx.Provider>
   );

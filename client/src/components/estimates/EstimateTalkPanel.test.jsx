@@ -1,0 +1,125 @@
+// @vitest-environment jsdom
+import React, { useState } from 'react';
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../tech/DictationButton', () => ({
+  default: ({ title, onAppend }) => <button type="button" onClick={() => onAppend(globalThis.spoken)}>{title}</button>,
+}));
+const { default: EstimateTalkPanel } = await import('./EstimateTalkPanel');
+
+const SENIOR = { discount_key: 'senior', name: 'Senior Discount', discount_type: 'percentage', amount: 5 };
+const priced = (form) => ({
+  recurring: { savings: 0, services: [
+    ...(form.svcPest ? [{ service: 'pest_control', name: 'Pest', visitsPerYear: 4, annualAfterDiscount: 400 }] : []),
+    ...(form.svcMosquito ? [{ service: 'mosquito', name: 'Mosquito', visitsPerYear: 9, annualAfterDiscount: 900 }] : []),
+  ] },
+  oneTime: { items: [], specItems: [], membershipFee: 0 },
+  manualDiscount: form.manualDiscountPreset ? { type: 'PERCENT', value: 5, label: 'Senior Discount', amount: 20, recurringAmount: 20, oneTimeAmount: 0 } : null,
+});
+const calls = { generate: vi.fn(), save: vi.fn(), send: vi.fn(), lookup: vi.fn(), openDetails: vi.fn() };
+
+function Screen({ form: start = {}, over = {} }) {
+  const [form, setForm] = useState({ address: '1 Example Way', customerName: 'Jordan Sample', homeSqFt: '2000', lotSqFt: '9000', manualDiscountType: 'NONE', manualDiscountPreset: '', mosquitoProgram: 'monthly12', pestFreq: '4', ...start });
+  const [estimate, setEstimate] = useState(null);
+  const [savedId, setSavedId] = useState(null);
+  const change = (values) => { setForm((f) => ({ ...f, ...(typeof values === 'function' ? values(f) : values) })); setSavedId(null); };
+  const tool = {
+    form, estimate, savedId, lookupStatus: { type: 'ok' }, hasProfile: true, discounts: [SENIOR], discountsReady: true, canPreview: false, flags: {}, lawnSqFt: 4000,
+    set: (k, v) => { change({ [k]: v }); if (k !== 'notes' && k !== 'clientNoteShown') setEstimate(null); },
+    toggle: (k) => { change((f) => ({ [k]: !f[k] })); setEstimate(null); },
+    applyDiscount: (k) => { change({ manualDiscountPreset: k, manualDiscountType: k ? 'PERCENT' : 'NONE' }); setEstimate(null); },
+    generate: async (opts) => { calls.generate(form); const result = over.fail ? (opts.tell(over.fail), null) : priced(form); setEstimate(result); return result; },
+    save: async () => { calls.save(form); setSavedId('est-1'); return { id: 'est-1' }; },
+    send: () => calls.send(form), lookup: calls.lookup, openDetails: calls.openDetails, who: {}, ...over,
+  };
+  return <EstimateTalkPanel tool={tool} />;
+}
+const say = (text) => { globalThis.spoken = text; fireEvent.click(screen.getByRole('button', { name: 'Say what they need' })); };
+
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+describe('EstimateTalkPanel', () => {
+  it('prices what was said, with the discount, and saves before it sends', async () => {
+    render(<Screen />);
+    say('Pest control, add the senior discount.');
+    expect(await screen.findByText('$100.00')).toBeInTheDocument();
+    expect(screen.getByText('Senior, 5% off')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(calls.send).toHaveBeenCalledTimes(1));
+    expect(calls.save.mock.calls[0][0]).toMatchObject({ svcPest: true, manualDiscountPreset: 'senior' });
+    expect(calls.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists every service on a tap, and picking one adds it', async () => {
+    render(<Screen />);
+    fireEvent.focus(screen.getByLabelText('Search services'));
+    expect(screen.getByText('Rodent exclusion')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Pest control' }));
+    expect(await screen.findByText('$100.00')).toBeInTheDocument();
+    expect(screen.queryByText('Rodent exclusion')).toBeNull();
+  });
+
+  it('holds the price and Send until an open question is answered', async () => {
+    render(<Screen />);
+    say('pest control and mosquito');
+    expect(screen.getByText('How many a year?')).toBeInTheDocument();
+    expect(calls.generate).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '9' }));
+    expect(await screen.findByRole('button', { name: 'Send' })).toBeInTheDocument();
+    expect(calls.generate.mock.calls[0][0].mosquitoProgram).toBe('seasonal9');
+  });
+
+  it('asks about words it did not understand instead of dropping them', () => {
+    render(<Screen />);
+    say('pest control and gutter cleaning');
+    expect(screen.getByText('Heard “gutter cleaning”')).toBeInTheDocument();
+    expect(calls.generate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave off' }));
+    return waitFor(() => expect(calls.generate).toHaveBeenCalledTimes(1));
+  });
+
+  it('removes a service and puts it back with Undo', async () => {
+    render(<Screen form={{ svcPest: true }} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Pest control/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(screen.getByText('Pest control removed')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('$100.00')).toBeInTheDocument();
+  });
+
+  it('says a discount needs the office when this person may not give one', () => {
+    render(<Screen over={{ discounts: [] }} />);
+    say('pest control with the senior discount');
+    expect(screen.getByText('Discounts need the office')).toBeInTheDocument();
+  });
+
+  it('shows a pricing problem once and does not keep asking the server', async () => {
+    render(<Screen form={{ svcPest: true }} over={{ fail: 'Pricing is down.' }} />);
+    expect(await screen.findByText('Pricing is down.')).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls.generate).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(calls.generate).toHaveBeenCalledTimes(2));
+  });
+
+  it('writes a spoken note for the customer and keeps the price', async () => {
+    render(<Screen form={{ svcPest: true, notes: 'Hello.' }} />);
+    await screen.findByText('$100.00');
+    globalThis.spoken = 'Please unlock the gate.';
+    fireEvent.click(screen.getByRole('button', { name: 'Say the note' }));
+    expect(screen.getByRole('textbox', { name: 'Note to the customer' })).toHaveValue('Hello. Please unlock the gate.');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(calls.send).toHaveBeenCalled());
+    expect(calls.save.mock.calls[0][0].clientNoteShown).toBe(true);
+  });
+
+  it('does not start a paid property lookup until a service is picked', () => {
+    render(<Screen over={{ hasProfile: false, lookupStatus: { type: '' } }} />);
+    expect(calls.lookup).not.toHaveBeenCalled();
+    say('pest control');
+    expect(calls.lookup).toHaveBeenCalledTimes(1);
+  });
+});

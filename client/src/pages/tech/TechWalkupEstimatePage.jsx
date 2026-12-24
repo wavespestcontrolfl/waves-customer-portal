@@ -319,6 +319,7 @@ export default function TechWalkupEstimatePage() {
     <>
       <EstimateToolViewV2
         key={intake.intakeId}
+        sayIt
         initialAddress={intake.address}
         initialCustomerName={intake.customerName}
         initialCustomerPhone={intake.phone}

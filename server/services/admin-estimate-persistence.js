@@ -1331,6 +1331,9 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // audit-only and deliberately never injected.
   require('./pricing-engine/operator-price-adjustments')
     .applyAllowedOperatorReplayDiscounts(v1Input, estimateData, operatorAdjustmentsAllowed);
+  await require('./pricing-engine/tech-catalog-discount').applySavedCatalogDiscount(v1Input, estimateData, {
+    database: deps.database, operatorAdjustmentsAllowed, replay: deps.replaySavedPricingKnobs === true,
+  });
 
   // Saved Tree & Shrub knob state (v4.7), REPLAY PATHS ONLY. This recompute
   // is authoritative — membership-lapse reconciliation replaces the stored

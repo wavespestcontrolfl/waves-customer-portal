@@ -17,6 +17,7 @@ import { pumpLoad, pumpNotice } from '../lib/mistingLayoutLimits';
 import ExclusionWorkDiagram, { hasExclusionStudio, pdfVisualFailureCount } from '../components/estimate/ExclusionWorkDiagram';
 import WalkthroughPhotosStrip, { documentWalkthroughItems, shouldShowDocIntelligence } from '../components/estimate/WalkthroughPhotosStrip';
 import FieldFindingPhotoCard from '../components/estimate/FieldFindingPhotoCard';
+import CustomerNoteCard from '../components/estimate/CustomerNoteCard';
 import { mistingRefillLine } from '../lib/mistingPlanText';
 import { MISTING_SWATCH } from '../components/estimate/MistingLegend';
 import { estimateCard, estimateInnerBox } from '../components/estimate/cardStyles';
@@ -1010,6 +1011,7 @@ export default function EstimateProposalDocument({ data, token }) {
         ) : null}
 
         {/* No "How your price was built" block to hold it: the layout still prints, here. */}
+        <CustomerNoteCard note={estimate.customerNote} variant="document" />
         <DocumentStandaloneVisual intelligence={intelligence} misting={misting} exclusionStudio={exclusionStudio} data={data} address={estimate.address} onExclusionError={() => setExclusionFailed(true)} onFieldFindingError={() => setFieldFindingFailed(true)} />
 
         {/* Terms + next steps — avoid outer doc-keep on long commercial terms

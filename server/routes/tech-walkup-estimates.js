@@ -10,6 +10,7 @@ const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-a
 const featureGates = require('../config/feature-gates');
 const { assertNoOperatorPriceAdjustments } = require('../services/pricing-engine/operator-price-adjustments');
 const walkup = require('../services/tech-walkup-estimates');
+const techDiscounts = require('../services/pricing-engine/tech-catalog-discount');
 
 function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
@@ -85,6 +86,11 @@ router.get('/pricing-config/:key', (req, res, next) => answer(req, res, next, 'p
   return payload;
 }));
 
+// The discounts this person may give, by name and amount. Empty while GATE_TECH_ESTIMATE_DISCOUNTS is off.
+router.get('/discounts', (req, res, next) => answer(req, res, next, 'discounts', async () => (
+  req.techRole === 'admin' || featureGates.techEstimateDiscountsLive() ? techDiscounts.listTechDiscounts(db) : []
+)));
+
 router.post('/intakes', (req, res, next) => answer(req, res, next, 'create-intake', () => (
   walkup.createWalkupIntake({ technician: req.walkupTech, body: req.body || {} })
 )));
@@ -152,6 +158,7 @@ function scopeCalculateEstimateBody(intake, rawBody = {}, { isAdmin = false, eff
       groupWithEstimateId: undefined,
       estimateGroupId: undefined,
       reviseEstimateId: undefined,
+      catalogDiscountKey: undefined,
     },
     lead: undefined,
     ...(isAdmin ? {} : { operatorSetupFeeWaiver: undefined, operatorFirstVisitDiscount: undefined }),
@@ -166,6 +173,9 @@ router.post('/intakes/:intakeId/calculate-estimate', async (req, res, next) => {
       isAdmin: req.techRole === 'admin',
     });
     const resolvedIdentity = await walkup.resolveIntakeCustomerBinding(intake);
+    req._catalogDiscount = await techDiscounts.resolveCatalogDiscount(db, req.body?.options?.catalogDiscountKey, {
+      byTechnician: req.techRole !== 'admin',
+    });
     req.body = scopeCalculateEstimateBody(intake, req.body, {
       isAdmin: req.techRole === 'admin',
       effectiveCustomerId: resolvedIdentity.effectiveCustomerId,

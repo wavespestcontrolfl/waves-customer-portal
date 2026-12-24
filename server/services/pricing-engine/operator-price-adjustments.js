@@ -12,6 +12,7 @@
  */
 
 const { storedManualDiscountCandidates } = require('../estimate-manual-discount-replay');
+const { isApprovedCatalogDiscount } = require('./tech-catalog-discount');
 
 const ENGINE_PRICE_ADJUSTMENT_KEYS = Object.freeze({
   objectCarriers: Object.freeze([
@@ -384,7 +385,8 @@ function isOperatorAdjustmentsAllowed(rawInput, opts) {
 }
 
 function operatorInput(operatorAdjustmentsAllowed, value) {
-  return operatorAdjustmentsAllowed === false ? undefined : value;
+  // The one exception: a discount the server itself read from the Discounts list (tech-catalog-discount.js).
+  return operatorAdjustmentsAllowed === false && !isApprovedCatalogDiscount(value) ? undefined : value;
 }
 
 function allowedServiceSpecificCredits(operatorAdjustmentsAllowed, input) {
@@ -493,6 +495,7 @@ function prepareEngineInputForAdjustments(rawInput, opts) {
   }
   const clean = sanitizeV1CarrierObject(base, true);
   if (!isObj(clean.services)) clean.services = {};
+  if (isApprovedCatalogDiscount(base.manualDiscount)) clean.manualDiscount = base.manualDiscount;
   return { input: clean, services: clean.services, operatorAdjustmentsAllowed: false };
 }
 

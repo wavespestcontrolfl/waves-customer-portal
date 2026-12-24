@@ -1,0 +1,147 @@
+// admin-ui-standard: v1
+import { useEffect, useRef, useState } from 'react';
+import DictationButton from '../tech/DictationButton';
+import { Button, Input, SearchInput } from '../ui';
+import { SERVICE_GROUPS } from '../../lib/estimateServiceCatalog';
+import { searchServices } from '../../lib/estimateSpeech';
+
+export const RULES = 'divide-y divide-solid divide-x-0 divide-[var(--border-default)] overflow-hidden';
+const PICK = 'block min-h-14 w-full px-4 py-3 text-left hover:bg-[var(--surface-hover)] u-focus-ring';
+const REMOVE_WIDTH = 112;
+
+export const Figure = ({ children }) => <span className="u-nums shrink-0 text-18 font-medium text-ink-primary">{children}</span>;
+
+export function PickRow({ name, facts, onPick }) {
+  return (
+    <button type="button" className={PICK} onClick={onPick}>
+      <span className="block text-16 font-medium text-ink-primary">{name}</span>
+      {facts && <span className="mt-1 block text-14 text-ink-secondary">{facts}</span>}
+    </button>
+  );
+}
+
+// The box: talk, or tap it and pick. `children` is what shows under it while it is in use.
+export function TalkBox({ label, value, onChange, onSay, onEnter, title, startOpen = false, children }) {
+  const [focused, setFocused] = useState(false);
+  const [talking, setTalking] = useState(false);
+  const input = useRef(null);
+  // "Say it again" opens the box with its list.
+  useEffect(() => { if (startOpen) input.current?.focus(); }, [startOpen]);
+  const close = () => { setFocused(false); input.current?.blur(); };
+  return (
+    <div onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
+      <div data-own-mic className="flex items-center gap-2">
+        <SearchInput
+          ref={input}
+          className="flex-1 [&_input]:!min-h-[48px]"
+          aria-label={label}
+          value={value}
+          onFocus={() => setFocused(true)}
+          onChange={(event) => { setFocused(true); onChange(event.target.value); }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') close();
+            if (event.key === 'Enter' && value.trim()) { event.preventDefault(); onEnter(value.trim()); close(); }
+          }}
+        />
+        <DictationButton size={48} title={title} onActiveChange={setTalking} onAppend={(text) => { onSay(text); close(); }} />
+      </div>
+      {/* A press keeps the box focused, so a tap on a row lands before the list closes. */}
+      {(focused || value) && !talking && <div className="mt-3" onMouseDown={(event) => event.preventDefault()}>{children(close)}</div>}
+    </div>
+  );
+}
+
+const discountSize = (row) => (row.discount_type === 'percentage' ? `${Number(row.amount)}% off` : `$${Number(row.amount)} off`);
+
+// Every service we offer, in groups, then the discounts. What is already on the estimate is left out.
+export function ServiceList({ text, services, discounts, onService, onDiscount }) {
+  const found = searchServices(text, services);
+  const deals = searchServices(text, discounts.map((row) => ({ label: row.name, row })));
+  if (!found.length && !deals.length) return <p className="m-0 px-4 py-3 text-16 text-ink-secondary">No service with that name</p>;
+  const groups = text.trim() ? [['', found]] : SERVICE_GROUPS.map((group) => [group, found.filter((service) => service.group === group)]);
+  return (
+    <>
+      {groups.filter(([, rows]) => rows.length).map(([group, rows]) => (
+        <section key={group} aria-label={group || 'Services'}>
+          {group && <h3 className="m-0 bg-[var(--surface-hover)] px-4 py-2 text-14 font-medium text-ink-secondary">{group}</h3>}
+          <div className={RULES}>{rows.map((service) => <PickRow key={service.key} name={service.label} onPick={() => onService(service.key)} />)}</div>
+        </section>
+      ))}
+      {deals.length > 0 && (
+        <section aria-label="Discounts">
+          <h3 className="m-0 bg-[var(--surface-hover)] px-4 py-2 text-14 font-medium text-ink-secondary">Discounts</h3>
+          <div className={RULES}>{deals.map(({ row }) => <PickRow key={row.discount_key} name={row.name} facts={discountSize(row)} onPick={() => onDiscount(row.discount_key)} />)}</div>
+        </section>
+      )}
+    </>
+  );
+}
+
+// Swipe left to show Remove, then tap it. The opened row holds the same Remove for a mouse or a keyboard.
+export function SwipeRow({ name, onRemove, children }) {
+  const start = useRef(null);
+  const moved = useRef(false);
+  const [shift, setShift] = useState(0);
+  const end = () => {
+    if (!start.current) return;
+    start.current = null;
+    setShift((now) => (now < -REMOVE_WIDTH / 2 ? -REMOVE_WIDTH : 0));
+  };
+  return (
+    <div className="relative overflow-hidden">
+      {shift < 0 && (
+        <button type="button" aria-label={`Remove ${name}`} onClick={onRemove} style={{ width: REMOVE_WIDTH }}
+          className="absolute inset-y-0 right-0 border-0 bg-alert-fg text-16 font-medium text-white u-focus-ring">
+          Remove
+        </button>
+      )}
+      <div
+        className="relative bg-[var(--surface-primary)]"
+        style={{ transform: shift ? `translateX(${shift}px)` : undefined, touchAction: 'pan-y' }}
+        onPointerDown={(event) => { start.current = { x: event.clientX, from: shift }; moved.current = false; }}
+        onPointerMove={(event) => {
+          if (!start.current || (event.pointerType === 'mouse' && !event.buttons)) return;
+          const by = event.clientX - start.current.x;
+          if (Math.abs(by) > 8) moved.current = true;
+          if (moved.current) setShift(Math.max(-REMOVE_WIDTH, Math.min(0, start.current.from + by)));
+        }}
+        onPointerUp={end}
+        onPointerCancel={end}
+        onPointerLeave={end}
+        // A swipe is not a tap on the row; a tap on a swiped row closes it.
+        onClickCapture={(event) => { if (moved.current || shift) { event.stopPropagation(); event.preventDefault(); if (!moved.current) setShift(0); moved.current = false; } }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// One question with its answers. Prices and Send wait while one is open.
+export function Ask({ title, question, heard, answers = [], children }) {
+  return (
+    <div className="p-4" role="group" aria-label={question}>
+      {title && <div className="mb-1 text-16 font-medium text-ink-primary">{title}</div>}
+      <div className={title ? 'text-16 text-ink-primary' : 'text-16 font-medium text-ink-primary'}>{question}</div>
+      {heard && <div className="mt-1 text-14 text-warn-fg">Heard “{heard}”</div>}
+      {children}
+      {answers.length > 0 && (
+        <div className={`mt-3 grid gap-2 ${answers.length === 1 ? 'grid-cols-1' : answers.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+          {answers.map(({ label, onPick, exit }) => <Button key={label} variant={exit ? 'ghost' : 'primary'} className="min-h-[48px]" onClick={onPick}>{label}</Button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function NumberAnswer({ label, start = '', onSave }) {
+  const [value, setValue] = useState(String(start || ''));
+  const number = Number(value.replace(/,/g, ''));
+  const good = Number.isInteger(number) && number > 0;
+  return (
+    <form className="mt-3 flex gap-2" onSubmit={(event) => { event.preventDefault(); if (good) onSave(String(number)); }}>
+      <Input aria-label={label} inputMode="numeric" className="min-h-[48px] flex-1" value={value} onChange={(event) => setValue(event.target.value)} />
+      <Button type="submit" variant="primary" className="min-h-[48px]" disabled={!good}>Save</Button>
+    </form>
+  );
+}

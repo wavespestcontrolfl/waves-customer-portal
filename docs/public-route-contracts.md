@@ -11743,3 +11743,8 @@ Bait station map edited on a visit's Complete service sheet (owner 2026-12-23; `
 Office messages for a technician (`technicians.can_use_office_messages`, off for everyone, set on the Team tab, owner 2026-12-22, migration `20261222191000_technicians_can_use_office_messages.js`; `server/services/tech-messages.js`, `server/middleware/technician-scope.js`, `server/routes/ai-assistant.js`): staff routes only, no public `/:token` route, body or token changes. With it off a technician gets the same `403` as before. With it on:
 - `GET /api/ai/admin/calls` answers a technician without job applicant calls, the month's totals by lead source, or the call's provider and lead ids. An admin's answer is unchanged.
 - `PUT /api/ai/admin/escalations/:id` lets a technician send `status: "resolved"` only; any other change answers `403`, and a chat about a bill or payment answers `404`.
+
+Note to the customer (owner 2026-12-24). GET `/api/estimates/:token/data` carries `estimate.customerNote`
+(string) when the estimate's note was written or edited in the estimate tool's customer note box
+(`estimate_data.inputs.clientNoteShown === true`). The page and the PDF show it under "A note for you". It is
+absent otherwise: notes saved before this were never shown on the page, and stay that way. `estimate.notes` is unchanged.

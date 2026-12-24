@@ -34167,6 +34167,9 @@ async function composeEstimateDataPayload(estimate, {
         ...(noGuaranteeClaims ? { noGuaranteeClaims: true } : {}),
         ...(noEstimateWideGuarantee ? { noEstimateWideGuarantee: true } : {}),
         notes: estimate.notes || null,
+        // A note written in the estimate tool's "Note to the customer" box, shown on the page. Older notes were never
+        // shown there, so only a save that carries the box's mark sends this field.
+        ...(estimate.notes && estimateDataForIntelligence?.inputs?.clientNoteShown === true ? { customerNote: String(estimate.notes) } : {}),
         licenseNumber: process.env.WAVES_FDACS_LICENSE || null,
         showOneTimeOption: !!estimate.show_one_time_option,
         isOneTimeOnly: defaultServiceMode === 'one_time',

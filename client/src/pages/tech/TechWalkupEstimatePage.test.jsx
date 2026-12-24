@@ -381,9 +381,23 @@ describe('TechWalkupEstimatePage', () => {
     expect(saved.estimateData.summary).toBeUndefined();
     expect(saved.estimateData.inputs.manualDiscountType).toBe('NONE');
     expect(saved.estimateData.inputs.exclWaive).toBe('NO');
-    expect(saved.estimateData.inputs.notes).toBe('');
+    // The note to the customer travels; an amount never does, and a typed discount has no key to send.
+    expect(saved.notes).toBe('secret');
+    expect(saved.estimateData.catalogDiscountKey).toBeUndefined();
     expect(saved.estimateData.engineRequest.options.manualDiscount).toBeUndefined();
     expect(saved.expectedEditVersion).toBe('ver-9');
+  });
+
+  it('sends a discount from the list by its key alone', () => {
+    const manualDiscount = { source: 'catalog_preset', presetKey: 'senior', type: 'PERCENT', value: 50 };
+    const calc = sanitizeWalkupCalculateBody({ options: { manualDiscount } });
+    expect(calc.options).toEqual({ catalogDiscountKey: 'senior' });
+    const saved = sanitizeWalkupSavePayload({
+      estimateData: { inputs: { manualDiscountPreset: 'senior', manualDiscountType: 'PERCENT', manualDiscountValue: '50' }, engineRequest: { options: { manualDiscount } } },
+    });
+    expect(saved.estimateData.catalogDiscountKey).toBe('senior');
+    expect(saved.estimateData.engineRequest.options).toEqual({});
+    expect(JSON.stringify(saved)).not.toContain('50');
   });
 
   it('allows only the scoped walk-up estimate route in TECH_ALLOWED_PATH_PREFIXES', () => {
