@@ -109,6 +109,7 @@ jest.setTimeout(60000);
       expect.stringMatching(/do not match one product/), expect.stringMatching(/isn't clear on file/), expect.stringMatching(/more than one amount/), expect.stringMatching(/container on file is 50 lb/),
     ]);
     expect((await preview({ said: 'Zorvex, two 96 ounce jugs' })).lines[0]).toMatchObject({ after: 192 });
+    for (const said of ['Zorvex 1.5 fluid ounces', 'Zorvex 1.5 fl. ounces', 'Zorvex 1.5 fl oz']) expect((await preview({ said })).lines?.[0]).toMatchObject({ after: 1.5 });
     expect((await preview({ said: 'quillrite wdg 10 fluid ounces' })).needs_answer[0].ask).toMatch(/fl oz doesn't fit/);
   });
 

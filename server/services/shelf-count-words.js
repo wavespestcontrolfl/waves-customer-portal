@@ -16,7 +16,7 @@ const CODES = 'sc|ec|ew|cs|wdg|wsg|wsp|wg|wp|df|dg|sl|tl';
 const STRENGTH_RE = new RegExp(`(?<![\\d.-])(\\d+(?:\\.\\d+)?)\\s*(?:%|percent\\b|(${CODES}|se|me|sp|tg|fl|f|g|l)\\b)|(?<![\\d.-])(\\d+\\.\\d+)|(?<![a-z0-9'])(${CODES})\\b`, 'g');
 const ANALYSIS_RE = /\b\d{1,2}[\s-]+\d{1,2}[\s-]+\d{1,2}\b/g;
 // A number with its unit: "40 ounces", "2 jugs".
-const AMOUNT_RE = /(?:\b\d+(?:\.\d+)?|\.\d+)\s*(?:fl\.?\s*oz|ounces?|oz|gal(?:lon)?s?|quarts?|qts?|pints?|pts?|pounds?|lbs?|grams?|gm?|kg|ml|liters?|l|bags?|jugs?|bottles?|tubes?|cans?|pails?|buckets?|containers?|each)\b/gi;
+const AMOUNT_RE = /(?:\b\d+(?:\.\d+)?|\.\d+)\s*(?:fl(?:uid|\.)?\s*(?:oz|ounces?)|ounces?|oz|gal(?:lon)?s?|quarts?|qts?|pints?|pts?|pounds?|lbs?|grams?|gm?|kg|ml|liters?|l|bags?|jugs?|bottles?|tubes?|cans?|pails?|buckets?|containers?|each)\b/gi;
 
 // Words that never change what a count means. "Got" alone may be a purchase, so only "have got" is one of them.
 const SMALL_WORDS = new Set(('the of and a an we i have has is are were there theres here heres that thats this these those it its on in at for to my our you me so ok okay alright all right now then next also '
