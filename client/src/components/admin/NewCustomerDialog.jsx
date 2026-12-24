@@ -9,7 +9,7 @@ import {
 } from "../../lib/customerFormOptions";
 import {
   ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
-  Field, Input, Select, Textarea, inputStyles, useUiDensity,
+  Field, Input, Select, Textarea, inputStyles, useConfirmDialog, useUiDensity,
 } from "../ui";
 
 const EMPTY_FORM = {
@@ -125,12 +125,28 @@ function TagFields({ form, set }) {
   );
 }
 
+// Closing a form that holds unsaved typing asks first. Mid-save it stays open: closing would
+// hide a refusal, or a customer who was just created.
+function useCloseQuestion({ form, saving, onClose }) {
+  const [start] = useState(form);
+  const [confirm, closeQuestion] = useConfirmDialog();
+  async function close() {
+    if (saving) return;
+    const edited = JSON.stringify(requestBody(form)) !== JSON.stringify(requestBody(start));
+    if (!edited || await confirm("What you typed is not saved and will be lost.", {
+      title: "Close without saving?", confirmLabel: "Close without saving", cancelLabel: "Keep editing",
+    })) onClose();
+  }
+  return { close, closeQuestion };
+}
+
 export default function NewCustomerDialog({ onClose, onCreated, initialValues = null, stages }) {
   const density = useUiDensity();
   const [form, setForm] = useState(() => startingForm(initialValues));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [phoneMatch, setPhoneMatch] = useState(null);
+  const { close, closeQuestion } = useCloseQuestion({ form, saving, onClose });
 
   const set = (key, value) => {
     if (PHONE_MATCH_FIELDS.has(key)) setPhoneMatch(null);
@@ -157,8 +173,7 @@ export default function NewCustomerDialog({ onClose, onCreated, initialValues = 
   }
 
   return (
-    // Closing mid-save would hide a refusal, or a customer who was just created.
-    <Dialog open onClose={saving ? () => {} : onClose} size="md">
+    <Dialog open onClose={close} size="md">
       <DialogHeader><DialogTitle>New customer</DialogTitle></DialogHeader>
       <form onSubmit={(e) => { e.preventDefault(); if (!saving) save(); }}>
         <DialogBody className="grid grid-cols-2 content-start gap-3">
@@ -185,9 +200,7 @@ export default function NewCustomerDialog({ onClose, onCreated, initialValues = 
               {PROPERTY_LABEL_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </Select>
           </Field>
-          {form.profileLabel === "__custom__" && (
-            <Field label="Custom property label" className={HALF}><Input {...bind("customProfileLabel")} /></Field>
-          )}
+          {form.profileLabel === "__custom__" && <Field label="Custom property label" className={HALF}><Input {...bind("customProfileLabel")} /></Field>}
           <Field label="Lead source" className={HALF}>
             <Select {...bind("leadSource")}>{LEAD_SOURCE_OPTIONS.map((source) => <option key={source} value={source}>{words(source)}</option>)}</Select>
           </Field>
@@ -202,11 +215,12 @@ export default function NewCustomerDialog({ onClose, onCreated, initialValues = 
           <PhoneMatchStep answer={phoneMatch} saving={saving} onSave={save} onCancel={() => setPhoneMatch(null)} />
         ) : (
           <DialogFooter>
-            <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
+            <Button type="button" variant="ghost" disabled={saving} onClick={close}>Cancel</Button>
             <Button type="submit" disabled={saving || !form.firstName.trim() || !form.phone.trim()}>{saving ? "Saving…" : "Save"}</Button>
           </DialogFooter>
         )}
       </form>
+      {closeQuestion}
     </Dialog>
   );
 }

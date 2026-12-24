@@ -106,7 +106,14 @@ async function main() {
       else if (api === '/admin/feature-flags') body = { flags: {} };
       else if (api === '/admin/notifications/unread-count') body = { count: 0 };
       else if (api === '/admin/communications/unread-count') body = { conversations: 0, messages: 0 };
+      else if (api === '/tech/dictation/availability') body = { available: false };
       else if (api === '/admin/usage/track') body = { ok: true };
+      // A phone warms the first list of each bottom tab: answered with nothing.
+      else if (api === '/admin/communications/log') body = { messages: [], page: 1, hasMore: false };
+      else if (api === '/admin/communications/blocked-numbers') body = { numbers: [] };
+      else if (api === '/admin/leads') body = { leads: [], total: 0 };
+      else if (api === '/admin/customers') body = { customers: [], total: 0, totalPages: 1 };
+      else if (api === '/admin/schedule') body = { date: url.searchParams.get('date'), services: [], technicians: [] };
       else if (api === '/health') body = { status: 'ok', gates: {} };
       if (body === undefined) {
         report.fallbackFixtures.push(`${request.method()} ${api}${url.search}`);
@@ -146,7 +153,7 @@ async function main() {
         .filter((item) => item.height < 43.5);
       const unsharedControls = [...rootElement.querySelectorAll('button, input, select, textarea')]
         .filter(visible)
-        .filter((node) => !node.closest('nav[aria-label="SEO section"], nav[aria-label$="SEO view"]'))
+        .filter((node) => !node.closest('nav[aria-label="SEO section"], nav[aria-label="Links section"]'))
         .filter((node) => !node.classList.contains('ui-control') && !node.classList.contains('u-touch-hit'))
         .map((node) => ({ tag: node.tagName, type: node.getAttribute('type'), name: node.getAttribute('aria-label') || node.textContent.trim().slice(0, 60) }));
       const nonSquareGridCells = [...rootElement.querySelectorAll('[data-geo-grid-cell]')]
@@ -162,7 +169,8 @@ async function main() {
     assert.deepEqual(result.unsharedControls, [], `${name}: controls must use shared UI primitives`);
     assert.deepEqual(result.nonSquareGridCells, [], `${name}: geo-grid cells must remain square`);
     assert.equal(result.overflow, false, `${name}: page overflow`);
-    assert.equal(result.titleSize, 22, `${name}: page title size`);
+    // Contract typography: page title 22px, 18px under 768px.
+    assert.equal(result.titleSize, page.viewportSize().width < 768 ? 18 : 22, `${name}: page title size`);
     const file = path.join(output, `${name}.png`);
     await page.screenshot({ path: file, fullPage: true });
     report.screenshots.push(path.relative(root, file));
@@ -177,55 +185,44 @@ async function main() {
     await desktop.getByRole('heading', { name: 'SEO', level: 1 }).waitFor();
     await desktop.getByText('Provider Visibility', { exact: true }).waitFor();
     const primaryNav = desktop.getByRole('navigation', { name: 'SEO section' });
-    const workspaces = [
-      { label: 'Command', views: ['Dashboard', 'Advisor'] },
-      { label: 'Strategy', views: ['Refresh'] },
-      { label: 'Rankings', views: ['Monitor', 'Grid'] },
-      { label: 'Authority', views: ['Links'] },
-      { label: 'Technical', views: ['Health'] },
-      { label: 'Measurement', views: ['Analytics', 'Sites'] },
-    ];
-    const childViews = {
-      'Command / Dashboard': ['AI Visibility', 'Organic Rankings'],
-      'Authority / Links': ['Overview', 'Citations', 'Gaps', 'Mentions', 'Outreach', 'Agent'],
-    };
-    for (const workspace of workspaces) {
-      const { label } = workspace;
-      console.log(`Checking workspace: ${label}`);
-      const tab = primaryNav.getByRole('button', { name: label, exact: true });
-      await tab.evaluate((element) => element.click());
-      await desktop.waitForFunction((label) => {
-        const nav = document.querySelector('nav[aria-label="SEO section"]');
+    const views = ['Dashboard', 'Links', 'Monitor', 'Grid', 'Health', 'Analytics', 'Sites', 'Refresh', 'Advisor'];
+    // The dashboard's own two tabs are buttons in the page; the parts of Links are the header's second row.
+    const dashboardTabs = ['AI Visibility', 'Organic Rankings'];
+    const linksParts = ['Overview', 'Citations', 'Gaps', 'Mentions', 'Outreach', 'Agent'];
+    const slugOf = (...words) => words.join('-').toLowerCase().replaceAll(' ', '-').replaceAll('&', 'and');
+    const select = async (navName, label) => {
+      await desktop.getByRole('navigation', { name: navName }).getByRole('button', { name: label, exact: true }).evaluate((element) => element.click());
+      await desktop.waitForFunction(({ navName, label }) => {
+        const nav = document.querySelector(`nav[aria-label="${navName}"]`);
         return nav && [...nav.querySelectorAll('button')].some((button) => button.textContent.trim() === label && button.getAttribute('aria-current') === 'page');
-      }, label);
-      const secondaryNav = desktop.getByRole('navigation', { name: `${label} SEO view` });
-      for (const view of workspace.views) {
-        console.log(`Checking view: ${label} / ${view}`);
-        const viewTab = secondaryNav.getByRole('button', { name: view, exact: true });
-        if (workspace.views.length > 1) await viewTab.evaluate((element) => element.click());
-        if (workspace.views.length > 1) await desktop.waitForFunction(({ label, view }) => {
-          const nav = document.querySelector(`nav[aria-label="${label} SEO view"]`);
-          return nav && [...nav.querySelectorAll('button')].some((button) => button.textContent.trim() === view && button.getAttribute('aria-current') === 'page');
-        }, { label, view });
+      }, { navName, label });
+      await desktop.waitForTimeout(300);
+    };
+    assert.deepEqual(await primaryNav.getByRole('button').allTextContents(), views, 'SEO sections, in order');
+    for (const view of views) {
+      console.log(`Checking view: ${view}`);
+      await select('SEO section', view);
+      await verify(desktop, `seo-${slugOf(view)}-1440`);
+      assert.equal(await desktop.getByRole('navigation', { name: 'Links section' }).count(), view === 'Links' ? 1 : 0, `${view}: second row only on Links`);
+      for (const tab of view === 'Dashboard' ? dashboardTabs : []) {
+        console.log(`Checking dashboard tab: ${tab}`);
+        await desktop.locator('#admin-main').getByRole('button', { name: tab, exact: true }).last().evaluate((element) => element.click());
         await desktop.waitForTimeout(300);
-        const slug = `${label}-${view}`.toLowerCase().replaceAll(' ', '-').replaceAll('&', 'and');
-        await verify(desktop, `seo-${slug}-1440`);
-        for (const childView of childViews[`${label} / ${view}`] || []) {
-          console.log(`Checking nested view: ${label} / ${view} / ${childView}`);
-          const childTab = desktop.locator('#admin-main').getByRole('button', { name: childView, exact: true }).last();
-          await childTab.evaluate((element) => element.click());
-          await desktop.waitForTimeout(300);
-          const childSlug = childView.toLowerCase().replaceAll(' ', '-').replaceAll('&', 'and');
-          await verify(desktop, `seo-${slug}-${childSlug}-1440`);
-        }
+        await verify(desktop, `seo-${slugOf(view, tab)}-1440`);
+      }
+      for (const part of view === 'Links' ? linksParts : []) {
+        console.log(`Checking Links part: ${part}`);
+        await select('Links section', part);
+        await verify(desktop, `seo-${slugOf(view, part)}-1440`);
       }
     }
 
     const mobile = await openPage(390);
     await mobile.goto(`${server.baseUrl}/admin/seo`);
-    await mobile.getByRole('heading', { name: 'SEO', level: 1 }).waitFor();
-    await mobile.getByRole('navigation', { name: 'SEO section' }).getByRole('button', { name: 'Authority', exact: true }).click();
-    await mobile.getByRole('button', { name: 'Outreach', exact: true }).click();
+    // The phone shell bar already shows the title, so the page's own heading is there for screen readers only.
+    await mobile.getByRole('heading', { name: 'SEO', level: 1 }).waitFor({ state: 'attached' });
+    await mobile.getByRole('navigation', { name: 'SEO section' }).getByRole('button', { name: 'Links', exact: true }).click();
+    await mobile.getByRole('navigation', { name: 'Links section' }).getByRole('button', { name: 'Outreach', exact: true }).click();
     await mobile.getByText('publisher.example', { exact: true }).waitFor();
     await mobile.getByRole('button', { name: 'Edit', exact: true }).click();
     const dialog = mobile.getByRole('dialog', { name: /Outreach draft/ });

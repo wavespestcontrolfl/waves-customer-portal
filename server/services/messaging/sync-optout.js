@@ -16,7 +16,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { recordSuppression, clearSuppression } = require('./validators/suppression');
-const { detectSmsOptCommand } = require('./opt-out-detector');
+const { loggedOptCommand } = require('./unclear-wrong-number');
 const { standingVerdictTime } = require('./suppression-ownership');
 const { toE164 } = require('../../utils/phone');
 
@@ -67,9 +67,9 @@ async function recordSyncProviderOptOut({ phone, attemptAt, source = 'twilio_sen
         .where('created_at', '>', anchoredAt)
         .orderBy('created_at', 'desc')
         .limit(50)
-        .select('message_body');
+        .select('message_body', 'metadata');
       const newest = inbound
-        .map((r) => detectSmsOptCommand(r.message_body || '').action)
+        .map((r) => loggedOptCommand(r).action)
         .find((a) => a === 'opt_in' || a === 'opt_out');
       if (newest === 'opt_in') {
         const cleared = await clearSuppression({ phone: optOutPhone, source: `${source}_undo`, dbh: trx });

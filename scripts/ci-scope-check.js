@@ -4,7 +4,7 @@
 /**
  * Deterministic fail-open CI scope classifier for `.github/workflows/tests.yml`.
  * Outputs: mobile ('true'|'false'), client ('full'|'parity'|'false'),
- * server_db ('true'|'false'), server_unit ('true'|'false'), browser ('true'|'false').
+ * server_db ('true'|'false'), server_unit ('true'|'client'|'false'), browser ('true'|'false').
  * Fails open on empty/unreadable diffs, manifest edits, or unresolved imports.
  */
 
@@ -201,15 +201,13 @@ function classifyServerDb(files, dbTestClientRefs, dbClientUnresolved = false) {
   return false;
 }
 
-function classifyServerUnit(files, unitTestClientTestRefs) {
+/** 'client': a PR that changes only screen code (client/src) needs just the server tests that read it (unit-test-filter.js). */
+function classifyServerUnit(files, unitTestClientTestRefs, pullRequest) {
   if (!files || files.length === 0) return true;
   if (files.some((f) => MANIFEST_RE.test(f))) return true;
-  for (const f of files) {
-    if (f === 'docs/public-route-contracts.md') return true;
-    if (!SAFE_SERVER_UNIT_RE.test(f)) return true;
-    if (unitTestClientTestRefs.has(f)) return true;
-  }
-  return false;
+  const relevant = files.filter((f) => !SAFE_SERVER_UNIT_RE.test(f) || f === 'docs/public-route-contracts.md' || unitTestClientTestRefs.has(f));
+  if (relevant.length === 0) return false;
+  return pullRequest && relevant.every((f) => f.startsWith('client/src/')) ? 'client' : true;
 }
 
 function classifyBrowser(files) {
@@ -226,7 +224,7 @@ function classifyScope({ files, mobileFiles = files, runtimeDeps, dbTestClientRe
     mobile: pullRequest ? classifyMobileForPr(mobFiles) : classifyMobile(mobFiles, runtimeDeps),
     client: classifyClient(mainFiles, runtimeDeps),
     server_db: classifyServerDb(mainFiles, dbTestClientRefs, dbClientUnresolved),
-    server_unit: classifyServerUnit(mainFiles, unitTestClientTestRefs),
+    server_unit: classifyServerUnit(mainFiles, unitTestClientTestRefs, pullRequest),
     browser: classifyBrowser(mainFiles),
   };
 }
@@ -296,7 +294,8 @@ function main() {
   const repo = process.env.REPO || '';
   let files = [];
   let mobileFiles = [];
-  if (eventName === 'pull_request') {
+  const pullRequest = ['pull_request', 'workflow_dispatch'].includes(eventName); // the second is a batch of PRs
+  if (pullRequest) {
     files = gitDiffFiles(repoRoot, `origin/${baseRef}...HEAD`);
     mobileFiles = files;
   } else if (eventName === 'push' && repo) {
@@ -306,7 +305,7 @@ function main() {
   }
   const runtimeDeps = collectRuntimeClientServerDeps(repoRoot);
   const { dbTestClientRefs, unitTestClientTestRefs, dbClientUnresolved } = collectServerClientRefs(repoRoot);
-  const result = classifyScope({ files, mobileFiles, runtimeDeps, dbTestClientRefs, unitTestClientTestRefs, dbClientUnresolved, pullRequest: eventName === 'pull_request' });
+  const result = classifyScope({ files, mobileFiles, runtimeDeps, dbTestClientRefs, unitTestClientTestRefs, dbClientUnresolved, pullRequest });
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(result).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
   }

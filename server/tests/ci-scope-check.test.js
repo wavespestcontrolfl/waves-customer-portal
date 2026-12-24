@@ -175,6 +175,19 @@ describe('ci-scope-check', () => {
     }).server_db).toBe(true);
   });
 
+  describe('server unit tests on a pull request', () => {
+    const unit = (files, pullRequest = true) => classifyScope({ files, runtimeDeps, ...serverRefs, pullRequest }).server_unit;
+
+    test('screen code alone needs only the suites that read it; main runs them all', () => {
+      expect(unit(['client/src/pages/admin/QuotesPage.jsx', 'docs/workflow.md'])).toBe('client');
+      expect(unit(['client/src/pages/admin/QuotesPage.jsx'], false)).toBe(true);
+    });
+
+    test.each(['server/services/rain-pass.js', 'client/public/sw.js', 'client/index.html', 'client/package.json', 'shared/x.js', 'docs/public-route-contracts.md', 'scripts/x.js'])(
+      'with %s they all run', (file) => expect(unit(['client/src/pages/admin/QuotesPage.jsx', file])).toBe(true),
+    );
+  });
+
   describe('native builds on a pull request', () => {
     const mobile = (file, pullRequest = true) => classifyScope({ files: ['client/src/App.jsx', file], runtimeDeps, ...serverRefs, pullRequest }).mobile;
 

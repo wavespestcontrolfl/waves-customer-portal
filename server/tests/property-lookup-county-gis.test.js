@@ -149,6 +149,20 @@ describe('lookupCountyParcelByPoint', () => {
     expect(parcel.polygonAreaSqft).toBeGreaterThan(0);
   });
 
+  test.each([
+    ['an open pool permit', { PERMIT1_TYPE_DESC: 'SWIMMING POOL', PERMIT1_PAOSTATUS: 'O' }, true],
+    ['an open screen permit in the third slot', { PERMIT1_TYPE_DESC: 'DOCK', PERMIT1_PAOSTATUS: 'O', PERMIT3_TYPE_DESC: 'ALUMINUM SCREEN ROOM', PERMIT3_PAOSTATUS: 'O' }, true],
+    ['a pool permit the appraiser closed', { PERMIT1_TYPE_DESC: 'SWIMMING POOL', PERMIT1_PAOSTATUS: 'C' }, false],
+    ['an open permit for a new roof beside a closed pool one', { PERMIT1_TYPE_DESC: 'REROOF/ROOFING MEMBRANE', PERMIT1_PAOSTATUS: 'O', PERMIT2_TYPE_DESC: 'ALUMINUM POOL CAGE', PERMIT2_PAOSTATUS: 'C' }, false],
+    ['no permit', {}, false],
+  ])('Manatee: %s, on the parcel and on the saved record', async (_name, permits, open) => {
+    mockArcgis({ PARID: '3331410104', SITUS_ADDRESS: '1 TEST ST', SITUS_POSTAL_ZIP: '34202', ...permits });
+    const parcel = await lookupCountyParcelByPoint(PT.lat, PT.lng, { county: 'Manatee' });
+    expect(decodeURIComponent(global.fetch.mock.calls[0][0])).toContain('PERMIT1_TYPE_DESC,PERMIT1_PAOSTATUS,PERMIT2_TYPE_DESC');
+    const { attachParcelMeta } = require('../services/property-lookup/ai-property-lookup')._private;
+    expect(attachParcelMeta({}, parcel)._parcel.openPoolPermit).toBe(open);
+  });
+
   test('Manatee: an unassessed impervious figure (0 on a new build) reads as null, not 0', async () => {
     mockArcgis({
       PARID: '497325009',
