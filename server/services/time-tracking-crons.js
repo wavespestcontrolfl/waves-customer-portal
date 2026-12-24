@@ -79,6 +79,8 @@ async function sendStaffNotice(tech, { type, dedupeKey, headline, message, paylo
 async function remindToClockOut(shift, hoursIn) {
   if (hoursIn < 8) return;
   try {
+    // The evening open-visits card already said it: one card, not two (owner 2026-12-24).
+    if (await require('./tech-open-visit-nudge').toldToClockOut(shift.technician_id, etDateString(new Date()))) return;
     const delivered = await sendStaffNotice(
       { id: shift.technician_id, name: shift.tech_name, phone: shift.tech_phone },
       {

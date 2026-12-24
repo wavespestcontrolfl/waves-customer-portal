@@ -341,6 +341,42 @@ function pruneStaleDedupeRows() {
 // still serialize (an async-checked map would let both pass the check first).
 const pendingDispatches = new Map();
 
+// Codes about one phone number (dead, landline, opted out): each needs its own fix and stays its own alert.
+const ONE_NUMBER_CODES = ['21211', '21610', '21614', '30003', '30005', '30006'];
+const OUTAGE_AFTER = 3;
+const OUTAGE_HOURS = 6;
+
+const recentFailures = (hours) => db('notifications').where({ recipient_type: 'admin' })
+  .whereRaw("metadata->>'triggerKey' = 'twilio_failure'").whereRaw("created_at > now() - (? * interval '1 hour')", [hours]);
+
+async function failuresThisHour(channel) {
+  const row = await recentFailures(1).whereRaw("metadata->'payload'->>'channel' = ?", [channel])
+    .whereRaw("metadata->'payload'->>'direction' = 'outbound'")
+    .whereRaw("COALESCE(metadata->'payload'->>'errorCode', '') <> ALL(?::text[])", [ONE_NUMBER_CODES]).count('id as n').first();
+  return Number(row.n) + 1;
+}
+
+// One alert per outage (owner 2026-12-24). The third number we cannot reach within an hour opens it; every later failure
+// adds to its count without ringing, until a person marks it done or 6 hours pass. Null = this failure alerts by itself.
+async function outageAlert({ channel, direction, errorCode, status, link }) {
+  if (direction !== 'outbound' || !channel || ONE_NUMBER_CODES.includes(errorCode)) return null;
+  const prefix = `twilio-outage:${channel}:`;
+  try {
+    const open = await recentFailures(OUTAGE_HOURS).whereNull('done_at').whereRaw("metadata->>'dedupeKey' LIKE ?", [`${prefix}%`])
+      .orderBy('created_at', 'desc').first('metadata');
+    const failed = open ? 1 : await failuresThisHour(channel);
+    if (!open && failed < OUTAGE_AFTER) return null;
+    return {
+      payload: { channel, direction, status, link, outageCount: failed },
+      options: { dedupeKey: open?.metadata.dedupeKey || `${prefix}${new Date().toISOString()}`, refreshOnDedupe: true, beforePush: () => !open,
+        refreshPayload: (_row, before) => ({ payload: { outageCount: Number(before.outageCount) + 1 }, keepContent: true }) },
+    };
+  } catch (err) {
+    logger.warn(`[twilio-alerts] outage check failed (alerting by itself): ${err.code || err.name}`);
+    return null;
+  }
+}
+
 async function runAlert(dedupeKey, notification, attempt = 0) {
   const claim = await claimAlertWindow(dedupeKey);
   if (!claim.claimed) {
@@ -364,10 +400,8 @@ async function runAlert(dedupeKey, notification, attempt = 0) {
 
   let result;
   try {
-    const isLeadOnlyAlert = Boolean(notification.payload?.leadId && !notification.payload?.customerId);
-    result = isLeadOnlyAlert
-      ? await triggerNotification('twilio_failure', notification.payload, { adminOnly: true })
-      : await triggerNotification('twilio_failure', notification.payload);
+    const outage = await outageAlert(notification.payload);
+    result = await triggerNotification('twilio_failure', outage?.payload || notification.payload, ...(outage ? [outage.options] : []));
   } catch (err) {
     if (claim.owned) await releaseAlertWindow(dedupeKey, claim.claimedAt);
     throw err;

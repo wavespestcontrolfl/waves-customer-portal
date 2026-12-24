@@ -667,6 +667,15 @@ that failed, and any alert with nothing left to do (`doneWhen: 'already_done'`).
 (`estimate_accepted`: bell row plus one banner with the Win sound, no banner from 9:00 PM to 7:00 AM Eastern), and so does a
 one-tap purchase (`one_tap_purchase_completed`).
 
+One alert instead of several (owner 2026-12-24):
+- **Ad spend:** `ads-spend:<month>` holds every spend problem (the monthly cap, a campaign over its cost limit, a campaign with
+  no wins). It rings again only for a problem, or a pause outcome, it did not show yet (`metadata.itemKeys`).
+- **Texts or calls not sending:** the third number that fails within an hour opens one alert (`twilio-outage:<channel>:<time>`)
+  that counts the rest without ringing, until it is marked done or 6 hours pass. A dead number, a landline or an opt-out is not
+  an outage and stays its own alert.
+- **A technician's evening:** the open-visits card also says to clock out while the shift runs (`payload.clock_out`), and the
+  9 PM clock-out reminder then stays away.
+
 A technician's own number (owner 2026-12-24): `tech-line-call-alerts.js`, on the 2-minute missed-call sweep, sends one push per
 call nobody answered (`tech_line_call`, or `tech_line_voicemail` when the caller left a message). No card: the call is already
 listed in Messages. Nothing on the technician's day off, for a stranger who hung up within 15 seconds, or for an admin who

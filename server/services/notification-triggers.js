@@ -330,6 +330,12 @@ function twilioFailureLink(p) {
   return p.link || '/admin/communications';
 }
 
+// Several numbers failing at once (twilio-failure-alerts.js outageAlert): one row with a count.
+function buildTwilioOutageAlert(p) {
+  const noun = p.channel === 'sms' ? 'texts' : 'calls';
+  return { title: `${p.outageCount} ${noun} did not go out`, body: `Several ${noun} to different people failed. Check Twilio, then send them again.`, link: '/admin/communications' };
+}
+
 function buildTwilioFailureAlert(p) {
   const channel = String(p.channel || 'message').toUpperCase();
   const direction = p.direction ? `${p.direction} ` : '';
@@ -1150,7 +1156,7 @@ const TRIGGER_REGISTRY = {
     // payload field is built by twilio-failure-alerts.js, which still
     // sanitizes provider error text before it gets here.
     allowContactDetails: true,
-    build: buildTwilioFailureAlert,
+    build: (p) => (p.outageCount ? buildTwilioOutageAlert(p) : buildTwilioFailureAlert(p)),
   },
   // Owner ruling 2026-12-01 ("build all", Waves Admin Control Tower):
   // Owner-only business card spend alerts (Plaid-staged Spark 6646 + Business Debit 3965)

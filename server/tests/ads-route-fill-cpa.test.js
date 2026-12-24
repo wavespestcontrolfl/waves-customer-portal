@@ -354,12 +354,12 @@ describe('route-fill-cpa integer-cent math, $500 early warning, and persistent l
     const res = await routeFillCpa.evaluateCpaGuard(conn, PEST, { now: NOW });
     expect(res).toMatchObject({ tripped: false, qualifiedLeads: 1, wonCustomers: 0, earlyZeroWinWarning: true });
 
-    await routeFillCpa.notifyEarlyZeroWinWarning(PEST, res, NOW);
+    await require('../services/ads/portfolio-spend-watch').notifyPortfolioSpend({ error: 'unreadable' }, { now: NOW, issues: [routeFillCpa.zeroWinIssue(PEST)] });
     expect(mockNotifyAdmin).toHaveBeenCalledWith(
       'lead',
       'Leads — Route Fill ad spent 500 with no wins',
       expect.stringContaining('500 dollars with no won customers'),
-      expect.objectContaining({ bell: true, dedupeKey: 'ads-route-fill:cpa-warn-500:c-pest:2026-12', link: '/admin/ppc?tab=route-fill' }),
+      expect.objectContaining({ bell: true, dedupeKey: 'ads-spend:2026-12', link: '/admin/ppc?tab=route-fill' }),
     );
   });
 });
