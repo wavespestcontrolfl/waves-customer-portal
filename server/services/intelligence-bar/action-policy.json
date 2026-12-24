@@ -1653,7 +1653,7 @@
     "kind": "read",
     "role": "admin",
     "approval": null,
-    "scope": "broad"
+    "scope": "record"
   },
   "offer_choices": {
     "module": "choice-tools.js",

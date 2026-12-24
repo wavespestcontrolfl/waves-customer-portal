@@ -744,7 +744,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       ...(Number.isInteger(threadSeqRef.current) ? { thread_seq: threadSeqRef.current } : {}),
       ...(threadReopenedRef.current ? { thread_reopened: true } : {}),
     } : {}),
-    pageData: { ...ibPageData, route: location.pathname, search: location.search, ...about },
+    // A question about something else (an alert from the bell) leaves the page out: the page's customer is not its subject.
+    pageData: about || { ...ibPageData, route: location.pathname, search: location.search },
     ...(attachments.length
       ? { images: attachments.map(({ mediaType, data: d }) => ({ mediaType, data: d })) }
       : {}),

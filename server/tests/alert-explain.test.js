@@ -52,9 +52,9 @@ test('an alert nothing can check is cannot_tell, never yes', async () => {
   expect((await explainAlert({ alertId: ID })).still_true.verdict).toBe('cannot_tell');
 });
 
-test('the live rule decides: settled is no with its reason, not settled is yes', async () => {
+test('the live rule decides: settled is no with its reason, not settled is never yes', async () => {
   relevance.classify.mockReturnValue({});
-  expect((await explainAlert({ alertId: ID })).still_true.verdict).toBe('yes');
+  expect((await explainAlert({ alertId: ID })).still_true.verdict).toBe('not_settled');
   relevance.judge.mockReturnValue({ reason: 'Visit was moved' });
   expect((await explainAlert({ alertId: ID })).still_true).toEqual({ verdict: 'no', because: 'Visit was moved' });
 });
@@ -70,6 +70,23 @@ test('live records that could not be read are cannot_tell', async () => {
 test('a closed alert says why it closed', async () => {
   mockRow = row({ done_at: '2026-12-21T12:00:00Z', resolution: 'Visit is closed' });
   expect((await explainAlert({ alertId: ID })).still_true).toMatchObject({ verdict: 'no', because: 'Visit is closed' });
+});
+
+test('an alert that left the list for its age is checked again, not called over', async () => {
+  for (const done_by of ['retention', 'quiet-72h']) {
+    mockRow = row({ done_at: '2026-12-21T12:00:00Z', done_by, resolution: 'No new activity for 3 days' });
+    expect((await explainAlert({ alertId: ID })).still_true).toMatchObject({ verdict: 'cannot_tell', closed_for_age: expect.any(String) });
+  }
+  relevance.classify.mockReturnValue({});
+  expect((await explainAlert({ alertId: ID })).still_true.verdict).toBe('not_settled');
+});
+
+test("a question about one customer reads only that customer's alerts", async () => {
+  openAlertRows.mockResolvedValue([row({ who: 'Sam Rivera' }), row({ id: 'n1' })]);
+  expect((await explainAlert({ customerId: 'c1', words: 'zebra' })).about.customer.name).toBe('Sam Rivera');
+  expect(await explainAlert({ customerId: 'c2' })).toEqual({ error: 'No open alert is about this customer.' });
+  expect(await explainAlert({ customerId: 'c2', alertId: ID })).toEqual({ error: 'That alert is not about this customer.' });
+  expect(await explainAlert({ customerId: 'c1', alertId: 'live:overdue' })).toEqual({ error: 'That alert is not about this customer.' });
 });
 
 test('the record it names comes with its state now', async () => {

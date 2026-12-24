@@ -53,7 +53,8 @@ it('asks about that alert by id, never by its words, and closes the bell', async
   await screen.findByText('A card was declined.');
   const [sent] = queries();
   expect(sent.prompt).toBe('What is this alert?');
-  expect(sent.pageData.alert_id).toBe(ID);
+  // Only the alert: the page behind the bell may be another customer's.
+  expect(sent.pageData).toEqual({ alert_id: ID });
   expect(JSON.stringify(sent)).not.toContain('cancel every visit');
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Explain' })).toBeNull());
 });
