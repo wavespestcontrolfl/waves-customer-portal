@@ -25,8 +25,7 @@ import { ProductPhotoById } from '../ProductPhoto';
 import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
-import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
-import { WavesFace } from '../WavesIcons';
+import { UiSurface, ActionFeedback, Button, Field, Input, SearchInput, Select, Textarea, cn } from '../ui';
 import { HeaderMetaLines, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
@@ -1017,13 +1016,16 @@ export function RecoveredCompletion({ submission }) {
   );
 }
 
-export function ChoiceSection({ title, action, columns = 2, children }) {
+// `quietTitle`: the choices speak for themselves, so the title is for screen readers only.
+export function ChoiceSection({ title, action, columns = 2, quietTitle = false, children }) {
   return (
-    <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">{title}</h3>
-        {action}
-      </div>
+    <section className={cn('tech-visit-choice-section', quietTitle && 'tech-visit-choice-section--quiet')}>
+      {quietTitle ? <h3 className="sr-only">{title}</h3> : (
+        <div className="tech-visit-section-head">
+          <h3 className="tech-visit-section-title">{title}</h3>
+          {action}
+        </div>
+      )}
       <div className={cn('tech-visit-tile-grid', `tech-visit-tile-grid--${columns}`)}>{children}</div>
     </section>
   );
@@ -1075,9 +1077,8 @@ export function VisitNote({
   );
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title"><label htmlFor={noteId}>Tell me about the visit</label></h3>
-      </div>
+      {/* The box's own placeholder asks for the note, so its title is for screen readers only (owner 2026-12-24). */}
+      <h3 className="sr-only"><label htmlFor={noteId}>Tell me about the visit</label></h3>
       <div className={cn('tech-visit-note-row', micInside && 'tech-visit-note-row--inside')}>
         {micInside ? (
           // The mic sits in the text area's own corner, so photos in the box (children) never run under it.
@@ -1224,20 +1225,20 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
 // `onPendingChange`, `error`.
 // Search-only before typing (owner rulings 2026-10-12 & 2026-12-19): no pre-listed
 // tip chips above the search box; section heading is "Tips".
-function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, onPick }) {
-  const input = (
-    <Input
-      className={quiet ? 'tech-visit-control !pl-10 !pr-10' : 'tech-visit-control !pr-10'}
-      type="search"
-      aria-label={quiet ? 'Search tips' : undefined}
-      value={query}
-      disabled={locked}
-      onChange={(e) => onQuery(e.target.value)}
-    />
+// A search bar that says its own section's title and shows its mic (Tips, Blog post; owner 2026-12-24).
+export function TitledSearchBar({ title, label, value, locked, serviceId, onChange }) {
+  return (
+    <div className="tech-product-bar" data-own-mic="true">
+      <SearchInput density="touch" className="tech-product-bar-search" aria-label={label} restHint={title} disabled={locked} value={value} onChange={(e) => onChange(e.target.value)} />
+      <DictationButton onAppend={onChange} size={40} title={label} disabled={locked} uploadServiceId={serviceId} />
+    </div>
   );
+}
+
+function TipBrowsePanel({ library, query, q, results, serviceId, locked, onQuery, onPick }) {
   return (
     <>
-      {quiet ? <div className="ui-field tech-visit-field relative"><WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
+      <TitledSearchBar title="Tips" label="Search tips" value={query} locked={locked} serviceId={serviceId} onChange={onQuery} />
       <div className="tech-visit-tip-list">
         {results.map((tip) => (
           <TipOption key={tip.id} tip={tip} library={library} pressed={false} locked={locked} onPick={onPick} />
@@ -1272,21 +1273,19 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
   );
   const picked = tipId ? everyTip.find((tip) => tip.id === tipId) : null;
   const results = q ? rankTechTips(everyTip, q) : [];
-  const hasPick = Boolean(tipId || customTip.trim());
   const writingOwn = Boolean((allowCustom && writing) || customTip);
-  const headNote = hasPick ? '1 picked' : (quiet ? '' : 'Pick 1 (optional)');
   return (
     <section className="tech-visit-choice-section" aria-label="Tips" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
-      <div className="tech-visit-section-head">
+      {/* The search bar carries the title until a tip is picked. */}
+      <div className={picked ? 'tech-visit-section-head' : 'sr-only'}>
         <h3 className="tech-visit-section-title">Tips</h3>
-        {headNote && <span className="tech-visit-muted">{headNote}</span>}
       </div>
       {picked ? (
         <div className="tech-visit-tip-list">
           <TipOption tip={picked} library={library} pressed locked={locked} onPick={onPick} fullCopy />
         </div>
       ) : (
-        <TipBrowsePanel library={library} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} />
+        <TipBrowsePanel library={library} query={query} q={q} results={results} serviceId={mic?.serviceId} locked={locked} onQuery={setQuery} onPick={onPick} />
       )}
       <TipFooterControls
         picked={picked}

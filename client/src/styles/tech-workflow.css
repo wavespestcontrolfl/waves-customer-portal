@@ -187,6 +187,7 @@
 .tech-visit-tile-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tech-visit-tile-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .tech-visit-choice-section { margin-bottom: 12px; }
+.tech-visit-choice-section--quiet { margin-top: 12px; }
 .tech-visit-choice-section .tech-visit-tile-grid { margin-bottom: 0; }
 .tech-visit-amount-block { margin-bottom: 8px; }
 /* Fast Complete: the visit note leads the sheet, mic beside a multi-line box. */
@@ -411,6 +412,17 @@
 .tech-product-search { position: relative; flex-shrink: 0; padding: 2px 18px 0; }
 /* Inline product search in the Products section: no dialog gutter; the results list sits under it. */
 .tech-product-search--inline { padding: 0; margin-top: 8px; }
+/* The bar holds the section's title and buttons as well as the search (ProductsHead.jsx). */
+.tech-product-bar { display: flex; align-items: center; padding-right: 4px; border: 1px solid var(--tech-border-strong); border-radius: var(--tech-control-radius); background: var(--tech-input-bg); }
+.tech-product-bar:focus-within:has(input:focus) { outline: 2px solid var(--tech-focus); outline-offset: -1px; }
+/* Room for the mic a tapped search bar draws inside itself (FocusedBoxMic.jsx). */
+.tech-product-bar:not([data-own-mic]) .tech-product-bar-search input.ui-control:focus { padding-right: 44px !important; }
+.tech-product-bar > .tech-product-bar-search { flex: 1; }
+.tech-product-bar .tech-product-bar-search input.ui-control { padding-right: 8px !important; border: 0; background: transparent !important; box-shadow: none; outline: none; }
+.tech-product-bar > .tech-visit-head-actions { flex-shrink: 0; flex-wrap: nowrap; align-items: center; }
+.tech-product-bar .ui-action.tech-visit-action:not([aria-pressed='true']) { border-color: transparent; background: transparent; }
+.tech-product-bar .tech-product-bar-note { margin: 0; padding-right: 8px; white-space: nowrap; }
+.tech-product-bar:focus-within .tech-product-bar-note { display: none; }
 /* About five rows (56px each) and a half, so a longer list shows it scrolls; the list scrolls inside itself. */
 .tech-product-search--inline .tech-product-inline-results { margin-top: 8px; max-height: 308px; overflow-y: auto; overscroll-behavior: contain; }
 .tech-product-picker-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding: 10px 18px 12px; }

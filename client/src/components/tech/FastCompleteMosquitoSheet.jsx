@@ -13,6 +13,7 @@ import React, { useCallback, useId, useState } from 'react';
 import { amountText, categoryLabel, productUnits } from '../../lib/fast-complete-products';
 import { MOSQUITO_SHORT_FORM, WATER_CHOICES, isCounted, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, tankGallons } from '../../lib/mosquito-short-form';
 import { AmountEntry, OtherProductButton, ProductTileButton, useProductPicker } from './FastCompleteParts';
+import ProductsHead from './ProductsHead';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { ProductPhotoById } from '../ProductPhoto';
 import { Button, Input } from '../ui';
@@ -112,11 +113,7 @@ function ProductsSection({ products, form, fromYard, yardSqft, locked, picker, s
   const offersEdit = !editing && ((has('tank') && fromYard) || has('dunk'));
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Products used</h3>
-        {rows.some((row) => row.kind !== 'other') && <span className="tech-visit-muted">Mosquito protocol</span>}
-      </div>
-      {picker.inlineSearch}
+      <ProductsHead search={picker.inlineSearch} note={rows.some((row) => row.kind !== 'other') && 'Mosquito protocol'} />
       <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
         {rows.map((row) => (
           <ProductTileButton key={row.productId} row={row} detail={tileDetail(row, form)} off={!row.active} added={row.kind === 'other' && row.active} ariaProps={{ 'aria-pressed': row.active }} disabled={locked} onClick={() => updateRow(row.productId, { active: !row.active })} />

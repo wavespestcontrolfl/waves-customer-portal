@@ -49,9 +49,7 @@ export function FollowUpVisitCard({ meta, followUpVisit, disabled }) {
           <span className="tech-followup-queued-date">{`Booked · ${formatETDateOnly(visit.date, VISIT_DAY)}`}</span>
           <span className="tech-visit-muted">{visit.line}</span>
         </div>
-      ) : (
-        <p className="tech-visit-muted">Book a re-service or another visit for this customer. Best times come from the route.</p>
-      )}
+      ) : null}
       {status.state === 'failed' && <p className="tech-followup-err" role="alert">{status.message}</p>}
       <div>
         <Button type="button" variant="secondary" className="tech-visit-action tech-followup-add" disabled={disabled || status.state === 'reading'} onClick={() => setOpen(true)}>

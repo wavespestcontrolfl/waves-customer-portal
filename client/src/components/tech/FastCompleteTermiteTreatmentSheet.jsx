@@ -26,6 +26,7 @@ import {
   rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, trenchSize, withSoilMix,
 } from '../../lib/termite-short-form';
 import { AmountEntry, OtherProductButton, ProductTileButton, useProductPicker } from './FastCompleteParts';
+import ProductsHead from './ProductsHead';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Button, Input } from '../ui';
 
@@ -186,11 +187,7 @@ function ProductsSection({ products, work, locked, picker }) {
   const { rows, active, updateRow, removeRow } = products;
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Products used</h3>
-        {rows.some((row) => !row.added) && <span className="tech-visit-muted">Termite protocol</span>}
-      </div>
-      {picker.inlineSearch}
+      <ProductsHead search={picker.inlineSearch} note={rows.some((row) => !row.added) && 'Termite protocol'} />
       <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
         {rows.map((row) => (
           <ProductTileButton key={row.productId} row={row} detail={tileDetail(row)} off={!row.active} added={row.added && row.active} ariaProps={{ 'aria-pressed': row.active }} disabled={locked} onClick={() => updateRow(row.productId, { active: !row.active })} />

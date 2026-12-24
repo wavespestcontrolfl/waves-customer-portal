@@ -9,13 +9,12 @@
 // submit it shares with the re-service sheet.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  PROMISE_MARKS, STILL_LEFT_MAX, currentMark, promiseCountLabel, promiseSourceLabel, toggledMarks,
+  PROMISE_MARKS, STILL_LEFT_MAX, currentMark, promiseSourceLabel, toggledMarks,
 } from '../schedule/PromiseCheck';
-import { Chip, ChoiceSection } from './FastCompleteParts';
+import { Chip, ChoiceSection, TitledSearchBar } from './FastCompleteParts';
 import { blogPostPath, useBlogPostSearch } from '../schedule/BlogPostPicker';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
-import { WavesFace } from '../WavesIcons';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import NoteBoxPhotos from '../schedule/NoteBoxPhotos';
 import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction, specialtyFindingActionConflict } from '../../lib/service-completion-presets';
@@ -48,7 +47,7 @@ export function CustomerHomeSection({ value, locked, onChange, title = 'Customer
     ? ALL_CUSTOMER_HOME_CHOICES
     : CUSTOMER_HOME_CHOICES;
   return (
-    <ChoiceSection title={title} columns={1}>
+    <ChoiceSection title={title} columns={1} quietTitle>
       {choices.map((choice) => (
         <Chip disabled={locked} key={choice.value} label={choice.label} pressed={value === choice.value} onClick={() => onChange(choice.value)} />
       ))}
@@ -252,7 +251,7 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
 
 export function TechNoteBoxPhotos({
   serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold,
-  nudgeText = null, captionPresets = [], inlineCaptions,
+  captionPresets = [], inlineCaptions,
 }) {
   const [describing, setDescribing] = useState(false);
   const [savingCounts, setSavingCounts] = useState({});
@@ -291,7 +290,7 @@ export function TechNoteBoxPhotos({
         savingKeys={inlineCaptions ? savingCounts : null} palette={NOTE_PHOTO_PALETTE}
         dictationServiceId={serviceId} addLockedWhileEditing onAdd={onAdd} onEditingChange={setDescribing}
         onDescribeWithAi={aiDraft.onDescribeWithAi} describing={aiDraft.describing} describeError={aiDraft.describeError}
-        nudgeText={nudgeText} captionPresets={captionPresets}
+        captionPresets={captionPresets}
         onCaption={(index, caption) => {
           const photo = photos[index];
           return change(photo, { method: 'PATCH', body: JSON.stringify({ caption }) }, (list, answer) => list.map((each) => (
@@ -387,16 +386,17 @@ function BlogPostOption({ post, pressed = false, locked, onPick }) {
 // `quiet` (the lawn sheet): no "Search the Waves blog" label and no "Pick 1
 // (optional)" hint; the box keeps its name as an aria-label and the section keeps
 // the hint as its aria-description.
-export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false }) {
+export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false, serviceId }) {
   // The search's coverage and "Suggest a post" belong to the office form only
   // (owner 2026-10-03: the tech screen is going away and new work goes to the
   // admin UI), so this sheet keeps the plain list it had.
   const { query, setQuery, results, status } = useBlogPostSearch(search);
   return (
     <section className="tech-visit-choice-section" aria-label="Blog post" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
-      <div className="tech-visit-section-head">
+      {/* The search bar carries the title until a post is picked. */}
+      <div className={value ? 'tech-visit-section-head' : 'sr-only'}>
         <h3 className="tech-visit-section-title">Blog post</h3>
-        {(!quiet || value) && <span className="tech-visit-muted">{value ? (pairedFromTip ? 'Paired from tip' : '1 picked') : 'Pick 1 (optional)'}</span>}
+        {value && pairedFromTip && <span className="tech-visit-muted">Paired from tip</span>}
       </div>
       {value ? (
         <>
@@ -409,16 +409,7 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
         </>
       ) : (
         <>
-          {quiet ? (
-            <div className="ui-field tech-visit-field relative">
-              <WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" />
-              <Input className="tech-visit-control !pl-10 !pr-10" type="search" aria-label="Search the Waves blog" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
-            </div>
-          ) : (
-            <Field label="Search the Waves blog" className="tech-visit-field">
-              <Input className="tech-visit-control !pr-10" type="search" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
-            </Field>
-          )}
+          <TitledSearchBar title="Blog post" label="Search the Waves blog" value={query} locked={locked} serviceId={serviceId} onChange={setQuery} />
           <div className="tech-visit-tip-list">
             {results.map((post) => <BlogPostOption key={post.id} post={post} locked={locked} onPick={() => onChange(post)} />)}
             {status === 'searching' && <p className="tech-visit-muted">Searching…</p>}
@@ -436,10 +427,7 @@ export function PromisesSection({ promises, total, marks, locked, onChange }) {
   const setMark = (promise, mark) => onChange(toggledMarks(marks, promise, mark));
   return (
     <section className="tech-visit-choice-section" aria-label="Promises we made">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Promises we made</h3>
-        <span className="tech-visit-muted">{promiseCountLabel(promises.length, total)}</span>
-      </div>
+      <h3 className="sr-only">Promises we made</h3>
       {promises.map((promise) => {
         const entry = currentMark(marks, promise);
         return (
@@ -471,7 +459,6 @@ export function PromisesSection({ promises, total, marks, locked, onChange }) {
           </div>
         );
       })}
-      <p className="tech-visit-muted">Promises left unmarked stay open and stay out of the report.</p>
     </section>
   );
 }

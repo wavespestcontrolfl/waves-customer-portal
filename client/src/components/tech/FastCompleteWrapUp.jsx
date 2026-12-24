@@ -258,7 +258,8 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       nextVisit,
       willReview,
       suppression,
-      hint,
+      // The routine send needs no words; a paused scheduler or a time the tech picked still says so.
+      hint: choice.reviewTiming === 'auto' && review.preview?.schedulerEnabled === true ? '' : hint,
       notice,
       // No pay-link row where the text carries no pay link.
       willInvoice: billing.willInvoice && !noPayLink, canSkipCardCharge: billing.canSkipCardCharge, activeCardHold: billing.activeCardHold, showPayLink: wrapUpShowPayLink({ billing, noPayLink, choice, isAdmin }),
@@ -307,7 +308,6 @@ function AdjustTimeRow({ value, onChange }) {
     <div className="tech-wrapup-block">
       <label htmlFor={id} className="tech-product-editor-label">Adjust time on site (minutes)</label>
       <Input id={id} className="tech-visit-control" type="number" inputMode="numeric" min="1" max="720" step="1" value={value} placeholder="Use timer" onChange={(e) => onChange(e.target.value)} />
-      <p className="tech-visit-muted">Overrides the running timer in the recorded duration. Leave blank to record the timer.</p>
     </div>
   );
 }
@@ -318,7 +318,6 @@ function ReentryBlock({ stepper }) {
   return (
     <div className="tech-wrapup-block">
       <span className="tech-product-editor-label">Re-entry countdown</span>
-      <p className="tech-visit-muted">What the customer&apos;s report counts down before treated areas are ready.</p>
       {seeds.exteriorMinutes > 0 && (
         <ReentryRow label="Exterior (dry-down)" step={REENTRY_STEPS.exterior} value={stepper.ext ?? seeds.exteriorMinutes} onStep={stepper.stepExt} />
       )}
@@ -394,7 +393,7 @@ function ReviewTiming({ choice, set, hint }) {
           onChange={(e) => set('reviewCustomAt')(e.target.value)}
         />
       )}
-      <p className="tech-visit-muted">{hint}</p>
+      {hint && <p className="tech-visit-muted">{hint}</p>}
     </div>
   );
 }
@@ -471,9 +470,7 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, showPayLink, canSkipCardCharge, activeCardHold, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request, confirmDialog } = wrapUp.view;
   return (
     <section className="tech-visit-choice-section tech-wrapup" aria-label="Wrap-up">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Wrap-up</h3>
-      </div>
+      <h3 className="sr-only">Wrap-up</h3>
       {payerBanner && <p className="tech-visit-status--warn" role="status">{payerBanner}</p>}
       <Visit1TrappingPrompt prompt={visit1TrappingPrompt} />
       {wrapUp.isAdmin && <AdjustTimeRow value={choice.adjusted} onChange={set('adjusted')} />}
@@ -486,8 +483,6 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
         isAdmin={wrapUp.isAdmin}
         onChange={set('skipCardCharge')}
       />
-      <Toggle checked={choice.sendSms} onChange={set('sendSms')}>Send completion text</Toggle>
-      {showPayLink && <PayLinkRow checked={choice.includePayLink} onChange={set('includePayLink')} />}
       <Toggle checked={willReview} disabled={!!suppression} onChange={setReview}>
         {reviewLabel}
       </Toggle>

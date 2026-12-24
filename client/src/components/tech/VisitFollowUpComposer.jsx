@@ -157,7 +157,7 @@ function ReviewComposerSlot({ compactReview, meta, state, reviewHint, disabled, 
   }
   return (
     <div className="tech-wrapup-compact-row">
-      <span className="tech-visit-muted">{reviewHint || 'Automatic review timing'}</span>
+      {reviewHint && <span className="tech-visit-muted">{reviewHint}</span>}
       <Button
         type="button"
         variant="secondary"

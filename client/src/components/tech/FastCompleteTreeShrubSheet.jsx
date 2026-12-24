@@ -67,6 +67,7 @@ import {
   visitChangedSinceSchedule, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
+import ProductsHead from './ProductsHead';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
@@ -927,11 +928,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
   };
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Products used</h3>
-        {rows.some((row) => !row.added) && <span className="tech-visit-muted">{protocolLabel(ctx.visit?.scheduledDate)}</span>}
-      </div>
-      {inlineSearch}
+      <ProductsHead search={inlineSearch} note={rows.some((row) => !row.added) && protocolLabel(ctx.visit?.scheduledDate)} />
       {sectionWarnings.map((warning) => (
         <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
       ))}

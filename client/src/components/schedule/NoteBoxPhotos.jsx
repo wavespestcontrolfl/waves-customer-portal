@@ -166,10 +166,9 @@ function PhotoListGrid({ photos, inlineCaptions, disabled, savingKeys, palette, 
   );
 }
 
-function photoActionHint(count, editing, inlineCaptions, nudgeText) {
-  if (editing) return null;
-  if (count === 0) return nudgeText ? { testId: 'photo-nudge-hint', text: nudgeText } : null;
-  return { testId: null, text: inlineCaptions ? 'Tap photo to zoom · type caption below' : 'Tap a photo to describe it' };
+function photoActionHint(count, editing, inlineCaptions) {
+  if (editing || count === 0) return null;
+  return inlineCaptions ? 'Tap photo to zoom · type caption below' : 'Tap a photo to describe it';
 }
 
 export default function NoteBoxPhotos({
@@ -190,7 +189,6 @@ export default function NoteBoxPhotos({
   summaryLabel,
   onSummary,
   onAddSummaryToNotes,
-  nudgeText = null,
   captionPresets = [],
 }) {
   // The open description: which photo, and a session count that remounts
@@ -280,7 +278,6 @@ export default function NoteBoxPhotos({
         onAdd={onAdd}
         onDescribeWithAi={onDescribeWithAi}
         describing={describing}
-        nudgeText={nudgeText}
       />
       {describeError && <div style={{ fontSize: 14, color: palette.danger }}>{describeError}</div>}
 
@@ -534,11 +531,11 @@ function PhotoSummary({ summary, label, disabled, palette, button, onSummary, on
 
 // The notes box's photo actions: Add photo (up to the visit's limit),
 // "Describe with AI" once there are photos, and the tap-to-describe hint.
-function PhotoActions({ count, max, disabled, editing, inlineCaptions, addLocked, button, palette, onAdd, onDescribeWithAi, describing, nudgeText = null }) {
+function PhotoActions({ count, max, disabled, editing, inlineCaptions, addLocked, button, palette, onAdd, onDescribeWithAi, describing }) {
   const limited = Number.isFinite(max);
   const addOff = disabled || addLocked || (limited && count >= max);
   const describeOff = disabled || describing;
-  const hint = photoActionHint(count, editing, inlineCaptions, nudgeText);
+  const hint = photoActionHint(count, editing, inlineCaptions);
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
       <button type="button" onClick={onAdd} disabled={addOff} style={{ ...button, opacity: addOff ? 0.5 : 1 }}>
@@ -556,8 +553,8 @@ function PhotoActions({ count, max, disabled, editing, inlineCaptions, addLocked
         </button>
       )}
       {hint && (
-        <span data-testid={hint.testId || undefined} style={{ fontSize: 14, lineHeight: 1.4, color: palette.muted }}>
-          {hint.text}
+        <span style={{ fontSize: 14, lineHeight: 1.4, color: palette.muted }}>
+          {hint}
         </span>
       )}
     </div>

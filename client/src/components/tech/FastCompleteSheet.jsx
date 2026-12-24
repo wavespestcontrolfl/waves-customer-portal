@@ -106,9 +106,10 @@ import {
   canAdjustTimeOnSite, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf,
   recentCustomerCommsFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
-import { resolveVisitPhotoPrompt } from '../../lib/service-photo-presets';
+import { resolveVisitPhotoPresets } from '../../lib/service-photo-presets';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { customerMessagesFromContext } from './CustomerMessages';
+import ProductsHead from './ProductsHead';
 import ProductsSummary from './ProductsSummary';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
@@ -2777,6 +2778,7 @@ function VisitTipAndBlogSection({ tips, blog, form, setCustomTip, tipBlog, locke
       {(blog.available || form.blogPost) && (
         <BlogPostSection
           quiet
+          serviceId={mic?.serviceId}
           search={blog.search}
           value={form.blogPost}
           pairedFromTip={Boolean(tipBlog.pairedPostId && form.blogPost?.id === tipBlog.pairedPostId)}
@@ -2800,7 +2802,7 @@ function VisitStep({
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
   const onSiteSince = onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt);
-  const photoPrompt = useMemo(() => resolveVisitPhotoPrompt(service, ctx, form), [service, ctx, form]);
+  const photoPresets = useMemo(() => resolveVisitPhotoPresets(service, ctx, form), [service, ctx, form]);
   const [editAmounts, setEditAmounts] = useState(() => Boolean(ctx.protocolSeeded));
   const [productsOpen, setProductsOpen] = useState(() => Boolean(ctx.protocolSeeded || ctx.pickerProducts?.length));
   useEffect(() => {
@@ -2869,7 +2871,7 @@ function VisitStep({
                 onChanged={onPhotosChanged}
                 onRetry={onPhotosChanged}
                 onHold={onPhotoHold}
-                nudgeText={photoPrompt.nudgeText} captionPresets={photoPrompt.presets} inlineCaptions={diagUi.active}
+                captionPresets={photoPresets} inlineCaptions={diagUi.active}
               />
             ) : null}
           </VisitNote>
@@ -2965,15 +2967,11 @@ function ProductsSection({
   );
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Products used</h3>
-        {/* The report flow folds the products back into one line. */}
-        <span className="tech-visit-head-actions">
-          {editAmountsButton}
-          {onCollapse && <Button type="button" variant="ghost" className="tech-visit-action" onClick={onCollapse}>Hide</Button>}
-        </span>
-      </div>
-      {search}
+      {/* The report flow folds the products back into one line. */}
+      <ProductsHead search={search}>
+        {editAmountsButton}
+        {onCollapse && <Button type="button" variant="ghost" className="tech-visit-action" onClick={onCollapse}>Hide</Button>}
+      </ProductsHead>
       <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />
       <ProductSizingControls rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={scaleRows} />
       <div className={classic ? 'tech-visit-tile-grid' : 'tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines'}>

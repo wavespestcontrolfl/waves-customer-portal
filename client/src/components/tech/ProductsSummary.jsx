@@ -4,6 +4,7 @@
 // with its amount on the right, the tank on its own line, and a label limit marked above them. Edit opens the tiles.
 import React from 'react';
 import { Button } from '../ui';
+import ProductsHead from './ProductsHead';
 import { amountText, hasAmount } from '../../lib/fast-complete-products';
 
 function ProductLines({ active, badge }) {
@@ -25,11 +26,9 @@ function ProductLines({ active, badge }) {
 export default function ProductsSummary({ active, locked, onOpen, search, taurusNote = null, sizing = null }) {
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Products</h3>
+      <ProductsHead search={search}>
         <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded={false} disabled={locked} onClick={onOpen}>Edit</Button>
-      </div>
-      {search}
+      </ProductsHead>
       {taurusNote && <p className="tech-brief-warning" role="status">{taurusNote}</p>}
       {sizing?.topchoiceNote && <p className="tech-brief-warning" role="status">{sizing.topchoiceNote}</p>}
       <ProductLines active={active} badge={sizing?.badge} />

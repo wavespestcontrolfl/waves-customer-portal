@@ -66,6 +66,7 @@ import {
   VisitBody, SheetHeader, VisitNote, isSendableRateUnit, toggleInSet, useProductPicker, visitChangedSinceSchedule, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
+import ProductsHead from './ProductsHead';
 import {
   NoteProductsFill, ProductHeardLines, VoiceFillReview, useLawnVoiceFill, useNoteClip,
 } from './FastCompleteVoiceFill';
@@ -790,11 +791,7 @@ function ProductsSection({ ctx, form, products, locked, fullForm, other, popover
   const hint = ctx.lastVisit ? 'Tap what you applied' : 'Add what you applied';
   return (
     <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Products used</h3>
-        <span className="tech-visit-muted">{hint}</span>
-      </div>
-      {search}
+      <ProductsHead search={search} note={hint} />
       {!rows.length && !ctx.weedMixes.length && <p className="tech-visit-muted">No earlier lawn visit products on record. Add what you applied.</p>}
       <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
         {ctx.weedMixes.map((mix) => <WeedMixTile key={mixKeyOf(mix.items)} mix={mix} rows={rows} locked={locked} onAdd={() => products.addMix(mix)} onRemove={removeRow} />)}
