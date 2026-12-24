@@ -107,6 +107,8 @@ try { ({ chromium } = require('playwright')); } catch { chromium = null; }
 const SELECTORS = Object.freeze({
   oktaIdentifier: 'input[name="identifier"]',
   searchResult: '.product-item a.name',
+  // Walked live 12-24: each result shows its own item number ("13752", "13752-IPS").
+  resultFor: (sku) => `.product-item:has(.item-number-format:text-is(${JSON.stringify(sku)})) a.name`,
   brandItemNumber: 'div.brand-itemnumber',
   formBrandItemNumber: 'form#addToCartForm input[name="brandItemNumber"]',
   formStoreId: 'form#addToCartForm input[name="storeId"]',
@@ -561,12 +563,12 @@ async function restoreBranch(run) {
 async function openProduct(run, line) {
   const { page, evidence } = run;
   await openPage(run, URLS.search(line.sku));
-  const links = await Promise.all((await shownAll(page, SELECTORS.searchResult)).map((hit) => hit.getAttribute('href').catch(() => null)));
-  // A short number also finds other products (ST2000, live 12-23: four). A product link starts with its item number, and
-  // checkProduct still proves the number on the page it opens.
-  const own = links.length > 1 ? links.filter((link) => String(link).toLowerCase().includes(`/${line.sku.toLowerCase()}-`)) : links;
-  if (own.length !== 1 || !own[0]) throw new RefusedError('sku_not_found', `SiteOne search for item ${line.sku} shows ${links.length} result(s), ${own.length} of them this item`, evidence);
-  const href = own[0];
+  const hits = await shownAll(page, SELECTORS.searchResult);
+  // A short number also finds other products (ST2000, live 12-23: four), and one number can start another (13752 and
+  // 13752-IPS). checkProduct still proves the number on the page it opens.
+  const own = hits.length > 1 ? await shownAll(page, SELECTORS.resultFor(line.sku)) : hits;
+  const href = own.length === 1 ? await own[0].getAttribute('href').catch(() => null) : null;
+  if (!href) throw new RefusedError('sku_not_found', `SiteOne search for item ${line.sku} shows ${hits.length} result(s), ${own.length} of them this item`, evidence);
   const target = parseUrl(href, BASE);
   if (!target || target.origin !== BASE) throw new RefusedError('page_unrecognized', 'SiteOne search result leaves siteone.com', evidence);
   await openPage(run, target.toString());

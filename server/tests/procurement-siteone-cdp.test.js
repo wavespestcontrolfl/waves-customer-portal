@@ -162,7 +162,9 @@ function screens(w) {
       if (w.addBehavior === 'extraRow') w.cart.push({ sku: 'OTHER-1', qty: 1, entry: 'X1' });
     } })],
   };
-  const search = { [S.searchResult]: (w.searchLinks || Array(w.searchHits).fill(`/p/${w.url.split('text=')[1] || SKU}`)).map((href) => el({ attrs: { href } })) };
+  const asked = w.url.split('text=')[1] || SKU;
+  const hits = (w.searchShows || Array(w.searchHits).fill([asked, `/p/${asked}`])).map(([number, href]) => ({ number, hit: el({ attrs: { href } }) }));
+  const search = { [S.searchResult]: hits.map(({ hit }) => hit), [S.resultFor(asked)]: hits.filter(({ number }) => number === asked).map(({ hit }) => hit) };
   const store = { [S.accountNode]: cart[S.accountNode], ...Object.fromEntries(['9', '238'].map((id) => [S.makeMyStore(id), [el({ name: `make-my-branch ${id}`, onClick: () => { if (!w.branchStuck) w.sessionStore = id; } })]])) };
   const okta = { [S.oktaIdentifier]: [el({ name: 'okta-identifier', value: w.identifierValue })] };
   const byPath = { '/en/cart': cart, '/en/checkout/multi/siteOne-checkout': checkout, '/en/checkout/multi/order-summary/view': review, '/en/search': search, '/en/store/9': store, '/en/store/238': store, [`/p/${sku}`]: product, [`/${sku}-the-item/p/${sku}`]: product };
@@ -338,12 +340,13 @@ test('search that does not show exactly one result refuses sku_not_found', async
   expect((await run({ searchHits: 2 })).error.refuse).toBe('sku_not_found');
 });
 
-test('a search that also finds other products opens the one whose link starts with the item number', async () => {
-  const links = (own) => ({ searchLinks: ['/std-18333-golf-cups/p/300948', ...own] });
-  const { w, result } = await run(links([`/${SKU}-the-item/p/${SKU}`]));
+test('a search that also finds other products opens the one that shows exactly the item number', async () => {
+  // Live 12-24: 13752 also finds 13752-IPS, whose link starts with the same number.
+  const shows = (own) => ({ searchShows: [['STD-18333', '/std-18333-golf-cups/p/300948'], [`${SKU}-IPS`, `/${SKU}-ips-pvc-cement/p/396236`], ...own] });
+  const { w, result } = await run(shows([[SKU, `/${SKU}-the-item/p/${SKU}`]]));
   expect(result.externalOrderNumber).toBe('7700123');
   expect(w.gotos.filter((url) => url.includes('/p/'))).toEqual([`https://www.siteone.com/${SKU}-the-item/p/${SKU}`]);
-  expect((await run(links(['/std-9-other/p/9']))).error.refuse).toBe('sku_not_found');
+  expect((await run(shows([]))).error.refuse).toBe('sku_not_found');
 });
 
 test('a line SiteOne did not take out the first time is taken out the second time', async () => {
@@ -356,6 +359,8 @@ test('a line SiteOne did not take out the first time is taken out the second tim
 test('storeId mismatch refuses store_mismatch', async () => {
   const { w, error } = await run({ formStore: '104' });
   expect(error.refuse).toBe('store_mismatch');
+  // Live 12-24: SiteOne shows a product this branch does not have at the next branch that does. The office reads that.
+  expect(require('../services/procurement/cart-stop').whyWords(error.refuse)).toBe('Not at this branch');
   expect(w.clicks).not.toContain('add-to-cart');
   expectSafe(w);
 });
