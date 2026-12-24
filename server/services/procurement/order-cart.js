@@ -92,19 +92,23 @@ async function buildOrderCart({ now = new Date() } = {}) {
 }
 
 const amount = (n, unit) => `${Number(Number(n).toFixed(2))} ${unitLabel(unit)}`;
+// What booked visits still lack once each list has had its share of the stock and what is on its way. The low-stock list's own
+// shortage is its reorder mark, not a visit.
+const visitGap = (item) => (item.reasons?.includes('low_stock') ? Math.max(0, item.needQty - item.onHand - (item.onOrder || 0)) : item.shortQty);
 // Booked visits take more than there is and what is on its way. Anything else is only running low.
-const forVisits = (item) => item.needQty > item.onHand + (item.onOrder || 0);
+const forVisits = (item) => item.visitShort > 0;
 const noteOf = (item) => {
   const left = item.onHand > 0 ? `${amount(item.onHand, item.unit)} left` : 'Out of stock';
-  return forVisits(item) ? `${left}, booked visits need ${amount(item.needQty, item.unit)}` : left;
+  // The visits have taken all there is and is coming, so what they need is that and the gap: a list with enough is not in `needQty`.
+  return forVisits(item) ? `${left}, booked visits need ${amount(item.onHand + (item.onOrder || 0) + item.visitShort, item.unit)}` : left;
 };
 
 // The week's lists are per technician; the cart buys once, so what each list buys of a product adds up.
 function suggestedItems(groups) {
   const merged = new Map();
-  for (const item of groups.flatMap((group) => group.items).filter((i) => i.packs !== 0 && i.buyQty > 0)) {
+  for (const item of groups.flatMap((group) => group.items).filter((i) => i.packs !== 0 && i.buyQty > 0).map((i) => ({ ...i, visitShort: visitGap(i) }))) {
     const had = merged.get(String(item.productId));
-    merged.set(String(item.productId), had ? { ...had, shortQty: had.shortQty + item.shortQty, buyQty: had.buyQty + item.buyQty, needQty: had.needQty + item.needQty } : item);
+    merged.set(String(item.productId), had ? { ...had, shortQty: had.shortQty + item.shortQty, buyQty: had.buyQty + item.buyQty, needQty: had.needQty + item.needQty, visitShort: had.visitShort + item.visitShort } : item);
   }
   return [...merged.values()];
 }
@@ -156,4 +160,4 @@ async function currentCartSuggestions({ now = new Date() } = {}) {
   return { readAt, refreshing: Boolean(value && running), low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }
 
-module.exports = { counterStoresFor, isCounterStore, readCartLines, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems, forVisits };
+module.exports = { counterStoresFor, isCounterStore, readCartLines, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems, forVisits, noteOf };

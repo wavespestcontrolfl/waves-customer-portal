@@ -166,11 +166,11 @@ postgres('truck day', () => {
   test('a store is a stop only while an order bought there waits, never for one that ships, is received or was called off', async () => {
     const tag = randomUUID(); // a store name is unique, and another suite may hold one like it
     const stores = async () => (await truckDay({ technicianId: sam, conn: trx, now })).pickups.map((store) => store.name).filter((name) => name.endsWith(tag));
-    const ordered = async (vendor, status, evidence = {}) => {
+    const ordered = async (vendor, status, evidence = {}, { ledger = { status: 'placed', placed_at: now }, metadata = {} } = {}) => {
       const vendorId = await insert('vendors', { name: `${vendor} ${tag}`, website: 'store.example.com', active: true });
       const productId = await insert('products_catalog', { name: `Synthetic ${randomUUID()}`, active: true, category: 'Synthetic', inventory_unit: 'oz' });
-      const requestId = await insert('product_restock_requests', { product_id: productId, status, source: 'admin_order_screen', requested_quantity: 1, unit: 'oz' });
-      await insert('vendor_orders', { restock_request_id: requestId, vendor_id: vendorId, adapter: 'synthetic', status: 'placed', placed_at: now, evidence: JSON.stringify(evidence) });
+      const requestId = await insert('product_restock_requests', { product_id: productId, status, source: 'admin_order_screen', requested_quantity: 1, unit: 'oz', metadata: JSON.stringify(metadata) });
+      await insert('vendor_orders', { restock_request_id: requestId, vendor_id: vendorId, adapter: 'synthetic', ...ledger, evidence: JSON.stringify(evidence) });
     };
     await ordered('Sticker Shop', 'ordered');
     await ordered('Home Depot', 'received');
@@ -178,6 +178,12 @@ postgres('truck day', () => {
     expect(await stores()).toEqual([]);
     await ordered('SiteOne', 'ordered');
     expect(await stores()).toEqual([`SiteOne ${tag}`]);
+    // An automatic order that never went out is no stop, until staff place it by hand.
+    const failed = { status: 'failed', placed_at: null };
+    await ordered('Lowes', 'ordered', {}, { ledger: failed });
+    expect(await stores()).toEqual([`SiteOne ${tag}`]);
+    await ordered('Tractor Supply', 'ordered', {}, { ledger: failed, metadata: { lastManualAction: { action: 'mark_ordered' } } });
+    expect(await stores()).toEqual([`SiteOne ${tag}`, `Tractor Supply ${tag}`]);
   });
 
   test('a later day has its own visits, without the gas and pickups of the next route; a past day is the next route', async () => {

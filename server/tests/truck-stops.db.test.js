@@ -9,6 +9,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/calendar-reminders-geo', () => ({ ...jest.requireActual('../services/calendar-reminders-geo'), resolveReminderPin: jest.fn() }));
 const { resolveReminderPin } = require('../services/calendar-reminders-geo');
 const { addStop, addedStops, stopAhead, gasFor, siteOneStop } = require('../services/truck-stops');
+const { loadRouteDay } = require('../services/truck-stop-plan');
 const { MONTH_LIMIT } = require('../services/gas-stations');
 const { loadDayBlocks } = require('../services/scheduling/day-blocks');
 
@@ -82,6 +83,41 @@ postgres('stops added to a day', () => {
     // Saturday hours are seasonal: closed at both for now.
     for (const stopKey of ['siteone:9', 'siteone:238']) await expect(add({ stopKey, date: '2031-03-08' })).rejects.toThrow('closed that day');
     expect(await trx('calendar_reminders').where({ assigned_to_id: sam })).toHaveLength(0);
+  });
+
+  describe('while a day is under way', () => {
+    // 10:05 on the day itself.
+    const during = new Date('2031-03-05T15:05:00Z');
+    test('a visit under way with no pin, or a finished one with no end time, is refused, not skipped', async () => {
+      await visit(sam, EAST, '13:00');
+      const open = await visit(sam, null, '10:00', { status: 'on_site', arrived_at: '2031-03-05T15:00:00Z', estimated_duration_minutes: 120 });
+      await expect(add({ now: during })).rejects.toThrow('no map location');
+      await trx('scheduled_services').where({ id: open }).update({ status: 'completed', ...EAST });
+      await expect(add({ now: during })).rejects.toThrow('no end time');
+    });
+
+    test('nothing goes in before the visit under way is done', async () => {
+      await visit(sam, WEST, '15:00');
+      await visit(sam, EAST, '10:00', { status: 'on_site', arrived_at: '2031-03-05T15:00:00Z', estimated_duration_minutes: 120 });
+      expect(minutes((await add({ now: during })).time)).toBeGreaterThanOrEqual(12 * 60);
+    });
+  });
+
+  test('a slot a customer is holding counts as a visit until the hold runs out', async () => {
+    const held = await visit(sam, EAST, '10:00', { reservation_expires_at: '2099-01-01T00:00:00Z' });
+    await trx('scheduled_services').where({ id: held }).update({ customer_id: null });
+    const read = () => loadRouteDay({ technicianId: sam, date, now, conn: trx });
+    expect((await read()).stops.map((stop) => stop.id)).toEqual([held]);
+    await trx('scheduled_services').where({ id: held }).update({ reservation_expires_at: '2001-01-01T00:00:00Z' });
+    await expect(read()).rejects.toThrow('No visits left that day.');
+  });
+
+  test('a measured property is read before its visit is timed', async () => {
+    const sizing = jest.spyOn(require('../services/property-sizing-sync'), 'attachPropertySizing');
+    const id = await visit(sam, EAST, '10:00');
+    await loadRouteDay({ technicianId: sam, date, now, conn: trx });
+    expect(sizing.mock.calls[0][1].map((row) => row.id)).toEqual([id]);
+    sizing.mockRestore();
   });
 
   test('the same stop is added once, can be added again after Remove, and others see only who has the store', async () => {

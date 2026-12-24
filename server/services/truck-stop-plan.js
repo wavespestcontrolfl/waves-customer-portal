@@ -8,55 +8,54 @@ const arrivalRoute = require('./scheduling/arrival-route');
 const { dayStopsQuery, guardedCoordSelects } = require('./scheduling/day-stops');
 const { loadDayBlocks } = require('./scheduling/day-blocks');
 const { loadTechStartPoint } = require('./scheduling/tech-start-point');
+const { bookedVisitOrLiveHoldByRealClock } = require('./scheduling/reservation-occupancy');
+const { resolveTechRampMinutes } = require('./scheduling/tech-ramp');
 const { dayDepartureMinutes } = require('./scheduling/departure-time');
 const { effectiveWindowRange, simulateArrivalRoute } = require('./route-reorder-window-fit');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
-const { TERMINAL_ROW_STATUSES } = require('./visit-context/statuses');
-const { etDateString, etParts } = require('../utils/datetime-et');
+const propertySizing = require('./property-sizing-sync');
 
 const STOP_MINUTES = 15;
 const ERRAND = '__errand__';
-const UNDER_WAY = ['en_route', 'on_site'];
 
 function stopError(message, status = 409) {
   return Object.assign(new Error(message), { status, statusCode: status, isOperational: true });
 }
 
-const hasPin = (row) => Number.isFinite(parseFloat(row?.lat)) && Number.isFinite(parseFloat(row?.lng)) && Number(row.lat) !== 0;
-const finishedAt = (row) => Date.parse(row.completed_at || row.check_out_time || row.actual_end_time || '') || 0;
-const pointOf = (row) => ({ lat: Number(row.lat), lng: Number(row.lng) });
+// Why scheduling would not say where the van starts from.
+function refusal(cause) {
+  if (cause?.code === 'no_pin') return cause.startPoint ? 'The start point has no map location.' : 'A visit that day has no map location.';
+  if (cause?.code === 'completed_no_time') return 'A finished visit has no end time.';
+  return 'More than one visit is under way.';
+}
 
-// Where the van is free from and when: the visit under way, else the last one finished today, else its start point.
-async function departure({ rows, technicianId, home, date, now, conn }) {
-  const leaves = await dayDepartureMinutes(conn);
-  if (date !== etDateString(now)) return { origin: home, startMin: leaves };
-  const { hour, minute } = etParts(now);
-  const nowMin = hour * 60 + minute;
-  const underWay = rows.find((row) => UNDER_WAY.includes(row.status) && hasPin(row));
-  const last = rows.filter((row) => row.status === 'completed' && hasPin(row)).sort((a, b) => finishedAt(b) - finishedAt(a))[0];
-  if (underWay) {
-    const stamps = await arrivalRoute.loadActiveStop(conn, rows, technicianId) || {};
-    return { origin: pointOf(underWay), startMin: arrivalRoute.activeStopFreeAt(underWay, stamps, last || home, date, nowMin, underWay.ramp_extra_minutes) };
-  }
-  return last ? { origin: pointOf(last), startMin: nowMin } : { origin: home, startMin: Math.max(leaves, nowMin) };
+// The rows scheduling plans a day with (arrival-route.js loadSavedRouteContext): booked visits and slots a customer is holding now,
+// each with its property's measurements, which its job length comes from.
+async function readRows({ technicianId, date, conn }) {
+  const rows = await dayStopsQuery(conn, {
+    dateStr: date, technicianId, excludeStatuses: NOT_A_ROUTE_STOP_STATUSES, includeTechRamp: true,
+    select: [...arrivalRoute.COLUMNS.map((column) => `scheduled_services.${column}`), ...guardedCoordSelects(conn), ...arrivalRoute.CUSTOMER_PREMISE_ALIASES],
+  }).where(bookedVisitOrLiveHoldByRealClock);
+  await propertySizing.attachPropertySizing(conn, rows);
+  return rows.map((row) => (row.customer_id ? { ...row, reservation_expires_at: null } : row));
 }
 
 /** The technician's day still to do, as the route simulation reads it. */
 async function loadRouteDay({ technicianId, date, now = new Date(), conn = db }) {
-  const [rows, blocks, home] = await Promise.all([
-    dayStopsQuery(conn, {
-      dateStr: date, technicianId, excludeStatuses: NOT_A_ROUTE_STOP_STATUSES, includeTechRamp: true,
-      select: [...arrivalRoute.COLUMNS.map((column) => `scheduled_services.${column}`), ...guardedCoordSelects(conn), ...arrivalRoute.CUSTOMER_PREMISE_ALIASES],
-    }).whereNotNull('scheduled_services.customer_id'),
+  const [rows, blocks, home, leaves, rampExtraMinutes] = await Promise.all([
+    readRows({ technicianId, date, conn }),
     loadDayBlocks(conn, { date, technicianId }),
     loadTechStartPoint(conn, technicianId),
+    dayDepartureMinutes(conn),
+    resolveTechRampMinutes(conn, technicianId),
   ]);
-  const { origin, startMin } = await departure({ rows, technicianId, home, date, now, conn });
-  const left = rows.filter((row) => !TERMINAL_ROW_STATUSES.includes(row.status) && row.status !== 'completed' && !UNDER_WAY.includes(row.status));
-  if (!left.length && !rows.some((row) => UNDER_WAY.includes(row.status))) throw stopError('No visits left that day.');
-  const stops = arrivalRoute.groupRouteStops(left);
-  if (!stops) throw stopError('A visit that day has no map location.');
-  return { stops, origin, home, startMin, blocks: arrivalRoute.blockedIntervalsFor(blocks, technicianId) };
+  if (!rows.some((row) => row.status !== 'completed')) throw stopError('No visits left that day.');
+  const activeStop = await arrivalRoute.loadActiveStop(conn, rows, technicianId);
+  const fail = {};
+  const from = arrivalRoute.resolvePlacementOrigin({ date, now, home, activeStop, rampExtraMinutes }, false, leaves, null, rows, fail);
+  const stops = from && arrivalRoute.groupRouteStops(from.pending);
+  if (!stops) throw stopError(refusal(from ? { code: 'no_pin' } : fail.cause));
+  return { stops, origin: { lat: Number(from.origin.lat), lng: Number(from.origin.lng) }, home, startMin: from.startMin, blocks: arrivalRoute.blockedIntervalsFor(blocks, technicianId) };
 }
 
 const rangeOf = (stop) => stop.arrivalRange || effectiveWindowRange(stop);

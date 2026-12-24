@@ -133,4 +133,18 @@ const SKIP = !process.env.DATABASE_URL;
     // Visits outrun an empty shelf; with 100 on hand only the spare is missing.
     expect([0, 100].map((onHand) => forVisits(suggestedItems([...week(onHand).values()])[0]))).toEqual([true, false]);
   });
+
+  test('two technicians sharing a product: a shortage for the second one\'s visits counts, with what all the visits need', () => {
+    const { planGroups } = require('../services/procurement/weekly-buy-list');
+    const { suggestedItems, forVisits, noteOf } = require('../services/procurement/order-cart');
+    const group = (firstAt) => ({ demand: new Map([['p1', { qty: 8, unit: 'fl_oz', reasons: new Set(['lawn_plan']) }]]), firstAt, unitProblems: new Set(), mixMissing: new Set(), extra: new Set(), lawnMismatch: new Set() });
+    const [item] = suggestedItems([...planGroups({
+      techs: new Map([['a', { name: 'Alex Sample' }], ['b', { name: 'Sam Sample' }]]),
+      products: new Map([['p1', { id: 'p1', name: 'Synthetic Liquid', unit: 'fl_oz', onHand: 10, onOrder: 0, hold: false, picked: null, pack: { pack: 128 }, countOrder: false, packLabel: '1 gal', price: 100, packCents: 10000, floorKey: null, catalogRow: {}, pricingRows: [] }]]),
+      groups: new Map([['a', group('2026-12-07')], ['b', group('2026-12-08')]]),
+    }).values()]);
+    expect(item).toMatchObject({ onHand: 10, shortQty: 6 });
+    expect(forVisits(item)).toBe(true);
+    expect(noteOf(item)).toBe('10 fl oz left, booked visits need 16 fl oz');
+  });
 });
