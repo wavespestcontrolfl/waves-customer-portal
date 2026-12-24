@@ -70,7 +70,7 @@ afterEach(() => {
 });
 
 const tapSignAndSend = () => {
-  fireEvent.change(document.querySelector('#create-project-wdo_inspection-wdo_finding'), { target: { value: 'No visible signs of WDO observed' } });
+  fireEvent.click(screen.getByRole('button', { name: 'None visible' }));
   fireEvent.click(screen.getByRole('button', { name: 'Sign and send report' }));
 };
 const fee = () => document.querySelector('#create-project-wdo_inspection-inspection_fee');

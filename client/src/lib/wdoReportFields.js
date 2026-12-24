@@ -31,8 +31,15 @@ export const WDO_SECTION4_TREATMENT_KEYS = new Set([
   "treatment_notice_location",
 ]);
 
+// The Section 2 descriptions are asked only after "Visible evidence". One that already holds text stays in view,
+// so it can be read or cleared.
+const SECTION_TWO_KEYS = new Set(["live_wdo", "wdo_evidence", "wdo_damage"]);
+
 export function isWdoFieldVisible(projectType, fieldKey, findings = {}) {
   if (projectType !== "wdo_inspection") return true;
+  if (SECTION_TWO_KEYS.has(fieldKey)) {
+    return Boolean(String(findings[fieldKey] || "").trim()) || /^visible/i.test(String(findings.wdo_finding || "").trim());
+  }
   if (!WDO_SECTION4_TREATMENT_KEYS.has(fieldKey)) return true;
   const treated = String(findings?.treated_at_inspection || "").trim().toLowerCase() === "yes";
   if (!treated) return false;

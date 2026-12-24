@@ -6,7 +6,11 @@ import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import { computePretreatChemistry } from '../../lib/termitePretreatRates';
 import { Button, Input, Select, Textarea, cn } from '../ui';
 import { inputStyles } from '../ui/Input';
+import { Camera, ImagePlus } from 'lucide-react';
 import DictationButton from './DictationButton';
+import PhotoPickButton from './PhotoPickButton';
+import { TapTools } from './TapBar';
+import '../../styles/tech-workflow.css';
 
 // Append a dictated chunk to an existing field value with a single space.
 function appendDictation(current, chunk) {
@@ -24,14 +28,24 @@ const CHIP_OFF = 'border-zinc-300 bg-white text-zinc-900';
 const MIC_SPOT = 'absolute right-2 flex items-center';
 const MIC = { size: 30 };
 
-// A text box with the microphone inside it. `micDisabled` stops the microphone, not the typing.
-export function DictationTextarea({ dictationContext, micDisabled, onDictate, ...rest }) {
+const IN_BOX = '!h-11 !min-h-0 !w-11 shrink-0 !p-0';
+
+// A longer text box. Its microphone, and the camera and photo library when it takes `photos` ({ onPick(files),
+// disabled }), are inside it and show once it is tapped (owner 2026-12-24). `micDisabled` stops the microphone only.
+export function DictationTextarea({ dictationContext, micDisabled, onDictate, photos, ...rest }) {
+  const [talking, setTalking] = useState(false);
   return (
-    <div className="relative">
-      <Textarea density="touch" data-own-mic="true" className="!pr-12" {...rest} />
-      <div className={cn(MIC_SPOT, 'bottom-2')}>
-        <DictationButton {...MIC} dictationContext={dictationContext} disabled={micDisabled} onAppend={onDictate} />
-      </div>
+    <div className="tech-tap relative" data-own-mic="true">
+      <Textarea density="touch" className="block focus:!pb-16" {...rest} />
+      <TapTools busy={talking} className="absolute bottom-2 right-2 items-center gap-2">
+        {photos && (
+          <>
+            <PhotoPickButton multiple {...photos} className={IN_BOX} label="Take a photo" camera><Camera size={20} aria-hidden="true" /></PhotoPickButton>
+            <PhotoPickButton multiple {...photos} className={IN_BOX} label="Add photos"><ImagePlus size={20} aria-hidden="true" /></PhotoPickButton>
+          </>
+        )}
+        <DictationButton size={44} dictationContext={dictationContext} disabled={micDisabled} onAppend={onDictate} onActiveChange={setTalking} />
+      </TapTools>
     </div>
   );
 }
@@ -575,7 +589,7 @@ export default function ProjectFindingFieldInput({
   onProductSelect,
   // { customerId, serviceId } of the record these findings belong to: the
   // field's mic sends it so server dictation spells that customer's name.
-  dictationContext,
+  dictationContext, photos,
 }) {
   if (field.type === 'applications') {
     return (
@@ -701,7 +715,7 @@ export default function ProjectFindingFieldInput({
     };
     const noDictationProps = noDictationInputProps(field);
     if (noDictationProps['data-no-dictation']) return <Textarea density="touch" {...box} {...noDictationProps} />;
-    return <DictationTextarea {...box} dictationContext={dictationContext} onDictate={(text) => onChange(appendDictation(value, text))} />;
+    return <DictationTextarea {...box} photos={photos} dictationContext={dictationContext} onDictate={(text) => onChange(appendDictation(value, text))} />;
   }
 
   const isDateOrTime = field.type === 'date' || field.type === 'time';

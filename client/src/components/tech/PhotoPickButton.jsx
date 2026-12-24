@@ -8,7 +8,7 @@ export default function PhotoPickButton({ label, children = label, camera = fals
   const inputRef = useRef(null);
   return (
     <>
-      <Button className={className} disabled={disabled} onClick={() => inputRef.current?.click()}>{children}</Button>
+      <Button className={className} aria-label={label} disabled={disabled} onClick={() => inputRef.current?.click()}>{children}</Button>
       <input
         ref={inputRef}
         type="file"

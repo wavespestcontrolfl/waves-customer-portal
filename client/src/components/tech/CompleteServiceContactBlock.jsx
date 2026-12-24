@@ -79,7 +79,9 @@ function visitDirections(visit, service) {
   return address && <a href={directionsHref(address, visit?.gateWaypoint || service?.gateWaypoint)} {...newTab}>{address}</a>;
 }
 
-export default function CompleteServiceContactBlock({ service = {}, visit, contact }) {
+export default function CompleteServiceContactBlock({
+  service = {}, visit, contact, showNumber = keepsClassicCompleteSheet({ ...service, serviceType: visit?.serviceType || service.serviceType }),
+}) {
   const customerId = visitCustomerId(visit, service);
   const details = resolveHeaderContact(contact, service);
   const name = visit?.customerName || service.customerName || 'Customer';
@@ -92,7 +94,7 @@ export default function CompleteServiceContactBlock({ service = {}, visit, conta
       {serviceType && <div>{profileLink(serviceType)}</div>}
       {visitDirections(visit, service)}
       <ContactActions key={`${customerId}:${details.email}`} customerId={customerId} name={name}
-        showNumber={keepsClassicCompleteSheet({ ...service, serviceType })}
+        showNumber={showNumber}
         phone={String(details.phone || '').trim()} email={String(details.email || '').trim()} />
     </div>
   );
