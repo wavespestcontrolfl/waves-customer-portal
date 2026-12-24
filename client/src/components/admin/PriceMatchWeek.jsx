@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
-import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, buttonStyles, cn } from "../ui";
+import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader } from "../ui";
 
 const money = (value) => `$${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const dollars = (value) => `$${Math.round(Number(value)).toLocaleString("en-US")}`;
@@ -75,7 +75,7 @@ function Finding({ finding, decide, busy }) {
       {best && overpaidPerUnit > 0 && (
         <p className="text-ui-body font-medium u-nums">
           {betterPrice(best)}{" "}
-          {best.url && <a className={cn(buttonStyles({ variant: "ghost" }), "px-0")} href={best.url} target="_blank" rel="noopener noreferrer">See it</a>}
+          {best.url && <a className="inline-flex min-h-11 items-center underline underline-offset-2" href={best.url} target="_blank" rel="noopener noreferrer">See it</a>}
         </p>
       )}
       {ask != null && <p className="text-ui-body font-medium u-nums">Ask Mark for {money(ask)}</p>}
