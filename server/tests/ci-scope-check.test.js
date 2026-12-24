@@ -1,3 +1,4 @@
+const fs = require('node:fs');
 const path = require('node:path');
 const {
   collectRuntimeClientServerDeps,
@@ -172,6 +173,35 @@ describe('ci-scope-check', () => {
       ...serverRefs,
       dbClientUnresolved: true,
     }).server_db).toBe(true);
+  });
+
+  describe('native builds on a pull request', () => {
+    const mobile = (file, pullRequest = true) => classifyScope({ files: ['client/src/App.jsx', file], runtimeDeps, ...serverRefs, pullRequest }).mobile;
+
+    test.each(['client/src/pages/LoginPage.jsx', 'client/index.html', 'shared/x.js', 'server/services/rain-pass.js', 'docs/a.md'])(
+      '%s builds them on main only', (file) => expect([mobile(file), mobile(file, false)]).toEqual([false, true]),
+    );
+
+    test.each([
+      'scripts/mobile/bootstrap-ios.sh', 'client/capacitor.config.json', 'client/resources/icon.png', 'client/native-shell/index.html',
+      'client/ios/App/ci_scripts/ci_post_clone.sh', 'client/package.json', 'package-lock.json', '.nvmrc', '.github/workflows/tests.yml',
+    ])('%s builds them on the PR too', (file) => expect(mobile(file)).toBe(true));
+
+    test('an unreadable diff builds them', () => {
+      expect(classifyScope({ files: [], runtimeDeps, ...serverRefs, pullRequest: true }).mobile).toBe(true);
+    });
+
+    test('the rule names every client file the bootstrap scripts use', () => {
+      const text = ['bootstrap-ios.sh', 'bootstrap-android.sh', 'ios_push.py', 'test_ios_push.py']
+        .map((name) => fs.readFileSync(path.join(REPO_ROOT, 'scripts/mobile', name), 'utf8').replace(/^\s*#.*$/gm, '')).join('\n');
+      const skip = ['src', 'public', 'node_modules', 'dist'];
+      const names = fs.readdirSync(path.join(REPO_ROOT, 'client')).filter((name) => !skip.includes(name));
+      const used = names.filter((name) => new RegExp(`(?:^|[^\\w./-]|client/)${name.replaceAll('.', '\\.')}\\b`, 'm').test(text));
+      const target = (name) => (fs.statSync(path.join(REPO_ROOT, 'client', name)).isDirectory() ? `client/${name}/x` : `client/${name}`);
+      expect(used).toEqual(expect.arrayContaining(['native-shell', 'resources', 'ios']));
+      expect(used.filter((name) => !mobile(target(name)))).toEqual([]);
+      expect(text).not.toMatch(/client\/src|\.\.\/(?:shared|server)|\bcp [^\n]*(?:src|public)\//);
+    });
   });
 
   test('scripts/mobile edits keep server_unit active for mobile-bootstrap-pinning tests', () => {

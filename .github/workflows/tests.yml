@@ -1154,7 +1154,8 @@ jobs:
           retention-days: 7
 
   native-android:
-    # `scope` reports whether the PR touches anything the mobile builds read.
+    # `scope` reports whether the PR touches anything the mobile builds read. On
+    # main it also says yes after any change to client/ or shared/.
     # Fails open: no answer still builds.
     needs: scope
     if: ${{ !cancelled() && needs.scope.outputs.mobile != 'false' }}
