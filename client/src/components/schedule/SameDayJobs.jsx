@@ -2,8 +2,10 @@
 // "Same-day jobs" on a visit (owner 2026-12-24): the customer's jobs that day, which ones share one invoice, and the
 // office's Link or Unlink. GET/POST /admin/schedule/:id/same-day-jobs. The server decides what links and who may change
 // it; a technician sees the same box without the buttons. A customer with one job that day has no box.
+// Send (POST .../send) lets the finished jobs go out while a linked one is still open. It bills and texts, so it asks first.
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
+import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { Badge, Button } from '../ui';
 import { formatTimeWindow } from './timeWindow';
 
@@ -12,11 +14,24 @@ const startLabel = (start) => formatTimeWindow(start).replace(':00', '');
 const LIGHT_BLUE = '!rounded-[10px] !border !border-solid !bg-[var(--waves-ice)] !border-[var(--waves-ice-border)] !text-[var(--waves-ocean)]';
 const usd = (value) => Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
-async function request(visitId, options) {
-  const res = await adminFetch(`/admin/schedule/${visitId}/same-day-jobs`, options);
+async function request(visitId, options, path = '') {
+  const res = await adminFetch(`/admin/schedule/${visitId}/same-day-jobs${path}`, options);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'That did not save. Try again.');
   return data.box || null;
+}
+
+// What Send does, in full, before it does it: who gets what, the amount, and what is left to bill later.
+function sendQuestion({ jobs, left, invoices, total, to, autopay, drafts }) {
+  const amount = total == null ? '' : ` (${usd(total)})`;
+  const bill = invoices === 1 ? ` and one invoice${amount}` : ` and ${invoices} invoices${amount}`;
+  return [
+    `${to || 'The customer'} gets the reports${invoices > drafts ? bill : ''} now for:\n${jobs.join('\n')}`,
+    drafts > 0 && drafts < invoices && `No text was asked for on ${drafts} of the invoices, so ${drafts === 1 ? 'it stays a draft' : 'they stay drafts'} for you to send.`,
+    drafts > 0 && drafts === invoices && `No text goes out, so ${invoices === 1 ? `the invoice${amount} stays a draft` : `the ${invoices} invoices${amount} stay drafts`} for you to send.`,
+    autopay && 'Auto Pay may charge the card on file.',
+    left.length > 0 && `Not finished, billed later:\n${left.join('\n')}`,
+  ].filter(Boolean).join('\n\n');
 }
 
 function JobRow({ job, busy, onChange }) {
@@ -57,11 +72,12 @@ function Box({ visitId, onChanged }) {
     request(visitId).then((found) => { if (live) setBox(found); }).catch(() => {});
     return () => { live = false; };
   }, [visitId]);
-  const change = async (job) => {
+  const { ask, dialog } = useAdminDialogs(box);
+  const save = async (body, path) => {
     setBusy(true);
     setError('');
     try {
-      setBox(await request(visitId, { method: 'POST', body: { jobId: job.id, linked: !job.linked, stamp: box.stamp } }));
+      setBox(await request(visitId, { method: 'POST', body: { ...body, stamp: box.stamp } }, path));
       onChanged?.();
     } catch (err) {
       setError(err.message);
@@ -69,6 +85,11 @@ function Box({ visitId, onChanged }) {
     } finally {
       setBusy(false);
     }
+  };
+  const change = (job) => save({ jobId: job.id, linked: !job.linked });
+  const send = async () => {
+    const { jobs } = box.send;
+    if (await ask(sendQuestion(box.send), { title: jobs.length === 1 ? 'Send 1 finished job?' : `Send ${jobs.length} finished jobs?`, confirmLabel: 'Send' })) await save({}, '/send');
   };
   if (!box) return null;
   return (
@@ -83,6 +104,8 @@ function Box({ visitId, onChanged }) {
           {box.total != null && <span className="u-nums">{usd(box.total)}</span>}
         </div>
       )}
+      {box.send && <Button density="comfortable" className="w-full mt-3 !min-h-11" disabled={busy} onClick={send}>Send</Button>}
+      {dialog}
       {error && <div role="alert" className="text-alert-fg" style={{ fontSize: 14, marginTop: 8 }}>{error}</div>}
     </section>
   );

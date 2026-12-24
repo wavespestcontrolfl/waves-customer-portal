@@ -250,6 +250,14 @@ describeOrSkip('the Same-day jobs box', () => {
     expect(await link('office', ids.c, true)).toMatchObject({ status: 409, body: { error: 'These jobs were already sent.' } });
   });
 
+  test('Send is for the office only, and only with something finished to send', async () => {
+    const stamp = await seenBy(ids.a);
+    expect((await call('tech', `/${ids.a}/same-day-jobs/send`, { stamp })).status).toBe(403);
+    expect((await call('office', `/${ids.a}/same-day-jobs/send`, {})).status).toBe(400);
+    expect(await call('office', `/${ids.a}/same-day-jobs/send`, { stamp })).toMatchObject({ status: 409 });
+    expect(await db('linked_day_groups').where({ customer_id: ids.customer }).first()).toBeUndefined();
+  });
+
   test('money only its own close-out settles keeps a job on its own', async () => {
     await db('scheduled_services').where({ id: ids.a }).update({ pending_setup_fee: 99 });
     expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual(['Own invoice', null, null]);
@@ -263,6 +271,21 @@ describeOrSkip('the Same-day jobs box', () => {
     await db('scheduled_services').where({ id: ids.b }).update({ estimated_price: null });
     expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Own invoice', null]);
     await db('scheduled_services').where({ id: ids.b }).update({ estimated_price: 50.5 });
+    // A paid inspection's credit is printed on its own receipt.
+    const [inspection] = await db('services').insert({ service_key: `fixture_inspection_${ids.b.slice(0, 8)}`, name: 'Fixture inspection', category: 'inspection' }).returning('id');
+    await db('scheduled_services').where({ id: ids.b }).update({ service_id: inspection.id });
+    expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Own invoice', null]);
+    // Also one known only by the name of its service kept on the visit.
+    await db('scheduled_services').where({ id: ids.b }).update({ service_id: null, service_key_snapshot: `fixture_inspection_${ids.b.slice(0, 8)}` });
+    expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Own invoice', null]);
+    await db('scheduled_services').where({ id: ids.b }).update({ service_key_snapshot: null });
+    await db('services').where({ id: inspection.id }).del();
+    // A callback is free, unless the office asked for an invoice on it: then it bills itself.
+    await db('scheduled_services').where({ id: ids.b }).update({ is_callback: true, create_invoice_on_complete: true });
+    expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Own invoice', null]);
+    await db('scheduled_services').where({ id: ids.b }).update({ create_invoice_on_complete: false });
+    expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, null, null]);
+    await db('scheduled_services').where({ id: ids.b }).update({ is_callback: false });
     // A card being saved for one appointment, not saved yet.
     await db('appointment_card_requests').insert({ customer_id: ids.customer, scheduled_service_id: ids.b, status: 'pending', token: 'fixture-linked-card' });
     expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Own invoice', null]);
