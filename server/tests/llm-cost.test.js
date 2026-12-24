@@ -221,6 +221,14 @@ describe('foldLaneCosts', () => {
     expect(out.get('call_sound_check').usd).toBeCloseTo(3, 9);
     expect(out.get('report').usd).toBeCloseTo(0.75 + 0.075, 9);
   });
+
+  test('a batch API lane is priced at half the listed rates', () => {
+    const prices = new Map([['gemini-4-hydrogen', { input: 1.5, output: 7.5, cacheRead: null, reasoning: 10 }]]);
+    const row = (laneId) => ({ lane_id: laneId, provider: 'gemini', model: 'gemini-4-hydrogen', calls: 1, usage_unknown: 0, input_tokens: 1_000_000, output_tokens: 1_000_000, reasoning_tokens: 1_000_000 });
+    const out = llmCost.foldLaneCosts([row('station_placement'), row('report')], prices);
+    expect(out.get('report').usd).toBeCloseTo(19, 9);
+    expect(out.get('station_placement').usd).toBeCloseTo(9.5, 9);
+  });
 });
 
 describe('failed calls and unknown usage', () => {

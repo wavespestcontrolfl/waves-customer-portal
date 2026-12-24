@@ -311,6 +311,9 @@ const DEFAULTS = Object.freeze({
   // MODEL_GEMINI_VISION so moving truck checks never widens spend on other photo
   // lanes. Dark behind GATE_TECH_TRUCK_PHOTO_CHECK.
   GEMINI_TRUCK_PHOTO_CHECK: 'gemini-4-carbon',
+  // Bait station placement from a county aerial photo (owner 2026-12-24): tied for best of five models on 20 homes, and
+  // the only one of the three under 1 cent a home, through the batch API. Override with MODEL_GEMINI_STATION_PLACEMENT.
+  GEMINI_STATION_PLACEMENT: 'gemini-4-hydrogen',
   // Estimate walkthrough photo AI caption drafts (estimate-walkthrough-ai.js,
   // dark behind GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI): allowlisted Gemini vision
   // only (never escalates to Carbon, Claude, or OpenAI). Override with
@@ -497,6 +500,7 @@ const GEMINI_CALL_SOUND_CHECK = process.env.MODEL_GEMINI_CALL_SOUND_CHECK || DEF
 // Payday truck photo check (services/tech-truck-photo-check.js): its own selector
 // off MODEL_GEMINI_VISION so the truck photo lane runs Gemini 4 Carbon independently.
 const GEMINI_TRUCK_PHOTO_CHECK = process.env.MODEL_GEMINI_TRUCK_PHOTO_CHECK || DEFAULTS.GEMINI_TRUCK_PHOTO_CHECK;
+const GEMINI_STATION_PLACEMENT = process.env.MODEL_GEMINI_STATION_PLACEMENT || DEFAULTS.GEMINI_STATION_PLACEMENT;
 // Estimate walkthrough photo AI caption drafts (services/estimate-walkthrough-ai.js):
 // allowlisted low-cost Gemini vision models only (never Carbon/Claude/OpenAI).
 const WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS = Object.freeze(['gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.6-flash']);
@@ -1090,6 +1094,7 @@ module.exports = {
   GEMINI_REPORT_PHOTOS,
   GEMINI_CALL_SOUND_CHECK,
   GEMINI_TRUCK_PHOTO_CHECK,
+  GEMINI_STATION_PLACEMENT,
   GEMINI_WALKTHROUGH_PHOTOS,
   WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS,
   GEMINI_PHOTO_ID_PLANT,
