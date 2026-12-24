@@ -811,7 +811,7 @@ async function verifyExtendedCompletionAnchor({ dbConn, lockedCustomer, lockedSv
     })) || 0;
   const subtotalCents = Math.round(Number(lockedInvoice.subtotal != null ? lockedInvoice.subtotal : lockedInvoice.total || 0) * 100);
   const discountCents = Math.max(0, Math.round(Number(lockedInvoice.discount_amount || 0) * 100));
-  if (!(anchor > 0) || (subtotalCents - discountCents) > Math.round((anchor + await require('./linked-day-jobs').ridersTotal(dbConn, lockedInvoice)) * 100)) {
+  if (!(anchor > 0) || (subtotalCents - discountCents) > Math.round((anchor + await require('./linked-day-jobs').ridersTotal(dbConn, lockedInvoice, { noCardRequest: true })) * 100)) {
     return { ok: false, reason: 'anchor_exceeded' };
   }
   return { ok: true, anchor };

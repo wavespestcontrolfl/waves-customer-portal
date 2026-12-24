@@ -337,13 +337,15 @@ async function billedJobs(conn, invoiceId, lock = '') {
   return rows;
 }
 
-/** Until the customer has the invoice: is one of its jobs worth less today than the invoice asks (a new price, now a free visit)? */
-async function costsLessNow(trx, dayKey, customerId, jobs) {
+/** Until the customer has the invoice: does one of its jobs cost less today than the invoice asks (a new price, now a free visit), or carry money of its own by now (a deposit, a card being saved)? */
+async function moneyChanged(trx, dayKey, customerId, jobs) {
   const [day] = await loadDays(trx, [dayKey], customerId);
-  return jobs.some(({ id }) => {
-    const job = day?.jobs.find((one) => same(one.id, id));
-    return !job || Number(jobPrice({ ...job, hold_state: null })) < Number(job.billed_amount) - 0.005;
-  });
+  for (const { id } of jobs) {
+    const billed = day?.jobs.find((one) => same(one.id, id));
+    const job = { ...billed, hold_state: null };
+    if (!billed || Number(jobPrice(job)) < Number(billed.billed_amount) - 0.005 || await carriesOwnMoney(trx, job)) return true;
+  }
+  return false;
 }
 
 /**
@@ -354,12 +356,15 @@ async function assertSharedBill(trx, invoice) {
   const group = invoice.id && await trx('linked_day_jobs as j').join('linked_day_groups as g', 'g.id', 'j.group_id').where({ 'j.invoice_id': invoice.id })
     .first('g.status', trx.raw("to_char(g.service_date, 'YYYY-MM-DD') as day"));
   if (!group) return;
+  // A deposit taken for any of the jobs is settled before money moves, as for the one job of an ordinary invoice.
+  const { assertInvoiceDepositSettlementReady } = require('./estimate-deposits');
+  for (const job of await billedJobs(trx, invoice.id)) await assertInvoiceDepositSettlementReady(trx, { id: invoice.id, customer_id: invoice.customer_id, scheduled_service_id: job.id });
   // The customer first, then the jobs: a payer can be set on either.
   await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
   const jobs = await billedJobs(trx, invoice.id, 'for update of s');
   const payers = [];
   for (const job of jobs) payers.push((await require('./payer').resolveForInvoice({ database: trx, customerId: invoice.customer_id, scheduledServiceId: job.id, throwOnError: true })).payerId);
-  if (payers.some(Boolean) || jobs.some((job) => !job.owed) || (group.status !== 'sent' && await costsLessNow(trx, group.day, invoice.customer_id, jobs))) throw refuse(409, 'shared_bill_changed', 'A job on this invoice was changed after the invoice was made. Void it, and the jobs are billed again as they are now.');
+  if (payers.some(Boolean) || jobs.some((job) => !job.owed) || (group.status !== 'sent' && await moneyChanged(trx, group.day, invoice.customer_id, jobs))) throw refuse(409, 'shared_bill_changed', 'A job on this invoice was changed after the invoice was made. Void it, and the jobs are billed again as they are now.');
   for (const job of jobs) await require('./call-billing-payer-guard').assertSelfPayVisitNotBillingHeld(trx, job.id, false, logger);
 }
 
@@ -367,11 +372,14 @@ async function assertSharedBill(trx, invoice) {
  * What the invoice bills for the customer's other linked jobs, each at its own accepted price as frozen when the
  * invoice was made. The accepted-price cap of the job the invoice belongs to is that much higher. Nothing once a job on
  * it has changed, and never on a card saved for one appointment (`oneCardOneJob`): that consent is for its own amount.
+ * `noCardRequest`: where a job whose card was asked for is never charged to the default card, none on the invoice may be one.
  */
-async function ridersTotal(conn, invoice, { oneCardOneJob = false } = {}) {
+async function ridersTotal(conn, invoice, { oneCardOneJob = false, noCardRequest = false } = {}) {
   if (oneCardOneJob || !invoice?.id || !invoice.scheduled_service_id) return 0;
   if ((await billedJobs(conn, invoice.id)).some((job) => !job.owed)) return 0;
-  const row = await conn('linked_day_jobs').where({ invoice_id: invoice.id }).whereNot({ scheduled_service_id: invoice.scheduled_service_id })
+  const riders = () => conn('linked_day_jobs').where({ invoice_id: invoice.id }).whereNot({ scheduled_service_id: invoice.scheduled_service_id });
+  if (noCardRequest && await conn('appointment_card_requests').whereIn('scheduled_service_id', riders().select('scheduled_service_id')).first('id')) return 0;
+  const row = await riders()
     .sum({ total: 'amount' }).first();
   return Number(row?.total) || 0;
 }

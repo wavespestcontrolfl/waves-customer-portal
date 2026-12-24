@@ -381,6 +381,57 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     expect(upload.mock.calls.map(([input]) => Boolean(input.knex))).toEqual([true, false]);
   });
 
+  test('a deposit or a card request on another job of the bill: nothing is taken for it automatically', async () => {
+    const bill = await billedNotCharged();
+    const { assertSharedBill, ridersTotal } = require('../services/linked-day-jobs');
+    const asked = () => mockPg.transaction((trx) => assertSharedBill(trx, bill));
+    await expect(asked()).resolves.toBeUndefined();
+    const [estimate] = await mockPg('estimates').insert({ customer_id: f.customerId, status: 'accepted' }).returning('id');
+    await mockPg('scheduled_services').where({ id: f.jobs[1] }).update({ source_estimate_id: estimate.id });
+    const [deposit] = await mockPg('estimate_deposits').insert({ estimate_id: estimate.id, amount: 25, status: 'received', stripe_payment_intent_id: `pi_fixture_${randomUUID()}` }).returning('id');
+    await expect(asked()).rejects.toMatchObject({ code: 'DEPOSIT_RECONCILIATION_REQUIRED' });
+    await mockPg('estimate_deposits').where({ id: deposit.id }).del();
+    await expect(asked()).resolves.toBeUndefined();
+    const [request] = await mockPg('appointment_card_requests').insert({ scheduled_service_id: f.jobs[1], customer_id: f.customerId, status: 'pending', token: randomUUID() }).returning('id');
+    expect([await ridersTotal(mockPg, bill, { noCardRequest: true }), await ridersTotal(mockPg, bill)]).toEqual([0, 100.5]);
+    await expect(asked()).rejects.toMatchObject({ code: 'shared_bill_changed' });
+    await mockPg('appointment_card_requests').where({ id: request.id }).del();
+    await mockPg('scheduled_services').where({ id: f.jobs[1] }).update({ source_estimate_id: null });
+    await mockPg('estimates').where({ id: estimate.id }).del();
+  });
+
+  test('a second tap with other details is refused, not answered as saved', async () => {
+    const key = randomUUID();
+    await close(0, key);
+    expect(await close(0, key)).toMatchObject({ status: 200, body: { linkedHold: true } });
+    expect(await close(0, key, { customerRecap: 'Another recap.' })).toMatchObject({ status: 409, body: { code: 'completion_resume_payload_mismatch' } });
+  });
+
+  test('a Tree & Shrub job with photos is scored once, when it is closed, and goes out with the others', async () => {
+    const { scoreAndStoreTreeShrubAssessment: score } = require('../services/tree-shrub-assessment');
+    score.mockClear();
+    require('../services/service-photos').uploadServicePhotoDataUrls.mockReset().mockResolvedValue({ uploaded: 2, uniqueUploaded: 2, failed: 0,
+      photos: [0, 1].map((i) => ({ id: randomUUID(), s3_key: `fixture/${i}.jpg`, sort_order: i })) });
+    await mockPg('scheduled_services').where({ id: f.jobs[1] }).update({ service_type: 'Tree & Shrub Care' });
+    const photo = (name) => ({ data: `data:image/jpeg;base64,${Buffer.from(name).toString('base64')}`, name });
+    await close(0); await close(1, randomUUID(), { completionPhotos: [photo('one'), photo('two')] }); await close(2);
+    expect(score).toHaveBeenCalledTimes(1);
+    const { id: recordId } = await mockPg('service_records').where({ scheduled_service_id: f.jobs[1] }).first('id');
+    await mockPg('service_photos').insert([0, 1].map((i) => ({ service_record_id: recordId, photo_type: 'after', s3_key: `fixture/${i}.jpg`, sort_order: i })));
+    await sweep();
+    expect(await group()).toMatchObject({ status: 'sent', last_error: null });
+    expect(score).toHaveBeenCalledTimes(1);
+  });
+
+  test('a first-visit referral reward is looked at for every job, once they go out', async () => {
+    const { creditReferralOnFirstService: credit } = require('../services/referral-engine');
+    credit.mockClear();
+    await close(0); await close(1); await close(2);
+    expect(credit).not.toHaveBeenCalled();
+    await sweep();
+    expect(credit.mock.calls.map(([input]) => input.serviceId).sort()).toEqual([...f.jobs].sort());
+  });
+
   test('the list never shows a visit or a report that is no longer this customer\'s', async () => {
     await close(0); await close(1); await close(2); await sweep();
     expect((await listOf()).services).toHaveLength(3);

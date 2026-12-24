@@ -11,7 +11,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const LinkedDayJobs = require('./linked-day-jobs');
-const { withoutPhotoBytes, releaseCompletionAttemptForResume } = require('./completion-attempts');
+const { withoutPhotoBytes, releaseCompletionAttemptForResume, hashCompletionRequest, resumeHashMatches } = require('./completion-attempts');
 const { etDateString } = require('../utils/datetime-et');
 
 /**
@@ -22,6 +22,8 @@ const { etDateString } = require('../utils/datetime-et');
  * `free` = the office made the job free while it waited: this run bills nothing for it (`noBill`), but still tells the customer.
  * `photosFirst` = the saved close-out keeps no photo bytes, so the photos are stored with the record (`photosDone`); one of
  * a linked job that fails is tried once more after it, as an ordinary close's is, and never stops the technician.
+ * `scoresPhotos` = the photos are scored once, when the job is closed: not again when it is billed or sent.
+ * `referralLater` = a customer's first-visit reward is looked at when each job goes out, a rider's too.
  * `quiet` = no bill, charge or customer message from this run; hold() sets it, with `held`, when it holds the job.
  */
 function runOf(linked, packetEffects, packetRecords = false) {
@@ -34,6 +36,9 @@ function runOf(linked, packetEffects, packetRecords = false) {
     get noBill() { return this.quiet || this.free === true; },
     get photosFirst() { return packetRecords || Boolean(this.day); },
     photosDone(result) { return !(this.day && result.failed > 0); },
+    scoresPhotos: (photos) => Array.isArray(photos) && photos.length > 0 && (!linked || role === 'hold'),
+    photosHash: (packet) => packet?.verifiedTreeShrubPhotosHash || null, // none: the stored photos are scored
+    get referralLater() { return packetEffects || this.held; },
     noReportEmail: packetEffects || role === 'hold',
     bills: role === 'bill',
     rides: role === 'rider',
@@ -94,9 +99,15 @@ async function closed(run, { svc, attempt, payload }) {
   return { status: 200, body: { ...payload, completionSmsStatus: 'waiting_linked_jobs', linkedHold: true } };
 }
 
-/** The answer to a second tap on a held job: it is saved, and nothing runs again. Null when the job is not held. */
-async function heldReply(conn, serviceId) {
-  const job = await conn('linked_day_jobs').where({ scheduled_service_id: serviceId }).whereNotNull('submission').first('service_record_id');
+/**
+ * The answer to a second tap on a held job: it is saved, and nothing runs again. Other details than the saved ones are
+ * refused in the words an ordinary close uses. Null when the job is not held.
+ */
+async function heldReply(conn, serviceId, submittedBody) {
+  const job = await conn('linked_day_jobs').where({ scheduled_service_id: serviceId }).whereNotNull('submission').first('service_record_id', 'request_hash');
+  if (job && !resumeHashMatches(job.request_hash, hashCompletionRequest(submittedBody))) {
+    return { action: 'conflict', status: 409, payload: { error: 'Service completion has committed with a different completion payload.', code: 'completion_resume_payload_mismatch', serviceRecordId: job.service_record_id } };
+  }
   return job ? { action: 'conflict', status: 200, payload: { success: true, serviceRecordId: job.service_record_id, invoiceId: null, invoiceTotal: null, completionSmsStatus: 'waiting_linked_jobs', linkedHold: true } } : null;
 }
 

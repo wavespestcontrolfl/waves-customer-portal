@@ -3799,8 +3799,8 @@ async function finalizePacketEffectsAttemptClaim({ lockTrx, packetEffects, attem
   }
 }
 
-async function refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput, linked) {
-  const linkedHoldReply = linked ? null : await LinkedDayHold.heldReply(lockTrx, svc.id);
+async function refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput, { linked, submittedBody }) {
+  const linkedHoldReply = linked ? null : await LinkedDayHold.heldReply(lockTrx, svc.id, submittedBody);
   if (linkedHoldReply) return linkedHoldReply;
   const holdConflict = await refuseIfActiveStagedHold(lockTrx, svc.id, completionInput);
   if (holdConflict) return holdConflict;
@@ -5598,9 +5598,9 @@ async function completeScheduledService(completionInput, packetContext = null, l
           const packetCheck = await resolveLockedPacketOwnership({ lockTrx, svc, member, packetContext, packetEffects, idempotencyKey });
           if (packetCheck.conflict) return packetCheck.conflict;
           ownedPacketVisitId = packetCheck.ownedPacketVisitId;
-          const preClaimConflict = await refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput, linked);
-          if (preClaimConflict) return preClaimConflict;
           const submittedBody = bodyAsSubmitted(completionInput.body, productIdsAsSubmitted);
+          const preClaimConflict = await refuseBeforeCompletionClaim(lockTrx, svc, idempotencyKey, completionInput, { linked, submittedBody });
+          if (preClaimConflict) return preClaimConflict;
           const attemptClaim = await CompletionAttempts.claimCompletionAttempt({
             serviceId: svc.id,
             idempotencyKey,
@@ -11187,7 +11187,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     if (
       reportServiceLine === 'tree_shrub'
       && !isIncompleteVisit
-      && Array.isArray(completionPhotos) && completionPhotos.length
+      && run.scoresPhotos(completionPhotos)
     ) {
       let uploadedRows = Array.isArray(preCommitCompletionPhotoRows) ? preCommitCompletionPhotoRows : [];
       // Resume recovery: on a post-commit retry the in-memory upload result is empty
@@ -11241,7 +11241,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
       // same count, or edited the observation copy) can't forge the HMAC, so it falls
       // back to re-scoring rather than persisting arbitrary client-supplied content.
       const reviewPhotosHash = durableReplay
-        ? packetContext.verifiedTreeShrubPhotosHash
+        ? run.photosHash(packetContext)
         : treeShrubPhotosHash(submitted.map((p) => p.data));
       const reviewSigned = reviewPhotosHash && review && review.signature
         && review.signature === treeShrubReviewSignature(reviewedRead(review), review.scoredCount, svc.id, reviewPhotosHash, review.observations);
@@ -14651,7 +14651,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           // re-checked against the LOCKED invoice — an invoice edit racing
           // this window must not have credit consumed past the anchor.
           ...(extendedChargeCandidate && !apptCardOneTimeCharge ? {
-            maxAuthorizedSubtotal: extendedLaneAnchor != null ? extendedLaneAnchor + await require('./linked-day-jobs').ridersTotal(db, invoice) : 0,
+            maxAuthorizedSubtotal: extendedLaneAnchor != null ? extendedLaneAnchor + await require('./linked-day-jobs').ridersTotal(db, invoice, { noCardRequest: true }) : 0,
             requireSelfPayScheduledServiceId: svc.id,
             // Stopped-dunning honored before credit moves (pre-push P0
             // round 9) — a stop instruction must not have credit consumed
@@ -17416,7 +17416,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // thank-you email goes out at the next 9:00 AM ET as on every credit
     // (referral-engine sendDueReferralRewardEmails, owner 2026-10-29).
     const referralVisitPerformed = closedDealVisitPerformed && (!isBackfillCompletion || !!issuedInvoiceCloseout);
-    if (referralVisitPerformed && !run.quiet) {
+    if (referralVisitPerformed && !run.referralLater) {
       try {
         const referralEngine = require('../services/referral-engine');
         await referralEngine.creditReferralOnFirstService({ customerId: svc.customer_id, serviceId: svc.id });

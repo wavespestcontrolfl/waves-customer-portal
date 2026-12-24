@@ -2656,7 +2656,7 @@ describe('completion route wiring (source contracts)', () => {
     expect(source).toMatch(/&& !\(extendedChargeCandidate && extendedLaneOverCap\)/);
     // The anchor rides INTO the credit apply and is re-checked against the
     // LOCKED invoice (mirrors the appointment lane's frozen cap).
-    expect(source).toMatch(/\.\.\.\(extendedChargeCandidate && !apptCardOneTimeCharge \? \{\s*\n\s*maxAuthorizedSubtotal: extendedLaneAnchor != null \? extendedLaneAnchor \+ await require\('\.\/linked-day-jobs'\)\.ridersTotal\(db, invoice\) : 0,/);
+    expect(source).toMatch(/\.\.\.\(extendedChargeCandidate && !apptCardOneTimeCharge \? \{\s*\n\s*maxAuthorizedSubtotal: extendedLaneAnchor != null \? extendedLaneAnchor \+ await require\('\.\/linked-day-jobs'\)\.ridersTotal\(db, invoice, \{ noCardRequest: true \}\) : 0,/);
     // Cap AUTHORITY re-asserted under the charge's own locks; the
     // one-time-lane revalidation stays appointment-card-only.
     expect(source).toMatch(/requireExtendedCompletionAnchor: extendedAutopayCharge,/);
@@ -3023,7 +3023,7 @@ describe('completion route wiring (source contracts)', () => {
     // happened, so the credits post, and the referrer gets the 9:00 AM email
     // like every credit (owner 2026-10-29).
     expect(source).toMatch(/const referralVisitPerformed = closedDealVisitPerformed && \(!isBackfillCompletion \|\| !!issuedInvoiceCloseout\);/);
-    const referralBlock = source.match(/if \(referralVisitPerformed && !run\.quiet\) \{([\s\S]*?)\n {4}\}/);
+    const referralBlock = source.match(/if \(referralVisitPerformed && !run\.referralLater\) \{([\s\S]*?)\n {4}\}/);
     expect(referralBlock).not.toBeNull();
     expect(referralBlock[1]).toContain('creditReferralOnFirstService');
   });

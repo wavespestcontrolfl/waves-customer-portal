@@ -196,7 +196,7 @@ async function resolveExtendedLane({
     extendedLaneAnchor = anchor;
     const preCreditSubtotal = invoice.subtotal != null ? Number(invoice.subtotal) : Number(invoice.total || 0);
     const preCreditNet = Math.round((preCreditSubtotal - Math.max(0, Number(invoice.discount_amount) || 0)) * 100) / 100;
-    extendedLaneOverCap = extendedLaneAnchor == null || preCreditNet > extendedLaneAnchor + await ridersTotal(conn, invoice) + 0.005;
+    extendedLaneOverCap = extendedLaneAnchor == null || preCreditNet > extendedLaneAnchor + await ridersTotal(conn, invoice, { noCardRequest: true }) + 0.005;
   }
   return { extendedAutopayCharge, extendedHoldExcluded, extendedChargeCandidate, extendedLaneAnchor, extendedLaneOverCap };
 }
