@@ -1,3 +1,4 @@
+jest.mock('../services/pest-band-sprayer', () => ({ pestBandForVisit: async () => ({ status: 'target' }) }));
 const { loadCloseoutDosageHints } = require('../services/closeout-dosage-hints');
 
 function fakeDb(tables) {
@@ -69,6 +70,7 @@ describe('loadCloseoutDosageHints', () => {
     );
     expect(out).toEqual({
       homeSqft: 3800,
+      pestBand: { status: 'target' },
       homeSqftSource: 'estimate',
       firstFloorSqft: null,
       mosquitoAreaSqft: 7400,
