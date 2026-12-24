@@ -5,7 +5,7 @@
 // inside a visit completed as Completed, in the same transaction as the visit's record.
 const { stationAiPlacementLive } = require('../config/feature-gates');
 const { resolveZoneRowsImageDrift } = require('./service-report/zone-drift');
-const { photoBehind, photoHere } = require('./station-map-photo');
+const { photoBehind, photoHere, isPhotoName } = require('./station-map-photo');
 const { stampedDivergesSql } = require('./stamped-address');
 const { roundCentre } = require('./roof-imagery-geometry');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
@@ -62,8 +62,12 @@ async function withStationPhotos(payload) {
     const photo = photoHere(await photoBehind(own.map(({ shape }) => shape)).catch(() => null), payload.image);
     if (photo) stationPhotos[program] = { ...photo, pins: Object.fromEntries(own.map(({ station, shape }) => [station.id, shape && onFrame(shape, photo)])) };
   }
-  const onPhoto = (station) => !!stationPhotos[station.program]?.pins[station.id];
-  return { ...payload, ...(payload.stations ? { stations: saved.map(({ station }) => (onPhoto(station) ? { ...station, staleMark: false } : station)) } : {}), stationPhotos };
+  const shown = ({ station, shape }) => {
+    if (stationPhotos[station.program]?.pins[station.id]) return { ...station, staleMark: false };
+    // Placed on a photo this map can't use: hidden, as a pin that no longer fits its picture is.
+    return isPhotoName(shape?.ref?.photo) ? { ...station, geometryImage: null, staleMark: true } : station;
+  };
+  return { ...payload, ...(payload.stations ? { stations: saved.map(shown) } : {}), stationPhotos };
 }
 
 /**
