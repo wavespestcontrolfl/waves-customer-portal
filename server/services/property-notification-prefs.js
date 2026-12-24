@@ -222,7 +222,7 @@ async function withRunText({ customerId, scheduledServiceId, trackText, row, cus
  *   the customer row (unchanged object) or, under enforcement for a non-
  *   primary saved property, a copy with the six columns overlaid.
  */
-async function resolveAppointmentPrefs({ customerId, scheduledServiceId = null, prefs = null, source = 'unknown', trackText = null }, knex = db) {
+async function resolveAppointmentPrefs({ customerId, scheduledServiceId = null, prefs = null, source = 'unknown', trackText }, knex = db) {
   const unchanged = { prefs, property: null, propertyDecided: false, propertyToggles: null };
   if (!appPropertyScopeEnabled() || !scheduledServiceId || !customerId) return unchanged;
   const enforced = propertyTextsEnforced();

@@ -210,6 +210,14 @@ postgres('one text for a run of homes', () => {
     expect(sentFor()).toEqual([b.id]);
   });
 
+  test('off on the customer\'s row, on for one home by its own row: only that home sends, a rental never borrows it', async () => {
+    const c = await makeCustomer(['own_home', RENTAL, 'family_home'], { prefs: { tech_en_route: false } });
+    await mockPg('property_notification_prefs').insert({ property_id: c.props[2], customer_id: c.id, tech_en_route: true });
+    const [a, b] = [await visit(c, 1, '08:00'), await visit(c, 2, '09:00')];
+    await enRoute(a); await enRoute(b);
+    expect(sentFor()).toEqual([b.id]);
+  });
+
   test('the run cannot be read: the quiet home stays quiet, the own home sends', async () => {
     const run = require('../services/first-stop-run');
     const c = await makeCustomer(['own_home', RENTAL]);

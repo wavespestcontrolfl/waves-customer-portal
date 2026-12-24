@@ -237,18 +237,20 @@ async function sendTrackTextOnce(svc, kind, sendFn, { fence = null, technicianId
   let run = null;
   try {
     ref = await loadRef(db, svc, fence);
-    named = ref ? (technicianId || ref.technician_id) : null;
-    run = ref ? await currentRun(ref, kind) : null;
-    const covering = ref ? await deliveredSibling(db, ref, kind, named, run) : null;
-    if (covering) return await standDown(ref, covering, kind, named, fence);
+    if (ref) {
+      named = technicianId || ref.technician_id;
+      run = await currentRun(ref, kind);
+      const covering = await deliveredSibling(db, ref, kind, named, run);
+      if (covering) return await standDown(ref, covering, kind, named, fence);
+    }
   } catch (err) {
     logger.error(`[one-text-per-day] ${kind} once-per-day check failed for ${svc.id} (sent as usual): ${err.message}`);
     ref = null;
   }
-  const scope = ref ? await namedScope(ref, kind, named) : null;
-  const namedRun = ref && run ? await runScope(ref, run, kind) : null;
-  const result = await (scope && scope.label ? sendFn({ serviceLabel: scope.label }) : sendFn());
-  if (ref && result && result.success === true) await proveIfCurrent(svc, fence, ref, kind, named, result, namedByDelivery(kind, result, { scope, namedRun, ref }));
+  if (!ref) return sendFn();
+  const scope = { ...(await namedScope(ref, kind, named)), namedRun: await runScope(ref, run, kind) };
+  const result = await (scope.label ? sendFn({ serviceLabel: scope.label }) : sendFn());
+  if (result && result.success === true) await proveIfCurrent(svc, fence, ref, kind, named, result, namedByDelivery(kind, result, scope, ref));
   return result;
 }
 
@@ -265,6 +267,7 @@ async function currentRun(ref, kind) {
 
 // What the run's one text stands for besides the sender's home (first-stop-run.js homesAhead): { visit id: stamp }.
 async function runScope(ref, run, kind) {
+  if (!run) return null;
   try {
     const told = await db('audit_log').whereIn('resource_id', run.tellers)
       .whereIn('action', [DELIVERED_ACTION, `track.one_text_per_day.${kind}`])
@@ -298,8 +301,8 @@ async function alreadyCovered(svc, kind) {
 
 // What the DELIVERED message stands for: its own home's visits (idsDelivered), and the run's homes ahead. The
 // arrived EMAIL names one visit, so an arrival told by email alone stands for no other home.
-function namedByDelivery(kind, result, { scope, namedRun, ref }) {
-  const namedIds = idsDelivered(kind, result, scope.ids, ref);
+function namedByDelivery(kind, result, { ids, namedRun }, ref) {
+  const namedIds = idsDelivered(kind, result, ids, ref);
   if (!namedRun || (kind === 'arrived' && !textAccepted(result))) return { namedIds };
   return { namedIds: [...new Set([...namedIds, ...Object.keys(namedRun)])], namedRun };
 }

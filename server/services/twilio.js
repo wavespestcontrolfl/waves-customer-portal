@@ -141,6 +141,10 @@ async function dispatchAdminOnSiteEnRoute({ scheduledServiceId, customerId, tech
   await vr.notifyVisitRecipients({ scheduledServiceId, kind: 'en_route', customerId, excludePhones: [], adminOnSiteOnly: true, context, coveredPhones });
 }
 
+// Who among the people named for one visit gets its on-the-way text. A quiet home that speaks for its run of homes
+// (run_lent, first-stop-run.js) keeps its own rule for them: on-site contacts only.
+const visitPeopleMode = (prefs, accountContacts) => require('./call-visit-recipient').dispatchModeForContacts(prefs.run_lent ? 0 : accountContacts);
+
 // A visit whose on-the-way text an earlier home of the same run already sent (first-stop-run.js): the people named for
 // THIS visit alone were not on that text, so they still get their own, exactly when the home's own rules allow it.
 // notifyVisitRecipients sends once per visit and person, so the on-site dispatch that follows repeats nothing.
@@ -148,7 +152,7 @@ async function dispatchVisitPeopleEnRoute({ scheduledServiceId, customerId, tech
   const vr = require('./call-visit-recipient');
   try {
     const prefs = await TwilioService._visitPrefsFor(customerId, scheduledServiceId, 'en_route');
-    if (!prefs?.tech_en_route || prefs.run_lent || vr.dispatchModeForContacts(1) !== 'all') return;
+    if (!prefs?.tech_en_route || visitPeopleMode(prefs, 1) !== 'all') return;
     if (await require('./appointment-reminders').callbackNumberHoldActiveForVisit?.(scheduledServiceId)) return;
     const origin = publicPortalUrl();
     const context = { techName: formatTechnicianForCustomer({ name: techName }), etaMinutes, trackUrlFor: (t) => buildVisitRecipientTrackUrl(origin, t) };
@@ -2247,8 +2251,7 @@ const fallbackProvenanceStamp = (opts) => ({
     // decides whether the notice counts as delivered for the account holder. Same entry rule as the
     // confirmation and reminders: a notice with no account contact at all sends no visit-only text either,
     // and a callback-number hold keeps every other contact out.
-    // A quiet home that speaks for its run (run_lent) keeps its own rule for these people: on-site contacts only.
-    const visitRecipientMode = scheduledServiceId && !callbackNumberHoldActive ? require("./call-visit-recipient").dispatchModeForContacts(prefs.run_lent ? 0 : enRouteUnfiltered.length) : null;
+    const visitRecipientMode = scheduledServiceId && !callbackNumberHoldActive ? visitPeopleMode(prefs, enRouteUnfiltered.length) : null;
     const visitRecipients = visitRecipientMode ? require("./call-visit-recipient") : null;
 
     const origin = publicPortalUrl();

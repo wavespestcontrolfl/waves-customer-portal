@@ -414,7 +414,18 @@ const EN_ROUTE_HANDLED_OUTCOMES = new Set(['sent', 'suppressed', 'gate_off', 'al
 const initEnRouteCoveredPhones = () => (require('./call-visit-recipient').onsiteAutoTextsGateLive() ? new Set() : null);
 const enRouteOnSiteOpt = (coveredPhones) => (coveredPhones ? { onSiteCoveredPhones: coveredPhones } : {});
 
-async function finalizeEnRouteOnSite(svc, { senderRan, coveredPhones, techName, etaMinutes }) {
+// 'covered': the text from an earlier home of the same run already told the customer (first-stop-run.js), so, as for a
+// covered member of a grouped stop, no bell or push follows either.
+function enRouteOutcome(result) {
+  if (result?.coveredByRun) return 'covered';
+  if (result == null || result.suppressed) return 'suppressed';
+  return result.success ? 'sent' : 'retry';
+}
+
+async function finalizeEnRouteOnSite(svc, { senderRan, coveredByRun, coveredPhones, techName, etaMinutes }) {
+  if (coveredByRun) {
+    await TwilioService.dispatchVisitPeopleEnRoute?.({ scheduledServiceId: svc.id, customerId: svc.customer_id, techName, etaMinutes, coveredPhones });
+  }
   if (!coveredPhones) return null;
   if (!senderRan) {
     await TwilioService.dispatchAdminOnSiteEnRoute?.({ scheduledServiceId: svc.id, customerId: svc.customer_id, techName, etaMinutes, coveredPhones });
@@ -511,7 +522,7 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
   // deterministic suppression (opt-out / covered sibling / already handled)
   // must read differently from a provider failure ('retry').
   let smsOutcome = opts.suppressCustomerSms ? 'suppressed' : 'already_handled';
-  let visitClaim = null, claimToken = null, enRouteCtx = null, coveredByRun = false;
+  let visitClaim = null, claimToken = null, enRouteCtx = null;
   const guardOpen = !svc.track_sms_sent_at || 'track_sms_sent_at' in staleFieldClears;
   const attemptFence = {
     id: serviceId,
@@ -585,13 +596,11 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
           scheduledServiceId: svc.id, ...enRouteOnSiteOpt(coveredPhones),
         });
       }, { fence: attemptFence, technicianId: svc.technician_id });
-      coveredByRun = result?.coveredByRun === true;
-      if (coveredByRun) await TwilioService.dispatchVisitPeopleEnRoute?.({ scheduledServiceId: svc.id, customerId: svc.customer_id, techName, etaMinutes, coveredPhones });
-      enRouteCtx = await finalizeEnRouteOnSite(svc, { senderRan, coveredPhones, techName, etaMinutes });
+      enRouteCtx = await finalizeEnRouteOnSite(svc, { senderRan, coveredByRun: result?.coveredByRun, coveredPhones, techName, etaMinutes });
 
       // undefined = deterministic opt-out (tech_en_route off / SMS disabled,
       // twilio.js sendTechEnRoute) — handled, not a retry (codex r9).
-      smsOutcome = result && result.success ? 'sent' : (result == null || result.suppressed ? 'suppressed' : 'retry');
+      smsOutcome = enRouteOutcome(result);
       if (smsOutcome === 'suppressed' && svc.visit_id) {
         // Grouped row: stamp the attempt handled so later signals do not
         // reclaim and send a stale notice once the preference flips.
@@ -625,7 +634,7 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
       }
     }
   }
-  return { smsSent, smsOutcome, visitClaim, claimToken, enRouteCtx, coveredByRun };
+  return { smsSent, smsOutcome, visitClaim, claimToken, enRouteCtx };
 }
 
 // The tracker flip runs under the visit's row lock with the street-level hold re-read on the
@@ -967,7 +976,6 @@ async function markEnRouteCore(serviceId, opts = {}) {
     visitClaimToken: claimToken || null,
     alreadyEnRoute: false,
     _row: svc, _enRouteCtx: sendResult.enRouteCtx,
-    ...(sendResult.coveredByRun ? { coveredByRun: true } : {}),
     actor: opts.actorType ? { type: opts.actorType, id: opts.actorId || null } : null,
     ...(opts.suppressCustomerSms ? { smsSuppressed: 'visit' } : {}),
   };

@@ -41,25 +41,31 @@ function compareStops(a, b, byRoute) {
 
 const minutes = (clock) => (clock ? Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5)) : null);
 
+function drivingOrder(rows) {
+  const byRoute = rows.some((r) => !r.start) && rows.every((r) => r.route_order != null);
+  return { byRoute, day: [...rows].sort((a, b) => compareStops(a, b, byRoute)) };
+}
+
+// Does `row` carry on the block that starts with `first` and is planned to end at `end`?
+const carriesOn = (first, end, row) => Boolean(first) && String(row.customer_id) === String(first.customer_id)
+  && !(end != null && row.start && minutes(row.start) - end > MAX_GAP_MINUTES);
+
 /** Pure: the block of one customer's stops around `visitId` in the technician's day, in driving order. */
 function blockAround(rows, visitId) {
-  const byRoute = rows.some((r) => !r.start) && rows.every((r) => r.route_order != null);
-  const day = [...rows].sort((a, b) => compareStops(a, b, byRoute));
+  const { byRoute, day } = drivingOrder(rows);
   const own = day.find((r) => String(r.id) === String(visitId));
   if (!own) return [];
   if (!byRoute && day.some((r) => !r.start && String(r.customer_id) !== String(own.customer_id))) return [own];
   let block = [];
   let end = null; // the planned end of the block's stops still on the day: a dropped stop fills no gap
   for (const row of day) {
-    const joins = block.length && String(row.customer_id) === String(block[0].customer_id)
-      && !(end != null && row.start && minutes(row.start) - end > MAX_GAP_MINUTES);
-    if (!joins) {
+    if (!carriesOn(block[0], end, row)) {
       if (block.includes(own)) break;
       block = [];
       end = null;
     }
     block.push(row);
-    if (!RETAINED_HISTORY_STATUSES.includes(row.status)) end = Math.max(end ?? 0, minutes(row.end || row.start) ?? 0) || null;
+    if (!RETAINED_HISTORY_STATUSES.includes(row.status)) end = Math.max(end, minutes(row.end || row.start)) || null;
   }
   return block;
 }

@@ -891,6 +891,14 @@ async function recipientTrackGet(req, res) {
 
 const parseCoord = (v) => (v != null ? parseFloat(v) : null);
 
+// See the comment at meta.pollIntervalSeconds. A page that lists homes still ahead refreshes after its own visit is done.
+function holderPollSeconds(row, customerState, scheduledRouteTracking, homes = []) {
+  if (customerState === 'en_route') return EN_ROUTE_POLL_SECONDS;
+  const countsStops = scheduledRouteTracking && gateEnvValue('GATE_STOPS_AWAY') && isServiceDateToday(row.scheduled_date);
+  const homesAhead = homes.some((h) => ['scheduled', 'en_route', 'on_property'].includes(h.state));
+  return countsStops || homesAhead ? SCHEDULED_POLL_SECONDS : 0;
+}
+
 // The holder's tracker page (64-hex track_view_token): unchanged from before the visit text recipient's link.
 async function holderTrackGet(req, res, next) {
   try {
@@ -942,8 +950,7 @@ async function holderTrackGet(req, res, next) {
     const dayOnlyAutoPlaced = customerState === 'scheduled' ? await autoPlacedDayOnly(row) : false;
     const visitChange = await buildVisitChange(row, customerState, new Date(), { dayOnlyAutoPlaced });
 
-    const homes = await runHomes(row);
-
+    const homes = await runHomes(row); // {} = no list
     const response = {
       state: customerState,
       tech: row.technician_id
@@ -1002,7 +1009,6 @@ async function holderTrackGet(req, res, next) {
       summary: customerState === 'complete' ? await buildSummary(row) : null,
       // GATE_DOC_CROSS_SELL: absent keys = no cards (see trackCards).
       ...(customerState === 'complete' ? await trackCards(req.params.token) : {}),
-      // Absent key = no list (see runHomes).
       ...homes,
       cancellation: customerState === 'cancelled'
         ? { reason: row.cancellation_reason || null, cancelledAt: row.cancelled_at }
@@ -1027,13 +1033,7 @@ async function holderTrackGet(req, res, next) {
         // date must not poll for a count that cannot appear. Same-day
         // rows keep polling even while the count is above the cap (it can
         // drop into range as stops complete).
-        pollIntervalSeconds: customerState === 'en_route'
-          ? EN_ROUTE_POLL_SECONDS
-          : ((scheduledRouteTracking && gateEnvValue('GATE_STOPS_AWAY')
-              && isServiceDateToday(row.scheduled_date))
-              || runStillGoing(homes.runHomes)
-            ? SCHEDULED_POLL_SECONDS
-            : 0),
+        pollIntervalSeconds: holderPollSeconds(row, customerState, scheduledRouteTracking, homes.runHomes),
       },
     };
 
@@ -1246,9 +1246,6 @@ async function runHomes(row) {
     return {};
   }
 }
-
-// A page that lists homes still ahead keeps refreshing after its own visit is done.
-const runStillGoing = (homes) => (homes || []).some((h) => ['scheduled', 'en_route', 'on_property'].includes(h.state));
 
 // Best-effort: any failure renders the tracker without the cards.
 async function trackCards(token) {
