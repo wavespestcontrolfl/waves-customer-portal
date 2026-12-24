@@ -124,6 +124,33 @@ describe('notes', () => {
   });
 });
 
+describe('Navigator SC and Termidor SC share the yearly count', () => {
+  const SHARED = 'Taurus, Navigator and Termidor SC share one yearly count.';
+  const OVER = "Over the label's yearly Taurus limit at this home.";
+
+  it.each([
+    [{ name: 'Navigator SC' }], [{ name: 'Termidor SC' }], [{ name: 'Renamed row', epaRegNumber: '93182-23' }], [{ name: 'Renamed row', epaRegNumber: '7969-210' }],
+  ])('warns about %j over the limit and says why; none is the house Taurus row', (product) => {
+    expect(taurusYearlyNote(FULL, [product], { mixVisit: true })).toBe(`${OVER} ${SHARED}`);
+    expect(taurusYearlyNote(null, [product], { mixVisit: true })).toBe(`${UNKNOWN_SELECTED_WARNING} ${SHARED}`);
+    expect(taurusYearlyNote(ROOM, [product], { mixVisit: true })).toBeNull();
+    expect(isTaurusProduct(product)).toBe(false);
+  });
+
+  it('judges 0.06% Navigator by the 0.06% room, and leaves termite soil work alone', () => {
+    const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
+    expect(taurusOverLimitWarning(threeLow, [{ name: 'Navigator SC', rate: '0.4', rateUnit: 'fl_oz/gal' }])).toBeNull();
+    expect(taurusOverLimitWarning(threeLow, [{ name: 'Navigator SC', rate: '0.8', rateUnit: 'fl_oz/gal' }])).toBe(`${OVER} ${SHARED}`);
+    expect(taurusYearlyNote(FULL, [{ name: 'Termidor SC' }], { service: { serviceKey: 'termite_liquid_perimeter', serviceType: 'Subterranean Termite Liquid Treatment' } })).toBeNull();
+  });
+
+  it('does not take in the other fipronil products', () => {
+    for (const product of [{ name: 'Termidor Foam', epaRegNumber: '499-563' }, { name: 'Termidor HE', epaRegNumber: '7969-329' }, { name: 'Navigator SCX' }, { name: 'x', epaRegNumber: '17969-210' }]) {
+      expect(taurusOverLimitWarning(FULL, [product])).toBeNull();
+    }
+  });
+});
+
 describe('isTaurusProduct', () => {
   it('matches EPA 53883-279 as well as the catalog name, and not other products', () => {
     expect(isTaurusProduct({ name: ' Taurus SC ' })).toBe(true);

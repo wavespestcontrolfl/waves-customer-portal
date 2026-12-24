@@ -1710,7 +1710,7 @@ function productNoteFor(ctx, active, sprayMethod) {
     amountUnit: row.amountUnit,
     ...rowRate(row, sprayMethod),
   }));
-  return [taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx) }), pestBandNote(active, ctx)].filter(Boolean).join(' ') || null;
+  return [taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx), service: ctx?.visit }), pestBandNote(active, ctx)].filter(Boolean).join(' ') || null;
 }
 
 // The products as one line ("Taurus SC 4 fl oz · …"), opened to the full product tiles on Edit: a termite

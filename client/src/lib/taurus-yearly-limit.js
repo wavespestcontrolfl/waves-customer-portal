@@ -3,7 +3,9 @@
 // Taurus SC (EPA 53883-279) has a yearly label limit at each home: the 0.03%
 // perimeter rate on up to 4 applications, fewer when a 0.06% application was
 // used (owner ruling 2026-11-19, "A": the house mix is 1.6 fl oz per 4 gal,
-// 0.03%). The server reads the compliance ledger
+// 0.03%). Navigator SC and Termidor SC are the same fipronil with the same
+// yearly table, so an application of any of the three counts, and any of them
+// is warned about; only Taurus is in the house mix. The server reads the compliance ledger
 // (server/services/taurus-yearly-count.js) and sends
 // `taurusYearly: { high, low, count, eligible, eligibleHigh, year, beforeRuling }` with the
 // close-out's product context, where `eligible` says whether another 0.03%
@@ -18,11 +20,12 @@
 // a save.
 
 import {
-  LOW_RATE_MAX_FL_OZ_PER_GAL, TAURUS_LOW_RATE_SINCE, flOzAmount, isFlOzPerGalUnit, isHouseTaurusFlOz, taurusConcentration,
+  COUNTED_EPA_SOURCE, COUNTED_NAME_SOURCE, LOW_RATE_MAX_FL_OZ_PER_GAL, TAURUS_LOW_RATE_SINCE, flOzAmount, isFlOzPerGalUnit, isHouseTaurusFlOz, taurusConcentration,
 } from '@taurus-concentration';
 const TAURUS_RE = /^taurus\s*sc\b/i;
-export const TAURUS_EPA_REG = '53883-279';
 const TAURUS_EPA_RE = /(?:^|[^0-9])53883-279(?:[^0-9]|$)/;
+const COUNTED_RE = new RegExp(`${COUNTED_NAME_SOURCE}\\b`, 'i');
+const COUNTED_EPA_RE = new RegExp(COUNTED_EPA_SOURCE);
 const TERMITE_LIQUID_KEY_RE = /^termite_(?:liquid|trench|pre|slab|sub_?slab|soil|barrier)/;
 const TERMITE_LIQUID_VISIT_RE = /\b(?:subterranean\s+termite|termite\s+(?:liquid|trench|trenching|pre[- ]?treat|pretreat|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|sub[- ]?slab)\b/i;
 const NON_LIQUID_TERMITE_VISIT_RE = /\b(?:pest|bait|monitor|monitoring|inspection|wdo|renewal|bond)\b/i;
@@ -47,12 +50,16 @@ export function isTermiteTaurusExempt(service) {
   return TERMITE_LIQUID_VISIT_RE.test(label);
 }
 
-export const isTaurusProduct = (product) => {
+const matchesProduct = (product, nameRe, epaRe) => {
   if (!product || typeof product !== 'object') return false;
   const epa = String(productEpaRegNumber(product) || '').trim();
-  if (epa && TAURUS_EPA_RE.test(epa)) return true;
-  return TAURUS_RE.test(String(product.name || product.product_name || product.productName || '').trim());
+  if (epa && epaRe.test(epa)) return true;
+  return nameRe.test(String(product.name || product.product_name || product.productName || '').trim());
 };
+// Taurus itself: the house mix's own row.
+export const isTaurusProduct = (product) => matchesProduct(product, TAURUS_RE, TAURUS_EPA_RE);
+// Any product the yearly count covers: Taurus SC, Navigator SC or Termidor SC.
+export const isCountedFipronil = (product) => matchesProduct(product, COUNTED_RE, COUNTED_EPA_RE);
 
 // The server's `taurusYearly` object when it answers whether another application fits; null when unknown.
 export function taurusYearlyOf(taurusYearly) {
@@ -100,32 +107,36 @@ export function taurusLeftOutLine(taurusYearly) {
     : null;
 }
 
-// The warning when a Taurus row is on the list although the label has no room for it at this home; null otherwise.
+const SHARED_COUNT_LINE = 'Taurus, Navigator and Termidor SC share one yearly count.';
+// A tech who picked Navigator or Termidor sees why the line talks about Taurus.
+const withSharedLine = (line, list) => (list.some((p) => isCountedFipronil(p) && !isTaurusProduct(p)) ? `${line} ${SHARED_COUNT_LINE}` : line);
+
+// The warning when a counted row is on the list although the label has no room for it at this home; null otherwise.
 // A row mixed above 0.4 fl_oz/gal is a 0.06% application and is judged by `eligibleHigh`, any other by `eligible`.
 // `products` are the selected rows ({ name, epaRegNumber, rate, rateUnit, totalAmount, amountUnit }) or catalog entries; warns only, never blocks.
 export function taurusOverLimitWarning(taurusYearly, products) {
   if (!known(taurusYearly)) return null;
   const list = Array.isArray(products) ? products : [];
   const over = list.some((p) => {
-    if (!p || !isTaurusProduct(p)) return false;
+    if (!isCountedFipronil(p)) return false;
     const high = isHighTaurusRate(p, { beforeRuling: taurusYearly.beforeRuling === true });
     const fits = high && typeof taurusYearly.eligibleHigh === 'boolean' ? taurusYearly.eligibleHigh : taurusYearly.eligible;
     return fits === false;
   });
-  return over ? "Over the label's yearly Taurus limit at this home." : null;
+  return over ? withSharedLine("Over the label's yearly Taurus limit at this home.", list) : null;
 }
 
 // The one note a close-out shows:
-//   - when Taurus is selected over a known limit -> over-limit warning;
-//   - when Taurus is selected while this year's count is unavailable -> unknown-history warning (warns only, never blocks);
-//   - on a visit that opens on the house mix (`mixVisit`) with Taurus not selected -> left-out line;
+//   - when a counted product is selected over a known limit -> over-limit warning;
+//   - when one is selected while this year's count is unavailable -> unknown-history warning (warns only, never blocks);
+//   - on a visit that opens on the house mix (`mixVisit`) with none selected -> left-out line;
 //   - else null (including while the count is still loading or on termite visits where `countChecked` is false).
 export function taurusYearlyNote(taurusYearly, selectedProducts, { mixVisit = false, countChecked = true, service = null } = {}) {
   if (!countChecked || isTermiteTaurusExempt(service)) return null;
   const list = Array.isArray(selectedProducts) ? selectedProducts : [];
   const warning = taurusOverLimitWarning(taurusYearly, list);
   if (warning) return warning;
-  const hasTaurus = list.some((p) => p && isTaurusProduct(p));
-  if (!known(taurusYearly) && hasTaurus) return UNKNOWN_SELECTED_WARNING;
-  return mixVisit && !hasTaurus ? taurusLeftOutLine(taurusYearly) : null;
+  const hasCounted = list.some(isCountedFipronil);
+  if (!known(taurusYearly) && hasCounted) return withSharedLine(UNKNOWN_SELECTED_WARNING, list);
+  return mixVisit && !hasCounted ? taurusLeftOutLine(taurusYearly) : null;
 }
