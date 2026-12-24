@@ -9,7 +9,7 @@ import { adminFetch } from '../lib/adminFetch';
  *
  * Returns the session a task is read with: a spoken command was saved in a session of its own, any other in this one.
  */
-export default function useGlassesAnswer(sessionIdRef, show) {
+export default function useGlassesAnswer(sessionId, show) {
   const location = useLocation();
   const navigate = useNavigate();
   const wanted = useRef(false);
@@ -35,5 +35,5 @@ export default function useGlassesAnswer(sessionIdRef, show) {
         showRef.current(last.taskId);
       });
   }, [location.pathname, location.search, location.hash, navigate]);
-  return (taskId) => sessionsRef.current[taskId] || sessionIdRef.current;
+  return (taskId) => sessionsRef.current[taskId] || sessionId;
 }
