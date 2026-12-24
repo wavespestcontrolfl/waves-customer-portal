@@ -1152,6 +1152,17 @@ async function runRescheduleLeftTick() {
   }
 }
 
+// Bait stations planned by AI before an install visit (GATE_STATION_AI_PLACEMENT). Shares the 15-minute reminder tick
+// and runs last, so it can never delay a customer reminder.
+async function runStationPlacementTick() {
+  if (!require('../config/feature-gates').stationAiPlacementLive()) return;
+  try {
+    await runExclusive('station-placement', () => require('./station-placement').runStationPlacement());
+  } catch (err) {
+    logger.error(`Station placement failed: ${err.message}`);
+  }
+}
+
 async function runAppointmentRemindersAndCatcherTick() {
   try {
     await runExclusive('appointment-reminders', async () => {
@@ -1165,6 +1176,7 @@ async function runAppointmentRemindersAndCatcherTick() {
   }
   await runOutboundCommsCatcherCron();
   await runRescheduleLeftTick();
+  await runStationPlacementTick();
 }
 
 async function runThreeMinuteRescueTick() {

@@ -1,0 +1,196 @@
+// Bait stations planned by AI before an install visit, against real PostgreSQL (each test rolls back). The county photo,
+// the building file, the model and the office alert are faked: no network, no paid call, nothing sent.
+// CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+let mockConnection;
+jest.mock('../models/db', () => new Proxy((...args) => mockConnection(...args), {
+  get(_target, key) {
+    const value = mockConnection?.[key];
+    return typeof value === 'function' ? value.bind(mockConnection) : value;
+  },
+}));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+const mockAlerts = [];
+jest.mock('../services/admin-alert-compose', () => {
+  const actual = jest.requireActual('../services/admin-alert-compose');
+  return { ...actual, raiseAdminAlert: async (category, spec, opts) => { mockAlerts.push({ ...actual.composeAdminAlert(spec), opts }); } };
+});
+const mockLedger = jest.fn(async (_provider, _model, fn) => fn());
+jest.mock('../services/llm-dispatch-metrics', () => ({ ...jest.requireActual('../services/llm-dispatch-metrics'), ledgerCall: (...a) => mockLedger(...a) }));
+jest.mock('../services/llm-cost', () => {
+  const actual = jest.requireActual('../services/llm-cost');
+  const model = require('../config/models').GEMINI_STATION_PLACEMENT;
+  return { ...actual, loadPrices: async () => ({ map: new Map([[actual.normalizeModelId(model), { input: 1.5, output: 7.5, cacheRead: null, cacheWrite: null, reasoning: null, tiers: [] }]]) }) };
+});
+
+const sharp = require('sharp');
+const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const { runStationPlacement } = require('../services/station-placement');
+
+const NOON = parseETDateTime(`${etDateString(new Date())}T12:00`);
+const day = (n) => etDateString(addETDays(NOON, n));
+const box = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+// A 60 by 40 ft home in the middle of the 150 ft photo.
+const answer = (over = {}) => ({ home: 'one', hidden_tenths: 1, roof: box(300, 367, 700, 633), areas: [], door: [{ x: 500, y: 633 }], cover: [], ...over });
+
+postgres('bait stations planned before an install visit (live Postgres)', () => {
+  let database;
+  let trx;
+  let photo;
+  let services;
+  const realFetch = global.fetch;
+  const google = { posts: [], reply: null, postStatus: 200, photoStatus: 200 };
+
+  beforeAll(async () => {
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL });
+    services = Object.fromEntries((await database('services').whereIn('service_key', ['rodent_bait_quarterly', 'termite_bait'])).map((s) => [s.service_key, s]));
+    const roof = await sharp({ create: { width: 260, height: 173, channels: 3, background: '#c8b8a8' } }).png().toBuffer();
+    photo = await sharp({ create: { width: 866, height: 866, channels: 3, background: '#3c6e3c' } }).composite([{ input: roof, gravity: 'centre' }]).jpeg().toBuffer();
+  });
+  afterAll(async () => { global.fetch = realFetch; if (database) await database.destroy(); });
+
+  beforeEach(async () => {
+    trx = await database.transaction();
+    mockConnection = trx;
+    mockAlerts.length = 0;
+    mockLedger.mockClear();
+    process.env.GEMINI_API_KEY = 'test-key';
+    // Only this suite's own visits may be picked up.
+    await trx('scheduled_services').whereIn('status', ['pending', 'confirmed']).update({ status: 'cancelled' });
+    Object.assign(google, { posts: [], reply: null, postStatus: 200, photoStatus: 200 });
+    global.fetch = jest.fn(async (url, opts = {}) => {
+      const to = String(url);
+      const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+      if (to.includes('FeatureServer')) return json({ features: [] });
+      if (to.includes('generativelanguage')) {
+        if (opts.method === 'POST') { google.posts.push(JSON.parse(opts.body)); return json({ name: `batches/${google.posts.length}` }, google.postStatus); }
+        return json(google.reply || { metadata: { state: 'BATCH_STATE_RUNNING' } });
+      }
+      return { ok: google.photoStatus < 400, status: google.photoStatus, arrayBuffer: async () => photo };
+    });
+  });
+  afterEach(async () => { await trx.rollback(); });
+
+  const home = async (over = {}) => (await trx('customers').insert({ first_name: 'Sample', last_name: 'Customer', phone: '+19415550100', zip: '34203', latitude: 27.44, longitude: -82.46, ...over }).returning('id'))[0].id;
+  const visit = async (customerId, over = {}, key = 'rodent_bait_quarterly') => (await trx('scheduled_services').insert({
+    customer_id: customerId, scheduled_date: day(4), status: 'confirmed', service_id: services[key].id, service_type: services[key].name, ...over,
+  }).returning('id'))[0].id;
+  const plans = () => trx('station_placement_plans').orderBy('created_at');
+  const answered = (value, usage = { promptTokenCount: 2000, candidatesTokenCount: 1000 }) => {
+    google.reply = { done: true, response: { inlinedResponses: { inlinedResponses: [{ response: { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(value) }] } }], usageMetadata: usage } }] } } };
+  };
+
+  test('one home: asked once, then planned at the real cost with nothing installed', async () => {
+    const id = await visit(await home());
+    await runStationPlacement(NOON);
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+    expect(await plans()).toMatchObject([{ scheduled_service_id: id, program: 'rodent', status: 'submitted', batch_name: 'batches/1' }]);
+    answered(answer());
+    await runStationPlacement(NOON);
+    const [plan] = await plans();
+    expect(plan).toMatchObject({ status: 'planned', reason: null });
+    // 2,000 in at $1.50 and 1,000 out at $7.50 a million, halved for the batch API.
+    expect(Number(plan.cost_cents)).toBeCloseTo(0.525, 3);
+    expect(plan.spots.length).toBeGreaterThanOrEqual(4);
+    for (const spot of plan.spots) expect(spot).toMatchObject({ type: 'circle', r: 0.035, ref: { lat: 27.44, lng: -82.46, zoom: 20, width: 640, height: 340, photo: 'manatee_2026_rgb' } });
+    expect(mockLedger).toHaveBeenCalledTimes(1);
+    expect(await trx('termite_stations').where({ customer_id: (await trx('scheduled_services').where({ id }).first()).customer_id })).toEqual([]);
+    expect(mockAlerts).toEqual([]);
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+  });
+
+  test('only a first station visit in the next week is asked about', async () => {
+    const mapped = await home();
+    await trx('termite_stations').insert({ customer_id: mapped, program: 'rodent', station_number: 1, is_active: false, geometry_image: JSON.stringify({ type: 'circle', cx: 0.5, cy: 0.5, r: 0.035 }) });
+    await visit(mapped);
+    const served = await home();
+    await visit(served, { status: 'completed', scheduled_date: day(-90) });
+    await visit(served);
+    await visit(await home(), { scheduled_date: day(9) });
+    await visit(await home(), { status: 'cancelled' });
+    await visit(await home({ deleted_at: new Date() }));
+    await runStationPlacement(NOON);
+    expect(await plans()).toEqual([]);
+    // Two booked visits: the first one is the install. A termite station does not count for rodent.
+    const both = await home();
+    await trx('termite_stations').insert({ customer_id: both, program: 'termite', station_number: 1, geometry_image: JSON.stringify({ type: 'circle', cx: 0.5, cy: 0.5, r: 0.035 }) });
+    await visit(both, { scheduled_date: day(5) });
+    const first = await visit(both, { scheduled_date: day(3) });
+    await runStationPlacement(NOON);
+    expect((await plans()).map((p) => p.scheduled_service_id)).toEqual([first]);
+  });
+
+  test('the $1 month is a hard stop: no call past it, and the office is told', async () => {
+    await trx('station_placement_plans').insert({ program: 'rodent', status: 'planned', cost_cents: 98.6 });
+    await visit(await home());
+    await runStationPlacement(NOON);
+    expect(google.posts).toEqual([]);
+    expect(await plans()).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'blank', reason: 'month_cap', cost_cents: '0.000' })]));
+    expect(mockAlerts).toHaveLength(1);
+  });
+
+  test('calls still out count toward the month at their ceiling', async () => {
+    await trx('station_placement_plans').insert({ program: 'rodent', status: 'planned', cost_cents: 96 });
+    for (let i = 0; i < 3; i += 1) await visit(await home());
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(2);
+  });
+
+  test('a call that may have been billed is never sent again; a refused one or a missing photo is tried later', async () => {
+    const id = await visit(await home());
+    google.photoStatus = 503;
+    await runStationPlacement(NOON);
+    expect(await plans()).toEqual([]);
+    Object.assign(google, { photoStatus: 200, postStatus: 429 });
+    await runStationPlacement(NOON);
+    expect(await plans()).toEqual([]);
+    google.postStatus = 500;
+    await runStationPlacement(NOON);
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(2);
+    expect(await plans()).toMatchObject([{ scheduled_service_id: id, status: 'blank', reason: 'no_answer', cost_cents: '1.500' }]);
+    expect(mockAlerts).toMatchObject([{ headline: 'Schedule — Sample: rodent station map is blank', opts: { dedupeKey: `station-placement:${id}:rodent`, metadata: { scheduledServiceId: id } } }]);
+  });
+
+  test('an answer that never comes leaves the map blank after a day', async () => {
+    await visit(await home());
+    await runStationPlacement(NOON);
+    await trx('station_placement_plans').update({ created_at: new Date(NOON.getTime() - 25 * 3600 * 1000) });
+    await runStationPlacement(NOON);
+    expect(await plans()).toMatchObject([{ status: 'blank', reason: 'no_answer' }]);
+  });
+
+  test('trees over the roof: blank and the office told, unless the visit was called off', async () => {
+    const [a, b] = [await visit(await home()), await visit(await home())];
+    await runStationPlacement(NOON);
+    await trx('scheduled_services').where({ id: b }).update({ status: 'cancelled' });
+    answered(answer({ home: 'hidden' }));
+    await runStationPlacement(NOON);
+    expect((await plans()).map((p) => [p.status, p.reason, p.spots])).toEqual([['blank', 'roof_hidden', null], ['blank', 'roof_hidden', null]]);
+    expect(mockAlerts.map((alert) => alert.metadata.subject.id)).toEqual([a]);
+  });
+
+  test('the quoted number: rodent places exactly it; termite places what the walls need and tells the office when that is more', async () => {
+    const [{ id: rodent }] = await trx('estimates').insert({ estimate_data: JSON.stringify({ engineResult: { lineItems: [{ service: 'rodent_bait', stations: 6 }] } }) }).returning('id');
+    const [{ id: termite }] = await trx('estimates').insert({ estimate_data: JSON.stringify({ engineResult: { lineItems: [{ service: 'termite_bait', stations: 9 }] } }) }).returning('id');
+    await visit(await home(), { source_estimate_id: rodent });
+    await visit(await home(), { source_estimate_id: termite }, 'termite_bait');
+    await runStationPlacement(NOON);
+    answered(answer());
+    await runStationPlacement(NOON);
+    const byProgram = Object.fromEntries((await plans()).map((p) => [p.program, p]));
+    expect(byProgram.rodent.spots).toHaveLength(6);
+    expect(byProgram.termite.spots.length).toBeGreaterThan(9);
+    expect(mockAlerts.map((alert) => alert.headline)).toEqual(['Schedule — Sample: more stations than quoted']);
+  });
+
+  test('outside 7 AM to 8 PM nothing runs', async () => {
+    await visit(await home());
+    expect(await runStationPlacement(parseETDateTime(`${day(0)}T03:00`))).toEqual({ skipped: true });
+    expect(await plans()).toEqual([]);
+  });
+});

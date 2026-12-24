@@ -382,6 +382,14 @@ describe('class rules', () => {
     expect(classify(note({ category: 'schedule', metadata: { triggerKey: 'appointment_reschedule_intent', dedupeKey: `reservice-booked:${VISIT}` } }))).toBeNull();
   });
 
+  test('station plan notice: done once its install visit is closed or gone (owner 2026-12-24)', async () => {
+    const bell = note({ category: 'schedule', link: `/admin/customers?customerId=${CUST}`, metadata: { dedupeKey: `station-placement:${VISIT}:termite`, scheduledServiceId: VISIT } });
+    mockTables['scheduled_services as ss'] = [visit({ status: 'confirmed' })];
+    expect(await reasonFor(bell)).toEqual({ cls: 'station_placement', reason: null });
+    mockTables['scheduled_services as ss'] = [visit({ status: 'completed' })];
+    expect((await reasonFor(bell)).reason).toBe('Visit is closed');
+  });
+
   test('phone-booking rain notice: done once its visit is closed, gone, moved or past its date (owner 2026-10-08)', async () => {
     const bell = (over = {}) => note({
       category: 'schedule',
