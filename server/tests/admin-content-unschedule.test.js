@@ -17,7 +17,6 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/content/blog-writer', () => ({}));
-jest.mock('../services/content/blog-auditor', () => ({}));
 jest.mock('../config/models', () => ({}));
 jest.mock('../services/content-astro/spoke-sites', () => ({ invalidSpokeSites: () => [] }));
 jest.mock('../services/content/autonomous-review-queue', () => ({}));

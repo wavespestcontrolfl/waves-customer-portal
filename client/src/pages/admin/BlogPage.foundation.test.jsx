@@ -59,34 +59,7 @@ function LocationSearch() {
 function fixture(url, options = {}) {
   const parsed = new URL(String(url), "http://localhost");
   if (parsed.pathname === "/api/admin/content/blog")
-    return { posts: [post], counts: {} };
-  if (parsed.pathname === "/api/admin/content/blog/audit")
-    return {
-      audit: {
-        total: 10,
-        published: 4,
-        drafts: 1,
-        queued: 2,
-        ideas: 3,
-        recommendations: [
-          {
-            priority: "critical",
-            title: "Synthetic content gap",
-            action: "Review the synthetic fixture before publishing.",
-          },
-        ],
-        topicDistribution: {
-          counts: { Termites: 4, Mosquitoes: 6 },
-          gaps: ["Synthetic rodent guide"],
-        },
-        cityDistribution: {
-          counts: { Sarasota: 6, Bradenton: 4 },
-          overrepresented: [{ city: "Sarasota" }],
-        },
-        duplicates: [],
-        topPerformers: [{ score: 91, title: "Synthetic top performer" }],
-      },
-    };
+    return { posts: [post] };
   if (parsed.pathname === "/api/admin/content/authors")
     return {
       authors: [
@@ -315,19 +288,17 @@ describe("Blog workspace foundation", () => {
     ).toBeInTheDocument();
   });
 
-  it("preserves the existing audit scorecard and distribution charts", async () => {
+  it("an old Audit link opens Posts: the tab and its request are gone", async () => {
     render(
       <MemoryRouter initialEntries={["/admin/blog?tab=audit"]}>
         <BlogPage />
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText("Content health")).toBeVisible();
-    expect(screen.getByText("Topics")).toBeVisible();
-    expect(screen.getByText("Cities")).toBeVisible();
-    expect(screen.getByText("Synthetic top performer")).toBeVisible();
-    expect(screen.getByText("Synthetic content gap")).toBeVisible();
-    expect(screen.getByText(/Synthetic rodent guide/)).toBeVisible();
+    expect(await screen.findByText("Synthetic termite guide")).toBeVisible();
+    const sections = within(screen.getByRole("navigation", { name: "Blog section" })).getAllByRole("button");
+    expect(sections.map((button) => button.textContent)).toEqual(["Posts", "Autopilot"]);
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("/blog/audit"))).toBe(false);
   });
 
   it("does not apply Blog token overrides to lazy embedded workspaces", async () => {
@@ -404,55 +375,32 @@ describe("Blog workspace foundation", () => {
     expect(reads).toBe(2);
   });
 
-  it("uses MobileListFilters beside search on phones while preserving queues, query and published sort", async () => {
-    vi.stubGlobal("innerWidth", 390);
+  it.each([390, 1440])("search is the only list control at %ipx: no Filters button, no Topic or City box", async (width) => {
+    vi.stubGlobal("innerWidth", width);
     render(
       <MemoryRouter initialEntries={["/admin/blog"]}>
         <BlogPage />
       </MemoryRouter>,
     );
+    const listUrls = () => fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/admin/content/blog?"));
 
     const search = await screen.findByRole("searchbox", { name: "Search posts" });
-    const toggle = screen.getByRole("button", { name: "Filters" });
-    expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /^Filters/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Published/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Drafts/ })).toBeInTheDocument();
 
-    fireEvent.change(search, { target: { value: "termite" } });
-    fireEvent.click(toggle);
-    fireEvent.change(screen.getByRole("combobox", { name: "Topic" }), { target: { value: "Termites" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "City" }), { target: { value: "Sarasota" } });
-    expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("2");
-
+    // A topic and a city are typed, as the two boxes used to be picked.
+    fireEvent.change(search, { target: { value: "termites venice" } });
     await waitFor(() => {
-      const urls = fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/admin/content/blog?"));
-      const last = urls.at(-1);
+      const last = listUrls().at(-1);
       expect(last).toContain("status=published");
-      expect(last).toContain("tag=Termites");
-      expect(last).toContain("city=Sarasota");
-      expect(last).toContain("search=termite");
+      expect(last).toContain("search=termites%20venice");
       expect(last).toContain("sort=publish_date&order=desc");
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-    expect(search).toHaveValue("termite");
-    expect(screen.getByRole("combobox", { name: "Topic" })).toHaveValue("");
-    expect(screen.getByRole("combobox", { name: "City" })).toHaveValue("");
-    await waitFor(() => {
-      const urls = fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/admin/content/blog?"));
-      const last = urls.at(-1);
-      expect(last).toContain("status=published");
-      expect(last).toContain("search=termite");
-      expect(last).toContain("sort=publish_date&order=desc");
-      expect(last).not.toContain("tag=");
-      expect(last).not.toContain("city=");
+      expect(last).not.toMatch(/tag=|city=/);
     });
 
     fireEvent.click(screen.getByRole("button", { name: /^Drafts/ }));
-    await waitFor(() => {
-      const urls = fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/admin/content/blog?"));
-      expect(urls.at(-1)).toContain("status=draft");
-    });
+    await waitFor(() => expect(listUrls().at(-1)).toContain("status=draft"));
   });
 });

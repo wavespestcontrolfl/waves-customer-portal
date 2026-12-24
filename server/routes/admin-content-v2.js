@@ -4,7 +4,6 @@ const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const BlogWriter = require('../services/content/blog-writer');
-const BlogAuditor = require('../services/content/blog-auditor');
 const logger = require('../services/logger');
 const { invalidSpokeSites } = require('../services/content-astro/spoke-sites');
 const { isIdentificationPost } = require('../services/content/licensed-photo-library');
@@ -512,10 +511,10 @@ router.post('/internal-links/:id/decision', async (req, res, next) => {
 // BLOG POSTS — CRUD + FILTERING
 // =========================================================================
 
-// GET /api/admin/content/blog?status=queued&tag=Pest+Control&city=Bradenton&sort=publish_date
+// GET /api/admin/content/blog?status=published&search=termites+venice&sort=publish_date
 router.get('/blog', async (req, res, next) => {
   try {
-    const { status, tag, city, sort = 'publish_date', order = 'asc', search, limit, offset } = req.query;
+    const { status, sort = 'publish_date', order = 'asc', search, limit, offset } = req.query;
 
     // sort went raw into orderBy (unknown column → 42703 → 500 killed the
     // list view) and limit=NaN made knex silently drop the limit (full-table
@@ -528,9 +527,7 @@ router.get('/blog', async (req, res, next) => {
     const filtered = () => {
       let query = db('blog_posts');
       if (status) query = query.where('status', status);
-      if (tag) query = query.where('tag', tag);
-      if (city) query = query.where('city', city);
-      // Search stands in for the Topic and City filters: each typed word must be
+      // Search stands in for the old Topic and City filters: each typed word must be
       // in the title, keyword, topic or city, so "termites venice" narrows by both.
       for (const word of String(search || '').trim().split(/\s+/).filter(Boolean).slice(0, 8)) {
         // A typed % or _ is a plain character, not a wildcard.
@@ -549,46 +546,11 @@ router.get('/blog', async (req, res, next) => {
     // the first response (audit BLOG-12).
     const matching = await filtered().count('* as count').first();
 
-    // Counts by status
-    const statusCounts = await db('blog_posts').select('status').count('* as count').groupBy('status');
-    const counts = {};
-    statusCounts.forEach(s => { counts[s.status] = parseInt(s.count); });
-
-    res.json({ posts, counts, total: Number(matching?.count) || 0, offset: boundedOffset });
+    res.json({ posts, total: Number(matching?.count) || 0, offset: boundedOffset });
   } catch (err) { next(err); }
 });
 
 // ── Named blog routes (must be before /:id to avoid being shadowed) ──
-
-// GET /api/admin/content/blog/audit
-router.get('/blog/audit', async (req, res, next) => {
-  try {
-    const recent = await db('ai_audits')
-      .where('audit_type', 'blog_content')
-      .orderBy('audit_date', 'desc')
-      .first();
-
-    if (recent && (Date.now() - new Date(recent.audit_date).getTime()) < 3600000) {
-      return res.json({
-        audit: typeof recent.report_data === 'string' ? JSON.parse(recent.report_data) : recent.report_data,
-        cached: true,
-        auditDate: recent.audit_date,
-      });
-    }
-
-    const audit = await BlogAuditor.runFullAudit();
-    await db('ai_audits').insert({
-      audit_type: 'blog_content',
-      audit_date: new Date(),
-      report_data: JSON.stringify(audit),
-      recommendation_count: audit.recommendations?.length || 0,
-      critical_issues: audit.duplicates?.length || 0,
-      status: 'completed',
-    });
-
-    res.json({ audit, cached: false, auditDate: new Date() });
-  } catch (err) { next(err); }
-});
 
 // GET /api/admin/content/blog/overlap-check
 router.get('/blog/overlap-check', async (req, res, next) => {

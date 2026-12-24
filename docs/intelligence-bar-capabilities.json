@@ -39348,22 +39348,6 @@
       }
     },
     {
-      "id": "e932554cc6299019c501674a",
-      "module": "BlogPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/BlogPage.jsx",
-        "line": 2051,
-        "handler": "AuditTab"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/blog/audit",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "_o9mruSXIQgVvD3pWrz-2h_Jrwvn9itHmWXAHymqiUg",
-      "status": "unmapped"
-    },
-    {
       "id": "e9928b8aba962121eb11034e",
       "module": "EmailTemplatesPanelV2.jsx",
       "ui": {
