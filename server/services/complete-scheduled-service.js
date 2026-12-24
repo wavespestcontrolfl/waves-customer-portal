@@ -9570,6 +9570,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
           }
         }
 
+        // The traps a setup visit puts out have no product line (trap-stock-usage.js), so they come off stock here.
+        inventoryDeductions.push(...await require('./trap-stock-usage').takeSetupTraps(trx, {
+          isIncompleteVisit, visitPerformed, sections: [typedFindings, ...validatedCompanions], loggedProducts: [...completionCatalogRowsById.values()],
+          deduct: deductProductInventory, serviceRecord: record, scheduledService: svc,
+        }));
+
         // 2b. FDACS compliance ledger (property_application_history) — the
         // application-record rows the DACS inspector export
         // (admin-compliance-v2) and application-limits annual caps read.
