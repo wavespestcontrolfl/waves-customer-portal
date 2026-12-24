@@ -392,8 +392,7 @@ function initTimeTrackingCrons() {
               await sendStaffNotice(
                 { id: shift.technician_id, name: shift.tech_name, phone: shift.tech_phone },
                 {
-                  type: AUTO_CLOSE_CARD_TYPE,
-                  techAlert: 'tech_evening',
+                  type: AUTO_CLOSE_CARD_TYPE, techAlert: 'tech_evening',
                   dedupeKey: `${AUTO_CLOSE_CARD_TYPE}:${shift.id}`,
                   headline: 'Your shift was closed automatically',
                   message,

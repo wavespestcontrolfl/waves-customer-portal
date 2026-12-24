@@ -278,7 +278,10 @@ async function readFawnSafe(lat, lng, cache, readFawn) {
   return cache.get(key);
 }
 
-const BANNER_TITLE = { storm: 'Storm near your next stop', advisory: 'Weather warning' };
+const BANNER = {
+  storm: { title: 'Storm near your next stop', techAlert: 'tech_storm' },
+  advisory: { title: 'Weather warning', techAlert: 'tech_weather' },
+};
 const eventNames = (list) => (list.length ? list.map((a) => a.event) : undefined);
 
 async function sweep(now = new Date(), { readFawn } = {}) {
@@ -367,7 +370,7 @@ async function sweep(now = new Date(), { readFawn } = {}) {
       try {
         await db('tech_notifications').insert(item.row);
         counts[item.kind] += 1;
-        await pushFieldTechnician(job.technician_id, { title: BANNER_TITLE[item.kind], body: item.row.message, techAlert: item.kind === 'storm' ? 'tech_storm' : 'tech_weather', tag: `${item.row.type}:${job.id}` });
+        await pushFieldTechnician(job.technician_id, { ...BANNER[item.kind], body: item.row.message, tag: `${item.row.type}:${job.id}` });
       } catch (err) {
         logger.error(`[storm-watch] ${item.kind} insert failed for job ${job.id}: ${err.message}`);
       }
