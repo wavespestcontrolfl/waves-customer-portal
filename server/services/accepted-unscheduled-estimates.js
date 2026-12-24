@@ -64,7 +64,9 @@ async function loadCandidateVisits(conn, estimates, linkedSvcIds) {
       .leftJoin('services as sv', 'sv.id', 'ss.service_id')
       .leftJoin('scheduled_services as origin', 'origin.id', 'ss.recurring_parent_id')
       .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', TERMINAL_UNBOOKED_STATUSES))
-      .where((b) => b.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start')),
+      .where((b) => b.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start'))
+      // A time held online whose booking was never finished is not a visit.
+      .where((h) => h.whereNotNull('ss.customer_id').orWhereNull('ss.reservation_expires_at')),
     'ss',
     'sv',
   ).where(function () {

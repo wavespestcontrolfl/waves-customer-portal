@@ -166,6 +166,16 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
       expect((await handledByEstimateId(mockTrx, await rows())).get(open).bookedSinceSent).toBe(true); // what the page reads
     });
 
+    test('a time held online counts only once its booking is finished', async () => {
+      const id = await customer();
+      const [held, booked] = [await quote(id), await quote(id)];
+      const hold = { status: 'pending', window_start: '09:00', reservation_expires_at: hours(-1) };
+      await visit(null, { ...hold, source_estimate_id: held });
+      expect((await findBookedSinceSentIds(mockTrx, await rows())).size).toBe(0);
+      await visit(id, { ...hold, source_estimate_id: booked, created_at: hours(-90) }); // booked, its hold stamp left on
+      expect([...await findBookedSinceSentIds(mockTrx, await rows())]).toEqual([booked]);
+    });
+
     test('a visit made from the quote counts whoever it is under', async () => {
       const open = await quote(null);
       await visit(await customer(), { source_estimate_id: open });
