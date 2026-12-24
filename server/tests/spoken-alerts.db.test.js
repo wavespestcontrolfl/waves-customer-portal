@@ -592,7 +592,37 @@ describeDb('spoken alerts dry run', () => {
       send.mockImplementation(async (...args) => { await change(visit, other); return real(...args); });
       try { await engineOff(await logTrip('trip-end', -5)); } finally { send.mockRestore(); }
       expect(apns.send).not.toHaveBeenCalled();
+      expect(await rows()).toMatchObject([{ outcome: 'not_sent', sent_at: null }]);
+      expect((await spokenPush.speechSettings(tech.id)).today).toEqual([]);
+    });
+
+    test('the house he stands at moved to somebody else before the send: his other visit of that customer does not carry its notes', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addPrefs(customer, { pet_count: 2 });
+      await addVisit(customer, { status: 'completed' });
+      const visit = await addVisit(customer, { arrived_at: at(-20), ...HOUSE });
+      const other = await addTech('IMEI-other');
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      const real = spokenPush.sendSpoken;
+      const send = jest.spyOn(spokenPush, 'sendSpoken');
+      send.mockImplementation(async (...args) => {
+        await trx('scheduled_services').where({ id: visit }).update({ technician_id: other.id });
+        return real(...args);
+      });
+      try { await engineOff(await logTrip('trip-end', -5)); } finally { send.mockRestore(); }
       expect(await rows()).toMatchObject([{ outcome: 'not_sent' }]);
+      expect(apns.send).not.toHaveBeenCalled();
+    });
+
+    test('a stored code in a house note: the note is left out', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addPrefs(customer, { pet_count: 2, property_gate_code: 'Blue7', parking_notes: 'Use Blue7 at the side' });
+      await addVisit(customer, { arrived_at: at(-20), ...HOUSE });
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await engineOff(await logTrip('trip-end', -5));
+      expect(pushes()[0].speak.items.map((item) => item.say)).toEqual(['Pets: 2 pets.']);
     });
 
     test('a truck clock ahead of ours: a little counts as now, more is no engine state', async () => {
@@ -603,6 +633,12 @@ describeDb('spoken alerts dry run', () => {
       await addText(customer, 'The gate is open');
       await engineOff(trip('trip-end', 300, 'trip-ahead'));
       expect(await rows()).toMatchObject([{ outcome: 'no_engine_state' }]);
+      // Nor does the log's copy of it let a new text speak.
+      await logTrip('trip-start', -600);
+      await logTrip('trip-end', 300, 'trip-ahead', -1);
+      await text(await addText(customer, 'The dog is out', { seconds: -5 }));
+      expect(apns.send).not.toHaveBeenCalled();
+      await trx('bouncie_webhook_log').where({ vehicle_imei: IMEI }).delete();
       await engineOff(trip('trip-end', 30, 'trip-2'));
       expect(pushes()).toMatchObject([{ speak: { offAt: NOW.getTime() / 1000, exp: NOW.getTime() / 1000 + 90 } }]);
     });

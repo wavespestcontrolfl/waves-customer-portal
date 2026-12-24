@@ -47,10 +47,13 @@ async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUnt
       ...(offAtMs ? { offAt: Math.floor(offAtMs / 1000) } : {}), items: sentences,
     },
   };
-  const phones = await isStillHis().catch(() => false) ? await speakingPhones(technicianId) : [];
+  const decided = () => db('spoken_alerts').where({ id, outcome: 'sending' });
+  // No longer his: it never counts as sent, so his list does not name the customer.
+  if (!await isStillHis().catch(() => false)) return void await decided().update({ outcome: 'not_sent', sent_at: null });
+  const phones = await speakingPhones(technicianId);
   const results = await Promise.all(phones.map((phone) => push.sendToPhone(phone, notification)));
   // A receipt that came first stands.
-  await db('spoken_alerts').where({ id, outcome: 'sending' }).update({ outcome: results.some((result) => result.sent) ? 'sent' : 'not_sent' });
+  await decided().update({ outcome: results.some((result) => result.sent) ? 'sent' : 'not_sent' });
 }
 
 async function saveReceipt(technicianId, { id, outcome, heard, seconds, appStarted }) {
@@ -86,7 +89,7 @@ async function setOn(technicianId, on) {
 }
 
 async function sentToday(technicianId) {
-  const rows = await db('spoken_alerts').where({ technician_id: technicianId }).whereNotNull('sent_at')
+  const rows = await db('spoken_alerts').where({ technician_id: technicianId }).whereNotNull('sent_at').whereNot('outcome', 'sending')
     .where('created_at', '>=', parseETDateTime(`${etDateString(new Date())}T00:00`))
     .orderBy('created_at', 'desc').select('id', 'items', 'outcome', 'sent_at', 'not_useful_at');
   const customers = await db('customers').whereIn('id', rows.flatMap((row) => row.items.map((item) => item.customer).filter(Boolean)))

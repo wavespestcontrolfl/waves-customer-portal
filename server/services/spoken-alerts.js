@@ -91,7 +91,8 @@ async function engineState(imei, now) {
     const on = normalizeEventType(row.event_type) === 'trip-start';
     const receivedMs = new Date(row.received_at).getTime();
     const statedMs = Date.parse(String(on ? tripStartTime(row.payload) : tripEndTime(row.payload)));
-    if (!on && !Number.isFinite(statedMs)) continue;
+    // An end with no time, or one from the future, proves nothing.
+    if (!on && !(statedMs - receivedMs <= CLOCK_SKEW_MAX_MS)) continue;
     const atMs = Number.isFinite(statedMs) ? Math.min(statedMs, receivedMs) : receivedMs;
     if (!latest || atMs > latest.atMs || (atMs === latest.atMs && on)) latest = { on, atMs, verified: row.webhook_verified === true };
   }
@@ -129,16 +130,20 @@ const dayIsDone = (visits) => visits.every((visit) => visit.status === 'complete
 
 const dayStart = (now) => parseETDateTime(`${etDateString(now)}T00:00`);
 
-// The texts whose words stay on the phone: what a technician's screen holds back too (card, account and sign-in details, a
-// longer number, a link, a stored access code), and any other code for a gate or a door, whichever home it is for.
+// Words that never go into a push: what a technician's screen holds back too (card, account and sign-in details, a longer
+// number, a link, a stored access code), and any other code for a gate or a door, whichever home it is for. `codes` is
+// readStoredCodes' answer; when that read failed, everything is private.
+function isPrivate(words, codes) {
+  return codes === false || require('./tech-visit-texts').screenBodyForTechnician(words, { codes }) === 'held'
+    || require('./context-aggregator').redactAccessCodes(words) !== words;
+}
+
 async function privateTexts(rows) {
-  const { numberPieces, readStoredCodes, screenBodyForTechnician } = require('./tech-visit-texts');
-  const { redactAccessCodes } = require('./context-aggregator');
+  const { numberPieces, readStoredCodes } = require('./tech-visit-texts');
   const pieces = await numberPieces(db, rows.map(({ row }) => ({ from: row.from_phone, body: row.message_body, at: row.created_at, sid: row.twilio_sid })));
   const customers = [...new Set(rows.map(({ customerId }) => customerId))];
   const codes = new Map(await Promise.all(customers.map(async (id) => [id, await readStoredCodes(db, id)])));
-  return rows.map(({ row, customerId }, i) => pieces[i] || codes.get(customerId) === false
-    || screenBodyForTechnician(row.message_body, { codes: codes.get(customerId) }) === 'held' || redactAccessCodes(row.message_body) !== row.message_body);
+  return rows.map(({ row, customerId }, i) => pieces[i] || isPrivate(row.message_body || '', codes.get(customerId)));
 }
 
 // Today's unread texts of these customers worth saying, each with the customer it belongs to. A second phone on an account has no
@@ -163,8 +168,8 @@ async function speakableTexts(now, customers, messageSid = null) {
     const contact = row.customer_id || isStandaloneMessageRow(row) ? null : contacts.get(phoneIdentityKey(row.from_phone));
     return { row, customerId: row.customer_id || contact?.customerId || null, contact };
   }).filter(({ customerId }) => customers.has(customerId));
-  const isPrivate = await privateTexts(known);
-  return known.map(({ row, customerId, contact }, i) => ({ item: textItem(row, isPrivate[i]), customerId, contact }));
+  const hidden = await privateTexts(known);
+  return known.map(({ row, customerId, contact }, i) => ({ item: textItem(row, hidden[i]), customerId, contact }));
 }
 
 async function missedCalls(route, now, callLogId = null) {
@@ -180,7 +185,8 @@ const named = ({ item, customerId, contact }, names) => ({ ...item, customer: cu
 
 // Keyed by the home's customer, so two visits at one stop do not say it twice.
 async function houseItems(current) {
-  const facts = await require('./tech-instant-answers').houseFacts(db, current.id);
+  const codes = await require('./tech-visit-texts').readStoredCodes(db, current.customer_id);
+  const facts = (await require('./tech-instant-answers').houseFacts(db, current.id)).filter(({ say }) => !isPrivate(say, codes));
   return facts.slice(0, HOUSE_FACTS_MAX).map(({ code, say }) => (
     { id: `house:${code}:${current.customer_id}`, code, customer: current.customer_id, say }));
 }
@@ -232,13 +238,17 @@ const writeRow = (conn, row) => conn('spoken_alerts')
   })
   .onConflict('dedupe_key').ignore().returning('id');
 
-// Read again right before the push: every customer in the message is still on this technician's route, and a visit whose
-// report is open is still his and still open. Otherwise nothing goes out.
-async function stillHis(technicianId, items, now) {
+// Read again right before the push: every customer in the message is still on this technician's route, and a note about a
+// house, a report or the stop itself belongs to that very visit, still his and still open. Otherwise nothing goes out.
+async function stillHis({ technician_id: technicianId, scheduled_service_id: here }, items, atStop, now) {
   const mine = (await routeOn(now)).filter((visit) => visit.technician_id === technicianId);
-  return items.every((item) => (item.id.startsWith('report:')
-    ? mine.some((visit) => item.id === `report:${visit.id}` && visit.status !== 'completed')
-    : mine.some((visit) => visit.customer_id === item.customer)));
+  const isOpen = (id, customer) => mine.some((visit) => visit.id === id && visit.customer_id === customer && visit.status !== 'completed');
+  if (atStop && !mine.some((visit) => visit.id === here && visit.status !== 'completed')) return false;
+  return items.every(({ id, customer }) => {
+    if (id.startsWith('house:')) return isOpen(here, customer);
+    if (id.startsWith('report:')) return isOpen(id.slice('report:'.length), customer);
+    return mine.some((visit) => visit.customer_id === customer);
+  });
 }
 
 // A text and an engine off can decide at the same moment. What he already heard is read and the row is written under
@@ -257,7 +267,7 @@ async function writeUnheard({ speech, ...row }, now) {
     const [written] = await writeRow(trx, { ...row, items, dropped, ...sending });
     return written && { id: written.id, sentences, items };
   });
-  if (message && phones.length) await spokenPush.sendSpoken(row.technician_id, { ...message, ...speech, sentAt: now, isStillHis: () => stillHis(row.technician_id, message.items, now) });
+  if (message && phones.length) await spokenPush.sendSpoken(row.technician_id, { ...message, ...speech, sentAt: now, isStillHis: () => stillHis(row, message.items, speech.atStop, now) });
 }
 
 const customersOf = (visits) => new Set(visits.map((visit) => visit.customer_id));
