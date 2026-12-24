@@ -337,6 +337,26 @@ describe('posting', () => {
     });
   });
 
+  describe('a run on the commit before a merge of main', () => {
+    const MERGED = 'c'.repeat(40);
+    const said = { comments: [request(1), clean(MERGED, 5)] };
+    const on = (run, change) => post({
+      event: { workflow_run: { ...run, head_sha: OLD } }, pulls: [{ ...open(), number: 2, head: { sha: MERGED } }],
+      others: [{ number: 2, sha: MERGED, mergedFrom: OLD, runs: green, said, stamps: [{ id: 1, context: 'ready to merge', state: 'success', description: 'x', created_at: at(59) }], ...change }],
+    });
+
+    test.each([
+      ['a re-run that starts takes the stamp back', { ...tests(null, 1, 'in_progress'), run_attempt: 2 }, 'pending'],
+      ['a re-run that fails turns it red', { ...tests('failure', 1), run_attempt: 2 }, 'failure'],
+      ['a run that passes stamps it', { ...tests('success', 1), run_attempt: 2 }, 'success'],
+    ])('%s', (_name, run, state) => expect(on(run)).toMatch(new RegExp(`^\\S.*/statuses/${MERGED} -f state=${state} [^\\n]*$`)));
+
+    test('says nothing about a final commit with a run of its own', () => {
+      const ownRun = { mergedFrom: undefined };
+      expect(on({ ...tests('failure', 1), run_attempt: 2 }, ownRun)).toBe('');
+    });
+  });
+
   test('nothing is stamped for an older commit, a closed PR or a PR into another branch', () => {
     const event = { workflow_run: finished };
     for (const extra of [{ head: { sha: OLD } }, { state: 'closed' }, { base: { ref: 'other' } }]) expect(post({ event, pulls: [open(extra)] })).toBe('');

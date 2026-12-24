@@ -98,9 +98,9 @@ function isAutomaticMerge(git, commit, [first, second], base) {
 function testedCommit({ git, head, base, runsOf }) {
   for (let sha = head; ;) {
     const runs = runsOf(sha);
-    if (runs.some((r) => r.conclusion !== 'skipped')) return { runs, carried: sha !== head };
+    if (runs.some((r) => r.conclusion !== 'skipped')) return { sha, runs, carried: sha !== head };
     const parents = git('rev-list', '--parents', '-n', '1', sha).trim().split(' ').slice(1);
-    if (parents.length !== 2 || !isAutomaticMerge(git, sha, parents, base)) return { runs: [], carried: false };
+    if (parents.length !== 2 || !isAutomaticMerge(git, sha, parents, base)) return { sha: head, runs: [], carried: false };
     [sha] = parents;
   }
 }

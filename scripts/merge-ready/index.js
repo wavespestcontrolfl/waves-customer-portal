@@ -67,8 +67,8 @@ function lastEvent(pr, runs) {
 function check(number, finished) {
   const pr = fetchPr(number);
   const git = openGit(pr);
-  const { runs, carried } = testedCommit({ git, head: pr.headRefOid, base: git.base, runsOf: (sha) => fetchRuns(sha, finished) });
-  return { pr, answer: { ...decide({ pr, runs, git, carried }), lastEvent: lastEvent(pr, runs) } };
+  const { sha: tested, runs, carried } = testedCommit({ git, head: pr.headRefOid, base: git.base, runsOf: (sha) => fetchRuns(sha, finished) });
+  return { pr, answer: { ...decide({ pr, runs, git, carried }), tested, lastEvent: lastEvent(pr, runs) } };
 }
 
 function post(sha, { state, description }) {
@@ -77,12 +77,13 @@ function post(sha, { state, description }) {
     '-f', `context=${config.statusContext}`, '-f', `target_url=${server}/${REPO}/actions/runs/${id}`);
 }
 
-/** The commit this event is about, and the open PRs into main that end on it. */
+/** The commit this event is about, the open PRs into main that end on it, and the final commits of those that moved on from it. */
 function subject(event) {
   const sha = event.workflow_run?.head_sha || api(`repos/${REPO}/pulls/${event.issue.number}`).head.sha;
   const pulls = api(`repos/${REPO}/commits/${sha}/pulls?per_page=100`);
-  const main = event.repository.default_branch;
-  return { sha, numbers: pulls.filter((p) => p.state === 'open' && p.base.ref === main && p.head.sha === sha).map((p) => p.number) };
+  const open = pulls.filter((p) => p.state === 'open' && p.base.ref === event.repository.default_branch);
+  const later = new Set(open.map((p) => p.head.sha).filter((head) => head !== sha));
+  return { sha, numbers: open.filter((p) => p.head.sha === sha).map((p) => p.number), later };
 }
 
 function answerFor(number, sha, eventRun) {
@@ -141,11 +142,21 @@ function stampOthers(event, ownSha) {
   }
 }
 
+/** A run on an earlier commit also answers for a final commit that carries its result, so a re-run takes back that stamp too. */
+function stampCarried(event, { sha, later }) {
+  if (!event.workflow_run) return;
+  for (const head of later) {
+    const answer = answerOn(subject({ ...event, workflow_run: { head_sha: head } }), event.workflow_run);
+    if (answer && (answer.tested === sha || answer.state === 'error')) post(head, answer);
+  }
+}
+
 function postAll() {
   const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
   const own = subject(event);
   const answer = answerOn(own, event.workflow_run);
   if (answer) post(own.sha, answer);
+  stampCarried(event, own);
   stampOthers(event, own.sha);
 }
 
