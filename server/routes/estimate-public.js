@@ -3,7 +3,7 @@ const router = express.Router();
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
-const { isDeadRodentLine, deadRodentKeyForText, isSameDayFeeLine } = require('../services/pricing-engine/dead-rodent-lines');
+const { isDeadRodentLine, deadRodentKeyForText, SAME_DAY_FEE_KEY } = require('../services/pricing-engine/dead-rodent-lines');
 const db = require('../models/db');
 const { dayOnlyIds, dayOnlyFields } = require('../services/time-display');
 const { createDefaultCustomerRows } = require('../services/customer-default-rows');
@@ -22099,10 +22099,9 @@ function normalizeOneTimeBreakdown(estData) {
         // family token (flea → 'flea'), never a catalog key (codex #3842 r5 P1).
         ...breakdownIdentityFields(item, service, estData, result, list),
         ...(Number(item.areaSqFt) > 0 ? { areaSqFt: Number(item.areaSqFt) } : {}),
-        ...(item.sameDayDate ? { sameDayDate: item.sameDayDate } : {}),
         ...(Number(item.onSiteMinutes) > 0 ? { onSiteMinutes: Math.ceil(Number(item.onSiteMinutes)) } : {}),
         ...(item.isCommercial === true ? { isCommercial: true } : {}),
-        ...(item.commercialPricingMode ? { commercialPricingMode: item.commercialPricingMode } : {}),
+        ...require('../services/pricing-engine/v1-legacy-mapper').presentFields(item, ['commercialPricingMode', 'sameDayDate']),
         treatments: Number.isInteger(item.treatments) && item.treatments > 0 ? item.treatments : null,
         warrantyType: item.warrantyType || null,
         warrantyLabel: item.warrantyLabel || null,
@@ -24746,16 +24745,17 @@ function serviceLabelForCategory(category, fallback = null) {
 // Fee/adjustment/discount rows (and blank rows) are not services: they never
 // classify to a category, and a scoped glass release must not treat them as
 // unclassified services either.
+const NON_SERVICE_ONE_TIME_KEYS = new Set(['manual_discount', 'waveguard_setup', 'rodent_bundle_discount', SAME_DAY_FEE_KEY]);
 function isNonServiceOneTimeItem(item = {}) {
   const name = item?.name || item?.label || item?.service || '';
   const service = String(item?.service || '').toLowerCase();
   if (!name && !service) return true;
   // Discount rows (manual_discount, negative adjustments) take money off —
   // they can't be an out-of-scope service.
-  if (item?.kind === 'discount' || service === 'manual_discount') return true;
+  if (item?.kind === 'discount' || NON_SERVICE_ONE_TIME_KEYS.has(service)) return true;
   // Label-based WaveGuard check too: legacy saved rows carry only a
   // "WaveGuard Setup" label without service: 'waveguard_setup'.
-  if (service === 'waveguard_setup' || service === 'rodent_bundle_discount' || isSameDayFeeLine(item) || isWaveGuardSetupOneTimeItem(item)) return true;
+  if (isWaveGuardSetupOneTimeItem(item)) return true;
   // A POSITIVE one_time_adjustment is the residual "Other one-time services"
   // charge normalizeOneTimeBreakdown mints when the saved one-time total
   // exceeds the classified rows — that's real unclassified work, so it stays
