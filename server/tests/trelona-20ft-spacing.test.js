@@ -48,6 +48,31 @@ describe('a saved quote', () => {
     }
   });
 
+  // Before the plan stamp, a termite line named no plan: removing the service must still keep the count it was sold on.
+  test.each([['a new removal', false], ['a removal recorded before this rule', true]])('with no plan name keeps its count when termite is removed and added back: %s', async (_, older) => {
+    const { serverRecomputeFromEstimateData } = require('../services/admin-estimate-persistence');
+    const { captureServiceOptOutProvenance, termiteRestoreProvenance, applyServiceOptOutToEstimateData } = require('../services/estimate-service-opt-out');
+    const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
+    const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+    const engineRequest = { profile: { homeSqFt: 2000, lotSqFt: 8000, propertyType: 'single_family' }, selectedServices: ['PEST', 'TERMITE_BAIT'], options: {} };
+    const engineInputs = translateV2CallToV1Input(engineRequest.profile, engineRequest.selectedServices, engineRequest.options);
+    const sold = generateEstimate({ ...engineInputs, termitePricingKnobs: { system: 'trelona', stationCost: 24 } });
+    const { stations, installation } = bait(sold);
+    expect(stations).toBe(15);
+    const result = JSON.parse(JSON.stringify(mapV1ToLegacyShape(sold), (key, value) => (key === 'plan' || key === 'pricingKnobs' ? undefined : value)));
+    const data = { engineRequest, engineInputs, result };
+    const baseline = JSON.stringify(data);
+
+    const captured = captureServiceOptOutProvenance(data, 'termite_bait');
+    const { removedInputs } = applyServiceOptOutToEstimateData(data, { serviceKey: 'termite_bait', included: false });
+    data.result = (await serverRecomputeFromEstimateData(data, { replaySavedPricingKnobs: true })).serverResult;
+    data.serviceOptOut = { baseline };
+    const provenance = termiteRestoreProvenance(data, older ? {} : captured);
+    expect(applyServiceOptOutToEstimateData(data, { serviceKey: 'termite_bait', included: true, removedInputs, provenance }).ok).toBe(true);
+    const restored = await serverRecomputeFromEstimateData(data, { replaySavedPricingKnobs: true, termitePricingKnobsForRestore: provenance.termitePricingKnobs });
+    expect(bait(restored.rawEngineResult)).toMatchObject({ stations: 15, installation: { price: installation.price } });
+  });
+
   test('on Advance stays at 10 ft', () => {
     expect(priceTermiteBait({}, { system: 'advance', perimeterLF: 224 }).stations).toBe(23);
     expect(priceTermiteBait({}, { system: 'advance', perimeterLF: 224, knobs: { system: 'advance', stationCost: 13.16 } }).stations).toBe(23);
