@@ -97,9 +97,13 @@ function lawnContractWith(contract, edits) {
     // Hiding the main finding promotes the next one, by the ranking that
     // picked the main finding in the first place. A confidence the page would
     // not accept stays unknown: rebuilding must not turn it into a usable one.
-    diagnosis: mainHidden
-      ? buildDiagnosis(kept.map((finding) => ({ ...finding, confidence: publicConfidence(finding.confidence) || 'unknown' })))
-      : { ...diagnosis, findings: kept },
+    // The findings themselves stay as stored, so the lines left do not change.
+    diagnosis: {
+      ...(mainHidden
+        ? buildDiagnosis(kept.map((finding) => ({ ...finding, confidence: publicConfidence(finding.confidence) || 'unknown' })))
+        : diagnosis),
+      findings: kept,
+    },
     // The model wrote its summary around the main finding, so that summary
     // goes when the finding is hidden. Staff's own wording always wins.
     customer_summary: staffSummary || (mainHidden ? null : contract.customer_summary),

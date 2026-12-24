@@ -130,6 +130,17 @@ describe('findings that read the same are listed once', () => {
     expect(describeEdits('lawn', rowOf(contract)).findings[0].label).toBe('color and nutrient stress');
   });
 
+  test('hiding the main finding leaves every other line reading as the edit box says', () => {
+    const contract = contractOf([{ name: 'Broadleaf weeds', confidence: 'high', severity: 'severe' }]);
+    // Stored without a severity or confidence, as an older report can be.
+    contract.diagnosis.findings.push({ name: 'Turf color stress', confidence: 'low', severity: 'mild' }, { name: 'Yellowing turf' });
+    const row = rowOf(contract);
+    const box = describeEdits('lawn', row).findings.find((f) => f.names.includes('Yellowing turf'));
+    const hidden = { ...row, staff_edits: { released: { hidden_findings: ['Broadleaf weeds'] } } };
+    expect(buildPublicLawnReport(hidden).findings.map((f) => f.name)).toEqual([box.label]);
+    expect(buildPublicLawnReport(row).findings.map((f) => f.name)).toContain(box.label);
+  });
+
   test('nor do the summary and main finding, when the main finding has no usable confidence', () => {
     const contract = contractOf(FOUR);
     contract.customer_summary = 'Chinch bugs are damaging the front lawn.';
