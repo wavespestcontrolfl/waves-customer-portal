@@ -1,7 +1,7 @@
 // Builds the enriched grounding context for the customer-facing "Generate AI
 // service report" copy (the WHAT WE DID / WHAT WE FOUND sections). The goal is to
 // hand the model real, visit-specific facts so the output stops reading like a
-// template: prior-visit findings (for continuity / recurring pests), pressure trend,
+// template: prior-visit findings (for continuity / recurring pests),
 // live weather, product re-entry/rainfast data, property/pet context, and SW
 // Florida seasonality.
 //
@@ -12,12 +12,9 @@
 const { provenFindingRows } = require('./finding-provenance');
 const db = require('../../models/db');
 const logger = require('../logger');
-const { buildPressureTrendContext } = require('./pressure-trend');
 const { fetchApplicationConditions, fetchServiceWeekWeather } = require('./application-conditions');
 const { detectServiceLine } = require('./service-line-configs');
 const { etDateString } = require('../../utils/datetime-et');
-const { loadActiveConfig } = require('../pest-pressure/store');
-const { buildPestPressureCustomerView } = require('../pest-pressure/customer-view');
 const {
   techFindingsPromptLines, hasTechFindingLines, techFindingsCopyLive,
 } = require('./tree-shrub-tech-findings');
@@ -36,13 +33,6 @@ function truncate(value, max) {
   const text = cleanText(value);
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
-
-// service_records.id is a UUID column; the report being generated may not exist
-// yet (we ground a pending completion), so use the nil UUID as a placeholder.
-// A literal like 'pending' makes buildPressureTrendContext's whereNot({id}) throw
-// "invalid input syntax for type uuid", which its .catch() then swallows —
-// silently dropping the pressure trend on every grounded report.
-const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
 function finiteOrNull(value) {
   const n = Number(value);
@@ -413,7 +403,6 @@ async function buildReportCopyContext({
   serviceType,
   serviceLine,
   treeShrubReviewGrounding = null,
-  suppressPressureTrend = false,
   products = [],
   productNames = [],
   serviceDate,
@@ -454,7 +443,7 @@ async function buildReportCopyContext({
   const lng = finiteOrNull(customer?.longitude);
 
   // Fan out the independent loads concurrently; each is individually fail-soft.
-  const [priorVisits, productEvidence, property, conditions, weekWeather, pressureTrend, ppConfig] = await Promise.all([
+  const [priorVisits, productEvidence, property, conditions, weekWeather] = await Promise.all([
     loadPriorVisits({
       customerId, serviceLine: line, serviceType, beforeDate: serviceYmd, knex, excludeAutoNoActivity: writerRules,
     }),
@@ -466,29 +455,8 @@ async function buildReportCopyContext({
     (lat != null && lng != null)
       ? fetchServiceWeekWeather({ latitude: lat, longitude: lng, serviceDate: serviceYmd }).catch(() => null)
       : Promise.resolve(null),
-    customerId
-      ? buildPressureTrendContext({
-        record: { id: NIL_UUID, customer_id: customerId, service_type: serviceType, service_line: line, pressure_index: null },
-        beforeDate: serviceYmd,
-        knex,
-      }).catch(() => null)
-      : Promise.resolve(null),
-    loadActiveConfig(knex).catch(() => null),
   ]);
   const productSafety = productEvidence.safetyFacts;
-
-  // Respect the same customer-visibility gate the normal report paths use: when
-  // Pest Pressure is hidden (feature off, showOnCustomerReport off, service line
-  // not enabled, or one-time/specialty excluded), buildPestPressureCustomerView
-  // returns null — and we must NOT surface a pressure trend in the copy either.
-  // Typed specialty completions (e.g. a roach cleanout) never render Pest
-  // Pressure on the real report even though their service_type can detect to the
-  // 'pest' line — the route flags those via suppressPressureTrend.
-  const pressureVisible = !suppressPressureTrend && buildPestPressureCustomerView({
-    config: ppConfig,
-    scoreRow: null,
-    serviceRecord: { service_line: line, service_type: serviceType },
-  }) !== null;
 
   const { monthName, monthNum } = etMonth(serviceDate);
   const seasonHint = SWFL_SEASON_BY_MONTH[monthNum] || null;
@@ -571,29 +539,6 @@ async function buildReportCopyContext({
         + `${techLines ? `\n${techLines}` : ' none beyond the photo signals.'}`,
       );
     }
-  }
-
-  // The current visit isn't scored at generate time, so buildPressureTrendContext
-  // computes the trend from PRIOR completed visits only (its placeholder "current"
-  // point is really the last completed visit). Present it honestly as history
-  // through the last visit — never as "this visit's" reading — and don't reuse the
-  // helper's customerSummary, which is phrased as if the latest point were today.
-  // direction is only 'down'/'flat'/'up' when there are >=2 prior visits. The
-  // helper only loads a short recent window, so its percentChange is vs the oldest
-  // row in that window, NOT the customer's true first visit — don't cite a percent
-  // or "first visit" baseline that the data can't support; describe the direction.
-  let pressureLine = null;
-  if (pressureVisible && pressureTrend && ['down', 'flat', 'up'].includes(pressureTrend.direction)) {
-    const cur = pressureTrend.current?.pressureIndex;
-    const reading = typeof cur === 'number' ? ` Most recent reading ~${cur.toFixed(1)} on a 0–5 scale (lower is better).` : '';
-    if (pressureTrend.direction === 'down') {
-      pressureLine = `Across recent visits, pest pressure has trended down.${reading}`;
-    } else if (pressureTrend.direction === 'flat') {
-      pressureLine = `Pest pressure has held steady across recent visits.${reading}`;
-    } else {
-      pressureLine = `Pest pressure has been trending up across recent visits.${reading}`;
-    }
-    sections.push(`PEST PRESSURE (history through the last completed visit — NOT a reading for this visit): ${pressureLine}`);
   }
 
   // Live conditions are labeled "at service" only for a same-day report (the
@@ -712,7 +657,6 @@ async function buildReportCopyContext({
     priorVisitCount: priorVisits.length,
     productSafetyCount: productSafety.length,
     hasConditions: !!condLine,
-    hasPressureTrend: !!pressureLine,
     hasTreeShrubReviewedPhotoSignals: line === 'tree_shrub'
       && treeShrubReviewGrounding?.source === 'reviewed_photo_signals'
       && (Object.keys(treeShrubReviewGrounding.signs || {}).length > 0

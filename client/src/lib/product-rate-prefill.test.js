@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   applyTankDose, clearTankOnUnitChange, derivedTankTotal, followTank, isPerGallonUnit,
-  isTankCalculation, joinTankOnUnitChange, markTankEntry, productRowId, promoteTankOwner, tankOwnerRow, tankPropagates,
+  isTankCalculation, joinTankOnUnitChange, markTankEntry, productRowId, promoteTankOwner, tankOwnerRow, tankPropagates, resolveRatePrefill,
 } from './product-rate-prefill';
 
 const row = (over = {}) => ({ productId: 'p', rateUnit: 'fl_oz/gal', rate: '0.8', carrierGallons: '', amountUnit: 'fl_oz', ...over });
@@ -129,4 +129,13 @@ it('a row is identified by its product AND its add-on: the host and the add-on o
   expect(tankPropagates([host, owner], productRowId(host), 'carrierGallons')).toBe(false);
   expect(markTankEntry({ ...host, carrierGallons: '' }, owner)).toMatchObject({ carrierGallons: '25', tankOwner: false });
   expect(markTankEntry({ ...host, carrierGallons: '10' }, owner)).toMatchObject({ carrierGallonsManual: true, tankOwner: false });
+});
+
+it('a per-1,000 rate opens in the unit it is written in, whatever the display unit says', () => {
+  const start = (product) => resolveRatePrefill(product, { applicationMethod: 'spot_treatment', serviceLine: 'pest' });
+  // Delta Dust: 0.5 lb per 1,000 sq ft beside a display unit of oz opened as 0.5 oz until 2026-12-24.
+  expect(start({ name: 'Delta Dust', default_rate_per_1000: '0.5000', rate_unit: 'lb', default_unit: 'oz' })).toMatchObject({ rate: 0.5, rateUnit: 'lb', amountUnit: 'lb' });
+  expect(start({ name: 'Fixture', default_rate_per_1000: '6', rate_unit: 'fl oz', default_unit: 'fl_oz' })).toMatchObject({ rate: 6, rateUnit: 'fl_oz', amountUnit: 'fl_oz' });
+  // With no per-1,000 rate the display band and its unit still lead.
+  expect(start({ name: 'Fixture', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal', rate_unit: 'fl_oz' })).toMatchObject({ rate: 0.2, rateUnit: 'fl_oz/gal' });
 });

@@ -2,9 +2,12 @@
 // 10-29 Ads screen audit #3 and #4: a failed read or a refused action shows as
 // a failure (never as empty data or "0 bridge updates applied"), and an empty
 // Services period keeps the period buttons.
+// 12-24 admin audit: a failed read offers Retry; Call matching reads the queue
+// again after Apply, reports writes that failed, and applies once per tap.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -68,12 +71,115 @@ it("Call bridge: a refused apply shows the server's reason and keeps the preview
   expect(screen.getByText("Google Calls").parentElement).toHaveTextContent("3");
 });
 
-it("Call bridge: a failed preview leaves nothing to apply", async () => {
-  routes["GET /admin/ads/call-bridge?period=30d"] = () => json({ error: "Bridge scan failed" }, 500);
+it("Call bridge: a failed preview leaves nothing to apply, shows no zero counts, and retries", async () => {
+  let fail = true;
+  routes["GET /admin/ads/call-bridge?period=30d"] = () =>
+    fail ? json({ error: "Bridge scan failed" }, 500) : json(PREVIEW);
   open("call-bridge");
 
-  expect(await screen.findByText("Bridge preview did not load: Bridge scan failed")).toBeInTheDocument();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Bridge preview did not load: Bridge scan failed");
   expect(screen.getByRole("button", { name: "Record clean rescan" })).toBeDisabled();
+  // Nothing is known, so no counts, no queue and no phone number are shown.
+  expect(screen.queryByText("Google Calls")).not.toBeInTheDocument();
+  expect(screen.queryByText("Bridge Queue")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Main call asset/)).not.toBeInTheDocument();
+
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Google Calls")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("Call bridge: a failed Google call report is an error, never a quiet period", async () => {
+  let scanFailed = true;
+  routes["GET /admin/ads/call-bridge?period=30d"] = () =>
+    json({
+      ...PREVIEW,
+      scanFailed,
+      summary: scanFailed ? { googleCalls: 0, ready: 0, alreadyBridged: 0, crmMainLineCalls: 4 } : PREVIEW.summary,
+      recentMainLineCalls: [{ id: "call-1", fromPhone: "(941) 555-0101", durationSeconds: 65, source: null }],
+    });
+  open("call-bridge");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Google's call report did not load");
+  expect(screen.queryByText("Google Calls")).not.toBeInTheDocument();
+  expect(screen.queryByText(/No Google Ads call rows/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Record clean rescan" })).toBeDisabled();
+  // Calls from our own records did load, so they stay.
+  expect(screen.getByText("(941) 555-0101")).toBeInTheDocument();
+
+  scanFailed = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Google Calls")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("Call bridge: after Apply the queue is read again, so applied rows stop saying Ready", async () => {
+  const READY = {
+    status: "ready", confidence: 96,
+    googleCall: { resourceName: "calls/1", startLabel: "Dec 22, 10:14 AM" },
+    callLog: { id: "call-1" },
+  };
+  let applied = false;
+  routes["GET /admin/ads/call-bridge?period=30d"] = () =>
+    json(applied
+      ? { ...PREVIEW, summary: { ...PREVIEW.summary, ready: 0, alreadyBridged: 3 }, matches: [{ ...READY, status: "already_bridged" }] }
+      : { ...PREVIEW, matches: [READY] });
+  // The server answers with the preview it took before it wrote anything.
+  routes["POST /admin/ads/call-bridge/apply"] = () => {
+    applied = true;
+    return json({ ...PREVIEW, matches: [READY], appliedCount: 2, skipped: [] });
+  };
+  open("call-bridge");
+
+  expect(await screen.findByText("Ready · 96%")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Apply ready matches" }));
+
+  await waitFor(() => expect(screen.getByText("Ready Matches").parentElement).toHaveTextContent("0"));
+  expect(screen.getByText("2 bridge updates applied")).toBeInTheDocument();
+  expect(screen.queryByText("Ready · 96%")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Record clean rescan" })).toBeEnabled();
+});
+
+it("Call bridge: writes the server could not save are reported", async () => {
+  routes["GET /admin/ads/call-bridge?period=30d"] = () => json(PREVIEW);
+  routes["POST /admin/ads/call-bridge/apply"] = () =>
+    json({
+      ...PREVIEW,
+      appliedCount: 1,
+      skipped: [{ skipReason: "write_failed" }, { skipReason: "lead_retry_failed" }, { skipReason: "already_bridged" }],
+    });
+  open("call-bridge");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Apply ready matches" }));
+
+  expect(await screen.findByText("1 bridge update applied. 2 could not be saved.")).toBeInTheDocument();
+});
+
+it("Call bridge: a double tap applies once, and the period stays locked until Apply ends", async () => {
+  let release;
+  routes["GET /admin/ads/call-bridge?period=30d"] = () => json(PREVIEW);
+  routes["POST /admin/ads/call-bridge/apply"] = () =>
+    new Promise((resolve) => {
+      release = () => resolve(json({ ...PREVIEW, appliedCount: 2 }));
+    });
+  const posts = () => fetch.mock.calls.filter(([, opts]) => opts?.method === "POST");
+  open("call-bridge");
+
+  const apply = await screen.findByRole("button", { name: "Apply ready matches" });
+  // Two taps in one tick: the second lands before the button re-renders as disabled.
+  act(() => {
+    apply.click();
+    apply.click();
+  });
+
+  expect(posts()).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "7d" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+
+  release();
+  await waitFor(() => expect(screen.getByRole("button", { name: "7d" })).toBeEnabled());
+  expect(posts()).toHaveLength(1);
 });
 
 it("Services: an empty period keeps the period buttons, so another period can be picked", async () => {

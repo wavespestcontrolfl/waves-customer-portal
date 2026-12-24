@@ -93,7 +93,7 @@ import RouteFocus, { PendingDayControls, selectRouteFocus } from "../../componen
 import BetweenStops from "../../components/schedule/BetweenStops";
 import StopScope, { stopScopeOf } from "../../components/schedule/StopScope";
 import { TapPaidReviewCode } from "../../components/tech/VisitReviewCode";
-import QuickActionMenu from "../../components/schedule/QuickActionMenu";
+import StopMenu from "../../components/schedule/StopMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
 import OrderCart from "../../components/schedule/OrderCart";
@@ -105,7 +105,7 @@ import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBa
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import ForgottenMoneyStrip from "./ForgottenMoneyStrip";
 import DispatchStagedHoldStrip, {
-  confirmEnRouteWithOpenOnSiteStop,
+  confirmEnRoute,
   shouldMarkCompletionStatusDone,
   useCompleteServiceDeepLink,
   useScheduleHolds,
@@ -1528,7 +1528,7 @@ export default function DispatchPageV2({
   const handleEnRoute = useCallback(
     async (service) => {
       if (blockOfflineEnRoute(confirm)) return false;
-      if (!(await confirmEnRouteWithOpenOnSiteStop(holds.day, service, confirm))) return false;
+      if (!(await confirmEnRoute(holds.day, service, confirm))) return false;
       try {
         await sendEnRoute(service, String(dispatchStaffRef.current.staffId || ""), refreshScheduleSilently);
         handleStatusChange(service.id, "en_route");
@@ -1815,12 +1815,12 @@ export default function DispatchPageV2({
 
       {!isMobile && totals}
       <DispatchStagedHoldStrip {...holds.strip} />
-      <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} /><BetweenStops compactDay={compactDay} isAdminRole={isAdminRole} date={date} focus={routeFocus} />
-      <RouteFocus held={held} focus={routeFocus} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}
-        isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop}
+      <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
+      <RouteFocus focus={routeFocus} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}
+        isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop} showMoreExtra={<BetweenStops compactDay={compactDay} isAdminRole={isAdminRole} date={date} focus={routeFocus} />}
         {...stopStepsOf({ data: holds.day, markEnRoute: handleEnRoute })}
         onProtocol={setProtocolService} onOpenDetails={setDetailService} owesCompletion={completionResumeMarked}
-        onViewStop={editBoardVisit} onMessage={openCustomerMessages} onMessageLate={messageLate} onOpenStopMenu={setStopMenuService}>
+        onViewStop={editBoardVisit} onMessage={openCustomerMessages} onMessageLate={messageLate} onOpenStopMenu={setStopMenuService} held={held}>
       {(!isMobile || activeTab !== "protocols") && <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
         activeTab={activeTab} viewMode={viewMode} setViewMode={setViewMode}
         isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect} totals={totals}>
@@ -2911,7 +2911,7 @@ export default function DispatchPageV2({
         isAdmin={isAdminRole}
         onClose={closeCustomerMessages}
       />
-      <QuickActionMenu
+      <StopMenu staffId={fastCompleteOperatorId}
         service={stopMenuService}
         dayActions={phoneStopActions({ compactDay, routeFocus, services, date, stopMenuService, technicians, office: isAdminRole,
           onProtocol: setProtocolService, onEnRoute: handleEnRoute, onRefresh: () => fetchSchedule(date) })}

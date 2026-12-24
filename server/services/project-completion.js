@@ -479,8 +479,7 @@ function buildServiceRecordInsert({
 
   if (serviceRecordCols.scheduled_service_id) recordInsert.scheduled_service_id = scheduledService.id;
   // Report line, frozen at write like the /complete path (admin-dispatch
-  // reportServiceLine): readers fall back to the same detection when NULL,
-  // but the neighborhood-pressure aggregate buckets a NULL line by raw label.
+  // reportServiceLine): readers fall back to the same detection when NULL.
   if (serviceRecordCols.service_line) recordInsert.service_line = detectServiceLine(recordInsert.service_type);
   if (serviceRecordCols.structured_notes) recordInsert.structured_notes = serializeJsonb(structuredNotes);
   if (serviceRecordCols.completion_source) recordInsert.completion_source = 'project_completion';

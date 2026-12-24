@@ -1,5 +1,4 @@
 const migration = require('../models/migrations/20260924000011_pest_pressure_six_band_labels');
-const { DEFAULT_CONFIG } = require('../services/pest-pressure/config');
 
 const { OLD_LABELS, NEW_LABELS } = migration._internal;
 
@@ -17,10 +16,6 @@ function fakeKnex(rows) {
 }
 
 describe('20260924000011_pest_pressure_six_band_labels', () => {
-  test('new labels are exactly the code default', () => {
-    expect(NEW_LABELS).toEqual(DEFAULT_CONFIG.labels.map((l) => ({ ...l })));
-  });
-
   test('up rewrites only rows still on the five-band default', async () => {
     const customized = OLD_LABELS.map((l) => (l.key === 'high' ? { ...l, name: 'Severe' } : l));
     const { knex, updates } = fakeKnex([

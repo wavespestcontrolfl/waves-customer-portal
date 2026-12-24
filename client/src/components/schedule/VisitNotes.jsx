@@ -2,7 +2,6 @@
 // The visit's notes as short labeled rows, so the tech reads what to do at a
 // glance (owner 2026-12-22). Shared by the phone's next-visit card and the
 // desktop route summary.
-import { formatETDateOnly } from '../../lib/timezone';
 import './VisitNotes.css';
 
 const TYPE_LABELS = {
@@ -14,14 +13,6 @@ const CALL_TAG = /^\[call ([^\]]*)\]\s*/;
 // A label the note already carries: up to three words, then ": ".
 const OWN_LABEL = /^([A-Za-z][\w/&'-]*(?: [\w/&'-]+){0,2}): (.+)$/;
 
-// "2026-12-20" and the older "Wed Aug 12" both read "call, Dec 20".
-function callSource(line) {
-  const day = line.match(CALL_TAG)?.[1];
-  if (!day) return null;
-  const label = /^\d{4}-\d{2}-\d{2}$/.test(day) ? formatETDateOnly(day, { month: 'short', day: 'numeric' }) : day.replace(/^[A-Z][a-z]{2} (?=[A-Z])/, '');
-  return `call, ${label}`;
-}
-
 function noteRow(type, line) {
   const text = line.trim().replace(CALL_TAG, '').trim();
   if (!text) return null;
@@ -32,17 +23,17 @@ function noteRow(type, line) {
 }
 
 // One row per stored fact (its own line, or split by " | "), in full: only the call-date tag
-// and exact repeats are left out. Warnings lead. `source` is the call a row came from, when its line says so.
+// and exact repeats are left out. Warnings lead.
 export function visitNoteRows(service) {
   const rows = new Map();
   const alerts = Array.isArray(service?.propertyAlerts) ? service.propertyAlerts : [];
   const lines = alerts.filter((a) => a && TYPE_LABELS[a.type])
-    .flatMap(({ type, text }) => String(text || '').split('\n').map((line) => ({ type, line, source: callSource(line.trim()) })));
-  for (const { type, line, source } of lines) {
+    .flatMap(({ type, text }) => String(text || '').split('\n').map((line) => ({ type, line })));
+  for (const { type, line } of lines) {
     for (const part of line.split(' | ')) {
       const row = noteRow(type, part);
       const key = row && `${row.label}: ${row.text}`;
-      if (row && !rows.has(key)) rows.set(key, { key, ...row, source });
+      if (row && !rows.has(key)) rows.set(key, { key, ...row });
     }
   }
   const all = [...rows.values()];

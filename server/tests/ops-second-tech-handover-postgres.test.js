@@ -299,7 +299,7 @@ describeDb('second-tech-handover readers on PostgreSQL', () => {
     const trapping = await child(termite, '2099-07-09', on({ service_type: 'Rodent Trapping Service' }));
 
     const args = { from: ownerV, to: hireV, start: START, today: TODAY };
-    const plan = await handover.planHandover(knex, args);
+    const plan = await handover.planHandover(knex, { ...args, lines: handover.WEEKEND_MOVE_LINES });
     expect(plan.ids.retemplate).toEqual([termite.id]);
     expect(new Set(plan.ids.visits)).toEqual(new Set([own.id, trapping.id]));
     expect(plan.ids.visits).not.toContain(sealing.id);
@@ -318,7 +318,7 @@ describeDb('second-tech-handover readers on PostgreSQL', () => {
     expect(noRodent.capability_lines).toEqual(['termite']);
   });
 
-  test('termite and WDO series move in every run, bait customers too; lawn stays; --zips limits; --to Off refuses', async () => {
+  test('termite series move in every run, bait customers too; WDO stays, lawn moves; --zips limits; --to Off refuses', async () => {
     const ownerE = randomUUID();
     const hireE = randomUUID();
     await knex('technicians').insert([tech(ownerE), tech(hireE, { work_days: [1, 2, 3, 4] })]);
@@ -335,23 +335,29 @@ describeDb('second-tech-handover readers on PostgreSQL', () => {
     const baitVisit = await child(bait, '2099-07-07', on({ service_type: bait.service_type }));
     const lawn = await series(await customer(), on({ service_type: 'Lawn Care Program' }));
     await child(lawn, '2099-07-07', on({ service_type: 'Lawn Care Program' }));
+    // The live catalog files the WDO inspection under `inspection`: its key and name decide.
+    const once = await child({ customer_id: await customer(), id: null }, '2099-07-08', on({ service_type: 'Rodent Exclusion', is_recurring: false, recurring_parent_id: null }));
     const args = { from: ownerE, to: hireE, start: START, today: TODAY };
 
-    // Default lines with --zips: both termite series and the bait series move; lawn does not.
+    // Default lines with --zips: termite, bait, lawn and the one-time sealing job move; WDO does not.
     const territoryPlan = await handover.planHandover(knex, { ...args, zips: ['99901'] });
-    expect(new Set(territoryPlan.ids.series)).toEqual(new Set([wdo.id, spot.id, bait.id]));
-    expect(territoryPlan.would_change.by_line).toEqual({ termite: { series: 3, visits: 3 } });
+    expect(new Set(territoryPlan.ids.series)).toEqual(new Set([spot.id, bait.id, lawn.id]));
+    expect(territoryPlan.would_change.by_line).toEqual({ termite: { series: 2, visits: 2 }, lawn: { series: 1, visits: 1 }, exclusion: { series: 0, visits: 1 } });
+    expect(territoryPlan.one_time).toEqual({ visits: 1, move: 1, stay: {} });
+    expect(territoryPlan.ids.visits).toContain(once.id);
+    expect(territoryPlan.needs_training).toEqual({ wdo: 1, arborjet: 0 });
+    expect(territoryPlan.work_day_visits).toEqual({ total: 5, move: 4, stay: { other_line: 1 } });
     expect(territoryPlan.skipped.termite_bait_customer).toBeUndefined();
     expect(territoryPlan.bait_customers_moving).toBe(1);
-    expect(territoryPlan.skipped.other_line).toEqual({ series: 1, visits: 1 }); // lawn
+    expect(territoryPlan.skipped.other_line).toEqual({ series: 1, visits: 1 }); // WDO
 
     // The same rows without --zips: the same series move (owner 2026-11-21); naming termite alone is accepted.
     const plain = await handover.planHandover(knex, args);
-    expect(new Set(plain.ids.series)).toEqual(new Set([wdo.id, spot.id, bait.id]));
+    expect(new Set(plain.ids.series)).toEqual(new Set([spot.id, bait.id, lawn.id]));
     expect(plain.ids.visits).toContain(baitVisit.id);
     expect(plain.bait_customers_moving).toBe(1);
     const termiteOnly = await handover.planHandover(knex, { ...args, lines: ['termite'] });
-    expect(new Set(termiteOnly.ids.series)).toEqual(new Set([wdo.id, spot.id, bait.id]));
+    expect(new Set(termiteOnly.ids.series)).toEqual(new Set([spot.id, bait.id]));
 
     // A run that leaves termite out: all three termite series stay (other_line), and the plan id differs.
     const noTermite = await handover.planHandover(knex, { ...args, lines: NO_TERMITE });
@@ -376,6 +382,41 @@ describeDb('second-tech-handover readers on PostgreSQL', () => {
     await knex('technician_capabilities').where({ technician_id: hireE, service_category: 'termite' }).update({ active: true });
     const allowed = await handover.planHandover(knex, { ...args, zips: ['99901'] });
     expect(allowed.ids.visits).toContain(spotVisit.id);
+  });
+
+  test('both visit readers load the whole address: two units of one building are two stops', async () => {
+    const [ownerU, hireU] = [randomUUID(), randomUUID()];
+    await knex('technicians').insert([tech(ownerU), tech(hireU, { work_days: [1, 2, 3, 4] })]);
+    extraTechIds.push(ownerU, hireU);
+    const unit = (n, o) => ({ service_address_line1: '100 Main St', service_address_line2: `Unit ${n}`, service_address_zip: '34205', ...o });
+    // Monday: two units already on the hire. Tuesday: two units of one series that moves. Wednesday: two one-time visits.
+    const held = await customer();
+    await knex('scheduled_services').insert([1, 2].map((n) => row(held, '2099-07-06', unit(n, { technician_id: hireU }))));
+    const pest = await series(await customer(), { technician_id: ownerU });
+    for (const n of [1, 2]) await child(pest, '2099-07-07', unit(n, { technician_id: ownerU }));
+    const single = await customer();
+    await knex('scheduled_services').insert([1, 2].map((n) => row(single, '2099-07-08', unit(n, { technician_id: ownerU }))));
+    const plan = await handover.planHandover(knex, { from: ownerU, to: hireU, start: START, today: TODAY });
+    expect(plan.would_change.visits).toBe(4);
+    expect(plan.days.map((d) => [d.date, d.stops])).toEqual([['2099-07-06', 2], ['2099-07-07', 2], ['2099-07-08', 2]]);
+  });
+
+  test('stops the hire already started or finished that day count toward the day; cancelled, skipped and no-show ones do not', async () => {
+    const [ownerW, hireW] = [randomUUID(), randomUUID()];
+    await knex('technicians').insert([tech(ownerW), tech(hireW, { work_days: [1, 2, 3, 4] })]);
+    extraTechIds.push(ownerW, hireW);
+    const states = [
+      ...Array(9).fill({ status: 'completed', track_state: 'complete' }), { status: 'en_route', track_state: 'en_route' },
+      { status: 'on_site', track_state: 'on_property' }, { status: 'cancelled' }, { status: 'skipped' }, { status: 'no_show' },
+    ];
+    for (const o of states) await knex('scheduled_services').insert(row(await customer(), START, { technician_id: hireW, ...o }));
+    const early = row(await customer(), START, { technician_id: ownerW, window_start: '08:00:00' });
+    const late = row(await customer(), START, { technician_id: ownerW, window_start: '15:00:00' });
+    await knex('scheduled_services').insert([early, late]);
+    // A handover that starts the same day it is planned.
+    const plan = await handover.planHandover(knex, { from: ownerW, to: hireW, start: START, today: START });
+    expect(plan.ids.visits).toEqual([early.id]);
+    expect(plan.days).toEqual([{ date: START, stops: 12, kept_customers: 1, kept_visits: 1 }]);
   });
 
   test('without --to the plan says the target is not set and assumes Mon-Thu', async () => {

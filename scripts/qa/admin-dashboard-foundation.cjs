@@ -24,6 +24,7 @@ const coreKpis = {
 const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
 // The Key numbers feeds: a year of plans, a month of route days, and long channel and reason names.
 const MONTHS = ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'].map((m) => `${m}-01`);
+const qaDays = (month, count, base) => Array.from({ length: count }, (_, i) => ({ date: `${month}-${String(i + 1).padStart(2, '0')}`, total: i % 7 === 5 ? 0 : base + ((i * 613) % 900) }));
 const keyFeeds = {
   '/admin/dashboard/recurring-plans-bridge': {
     today: '2026-12-22', reconstructed: true, basis: 'customers_lifecycle', summary: { customers: 212, monthly: 11979, byLane: {} },
@@ -61,10 +62,18 @@ const keyFeeds = {
       spend: { fieldPay: 5000, officePay: 2000, jobs: 4000, office: 1600, other: 4600, profit: 2800 },
     })),
   },
+  '/admin/dashboard/compare': {
+    period: { series: qaDays('2026-12', 18, 2400), totals: { revenue: 41200 } }, against: { series: qaDays('2026-11', 18, 2100), totals: { revenue: 36900 } }, deltas: {},
+  },
+  '/admin/dashboard/revenue-by-month': { today: '2026-12-18', months: MONTHS.map((month, i) => ({ month, total: i === 11 ? 41200 : 44000 + i * 1700 })) },
+  '/admin/dashboard/cash-runway': {
+    opening: { bank_usd: 31000, card_owed_usd: 900, partial: false, card_partial: false }, expected_available: true, lowest: { booked: { week_start: '2027-02-07', usd: -1400 } }, months_of_cash: { months: 3 },
+    week_ends: [31, 29, 26, 27.5, 21, 9.5, -1.4, 6, 19, 22, 20.5, 27, 33].map((k, i) => ({ week_start: new Date(Date.UTC(2026, 11, 27 + i * 7)).toISOString().slice(0, 10), booked: k * 1000, expected: k * 1000 + 2000 })),
+  },
   '/admin/dashboard/alerts': { alerts: [{ id: 'leads_awaiting_contact', severity: 'critical', tier: 'urgent', count: 2, label: '2 leads waiting', href: '/admin/leads' }], failures: [] },
   '/admin/command-center/stale-visits': { visits: [], total: 75 },
   '/admin/dashboard/today-completion': { date: TODAY, completed: 8, total: 10, remaining: 2, cancelled: 0, noShow: 0 },
-  '/admin/dashboard/aging': { aging: { current: 300, days_30: 150 }, invoice_count: 12, total_outstanding: 6100, total_overdue: 5255 },
+  '/admin/dashboard/aging': { aging: { current: 845, days_30: 2900, days_60: 1400, days_90: 255, over_90: 700 }, invoice_count: 12, total_outstanding: 6100, total_overdue: 5255 },
 };
 
 function dashboardFixture(api, method = 'GET') {
@@ -307,9 +316,22 @@ async function main() {
       await page.goto(`${server.baseUrl}/admin/dashboard`);
       const list = page.getByRole('list', { name: 'Key numbers', exact: true });
       await list.waitFor();
-      await page.getByRole('img', { name: 'Recurring revenue gained and lost by month' }).waitFor();
+      await page.getByRole('img', { name: 'Revenue per route day, by day' }).waitFor();
       await page.getByText('8 of 10', { exact: true }).waitFor();
-      await verify(page, `${label}-growth`);
+      await page.waitForTimeout(900);
+      await verify(page, `${label}-cards`);
+      // Every slide of the money cards: picked by tab, then by a swipe back.
+      for (const slide of ['Year', 'Changes', 'Total', 'Owed']) {
+        await page.getByRole('tab', { name: slide, exact: true }).first().click();
+        await page.waitForTimeout(1400);
+        await verify(page, `${label}-cards-${slide.toLowerCase()}`);
+      }
+      const track = page.locator('.waves-slides').first();
+      await track.evaluate((node) => node.scrollTo({ left: 0 }));
+      await page.waitForTimeout(1400);
+      assert.equal(await page.getByRole('tab', { name: 'Month', exact: true }).first().getAttribute('aria-selected'), 'true', 'a swipe picks its tab');
+      await page.getByRole('button', { name: /^Dec 1 to 7: / }).click();
+      await page.getByText(/^Dec 1 to 7, .* last month$/).waitFor();
       for (const [id, name] of [['route', /^Revenue per route day/], ['cost', /^Cost to win/], ['kept', /^Plan revenue kept/], ['profit', /^Profit after/]]) {
         await list.getByRole('button', { name }).click();
         await page.waitForTimeout(150);
@@ -323,7 +345,7 @@ async function main() {
       await page.getByRole('button', { name: 'Show table' }).click();
       await page.getByRole('table').waitFor();
       await verify(page, `${label}-table`);
-      await page.getByRole('button', { name: 'All reports', exact: true }).click();
+      await page.getByRole('button', { name: 'Reports', exact: true }).click();
       await page.getByRole('heading', { name: 'Today', level: 2 }).waitFor();
       await page.close();
     })));

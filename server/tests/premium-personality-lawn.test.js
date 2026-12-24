@@ -50,12 +50,12 @@ describe('buildAiSummaryPersonalityContext — lawn honesty', () => {
     expect(bulletTexts).not.toContain('Lower pressure is better.');
   });
 
-  test('pest reports keep the pressure bullet and pest default finding line', () => {
+  test('pest reports use the pest default finding line and no pressure bullet', () => {
     const ctx = buildAiSummaryPersonalityContext({
       findings: [], applications: [], serviceLine: 'pest', now: new Date('2026-07-30T20:00:00Z'),
     });
     const bulletTexts = ctx.variants.simple.bullets.map((b) => b.text);
-    expect(bulletTexts).toContain('Lower pressure is better.');
+    expect(bulletTexts).not.toContain('Lower pressure is better.');
     expect(ctx.variants.simple.body).toContain('No material pest activity was documented today.');
   });
 

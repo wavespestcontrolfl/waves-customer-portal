@@ -183,6 +183,8 @@
 .tech-visit-tile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
 /* Compact choice rows so the Fast Complete choices fit a typical phone
    screen: three- or four-across tiles, tighter section rhythm. */
+.tech-visit-stepper { display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px; gap: 8px; margin-bottom: 8px; }
+.tech-visit-stepper .ui-control.tech-visit-control { text-align: center; }
 .tech-visit-tile-grid--1 { grid-template-columns: minmax(0, 1fr); }
 .tech-visit-tile-grid--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .tech-visit-tile-grid--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -1038,6 +1040,9 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 /* The bait station map in a visit (FastCompleteStationMap.jsx). The full form's map tool sizes its
    buttons and its own card inline for a desk; here the buttons are finger-sized and the visit's card is the card. */
 .tech-station-map, .tech-station-map-question { display: grid; gap: 12px; min-width: 0; }
+.tech-station-map--page:not(:last-child) { margin-bottom: 12px; }
+.tech-station-map--page > div:first-child > div:first-child { display: none !important; }
+.tech-station-map--page svg[data-in-use="false"] { touch-action: pan-y !important; }
 .tech-station-map > div:first-child { margin-top: 0 !important; padding: 0 !important; border: 0 !important; background: transparent !important; }
 .tech-station-map > div:first-child button { min-width: 44px !important; min-height: 44px !important; font-size: 14px !important; }
 /* The small way to the full form at the bottom of a bait station visit. */

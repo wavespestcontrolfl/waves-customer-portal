@@ -18,6 +18,7 @@ import { pumpLoad, pumpNotice } from '../lib/mistingLayoutLimits';
 import ExclusionWorkDiagram, { hasExclusionStudio, pdfVisualFailureCount } from '../components/estimate/ExclusionWorkDiagram';
 import WalkthroughPhotosStrip, { documentWalkthroughItems, shouldShowDocIntelligence } from '../components/estimate/WalkthroughPhotosStrip';
 import FieldFindingPhotoCard from '../components/estimate/FieldFindingPhotoCard';
+import CustomerNoteCard from '../components/estimate/CustomerNoteCard';
 import { mistingRefillLine } from '../lib/mistingPlanText';
 import { MISTING_SWATCH } from '../components/estimate/MistingLegend';
 import { estimateCard, estimateInnerBox } from '../components/estimate/cardStyles';
@@ -400,7 +401,12 @@ function DocumentVisualSlot({ mistingLayout, misting, exclusionStudio, onExclusi
 
 function DocumentStandaloneVisual({ intelligence, misting, exclusionStudio, data, address, onExclusionError, onFieldFindingError }) {
   const fieldFindingPhoto = data?.fieldFindingPhoto || null;
-  const findingEl = fieldFindingPhoto ? <FieldFindingPhotoCard photo={fieldFindingPhoto} variant="document" onImageError={onFieldFindingError} /> : null;
+  const findingEl = (
+    <>
+      <CustomerNoteCard note={data?.estimate?.customerNote} variant="document" />
+      {fieldFindingPhoto && <FieldFindingPhotoCard photo={fieldFindingPhoto} variant="document" onImageError={onFieldFindingError} />}
+    </>
+  );
   if (intelligence) return findingEl;
   if (misting) return <>{findingEl}{misting}</>;
   if (!exclusionStudio) return findingEl;

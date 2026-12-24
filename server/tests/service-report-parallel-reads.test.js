@@ -88,7 +88,6 @@ describe('Wave 1A: parallel report assembly', () => {
       return {
         reportVersion: 'service_report_v1',
         serviceLine: 'pest',
-        pestPressure: { displayedScore: 1.2 },
         applications: [],
         findings: [],
         isCallback: false,
@@ -150,7 +149,6 @@ describe('Wave 1A: parallel report assembly', () => {
     buildReportV1Data.mockResolvedValue({
       reportVersion: 'service_report_v1',
       serviceLine: 'pest',
-      pestPressure: null,
       applications: [],
       findings: [],
       isCallback: false,
@@ -278,7 +276,6 @@ describe('Wave 1A: parallel report assembly', () => {
     const ctx = await actualDynamicContext.buildServiceReportDynamicContext({
       recordId: 'sr-dyn-1',
       mode: 'live',
-      omitPestPressureContext: true,
       knex: fakeKnex,
     });
 

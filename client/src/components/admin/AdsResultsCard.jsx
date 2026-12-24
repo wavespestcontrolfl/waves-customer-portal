@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { useEffect, useMemo, useState } from "react";
-import { Button, Card } from "../ui";
+import { ActionFeedback, Button, Card } from "../ui";
 import { SourceLabel } from "./brandMarks";
 import { BarList, CHART_SUCCESS, CHART_WARN, ChartFigures } from "../dashboard/chartPrimitives";
 import { formatETDateOnly } from "../../lib/timezone";
@@ -205,6 +205,7 @@ export default function AdsResultsCard() {
   const [period, setPeriod] = useState(DEFAULT_PERIOD);
   const [data, setData] = useState(null);
   const [message, setMessage] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -227,7 +228,7 @@ export default function AdsResultsCard() {
     }
     load();
     return () => { cancelled = true; };
-  }, [period]);
+  }, [period, attempt]);
 
   const groups = useMemo(() => (data ? rollUp(data.rows) : []), [data]);
 
@@ -259,7 +260,9 @@ export default function AdsResultsCard() {
         </p>
       </details>
       {state === "loading" && <div className="text-ui-body text-ink-secondary">Loading.</div>}
-      {state === "error" && <div className="text-ui-body text-alert-fg">Ad results could not load: {message}</div>}
+      {state === "error" && (
+        <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>Ad results could not load: {message}</ActionFeedback>
+      )}
       {state === "ready" && groups.length === 0 && (
         <div className="text-ui-body text-ink-secondary">No ad spend or leads in this period.</div>
       )}

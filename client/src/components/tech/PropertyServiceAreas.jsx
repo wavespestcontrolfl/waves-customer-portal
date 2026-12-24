@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Card, Checkbox, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Input, Select } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
-import { recordedLawnArea } from '../../lib/lawn-completion';
+import { knownLawnArea } from '../../lib/lawn-completion';
 
 const AREA_LABELS = { beds: 'Ornamental beds', lawn: 'Treatable lawn', mosquito: 'Mosquito coverage' };
 const SOURCES = { imagery: 'Satellite estimate', field: 'Field measurement', recorded: 'Recorded area', computed: 'Property estimate' };
@@ -64,7 +64,7 @@ export default function PropertyServiceAreas({ serviceId, serviceLine, customerI
       // parent may need to hold completion on (a stale-version refresh).
       const failed = err.status !== 404;
       current.current.onUnavailable?.({ failed });
-      if (failed) setError('Property areas are unavailable. Enter the area treated for this visit.');
+      if (failed) setError(activeKey === 'lawn' ? 'The lawn area did not load.' : 'Property areas are unavailable. Enter the area treated for this visit.');
     });
     return () => { alive = false; };
   }, [endpoint, serviceId, activeKey, refreshToken, reloadCount]);
@@ -151,12 +151,10 @@ export default function PropertyServiceAreas({ serviceId, serviceLine, customerI
   const shownKeys = activeKey ? [activeKey] : Object.keys(AREA_LABELS);
   const savedArea = activeKey ? data.areas[activeKey] : null;
   const effectiveVisitArea = visitArea ?? (savedArea?.reviewedAt ? savedArea.sqft : '');
-  // A lawn visit treats the whole recorded lawn, so the completion screen has
-  // nothing to ask: the card returns only when no lawn area is recorded, or
-  // when a draft carries an area the tech typed (kept visible so it can be
-  // cleared). The property editor (no serviceLine) is unaffected.
-  const wholeLawnRecorded = serviceLine === 'lawn' && Number(recordedLawnArea(savedArea)) > 0;
-  if (wholeLawnRecorded && onVisitAreaChange && visitArea == null) return null;
+  // A lawn visit treats the whole lawn, so it never asks for the area treated (owner 2026-12-24). The card returns only
+  // when no lawn area is known, or when an older draft carries a typed area (so it can be cleared).
+  const wholeLawnKnown = serviceLine === 'lawn' && Number(knownLawnArea(savedArea)) > 0;
+  if (wholeLawnKnown && visitArea == null) return null;
   // The lookup estimates beds and lawn only; a service panel offers it only when its own visible area is the one missing.
   const canEstimate = (activeKey ? [activeKey] : ['beds', 'lawn']).some(key => (key === 'beds' || key === 'lawn') && !data.areas[key]);
   return <>
@@ -169,12 +167,12 @@ export default function PropertyServiceAreas({ serviceId, serviceLine, customerI
           {data.areas[key] && <p className="text-ink-secondary mt-1">{SOURCES[data.areas[key].source]} · {data.areas[key].reviewedAt ? 'Reviewed' : 'Not reviewed'}</p>}
         </div>)}
       </div>
-      {activeKey && onVisitAreaChange && <div className="mt-4 pt-3 border-t border-zinc-200">
+      {activeKey && (serviceLine === 'lawn' ? visitArea != null : onVisitAreaChange) && <div className="mt-4 pt-3 border-t border-zinc-200">
         <label className="block">Area treated today (sq ft)
           <Input className="mt-1 min-h-11 text-16" type="number" min="0" max="1000000" step="1" inputMode="numeric"
             value={effectiveVisitArea} disabled={disabled} onChange={event => onVisitAreaChange(event.target.value)} />
         </label>
-        {visitArea != null && (savedArea?.reviewedAt || wholeLawnRecorded) && <Button className={`mt-2 w-full sm:w-auto ${controlClass}`} disabled={disabled}
+        {visitArea != null && (savedArea?.reviewedAt || wholeLawnKnown) && <Button className={`mt-2 w-full sm:w-auto ${controlClass}`} disabled={disabled}
           onClick={() => onVisitAreaChange(null)}>Use property area</Button>}
       </div>}
       <div className="mt-4 grid grid-flow-col auto-cols-fr gap-2 sm:flex">

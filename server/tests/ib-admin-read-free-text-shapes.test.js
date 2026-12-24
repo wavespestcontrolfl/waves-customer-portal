@@ -859,11 +859,12 @@ describe('the default withholds a name-matched key that no row declared', () => 
 });
 
 describe('keep mode: only the listed fields reach the model, and a new column never does', () => {
-  test('the 21 rows added with the core screens and leads, the email-template row, the health, SMS template and tech tip rows, and the Ads campaigns, new-home mail list and time tracking rows, are in keep mode', () => {
+  test('the 21 rows added with the core screens and leads, the email-template row, the health, SMS template rows, and the Ads campaigns, new-home mail list and time tracking rows, are in keep mode', () => {
     expect(KEEP_ENTRIES.map(entry => entry.endpoint).sort()).toEqual([
       '/admin/ads/campaigns', '/admin/customers', '/admin/customers/:id/cards', '/admin/customers/:id/collection-holds', '/admin/customers/:id/comms', '/admin/customers/:id/deposit-credit',
       '/admin/customers/:id/estimates-summary', '/admin/customers/:id/latest-scheduled-service', '/admin/customers/:id/timeline',
-      '/admin/dispatch/:serviceId/tech-tips', '/admin/dispatch/alerts', '/admin/dispatch/board', '/admin/dispatch/jobs/:id', '/admin/dispatch/techs/:id', '/admin/email-templates', '/admin/estimates',
+      // '/admin/dispatch/:serviceId/tech-tips' is out since 2026-12-24 until a person re-reviews its handler.
+      '/admin/dispatch/alerts', '/admin/dispatch/board', '/admin/dispatch/jobs/:id', '/admin/dispatch/techs/:id', '/admin/email-templates', '/admin/estimates',
       '/admin/health/scores/:customerId', '/admin/invoices', '/admin/invoices/:id', '/admin/invoices/:id/recipients', '/admin/leads', '/admin/leads/:id',
       '/admin/leads/analytics/by-source', '/admin/leads/analytics/overview', '/admin/prospects/mail', '/admin/schedule/list', '/admin/sms-templates',
       '/admin/timetracking/daily', '/admin/timetracking/entries',

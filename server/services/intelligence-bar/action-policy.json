@@ -711,6 +711,14 @@
     "approval": null,
     "scope": "record"
   },
+  "trace_message": {
+    "module": "comms-tools.js",
+    "domain": "comms",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "record"
+  },
   "get_dataforseo_balance": {
     "module": "dataforseo-ops-tools.js",
     "domain": "dataforseo-ops",
@@ -1655,6 +1663,14 @@
     "approval": null,
     "scope": "broad"
   },
+  "explain_alert": {
+    "module": "needs-me-tools.js",
+    "domain": "ops",
+    "kind": "read",
+    "role": "admin",
+    "approval": null,
+    "scope": "record"
+  },
   "offer_choices": {
     "module": "choice-tools.js",
     "domain": "ops",
@@ -2335,6 +2351,14 @@
     "approval": "ui_confirm",
     "scope": "none"
   },
+  "place_call": {
+    "module": "place-call-tools.js",
+    "domain": "comms",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "schedule_sms": {
     "module": "schedule-sms-tools.js",
     "domain": "comms",
@@ -2353,6 +2377,14 @@
   },
   "split_visit": {
     "module": "split-visit-tools.js",
+    "domain": "schedule",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
+  "complete_visit": {
+    "module": "complete-visit-tools.js",
     "domain": "schedule",
     "kind": "external_action",
     "role": "admin",

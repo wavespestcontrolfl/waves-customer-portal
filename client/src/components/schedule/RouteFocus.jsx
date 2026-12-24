@@ -351,7 +351,7 @@ function StopCard({ focus, ...props }) {
         : <FocusActions {...props} stop={stop} rawName={rawName} isAdmin={isAdmin} />}
       {/* Below the button, so a brief that loads late or opens never moves it. */}
       {isMobile && <StopBrief key={stop.id} services={members} onOpenDetails={onOpenDetails}
-        fullBriefHref={ownStop ? `/admin/today?visit=${encodeURIComponent(focus.stopKey)}` : null} />}
+        fullBriefHref={ownStop ? `/admin/today?visit=${encodeURIComponent(focus.stopKey)}` : null}>{props.showMoreExtra}</StopBrief>}
     </div>
   );
 }
