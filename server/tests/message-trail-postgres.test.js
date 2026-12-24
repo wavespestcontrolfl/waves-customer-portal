@@ -25,7 +25,7 @@ jest.setTimeout(60000);
     for (const { id, email } of made) {
       await db('email_suppressions').where({ email }).del();
       await db('email_messages').where({ recipient_id: id }).del();
-      for (const table of ['sms_log', 'messaging_audit_log', 'invoices', 'scheduled_services', 'property_notification_prefs', 'customer_properties', 'notification_prefs', 'property_preferences']) await db(table).where({ customer_id: id }).del();
+      for (const table of ['service_report_deliveries', 'service_records', 'sms_log', 'messaging_audit_log', 'invoices', 'scheduled_services', 'property_notification_prefs', 'customer_properties', 'notification_prefs', 'property_preferences']) await db(table).where({ customer_id: id }).del();
       await db('customers').where({ id }).del();
     }
     await db.destroy();
@@ -71,11 +71,44 @@ jest.setTimeout(60000);
     expect(trail.records[0]).toMatchObject({ due: 'yes', receipt_sent: 'no send recorded', send_again: { first: 'resend_receipt', with: { invoice_id: invoice } } });
   });
 
+  test('email stops follow the sender: an unsubscribe never stops a receipt, a bounce stops everything', async () => {
+    const c = await person();
+    const today = async (kind) => (await trace(c, kind)).would_it_go_today.email;
+    await db('email_suppressions').insert({ email: c.email, suppression_type: 'unsubscribe', group_key: 'service_operational', status: 'active' });
+    expect(await today('receipt')).toEqual({ allowed: true });
+    expect(await today('estimate')).toMatchObject({ allowed: false, reason: 'They unsubscribed from these emails.' });
+    await db('email_suppressions').where({ email: c.email }).update({ suppression_type: 'bounce', group_key: 'marketing_newsletter' });
+    expect(await today('receipt')).toMatchObject({ allowed: false });
+  });
+
+  test("a provider that calls our mail spam is not the customer's complaint", async () => {
+    const c = await person();
+    await email(c, 'invoice.receipt', { status: 'failed', error_message: '550 Message rejected as spam by provider policy' });
+    expect((await trace(c, 'receipt')).tries[0].because).toBe('Their email provider refused our mail.');
+  });
+
+  test('only the newest report is offered to send again, and a failed report email gives its reason', async () => {
+    const c = await person();
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    const [older, newer] = [randomUUID(), randomUUID()];
+    for (const [id, back] of [[older, 5], [newer, 1]]) await db('service_records').insert({ id, customer_id: c.id, service_date: etDateString(addETDays(new Date(), -back)), service_type: 'Pest Control', report_generated_at: new Date() });
+    await db('service_report_deliveries').insert({ service_record_id: older, customer_id: c.id, channel: 'email', status: 'failed', last_error: 'SendGrid not configured' });
+    const trail = await trace(c, 'report');
+    expect(trail.records.map((r) => Boolean(r.send_again))).toEqual([true, false]);
+    expect(trail.records[1]).toMatchObject({ because: 'The report email did not go: Our mail service could not send it.', note: expect.stringMatching(/only the newest/) });
+    expect(trail.reason_on_file).toBe(true);
+  });
+
   test('a visit nobody drove to yet owed no on-the-way message', async () => {
     const c = await person();
     const { etDateString } = require('../utils/datetime-et');
     await db('scheduled_services').insert({ id: randomUUID(), customer_id: c.id, scheduled_date: etDateString(), window_start: '09:00', window_end: '10:00', service_type: 'Pest Control', status: 'confirmed' });
     expect((await trace(c, 'on_the_way')).records[0]).toMatchObject({ due: 'no', because: expect.stringMatching(/Nobody tapped En route/) });
+    // Arrived without tapping En route: the arrival message was owed.
+    await db('scheduled_services').where({ customer_id: c.id }).update({ arrived_at: new Date() });
+    const [record] = (await trace(c, 'on_the_way')).records;
+    expect(record.due).toBe('yes');
+    expect(record.because).toBeUndefined();
   });
 
   test('nothing sent and nothing stopping it: no reason is on file', async () => {

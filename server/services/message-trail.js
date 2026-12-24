@@ -9,7 +9,7 @@ const logger = require('./logger');
 const { getCustomerTextStatus } = require('./customer-text-status');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { excludeRecruitingSmsLog } = require('../utils/recruiting-thread-scope');
-const { suppressionCoversEmail } = require('../utils/email-equivalence');
+const { activeSuppressionRows, suppressionsBlocking, loadTemplateByKey } = require('./email-template-library');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString, formatETTime } = require('../utils/datetime-et');
 
@@ -20,16 +20,16 @@ const MAX_RECORDS = 4;
 const TEXT_LINK = (kind) => ({ first: 'create_customer_link', with: { kind }, then: 'send_sms' });
 
 // purposes: messaging_audit_log. texts: sms_log.message_type for a text with no audit row. emails: template keys.
-// app: the notice's title. setting: the text type whose switch decides it.
+// app: the notice's title. setting: the text type whose switch decides it. template: the email whose stop rules apply today.
 const KINDS = {
-  confirmation: { purposes: ['appointment_confirmation', 'appointment', 'call_booking_confirmation'], texts: /^(appointment_)?confirmation$/, emails: ['appointment.confirmation'], app: /confirmed/i, setting: 'appointment_confirmation' },
-  reminder: { purposes: ['appointment_reminder_72h', 'appointment_reminder_24h'], texts: /reminder_72h|appointment_reminder/, emails: ['appointment.reminder'], app: /appointment reminder/i, setting: 'appointment_reminder_24h' },
-  on_the_way: { purposes: ['tech_en_route', 'tech_arrived'], texts: /^tech_/, emails: ['appointment.en_route', 'appointment.tech_arrived'], app: /en route|on the way|arrived/i, setting: 'tech_en_route' },
-  report: { purposes: ['service_completion'], texts: /^service_(complete|report)/, emails: ['service.report'], app: /report is ready/i, setting: 'service_completion' },
-  receipt: { purposes: ['payment_receipt'], texts: /receipt/, emails: ['invoice.receipt'], app: /receipt/i, setting: 'payment_receipt' },
+  confirmation: { purposes: ['appointment_confirmation', 'appointment', 'call_booking_confirmation'], texts: /^(appointment_)?confirmation$/, emails: ['appointment.confirmation'], app: /confirmed/i, setting: 'appointment_confirmation', template: 'appointment.confirmation' },
+  reminder: { purposes: ['appointment_reminder_72h', 'appointment_reminder_24h'], texts: /reminder_72h|appointment_reminder/, emails: ['appointment.reminder'], app: /appointment reminder/i, setting: 'appointment_reminder_24h', template: 'appointment.reminder_24h' },
+  on_the_way: { purposes: ['tech_en_route', 'tech_arrived'], texts: /^tech_/, emails: ['appointment.en_route', 'appointment.tech_arrived'], app: /en route|on the way|arrived/i, setting: 'tech_en_route', template: 'appointment.en_route' },
+  report: { purposes: ['service_completion'], texts: /^service_(complete|report)/, emails: ['service.report', 'service.visit_summary'], app: /report is ready/i, setting: 'service_completion', template: 'service.report_ready' },
+  receipt: { purposes: ['payment_receipt'], texts: /receipt/, emails: ['invoice.receipt'], app: /receipt/i, setting: 'payment_receipt', template: 'invoice.receipt' },
   // A completion text can carry the bill's pay link.
-  bill: { purposes: ['service_completion', 'payment_link', 'billing', 'late_payment', 'balance_reminder', 'payer_payment_link'], texts: /invoice/, emails: ['invoice.sent', 'invoice.followup'], app: /invoice|bill/i, setting: 'payment_link' },
-  estimate: { purposes: ['estimate_send', 'estimate_followup', 'estimate_followup_manual', 'estimate_extended', 'estimate_second_look'], texts: /^estimate/, emails: ['estimate.'], app: /estimate/i, setting: 'conversational' },
+  bill: { purposes: ['service_completion', 'payment_link', 'billing', 'late_payment', 'balance_reminder', 'payer_payment_link'], texts: /invoice/, emails: ['invoice.sent', 'invoice.followup'], app: /invoice|bill/i, setting: 'payment_link', template: 'invoice.sent' },
+  estimate: { purposes: ['estimate_send', 'estimate_followup', 'estimate_followup_manual', 'estimate_extended', 'estimate_second_look'], texts: /^estimate/, emails: ['estimate.'], app: /estimate/i, setting: 'conversational', template: 'estimate.delivery' },
 };
 
 const HELD = 'QUIET_HOURS_HOLD';
@@ -52,10 +52,11 @@ const CARRIER_CODES = {
 const EMAIL_STOPPED = [
   [/suppressed: bounce/i, 'An earlier email to this address bounced, so our emails to it are stopped.'],
   [/suppressed: unsubscribe|unsubscribed|group unsubscribe/i, 'They unsubscribed from these emails.'],
-  [/spam/i, 'They marked an earlier email as spam.'],
+  // Only a complaint on file says the customer did it. A provider that calls our mail spam is the refusal below.
+  [/suppressed: spam|spam_?(report|complaint)/i, 'They marked an earlier email as spam.'],
   [/does not exist|mailbox not found|not our customer|recipient rejected|invalid recipient|mailbox unavailable/i, 'The email address does not exist.'],
   [/out of storage|quota|mailbox full/i, 'Their inbox is full.'],
-  [/dnsbl|blocked|blacklist/i, 'Their email provider refused our mail.'],
+  [/dnsbl|blocked|blacklist|spam/i, 'Their email provider refused our mail.'],
 ];
 
 const when = (value) => (value ? `${etDateString(new Date(value))} ${formatETTime(new Date(value))} ET` : null);
@@ -108,13 +109,16 @@ async function texts(customerId, since, kind, missing) {
 /** The other mail server's own words (they start with a number). Anything else is our own system's fault, not a reason to quote. */
 const emailError = (text) => (text ? (/^[45]\d\d\b/.test(text) && noAddresses(text)) || 'Our mail service could not send it.' : null);
 
+function emailReason(text, quoted = text) {
+  const known = EMAIL_STOPPED.find(([pattern]) => pattern.test(text));
+  return known ? known[1] : emailError(quoted);
+}
+
 function emailResult(row) {
   if (row.delivered_at || row.status === 'delivered') return { result: row.opened_at ? 'delivered and opened' : 'delivered' };
   if (row.status === 'sent') return { result: 'sent, delivery not confirmed' };
   if (row.status === 'queued') return { result: 'waiting to go' };
-  const text = row.error_message || row.status;
-  const known = EMAIL_STOPPED.find(([pattern]) => pattern.test(text));
-  return { result: row.status === 'blocked' ? 'stopped' : 'not delivered', because: known ? known[1] : emailError(row.error_message) };
+  return { result: row.status === 'blocked' ? 'stopped' : 'not delivered', because: emailReason(row.error_message || row.status, row.error_message) };
 }
 
 async function emails(customer, since, kind, missing) {
@@ -169,7 +173,8 @@ const RECORDS = {
       .orderBy('scheduled_date', 'desc').limit(MAX_RECORDS).select('scheduled_date', 'service_type', 'status', 'en_route_at', 'arrived_at', 'track_sms_sent_at', 'arrival_sms_sent_at');
     return rows.map((r) => ({
       record: `${r.service_type} on ${dateOnlyString(r.scheduled_date)} (${r.status})`,
-      due: r.en_route_at ? 'yes' : 'no', ...(r.en_route_at ? {} : { because: 'Nobody tapped En route for this visit, so no message was due.' }),
+      // A technician can arrive without tapping En route, and that sends the arrival message.
+      due: r.en_route_at || r.arrived_at ? 'yes' : 'no', ...(r.en_route_at || r.arrived_at ? {} : { because: 'Nobody tapped En route or arrived for this visit, so no message was due.' }),
       en_route: when(r.en_route_at), arrived: when(r.arrived_at),
     }));
   },
@@ -177,13 +182,17 @@ const RECORDS = {
     const rows = await db('service_records as s').where('s.customer_id', customerId).where('s.service_date', '>=', since.slice(0, 10)).orderBy('s.service_date', 'desc').limit(MAX_RECORDS)
       .select('s.id', 's.service_date', 's.service_type', 's.report_generated_at', 's.report_viewed_at');
     const sends = await db('service_report_deliveries').whereIn('service_record_id', rows.map((r) => r.id)).orderBy('created_at', 'desc').select('service_record_id', 'status', 'last_error', 'sent_at');
+    // The link tool always sends the newest report, so it is offered for that visit only.
+    const newest = rows.find((r) => r.report_generated_at);
     return rows.map((r) => {
       const send = sends.find((d) => d.service_record_id === r.id);
+      const failed = send?.last_error && !send.sent_at ? `The report email did not go: ${emailReason(send.last_error)}` : null;
       return {
         record: `${r.service_type} on ${dateOnlyString(r.service_date)}`, due: r.report_generated_at ? 'yes' : 'no',
-        ...(r.report_generated_at ? { send_again: TEXT_LINK('service_report') } : { because: 'No report has been made for this visit.' }),
-        report_email: send ? `${send.status}${send.sent_at ? ` ${when(send.sent_at)}` : ''}${send.last_error ? `: ${noAddresses(send.last_error)}` : ''}` : 'none queued',
-        opened: when(r.report_viewed_at),
+        ...(!r.report_generated_at ? { because: 'No report has been made for this visit.' } : failed ? { because: failed } : {}),
+        ...(r === newest ? { send_again: TEXT_LINK('service_report') } : {}),
+        ...(r.report_generated_at && r !== newest ? { note: 'The bar can send only the newest report. Send this one from its visit.' } : {}),
+        report_email: send ? `${send.status}${send.sent_at ? ` ${when(send.sent_at)}` : ''}` : 'none queued', opened: when(r.report_viewed_at),
       };
     });
   },
@@ -217,6 +226,13 @@ const RECORDS = {
 };
 RECORDS.confirmation = RECORDS.reminder;
 
+/** What the sender itself would stop on, by its own rule: a receipt still goes to someone who unsubscribed, a bounced address gets nothing. */
+async function emailStops(email, templateKey) {
+  const [rows, loaded] = await Promise.all([activeSuppressionRows(email), templateKey ? loadTemplateByKey(templateKey) : null]);
+  const stops = loaded ? suppressionsBlocking(rows, loaded.template) : suppressionsBlocking(rows, null, 'service_operational');
+  return stops.sort((a, b) => new Date(b.suppressed_at) - new Date(a.suppressed_at));
+}
+
 /** What would stop a send today: the send path's own text checks, and a stop on the email address. */
 async function stoppedNow(customer, kind, missing) {
   const [status] = await read('text settings', missing, async () => [await getCustomerTextStatus(customer)]);
@@ -226,12 +242,11 @@ async function stoppedNow(customer, kind, missing) {
   else if (type) text = { allowed: type.allowed, ...(type.reason || type.note ? { reason: type.reason || type.note } : {}) };
   if (!customer.email) return { text, email: { allowed: false, reason: 'No email address is on file.' } };
   const before = missing.length;
-  const stops = await read('email stop list', missing, () => db('email_suppressions').where(suppressionCoversEmail(customer.email)).where({ status: 'active' })
-    .where(function appliesHere() { this.whereNull('group_key').orWhere('group_key', 'service_operational'); }).orderBy('suppressed_at', 'desc').limit(1).select('suppression_type', 'suppressed_at'));
+  const stops = await read('email stop list', missing, () => emailStops(customer.email, KINDS[kind]?.template));
   if (missing.length > before) return { text, email: { allowed: null } };
   const [stop] = stops;
-  const reason = stop && ((EMAIL_STOPPED.find(([pattern]) => pattern.test(`suppressed: ${stop.suppression_type}`)) || [])[1] || 'The address is on our do-not-email list.');
-  return { text, email: stop ? { allowed: false, reason, since: when(stop.suppressed_at) } : { allowed: true } };
+  const reason = stop && emailReason(`suppressed: ${stop.suppression_type}`, null);
+  return { text, email: stop ? { allowed: false, reason: reason || 'The address is on our do-not-email list.', since: when(stop.suppressed_at) } : { allowed: true } };
 }
 
 /** Is there a reason on file? Only a try that says why, a record that was not due, or a stop in force counts. */
