@@ -103,7 +103,7 @@ const routeOn = (now) => require('./visit-hold').excludeHeld(db('scheduled_servi
   .where('s.scheduled_date', etDateString(now)).whereNotIn('s.status', OFF_ROUTE_STATUSES)
   // A held slot, or a visit nobody has a customer for yet, would match every text from a number we do not know.
   .whereNotNull('s.customer_id').whereNull('s.reservation_expires_at'), 's')
-  .select('s.id', 's.visit_id', 's.customer_id', 's.technician_id', 's.status', 's.arrived_at', 'c.first_name', 'c.last_name', 'c.company_name',
+  .select('s.id', 's.visit_id', 's.customer_id', 's.property_id', 's.technician_id', 's.status', 's.arrived_at', 'c.first_name', 'c.last_name', 'c.company_name',
     's.lat as service_lat', 's.lng as service_lng', 's.service_address_line1', 's.service_address_city', 's.service_address_zip',
     'c.address_line1 as customer_address_line1', 'c.city as customer_city', 'c.zip as customer_zip',
     'c.latitude as customer_latitude', 'c.longitude as customer_longitude');
@@ -131,18 +131,18 @@ const dayIsDone = (visits) => visits.every((visit) => visit.status === 'complete
 const dayStart = (now) => parseETDateTime(`${etDateString(now)}T00:00`);
 
 // Words that never go into a push: what a technician's screen holds back too (card, account and sign-in details, a longer
-// number, a link, a stored access code), and any other code for a gate or a door, whichever home it is for. `codes` is
-// readStoredCodes' answer; when that read failed, everything is private.
-function isPrivate(words, codes) {
-  return codes === false || require('./tech-visit-texts').screenBodyForTechnician(words, { codes }) === 'held'
+// number, a link), any code for a gate or a door, and every code on file for this customer, whichever home it is for.
+// `redact` hides those; when they could not be read, everything is private.
+const codesOf = (customerId) => require('./customer-code-redactor').customerCodeRedactor(db, customerId).catch(() => null);
+function isPrivate(words, redact) {
+  return !redact || redact(words) !== words || require('./tech-visit-texts').screenBodyForTechnician(words) === 'held'
     || require('./context-aggregator').redactAccessCodes(words) !== words;
 }
 
 async function privateTexts(rows) {
-  const { numberPieces, readStoredCodes } = require('./tech-visit-texts');
-  const pieces = await numberPieces(db, rows.map(({ row }) => ({ from: row.from_phone, body: row.message_body, at: row.created_at, sid: row.twilio_sid })));
+  const pieces = await require('./tech-visit-texts').numberPieces(db, rows.map(({ row }) => ({ from: row.from_phone, body: row.message_body, at: row.created_at, sid: row.twilio_sid })));
   const customers = [...new Set(rows.map(({ customerId }) => customerId))];
-  const codes = new Map(await Promise.all(customers.map(async (id) => [id, await readStoredCodes(db, id)])));
+  const codes = new Map(await Promise.all(customers.map(async (id) => [id, await codesOf(id)])));
   return rows.map(({ row, customerId }, i) => pieces[i] || isPrivate(row.message_body || '', codes.get(customerId)));
 }
 
@@ -183,12 +183,13 @@ async function missedCalls(route, now, callLogId = null) {
 
 const named = ({ item, customerId, contact }, names) => ({ ...item, customer: customerId, who: whoTexted(contact, names.get(customerId)) });
 
-// Keyed by the home's customer, so two visits at one stop do not say it twice.
+// Keyed by the home, so two visits at one stop do not say it twice, and a customer's second home has its own say.
+const homeOf = (visit) => visit.property_id || visit.customer_id;
 async function houseItems(current) {
-  const codes = await require('./tech-visit-texts').readStoredCodes(db, current.customer_id);
+  const codes = await codesOf(current.customer_id);
   const facts = (await require('./tech-instant-answers').houseFacts(db, current.id)).filter(({ say }) => !isPrivate(say, codes));
   return facts.slice(0, HOUSE_FACTS_MAX).map(({ code, say }) => (
-    { id: `house:${code}:${current.customer_id}`, code, customer: current.customer_id, say }));
+    { id: `house:${code}:${homeOf(current)}`, code, customer: current.customer_id, say }));
 }
 
 // The visits he needs no reminder about: closed and waiting out the 60-second undo, or he already answered
@@ -206,10 +207,13 @@ async function settledVisits(visits) {
   return new Set(visits.filter((visit) => sending.includes(visit.id) || wasAsked(visit)).map((visit) => visit.id));
 }
 
+// A customer's other home is another house, when both visits name their home.
+const sameHouse = (a, b) => a.customer_id === b.customer_id && (!a.property_id || !b.property_id || a.property_id === b.property_id);
+
 // A visit he reached before this one and did not complete. Never a visit at the house where he stands.
 async function openReports(mine, current, names) {
   const open = mine
-    .filter((visit) => visit.status !== 'completed' && visit.customer_id !== current.customer_id
+    .filter((visit) => visit.status !== 'completed' && !sameHouse(visit, current)
       && visit.arrived_at && new Date(visit.arrived_at) < new Date(current.arrived_at))
     .sort((a, b) => new Date(a.arrived_at) - new Date(b.arrived_at));
   const settled = await settledVisits(open);
@@ -245,13 +249,15 @@ const writeRow = (conn, row) => conn('spoken_alerts')
 async function stillTrue({ technician_id: technicianId, scheduled_service_id: here }, items, { imei, atStop, offAtMs }, now) {
   const truck = await db('technicians').where({ id: technicianId }).first('bouncie_imei');
   const engine = await engineState(imei, now);
-  // An engine off is its own proof of the stop; a text or a call needs a known state.
-  if (truck?.bouncie_imei !== imei || (engine ? engine.on && !(engine.atMs < offAtMs) : !offAtMs)) return false;
+  // An engine off is its own proof of the stop, until the truck reports anything newer. A text or a call needs a proven state.
+  const parked = offAtMs ? !engine || engine.atMs < offAtMs || (engine.atMs === offAtMs && !engine.on) : engine?.verified && !engine.on;
+  if (truck?.bouncie_imei !== imei || !parked) return false;
   const mine = (await routeOn(now)).filter((visit) => visit.technician_id === technicianId);
   const isOpen = (id, customer) => mine.some((visit) => visit.id === id && visit.customer_id === customer && visit.status !== 'completed');
-  if (atStop && !mine.some((visit) => visit.id === here && visit.status !== 'completed')) return false;
+  const arrived = mine.find((visit) => visit.id === here && visit.arrived_at && visit.status !== 'completed');
+  if (dayIsDone(mine) || (atStop && !arrived)) return false;
   return items.every(({ id, customer }) => {
-    if (id.startsWith('house:')) return isOpen(here, customer);
+    if (id.startsWith('house:')) return arrived?.customer_id === customer && id.endsWith(`:${homeOf(arrived)}`);
     if (id.startsWith('report:')) return isOpen(id.slice('report:'.length), customer);
     return mine.some((visit) => visit.customer_id === customer);
   });
@@ -274,8 +280,9 @@ async function writeUnheard({ speech, ...row }, now, clock) {
     return written && { id: written.id, sentences, items };
   });
   if (!message || !phones.length) return;
-  const isStillTrue = async () => await stillTrue(row, message.items, speech, now) && clock() <= speech.validUntilMs;
-  await spokenPush.sendSpoken(row.technician_id, { ...message, ...speech, sentAt: now, isStillTrue });
+  await spokenPush.sendSpoken(row.technician_id, {
+    ...message, ...speech, sentAt: now, isStillTrue: () => stillTrue(row, message.items, speech, now), isInTime: () => clock() <= speech.validUntilMs,
+  });
 }
 
 const customersOf = (visits) => new Set(visits.map((visit) => visit.customer_id));

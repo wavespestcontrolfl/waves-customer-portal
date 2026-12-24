@@ -272,7 +272,6 @@ const WAY_IN_WORDS = /\b(?:gates?|gated|doors?|doorbell|bell|knock|keys?|unlock(
 const PET_WORDS = /\b(?:dogs?|cats?|pupp(?:y|ies)|kittens?|birds?|chickens?|horses?|rabbits?|tortoises?|turtles?|\d+ pets?)\b/i;
 function spokenFact(value, about = /./) {
   const safe = redactAccessCodes(String(value || '')).replace(PHONE_RE, '[redacted]')
-    .replace(/\b1 pet\(s\)/g, '1 pet').replace(/\bpet\(s\)/g, 'pets')
     .split(/[\n;]+|(?<=[.!?])\s+/).map((part) => part.replace(/\s+/g, ' ').trim())
     .filter((part) => part && about.test(part) && !NOT_SPOKEN.test(part)).join('. ').replace(/([.!?])\. /g, '$1 ');
   if (safe.length <= SPOKEN_FACT_CHARS) return safe;
@@ -289,15 +288,17 @@ async function houseFacts(conn, visitId) {
     .where('scheduled_services.id', visitId).whereNotNull('scheduled_services.customer_id')
     .first(...stopColumns(conn));
   if (!stop) return [];
-  const [facts, promises, home] = await Promise.all([
-    deterministicVisitFacts(stop, conn).catch(() => null),
+  // Read for this very home: a customer's other home has its own gate, parking and pets.
+  const [prefs, promises, home] = await Promise.all([
+    require('./visit-customer-info').readVisitHomePrefs(conn, stop).catch(() => null),
     openArrivalPromises(conn, stop).catch(() => []),
     readHomeNote(stop, { conn }).catch(() => null),
   ]);
+  const count = Number(prefs?.pet_count) || 0;
   return [
-    ['pet', 'Pets', facts?.access?.pets, PET_WORDS],
-    ['way_in', 'Way in', facts?.access?.accessNotes, WAY_IN_WORDS],
-    ['parking', 'Parking', facts?.access?.parkingNotes],
+    ['pet', 'Pets', prefs?.pet_details || (count > 0 && `${count} ${count === 1 ? 'pet' : 'pets'}`), PET_WORDS],
+    ['way_in', 'Way in', prefs?.access_notes, WAY_IN_WORDS],
+    ['parking', 'Parking', prefs?.parking_notes],
     ['promise', 'We promised', promises[0]],
     ['house_note', 'House note', home?.note?.body],
   ].flatMap(([code, label, value, about]) => {
