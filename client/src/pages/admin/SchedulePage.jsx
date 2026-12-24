@@ -12880,10 +12880,9 @@ export function CompletionPanel({
     setStationRegistryState("loading");
     setStationPreloads([]);
     setStationNumberBase(1);
-    adminFetch(`/admin/dispatch/${service.id}/property-map`)
-      .then((loaded) => {
+    adminFetch(`/admin/dispatch/${service.id}/property-map`).then((loaded) => onStationPhoto(loaded, stationProgram))
+      .then((res) => {
         if (cancelled) return;
-        const res = onStationPhoto(loaded, stationProgram);
         setPropertyMap(res || null);
         if (!res?.available) {
           // Fail CLOSED (codex P2 round 13): an unavailable response leaves
@@ -15687,8 +15686,7 @@ export function CompletionPanel({
             center: propertyMap.image.center || null,
             zoom: propertyMap.image.zoom,
             width: propertyMap.image.width || 640,
-            height: propertyMap.image.height || 340,
-            ...photoOf(propertyMap.image),
+            height: propertyMap.image.height || 340, ...photoOf(propertyMap.image),
           }
           : null,
         // Bait station edits survive the billing-409 checkout detour like
@@ -18886,8 +18884,7 @@ export function CompletionPanel({
                 zoom: image.zoom,
                 width: image.width || 640,
                 height: image.height || 340,
-                capturedAt: new Date().toISOString(),
-                ...photoOf(image),
+                capturedAt: new Date().toISOString(), ...photoOf(image),
               }
               : null;
             const entries = [];

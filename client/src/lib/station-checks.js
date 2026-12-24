@@ -228,8 +228,12 @@ export function flagStationMark(marks, id) {
 export function onStationPhoto(map, program) {
   const photo = map?.stationPhotos?.[program];
   if (!photo) return map;
-  const stations = map.stations.map((station) => ((station.program || 'termite') === program ? { ...station, geometryImage: photo.pins[station.id] } : station));
-  return { ...map, image: { ...map.image, ...photo }, stations };
+  return { ...map, image: { ...map.image, ...photo }, stations: stationsOnPhotos(map) };
+}
+/** Every saved station, each with its pin on its own program's photo. */
+export function stationsOnPhotos(map) {
+  const pinsOf = (station) => map.stationPhotos?.[station.program || 'termite']?.pins;
+  return (map?.stations || []).map((station) => (pinsOf(station) ? { ...station, geometryImage: pinsOf(station)[station.id] } : station));
 }
 /** The part of a saved pin's `ref` that names that photo. */
 export const photoOf = (image) => (image?.photo ? { photo: image.photo } : {});

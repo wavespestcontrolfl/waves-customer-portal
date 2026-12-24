@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { onStationPhoto, photoOf } from "../../lib/station-checks";
+import { onStationPhoto, photoOf, stationsOnPhotos } from "../../lib/station-checks";
 import AdminLink from "./AdminLink";
 import { useCanHandleBilling, useIsStaffAdmin } from "../../hooks/useStaffRole";
 /**
@@ -2689,7 +2689,7 @@ function TermiteStationsPanel({ customerId }) {
         // let the office draw a second set over the ones it cannot see.
         if (res?.stationsLoaded === false) throw new Error("Saved stations could not be loaded");
         setMap(res || { available: false, reason: "empty_response" });
-        setAllStations((Array.isArray(res?.stations) ? res.stations : []).map((station) => ({
+        setAllStations(stationsOnPhotos(res).map((station) => ({
           id: String(station.id),
           number: station.number,
           program: station.program || "termite",
@@ -2712,10 +2712,7 @@ function TermiteStationsPanel({ customerId }) {
     };
   }, [open, customerId, loadNonce]);
 
-  const shown = onStationPhoto(map, program);
-  const pins = map?.stationPhotos?.[program]?.pins;
-  const preloads = allStations.filter((station) => station.program === program)
-    .map((station) => (pins ? { ...station, shape: pins[station.id] || null } : station));
+  const preloads = allStations.filter((station) => station.program === program);
   const display = [
     ...preloads
       .filter((station) => !retired.includes(station.id))
@@ -2798,15 +2795,14 @@ function TermiteStationsPanel({ customerId }) {
     setErr("");
     setMsg("");
     try {
-      const image = shown.image || {};
+      const image = onStationPhoto(map, program).image || {};
       const ref = {
         lat: image.center?.lat,
         lng: image.center?.lng,
         zoom: image.zoom,
         width: image.width || 640,
         height: image.height || 340,
-        capturedAt: new Date().toISOString(),
-        ...photoOf(image),
+        capturedAt: new Date().toISOString(), ...photoOf(image),
       };
       const entries = [
         ...retired.map((id) => ({ id, retire: true })),
@@ -2895,7 +2891,7 @@ function TermiteStationsPanel({ customerId }) {
               </div>
               <Suspense fallback={<div className="py-4 text-14 text-ink-secondary">Loading map tools…</div>}>
                 <StationMarkingStep
-                  map={shown}
+                  map={onStationPhoto(map, program)}
                   stations={display}
                   statuses={{}}
                   onAddStation={addPin}
