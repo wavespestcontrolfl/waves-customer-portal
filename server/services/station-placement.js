@@ -135,8 +135,11 @@ function countIn(node, program) {
   return null;
 }
 async function quotedCount(visit, program) {
-  if (!visit.source_estimate_id) return null;
-  const row = await db('estimates').where({ id: visit.source_estimate_id }).first('estimate_data', 'pricing_authority');
+  // A later visit of a series can have its estimate only on the first one.
+  const estimateId = visit.source_estimate_id || (visit.recurring_parent_id
+    && (await db('scheduled_services').where({ id: visit.recurring_parent_id, customer_id: visit.customer_id }).first('source_estimate_id'))?.source_estimate_id);
+  if (!estimateId) return null;
+  const row = await db('estimates').where({ id: estimateId }).first('estimate_data', 'pricing_authority');
   // A repriced estimate keeps the old result beside the one that counts.
   const result = storedEstimateContainer(row?.estimate_data, { pricingAuthority: row?.pricing_authority }) || row?.estimate_data;
   return [result?.results, result].map((shape) => Number(MAPPED[program](shape))).find((n) => n > 0) || countIn(result, program);
@@ -334,12 +337,12 @@ async function hasRow(visit, program, now) {
 }
 
 /** Uses the answer already paid for at this home, whichever visit or program it was asked for. False when none was. */
-async function usePaidAnswer(visit, program) {
+async function usePaidAnswer(visit, program, now) {
   const home = homeOf(visit);
   const paid = home && await db(TABLE).where({ home }).where('cost_cents', '>', 0).orderBy('created_at', 'desc').first();
   if (!paid) return false;
-  // Still out: this visit gets its copy once it is back.
-  if (['claimed', 'submitted'].includes(paid.status)) return true;
+  // Still out: this visit gets its copy once it is back, unless it is about to start (askAbout then leaves it blank, unpaid).
+  if (['claimed', 'submitted'].includes(paid.status)) return !startsSoon(visit, now);
   const [copy] = await db(TABLE).insert({
     scheduled_service_id: visit.id, program, home, status: 'submitted', photo: JSON.stringify(paid.photo), answer: paid.answer && JSON.stringify(paid.answer), quoted_count: null,
   }).onConflict(ONE_PER_VISIT()).ignore().returning('*');
@@ -367,7 +370,7 @@ async function runStationPlacement(now = new Date()) {
     const profile = await profileOf(visit);
     // Nothing is paid for while the sheet that shows a plan is off.
     const program = stationFastCompleteEnabled(profile) && stationSheetProgramFor(profile);
-    if (!LINES[program] || await hasRow(visit, program, now) || !(await isInstall(visit, program, now)) || await usePaidAnswer(visit, program)) return;
+    if (!LINES[program] || await hasRow(visit, program, now) || !(await isInstall(visit, program, now)) || await usePaidAnswer(visit, program, now)) return;
     if (await askAbout(visit, program, now)) asked += 1;
   });
   await sendNotices();

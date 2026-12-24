@@ -458,6 +458,30 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(mockAlerts).toHaveLength(1);
   });
 
+  test('a rebooked visit about to start while the home\'s answer is still out is blank, and the office hears', async () => {
+    const customer = await home();
+    const first = await visit(customer);
+    await runStationPlacement(NOON);
+    await trx('scheduled_services').where({ id: first }).update({ status: 'cancelled' });
+    const second = await visit(customer, { scheduled_date: day(0), window_start: '12:20' });
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+    expect(await trx('station_placement_plans').where({ scheduled_service_id: second })).toMatchObject([{ status: 'blank', reason: 'no_time', cost_cents: '0.000' }]);
+    expect(mockAlerts).toHaveLength(1);
+  });
+
+  test('a visit of a series with no estimate of its own is planned at the number on its first visit\'s', async () => {
+    const customer = await home();
+    const [{ id: estimate }] = await trx('estimates').insert({ customer_name: 'Sample', estimate_data: JSON.stringify({ result: { results: { rodBait: { stations: 5 } } } }) }).returning('id');
+    const parent = await visit(customer, { status: 'cancelled', source_estimate_id: estimate });
+    const child = await visit(customer, { recurring_parent_id: parent });
+    // Another customer's series says nothing about this one.
+    const stray = await visit(await home({ latitude: 27.5 }), { recurring_parent_id: parent });
+    await runStationPlacement(NOON);
+    const quotedOf = async (id) => (await trx('station_placement_plans').where({ scheduled_service_id: id }).first()).quoted_count;
+    expect([await quotedOf(child), await quotedOf(stray)]).toEqual([5, null]);
+  });
+
   test('nothing is paid for while nobody on staff has the station map on', async () => {
     await visit(await home());
     await trx('user_feature_flags').where({ flag_key: 'station-map-v1' }).update({ enabled: false });
