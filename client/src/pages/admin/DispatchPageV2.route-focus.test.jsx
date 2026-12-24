@@ -234,10 +234,10 @@ describe('Today on an office phone', () => {
       { ...ACTIVE_STOP, customerId: 'c2', customerName: 'Pat Open', address: '9 Elm St, Parrish', windowStart: '08:00', technicianId: null }];
     renderPage({ role: 'admin' });
     expect(fireEvent.click(await screen.findByRole('link', { name: 'Go' }))).toBe(false);
-    expect(await screen.findByText(/still marked On site/)).toBeVisible();
+    expect(await screen.findByText(/Leave Pat Open/)).toBeVisible();
     expect(statusWrites()).toEqual([]);
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByText(/still marked On site/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Leave Pat Open/)).toBeNull());
     expect([statusWrites(), opened]).toEqual([[], []]);
     await new Promise((resolve) => { setTimeout(resolve, 50); });
     fireEvent.click(screen.getByRole('link', { name: 'Go' }));

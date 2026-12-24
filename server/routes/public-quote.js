@@ -1669,7 +1669,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       try {
         // Scope decision: lookup-callers.js (public_quote: customer surface, never suite sizing).
         const { lookupOptionsFor } = require('../services/property-lookup/lookup-callers');
-        const serverLookup = await performPropertyLookup(parcelLookupAddress, lookupOptionsFor('public_quote', { cacheOnly: true, persist: false }));
+        const serverLookup = await performPropertyLookup(parcelLookupAddress, lookupOptionsFor('public_quote', { cacheOnly: true, persist: false, termiteBaitWalls: !normalizedAddress.line2 }));
         if (serverLookup?.enriched) {
           trustedTurf = serverLookup.enriched;
           trustedRecord = serverLookup.propertyRecord || null;

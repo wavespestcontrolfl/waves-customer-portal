@@ -3,16 +3,13 @@ const { lawnGrassState, loadLawnGrass } = require('../services/job-card-lawn-gra
 
 const grass = (change = {}) => ({ noProgram: false, grassType: 'st_augustine', trackKey: 'st_augustine', grassTypeSource: 'staff', ...change });
 const NONE = { grassType: null, trackKey: null, grassTypeSource: null };
-const state = (change = {}) => lawnGrassState({ grass: grass(change.grass), lawnSqft: 4200, serviceKey: 'lawn_care_one_time', ...('lawnSqft' in change ? { lawnSqft: change.lawnSqft } : {}), ...(change.serviceKey ? { serviceKey: change.serviceKey } : {}) });
+const state = (change = {}) => lawnGrassState({ grass: grass(change.grass), lawnSqft: 4200, ...('lawnSqft' in change ? { lawnSqft: change.lawnSqft } : {}) });
 
 describe('lawnGrassState', () => {
-  test('names exactly what is not on file, and which plan blocks that explains', () => {
-    expect(state({ grass: NONE, lawnSqft: null })).toMatchObject({ state: 'missing', title: 'No grass type or lawn size on file' });
-    expect(state({ grass: NONE })).toMatchObject({ state: 'missing', title: 'No grass type on file' });
-    expect(state({ lawnSqft: null })).toMatchObject({ state: 'missing', title: 'No lawn size on file' });
-    // A known grass with no protocol window is another problem, so that block is not explained away.
-    expect(state({ lawnSqft: null }).covers).toEqual(['missing_turf_profile', 'missing_lawn_area']);
-    expect(state({ grass: NONE }).covers).toEqual(['missing_turf_profile', 'missing_protocol_visit', 'lawn_protocol_unresolved']);
+  test('only a missing lawn size is asked for: a blank grass is planned as St. Augustine', () => {
+    expect(state({ lawnSqft: null })).toEqual({ state: 'missing', title: 'No lawn size on file', covers: ['missing_lawn_area'] });
+    expect(state({ grass: NONE, lawnSqft: null }).title).toBe('No lawn size on file');
+    expect(state({ grass: NONE })).toEqual({ state: 'saved', title: null, covers: [] });
   });
 
   test('a recorded grass is on file even when it names no program track (mixed, unknown) or only the track is set', () => {
@@ -27,33 +24,27 @@ describe('lawnGrassState', () => {
     expect(state({ grass: bahia, lawnSqft: null }).title).toBe('No lawn program for Bahia');
   });
 
-  test('only a one-time lawn whose grass came from the estimate asks for a check', () => {
-    const fromEstimate = { grassTypeSource: 'estimate' };
-    expect(state({ grass: fromEstimate }).state).toBe('confirm');
-    expect(state({ grass: fromEstimate, serviceKey: 'lawn_pest_knockdown' }).state).toBe('confirm');
-    expect(state({ grass: fromEstimate, serviceKey: 'lawn_care_9x' }).state).toBe('saved');
-    expect(state({ grass: { grassTypeSource: 'staff' } }).state).toBe('saved');
-    // Missing the size comes first: that is what the plan waits on.
-    expect(state({ grass: fromEstimate, lawnSqft: null }).state).toBe('missing');
+  test('a grass from the estimate needs no check', () => {
+    expect(state({ grass: { grassTypeSource: 'estimate' } }).state).toBe('saved');
   });
 });
 
 describe('loadLawnGrass', () => {
   const dbWith = (rows) => (table) => ({ where() { return this; }, first: async () => { if (rows instanceof Error) throw rows; return rows[table] || null; } });
-  const visit = { customerId: 'c1', serviceKey: 'lawn_care_one_time' };
+  const visit = { customerId: 'c1' };
 
   test('reads the turf profile; the size is the plan\'s, never the older figure on the customer row', async () => {
     const dbh = dbWith({ customer_turf_profiles: { grass_type: 'zoysia', grass_type_source: 'estimate' }, customers: { property_sqft: 9000 } });
-    expect(await loadLawnGrass({ ...visit, lawnSqft: 4200 }, dbh)).toEqual({ state: 'confirm', title: null, covers: [], grassType: 'zoysia', grassLabel: 'Zoysia', lawnSqft: 4200 });
+    expect(await loadLawnGrass({ ...visit, lawnSqft: 4200 }, dbh)).toEqual({ state: 'saved', title: null, covers: [], grassType: 'zoysia', grassLabel: 'Zoysia', lawnSqft: 4200 });
     expect(await loadLawnGrass({ ...visit, lawnSqft: null }, dbh)).toMatchObject({ title: 'No lawn size on file', grassType: 'zoysia', lawnSqft: null });
   });
 
-  test('nothing on file anywhere', async () => {
-    expect(await loadLawnGrass({ ...visit, lawnSqft: null }, dbWith({}))).toMatchObject({ state: 'missing', title: 'No grass type or lawn size on file', grassType: null, grassLabel: null });
+  test('no grass on file reads St. Augustine, beside the size the plan figured', async () => {
+    expect(await loadLawnGrass({ ...visit, lawnSqft: 18500 }, dbWith({}))).toMatchObject({ state: 'saved', title: null, grassType: 'st_augustine', grassLabel: 'St. Augustine', lawnSqft: 18500 });
   });
 
   test('a failed read says nothing rather than "not on file"', async () => {
     expect(await loadLawnGrass({ ...visit, lawnSqft: 4200 }, dbWith(new Error('connection lost')))).toBeNull();
-    expect(await loadLawnGrass({ serviceKey: 'lawn_care_one_time', lawnSqft: 4200 }, dbWith({}))).toBeNull();
+    expect(await loadLawnGrass({ lawnSqft: 4200 }, dbWith({}))).toBeNull();
   });
 });

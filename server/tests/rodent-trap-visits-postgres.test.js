@@ -11,7 +11,7 @@
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 const { randomUUID } = require('node:crypto');
-const { recentTrappingVisits } = require('../services/rodent-trap-visits');
+const { recentTrappingVisits, trapsLeftOut } = require('../services/rodent-trap-visits');
 
 postgres('rodent trapping visits against migrated PostgreSQL', () => {
   let database;
@@ -141,6 +141,39 @@ postgres('rodent trapping visits against migrated PostgreSQL', () => {
         { id: setupId, date: '2099-03-01', serviceKey: 'rodent_exclusion' },
         { id: checkId, date: '2099-03-08', serviceKey: 'rodent_trapping_followup' },
       ]);
+    } finally {
+      await trx.rollback();
+    }
+  }, 30000);
+
+  test('the last finished visit says whether traps were left out', async () => {
+    const trx = await database.transaction();
+    try {
+      const trapping = await catalogId(trx, 'rodent_trapping');
+      const customerId = await customer(trx);
+      const visit = async (date, status, values) => {
+        const id = randomUUID();
+        const row = { id, customer_id: customerId, service_id: trapping, service_type: 'Synthetic visit', scheduled_date: date, status };
+        await trx('scheduled_services').insert(row);
+        if (values) {
+          await trx('service_records').insert({
+            customer_id: customerId, scheduled_service_id: id, service_date: date, service_type: 'Synthetic visit',
+            service_data: JSON.stringify({ typedReportSnapshot: { values } }),
+          });
+        }
+        return trx('scheduled_services').where({ id }).first();
+      };
+      const today = await visit('2099-03-15', 'confirmed');
+      const left = () => trapsLeftOut(trx, today, { premiseMatcher: () => true });
+
+      expect(await left()).toBe(false);
+      await visit('2099-03-01', 'completed', { trap_visit_type: 'Initial setup', traps_checked: '8' });
+      expect(await left()).toBe(true);
+      // Booked but never finished: it says nothing.
+      await visit('2099-03-05', 'confirmed');
+      expect(await left()).toBe(true);
+      await visit('2099-03-08', 'completed', { trap_visit_type: 'Follow-up check', traps_checked: '8', trap_actions: 'All traps removed (final check)' });
+      expect(await left()).toBe(false);
     } finally {
       await trx.rollback();
     }

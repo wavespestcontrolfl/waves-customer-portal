@@ -2,7 +2,7 @@
  * DEV HARNESS — the lawn Fast Complete sheet (the one-screen fast lane), the
  * REAL component full-screen over synthetic data and a fake `request` (no
  * network, no API, no database). Served by `npx vite` at
- * /preview-lawn-fast-lane.html?state=<start|first-visit|photos|confirmed|empty-products>.
+ * /preview-lawn-fast-lane.html?state=<start|first-visit|photos|confirmed|empty-products|...>.
  * NOT part of the app build (no rollup input) — never a public route.
  *
  *   start           nothing entered: the note and the 3 photo slots beside last visit's photos
@@ -13,6 +13,7 @@
  *   empty-products  a visit whose plan lists no products
  *   sod             new sod, day 5, whole lawn: the banner, the fertilizer and weed killer lines held
  *   sod-rooted      new sod, day 31: the "Sod mowed twice and does not lift" tick (the fake server saves it)
+ *   one-time        a one-time lawn on a satellite-estimated size: photos optional, no condition, sprinklers or mowing day
  *
  * The sheet wears the full form's mobile Complete service page (header with a
  * back arrow and a Details pill, the customer block, white cards, pill buttons).
@@ -33,9 +34,10 @@ document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
 document.body.style.background = '#fafafa';
 
-const STATES = ['start', 'first-visit', 'photos', 'confirmed', 'empty-products', 'sod', 'sod-rooted'];
+const STATES = ['start', 'first-visit', 'photos', 'confirmed', 'empty-products', 'sod', 'sod-rooted', 'one-time'];
 const requested = new URLSearchParams(window.location.search).get('state');
 const STATE = STATES.includes(requested) ? requested : 'start';
+const ONE_TIME = STATE === 'one-time';
 
 // ── synthetic data ──────────────────────────────────────────────────────────
 const IDS = {
@@ -64,6 +66,7 @@ const CATALOG = [
   { id: '77777777-7777-4777-8777-000000000002', name: 'Advion WDG Granular', category: 'insecticide', formulation: 'WDG', service_lines: ['pest'], inventory_on_hand: '10.0000', inventory_unit: 'oz' },
 ];
 const LAWN_SQFT = 5750;
+const LAWN_AREA = ONE_TIME ? { sqft: 18500, source: 'imagery', reviewedAt: null } : { sqft: LAWN_SQFT, source: 'recorded', reviewedAt: null };
 const PLANNED = [
   { productId: IDS.celsius, name: 'Celsius WG', applicationMethod: 'broadcast_spray', amount: 3.4, amountUnit: 'oz', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 0.59, rateUnit: 'oz' },
   { productId: IDS.headway, name: 'Headway G', applicationMethod: 'granular_broadcast', amount: 17.3, amountUnit: 'lb', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 3, rateUnit: 'lb' },
@@ -72,14 +75,14 @@ const PLANNED = [
 // The planned lines of the sod states: the plan with the fertilizer bag the holds act on.
 const SOD_BAG = { productId: IDS.bag, name: 'LESCO 24-0-11 75% PolyPlus OPTI', applicationMethod: 'granular_broadcast', amount: 14.4, amountUnit: 'lb', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 2.5, rateUnit: 'lb' };
 const plannedItems = () => {
-  if (STATE === 'empty-products') return [];
+  if (STATE === 'empty-products' || ONE_TIME) return [];
   return STATE === 'sod' || STATE === 'sod-rooted' ? [...PLANNED, SOD_BAG] : PLANNED;
 };
 const VISIT = {
   id: 'svc-preview',
   customerId: 'cust-preview',
   customerName: 'Jordan Sample',
-  serviceType: 'Every 6 Weeks Lawn Care Service',
+  serviceType: ONE_TIME ? 'One-Time Lawn Care Service' : 'Every 6 Weeks Lawn Care Service',
   status: 'confirmed',
   scheduledDate: '2026-10-05T13:00:00.000Z',
   propertyId: 'prop-preview',
@@ -94,7 +97,7 @@ const VISIT = {
 const SERVICE = {
   id: 'svc-preview',
   customerName: 'Jordan Sample',
-  serviceType: 'Every 6 Weeks Lawn Care Service',
+  serviceType: ONE_TIME ? 'One-Time Lawn Care Service' : 'Every 6 Weeks Lawn Care Service',
   address: '100 Sample Street, Bradenton',
   customerId: 'cust-preview',
   fullAddress: '100 Sample Street, Bradenton, FL 34205',
@@ -160,8 +163,8 @@ const context = () => ({
   enabled: true,
   eligible: true,
   reason: null,
-  visitType: 'recurring',
-  findingsType: null,
+  visitType: ONE_TIME ? 'one_time' : 'recurring',
+  findingsType: ONE_TIME ? 'one_time_lawn_treatment' : null,
   service: VISIT,
   visitDate: '2026-10-05',
   turfHeightCapture: false,
@@ -222,7 +225,7 @@ async function request(path, options = {}) {
   }
   if (path.includes('/blog-posts')) return path.includes('?q=') ? { available: true, posts: POSTS } : { available: true, posts: [] };
   // The visit's own property areas (the sheet reads nothing customer-wide).
-  if (path.endsWith('/property-areas')) return { enabled: true, propertyId: 'prop-preview', customerId: 'cust-preview', addressKey: 'preview', version: 'c'.repeat(64), areas: { beds: null, mosquito: null, lawn: { sqft: LAWN_SQFT, source: 'recorded', reviewedAt: null } } };
+  if (path.endsWith('/property-areas')) return { enabled: true, propertyId: 'prop-preview', customerId: 'cust-preview', addressKey: 'preview', version: 'c'.repeat(64), areas: { beds: null, mosquito: null, lawn: LAWN_AREA } };
   if (path.endsWith('/complete')) {
     await wait(700);
     return { success: true, invoiceId: null };
