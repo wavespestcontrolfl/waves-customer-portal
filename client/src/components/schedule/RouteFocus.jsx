@@ -318,7 +318,7 @@ function PhoneStopFacts({ stop, visitsById, onLate, onProtocol }) {
 }
 
 function StopCard({ focus, ...props }) {
-  const { isMobile, verifiedRole, services, onProtocol, onOpenDetails } = props;
+  const { isMobile, verifiedRole, staffId, services, onProtocol, onOpenDetails } = props;
   const isAdmin = verifiedRole === 'admin';
   const { stop, kind, members } = focus;
   const rawName = String(stop.customerName || '').trim();
@@ -326,6 +326,8 @@ function StopCard({ focus, ...props }) {
   const subtitle = [stopCity(stop), ...types].filter(Boolean).join(' · ');
   const yearEnds = members.find((s) => s.prepaidYearEnds)?.prepaidYearEnds;
   const statusMeta = stopStatusMeta(kind, stop);
+  // Today holds the signed-in person's own stops only.
+  const ownStop = String(stop.technicianId ?? '') === staffId;
   const visitsById = new Map(services.map((s) => [s.id, s]));
   // The late line texts its own customer, so the row under the button does not repeat Message.
   const lateVisit = isMobile && props.onMessageLate ? lateMessageVisit(stop, visitsById, { requireCustomerId: !isAdmin }) : null;
@@ -347,7 +349,8 @@ function StopCard({ focus, ...props }) {
         ? <PhoneStopActions {...props} onMessage={lateVisit === stop ? undefined : props.onMessage} stop={stop} rawName={rawName} isAdmin={isAdmin} />
         : <FocusActions {...props} stop={stop} rawName={rawName} isAdmin={isAdmin} />}
       {/* Below the button, so a brief that loads late or opens never moves it. */}
-      {isMobile && <StopBrief key={stop.id} services={members} onOpenDetails={onOpenDetails} />}
+      {isMobile && <StopBrief key={stop.id} services={members} onOpenDetails={onOpenDetails}
+        fullBriefHref={ownStop ? `/admin/today?visit=${encodeURIComponent(focus.stopKey)}` : null} />}
     </div>
   );
 }

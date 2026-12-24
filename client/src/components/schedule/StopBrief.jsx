@@ -211,7 +211,7 @@ function MoreBrief({ services, memberBits, byService, failed, onOpenDetails }) {
   );
 }
 
-export default function StopBrief({ services, onOpenDetails }) {
+export default function StopBrief({ services, fullBriefHref, onOpenDetails }) {
   const [open, setOpen] = useState(false);
   const { byService, failed } = useStopBriefs(services);
   const memberBits = services.map((service) => ({ service, facts: byService[service.id]?.brief?.facts, accessFlags: byService[service.id]?.brief?.accessFlags }));
