@@ -546,6 +546,28 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     expect(signatures()).toHaveLength(0);
   });
 
+  it('does not send without a photo picked while the signature was saving', async () => {
+    const gate = deferred();
+    const originalFetch = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts = {}) => {
+      const signing = String(url).includes('/wdo-signature') && opts.method === 'POST';
+      return signing ? gate.promise.then(() => originalFetch(url, opts)) : originalFetch(url, opts);
+    });
+    renderWdoSheet();
+    await waitFor(() => expect(field('wdo_finding')).toBeTruthy());
+    reportNoSigns();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign and send report' }));
+    await waitFor(() => expect(signatures()).toHaveLength(1));
+    await queueReportPhoto('late-signature.jpg');
+    gate.resolve();
+
+    await screen.findByText('1 photo was added while this draft was saving. Save again to upload it.');
+    expect(screen.getByText('late-signature.jpg')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign and send report' }).disabled).toBe(false);
+    const sends = fetch.mock.calls.filter(([url, opts]) => opts?.method === 'POST' && /send|complete|invoice/.test(String(url)));
+    expect(sends).toHaveLength(0);
+  });
+
   it('hands off a partially saved project before opening appointment details', async () => {
     const onCreated = vi.fn();
     const onClose = vi.fn();

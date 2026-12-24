@@ -93,6 +93,9 @@ function invoiceSentLine(delivery, noun) {
     : `Invoice ${number} and the customer’s ${noun} were delivered; finish the service without sending anything again.`;
 }
 
+// Nothing went out yet, so the form can still change.
+export const canEditSignStep = (signStep) => !isSettled(signStep) && !signStep.cardCompletion;
+
 // Under the locked form: what happened, what is left, and the ways to send. `running` names the action under way.
 export default function ProjectSignStep({ signStep, officeCompletes, reportOnly, savedCardLabel, error, running, actions, onEdit, onLeave }) {
   const busy = Boolean(running);
@@ -100,8 +103,6 @@ export default function ProjectSignStep({ signStep, officeCompletes, reportOnly,
   const offered = signStepActions(signStep, { officeCompletes, reportOnly, savedCardLabel });
   const sentByTechnician = !officeCompletes && signStep.reportOnlyDelivery;
   const holdReason = officeCompletes && !reportOnly && holdUnavailableReason(signStep);
-  // Nothing went out yet, so the form can still change.
-  const canEdit = !isSettled(signStep) && !signStep.cardCompletion;
   return (
     <SheetFooter className="!grid grid-cols-1">
       {error && <ActionFeedback error>{error}</ActionFeedback>}
@@ -111,7 +112,7 @@ export default function ProjectSignStep({ signStep, officeCompletes, reportOnly,
       ))}
       {holdReason && <p className="m-0 text-ink-secondary">{holdReason}</p>}
       <div className="grid grid-cols-2 gap-2 [&>:only-child]:col-span-2">
-        {canEdit && <Button variant="ghost" onClick={onEdit} disabled={busy}>Edit</Button>}
+        {canEditSignStep(signStep) && <Button variant="ghost" onClick={onEdit} disabled={busy}>Edit</Button>}
         <Button variant="ghost" onClick={onLeave} disabled={busy}>{sentByTechnician ? 'Done' : 'Save for later'}</Button>
       </div>
     </SheetFooter>
