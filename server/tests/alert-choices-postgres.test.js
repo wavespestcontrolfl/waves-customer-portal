@@ -172,8 +172,8 @@ describeDb('alert choices', () => {
   });
 
   test('"Mark all read" leaves what is on this person\'s list new for everyone else', async () => {
-    await saveAlertChoice(ann, OFFICE, { id: 'customer_landline_from_call', level: 'list' });
-    const id = await raise('customer_landline_from_call', { triggerKey: 'customer_landline_from_call' });
+    await saveAlertChoice(ann, OFFICE, { id: 'customer_missed_call', level: 'list' });
+    const id = await raise('missed_call', { triggerKey: 'customer_missed_call' });
     const readAt = async () => (await db('notifications').where({ id }).first('read_at')).read_at;
     await NotificationService.markAllReadAdmin({ role: 'admin', technicianId: ann });
     expect(await readAt()).toBeNull();
