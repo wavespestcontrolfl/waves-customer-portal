@@ -10,7 +10,17 @@ const WAITING_PATH = "/ai/admin/calls?waiting=1&days=30&limit=500";
 // Reading this also re-checks which promises were kept, so it is read when the tab is shown and not on every reload.
 const PROMISES_PATH = "/admin/call-recordings/commitments/open?party=waves&kind=callback&limit=200";
 // Their calls, however old: an open promise outlives the page of recent calls.
-const PROMISED_CALLS_PATH = "/ai/admin/calls?promised=1&days=3650&limit=500";
+const PROMISED_CALLS_PATH = "/ai/admin/calls?promised=1&days=3650&limit=2000";
+
+async function readPromises() {
+  const all = [];
+  for (let offset = 0; offset != null;) {
+    const page = await adminFetch(`${PROMISES_PATH}&offset=${offset}`);
+    all.push(...(page?.commitments || []));
+    offset = page?.next_offset;
+  }
+  return all;
+}
 
 const stillWaiting = (call) => !isReallyMissed(call) || Date.now() - Date.parse(call.created_at) < MISSED_MS;
 
@@ -33,9 +43,9 @@ export function useWaitingCalls(enabled) {
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
-    Promise.all([adminFetch(PROMISES_PATH), adminFetch(PROMISED_CALLS_PATH)])
-      .then(([d, calls]) => {
-        if (live) setPromises({ byCall: new Map((d?.commitments || []).map((p) => [p.call_log_id, p.description || ""])), rows: calls?.calls || [], error: false });
+    Promise.all([readPromises(), adminFetch(PROMISED_CALLS_PATH)])
+      .then(([open, calls]) => {
+        if (live) setPromises({ byCall: new Map(open.map((p) => [p.call_log_id, p.description || ""])), rows: calls?.calls || [], error: false });
       })
       // 403: a technician without the promises screen has none to show here.
       .catch((err) => { if (live) setPromises((prev) => ({ ...prev, error: err?.status !== 403 })); });
@@ -53,9 +63,11 @@ const newestFirst = (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at
 // Splits the loaded list. A search shows only what it found; without one, a waiting call older than the list still shows.
 export function splitCalls({ list, recent, waiting, searching, isDone }) {
   const fresh = new Map(recent.map((c) => [c.id, c]));
-  const ids = new Set([...waiting.rows.map((c) => c.id), ...waiting.promised.keys()]);
+  const ids = new Set(waiting.rows.map((c) => c.id));
+  // Done settles a voicemail or a missed call; a promise stays until it is closed itself.
+  const toReturn = (c) => waiting.promised.has(c.id) || (ids.has(c.id) && !isDone(c));
   const pool = searching ? list : [...[...waiting.rows, ...waiting.promisedRows].map((c) => fresh.get(c.id) || c), ...recent];
-  const callBack = [...new Map(pool.filter((c) => ids.has(c.id) && !isDone(c)).map((c) => [c.id, c])).values()].sort(newestFirst);
+  const callBack = [...new Map(pool.filter(toReturn).map((c) => [c.id, c])).values()].sort(newestFirst);
   const shown = new Set(callBack.map((c) => c.id));
   return { callBack, others: list.filter((c) => !shown.has(c.id)) };
 }

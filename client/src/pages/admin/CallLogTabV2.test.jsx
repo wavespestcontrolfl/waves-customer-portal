@@ -628,6 +628,25 @@ describe("CallLogTabV2 Call back section", () => {
     expect(screen.getByRole("button", { name: new RegExp(text) })).toBeInTheDocument();
   });
 
+  it("keeps a promised callback on a voicemail marked Done, until the promise is closed", async () => {
+    oldPromised = [call("7", "Uma", { answered_by: "voicemail", transcription: "Call me", voicemail_done_at: at(0) })];
+    promises.push({ call_log_id: "7", description: "Call Uma on Friday" });
+    await show();
+    await waitFor(() => expect(names("Call back")).toContain("7"));
+  });
+
+  it("reads every page of open promises", async () => {
+    oldPromised = [call("8", "Vic", { created_at: at(200) })];
+    const read = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, opts) => {
+      if (!String(url).includes("/commitments/open")) return read(url, opts);
+      const more = !String(url).includes("offset=200");
+      return { ok: true, status: 200, json: async () => ({ commitments: more ? promises : [{ call_log_id: "8", description: "Call Vic" }], next_offset: more ? 200 : null }) };
+    });
+    await show();
+    await waitFor(() => expect(names("Call back")).toEqual(expect.arrayContaining(["3", "8"])));
+  });
+
   it("drops a callback from the section once its promise is closed inside the call", async () => {
     await show();
     fireEvent.click(await screen.findByRole("button", { name: /^Dana/ }));
