@@ -2226,7 +2226,7 @@ function parseNonNegativeInt(raw) {
 }
 
 // Non-blocking count-out guard for trapping follow-ups and exclusion visits
-// (owner ruling D15a: final check / exclusion-only removes every trap).
+// (owner 2026-12-24: traps stay in after sealing; the final check about a week later removes every trap).
 // Returns a plain warning string when removed < expected, or null when clean.
 function rodentTrapCountOutWarning(values = {}, { priorTrapsSet = null } = {}) {
   const removed = parseNonNegativeInt(values?.traps_removed);
