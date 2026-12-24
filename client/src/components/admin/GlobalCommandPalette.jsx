@@ -379,6 +379,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const { prompt, setPrompt, sentRef, dictationUsedRef, pastedRef } = useAskText(askDraft, loading);
   const [response, setResponse] = useState(null);
   const live = useAskLive(adminFetch); // the customer card and the words so far
+  const refreshCard = live.refresh;
   const [pendingActions, setPendingActions] = useState([]);
   // Tap-to-answer buttons from the live reply (payload `choices`, server
   // offer_choices): plain strings, each both the button text and the text a
@@ -388,8 +389,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const [choices, setChoices] = useState(null);
   const [activeTask, setActiveTask] = useState(null);
   const activeTaskRef = useRef(null);
-  const askedRef = useRef(null); // the last question as it was sent
-  const pickedRef = useRef(false); // "Which customer?" put a name and street from the records in the box
   activeTaskRef.current = activeTask;
   const taskSyncRef = useRef({ inFlight: false, pending: null });
   const [savedTasks, setSavedTasks] = useState([]);
@@ -731,7 +730,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       : {}),
     ...(fromComposer && dictationUsedRef.current ? { dictation_used: true } : {}),
     ...(fromComposer && pastedRef.current ? { pasted_text: true } : {}),
-    ...(fromComposer && pickedRef.current ? { customer_picked: true } : {}),
   }), [conversationHistory, context, threadId, ibPageData, location.pathname, location.search, attachments]);
 
   // Applies a server reply to the conversation: the answer, its cards (added to
@@ -751,10 +749,11 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     setToolActivity(Array.isArray(data.toolActivity) ? data.toolActivity : []);
     knowledgeGaps.load(data.knowledgeMisses, taskId);
     setConversationHistory(data.conversationHistory || []);
-  }, [startNewConversation]);
+    if (data.receipts?.length) refreshCard();
+  }, [startNewConversation, refreshCard]);
 
   const submit = useCallback(
-    async (text, selectedTarget, about, fromComposer = !text) => {
+    async (text, selectedTarget, about) => {
       const q = (text || prompt).trim();
       const busy = [loading, submittingRef.current, attachmentsLoadingRef.current, dictationPendingRef.current].some(Boolean);
       if (!q || busy) return;
@@ -763,8 +762,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       // Always the thread this palette holds: the server alone decides whether
       // an idle thread starts a new conversation (threadRolledOver on the reply),
       // so a retry goes out byte for byte as first sent.
-      const request = queryPayloadFor(q, selectedTarget, fromComposer, about);
-      askedRef.current = request;
+      const request = queryPayloadFor(q, selectedTarget, !text, about);
       threadEpochRef.current += 1; // invalidate any inflight thread resume
       const epoch = threadEpochRef.current;
       setShowThreads(false); // a query from the History view shows its answer
@@ -830,7 +828,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
         if (answered) {
           dictationUsedRef.current = false;
           pastedRef.current = false;
-          pickedRef.current = false;
           sentRef.current = "";
           setPrompt("");
           resetAttachments();
@@ -921,22 +918,12 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       ? { ...item, receipt: body, resolvedStatus: decision === 'cancel' && (body.cancelled || body.outcome === 'canceled') ? 'cancelled' : undefined } : item));
     if (threadEpochRef.current !== actionEpoch) return;
     setActiveTask(task => retainTaskReceipt(task, action, decision, body));
-    live.refresh();
     if (activeTaskId) void reconcileTask(activeTaskId, actionEpoch);
   };
   // A tap is the operator's next message: the same submit a typed prompt
   // takes (same thread, task and request key). The text also goes into the
   // composer, so a failed request keeps it for a retry like typed text.
   const chooseAnswer = (label) => { setPrompt(label); submit(label); };
-  // "Which customer?" tapped: the same question about that person, still marked as dictated or pasted if it was.
-  const askAbout = (person) => {
-    const label = `For ${person}: ${question}`;
-    dictationUsedRef.current = Boolean(askedRef.current?.dictation_used);
-    pastedRef.current = Boolean(askedRef.current?.pasted_text);
-    pickedRef.current = true;
-    setPrompt(label);
-    submit(label, null, null, true);
-  };
   const choicesDisabled = loading || attachmentsLoading || dictationPending;
   const sendSpoken = useSendWhenSpoken(() => submit(), choicesDisabled);
   const hasAnswer = Boolean(response || pendingActions.length > 0);
@@ -1093,7 +1080,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       <VoiceWaiting off={[!open, isTechnician, loading, showThreads]} currentTask={activeTask} onResolved={onActionResolved} />
       {panelShown && (
         <AskBarPanel title={showThreads ? "Previous conversations" : question} typed={prompt} loading={loading} onFold={fold} words={live.words} links={answerLinks}
-          card={!showThreads && <AskCustomerCard shown={live.shown} running={loading} asked={[activeTask?.candidates, choices, activeTask?.receipts, activeTask?.pendingActions, pendingActions]} onPick={askAbout} {...answerLinks} />}>
+          card={!showThreads && <AskCustomerCard shown={live.shown} running={loading} asked={[activeTask?.candidates, choices, activeTask?.receipts, activeTask?.pendingActions, pendingActions]} onPick={live.pick} {...answerLinks} />}>
           {showThreads ? <>
             {savedTasks.length > 0 && <SavedTasks tasks={savedTasks} onOpen={refreshTask} />}
             <ThreadList threads={threads} loading={threadsLoading} failed={historyFailed} openError={threadOpenError}

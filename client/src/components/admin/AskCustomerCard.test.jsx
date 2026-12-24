@@ -10,7 +10,7 @@ const year = new Date().getFullYear();
 const CARD = { customer_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Synthetic Person', phone: '+19415550100',
   today: [{ service: 'Roach treatment', time: '14:00', status: 'on_site' }],
   last_visit: { service: 'Quarterly pest', date: `${year}-07-09` },
-  last_bill: { status: 'paid', total: 180, due: 0, paid_on: `${year}-07-28`, billed_on: `${year}-07-09` } };
+  last_bill: { status: 'paid', total: 180, due: 0, paid_on: `${year}-07-28`, sent_on: `${year}-07-09` } };
 const show = (shown, props) => render(<MemoryRouter><AskCustomerCard shown={shown} canCall onPick={vi.fn()} onNavigate={vi.fn()} {...props} /></MemoryRouter>);
 const withBill = last_bill => show({ card: { ...CARD, last_bill } });
 afterEach(cleanup);
@@ -37,10 +37,11 @@ it('uses the phone\'s own dialer for a login the call route refuses, and no Call
 });
 
 it.each([
-  [{ status: 'viewed', total: 180, due: 180, billed_on: `${year}-07-09` }, '$180.00, not paid, billed Jul 9'],
-  [{ status: 'sent', total: 180, due: 80, billed_on: `${year}-07-09` }, '$80.00 left of $180.00, billed Jul 9'],
-  [{ status: 'processing', total: 180, due: 180, billed_on: `${year}-07-09` }, '$180.00, payment processing'],
-  [{ status: 'refunded', total: 180, due: 0, billed_on: `${year}-07-09` }, '$180.00, refunded'],
+  [{ status: 'viewed', total: 180, due: 180, sent_on: `${year}-07-09` }, '$180.00, not paid, sent Jul 9'],
+  [{ status: 'sent', total: 180, due: 80, sent_on: `${year}-07-09` }, '$80.00 left of $180.00, sent Jul 9'],
+  [{ status: 'overdue', total: 180, due: 180, sent_on: null }, '$180.00, not paid'],
+  [{ status: 'processing', total: 180, due: 180, sent_on: `${year}-07-09` }, '$180.00, payment processing'],
+  [{ status: 'refunded', total: 180, due: 0, sent_on: `${year}-07-09` }, '$180.00, refunded'],
   [null, 'None yet'],
 ])('says plainly how the last bill stands: %j', (bill, words) => {
   withBill(bill);
@@ -52,13 +53,13 @@ it('leaves the bill line out when the server could not tell who pays', () => {
   expect(screen.queryByText('Last bill')).toBeNull();
 });
 
-it('asks which person when it could be two, once the answer is in, and names them in full', () => {
+it('asks which person when it could be two, once the answer is in', () => {
   const onPick = vi.fn();
   show({ choices: [{ customer_id: 'one', name: 'Alex Sample', address: '1 Test Way' }, { customer_id: 'two', name: 'Alec Sample', address: '' }] }, { onPick });
   fireEvent.click(screen.getByRole('button', { name: /Alec Sample/ }));
-  expect(onPick).toHaveBeenCalledWith('Alec Sample');
+  expect(onPick).toHaveBeenCalledWith('two');
   fireEvent.click(screen.getByRole('button', { name: /Alex Sample/ }));
-  expect(onPick).toHaveBeenLastCalledWith('Alex Sample, 1 Test Way');
+  expect(onPick).toHaveBeenLastCalledWith('one');
   cleanup();
   show({ choices: [{ customer_id: 'one', name: 'Alex Sample', address: '' }] }, { running: true });
   expect(screen.queryByText('Which customer?')).toBeNull();

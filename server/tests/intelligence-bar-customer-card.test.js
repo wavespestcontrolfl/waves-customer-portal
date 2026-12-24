@@ -53,13 +53,13 @@ test('a named customer: today, the last visit and the last bill', async () => {
   named([jon]);
   mockRows.scheduled_services = [{ id: 'v', service_type: 'Roach treatment', window_start: '14:00:00', status: 'on_site' }];
   mockRows.service_records = [{ service_type: 'Quarterly pest', service_date: '2026-07-09' }];
-  mockRows.invoices = [{ id: 'i', status: 'paid', total: '180.00', credit_applied: 0, amount_paid: 0, paid_at: '2026-07-29T01:00:00Z', created_at: '2026-07-09T16:00:00Z' }];
+  mockRows.invoices = [{ id: 'i', status: 'paid', total: '180.00', credit_applied: 0, amount_paid: 0, paid_at: '2026-07-29T01:00:00Z', created_at: '2026-07-01T16:00:00Z', sent_at: '2026-07-12T16:00:00Z', sms_sent_at: '2026-07-09T16:00:00Z' }];
   expect(await customerCard({ req: office, prompt: 'What did we do at Jon Sampel?' })).toEqual({ card: {
     customer_id: A, name: 'Jon Sampel', phone: '+19415550100',
     today: [{ service: 'Roach treatment', time: '14:00', status: 'on_site' }],
     last_visit: { service: 'Quarterly pest', date: '2026-07-09' },
     // 1 AM UTC on the 29th is still the 28th here.
-    last_bill: { status: 'paid', total: 180, due: 0, paid_on: '2026-07-28', billed_on: '2026-07-09' },
+    last_bill: { status: 'paid', total: 180, due: 0, paid_on: '2026-07-28', sent_on: '2026-07-09' },
   } });
   const last = mockCalls.find(call => call.table === 'service_records');
   expect(last.filters).toContainEqual(['where', 'service_date', '<', etDateString()]);
@@ -103,6 +103,13 @@ test('a name inside a message to send is not who it is about', async () => {
   expect(phrases).not.toContain('jon sampel');
 });
 
+test.each([
+  ['Jon Sampel Jr called', false], ['What did we do for Mary Jon Sampel?', false], ['When is Jon Sampel Tester due?', false],
+  ['Text Jon Sampel', true], ['Thanks. Text Mr. Jon Sampel today', true], ["What did we do at Jon Sampel's last time?", true], ['what about jon sampel last week', true],
+])('a longer name is somebody else: %s', async (prompt, shown) => {
+  expect(Boolean((await customerCard({ req: office, prompt })).card)).toBe(shown);
+});
+
 test('"about" names the person in a question, never in a message to somebody else', async () => {
   expect((await customerCard({ req: office, prompt: 'Tell me about Jon Sampel' })).card.customer_id).toBe(A);
   expect(await customerCard({ req: office, prompt: 'Text Alex about Jon Sampel' })).toEqual({});
@@ -123,8 +130,7 @@ test('the office question already asks which same-name customer; a technician is
   mockRows.customers = [jon, { ...ann, first_name: 'Jon', last_name: 'Sampel' }];
   expect(await customerCard({ req: office, prompt: 'text Jon Sampel' })).toEqual({});
   expect((await customerCard({ req: tech, prompt: 'text Jon Sampel' })).choices).toHaveLength(2);
-  // A tap on one of them asks again with that street, and is not asked a second time.
-  expect((await customerCard({ req: tech, prompt: 'For Jon Sampel, 1 Test Way: what did we do at Jon Sampel?' })).card.customer_id).toBe(A);
+  expect((await customerCard({ req: tech, customerId: A })).card.customer_id).toBe(A);
   technicianServicesCustomer.mockImplementation(async (req, id) => id === A);
   expect((await customerCard({ req: tech, prompt: 'text Jon Sampel' })).card.customer_id).toBe(A);
 });

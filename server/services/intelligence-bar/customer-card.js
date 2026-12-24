@@ -35,6 +35,23 @@ function phrasesOf(clause) {
   return [2, 3, 4].flatMap(length => words.slice(length - 1).map((_, i) => words.slice(i, i + length).join(' ')));
 }
 
+const TITLES = /^(?:mr|mrs|ms|miss|dr)$/;
+const looksNamed = word => /^\p{Lu}\p{Ll}/u.test(word) && !TITLES.test(TaskContext.normalizeName(word));
+
+/** "Alex Sample Jr" and "Mary Alex Sample" are not Alex Sample: a name word touching the name means somebody else is meant. */
+function insideLongerName(prompt, name) {
+  const words = prompt.trim().split(/\s+/);
+  const size = name.split(' ').length;
+  return words.some((_, i) => {
+    const said = words.slice(i, i + size);
+    if (TaskContext.normalizeName(said.join(' ')) !== name) return false;
+    const [before = '', after = ''] = [words[i - 1], words[i + size]];
+    const startsSentence = i < 2 || /[.?!:]$/.test(words[i - 2]);
+    return /^(?:jr|sr|ii|iii|iv)$/.test(TaskContext.normalizeName(after)) || (looksNamed(before) && !startsSentence)
+      || (looksNamed(after) && !/(?:[’']s|[^\p{L}])$/iu.test(said.at(-1)));
+  });
+}
+
 function soundsLike(row, said) {
   const { soundOf } = require('./voice-fast'); // loaded on use: it brings the senders with it
   return said.some(name => [fullName(row), ...(name.includes(' ') ? [] : [row.first_name, row.last_name])].some(own => own && soundOf(own) === soundOf(name)));
@@ -54,15 +71,14 @@ async function peopleNamed(req, prompt) {
   const full = await db('customers').whereNull('deleted_at')
     .whereIn(TaskContext.normalizedStoredName("concat_ws(' ', first_name, last_name)"), phrases).limit(MATCH_LIMIT)
     .select('id', 'first_name', 'last_name', 'address_line1', 'city');
+  if (full.some(row => insideLongerName(prompt, TaskContext.normalizeName(fullName(row))))) return [];
   // Two different people named: the question is about both, so neither card is the answer.
   if (new Set(full.map(row => TaskContext.normalizeName(fullName(row)))).size > 1 || full.length === MATCH_LIMIT) return [];
   const named = full.length ? { matches: full, complete: true } : await TaskContext.namedCustomers(prompt);
   if (named.multiple || !named.complete) return [];
   // The office bar itself asks which of two same-name customers is meant, before any AI, and the pick comes back here.
   if (named.matches.length > 1 && !isTechnicianRequest(req)) return [];
-  // Same name twice, and the message gives one's street (a tap on "Which customer?" does): that one.
-  const atHome = named.matches.filter(row => row.address_line1 && clause.includes(TaskContext.normalizeName(row.address_line1)));
-  if (named.matches.length) return atHome.length === 1 ? atHome : named.matches;
+  if (named.matches.length) return named.matches;
   const said = [...TaskContext.loneNames(prompt, clause.split(' ')), ...phrases];
   return said.length ? (await todaysStops(req)).filter(row => soundsLike(row, said)) : [];
 }
@@ -79,11 +95,12 @@ async function lastBill(req, customerId) {
     if (payer.failed) return undefined; // who pays is not known: leave the line out rather than guess
     bills.whereNotIn('id', [...payer.payerInvoiceIds]);
   }
-  const bill = await bills.first('id', 'status', 'total', 'credit_applied', 'amount_paid', 'paid_at', 'created_at');
+  const bill = await bills.first('id', 'status', 'total', 'credit_applied', 'amount_paid', 'paid_at', 'sent_at', 'sms_sent_at', 'email_sent_at');
   if (!bill) return null;
   const paid = ['paid', 'prepaid'].includes(bill.status);
+  const sent = [bill.sent_at, bill.sms_sent_at, bill.email_sent_at].filter(Boolean).map(at => new Date(at).getTime());
   return { status: bill.status, total: Number(bill.total) || 0, due: paid || bill.status === 'refunded' ? 0 : invoiceAmountDue(bill),
-    paid_on: paid && bill.paid_at ? etDateString(new Date(bill.paid_at)) : null, billed_on: etDateString(new Date(bill.created_at)) };
+    paid_on: paid && bill.paid_at ? etDateString(new Date(bill.paid_at)) : null, sent_on: sent.length ? etDateString(new Date(Math.min(...sent))) : null };
 }
 
 async function readCard(req, customerId) {

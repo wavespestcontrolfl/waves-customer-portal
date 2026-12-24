@@ -1686,6 +1686,8 @@ describe('the answer as it is written, and the named customer (AskCustomerCard.j
     return ok({ actions: [], tasks: [], threads: [] });
   });
 
+  const cardReads = () => fetchMock.mock.calls.filter(([url]) => url.endsWith('/customer-card')).map(([, options]) => JSON.parse(options.body));
+
   it('shows the card and the words while the question runs, then keeps the saved reply', async () => {
     const stream = streamed();
     serve({ card: person }, stream.response);
@@ -1727,16 +1729,25 @@ describe('the answer as it is written, and the named customer (AskCustomerCard.j
     expect(screen.queryByRole('region', { name: 'Synthetic Person' })).toBeNull();
   });
 
-  it('a person picked after the answer asks the same question about them, still marked as pasted', async () => {
+  it('a person picked after the answer gets their card, and nothing is asked again', async () => {
     serve({ choices: [{ customer_id: 'one', name: 'Alex Sample', address: '1 Test Way' }, { customer_id: 'two', name: 'Alec Sample', address: '' }] },
       ok({ response: 'I found no one by that name.', conversationHistory: [] }));
     await mount();
-    fireEvent.paste(screen.getByLabelText('Ask Waves AI'), { clipboardData: { getData: () => 'When was Alix last sprayed?', files: [], items: [] } });
     submit('When was Alix last sprayed?');
-    fireEvent.click(await screen.findByRole('button', { name: /Alex Sample/ }));
-    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/query'))).toHaveLength(2));
-    const asked = fetchMock.mock.calls.filter(([url]) => url.endsWith('/query')).at(-1);
-    expect(JSON.parse(asked[1].body).prompt).toBe('For Alex Sample, 1 Test Way: When was Alix last sprayed?');
-    expect(JSON.parse(asked[1].body)).toMatchObject({ pasted_text: true, customer_picked: true });
+    const name = await screen.findByRole('button', { name: /Alex Sample/ });
+    serve({ card: person }, ok({}));
+    fireEvent.change(screen.getByLabelText('Ask Waves AI'), { target: { value: 'My next question' } });
+    fireEvent.click(name);
+    expect(await screen.findByRole('region', { name: 'Synthetic Person' })).toBeInTheDocument();
+    expect(cardReads().at(-1)).toEqual({ customer_id: 'one' });
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/query'))).toHaveLength(1);
+    expect(screen.getByLabelText('Ask Waves AI')).toHaveValue('My next question');
+  });
+
+  it('a reply that already changed something reads the card again', async () => {
+    serve({ card: person }, ok({ response: 'Done.', taskId: 'task-a', taskState: 'completed', receipts: [{ id: 'r1', tool: 'update_customer', outcome: 'success' }], pendingActions: [], conversationHistory: [] }));
+    await mount();
+    submit('Change the phone for Synthetic Person');
+    await waitFor(() => expect(cardReads()).toHaveLength(2));
   });
 });

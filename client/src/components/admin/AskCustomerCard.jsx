@@ -22,11 +22,11 @@ function clock(time) {
   return `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, "0")}` : ""} ${hour < 12 ? "AM" : "PM"}`;
 }
 
-function billLine({ total, due, status, paid_on: paidOn, billed_on: billedOn }) {
+function billLine({ total, due, status, paid_on: paidOn, sent_on: sentOn }) {
   if (["paid", "prepaid"].includes(status)) return listed(fmtMoney(total), paidOn ? `paid ${day(paidOn)}` : "paid");
   if (status === "refunded") return listed(fmtMoney(total), "refunded");
   if (status === "processing") return listed(fmtMoney(total), "payment processing");
-  return listed(due < total ? `${fmtMoney(due)} left of ${fmtMoney(total)}` : `${fmtMoney(total)}, not paid`, `billed ${day(billedOn)}`);
+  return listed(due < total ? `${fmtMoney(due)} left of ${fmtMoney(total)}` : `${fmtMoney(total)}, not paid`, sentOn && `sent ${day(sentOn)}`);
 }
 
 /**
@@ -37,12 +37,18 @@ export function useAskLive(request) {
   const [shown, setShown] = useState(null);
   const [words, setWords] = useState("");
   const newest = useRef(0);
-  const clear = useCallback(() => { newest.current += 1; setShown(null); setWords(""); }, []);
+  const read = useRef(null); // what the card on screen was read by
+  const clear = useCallback(() => { newest.current += 1; read.current = null; setShown(null); setWords(""); }, []);
   const load = useCallback((body, keep) => {
     if (keep) newest.current += 1; else clear();
     const mine = newest.current;
+    read.current = body;
     request("/admin/intelligence-bar/customer-card", { method: "POST", body: JSON.stringify(body) })
-      .then((found) => { if (newest.current === mine && (found?.card || found?.choices?.length)) setShown(found); }, () => {});
+      .then((found) => {
+        if (newest.current !== mine || !(found?.card || found?.choices?.length)) return;
+        if (found.card) read.current = { customer_id: found.card.customer_id };
+        setShown(found);
+      }, () => {});
     return (text) => { if (newest.current === mine) setWords(text); };
   }, [clear, request]);
   /** A new question. Returns where its words go as they come. */
@@ -53,9 +59,11 @@ export function useAskLive(request) {
     if (candidate) load({ customer_id: candidate.customer_id });
     else if (!sameRequest) clear();
   }, [clear, load]);
-  /** A change was confirmed: read the same customer again, so an old number or balance does not stay beside the receipt. */
-  const refresh = () => { if (shown?.card) load({ customer_id: shown.card.customer_id }, true); };
-  return { shown, words, ask, follow, refresh, clear };
+  /** Something was changed: read the same customer again, so an old number or balance does not stay beside the receipt. */
+  const refresh = useCallback(() => { if (read.current) load(read.current, true); }, [load]);
+  /** "Which customer?" answered. */
+  const pick = useCallback((customerId) => load({ customer_id: customerId }), [load]);
+  return { shown, words, ask, follow, refresh, pick, clear };
 }
 
 function Facts({ card }) {
@@ -70,9 +78,9 @@ function Facts({ card }) {
 }
 
 /**
- * "Which customer?" waits for the answer: a name tapped while the question runs could not change it, and one person's card
- * would sit above an answer about another. A tap asks the same question about that person. `asked`: the names, answer
- * buttons or confirm cards already on screen; it is never asked beside one.
+ * "Which customer?" waits for the answer and only opens that person's card: it changes no answer and asks nothing again.
+ * (Names are offered when no record has the name as said, or a technician has two customers by it.) `asked`: the names,
+ * answer buttons, cards or receipts already on screen; it is never asked beside one.
  */
 export default function AskCustomerCard({ shown, running, asked = [], onPick, onNavigate, canCall }) {
   if (!shown) return null;
@@ -82,7 +90,7 @@ export default function AskCustomerCard({ shown, running, asked = [], onPick, on
       <div className="ask-card" role="group" aria-label="Which customer?">
         <strong>Which customer?</strong>
         {choices.map((person) => (
-          <button key={person.customer_id} type="button" className="ask-card__pick u-focus-ring" onClick={() => onPick(listed(person.name, person.address))}>
+          <button key={person.customer_id} type="button" className="ask-card__pick u-focus-ring" onClick={() => onPick(person.customer_id)}>
             <span>{person.name}</span>{person.address && <small>{person.address}</small>}
           </button>
         ))}
