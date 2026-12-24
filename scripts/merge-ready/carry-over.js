@@ -32,18 +32,19 @@ const sameCommit = (a, b) => a.startsWith(b) || b.startsWith(a);
 /** The last commit Codex passed with no P0/P1, and how many such rounds in a row led to it. */
 function passStreak({ reviews, threads, passes }) {
   const events = reviews.filter((r) => r.commit?.oid)
-    .map((r) => ({ at: r.submittedAt, sha: r.commit.oid, expected: r.comments.totalCount }));
-  events.push(...passes.map((pass) => ({ ...pass, expected: 0 })));
+    .map((r) => ({ at: r.submittedAt, sha: r.commit.oid, expected: r.comments.totalCount, passedAt: '' }));
+  events.push(...passes.map((pass) => ({ ...pass, expected: 0, passedAt: pass.at })));
   events.sort((a, b) => a.at.localeCompare(b.at));
   const rounds = [];
   for (const event of events) {
     const seen = rounds.find((r) => sameCommit(r.sha, event.sha));
-    if (seen) seen.expected = Math.max(seen.expected, event.expected);
-    else rounds.push({ ...event });
+    if (!seen) rounds.push({ ...event });
+    else if (event.passedAt) Object.assign(seen, { expected: 0, passedAt: event.passedAt }); // settles earlier notes
+    else seen.expected = Math.max(seen.expected, event.expected);
   }
   let streak = 0;
   for (const round of rounds) {
-    const found = threads.filter((t) => t.commit && sameCommit(t.commit, round.sha));
+    const found = threads.filter((t) => t.commit && sameCommit(t.commit, round.sha) && t.createdAt > round.passedAt);
     const passed = found.length >= round.expected && !found.some((t) => t.severity <= '1');
     streak = passed ? streak + 1 : 0;
   }

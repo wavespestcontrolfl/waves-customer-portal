@@ -9,12 +9,15 @@ const say = (state, code, text) => ({ state, code, description: text.slice(0, MA
 
 const TWIN_MS = 60 * 1000;
 
+const startedAt = (run) => run.run_started_at || run.created_at; // a re-run keeps its number but starts anew
+
 /**
  * The newest run decides. One exception: two requests at the same moment leave a finished run beside a cancelled
  * newer one (#10661), so a cancelled run gives way to its twin.
  */
 function readTests(runs) {
-  const started = runs.filter((r) => r.conclusion !== 'skipped').sort((a, b) => a.run_number - b.run_number);
+  const started = runs.filter((r) => r.conclusion !== 'skipped')
+    .sort((a, b) => startedAt(a).localeCompare(startedAt(b)) || a.run_number - b.run_number);
   const newest = started.pop();
   const twin = newest?.conclusion === 'cancelled' && started.filter((r) => r.conclusion !== 'cancelled'
     && Math.abs(new Date(r.created_at) - new Date(newest.created_at)) < TWIN_MS).pop();

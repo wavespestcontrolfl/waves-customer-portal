@@ -16,7 +16,8 @@ const REPO = process.env.GITHUB_REPOSITORY || 'wavespestcontrolfl/waves-customer
 const AUTHOR = 'author{__typename login}';
 const QUERY = `query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){
   number state baseRefName headRefOid mergedAt labels(first:50){nodes{name}}
-  comments(last:100){nodes{createdAt lastEditedAt body ${AUTHOR}}}
+  early:comments(first:100){nodes{id createdAt lastEditedAt body ${AUTHOR}}}
+  comments(last:100){nodes{id createdAt lastEditedAt body ${AUTHOR}}}
   reviews(last:100){pageInfo{hasPreviousPage} nodes{submittedAt commit{oid} comments{totalCount} ${AUTHOR}}}
   reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated path
     comments(first:1){nodes{createdAt body ${AUTHOR} originalCommit{oid}}}}}}}}`;
@@ -28,7 +29,9 @@ function fetchPr(number) {
   const [owner, name] = REPO.split('/');
   const pages = api('graphql', '--paginate', '--slurp', '-f', `query=${QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `pr=${number}`);
   const pulls = pages.map((p) => p.data.repository.pullRequest);
-  return { ...pulls[0], reviewThreads: { nodes: pulls.flatMap((p) => p.reviewThreads.nodes) } };
+  // Codex edits its first comment in place, so on a long PR the newest 100 alone would miss it.
+  const comments = [...new Map([...pulls[0].early.nodes, ...pulls[0].comments.nodes].map((c) => [c.id, c])).values()];
+  return { ...pulls[0], comments: { nodes: comments }, reviewThreads: { nodes: pulls.flatMap((p) => p.reviewThreads.nodes) } };
 }
 
 /** The list can lag a few seconds behind the event that says a run started or finished, so add the event's own run. */

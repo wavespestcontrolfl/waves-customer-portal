@@ -50,6 +50,7 @@ describe('tests half', () => {
     ['timed out', [tests('timed_out')], 'failure TESTS_RED'],
     ['a newer red run beats an older green one', [tests('failure', 2), tests('success', 1)], 'failure TESTS_RED'],
     ['a newer green run beats an older red one', [tests('failure', 1), tests('success', 2)], 'success CLEAN'],
+    ['a failed re-run of the older run beats the newer green one', [{ ...tests('failure', 1), run_started_at: at(40) }, tests('success', 2)], 'failure TESTS_RED'],
     ['cancelled', [tests('cancelled')], 'failure TESTS_CANCELLED'],
     ['a cancelled twin does not hide the run that passed', [tests('success', 1), tests('cancelled', 2)], 'success CLEAN'],
     ['a later cancelled run does count', [tests('success', 1), tests('cancelled', 2, 'completed', 30)], 'failure TESTS_CANCELLED'],
@@ -177,6 +178,8 @@ describe('a new commit after the pass', () => {
     expect(round(1)).toBe('failure STALE');
     expect(round(null)).toBe('failure STALE');
     expect(round(2, { isResolved: false, isOutdated: true })).toBe('failure STALE');
+    // Codex withdrew its P1: it passed the same commit afterwards.
+    expect(round(1, {}, { comments: [request(1), clean(reviewed, 9)] })).toBe('success TAIL_OK');
     expect(round(2, {}, { moreReviews: true })).toBe('failure STALE');
   });
 
@@ -192,11 +195,12 @@ describe('a new commit after the pass', () => {
 
 describe('posting', () => {
   // The real script against a stand-in `gh`: what does it stamp, and on which commit?
-  const post = ({ event, pulls, comments = [], runs = green }) => {
+  const post = ({ event, pulls, comments = [], early = [], runs = green }) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-ready-post-'));
     const file = (name, text, mode) => { fs.writeFileSync(path.join(dir, name), text, { mode }); return path.join(dir, name); };
     const threads = { pageInfo: { hasNextPage: false }, nodes: [] };
-    const page = { ...pull({ comments }), state: 'OPEN', baseRefName: 'main', reviewThreads: threads };
+    const withIds = (list, word) => ({ nodes: list.map((c, i) => ({ id: `${word}${i}`, ...c })) });
+    const page = { ...pull(), comments: withIds(comments, 'late'), early: withIds(early, 'early'), state: 'OPEN', baseRefName: 'main', reviewThreads: threads };
     file('data.json', JSON.stringify({ pulls, runs, page: [{ data: { repository: { pullRequest: page } } }] }));
     file('gh', `#!/usr/bin/env node
       const fs = require('fs'); const a = process.argv.slice(2).join(' '); const d = JSON.parse(fs.readFileSync(__dirname + '/data.json'));
@@ -234,6 +238,11 @@ describe('posting', () => {
 
   test('a comment is checked too, and says why not', () => {
     expect(post({ event: { issue: { number: 1 } }, pulls: [open()] })).toMatch(/state=pending -f description=Codex has not reviewed/);
+  });
+
+  test('a pass recorded in the first comment of a long PR is found', () => {
+    const early = [summary(HEAD, 10, { status: 'completed', has_any_findings: false })];
+    expect(post({ event: { workflow_run: finished }, pulls: [open()], early })).toMatch(/state=success/);
   });
 
   test('nothing is stamped for an older commit, a closed PR or a PR into another branch', () => {
