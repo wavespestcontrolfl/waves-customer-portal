@@ -475,7 +475,7 @@ describeDb('spoken alerts dry run', () => {
       const visit = await addVisit(customer, { arrived_at: at(-20), ...HOUSE });
       await addPhone();
       await spokenPush.setOn(tech.id, true);
-      const sids = [await addText(customer, 'Hello, are you close?', { seconds: -300 }), await addText(customer, 'The gate code is 4821', { seconds: -200 })];
+      const sids = [await addText(customer, 'Hello, are you close?', { seconds: -300 }), await addText(customer, 'The gate is open', { seconds: -200 })];
       await engineOff(await logTrip('trip-end', -5), NOW, NEAR);
 
       const [row] = await rows();
@@ -486,7 +486,7 @@ describeDb('spoken alerts dry run', () => {
           v: 1, id: row.id, sentAt: NOW.getTime(), exp: at(85).getTime() / 1000, atStop: true, offAt: at(-5).getTime() / 1000,
           items: [
             { ids: sids.map((sid) => `text:${sid}`), say: `${SECRET} sent 2 texts. The last is about the gate.`,
-              more: `${SECRET} wrote: Hello, are you close? Next text: The gate code is 4821` },
+              more: `${SECRET} wrote: Hello, are you close? Next text: The gate is open` },
             { ids: [`house:pet:${customer}`], say: 'Pets: 2 pets.' },
           ],
         },
@@ -559,6 +559,64 @@ describeDb('spoken alerts dry run', () => {
       expect(pushes()[0].speak.items).toEqual([{ ids: [expect.any(String)], say: `${SECRET} texted about a bill or a price.` }]);
       expect(pushes()[1].speak.items).toEqual([{ ids: expect.any(Array), say: `${SECRET} sent 3 texts. Read them on your phone.` }]);
       expect(withoutIds(JSON.stringify(pushes()))).not.toMatch(/bluebird|552211|4111|1111 1111/);
+    });
+
+    test('a gate or door code is never read out, also for the house where he stands: the topic only', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer, { arrived_at: at(-20), ...HOUSE });
+      await addPrefs(customer, { property_gate_code: 'Blue7' });
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      for (const [i, body] of ['The gate code is 4821', 'gate is Blue7', '4821#', 'garage pin nine two'].entries()) await addText(customer, body, { seconds: -90 + i });
+      await addText(customer, 'The gate is open', { seconds: -10 });
+      await engineOff(await logTrip('trip-end', -5));
+      const said = pushes()[0].speak.items;
+      expect(said.map((item) => item.ids.length)).toEqual([4, 1]);
+      expect(said[0].more).toBeUndefined();
+      expect(said[1]).toMatchObject({ say: `${SECRET} texted about the gate.`, more: `${SECRET} wrote: The gate is open` });
+      expect(withoutIds(JSON.stringify(pushes()))).not.toMatch(/4821|Blue7|nine two/);
+    });
+
+    test.each([
+      ['moved to somebody else', (visit, other) => trx('scheduled_services').where({ id: visit }).update({ technician_id: other.id })],
+      ['cancelled', (visit) => trx('scheduled_services').where({ id: visit }).update({ status: 'cancelled' })],
+    ])('the visit was %s between the decision and the send: nothing goes out, and the row says so', async (_, change) => {
+      const customer = await addCustomer('+12025550101');
+      const visit = await addVisit(customer);
+      const other = await addTech('IMEI-other');
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await addText(customer, 'The gate is open');
+      const real = spokenPush.sendSpoken;
+      const send = jest.spyOn(spokenPush, 'sendSpoken');
+      send.mockImplementation(async (...args) => { await change(visit, other); return real(...args); });
+      try { await engineOff(await logTrip('trip-end', -5)); } finally { send.mockRestore(); }
+      expect(apns.send).not.toHaveBeenCalled();
+      expect(await rows()).toMatchObject([{ outcome: 'not_sent' }]);
+    });
+
+    test('a truck clock ahead of ours: a little counts as now, more is no engine state', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await addText(customer, 'The gate is open');
+      await engineOff(trip('trip-end', 300, 'trip-ahead'));
+      expect(await rows()).toMatchObject([{ outcome: 'no_engine_state' }]);
+      await engineOff(trip('trip-end', 30, 'trip-2'));
+      expect(pushes()).toMatchObject([{ speak: { offAt: NOW.getTime() / 1000, exp: NOW.getTime() / 1000 + 90 } }]);
+    });
+
+    test('a late engine off: its push runs out early, and the text is said again right after that', async () => {
+      const customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await addPhone();
+      await spokenPush.setOn(tech.id, true);
+      await addText(customer, 'The gate is open', { seconds: -200 });
+      await engineOff(await logTrip('trip-end', -80, 'trip-1', -1));
+      expect(pushes()).toHaveLength(1);
+      await engineOff(await logTrip('trip-end', 20, 'trip-2'), at(25));
+      expect(pushes()).toHaveLength(2);
     });
 
     test('a visit on hold does not put its customer on the route', async () => {
@@ -634,7 +692,7 @@ describeDb('spoken alerts dry run', () => {
       await trx('spoken_alerts').insert({ kind: 'text', trigger_ref: 'x', dedupe_key: 'x', technician_id: tech.id, outcome: 'sending', items: '[]', sent_at: NOW });
       const [{ id }] = await rows();
       await trx('push_subscriptions').where({ admin_user_id: tech.id }).update({ active: false });
-      await spokenPush.sendSpoken(tech.id, { id, sentences: [], items: [], sentAt: NOW, validUntilMs: NOW.getTime(), atStop: false });
+      await spokenPush.sendSpoken(tech.id, { id, sentences: [], items: [], sentAt: NOW, validUntilMs: NOW.getTime(), atStop: false, isStillHis: async () => true });
       expect(await rows()).toMatchObject([{ outcome: 'not_sent' }]);
       expect(apns.send).not.toHaveBeenCalled();
     });

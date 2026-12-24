@@ -35,8 +35,9 @@ async function isOn(technicianId) {
 // Read at every send.
 const speakingPhones = async (technicianId) => (await isOn(technicianId) ? phonesThatSpeak(technicianId) : []);
 
-// The switch and the phones are read again here, right before the send: he may have signed out since the decision.
-async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUntilMs, atStop, offAtMs }) {
+// The switch, the phones and the visits (`isStillHis`) are read again here, right before the send: he may have signed out,
+// or a visit may have moved to somebody else, since the decision. A read that fails sends nothing.
+async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUntilMs, atStop, offAtMs, isStillHis }) {
   const push = require('./push-notifications');
   const notification = {
     title: 'Waves', body: countLine(items), url: '/admin/today', tag: 'waves-spoken', silent: true,
@@ -46,7 +47,7 @@ async function sendSpoken(technicianId, { id, sentences, items, sentAt, validUnt
       ...(offAtMs ? { offAt: Math.floor(offAtMs / 1000) } : {}), items: sentences,
     },
   };
-  const phones = await speakingPhones(technicianId);
+  const phones = await isStillHis().catch(() => false) ? await speakingPhones(technicianId) : [];
   const results = await Promise.all(phones.map((phone) => push.sendToPhone(phone, notification)));
   // A receipt that came first stands.
   await db('spoken_alerts').where({ id, outcome: 'sending' }).update({ outcome: results.some((result) => result.sent) ? 'sent' : 'not_sent' });

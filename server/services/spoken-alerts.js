@@ -25,7 +25,7 @@ const { isStandaloneMessageRow } = require('../utils/call-link-override');
 const { isSmsReaction, isCourtesyOnly } = require('./sms-intent');
 const { normalizeEventType, tripEndTime, tripIdentity, tripStartTime } = require('./bouncie-payload');
 const { composeMessage } = require('./spoken-alert-words');
-const { sendSpoken, speakingPhones } = require('./spoken-alert-push');
+const spokenPush = require('./spoken-alert-push');
 
 const ENGINE_STATE_MAX_MS = 12 * 60 * 60 * 1000;
 // A message is worth hearing for 90 seconds: from the trip-end's own time, or from when the text or the call came in.
@@ -36,6 +36,8 @@ const ARRIVED_THIS_TRIP_MS = 10 * 60 * 1000;
 // house. At the other 17 it had gone on to somewhere else. An older position proves nothing (665 of 670 were under 30 s).
 const AT_STOP_M = 250;
 const POSITION_MAX_AGE_S = 30;
+// A truck clock a little ahead of ours counts as now. Further ahead is no time to trust.
+const CLOCK_SKEW_MAX_MS = 60 * 1000;
 const HOUSE_FACTS_MAX = 3;
 const OFF_ROUTE_STATUSES = ['cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show'];
 // The inbound texts that ring an alert. A picker answer ("1") or an applicant's reply is consumed under another type.
@@ -70,7 +72,7 @@ function isQuietText(row) {
   return !String(row.message_body || '').trim() || isCourtesyOnly(row.message_body, { awaitingAnswer: false });
 }
 
-// A text with card, account or sign-in details is announced by its topic only: its words never go into a push.
+// A private text is announced by its topic only: its words never go into a push.
 const textItem = (row, isPrivate) => ({
   id: `text:${row.twilio_sid}`, code: topicOf(row.message_body, hasPhotoOf(row)), ...(isPrivate ? { private: true } : { body: row.message_body }),
 });
@@ -127,10 +129,22 @@ const dayIsDone = (visits) => visits.every((visit) => visit.status === 'complete
 
 const dayStart = (now) => parseETDateTime(`${etDateString(now)}T00:00`);
 
-// Today's unread texts worth saying, each with the customer it belongs to. A second phone on an account has no
+// The texts whose words stay on the phone: what a technician's screen holds back too (card, account and sign-in details, a
+// longer number, a link, a stored access code), and any other code for a gate or a door, whichever home it is for.
+async function privateTexts(rows) {
+  const { numberPieces, readStoredCodes, screenBodyForTechnician } = require('./tech-visit-texts');
+  const { redactAccessCodes } = require('./context-aggregator');
+  const pieces = await numberPieces(db, rows.map(({ row }) => ({ from: row.from_phone, body: row.message_body, at: row.created_at, sid: row.twilio_sid })));
+  const customers = [...new Set(rows.map(({ customerId }) => customerId))];
+  const codes = new Map(await Promise.all(customers.map(async (id) => [id, await readStoredCodes(db, id)])));
+  return rows.map(({ row, customerId }, i) => pieces[i] || codes.get(customerId) === false
+    || screenBodyForTechnician(row.message_body, { codes: codes.get(customerId) }) === 'held' || redactAccessCodes(row.message_body) !== row.message_body);
+}
+
+// Today's unread texts of these customers worth saying, each with the customer it belongs to. A second phone on an account has no
 // customer on its row: the saved household contact names the customer. A one-off site contact's reply is unlinked on
 // purpose, so it never borrows a customer who happens to have the same phone saved.
-async function speakableTexts(now, messageSid = null) {
+async function speakableTexts(now, customers, messageSid = null) {
   const query = db('sms_log as s')
     .leftJoin('messages as m', function sameText() { this.on('m.twilio_sid', 's.twilio_sid').andOnVal('m.channel', 'sms'); })
     .where('s.direction', 'inbound').whereIn('s.message_type', ALERTED_TEXT_TYPES)
@@ -139,17 +153,18 @@ async function speakableTexts(now, messageSid = null) {
     .orderBy('s.created_at')
     .select('s.twilio_sid', 's.customer_id', 's.from_phone', 's.message_body', 's.metadata', 's.message_type', 's.created_at');
   if (messageSid) query.where('s.twilio_sid', messageSid);
-  const { hasCardCredentials, isTechnicianHiddenText, numberPieces } = require('./tech-visit-texts');
+  const { isTechnicianHiddenText } = require('./tech-visit-texts');
   // A text from somebody who pays another person's bill is the office's alone.
   const rows = (await query).filter((row) => row.twilio_sid && !isQuietText(row) && !isTechnicianHiddenText({ ...row, body: '' }));
-  const pieces = await numberPieces(db, rows.map((row) => ({ from: row.from_phone, body: row.message_body, at: row.created_at, sid: row.twilio_sid })));
   const unlinked = rows.filter((row) => !row.customer_id && !isStandaloneMessageRow(row)).map((row) => row.from_phone);
   const contacts = unlinked.length
     ? await require('./sms-household-link').resolveSavedHouseholdSmsContactsBatch(db, unlinked) : new Map();
-  return rows.map((row, i) => {
+  const known = rows.map((row) => {
     const contact = row.customer_id || isStandaloneMessageRow(row) ? null : contacts.get(phoneIdentityKey(row.from_phone));
-    return { item: textItem(row, pieces[i] || hasCardCredentials(row.message_body)), customerId: row.customer_id || contact?.customerId || null, contact };
-  });
+    return { row, customerId: row.customer_id || contact?.customerId || null, contact };
+  }).filter(({ customerId }) => customers.has(customerId));
+  const isPrivate = await privateTexts(known);
+  return known.map(({ row, customerId, contact }, i) => ({ item: textItem(row, isPrivate[i]), customerId, contact }));
 }
 
 async function missedCalls(route, now, callLogId = null) {
@@ -200,10 +215,12 @@ async function openReports(mine, current, names) {
 // what is on its way to the phone at this moment.
 async function heardIds(trx, technicianId, now, speaking) {
   const rows = await trx('spoken_alerts').where({ technician_id: technicianId })
-    .where('created_at', '>=', dayStart(now)).select('items', 'outcome', 'heard', 'sent_at');
+    .where('created_at', '>=', dayStart(now)).select('kind', 'items', 'outcome', 'heard', 'sent_at', 'engine_event_at');
   const idsOf = (row) => row.items.map((item) => item.id);
   if (!speaking) return new Set(rows.filter((row) => row.outcome === 'dry_run').flatMap(idsOf));
-  const onItsWay = (row) => ['sending', 'sent'].includes(row.outcome) && now - new Date(row.sent_at) < VALID_MS;
+  // Until the push itself runs out: counted from the engine off for a parked message, else from the send.
+  const onItsWay = (row) => ['sending', 'sent'].includes(row.outcome)
+    && now - new Date(row.kind === 'parked' ? row.engine_event_at : row.sent_at) < VALID_MS;
   return new Set(rows.flatMap((row) => row.heard || (onItsWay(row) ? idsOf(row) : [])));
 }
 
@@ -215,10 +232,19 @@ const writeRow = (conn, row) => conn('spoken_alerts')
   })
   .onConflict('dedupe_key').ignore().returning('id');
 
+// Read again right before the push: every customer in the message is still on this technician's route, and a visit whose
+// report is open is still his and still open. Otherwise nothing goes out.
+async function stillHis(technicianId, items, now) {
+  const mine = (await routeOn(now)).filter((visit) => visit.technician_id === technicianId);
+  return items.every((item) => (item.id.startsWith('report:')
+    ? mine.some((visit) => item.id === `report:${visit.id}` && visit.status !== 'completed')
+    : mine.some((visit) => visit.customer_id === item.customer)));
+}
+
 // A text and an engine off can decide at the same moment. What he already heard is read and the row is written under
 // one lock per technician, so one text is never announced by both. The push goes out after the lock is gone.
 async function writeUnheard({ speech, ...row }, now) {
-  const phones = speech && row.outcome === 'dry_run' ? await speakingPhones(row.technician_id) : [];
+  const phones = speech && row.outcome === 'dry_run' ? await spokenPush.speakingPhones(row.technician_id) : [];
   const message = await db.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`spoken-alerts:${row.technician_id}`]);
     const heard = await heardIds(trx, row.technician_id, now, phones.length > 0);
@@ -231,8 +257,10 @@ async function writeUnheard({ speech, ...row }, now) {
     const [written] = await writeRow(trx, { ...row, items, dropped, ...sending });
     return written && { id: written.id, sentences, items };
   });
-  if (message && phones.length) await sendSpoken(row.technician_id, { ...message, ...speech, sentAt: now });
+  if (message && phones.length) await spokenPush.sendSpoken(row.technician_id, { ...message, ...speech, sentAt: now, isStillHis: () => stillHis(row.technician_id, message.items, now) });
 }
+
+const customersOf = (visits) => new Set(visits.map((visit) => visit.customer_id));
 
 // A text or a missed call that has just come in: said now when the engine is off, else kept for the next trip-end.
 async function decideNow(entry, route, now) {
@@ -256,8 +284,9 @@ async function decideNow(entry, route, now) {
 }
 
 async function decideText(messageSid, now) {
-  const [text] = await speakableTexts(now, messageSid);
-  return text?.customerId ? decideNow(text, await routeOn(now), now) : null;
+  const route = await routeOn(now);
+  const [text] = await speakableTexts(now, customersOf(route), messageSid);
+  return text ? decideNow(text, route, now) : null;
 }
 
 async function decideCall(callLogId, now) {
@@ -268,8 +297,7 @@ async function decideCall(callLogId, now) {
 
 async function parkedItems(mine, current, names, now) {
   if (dayIsDone(mine)) return [];
-  const customers = new Set(mine.map((visit) => visit.customer_id));
-  const unread = (await speakableTexts(now)).filter((text) => customers.has(text.customerId));
+  const unread = await speakableTexts(now, customersOf(mine));
   const here = (text) => text.customerId === current?.customer_id;
   const waiting = [...unread.filter(here), ...unread.filter((text) => !here(text)), ...await missedCalls(mine, now)];
   return [
@@ -288,8 +316,9 @@ function metersFrom(visit, point) {
 const isFresh = (point) => point?.position_source === 'trip_end_gps'
   || (Number.isFinite(point?.last_location_gap_s) && point.last_location_gap_s <= POSITION_MAX_AGE_S);
 
-async function decideParked(tech, { endedMs, point, verified }, now) {
-  if (!Number.isFinite(endedMs)) return { outcome: 'no_engine_state' };
+async function decideParked(tech, { endedMs: statedMs, point, verified }, now) {
+  if (!Number.isFinite(statedMs) || statedMs - now.getTime() > CLOCK_SKEW_MAX_MS) return { outcome: 'no_engine_state' };
+  const endedMs = Math.min(statedMs, now.getTime());
   const route = await routeOn(now);
   const mine = route.filter((visit) => visit.technician_id === tech.id);
   if (!mine.length) return { outcome: route.length ? 'other_tech' : 'nothing_to_say' };

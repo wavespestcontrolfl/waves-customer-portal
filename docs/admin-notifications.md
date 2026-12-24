@@ -607,6 +607,8 @@ customers, at most 3 notes about the house, and an earlier report still open. `s
   `notification_preferences` key `spoken_alert`, off without a row, read at every send).
 - `speak`: `{ v: 1, id, sentAt (ms), exp (s), atStop, offAt? (s), items: [{ ids, say, more? }] }`. `id` is the `spoken_alerts` row,
   `exp` is 90 s after the trip-end's own time (or after the text came in), `atStop` is true only when the truck was seen within 250 m of the house he has just reached.
+- A text with a gate, door or stored code, card, account or sign-in details, a longer number or a link is announced by its topic only;
+  its words stay on the phone. Only a truck event the webhook proved is sent, and the visits are read again right before the send.
 - An item is sent again at the next engine off until a receipt says it was heard. The open Waves Admin page carries the receipts
   (`client/src/native/wavesAdminPush.js`). Rows, logs and receipts hold ids and codes, never a word of what was said.
 
