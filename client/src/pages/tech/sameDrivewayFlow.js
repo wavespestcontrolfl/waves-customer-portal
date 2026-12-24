@@ -99,7 +99,7 @@ async function clearSettledBackgroundAttempt(serviceId, operatorId, idempotencyK
 export const extractCustomerHomeFromStage = (staged) => (VALID_CUSTOMER_HOME.has(staged?.submittedBody?.customerInteraction) ? staged.submittedBody.customerInteraction : null);
 
 function holdRowFromPoll(prev, next) {
-  if (!next || next.status === 'cancelled' || next.status === 'committed') return null;
+  if (prev.dayDone || !next || next.status === 'cancelled' || next.status === 'committed') return null;
   if (next.status === 'failed') return { ...prev, status: 'failed', error: next.lastError || next.result?.error || next.result?.message || 'Held closeout did not send.' };
   return { ...prev, status: next.status || prev.status, sendAfter: next.sendAfter || prev.sendAfter };
 }
@@ -146,18 +146,16 @@ const isStaleStageSnapshot = (cur, hold) => Boolean(
 );
 
 function mergeServerActiveHolds(prev, stops) {
-  const services = (Array.isArray(stops) ? stops : []).flatMap((stop) => (Array.isArray(stop?.services) ? stop.services : []));
+  const services = (Array.isArray(stops) ? stops : []).flatMap((stop) => (Array.isArray(stop?.services) ? stop.services : [])).filter((svc) => svc?.id);
   let changed = false;
   const next = { ...prev };
-  const droppedCompleted = [];
   for (const svc of services) {
-    if (!svc || !svc.id) continue;
     const id = String(svc.id);
     if (TERMINAL_STATUSES.has(svc.status)) {
       const prevHold = next[id];
-      if (!prevHold || prevHold.status === 'sent') continue;
-      if (svc.status === 'completed') droppedCompleted.push({ ...prevHold, serviceRow: svc });
-      delete next[id];
+      if (!prevHold || prevHold.status === 'sent' || prevHold.dayDone) continue;
+      if (svc.status === 'completed') next[id] = { ...prevHold, status: 'committing', dayDone: true, serviceRow: svc };
+      else delete next[id];
       changed = true;
       continue;
     }
@@ -168,10 +166,10 @@ function mergeServerActiveHolds(prev, stops) {
     next[id] = entry;
     changed = true;
   }
-  return { next: changed ? next : prev, droppedCompleted };
+  return changed ? next : prev;
 }
 
-// The day already reads completed. Went out: what it still needs. Still finishing: kept, so the poll below learns that.
+// Went out: what it still needs. Still finishing: kept, so the poll below learns that.
 function leftoverOf(hold, staged, operatorId) {
   if (staged?.status === 'committing') return { ...hold, status: 'committing' };
   return staged?.status === 'committed' ? sentRowOf(hold, staged.result, operatorId) : null;
@@ -189,6 +187,7 @@ function withPolledRow(holds, serviceId, row) {
   return row.status === 'sent' || holds[serviceId] ? { ...holds, [serviceId]: row } : holds;
 }
 const isDue = (hold) => {
+  if (hold.dayDone) return true;
   const sendAt = hold.sendAfter ? Date.parse(hold.sendAfter) : 0;
   return !Number.isFinite(sendAt) || Date.now() + 200 >= sendAt;
 };
@@ -208,29 +207,10 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
     writeStoredHolds(operatorId, holdsById);
   }, [operatorId, holdsById]);
 
-  // Hydrate server-held closeouts carried on the schedule feed (survives reload / iOS app switch).
-  // Verify the specific stage actually committed before clearing its local IndexedDB draft so a
-  // failed or still-committing hold is never discarded just because another submission completed the row.
-  useEffect(() => {
-    const { droppedCompleted } = mergeServerActiveHolds(holdsRef.current, stops);
-    setHoldsById((prev) => mergeServerActiveHolds(prev, stops).next);
-    if (!operatorId || !droppedCompleted.length || typeof request !== 'function') return;
-    droppedCompleted.forEach((hold) => {
-      if (!hold.stageId) return;
-      void request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`)
-        .then((res) => {
-          // The visit already reads completed: a stage still finishing its last steps went out too.
-          if (['committing', 'committed'].includes(res?.staged?.status)) onCommittedRef.current?.(hold.serviceId);
-          const left = leftoverOf(hold, res?.staged, operatorId);
-          if (left) setHoldsById((prev) => ({ ...prev, [hold.serviceId]: left }));
-          if (res?.staged?.status === 'committed') {
-            return clearSettledBackgroundAttempt(hold.serviceId, operatorId, res.staged.idempotencyKey || hold.idempotencyKey);
-          }
-          return null;
-        })
-        .catch(() => {});
-    });
-  }, [stops, operatorId, request]);
+  // Hydrate server-held closeouts carried on the schedule feed (survives reload / iOS app switch). A visit that already reads
+  // completed keeps its row (`dayDone`) until the poll below learns what became of that stage: another submission may have
+  // completed it, and a lost answer must not lose a payment still due.
+  useEffect(() => { setHoldsById((prev) => mergeServerActiveHolds(prev, stops)); }, [stops]);
 
   const trackHold = useCallback((serviceRow, staged, { followupBooking = false } = {}) => {
     if (!serviceRow?.id || !staged?.id) return;

@@ -253,7 +253,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
     it.each([
       ['the check hears it went', 'on_site', 'committed', true],
       ['the schedule says completed first', 'completed', 'committed', true],
-      ['the schedule says completed while the last steps run', 'completed', 'committing', true],
+      ['the schedule says completed while the last steps run: not yet, its row waits', 'completed', 'committing', false],
       ['completed some other way', 'completed', 'cancelled', false],
     ])('a held visit that went out is the sent visit: %s', async (_label, status, stage, offered) => {
       window.sessionStorage.setItem('waves_tech_bg_holds_v1:tech-1', JSON.stringify({
@@ -312,6 +312,38 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       ])('leaves no row when %s', async (_label, given) => {
         const { box } = await run(given);
         expect(box.bridge.holds).toHaveLength(0);
+      });
+
+      it('a payment due survives a lost answer after the day reads completed', async () => {
+        window.sessionStorage.setItem('waves_tech_bg_holds_v1:tech-1', JSON.stringify({
+          'svc-1': { serviceId: 'svc-1', serviceName: 'Termite Foam', stageId: 'stg-9', idempotencyKey: 'key-9', sendAfter: new Date(Date.now() + 40000).toISOString(), status: 'pending', error: '', mine: true },
+        }));
+        vi.spyOn(resumeStore, 'getFastCompletionAttempt').mockResolvedValue({ available: true, attempt: null });
+        const request = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch'))
+          .mockResolvedValue({ staged: { id: 'stg-9', status: 'committed', idempotencyKey: 'key-9', result: owed } });
+        const stops = [{ key: 'row:svc-1', services: [{ id: 'svc-1', customerName: 'Pat Rivera', serviceType: 'Termite Foam', status: 'completed' }] }];
+        function Harness() {
+          const bridge = useDrivewaySheetBridge({ stops, operatorId: 'tech-1', request, ...steady });
+          return <BackgroundHoldStrip holds={bridge.holds} request={request} onDone={bridge.clearHold} />;
+        }
+        render(<Harness />);
+        expect(await screen.findByRole('button', { name: 'Pat Rivera: payment due' }, { timeout: 4000 })).toBeInTheDocument();
+        expect(request).toHaveBeenCalledTimes(2);
+      });
+
+      it('a closeout still finishing is asked about on the timer, not on every render of the day', async () => {
+        window.sessionStorage.setItem('waves_tech_bg_holds_v1:tech-1', JSON.stringify({
+          'svc-1': { serviceId: 'svc-1', serviceName: 'Termite Foam', stageId: 'stg-9', idempotencyKey: 'key-9', sendAfter: new Date(Date.now() - 5000).toISOString(), status: 'pending', error: '', mine: true },
+        }));
+        const request = vi.fn().mockResolvedValue({ staged: { id: 'stg-9', status: 'committing', idempotencyKey: 'key-9' } });
+        function Harness() { // Today groups its stops again on every render
+          const stops = [{ key: 'row:svc-1', services: [{ id: 'svc-1', customerName: 'Pat Rivera', serviceType: 'Termite Foam', status: 'completed' }] }];
+          const bridge = useDrivewaySheetBridge({ stops, operatorId: 'tech-1', request, ...steady });
+          return <BackgroundHoldStrip holds={bridge.holds} request={request} />;
+        }
+        render(<Harness />);
+        await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 500); }); });
+        expect(request.mock.calls.length).toBeLessThanOrEqual(2);
       });
 
       it('a closeout still finishing its last steps is kept until its answer is known', async () => {
