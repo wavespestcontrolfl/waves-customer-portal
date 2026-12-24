@@ -87,8 +87,9 @@ async function readInvoices(conn, now, since) {
   const trusted = emails.filter((email) => siteOne.isSiteOneInvoiceEmail(email)
     && hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address)));
   const byNumber = new Map();
-  for (const email of trusted) {
-    const invoice = await siteOne.readSiteOneInvoice(email, now.getTime(), conn);
+  const named = trusted.flatMap((email) => siteOne.emailInvoices(email).map(({ number }) => ({ email, number })));
+  for (const { email, number } of named) {
+    const invoice = await siteOne.readSiteOneInvoice(email, now.getTime(), conn, number);
     if (!invoice || invoice.pending) continue;
     const held = byNumber.get(invoice.number);
     if (!held || copyRank(invoice) > copyRank(held.invoice)) byNumber.set(invoice.number, { invoice, email });
