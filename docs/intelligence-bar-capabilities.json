@@ -3076,13 +3076,13 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "ZClOvv_c2ZxeHwog5tan9VBGNVwDyFpdFM1D8aVknqU",
+      "reviewedFingerprint": "WGs2faVqHAK2U5ouzBlAotE6zvLPp0iOWsvnRRSTAsM",
       "evidence": [
         "client/src/native/wavesAdminPush.test.js",
         "server/tests/admin-push-native-subscribe.test.js"
       ],
       "exception": {
-        "review": "Waves Admin staff alerts (branch feat/waves-admin-staff-push): source review plus wavesAdminPush.test.js (no-op in a browser, registerPush message, token and sign-up id registered under the page sign-in, retried when the connection returns, stops on a refusal) and admin-push-native-subscribe.test.js (session binding, bundle, environment and sign-up id stored, stale session and bad input refused). Reviewed again 2026-12-23: the body also says whether the app can clear handled alerts (clearsAlerts).",
+        "review": "Waves Admin staff alerts (branch feat/waves-admin-staff-push): source review plus wavesAdminPush.test.js (no-op in a browser, registerPush message, token and sign-up id registered under the page sign-in, retried when the connection returns, stops on a refusal) and admin-push-native-subscribe.test.js (session binding, bundle, environment and sign-up id stored, stale session and bad input refused). Reviewed again 2026-12-23: the body also says whether the app can clear handled alerts (clearsAlerts), and whether it can speak alerts in the glasses (speaks).",
         "reason": "App-internal POST that registers the Waves Admin iOS app's APNs device token for the signed-in staff member, so staff alerts reach the app the way web push reaches the home-screen web app. It runs only inside the Waves Admin web view after the app returns a token, sends nothing to a customer, and changes no customer or billing data. Not an Intelligence Bar action; parity remains unsupported and unverified."
       }
     },
@@ -7693,27 +7693,6 @@
       },
       "baselineFingerprint": "VzPE7-1nLF9QgvwLbBUtfxBC8-MQJZk9XU5b03HE5KE",
       "status": "unmapped"
-    },
-    {
-      "id": "2b3c65b857072643d1abcec4",
-      "module": "SendToClaudeIdea.jsx",
-      "ui": {
-        "file": "client/src/components/admin/SendToClaudeIdea.jsx",
-        "line": 98,
-        "handler": "useSendToClaudeIdea"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/claude-ideas/:param/cancel",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "mOpMengEtR1ghtvlF6Zi0f6Rnw7zplYKX0XlajU4PfM",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "mOpMengEtR1ghtvlF6Zi0f6Rnw7zplYKX0XlajU4PfM",
-      "exception": {
-        "review": "Intelligence Bar box (useSendToClaudeIdea undo): POST /api/admin/claude-ideas/:id/cancel closes the idea row the owner just sent, for 10 seconds, unless a Mac tab already started on it. Admin only; touches only that one row; sends nothing. Covered by admin-claude-ideas.test.js, admin-claude-ideas-db.test.js and GlobalCommandPalette.send-to-claude.test.jsx.",
-        "reason": "The Undo of the send above, on the same row; not an Intelligence Bar capability."
-      }
     },
     {
       "id": "2b52f33e0ec3f3b1d8253be2",
@@ -16994,48 +16973,6 @@
       "status": "unmapped"
     },
     {
-      "id": "64890eaabaee9bb14d3317b1",
-      "module": "SendToClaudeIdea.jsx",
-      "ui": {
-        "file": "client/src/components/admin/SendToClaudeIdea.jsx",
-        "line": 68,
-        "handler": "useSendToClaudeIdea"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/claude-ideas",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "xxUuAxXjWLruPZllNqXJnb1STI1AkEJY2vOg3yA32I8",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "xxUuAxXjWLruPZllNqXJnb1STI1AkEJY2vOg3yA32I8",
-      "exception": {
-        "review": "Intelligence Bar box (useSendToClaudeIdea send): POST /api/admin/claude-ideas writes one admin notification into Claude's queue holding the owner's typed or dictated idea, the page route and the UUID-shaped record ids on screen. Admin only; NO model call (Ask stays the paid path); one row per distinct open idea; sends nothing to a customer. Covered by admin-claude-ideas.test.js, admin-claude-ideas-db.test.js and GlobalCommandPalette.send-to-claude.test.jsx.",
-        "reason": "This is the box handing the owner's own words to Claude's queue; it is not an Intelligence Bar tool and the Ask path never reaches it."
-      }
-    },
-    {
-      "id": "64d0f67785a30bc3afe0f356",
-      "module": "SendToClaudeIdea.jsx",
-      "ui": {
-        "file": "client/src/components/admin/SendToClaudeIdea.jsx",
-        "line": 251,
-        "handler": "useSendAnswerToClaude"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/claude-ideas/:param/cancel",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "aEtkTRNlPS3dZ7NoGyrsLfc4ygLvqmXLbR3dE9DrI20",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "aEtkTRNlPS3dZ7NoGyrsLfc4ygLvqmXLbR3dE9DrI20",
-      "exception": {
-        "review": "Intelligence Bar answer area (useSendAnswerToClaude undo): POST /api/admin/claude-ideas/:id/cancel closes the idea row the owner just sent from the answer, for 10 seconds, unless a Mac tab already started on it. Owner login only; touches only that one row; sends nothing. Covered by admin-claude-ideas.test.js, admin-claude-ideas-db.test.js and GlobalCommandPalette.send-to-claude.test.jsx.",
-        "reason": "The Undo of the send above, on the same row; not an Intelligence Bar capability."
-      }
-    },
-    {
       "id": "64d56a85352f5ad1ddea6a15",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -20103,27 +20040,6 @@
       "exception": {
         "review": "2026-12-20, Dashboard AI charts card: it calls the shared adminFetch instead of its own copy; same method, path and body.",
         "reason": "Owner-only chart builder of the Dashboard page. The change is the request helper and its messages, so no Intelligence Bar tool or domain capability is added."
-      }
-    },
-    {
-      "id": "77651f829e0cde7c579dd050",
-      "module": "SendToClaudeIdea.jsx",
-      "ui": {
-        "file": "client/src/components/admin/SendToClaudeIdea.jsx",
-        "line": 41,
-        "handler": "useSendToClaudeIdea"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/claude-ideas/status",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "2HM_AbHUAjR78uxffzd2im-puHiGC-QSjZbi_uNzj3k",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "2HM_AbHUAjR78uxffzd2im-puHiGC-QSjZbi_uNzj3k",
-      "exception": {
-        "review": "Intelligence Bar box (useSendToClaudeIdea): GET /api/admin/claude-ideas/status answers { enabled } so the box knows whether to show the free Send to Claude button. Admin only; never 404; writes nothing.",
-        "reason": "A display switch for one button in the box itself; the Intelligence Bar has no tool that needs it."
       }
     },
     {
@@ -27760,27 +27676,6 @@
       },
       "baselineFingerprint": "Hu6kjszSX1w6jkXMqg28z6vBlHLOX6E2sioxX92kZz4",
       "status": "unmapped"
-    },
-    {
-      "id": "a53ebaadaea2f37a3eea10f6",
-      "module": "SendToClaudeIdea.jsx",
-      "ui": {
-        "file": "client/src/components/admin/SendToClaudeIdea.jsx",
-        "line": 222,
-        "handler": "useSendAnswerToClaude"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/claude-ideas",
-        "resolution": "literal_or_template"
-      },
-      "fingerprint": "od7-bsdJPmlMTKBIwjWZAgAPhifAsjSdh8GkeewXjKw",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "od7-bsdJPmlMTKBIwjWZAgAPhifAsjSdh8GkeewXjKw",
-      "exception": {
-        "review": "Intelligence Bar answer area (useSendAnswerToClaude send): the same POST /api/admin/claude-ideas the box button makes, from a one-tap button under a bar answer that searched its tools and changed nothing. The text is the owner's own typed question for that answer (a pasted one gets no button: it may be a customer's words), with the page route and UUID-shaped record ids of the moment he pressed Ask (a thread can keep the answer on screen after he opens another record); never the answer, a tool result or anything a model wrote. Owner login only; NO model call; sends nothing to a customer. Covered by admin-claude-ideas.test.js and GlobalCommandPalette.send-to-claude.test.jsx.",
-        "reason": "This is the owner handing his own question to Claude's queue; it is not an Intelligence Bar tool and the Ask path never reaches it."
-      }
     },
     {
       "id": "a543f0b4cbe083d6b0467760",
