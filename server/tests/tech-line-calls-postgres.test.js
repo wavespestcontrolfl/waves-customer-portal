@@ -150,6 +150,18 @@ describeDb('missed calls on a technician\'s own number', () => {
       expect(push).not.toHaveBeenCalled();
     });
 
+    test('a caller who gave up at the press-1 screen stays quiet before the office pass has marked the call; a message rings', async () => {
+      const gates = require('../config/feature-gates');
+      jest.spyOn(gates, 'isEnabled').mockImplementation((name) => name === 'callPreconnectScreen');
+      if (gates.callPreconnectScreenLive) jest.spyOn(gates, 'callPreconnectScreenLive').mockReturnValue(true);
+      const id = await call({ ...old, duration_seconds: 20, metadata: { preconnect_screen: 'abandoned' } });
+      await sweep();
+      expect(push).not.toHaveBeenCalled();
+      await trx('call_log').where({ id }).update({ ...voicemail, metadata: JSON.stringify({ ...voicemail.metadata, preconnect_screen: 'failed' }) });
+      await sweep();
+      expect(pushed()).toEqual([[tech, 'Voicemail from (555) 555-0111', 'tech_line_voicemail']]);
+    });
+
     test('stays quiet on a day off, and for an admin, who gets the office alert', async () => {
       await call(voicemail);
       off = true;
