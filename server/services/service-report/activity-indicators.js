@@ -450,7 +450,7 @@ const CUSTOMER_VALUE_LABELS = {
   // banned-copy list below).
   exclusion_recommendation: {
     'Not needed at this time': 'No exclusion work is needed at this time.',
-    'Recommended after activity stops': 'Exclusion repairs are recommended to reduce rodent access once trapping activity stops.',
+    'Recommended after activity stops': 'Exclusion repairs are recommended to reduce rodent access, with traps set for any rodents still inside.',
     'Quote provided — awaiting approval': 'An exclusion quote has been provided and is awaiting your approval.',
     'Approved — scheduling': 'Exclusion work is approved and will be scheduled.',
     'Completed previously': 'Exclusion repairs were completed previously.',

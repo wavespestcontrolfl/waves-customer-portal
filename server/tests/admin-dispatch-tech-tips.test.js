@@ -639,7 +639,7 @@ describe('GET /:serviceId/tech-tips', () => {
     const res = await invoke({ serviceId: 'svc-1' });
 
     expect(res.body.previousRecommendations).toEqual([
-      { text: 'Exclusion repairs are recommended to reduce rodent access once trapping activity stops.', serviceDate: '2026-08-01', serviceRecordId: 'rodent-history' },
+      { text: 'Exclusion repairs are recommended to reduce rodent access, with traps set for any rodents still inside.', serviceDate: '2026-08-01', serviceRecordId: 'rodent-history' },
       { text: 'Sanitation cleanup', serviceDate: '2026-08-01', serviceRecordId: 'rodent-history' },
     ]);
   });

@@ -314,7 +314,7 @@ function formatFindingValue(key, value) {
 
 const ROOF_RAT_SPECIES_NOTE = [
   'Roof rats are common climbers in Florida and often access homes through garage gaps, soffits, vents, roof returns, utility openings, and vegetation touching the structure.',
-  'Because they can contaminate insulation, storage areas, and household surfaces, entry points should be sealed after trapping activity is addressed.',
+  'Because they can contaminate insulation, storage areas, and household surfaces, entry points should be sealed and any rodents still inside trapped.',
 ].join(' ');
 
 const ROOF_RAT_LEARN_MORE = [

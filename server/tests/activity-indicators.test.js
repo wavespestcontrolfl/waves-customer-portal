@@ -640,7 +640,7 @@ describe('rodent trapping sectioned checklist (schema v2)', () => {
     expect(snapshot.todaysResult.nextStep).toBeNull();
 
     const exclusion = snapshot.findings.find((f) => f.fieldKey === 'exclusion_recommendation');
-    expect(exclusion.customerValueLabel).toBe('Exclusion repairs are recommended to reduce rodent access once trapping activity stops.');
+    expect(exclusion.customerValueLabel).toBe('Exclusion repairs are recommended to reduce rodent access, with traps set for any rodents still inside.');
     expect(exclusion.customerValueLabel).not.toMatch(/rodent[\s-]?proof/i);
 
     const evidence = snapshot.findings.find((f) => f.fieldKey === 'evidence_observed');
