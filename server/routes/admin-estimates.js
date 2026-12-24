@@ -4947,6 +4947,13 @@ router.get('/win-loss-slices', async (req, res, next) => {
   }
 });
 
+// GET /api/admin/estimates/results: the Results card in Quotes, Estimates
+router.get('/results', async (_req, res, next) => {
+  try {
+    res.json(await require('../services/quote-charts').estimateResults());
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/estimates/source-performance — drafted→sent funnel, close
 // rate, send latency, and AI-draft edit stats per estimate source (learning
 // loop). Won/lost mirror win-loss-slices semantics; edit stats read the

@@ -25,6 +25,7 @@ import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import useIsMobile from "../../hooks/useIsMobile";
 import { isAdminLogin } from "../../lib/adminAuth";
+import { LeadSpeedChart } from "./quotes/QuoteCharts";
 import {
   ActionFeedback,
   Badge,
@@ -1511,10 +1512,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       compact: ["identity", "status"],
       full: ALL_LEAD_TABLE_COLUMNS,
     }[columnMode];
-    const renderedColumns = LEAD_TABLE_COLUMNS.filter((column) =>
-      renderedColumnIds.includes(column.id),
-    );
     const renderedColumnSet = new Set(renderedColumnIds);
+    const renderedColumns = LEAD_TABLE_COLUMNS.filter((column) => renderedColumnSet.has(column.id));
     const renderedColumnWidth = renderedColumns.reduce(
       (sum, column) => sum + column.width,
       0,
@@ -1533,6 +1532,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             onShowAllLeads={showAllLeads}
             onClearFilters={clearFilters}
           />
+          <LeadSpeedChart />
           <div role="status" aria-live="polite" className="text-ui-body text-ink-secondary u-nums">
             {{
               loading: "Loading leads…",

@@ -9,16 +9,16 @@ import { MISSING_SUB } from "./owner-scorecard";
 
 const day = (date) => formatETDateOnly(date, { month: "short", day: "numeric" });
 const monthName = (date) => formatETDateOnly(date, { month: "long", year: "numeric" });
-const compact = (n) => (n < 0 ? `−${fmtMoneyCompact(-n)}` : fmtMoneyCompact(n)).replace(".0k", "k");
-const sum = (rows, pick) => rows.reduce((total, row) => total + pick(row), 0);
+export const compact = (n) => (n < 0 ? `−${fmtMoneyCompact(-n)}` : fmtMoneyCompact(n)).replace(".0k", "k");
+export const sum = (rows, pick) => rows.reduce((total, row) => total + pick(row), 0);
 const solid = (to, color = CHART_BAR) => [{ from: 0, to, color }];
 
-function blank(name, feed, error) {
+export function blank(name, feed, error) {
   let state = feed == null ? "loading" : "none";
   if (error) state = "unavailable";
   return { name, value: "—", sub: MISSING_SUB[state], state };
 }
-const monthColumn = (month, last) => ({ key: month, name: last ? `${monthName(month)} so far` : monthName(month), label: formatETDateOnly(month, { month: "narrow" }) });
+export const monthColumn = (month, last) => ({ key: month, name: last ? `${monthName(month)} so far` : monthName(month), label: formatETDateOnly(month, { month: "narrow" }) });
 
 function against(now, before) {
   const gap = Math.round(now - before);
