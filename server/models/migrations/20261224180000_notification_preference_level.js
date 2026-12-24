@@ -22,6 +22,10 @@ const OPENED_BY_CATEGORY = {
     'newsletter_autopilot_skipped', 'event_sources_unhealthy'],
 };
 
+// Categories whose rows follow one alert's own switch: closing one closed that alert.
+const ONE_ALERT = { customer_landline_from_call: 'customer_landline_from_call', estimate_stuck: 'estimate_stuck', dispute: 'dispute_opened' };
+const OFF = { push_enabled: false, bell_enabled: false, sound_enabled: false };
+
 async function writeForEveryAdmin(knex, admins, triggerKey, level, flags) {
   for (const id of admins) {
     await knex('notification_preferences').insert({ admin_user_id: id, trigger_key: triggerKey, push_enabled: true, sound_enabled: true, ...flags, level })
@@ -37,6 +41,7 @@ async function keepSharedGroups(knex) {
     const category = key.slice('category:'.length);
     if (open === ON_BY_DEFAULT.includes(category)) continue; // what everyone gets anyway
     await writeForEveryAdmin(knex, admins, key, open ? 'all' : 'off', { bell_enabled: open });
+    if (!open && ONE_ALERT[category]) await writeForEveryAdmin(knex, admins, ONE_ALERT[category], 'off', OFF);
     for (const alert of (open && OPENED_BY_CATEGORY[category]) || []) {
       const muted = await knex('notification_preferences').whereIn('admin_user_id', admins).where({ trigger_key: alert, push_enabled: false }).pluck('admin_user_id');
       await writeForEveryAdmin(knex, admins.filter((id) => !muted.includes(id)), alert, 'ring', { bell_enabled: true });

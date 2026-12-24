@@ -2071,8 +2071,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     const bellMetadata = {
       ...registryLabels(trigger),
       ...(built.alert || {}),
-      triggerKey,
-      ...stamp,
+      triggerKey, ...stamp,
       priority: trigger.priority,
       payload: safePayload,
       ...(trigger.ownerOnly ? { ownerOnly: true } : {}),

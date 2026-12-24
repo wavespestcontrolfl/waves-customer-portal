@@ -6,7 +6,6 @@ const fcm = require('./fcm');
 const { accountPropertyIds, resolvePrimaryProfileId, appPropertyScopeEnabled } = require('./account-properties');
 const { gateEnvValue } = require('../config/feature-gates');
 const { qualifyNotificationLink } = require('./notification-links');
-const { TECH_LIST_KINDS } = require('./admin-alert-levels');
 
 const PUSH_HEARTBEAT_HOURS = 72;
 
@@ -170,24 +169,12 @@ async function sendSubscription(sub, notification, options) {
   }
 }
 
-// A technician's own choice for one kind (alert-choices.js). A read that fails keeps what the kind does by itself.
-async function technicianTurnedDown(adminUserId, techAlert) {
-  const startsQuiet = TECH_LIST_KINDS.has(techAlert);
-  try {
-    const row = await db('notification_preferences').where({ admin_user_id: adminUserId, trigger_key: techAlert }).first('level');
-    return row?.level ? row.level !== 'ring' : startsQuiet;
-  } catch (err) {
-    logger.warn(`[push] alert choice read failed (${err.code || err.name || 'error'}); the usual level holds`);
-    return startsQuiet;
-  }
-}
-
 // One staff device's alert. `alertRef` (what the alert speaks for) stays on the server; an iPhone that can take alerts
 // down gets the record's key instead (shown-alerts.js).
 // `techAlert` (the kind, alert-sounds.js TECH_ALERT_SOUNDS) stays here too: it picks the sound.
 async function sendStaffAlert(sub, { alertRef, techAlert, ...content }, options) {
   // Moved to the list or turned off by this technician: nothing goes out, and the sender has nothing left to retry.
-  if (techAlert && await technicianTurnedDown(sub.admin_user_id, techAlert)) return { sent: true, muted: true };
+  if (techAlert && await require('./alert-choice-scope').technicianTurnedDown(sub.admin_user_id, techAlert)) return { sent: true, muted: true };
   const sound = content.silent ? null : require('./alert-sounds').soundForTechAlert(techAlert);
   const shown = sound ? { ...content, sound } : content;
   const alertKey = alertRef ? await require('./shown-alerts').recordShownAlert(sub, alertRef) : null;
