@@ -401,14 +401,14 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
       {toggleError ? <ActionFeedback error>{toggleError}</ActionFeedback> : null}
       {issuesError ? (
         <ActionFeedback error onRetry={() => setIssuesAttempt((n) => n + 1)}>
-          Recent template issues are unavailable.
+          Text template problems could not load.
         </ActionFeedback>
       ) : null}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(280px,2fr)_minmax(0,3fr)]">
         {/* A phone or tablet shows the list or the open template; a desktop shows both. */}
         <div className={cn("flex min-w-0 flex-col gap-4", selected && "max-lg:hidden")}>
           {templateIssues.length ? (
-            <SmsTemplateIssues issues={templateIssues} onOpen={jumpToTemplate} onRefresh={() => setIssuesAttempt((n) => n + 1)} />
+            <SmsTemplateIssues issues={templateIssues} onOpen={jumpToTemplate} />
           ) : null}
           <SmsTemplateList
             templates={templates}
