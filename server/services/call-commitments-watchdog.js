@@ -109,6 +109,14 @@ async function runCallCommitmentsWatchdog({ now = new Date() } = {}) {
   });
 }
 
+// The snapshot is minutes old by the time it is listed (one refresh per candidate call): a promise the office marked
+// done or dismissed meanwhile must not ring. One with its own open alert is pushed again there instead.
+async function idsToList(candidates, now) {
+  const openIds = await commitments.stillOpenIds(db, candidates.map((r) => r.id), { now });
+  const listed = await withoutOwnAlerts(candidates.filter((r) => openIds.has(r.id)), { now });
+  return new Set(listed.map((r) => r.id));
+}
+
 async function runInner({ now = new Date() } = {}) {
   const today = require('../utils/datetime-et').etDateString(now);
   let rows = await listAllOpenWaves(now);
@@ -172,14 +180,11 @@ async function runInner({ now = new Date() } = {}) {
       logger.warn(`[call-commitments-watchdog] follow-up pager ownership check failed — not deferring: ${err.message}`);
     }
   }
-  // The snapshot is minutes old by now (one refresh per candidate call):
-  // a promise the office marked done or dismissed meanwhile must not ring.
-  // One with its own open alert is pushed again there instead (promise-own-alert.js), once the live read says it is owed.
-  const liveIds = await commitments.stillOpenIds(db, candidates.map((r) => r.id), { now });
-  candidates = await withoutOwnAlerts(candidates.filter((r) => liveIds.has(r.id)), { now });
+  const unverified = unverifiedCalls.size;
+  const liveIds = await idsToList(candidates, now);
   return db.transaction(async (trx) => {
     // Fence the notification version against a concurrent staff action.
-    const live = await trx('call_commitments as cc').whereIn('cc.id', candidates.map((r) => r.id)).where('cc.status', 'open')
+    const live = await trx('call_commitments as cc').whereIn('cc.id', [...liveIds]).where('cc.status', 'open')
       .whereRaw(`NOT ${require('./call-commitments').staleAiRowSql('cc')}`).orderBy('cc.id').forUpdate('cc').select('cc.*');
     // Locked in id order; restored to the candidate order (effective due
     // time, then call age) so "Oldest" in the aggregate is the longest overdue.
@@ -218,7 +223,7 @@ async function runInner({ now = new Date() } = {}) {
       }
       overdue.push(row); versions[row.id] = version;
     }
-    const result = { skipped: false, scanned: rows.length, overdue: overdue.length, alerted: 0, unverified: unverifiedCalls.size };
+    const result = { skipped: false, scanned: rows.length, overdue: overdue.length, alerted: 0, unverified };
     // Both schedules use the existing identities. A gate change changes the
     // callback deadline policy, never the owner of persisted reminder rows.
     await trx('notifications as n').where({ recipient_type: 'admin' })
