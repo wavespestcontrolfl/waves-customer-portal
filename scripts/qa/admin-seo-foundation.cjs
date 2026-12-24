@@ -191,7 +191,7 @@ async function main() {
     await desktop.goto(`${server.baseUrl}/admin/seo`);
     await desktop.getByRole('heading', { name: 'SEO', level: 1 }).waitFor();
     // The Dashboard: the report charts, every keyword under one search box, and who an AI answer names instead of Waves.
-    await desktop.getByText('of 2 searches are on the first page', { exact: true }).waitFor();
+    await desktop.getByText('1 of 2 searches are on page one', { exact: true }).waitFor();
     await desktop.getByText('in the week to Dec 20, up 43% since Dec 6', { exact: true }).waitFor();
     await desktop.getByText('of 1 AI answers leave us out', { exact: true }).waitFor();
     await desktop.getByRole('heading', { name: 'Leaves us out', level: 2 }).waitFor();

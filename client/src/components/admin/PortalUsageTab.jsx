@@ -215,7 +215,7 @@ export default function PortalUsageTab({ canAdmin }) {
               : null}
           </p>
 
-          <Exhibit label="Most used pages" headline={usageHeadline({ rows: mostUsed, days: data.windowDays, everyone: scope === "all" })}>
+          <Exhibit headline={usageHeadline({ rows: mostUsed, days: data.windowDays, everyone: scope === "all" })}>
             <BarRows rows={mostUsed.map((row) => ({ key: row.key, label: row.label, amount: row.days, value: row.days === 1 ? "1 day" : `${row.days} days` }))} max={data.windowDays} />
           </Exhibit>
 

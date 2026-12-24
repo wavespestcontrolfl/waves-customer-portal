@@ -76,7 +76,7 @@ it("draws the rankings chart from the keywords that were checked", async () => {
     ],
   });
   // Five were checked: the one that was not is not drawn as "not found".
-  expect(chartParts("of 5 searches are on the first page")).toEqual(["Top 31", "4 to 101", "Below 100", "Not found3"]);
+  expect(chartParts("2 of 5 searches are on page one")).toEqual(["Top 31", "4 to 101", "Below 100", "Not found3"]);
   expect(figures()).toEqual(["Map pack 1", "Not checked 1", "Checked Dec 20"]);
 });
 
@@ -93,7 +93,7 @@ it("draws Google clicks once three full weeks are there", async () => {
     weeks: [212, 250, 304].map((clicks, i) => ({ start: `2026-12-0${1 + i}`, end: `2026-12-0${7 + i}`, clicks })),
   });
   await renderDashboard();
-  expect(await screen.findByText("in the week to Dec 9, up 43% since Dec 7")).toBeInTheDocument();
+  expect(await screen.findByText("Google clicks are up 43%")).toBeInTheDocument();
 });
 
 it("lists what changed first and says each keyword's standing in words", async () => {
@@ -174,7 +174,7 @@ it("draws an AI answer nobody read the sources of as an answer, never as one tha
     rankings: [kw("termite control venice", "unranked")],
     ai: { total: 12, checked: 12, withAIO: 10, withSources: 0, wavesCited: 0, quickWins: [] },
   });
-  expect(chartParts("of 12 searches show an AI answer")).toEqual(["AI answer10", "No AI answer2"]);
+  expect(chartParts("10 of 12 searches show an AI answer")).toEqual(["AI answer10", "No AI answer2"]);
   expect(screen.queryByText("Leaves us out")).not.toBeInTheDocument();
   expect(screen.queryByText("Names Waves")).not.toBeInTheDocument();
 });
@@ -188,7 +188,7 @@ it("says who is named instead of Waves where the sources were read", async () =>
       quickWins: [{ keyword: "termite control venice", city: "Venice", sources: [{ domain: "orkin.com" }] }],
     },
   });
-  expect(chartParts("of 4 AI answers leave us out")).toEqual([
+  expect(chartParts("Most AI answers leave us out")).toEqual([
     "Names Waves1", "Leaves us out3", "Not read6", "No AI answer1", "Not checked1",
   ]);
   const card = screen.getByRole("heading", { name: "Leaves us out" }).closest('[data-qa="seo-left-out"]');

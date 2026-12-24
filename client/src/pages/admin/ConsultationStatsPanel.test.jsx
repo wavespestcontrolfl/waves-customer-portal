@@ -46,7 +46,7 @@ const emptyStats = {
 it("renders counts and derived rates from the stats", async () => {
   render(<ConsultationStatsPanel stats={fullStats} />);
   // Booked / showed / won counts.
-  expect(screen.getByText("of 20 booked became customers, 6 still open")).toBeInTheDocument();
+  expect(screen.getByText("8 of 20 booked became customers")).toBeInTheDocument();
   const rows = screen.getByText("Booked").closest("ul");
   expect(within(rows).getAllByRole("listitem").map((row) => row.textContent)).toEqual([
     "Booked20", "Showed16", "Won8, 50% of showed", "No-show2", "Lost1", "Still open6", "No result3",
@@ -86,7 +86,7 @@ it("shows a sparse-data empty state instead of zero-filled cards when nothing is
 it("guards divide-by-zero when booked visits exist but none have shown yet", async () => {
   const sparse = { ...emptyStats, booked: 3, by_technician: [], by_source: [] };
   render(<ConsultationStatsPanel stats={sparse} />);
-  expect(await screen.findByText("of 3 booked became customers")).toBeInTheDocument();
+  expect(await screen.findByText("0 of 3 booked became customers")).toBeInTheDocument();
   // No close rate can be worked out, so none is shown.
   expect(screen.queryByText(/% of showed/)).not.toBeInTheDocument();
   expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();
