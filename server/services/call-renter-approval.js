@@ -43,7 +43,7 @@ const REFUSED = re(
   + `|(?:\\b(?:not(?! to\\b)|cannot|never)\\b|n't\\b) (?!${NOT_ABOUT_THE_VISIT})(?:\\w+ ){0,2}?${ALLOWING}`
   + "|\\b(?:i|we|you) (?:can't|cannot|couldn't|shouldn't)\\b"
   + "|\\b(?:not|can't|cannot|won't|nope)[.!?]*$"
-  + '|\\bno one\\b (?:\\w+ ){0,3}(?:allowed|come|enter|in)\\b|\\b(?:do not|don\'t|not to) (?:come|enter|go in|send)\\b'
+  + '|\\bno one\\b (?:\\w+ ){0,3}(?:allowed|come|enter|in)\\b|\\b(?:do not|don\'t|not to|may not) (?:come|enter|go in|send)\\b'
   + '|\\b(?:refuse[sd]?|declined?)\\b(?! to (?:pay|cover|reimburse|deal))|\\b(?:denie[sd]|forbids?|forbade|(?:is|was|are) against|turned (?:it|me|us) down)\\b)',
 );
 // The same from "he", "she" or "they". Not "they said no": the companies a renter tried say that too.
@@ -60,6 +60,7 @@ const PERMISSION_MISSING = re(
   `${NOT_NEGATED}\\b(?:needs? to|have to|has to|got to|gotta|going to|gonna|want to|try(?:ing)? to|let me|i'll|we'll|will|should|must|until i|before i|once i|unless i)\\b(?:(?!\\bable\\b)[^.?!\\n]){0,15}\\bget\\b${PERMISSION}`,
   `(?:n't|\\bnot|\\bnever) (?:able to )?(?:have|get|got|gotten|receive|received)\\b(?! to\\b)${PERMISSION}`,
   `(?:n't|\\bnot|\\bnever) (?:\\w+ )?(?:asked|checked with|talked (?:to|with)|spoken (?:to|with)|heard (?:back )?from)\\b${GAP(15)}\\b${APPROVER}\\b`,
+  `\\bapproval from\\b${GAP(15)}\\b${APPROVER}\\b (?:is |was )?(?:still )?(?:pending|not)\\b(?! (?:needed|required|necessary))`,
   '\\bapproval (?:is |was )?(?:still )?(?:pending|not)\\b(?! (?:needed|required|necessary))',
   `\\b(?:no|without)\\b(?: \\w+){0,2} (?:approval|permission|authorization|consent)\\b(?! (?:is |was )?(?:needed|required|necessary))`,
   `\\b(?:waiting (?:for|on)|wait for|hear back from)\\b${GAP(20)}\\b(?:${APPROVER}|approval|permission|authorization)\\b`,
@@ -73,7 +74,7 @@ const ASKED_IF_APPROVED = re(
   `\\b(?:did|has|have|is)\\b(?!${GAP(40)}\\b(?:need|have to|has to)\\b)${GAP(20)}\\b(?:${APPROVER}|they|he|she)\\b${GAP(20)}\\b(?:approved?|authorized?|agreed?|okay(?:ed)?|ok(?:ed|'d)?|sa(?:y|id) (?:yes|ok|okay)|sign(?:ed)? off|g(?:ive|iven) ${OKAY})\\b`,
   `\\b(?:did you get|do you have|have you (?:got|gotten|received))\\b(?! to\\b)${PERMISSION}`,
 );
-const ANSWERED_NO = /^[^:]{0,20}:\s*(?:(?:um|uh|well|actually|oh) )*(?:no|nope|nah|not (?:yet|really))\b/i;
+const ANSWERED_NO = /^[^:]{0,20}:\s*(?:(?:um|uh|well|actually|oh) )*(?:(?:they|he|she|my \w+(?: \w+)?) (?:said|told (?:me|us)) )?(?:no|nope|nah|not (?:yet|really))\b/i;
 // "Do you still need to get approval?" "Yes."
 const ASKED_IF_NEEDED = re(`\\b(?:needs?|(?:have|has) to)\\b${GAP(30)}\\b(?:approval|approve|permission|authoriz\\w+)\\b|\\bask\\b${GAP(15)}\\b${APPROVER}\\b`);
 const ANSWERED_YES = /^[^:]{0,20}:\s*(?:(?:um|uh|well|actually|oh) )*(?:yes|yeah|yep|i do|correct|right)\b/i;
