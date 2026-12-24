@@ -394,11 +394,11 @@ describe('workflow', () => {
     expect(starts('completed', { conclusion: 'skipped' })).toBe(false);
     expect(starts('requested', { event: 'push' })).toBe(false);
     const batch = { event: 'workflow_dispatch', head_branch: 'merge-batch/20261224-101010-1-2' };
-    expect(starts('completed', batch, 'on')).toBe(true);
+    expect(starts('completed', batch, 'on')).toBe(false); // merge-batch.yml stamps it
     expect(starts('in_progress', { ...batch, run_attempt: 2 }, 'on')).toBe(true);
     expect(starts('requested', batch, 'on')).toBe(false);
-    expect(starts('completed', batch)).toBe(false);
-    expect(starts('completed', { ...batch, head_branch: 'x' }, 'on')).toBe(false);
+    expect(starts('in_progress', { ...batch, run_attempt: 2 })).toBe(false);
+    expect(starts('completed', { ...batch, run_attempt: 2, head_branch: 'x' }, 'on')).toBe(false);
   });
 
   test('it follows the tests workflow by its real name', () => {

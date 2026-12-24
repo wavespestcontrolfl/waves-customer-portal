@@ -156,6 +156,7 @@ describe('the real scripts against a stand-in GitHub', () => {
       const fs = require('fs'); const args = process.argv.slice(2); const a = args.join(' '); const d = JSON.parse(fs.readFileSync(__dirname + '/data.json'));
       const none = { nodes: [], pageInfo: { hasPreviousPage: false, hasNextPage: false } };
       if (a.includes('POST') || a.includes('DELETE')) { fs.appendFileSync(__dirname + '/sent', a + '\\n'); if (!a.includes('/dispatches')) console.log('{}'); process.exit(0); }
+      if (/actions\\/runs\\/\\d+$/.test(a)) { console.log(JSON.stringify(d.runs[0])); process.exit(0); }
       const bySha = (sha) => d.pulls.find((p) => p.head.sha === sha || (p.commits || []).includes(sha));
       const page = () => { const p = d.pulls.find((x) => a.endsWith('pr=' + x.number)); return [{ data: { repository: { pullRequest: { number: p.number, state: 'OPEN', baseRefName: 'main', headRefOid: p.head.sha,
         labels: { nodes: [{ name: 'owner-exception' }] }, early: none, comments: none, reviews: none, reviewThreads: none } } } }]; };
@@ -166,7 +167,7 @@ describe('the real scripts against a stand-in GitHub', () => {
       console.log(JSON.stringify(out));`, { mode: 0o755 });
     const eventFile = path.join(dir, 'event.json');
     fs.writeFileSync(eventFile, JSON.stringify({ repository: { default_branch: 'main' }, ...event }));
-    execFileSync(process.execPath, [path.join(ROOT, script), ...args], { cwd: work, stdio: 'pipe', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: REPO, GITHUB_EVENT_PATH: eventFile, MERGE_BATCH: on } });
+    execFileSync(process.execPath, [path.join(ROOT, script), ...args], { cwd: work, stdio: 'pipe', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_REPOSITORY: REPO, RUNNER_TEMP: dir, GITHUB_EVENT_PATH: eventFile, MERGE_BATCH: on } });
     const sent = path.join(bin, 'sent');
     return fs.existsSync(sent) ? fs.readFileSync(sent, 'utf8').trim().split('\n') : [];
   };
@@ -226,6 +227,13 @@ describe('the real scripts against a stand-in GitHub', () => {
       const moved = { ...facts.pulls[0], head: { ...facts.pulls[0].head, sha: later }, commits: [shas[1]] };
       expect(stamps(runScript('scripts/merge-ready', ['--post'], { ...facts, pulls: [moved, facts.pulls[1]] }))).toEqual([[later, 'success'], [shas[2], 'success']]);
     });
+    test('its last job names the run, and that becomes the event the stamps read', () => {
+      const facts = ended('success');
+      const run = facts.event.workflow_run;
+      runScript('scripts/merge-batch', ['--ended', '5'], { ...facts, runs: [run] });
+      expect(JSON.parse(fs.readFileSync(path.join(dir, 'ended.json'), 'utf8')).workflow_run).toEqual(run);
+      expect(() => runScript('scripts/merge-batch', ['--ended', '5'], { runs: [{ ...run, event: 'pull_request' }] })).toThrow(/not a finished batch/);
+    });
     test('green stamps nobody while batches are off', () => {
       expect(runScript('scripts/merge-ready', ['--post'], { ...ended('success'), on: '' })).toEqual([]);
     });
@@ -241,7 +249,7 @@ describe('the real scripts against a stand-in GitHub', () => {
 describe('workflows', () => {
   const { jobs } = yaml.load(read('tests.yml'));
   const holds = (condition, { event = 'pull_request', on = 'on', labels = [], from = 'o/r', scope = 'skipped' } = {}) => {
-    const js = condition.replace(/^\$\{\{|\}\}$/g, '').replace(/labels\.\*\.name/g, 'labels').replace(/!contains\(needs\.\*\.result, '\w+'\)/g, 'true');
+    const js = condition.replace(/^\$\{\{|\}\}$/g, '').replace(/labels\.\*\.name/g, 'labels').replace(/!contains\(needs\.\*\.result, '\w+'\)/g, 'true').replace(/always\(\)/g, 'true');
     const github = { event_name: event, repository: 'o/r', event: { pull_request: { labels, head: { repo: { full_name: from } } } } };
     const needs = { scope: { result: scope, outputs: { client: 'full' } } };
     return Boolean(new Function('github', 'vars', 'needs', 'contains', 'cancelled', `return ${js}`)(github, { MERGE_BATCH: on }, needs, (l, x) => l.includes(x), () => false));
@@ -260,7 +268,17 @@ describe('workflows', () => {
     const workflow = read('merge-batch.yml');
     expect(Object.keys(yaml.load(workflow).on || yaml.load(workflow)[true])).toEqual(['workflow_run', 'workflow_dispatch']);
     expect(workflow).toContain('ref: ${{ github.event.repository.default_branch }}');
-    expect(workflow).toContain("(vars.MERGE_BATCH == 'on' && github.event.workflow_run.event != 'push')");
+    expect(workflow).toContain("(vars.MERGE_BATCH == 'on' && github.event.workflow_run.event == 'pull_request')");
     expect(workflow).not.toMatch(/run:.*\$\{\{/);
+  });
+
+  // GitHub sends no event when a run that a workflow started ends, so without this job every batch would stall.
+  test('a batch reports its own end, red or green, and that job runs nothing from the batch', () => {
+    const { inputs } = (yaml.load(read('merge-batch.yml')).on || yaml.load(read('merge-batch.yml'))[true]).workflow_dispatch;
+    const job = jobs['batch-ended'];
+    expect(job.if).toContain('always()');
+    expect(job.steps).toHaveLength(1);
+    expect(job.steps[0].run).toMatch(/^gh workflow run merge-batch\.yml .*--ref main -f ended="\$GITHUB_RUN_ID"$/);
+    expect(Object.keys(inputs)).toEqual(['prs', 'ended']);
   });
 });

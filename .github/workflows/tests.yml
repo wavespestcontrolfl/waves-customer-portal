@@ -1313,6 +1313,20 @@ jobs:
             node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --strict
           fi
 
+  # Tells merge-batch.yml on main that this batch ended, red or green. GitHub sends no `workflow_run` event for a run
+  # that a workflow started, but it does let a workflow start another by hand. No code from the batch runs in this job.
+  batch-ended:
+    needs: [scope, server, server-pg, server-db, server-unit, client, client-unit, client-parity, browser-previews, application-qa, native-android, native-ios, gates]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'merge-batch/') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run merge-batch.yml --repo "$GITHUB_REPOSITORY" --ref main -f ended="$GITHUB_RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   # Spaces out the full runs on main (2026-12-23, owner "ok do whatever you think").
   # Measured that evening: 18 full main runs back to back in 4.2 hours used 21% of
   # the machine time, while PR runs waited behind the 40-job account ceiling.

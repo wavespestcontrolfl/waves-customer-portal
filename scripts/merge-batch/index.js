@@ -6,6 +6,7 @@
  * .github/workflows/merge-batch.yml, always from main. It never merges: scripts/merge-ready stamps each PR.
  *   node scripts/merge-batch --tick            start what can start now (only while MERGE_BATCH is on)
  *   node scripts/merge-batch --trial 12,34     test these PRs together; nothing on the PRs changes
+ *   node scripts/merge-batch --ended 567       wait until this run is over, then write the event scripts/merge-ready reads
  */
 
 const fs = require('node:fs');
@@ -127,8 +128,20 @@ function trial(list) {
   launch(prs, { trial: true });
 }
 
+/** The last job of a batch reports before its run is over, so wait for that: until then the run has no result. */
+function ended(id) {
+  let batch = api(`repos/${REPO}/actions/runs/${Number(id)}`);
+  for (let tries = 0; batch.status !== 'completed' && tries < 40; tries += 1) {
+    run('sleep', ['5']);
+    batch = api(`repos/${REPO}/actions/runs/${Number(id)}`);
+  }
+  if (batch.status !== 'completed' || !isBatchRun(batch)) throw new Error(`Run ${id} is not a finished batch`);
+  fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'ended.json'), JSON.stringify({ repository: { default_branch: 'main' }, workflow_run: batch }));
+}
+
 if (require.main === module) {
   if (process.argv[2] === '--trial') trial(process.argv[3]);
+  else if (process.argv[2] === '--ended') ended(process.argv[3]);
   else tick(JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')).workflow_run);
 }
 

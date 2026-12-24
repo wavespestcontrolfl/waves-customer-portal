@@ -13,27 +13,56 @@ on:
     inputs:
       prs:
         description: 'Trial: PR numbers to test together, for example 123,456. Nothing on the PRs changes.'
-        required: true
+      ended:
+        description: 'Leave empty. The last job of a batch fills in its run number here.'
 
 permissions:
-  actions: write # start `tests`
-  contents: write # push and later delete merge-batch/ branches
-  issues: read
-  pull-requests: read
-  statuses: write
+  contents: read
 
 jobs:
+  # A batch ended: give each PR in it its answer.
+  stamp:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.ended != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          filter: blob:none
+      - run: node scripts/merge-batch --ended "$ENDED" && GITHUB_EVENT_PATH="$RUNNER_TEMP/ended.json" node scripts/merge-ready --post
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_BATCH: ${{ vars.MERGE_BATCH }}
+          ENDED: ${{ inputs.ended }}
+
+  # Start what can start now.
   batch:
+    needs: stamp
     # A label on a PR starts a `tests` run that skips itself while batches are on: that asks for a place in a batch.
     if: >-
-      github.event_name == 'workflow_dispatch'
-      || (vars.MERGE_BATCH == 'on' && github.event.workflow_run.event != 'push')
-    # On the job, after `if`, so an event it ignores never pushes a waiting one out of the line.
+      !cancelled() && (github.event_name == 'workflow_dispatch'
+      || (vars.MERGE_BATCH == 'on' && github.event.workflow_run.event == 'pull_request'))
+    # On the job, after `if`, so an event it ignores never pushes a waiting one out of the line. A waiting one that is
+    # pushed out loses nothing: the next looks at every PR again. The stamps above are not in this line for that reason.
     concurrency:
       group: merge-batch
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      actions: write # start `tests`
+      contents: write # push and later delete merge-batch/ branches
+      issues: read
+      pull-requests: read
+      statuses: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
