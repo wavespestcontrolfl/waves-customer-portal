@@ -108,3 +108,18 @@ test('a file its site will not hand a server comes from our stored copy, and the
   expect(copyKey(url)).toBe(`product-documents/${require('crypto').createHash('sha256').update(url).digest('hex')}.pdf`);
   expect(readProductDocument).not.toHaveBeenCalled();
 });
+
+test('a stored copy that is not a PDF, or never arrives, falls through to the maker', async () => {
+  mockCatalog.set(id(22), { label_url: 'https://maker.example/22.pdf' });
+  PhotoService.getPhotoBuffer.mockResolvedValue({ buffer: Buffer.from('<html>') });
+  expect(Buffer.from(await (await get(`${id(22)}/documents/label`)).arrayBuffer()).equals(PDF)).toBe(true);
+
+  const { readDocument } = require('../services/product-document-cache');
+  PhotoService.getPhotoBuffer.mockReturnValue(new Promise(() => {}));
+  jest.useFakeTimers();
+  try {
+    const bytes = readDocument('https://maker.example/23.pdf');
+    await jest.advanceTimersByTimeAsync(10 * 1000);
+    expect((await bytes).equals(PDF)).toBe(true);
+  } finally { jest.useRealTimers(); }
+});

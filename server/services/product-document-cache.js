@@ -16,6 +16,7 @@ const COPIES = {
 // Our own copies of files a server cannot read: SiteOne refuses it, and some EPA scans are too large or slow. Saved by
 // ~/ops-oneshots/product-label-check on the Mac, which reads each one in a browser. The catalog keeps the maker's address.
 const COPY_MAX_BYTES = 40 * 1024 * 1024;
+const COPY_WAIT_MS = 10 * 1000;
 const KEEP_MS = 6 * 60 * 60 * 1000;
 const KEEP_BYTES = 40 * 1024 * 1024;
 const kept = new Map(); // address -> { bytes: Promise<Buffer>, size, until }, oldest first
@@ -30,8 +31,14 @@ function trim() {
 
 const copyKey = (url) => `product-documents/${crypto.createHash('sha256').update(url).digest('hex')}.pdf`;
 
-// No copy, or storage down: the maker is asked, as before.
-const storedCopy = (url) => PhotoService.getPhotoBuffer(copyKey(url), { maxBytes: COPY_MAX_BYTES }).then(({ buffer }) => buffer, () => null);
+// Null when there is no copy, storage is down or slow, or the file is not a PDF: the maker is asked, as before.
+async function storedCopy(url) {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, COPY_WAIT_MS, null); });
+  const read = PhotoService.getPhotoBuffer(copyKey(url), { maxBytes: COPY_MAX_BYTES })
+    .then(({ buffer }) => (buffer.subarray(0, 5).toString('latin1') === '%PDF-' ? buffer : null), () => null);
+  return Promise.race([read, late]).finally(() => clearTimeout(timer));
+}
 
 async function readBytes(url, options) {
   if (COPIES[url]) return readProductDocument(COPIES[url], options);

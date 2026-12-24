@@ -14,7 +14,7 @@ if (!SKIP && !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(process.env.D
   beforeAll(() => { db = require('../models/db'); });
   afterAll(async () => { if (db) await db.destroy(); });
 
-  test('moves the dead links, touches nothing else, and undoes exactly what it did', async () => {
+  test('moves the dead links, touches nothing else, and undo never brings a dead link back', async () => {
     const rollback = new Error('rollback');
     await expect(db.transaction(async (trx) => {
       await trx('products_catalog').insert(Object.entries(ROWS).map(([name, row]) => ({ name, category: 'insecticide', ...row })));
@@ -30,7 +30,7 @@ if (!SKIP && !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(process.env.D
       await migration.up(trx);
       expect(await read()).toEqual(moved);
       await migration.down(trx);
-      expect(await read()).toEqual(ROWS);
+      expect(await read()).toEqual(moved);
       throw rollback;
     })).rejects.toBe(rollback);
   });
