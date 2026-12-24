@@ -150,7 +150,7 @@ postgres('a bait station visit finished with the pest visit', () => {
   const finishBoth = async (f, { pest, bait } = {}) => {
     expect((await finishPest(f, pest)).status).toBe(200);
     const out = await finishBait(f, bait);
-    expect(out).toMatchObject({ status: 200 });
+    expect({ status: out.status, error: out.status === 200 ? undefined : out.body }).toEqual({ status: 200, error: undefined });
     return out;
   };
 
@@ -191,6 +191,38 @@ postgres('a bait station visit finished with the pest visit', () => {
     expect((await reportOf(f.pestId)).companionReports).toHaveLength(1);
   }));
 
+  test('its own text with the pay link does not bring back its own report email', () => withStop({ price: 89 }, async (f) => {
+    await finishPest(f);
+    const pest = await recordOf(f.pestId);
+    await mockPg('service_report_deliveries').where({ service_record_id: pest.id }).del();
+    await mockPg('service_report_deliveries').insert({ service_record_id: pest.id, customer_id: f.customerId, channel: 'email', status: 'queued' });
+    await finishBait(f);
+    const bait = await recordOf(f.baitId);
+    expect(texts()).toEqual([f.pestId, f.baitId]);
+    expect(bait.structured_notes).toMatchObject({ reportedOnServiceRecordId: pest.id, serviceReportV1EmailStatus: 'skipped', completionSmsStatus: 'sent' });
+    expect(await mockPg('service_report_deliveries').where({ service_record_id: bait.id })).toEqual([]);
+  }));
+
+  test('the joined report lists the bait put in the stations, and the pest visit alone does not', () => withStop({}, async (f) => {
+    await finishBoth(f);
+    const bait = await recordOf(f.baitId);
+    await mockPg('service_products').insert({ service_record_id: bait.id, product_name: 'Fixture Bait Blocks', product_category: 'rodenticide', epa_reg_number: '000-0000', total_amount: 5, amount_unit: 'oz' });
+    const names = async (visitId) => (await reportOf(visitId)).applications.map((a) => a.product.name);
+    expect(await names(f.pestId)).toEqual(['Fixture Bait Blocks']);
+    await mockPg('service_records').where({ scheduled_service_id: f.pestId }).update({ structured_notes: mockPg.raw("structured_notes::jsonb - 'joinedReportRecordId'") });
+    expect(await names(f.pestId)).toEqual([]);
+  }));
+
+  test.each([
+    ['the pest visit', { pest: { visitOutcome: 'customer_declined' } }],
+    ['the bait station visit', { bait: { visitOutcome: 'customer_declined' } }],
+  ])('the customer declined %s: each visit keeps its own report', (_label, bodies) => withStop({}, async (f) => {
+    await finishBoth(f, bodies);
+    expect(texts()).toEqual([f.pestId, f.baitId]);
+    expect((await reportOf(f.pestId)).companionReports).toEqual([]);
+    expect((await recordOf(f.baitId)).structured_notes.reportedOnServiceRecordId).toBeUndefined();
+  }));
+
   test('no pest text went out: the bait station text still does', () => withStop({}, async (f) => {
     await finishBoth(f, { pest: { sendCompletionSms: false } });
     expect(texts()).toEqual([f.baitId]);
@@ -221,7 +253,7 @@ postgres('a bait station visit finished with the pest visit', () => {
       await mockPg('service_report_deliveries').where({ service_record_id: pest.id }).del();
       await mockPg('service_report_deliveries').insert({ service_record_id: pest.id, customer_id: f.customerId, channel: 'email', status });
       const record = { ...(await recordOf(f.baitId)), structured_notes: {} };
-      await joinPestReport({ body: { finishedWith: f.pestId }, record, findingsType: 'rodent_bait_station', payLinkOwed: false, alreadyTold: false }, mockPg);
+      await joinPestReport({ body: { finishedWith: f.pestId }, record, notes: {}, findingsType: 'rodent_bait_station', payLinkOwed: false, alreadyTold: false }, mockPg);
       return record.structured_notes.serviceReportV1EmailStatus;
     };
     expect(await join('sent')).toBeUndefined();
@@ -241,7 +273,7 @@ postgres('a bait station visit finished with the pest visit', () => {
     const record = { ...(await recordOf(f.baitId)), structured_notes: {} };
     const worker = await mockPg.transaction();
     await worker('service_report_deliveries').where(email).update({ status: 'sending' });
-    const joining = joinPestReport({ body: { finishedWith: f.pestId }, record, findingsType: 'rodent_bait_station', payLinkOwed: false, alreadyTold: false }, mockPg);
+    const joining = joinPestReport({ body: { finishedWith: f.pestId }, record, notes: {}, findingsType: 'rodent_bait_station', payLinkOwed: false, alreadyTold: false }, mockPg);
     await new Promise((resolve) => { setTimeout(resolve, 400); });
     await worker.commit();
     await joining;

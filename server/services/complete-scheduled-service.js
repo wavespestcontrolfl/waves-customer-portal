@@ -16083,7 +16083,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     };
     // A bait station visit finished with the pest visit of the same stop (GATE_FINISH_PEST_AND_BAIT): its results join
     // the pest report, and the pest visit's text is the one text. A bill whose pay link rides this text still sends it.
-    recapSmsAlreadySentForVisit = await require('./finished-together').joinPestReport({ body: completionInput.body, record, findingsType: typedFindingsType, alreadyTold: recapSmsAlreadySentForVisit, payLinkOwed: [invoiceCreated, payUrl, completionPayLinkAllowedSansHold()].every(Boolean) }, db);
+    recapSmsAlreadySentForVisit = await require('./finished-together').joinPestReport({ body: completionInput.body, record, notes: recordStructuredNotes, findingsType: typedFindingsType, alreadyTold: recapSmsAlreadySentForVisit, payLinkOwed: [invoiceCreated, payUrl, completionPayLinkAllowedSansHold()].every(Boolean) }, db);
     const handOverExit = await handOverInvoiceToSender();
     if (handOverExit) return handOverExit;
 

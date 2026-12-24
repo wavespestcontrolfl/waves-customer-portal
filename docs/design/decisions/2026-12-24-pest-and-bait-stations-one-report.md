@@ -4,7 +4,7 @@
 
 **Context:** A stop often has both visits. Finished one by one, they send two texts and two reports. The owner approved a mockup of one sheet, one report and one text.
 
-**Rules:** They stay two visits, each with its own completion, price and invoice. The pest visit is finished first, so a problem with the bait station visit never holds back the pest report. The two join only for the same customer, address, day and technician. Any doubt leaves both visits as they were.
+**Rules:** They stay two visits, each with its own completion, price and invoice. The pest visit is finished first, so a problem with the bait station visit never holds back the pest report. The two join only for the same customer, address, day and technician, and only when the pest visit was performed and the customer did not decline the bait station visit. The report lists the products of both. Any doubt leaves both visits as they were.
 
 **One exception:** A bait station bill the customer still has to pay sends its own text with its own pay link. The pest text carries only the pest bill's link, and an unpaid bill must not go unsent.
 

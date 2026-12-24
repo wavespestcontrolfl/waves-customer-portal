@@ -4781,9 +4781,9 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // The stored value, not `structured`: stored notes that cannot be read
   // count as a note (carriesReportNote), and parseJsonObject reads them as {}.
   const ownNote = carriesReportNote(service.structured_notes);
-  const reportCard = (snapshot) => {
+  const reportCard = (snapshot, visit) => {
     const card = withoutDarkFourSectionBody(snapshot);
-    return declinedVisitCard(ownNote ? withoutReportTextBody(card) : card, protocol.visitOutcome);
+    return declinedVisitCard(carriesReportNote(visit.structured_notes) ? withoutReportTextBody(card) : card, buildProtocolPayload(visit).visitOutcome);
   };
   // Typed specialty completion snapshot (persisted at completion — the
   // immutable source for Today's Result + customer-labeled findings). Its
@@ -4792,7 +4792,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   const typedSnapshot = serviceData.typedReportSnapshot
     && typeof serviceData.typedReportSnapshot === 'object'
     && serviceData.typedReportSnapshot.type
-    ? reportCard(serviceData.typedReportSnapshot)
+    ? reportCard(serviceData.typedReportSnapshot, service)
     : null;
   // GATE_TS_TECH_FINDINGS_COPY: the technician's frozen decisions for a tree &
   // shrub visit (null = gate off or another service line). They govern every
@@ -4804,7 +4804,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   const staffViewer = opts.staffViewer === true;
   // The bait station visit finished with this pest visit prints as one more section (services/finished-together.js).
   const joined = await require('../finished-together').reportSections(service, serviceData, knex);
-  const companionSnapshots = joined.companions.map(reportCard);
+  const companionSnapshots = joined.companions.map((snapshot) => reportCard(snapshot, joined.visitOf(snapshot)));
   const reportTodayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
   const { loadMarksByS3Key, buildMarkedPhotoContext, photoMarksGateOn } = require('./photo-marks');
 
@@ -4832,7 +4832,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   // render never reads it.
   let coverageReadFailed = false;
   const coreReadsPromise = startSafe(() => Promise.all([
-    knex('service_products').where({ service_record_id: service.id }).orderBy('created_at').catch(() => { productsLoadFailed = true; return []; }),
+    knex('service_products').where(joined.productRows).orderBy('created_at').catch(() => { productsLoadFailed = true; return []; }),
     knex('property_geometries').where({ customer_id: service.customer_id }).orderBy('version', 'desc').first().catch(() => { coverageReadFailed = true; return null; }),
     knex('property_zones').where({ customer_id: service.customer_id, is_active: true }).orderBy('letter').catch(() => { coverageReadFailed = true; return []; }),
     knex('service_findings').where({ service_record_id: service.id }).orderBy('created_at').catch(() => []),
@@ -5093,7 +5093,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
 
   const [rawProducts, geometryRow, dbZones, dbFindings, photos, scheduledService, approvedVisualMoments, stationRows, stationCheckRows] = await coreReadsPromise;
   const productsPromise = startSafe(() => attachApprovedReportProductFacts(knex, rawProducts, {
-    frozenFacts: frozenIdentity?.productFacts || null,
+    frozenFacts: joined.productFacts,
   }));
   const lawnHistoryPromise = (propertyHistoryEnabled && serviceLine === 'lawn' && !opts.lawnHistory)
     ? startSafe(async () => {

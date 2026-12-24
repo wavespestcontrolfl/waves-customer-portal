@@ -11,7 +11,8 @@
  *   the bait record    reportedOnServiceRecordId -> the pest record
  * Reports read the link whatever the gate says, so turning the gate off never empties a report already sent.
  *
- * Every doubt (another customer, address, day or technician, a pest visit not finished, a failed read) leaves the bait
+ * Every doubt (another customer, address, day or technician, a pest visit not finished or not performed, a bait
+ * station visit the customer declined, a failed read) leaves the bait
  * station visit exactly as it is today, with its own text and its own report.
  */
 const { validate: isUuid } = require('uuid');
@@ -19,6 +20,7 @@ const logger = require('./logger');
 const { sameTextDay } = require('./one-text-per-day');
 const { finishPestAndBaitLive } = require('../config/feature-gates');
 const { parseJsonObject } = require('./job-costing');
+const { CUSTOMER_DECLINED, visitWasPerformed } = require('./visit-outcomes');
 
 const BAIT_TYPE = 'rodent_bait_station';
 // 'deferred': the text waits for the morning on the scheduled rail, which then owns it.
@@ -36,7 +38,7 @@ async function hostRecord(trx, { finishedWith, record }) {
   if (!row || parseJsonObject(row.service_data).typedReportSnapshot) return null;
   const notes = parseJsonObject(row.structured_notes);
   const free = !notes.joinedReportRecordId || notes.joinedReportRecordId === record.id;
-  return free ? { id: row.id, told: TOLD.includes(notes.completionSmsStatus) } : null;
+  return free && visitWasPerformed(notes.visitOutcome) ? { id: row.id, told: TOLD.includes(notes.completionSmsStatus) } : null;
 }
 
 const mergeNotes = (trx, id, patch, extra = {}) => trx('service_records').where({ id }).update({
@@ -46,15 +48,16 @@ const mergeNotes = (trx, id, patch, extra = {}) => trx('service_records').where(
 /**
  * Joins the bait station record to the pest report and says whether the pest visit's text already told the customer.
  * `payLinkOwed`: this visit's own text would carry its pay link, so it still goes out. Mutates `record.structured_notes`
- * the way the completion's own notes writes do. Never throws.
+ * and `notes` (the completion's own copy, which its later text writes spread back). Never throws.
  */
-async function joinPestReport({ body, record, findingsType, payLinkOwed, alreadyTold }, conn) {
+async function joinPestReport({ body, record, notes, findingsType, payLinkOwed, alreadyTold }, conn) {
   const finishedWith = body?.finishedWith;
-  if (!finishPestAndBaitLive() || findingsType !== BAIT_TYPE || !isUuid(finishedWith) || record.status !== 'completed') return alreadyTold;
+  if (!finishPestAndBaitLive() || findingsType !== BAIT_TYPE || !isUuid(finishedWith) || record.status !== 'completed'
+    || notes.visitOutcome === CUSTOMER_DECLINED) return alreadyTold;
   try {
-    return await conn.transaction(async (trx) => {
+    const joined = await conn.transaction(async (trx) => {
       const host = await hostRecord(trx, { finishedWith, record });
-      if (!host) return alreadyTold;
+      if (!host) return null;
       await mergeNotes(trx, host.id, { joinedReportRecordId: record.id }, { pdf_storage_key: null });
       const patch = { reportedOnServiceRecordId: host.id };
       // The report email attaches the PDF as it is when the worker sends it: one still waiting carries this section too.
@@ -63,9 +66,12 @@ async function joinPestReport({ body, record, findingsType, payLinkOwed, already
         .forUpdate().first('id');
       if (waiting) patch.serviceReportV1EmailStatus = 'skipped';
       await mergeNotes(trx, record.id, patch);
-      record.structured_notes = { ...parseJsonObject(record.structured_notes), ...patch };
-      return alreadyTold || (host.told && !payLinkOwed);
+      return { patch, told: host.told };
     });
+    if (!joined) return alreadyTold;
+    record.structured_notes = { ...parseJsonObject(record.structured_notes), ...joined.patch };
+    Object.assign(notes, joined.patch);
+    return alreadyTold || (joined.told && !payLinkOwed);
   } catch (err) {
     logger.warn(`[finished-together] bait station record ${record.id} keeps its own report: ${err.message}`);
     return alreadyTold;
@@ -76,26 +82,35 @@ async function joinPestReport({ body, record, findingsType, payLinkOwed, already
 async function joinedBaitRecord(service, conn) {
   const recordId = parseJsonObject(service.structured_notes).joinedReportRecordId;
   if (!isUuid(recordId)) return null;
-  const row = await conn('service_records').where({ id: recordId, customer_id: service.customer_id }).first('id', 'service_type', 'service_data', 'structured_notes');
+  const row = await conn('service_records').where({ id: recordId, customer_id: service.customer_id }).first();
   const snapshot = parseJsonObject(row?.service_data).typedReportSnapshot;
   if (snapshot?.type !== BAIT_TYPE) return null;
   const delivery = parseJsonObject(row.structured_notes).typedReportDelivery || 'auto_send';
-  return { id: row.id, serviceName: row.service_type, snapshot: { ...snapshot, delivery, recordId: row.id } };
+  return { row, serviceName: row.service_type, snapshot: { ...snapshot, delivery, recordId: row.id } };
 }
+
+const frozenProductFacts = (...identities) => {
+  const facts = identities.map((identity) => identity?.productFacts).filter(Boolean);
+  return facts.length ? Object.assign({}, ...facts) : null;
+};
 
 /**
  * What a report prints beside its own service: `companions` (its companion snapshots, then the joined bait station
- * visit's), `serviceNames` (the joined visit's name), `stationRecordId` (the record whose station checks its map shows)
- * and `visitOf` (the visit a companion's own history is read for: the joined visit's scores are under its own record).
+ * visit's), `serviceNames` (the joined visit's name), `stationRecordId` (the record whose station checks its map shows),
+ * `productRows` (whose applied products it lists), `productFacts` (their label facts, frozen by each completion) and
+ * `visitOf` (the visit a companion belongs to: the joined visit's outcome, notes and scores are its own record's).
  */
 async function reportSections(service, serviceData, conn) {
+  const { readReportIdentitySnapshot } = require('./service-report/report-identity-snapshot');
   const own = Array.isArray(serviceData.companionReportSnapshots) ? serviceData.companionReportSnapshots : [];
   const joined = await joinedBaitRecord(service, conn);
   return {
     companions: [...own, joined?.snapshot].filter((snapshot) => snapshot && typeof snapshot === 'object' && snapshot.type),
     serviceNames: joined ? [joined.serviceName] : [],
-    stationRecordId: joined ? joined.id : service.id,
-    visitOf: (snapshot) => ({ ...service, id: snapshot.recordId || service.id }),
+    stationRecordId: joined ? joined.row.id : service.id,
+    productRows: joined ? (query) => query.whereIn('service_record_id', [service.id, joined.row.id]) : { service_record_id: service.id },
+    productFacts: frozenProductFacts(service.report_identity_snapshot, joined && readReportIdentitySnapshot(joined.row)),
+    visitOf: (snapshot) => (snapshot.recordId ? { ...service, ...joined.row } : service),
   };
 }
 
