@@ -21,6 +21,8 @@ const { saidExactly, withoutSaid } = require('./voice-exact');
 const { nextStop, mySchedule, nextVisit, clockText } = require('./voice-answers');
 const { unknownWords, saysWhere, streetType } = require('./voice-known-words');
 const { holdsCode } = require('./house-note-tools');
+const { replyClaimsUngroundedLabelTiming } = require('../sms-label-facts');
+const { isReService } = require('../re-service');
 const { isPlacedOrLegacyDateOnly, placedOrLegacySql } = require('../stops-ahead');
 const { ACTIONS, SCHEMA, SYSTEM, UNITS, modelInput, longDay } = require('./voice-fields');
 const { TERMINAL_APPOINTMENT_STATUSES } = require('./proposal-pins');
@@ -78,7 +80,7 @@ async function allCustomers() {
 }
 
 /** The customer's open visits from today on, soonest first. */
-const VISIT_COLUMNS = ['id', 'scheduled_date', 'window_start', 'service_type', 'property_id', 'technician_id', 'service_address_line1', 'service_address_city', 'status', 'track_state'];
+const VISIT_COLUMNS = ['id', 'scheduled_date', 'window_start', 'service_type', 'property_id', 'technician_id', 'service_address_line1', 'service_address_city', 'status', 'track_state', 'is_callback'];
 
 async function openVisits(customerId, now = new Date()) {
   const rows = await db('scheduled_services').where({ customer_id: customerId }).where('scheduled_date', '>=', etDateString(now))
@@ -206,10 +208,15 @@ function visitNotFollowed(action, words) {
 }
 
 // The same kind of service (pest, lawn, mosquito); a service with no kind of its own is matched by its name.
-// How often, and what makes a visit another one than the regular one ("her pest callback").
-const howOften = (service) => norm(service).replace(/\b(bi|semi) (?=[a-z])/g, '$1').match(/\b(?:weekly|biweekly|monthly|bimonthly|quarterly|semiannual|annual|yearly|one time|call ?back|re ?service|re ?treat(?:ment)?|follow ?up|initial|first|inspection|estimate|warranty|free|extra)\b/g) || [];
+const CALLBACK = /\b(?:call ?backs?|re ?services?|re ?treat(?:ment)?s?|warranty)\b/;
+// How often, and what makes a visit another one than the regular one
+const howOften = (service) => norm(service).replace(/\b(bi|semi) (?=[a-z])/g, '$1').match(/\b(?:weekly|biweekly|monthly|bimonthly|quarterly|semiannual|annual|yearly|one time|follow ?up|initial|first|inspection|estimate|free|extra)\b/g) || [];
 function sameService(visit, service) {
   const { tag } = classifyAppointmentType(service);
+  // A callback is not her regular visit, and the other way around.
+  const [asked, callback] = [CALLBACK.test(norm(service)), visit.is_callback === true || isReService({ serviceType: visit.service_type })];
+  if (asked !== callback && (asked || /\bregular\b/i.test(service))) return false;
+  if (asked) return (norm(service).match(KIND) || []).every((kind) => norm(visit.service_type).includes(kind));
   if (!howOften(service).every((word) => howOften(visit.service_type).includes(word))) return false; // her monthly visit is not the bi-monthly one
   return tag === 'general' ? norm(visit.service_type).includes(norm(service)) : classifyAppointmentType(visit.service_type).tag === tag;
 }
@@ -221,7 +228,7 @@ const KIND = /\b(?:pest|lawn|mosquito|termite|rodent|tree|shrub|palm|wdo|flea|ro
 const manyKinds = (service) => new Set((norm(service).match(KIND) || []).map((kind) => kind.replace('shrub', 'tree'))).size > 1;
 
 // "Her next appointment" is the next one booked, whichever is open.
-const NEXT_VISIT = new RegExp(`\\b(?:next|upcoming) (?:[a-z]+ ){0,2}${VISIT}\\b`);
+const NEXT_VISIT = new RegExp(`\\b(?:next|upcoming) (?:[a-z]+ ){0,6}${VISIT}\\b`);
 
 // One visit: the open one, else the next one that fits the service, day and time said. Two kinds of service, or the
 // same service at two homes, is a question.
@@ -356,7 +363,7 @@ function alreadyBooked(fields, words, visits) {
 // "Cancel her visit" is one visit. "Cancel Jane Doe" may mean everything she has: today's path. So is a question, and any
 // word that is not understood (voice-known-words.js): who is told, the bill, a condition, her plan.
 const CANCELS = /\b(?:cancel|cancell?ed|call (?:\w+ ){0,4}off|take\b.*\boff|remove|drop|scratch|kill)\b/;
-const A_QUESTION = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:is|are|has|have|did|was|were|do|does)\b/;
+const A_QUESTION = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:is|are|has|have|did|was|were|do|does)\b|\b(?:is|are|was|were|has|did|does) (?:her|his|their|the|this|that|it|she|he|they|we|you)\b/;
 const ONE_VISIT = /\b(?:visit|appointment|stop)\b/;
 function cancelsOneVisit(words, { said, pointed }) {
   const plain = norm(words);
@@ -370,13 +377,13 @@ const A_CODE = /\b(?:codes?|pin|password|combo|combination|keypad|lockbox)\b/;
 // around his own that need no place on the card.
 const knownWords = (fields, { customer }) => [fields.person, `${norm(fields.person)}s`, customer.city, ...norm(fields.street).split(' ').filter((word) => onlyWhere(word, customer))].join(' ');
 
-// A text that calls a treatment safe, or says how long to stay off, must follow the label: today's path has those facts and rules.
-// "Safe once dry" is our own way to say it (AGENTS.md).
-const A_WHILE = '(?:\\w+ )?(?:\\d+|an?|few|couple(?: of)?) (?:minutes?|hours?|days?)';
-const WHO_OR_WHERE = '(?:dogs?|cats?|pets?|puppy|kids?|children|baby|people|every(?:one|body)|lawn|grass|yard|walk|play|go (?:back )?(?:in|out|on)|back (?:in|out|on)(?:side)?)';
-const ABOUT_SAFETY = new RegExp([/\b(?:safe(?:ly)?(?! (?:once|when|as soon as) (?:\w+ ){0,3}dr(?:y|ies|ied)\b)|harmless|(?:non ?)?toxic|poison(?:ous)?|re ?ent(?:ry|er\w*)|treated (?:area|lawn|yard|room|spot)s?|epa)\b/.source, `\\b(?:keep|stay|wait|dry|dries|leave|let)\\b.*\\b${A_WHILE}\\b`,
-  `\\b${WHO_OR_WHERE}\\b.*\\b(?:after|for|until|at least|within) ${A_WHILE}\\b`, `\\b(?:after|for|at least) ${A_WHILE}\\b.*\\b${WHO_OR_WHERE}\\b`,
-  `\\b(?:can|ok|okay|fine|may)\\b.*\\b${WHO_OR_WHERE}\\b.*\\bin ${A_WHILE}\\b`, `\\b${WHO_OR_WHERE} (?:can|may|will|are|is)\\b.*\\bin ${A_WHILE}\\b`, '\\b(?:pets?|dogs?|cats?|kids?|child|family) (?:safe|friendly)\\b'].join('|'));
+// What a text may say about a treatment is the label's matter: the check of the texting AI (sms-label-facts.js) reads it, and today's
+// path has the facts. It holds any time at all, so when we arrive and "keep the dog inside" with no time are taken out first.
+const A_WHILE = '(?:(?:about|maybe|like|another|only|just) )*(?:\\w+(?:[- ]\\w+)?|half an) (?:minutes?|mins?|hours?)';
+const NOT_THE_LABEL = new RegExp([`(?:['’](?:m|re|s)|\\b(?:am|are|is|be|running)) ${A_WHILE} (?:out|late|behind|away|early)\\b(?! of)`, `\\b(?:late|behind)(?: by)? ${A_WHILE}\\b`,
+  `\\b(?:i|we)(?:['’](?:ll|m|re)| will| can| am| are)(?: be)?(?: there| over| back| at \\w+ \\w+| on (?:my|our) way)?,? (?:in|within) ${A_WHILE}\\b`,
+  '\\b(?:put|keep|have|get|lock) (?:the|your) \\w+ (?:in|inside|up|away)(?= please|[.,!?]|$)'].join('|'), 'gi');
+const needsTheLabel = (message) => replyClaimsUngroundedLabelTiming(message.replace(NOT_THE_LABEL, ' '), '');
 // "When is MY next stop at Tom's": another technician's visit is no answer.
 const HIS_OWN = /\b(?:my|i)\b/;
 
@@ -384,7 +391,7 @@ const BUILD = {
   async text_customer(fields, ctx) {
     const { customer, exact } = ctx;
     const message = saidExactly('message', fields.message, exact, knownWords(fields, ctx));
-    if (message && ABOUT_SAFETY.test(norm(Words.fold(message)))) return bar('label_facts_first');
+    if (message && needsTheLabel(message)) return bar('label_facts_first');
     return message ? call('send_sms', { customer_id: customer.id, message }) : bar('message_not_exact');
   },
   async house_note(fields, ctx) {

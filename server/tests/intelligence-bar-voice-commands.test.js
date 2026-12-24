@@ -295,7 +295,19 @@ test('a visit that is under way, or at another home than the street he said, is 
 });
 
 test('a callback is not the regular visit', async () => {
-  expect((await check("cancel Jane Doe's pest callback visit", { action: 'cancel_visit', person: 'Jane Doe', service: 'pest callback' })).kind).not.toBe('action');
+  const cancel = (service, find = World.find) => check(`cancel Jane Doe's ${service} visit`, { action: 'cancel_visit', person: 'Jane Doe', service }, { find });
+  expect((await cancel('pest callback')).kind).not.toBe('action');
+  const callback = { ...World.find, comingVisits: async (id) => (await World.find.comingVisits(id)).slice(0, 1).map((v) => ({ ...v, service_type: 'Pest Control Re-Service' })) };
+  expect((await cancel('pest callback', callback)).toolUse.input.appointment_id).toBe('jane-pest');
+  expect((await cancel('regular pest', callback)).kind).not.toBe('action');
+});
+
+test('"next" with a long name of the service is the next one, whichever is open; a question cancels nothing', async () => {
+  const words = 'cancel her next quarterly pest control visit';
+  const screen = 'jane:jane-pest-2';
+  const over = { screen, find: World.find };
+  expect((await check(words, { action: 'cancel_visit', open_record: true, service: 'quarterly pest control' }, over)).toolUse?.input.appointment_id).toBe('jane-pest');
+  expect((await check('Jane Doe, is her appointment canceled?', { action: 'cancel_visit', person: 'Jane Doe' })).kind).toBe('full_bar');
 });
 
 test('Alex Adam or Alex Adams: a question, whichever the model wrote', async () => {
@@ -309,7 +321,7 @@ test('a message keeps the point of a number', async () => {
   expect((await check('text Jane Doe .5 inches of water is enough', { action: 'text_customer', person: 'Jane Doe', message: '.5 inches of water is enough' })).toolUse.input.message).toBe('.5 inches of water is enough');
 });
 
-test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour', 'the dog can go out after thirty minutes', 'the kids can play in 2 hours', 'you can reenter the treated area in 30 minutes', 'pets can go outside in 30 minutes', 'the spray is pet safe once it dries'])('what the label decides goes to the usual path: %s', async (message) => {
+test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour', 'the dog can go out after thirty minutes', 'the kids can play in 2 hours', 'you can reenter the treated area in 30 minutes', 'pets can go outside in 30 minutes', 'the spray is pet safe once it dries', 'You can return indoors 30 minutes after treatment', "it's safe once it dries", "we're ten minutes out, the dog can go out in an hour"])('what the label decides goes to the usual path: %s', async (message) => {
   expect(await check(`text Jane Doe ${message}`, { action: 'text_customer', person: 'Jane Doe', message })).toMatchObject({ kind: 'full_bar', reason: 'label_facts_first' });
 });
 
@@ -329,12 +341,8 @@ test('"please tell him" after the name is for the customer: never cut off', asyn
   expect((await late('text Jane Doe and tell her the gate is locked')).toolUse.input.message).toBe('The gate is locked');
 });
 
-test.each(["I'll be there in 20 minutes, please keep the dog inside", "we're running an hour late", 'I will be at your gate in ten minutes'])('an arrival time is no label matter: %s', async (message) => {
+test.each(["I'll be there in 20 minutes, please keep the dog inside", "we're running an hour late", "Adam is fifteen minutes out", 'please keep the dog inside', 'I will be at your gate in ten minutes'])('an arrival time is no label matter: %s', async (message) => {
   expect((await check(`text Jane Doe ${message}`, { action: 'text_customer', person: 'Jane Doe', message })).kind).toBe('action');
-});
-
-test('"safe once it dries" is ours to say', async () => {
-  expect((await check("text Jane Doe it's safe once it dries", { action: 'text_customer', person: 'Jane Doe', message: "it's safe once it dries" })).kind).toBe('action');
 });
 
 test('"my next stop at Tom\'s" is no visit of another technician', async () => {
