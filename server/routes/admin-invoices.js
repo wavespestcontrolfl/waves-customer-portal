@@ -3291,16 +3291,29 @@ router.get('/:id/credit-context', async (req, res, next) => {
 // session can't charge the card after the credit is consumed; if that PI has
 // money in flight the request is refused for manual review.
 
-// req.ibApprovedCredit is set only by applyCreditFromBar (never an HTTP field): the amount the card showed. The page passes none.
-function assertCardAmount(approved, lockedDue) {
-  if (approved && Math.round(lockedDue * 100) !== approved.dueCents) {
-    throw Object.assign(new Error('The amount due changed after the card was shown'), { statusCode: 409, isOperational: true });
-  }
+// req.ibApprovedCredit is set only by applyCreditFromBar (never an HTTP field): what the card showed, checked again under the
+// customer and invoice locks. The page passes none.
+async function assertCardStillHolds(approved, trx, locked) {
+  if (!approved) return;
+  const customer = await trx('customers').where({ id: locked.customer_id }).first('account_credits');
+  const plan = await trx('payment_plans').where({ invoice_id: locked.id, status: 'active' }).first('id');
+  const annualTerm = await require('../services/invoice-prepay').resolveInvoiceTermId(locked, trx, { strict: true });
+  const cents = (value) => Math.round(Number(value) * 100);
+  const same = cents(invoiceAmountDue(locked)) === approved.dueCents && cents(customer.account_credits) === approved.balanceCents
+    && (plan?.id || null) === approved.paymentPlanId && !annualTerm;
+  if (!same) throw Object.assign(new Error('The invoice or the credit changed after the card was shown'), { statusCode: 409, isOperational: true });
 }
 
 // A visit the card named closes only as the card showed it; one the card did not name stays open.
 function cardCloseoutPins(approved) {
   return approved ? { approvedTarget: approved.closeout?.visitId || 'none', approvedVisit: approved.closeout } : {};
+}
+
+// Kept with the settlement, as recordManualPayment does, so the retry sweep honors the same visit. No card writes nothing.
+async function recordCardCloseoutPin(trx, invoiceId, req) {
+  const { approvedTarget, approvedVisit } = cardCloseoutPins(req.ibApprovedCredit);
+  await require('../services/invoice-issued-closeout')
+    .recordApprovedPaidCloseoutTarget(invoiceId, approvedTarget, { conn: trx, actorTechnicianId: req.technicianId, approvedVisit });
 }
 
 async function runApplyCreditPostCommitEffects({
@@ -3484,7 +3497,7 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
         if (lockedDue <= 0) {
           const err = new Error('Invoice is already fully covered by credit'); err.statusCode = 400; err.isOperational = true; throw err;
         }
-        assertCardAmount(req.ibApprovedCredit, lockedDue);
+        await assertCardStillHolds(req.ibApprovedCredit, trx, locked);
         // Visit fence under the same lock (mirrors recordManualPayment): a
         // cancelled / no-show / skipped visit's invoice takes no credit —
         // the cancel voids it (restoring credit); consuming credit against
@@ -3526,6 +3539,7 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
         };
         if (waiveSetupFee) updates.setup_fee_waived = true;
         await trx('invoices').where({ id }).update(updates);
+        await recordCardCloseoutPin(trx, id, req);
         // Fully credit-covered — any active payment plan is done collecting.
         await PaymentPlans.completeActivePlansForInvoice(id, trx);
 
@@ -3553,8 +3567,7 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
       covered,
       cover,
       balanceAfter,
-      recordedBy,
-      trimmedNote,
+      recordedBy, trimmedNote,
       technicianId: req.technicianId, actorRole: req.techRole, approvedCredit: req.ibApprovedCredit,
     });
     res.json({
@@ -4444,7 +4457,7 @@ function recordPaymentFromBar({ invoiceId, body, actor, approvedPayment }) {
   }));
 }
 
-// apply_account_credit: approvedCredit is { dueCents, closeout } as the card showed them. The bar offers it to the owner login only.
+// apply_account_credit: approvedCredit is { dueCents, balanceCents, paymentPlanId, closeout } as the card showed them. The bar offers it to the owner login only.
 function applyCreditFromBar({ invoiceId, actor, approvedCredit }) {
   // The page's own handler, as registered above.
   const { route } = router.stack.find((layer) => layer.route?.path === '/:id/apply-credit');

@@ -54,10 +54,23 @@ postgres('apply_account_credit on real Postgres', () => {
     expect(await read(f)).toMatchObject({ balance: 50, ledger: [-100] });
   });
 
-  test('an amount that no longer matches the card under the lock moves nothing', async () => {
+  test('the visit the card named (here none) is kept with the settlement for the closeout retry', async () => {
     const f = await seed();
-    const result = await invoices.applyCreditFromBar({ invoiceId: f.invoiceId, actor: null, approvedCredit: { dueCents: 9000, closeout: null } });
-    expect(result).toMatchObject({ status: 409, json: { error: expect.stringMatching(/amount due changed/) } });
+    const card = await tool('apply_account_credit', { invoice_id: f.invoiceId }, OWNER);
+    await tool('apply_account_credit', { invoice_id: f.invoiceId, confirmed: true, _verified_apply_credit_version: card._version }, OWNER);
+    const { pinDecisionFor } = require('../services/invoice-issued-closeout');
+    expect(await pinDecisionFor(db, { invoice_id: f.invoiceId }, 'paid')).toEqual({ action: 'honor', target: 'none' });
+  });
+
+  test.each([
+    ['amount due', { dueCents: 9000 }],
+    ['credit balance', { balanceCents: 20000 }],
+    ['payment plan', { paymentPlanId: 'ended-plan' }],
+  ])('a different %s under the lock moves nothing', async (_name, change) => {
+    const f = await seed();
+    const approvedCredit = { dueCents: 10000, balanceCents: 15000, paymentPlanId: null, closeout: null, ...change };
+    const result = await invoices.applyCreditFromBar({ invoiceId: f.invoiceId, actor: null, approvedCredit });
+    expect(result).toMatchObject({ status: 409, json: { error: expect.stringMatching(/changed after the card/) } });
     expect(await read(f)).toMatchObject({ balance: 150, ledger: [], invoice: { status: 'sent' } });
   });
 });

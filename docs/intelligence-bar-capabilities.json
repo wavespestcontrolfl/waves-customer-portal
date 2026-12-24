@@ -17599,6 +17599,10 @@
       ],
       "remainingScopes": [
         {
+          "scope": "annual-plan invoices",
+          "reason": "Refused; paying one starts a prepaid year, so it stays on the Invoices page."
+        },
+        {
           "scope": "the setup-fee-waived box and the note",
           "reason": "Not offered by the bar; they stay on the Invoices page."
         }

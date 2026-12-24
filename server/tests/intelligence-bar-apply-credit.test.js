@@ -13,6 +13,11 @@ jest.mock('../services/customer-credit', () => ({ getBalance: (...a) => mockBala
 const mockCloseout = jest.fn();
 jest.mock('../services/invoice-issued-closeout', () => ({ issuedCloseoutTarget: (...a) => mockCloseout(...a) }));
 
+const mockSelfPay = jest.fn();
+jest.mock('../services/open-balance', () => ({ ...jest.requireActual('../services/open-balance'), rowIsSelfPayDue: (...a) => mockSelfPay(...a) }));
+const mockTerm = jest.fn();
+jest.mock('../services/invoice-prepay', () => ({ ...jest.requireActual('../services/invoice-prepay'), resolveInvoiceTermId: (...a) => mockTerm(...a) }));
+
 const db = require('../models/db');
 const { executeApplyCreditTool } = require('../services/intelligence-bar/apply-credit-tools');
 const registry = require('../services/intelligence-bar/action-registry');
@@ -54,6 +59,8 @@ beforeEach(() => {
     payment_plans: [], technicians: [{ id: 'staff-1', name: 'Pat Owner', email: 'pat@example.com' }],
   };
   mockBalance.mockResolvedValue(150);
+  mockSelfPay.mockResolvedValue(true);
+  mockTerm.mockResolvedValue(null);
   mockCloseout.mockResolvedValue(null);
   mockApply.mockResolvedValue({ status: 200, json: { ok: true, applied: 100, balance: 50 } });
 });
@@ -98,6 +105,8 @@ test('the card says when it also closes a visit, ends a plan, closes a pay page 
 test.each([
   ['not enough credit', () => mockBalance.mockResolvedValue(99.99), 'insufficient_credit'],
   ['a payer’s invoice', () => { state.invoices[0].payer_id = 7; }, 'payer_billed'],
+  ['an invoice a payer now owes', () => mockSelfPay.mockResolvedValue(false), 'payer_billed'],
+  ['an annual-plan invoice', () => mockTerm.mockResolvedValue('term-1'), 'annual_plan_invoice'],
   ['a paid invoice', () => { state.invoices[0].status = 'paid'; }, 'not_collectible'],
   ['nothing due', () => { state.invoices[0].credit_applied = '100.00'; }, 'nothing_due'],
   ['a cancelled visit', () => { state.scheduled_services[0].status = 'cancelled'; }, 'visit_never_ran'],
@@ -105,6 +114,11 @@ test.each([
 ])('refuses %s', async (_name, change, code) => {
   change();
   expect(await preview()).toMatchObject({ code });
+});
+
+test('no card when the annual plan cannot be checked', async () => {
+  mockTerm.mockRejectedValue(new Error('db'));
+  expect((await preview()).preview).toBeUndefined();
 });
 
 test('exactly enough credit is enough', async () => {
@@ -117,7 +131,7 @@ test('confirm runs the page’s handler once with the approved amount and visit,
   expect(await confirm(await preview())).toMatchObject({ success: true, credit_left: '$50.00' });
   expect(mockApply.mock.calls).toEqual([[{
     invoiceId: INV, actor: { technicianId: 'staff-1', name: 'Pat Owner', email: 'pat@example.com' },
-    approvedCredit: { dueCents: 10000, closeout: expect.objectContaining({ visitId: 'v1', status: 'confirmed' }) },
+    approvedCredit: { dueCents: 10000, balanceCents: 15000, paymentPlanId: null, closeout: expect.objectContaining({ visitId: 'v1', status: 'confirmed' }) },
   }]]);
 });
 

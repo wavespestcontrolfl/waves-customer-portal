@@ -11,7 +11,8 @@
  *
  *   unconfirmed -> a PREVIEW: nothing is written. `_version` pins what the card showed.
  *   confirmed   -> re-derives the preview, refuses with preview_changed on any drift, then runs the handler once with the
- *                  approved amount, which the handler checks again under the invoice lock.
+ *                  approved amount, balance and plan, which the handler checks again under its locks. The visit the card named is
+ *                  kept with the settlement for the closeout retry.
  * Checked by the handler alone, at Confirm (reading them can write or needs Stripe): a pay-page payment in progress and an
  * unsettled saved-card charge. Both refuse before any credit moves.
  */
@@ -27,7 +28,7 @@ const APPLY_CREDIT_TOOLS = [
     description: `Cover ONE open invoice with the customer's own account credit: the Invoices page "Apply account credit". The first call returns a PREVIEW and changes nothing; the owner approves on the confirmation card. Owner login only.
 Give invoice_id; when the owner names an invoice by number or customer, look it up first. Credit must cover the whole balance due: there is no part use, and this never adds credit.
 Effects: the credit is used, the invoice becomes prepaid, its reminders stop and an active payment plan on it is completed. No card is charged and no receipt is sent.
-Refused: not enough credit, an invoice already paid, prepaid, processing or void, one billed to a payer, and one whose visit was cancelled, skipped or a no-show.
+Refused: not enough credit, an invoice already paid, prepaid, processing or void, one billed to a payer, an annual-plan invoice, and one whose visit was cancelled, skipped or a no-show.
 Use for: "use her credit on that invoice", "apply his account credit", "pay this invoice from their credit".`,
     input_schema: {
       type: 'object',
@@ -54,6 +55,16 @@ function invoiceRefusal(invoice) {
   return invoiceAmountDue(invoice) > 0 ? null : refusal('Nothing is due on this invoice.', 'nothing_due');
 }
 
+// As record_payment's card: only the customer's own debt, and an annual-plan invoice (it starts a prepaid year) stays on the page.
+// A read that fails throws, so no card is offered.
+async function ownerAndPlanRefusal(invoice) {
+  if (!(await require('../open-balance').rowIsSelfPayDue(invoice.customer_id, invoice))) {
+    return refusal('This invoice is billed to a payer, so the customer’s credit can’t be used on it.', 'payer_billed');
+  }
+  return await require('../invoice-prepay').resolveInvoiceTermId(invoice, db, { strict: true })
+    ? refusal('This is an annual-plan invoice. Apply the credit from the Invoices page.', 'annual_plan_invoice') : null;
+}
+
 async function visitRefusal(invoice) {
   if (!invoice.scheduled_service_id) return null;
   const visit = await db('scheduled_services').where({ id: invoice.scheduled_service_id }).first('status');
@@ -71,12 +82,13 @@ async function buildPlan(input) {
   if (!UUID_RE.test(String(input.invoice_id))) return refusal('A valid invoice_id is required', 'invalid_target');
   const invoice = await db('invoices').where({ id: input.invoice_id }).first();
   if (!invoice) return refusal('Invoice not found', 'invoice_not_found');
-  const refused = invoiceRefusal(invoice) || await visitRefusal(invoice);
+  const refused = invoiceRefusal(invoice) || await ownerAndPlanRefusal(invoice) || await visitRefusal(invoice);
   if (refused) return refused;
   const due = toCents(invoiceAmountDue(invoice));
   const balance = toCents(await CustomerCredit.getBalance(invoice.customer_id));
   if (balance < due) return refusal(`Not enough credit: the balance is ${dollars(balance)} and the invoice needs ${dollars(due)}.`, 'insufficient_credit');
-  const closeout = closeoutPin(await require('../invoice-issued-closeout').issuedCloseoutTarget(invoice, { trigger: 'paid' }));
+  // noHold: a settlement whose card pins its visit never holds that visit for the report, so the card names it.
+  const closeout = closeoutPin(await require('../invoice-issued-closeout').issuedCloseoutTarget(invoice, { trigger: 'paid', noHold: true }));
   const plan = await db('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id');
   const customer = await db('customers').where({ id: invoice.customer_id }).first('first_name', 'last_name', 'company_name');
   return {
@@ -91,8 +103,7 @@ async function buildPlan(input) {
     ends_payment_plan: Boolean(plan),
     has_pay_session: Boolean(invoice.stripe_payment_intent_id),
     may_ask_review: Boolean(invoice.service_record_id || invoice.visit_completion_packet_id),
-    _due_cents: due,
-    _closeout: closeout,
+    _approved: { dueCents: due, balanceCents: balance, paymentPlanId: plan?.id || null, closeout },
     _version: {
       invoice_id: invoice.id, customer_id: invoice.customer_id, status: invoice.status, due, balance, closeout,
       payment_plan: plan?.id || null, pay_session: invoice.stripe_payment_intent_id || null,
@@ -130,7 +141,7 @@ async function commitApply(input, actionContext) {
   let result;
   try {
     result = await require('../../routes/admin-invoices').applyCreditFromBar({
-      invoiceId: plan.invoice_id, actor, approvedCredit: { dueCents: plan._due_cents, closeout: plan._closeout },
+      invoiceId: plan.invoice_id, actor, approvedCredit: plan._approved,
     });
   } catch (err) {
     return afterFailure(plan, err);
