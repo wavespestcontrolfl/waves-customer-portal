@@ -21,7 +21,6 @@ const {
   isMobileDepositCredit,
   isPossibleReturnedCheckDebit,
   hasElapsedBusinessDays,
-  computeDepositScanFloor,
   reconcileCheckDeposits,
 } = require('../services/check-deposit-reconciler');
 const { planDeposits } = require('../services/check-deposit-plan');
@@ -221,14 +220,10 @@ describe('Capital One account scoping, classification, business days, and lookba
     expect(isPossibleReturnedCheckDebit({ direction: 'debit', account_type: 'bank', account_label: generatedLabel, txn_date: '2026-12-17', amount: '200.00', description: 'ACH TRANSFER TO SAVINGS' }, recentDeps)).toBe(false);
   });
 
-  test('hasElapsedBusinessDays respects weekends and computeDepositScanFloor preserves full check ambiguity window past 30 days', () => {
+  test('hasElapsedBusinessDays respects weekends and one check with two deposits is asked', () => {
     expect(hasElapsedBusinessDays('2026-12-14', '2026-12-18', 5)).toBe(false);
     expect(hasElapsedBusinessDays('2026-12-14', '2026-12-21', 5)).toBe(true);
 
-    // Check received Dec 17 with two matching deposits (Dec 18 & Dec 24), evaluated 40 days later (Jan 26):
-    // rolling 30-day cutoff would drop Dec 18, but computeDepositScanFloor extends back to Dec 15 so ambiguity stays intact!
-    const floor = computeDepositScanFloor('2027-01-26', '2026-12-15', [{ id: 'chk-1', received_date: '2026-12-17' }]);
-    expect(floor).toBe('2026-12-15');
     const { matches, questions } = planDeposits({
       deposits: [
         { id: 'bt-a', plaid_transaction_id: 'p-a', amount: '200.00', txn_date: '2026-12-18' },

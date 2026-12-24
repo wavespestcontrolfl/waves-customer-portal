@@ -117,9 +117,10 @@ export default function CheckDepositsSection({ adminFetch, adminUpload, showToas
   if (!isAdmin) return null;
   const dismissOrphan = async (o) => {
     if (busyRef.current) return;
-    if (!(await confirm(`Dismiss the ${fmtCents(o.amount_cents)} deposit? No invoice or bank record changes.`, { confirmLabel: "Dismiss" })) || busyRef.current) return;
-    busyRef.current = true; setBusyId(o.id);
     const shown = (o.candidates || []).flatMap((c) => c.check_deposit_ids || []);
+    const ask = shown.length ? `Is the ${fmtCents(o.amount_cents)} deposit none of these checks? They will not be offered for it again.` : `Dismiss the ${fmtCents(o.amount_cents)} deposit? No invoice or bank record changes.`;
+    if (!(await confirm(ask, { confirmLabel: shown.length ? "None of these" : "Dismiss" })) || busyRef.current) return;
+    busyRef.current = true; setBusyId(o.id);
     try {
       await adminFetch(`/admin/invoices/check-deposits/orphans/${encodeURIComponent(o.id)}/dismiss`, { method: "POST", body: JSON.stringify({ checkDepositIds: shown }) });
       showToast?.("Deposit dismissed."); await load(); onRefresh?.();

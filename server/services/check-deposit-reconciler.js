@@ -19,10 +19,10 @@ const { enqueueReceiptDelivery, scheduleReceiptDeliveryDrain } = require('./rece
 const { checkDepositReceiptsMode } = require('../config/feature-gates');
 const { AUTOMATIC_CHECK_SOURCE } = require('./check-deposit-auto');
 const { isInternalTestContact } = require('./internal-test-customers');
-const { toDay, shiftEtDay, windowOf, withWindows, depositId, depositCents, readingKey, readingsFor, planDeposits, MARKED_PAID_WINDOW } = require('./check-deposit-plan');
+const { toDay, shiftEtDay, withWindows, depositId, depositCents, readingKey, readingsFor, planDeposits, MARKED_PAID_WINDOW } = require('./check-deposit-plan');
 
 const DEFAULT_WATCH_FROM = '2026-12-15';
-const WINDOWS = { depositLookback: 30, orphanLookback: 14, unseenBizDays: 5, unseenMaxAge: 30, returnLookback: 14, returnCheckDays: 30, plaidFreshHours: 24 };
+const WINDOWS = { orphanLookback: 14, unseenBizDays: 5, unseenMaxAge: 30, returnLookback: 14, returnCheckDays: 30, plaidFreshHours: 24 };
 const BANK_CHANGE_NONE_SQL = "bt.suggestion->'plaidModified' IS NULL AND bt.suggestion->'plaidRemoved' IS NULL AND bt.suggestion->'plaidDismissed' IS NULL";
 const BANK_TXN_COLS = ['bt.id', 'bt.plaid_transaction_id', 'bt.plaid_account_id', 'bt.account_type', 'bt.account_label', 'bt.direction', 'bt.amount', 'bt.txn_date', 'bt.description', 'bt.original_description', 'bt.suggestion', 'bt.matched_expense_id', 'bt.matched_payout_id'];
 const MOBILE_DEPOSIT_RE = /\b(mobile deposit|check deposit)\b/i;
@@ -101,14 +101,6 @@ function isPossibleReturnedCheckDebit(row, recentDeposits, env = process.env, de
   const debitDay = toDay(row.txn_date);
   return cents > 0 && Boolean(debitDay) && Array.isArray(recentDeposits)
     && recentDeposits.some((dep) => Number(dep.amount_cents) === cents && toDay(dep.deposit_txn_date) <= debitDay && sameBankAccount(dep, row));
-}
-
-function computeDepositScanFloor(today, watchFrom, receivedChecks) {
-  const rolling = [watchFrom, shiftEtDay(today, -WINDOWS.depositLookback)].sort().pop();
-  const earliest = receivedChecks.map((c) => shiftEtDay(c.received_date, -windowOf(c).before)).filter(Boolean).sort()[0];
-  if (!earliest) return rolling;
-  const fullFloor = [watchFrom, earliest].sort().pop();
-  return fullFloor < rolling ? fullFloor : rolling;
 }
 
 function parseMeta(raw) {
@@ -206,13 +198,13 @@ async function loadNotThese(conn, deposits) {
   const rows = await conn('check_deposit_orphans').whereIn('plaid_transaction_id', deposits.map(depositId)).select('plaid_transaction_id', 'not_these_check_ids');
   return new Map(rows.map((r) => [r.plaid_transaction_id, new Set(r.not_these_check_ids)]));
 }
-async function loadDepositPlan(conn, { env, watchFrom, today, metaById, designatedAccountId }) {
+// Every deposit since the watch start, never a rolling cutoff: a payment that covered an old deposit must not look free for a new one.
+async function loadDepositPlan(conn, { env, watchFrom, metaById, designatedAccountId }) {
   const checks = await loadWaitingChecks(conn);
-  const floor = computeDepositScanFloor(today, watchFrom, checks);
   const [claimedPlaidIds, bankRows, unrecorded] = await Promise.all([
     loadClaimedPlaidIds(conn),
-    conn('bank_transactions as bt').where({ 'bt.account_type': 'bank', 'bt.direction': 'credit', 'bt.source': 'plaid', 'bt.status': 'unmatched', 'bt.plaid_account_id': designatedAccountId }).whereNotNull('bt.plaid_transaction_id').where('bt.txn_date', '>=', floor).whereRaw(BANK_CHANGE_NONE_SQL).select(BANK_TXN_COLS),
-    loadUnrecordedCheckPayments(conn, shiftEtDay(floor, -MARKED_PAID_WINDOW.after)),
+    conn('bank_transactions as bt').where({ 'bt.account_type': 'bank', 'bt.direction': 'credit', 'bt.source': 'plaid', 'bt.status': 'unmatched', 'bt.plaid_account_id': designatedAccountId }).whereNotNull('bt.plaid_transaction_id').where('bt.txn_date', '>=', watchFrom).whereRaw(BANK_CHANGE_NONE_SQL).select(BANK_TXN_COLS),
+    loadUnrecordedCheckPayments(conn, shiftEtDay(watchFrom, -MARKED_PAID_WINDOW.after)),
   ]);
   const deposits = bankRows.filter((r) => isPotentialMobileDeposit(withAccountMeta(r, metaById), env, designatedAccountId) && !claimedPlaidIds.has(r.plaid_transaction_id));
   const notThese = await loadNotThese(conn, deposits);
@@ -258,7 +250,7 @@ async function applyMatchedDeposit({ deposit, checkIds, byPerson = false, techId
     const account = await liveDepositAccount(trx, env, nowMs);
     const locked = account && await lockDepositAndChecks(trx, { deposit, checkIds, account, env, byPerson });
     if (!locked) return false;
-    const plan = await loadDepositPlan(trx, { env, watchFrom, today: etDateString(new Date(nowMs)), ...account });
+    const plan = await loadDepositPlan(trx, { env, watchFrom, ...account });
     if (!planAllows(plan, deposit.id, readingKey(locked.checks), byPerson)) return false;
     const { bank } = locked;
     const check = await foldIntoOneCheck(trx, locked.checks, cents);
@@ -428,7 +420,7 @@ async function reconcileCheckDeposits(opts = {}) {
   }
   const { metaById, designatedAccountId } = account;
   const { database, raiseAlertFn, openInvoicesFn, selfPayFn } = cfg;
-  const plan = await loadDepositPlan(database, { env, watchFrom: effectiveWatchFrom, today, ...account });
+  const plan = await loadDepositPlan(database, { env, watchFrom: effectiveWatchFrom, ...account });
   let matched = 0; let receiptsQueued = 0;
   for (const { deposit, checks } of plan.matches) {
     const out = await applyMatchedDeposit({ deposit, checkIds: checks.map((c) => c.id), database, mode, enqueueFn: cfg.enqueueFn, scheduleDrainFn: cfg.scheduleDrainFn, resolvePayerFn: cfg.resolvePayerFn, nowMs: now, watchFrom: effectiveWatchFrom, env });
@@ -472,4 +464,4 @@ async function validateBankDepositForManualOrphan(conn, orphan, bt, amountCents,
   if (unrecorded.length && readingsFor(deposit, withWindows([...waiting, ...unrecorded])).length) return { ok: false, duplicateWarning: 'A recent check payment for this amount was already recorded directly' };
   return { ok: true, depDate };
 }
-module.exports = { DEFAULT_WATCH_FROM, isDesignatedDepositAccount, bankRowHasCompetingClaim, loadClaimedPlaidIds, validateBankDepositForManualOrphan, isMobileDepositCredit, isPossibleReturnedCheckDebit, hasElapsedBusinessDays, computeDepositScanFloor, reconcileCheckDeposits, matchDepositByPerson, cardOffers, depositAlertKeys };
+module.exports = { DEFAULT_WATCH_FROM, isDesignatedDepositAccount, bankRowHasCompetingClaim, loadClaimedPlaidIds, validateBankDepositForManualOrphan, isMobileDepositCredit, isPossibleReturnedCheckDebit, hasElapsedBusinessDays, reconcileCheckDeposits, matchDepositByPerson, cardOffers, depositAlertKeys };

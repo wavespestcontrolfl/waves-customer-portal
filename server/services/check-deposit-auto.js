@@ -3,7 +3,8 @@
  * (check-deposit-reconciler.js) knows a deposit of that amount is on its way.
  *
  * recordAutomaticCheck runs inside the payment's own transaction, invoice row already locked. It takes no check-deposit-match lock:
- * the Record check window takes that one BEFORE the customer and invoice locks.
+ * the Record check window takes that one BEFORE the customer and invoice locks. A bill marked paid while a match commits is the same as
+ * one marked a moment later: that deposit already had its one certain answer.
  *
  * Rows from the Record check window keep source 'record_check' and their own path: a payment that already carries a check id never
  * gets a second row. An automatic row never sends a receipt (the office chose send or no send when it marked the bill paid).

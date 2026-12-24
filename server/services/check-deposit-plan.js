@@ -18,7 +18,7 @@ const { RECORD_CHECK_SOURCE } = require('./check-deposit-auto');
 // one from the Record check window looks further back. 14 days came from replaying Oct-Dec 2026: 21 doubled the questions and matched fewer.
 const RECORD_CHECK_WINDOW = { before: 2, after: 14 };
 const MARKED_PAID_WINDOW = { before: 14, after: 14 };
-// More checks than this for one customer that could be part of a deposit: too many sums to try, so a person decides.
+// More checks than this for one customer that could be part of a deposit: too many sums to list, so nothing is certain.
 const MAX_CHECKS_FOR_SUMS = 10;
 
 function toDay(value) { const s = dateOnlyString(value); return s && validDateOnly(s) ? s : null; }
@@ -35,11 +35,12 @@ const byDate = (field) => (a, b) => String(toDay(a[field])).localeCompare(String
 
 // Parts of one piece of paper: different bills, one party paying (the customer or the same payer), and no two different check numbers.
 const canBeOneCheck = (a, b) => a.invoice_id !== b.invoice_id && (a.payer_id || null) === (b.payer_id || null) && (!a.check_number || !b.check_number || a.check_number === b.check_number);
+// Whether any of these checks add up to exactly `target` cents, without listing which.
+const canReach = (checks, target) => checks.reduce((sums, check) => new Set([...sums, ...[...sums].map((sum) => sum + centsOf(check)).filter((sum) => sum <= target)]), new Set([0])).has(target);
 // Every set of two or more such checks that adds up to exactly `target` cents.
 function sumsTo(checks, target, picked = []) {
   if (target === 0) return picked.length > 1 ? [picked] : [];
-  if (checks.reduce((sum, check) => sum + centsOf(check), 0) < target) return [];
-  if (!picked.length && checks.length > MAX_CHECKS_FOR_SUMS) return [[...checks, { id: 'too-many', unrecorded: true }]];
+  if (!picked.length && checks.length > MAX_CHECKS_FOR_SUMS) return canReach(checks, target) ? [[...checks, { id: 'too-many', unrecorded: true }]] : [];
   return checks.flatMap((check, i) => (centsOf(check) > target || !picked.every((p) => canBeOneCheck(p, check))
     ? [] : sumsTo(checks.slice(i + 1), target - centsOf(check), [...picked, check])));
 }
@@ -125,4 +126,4 @@ function planDeposits({ deposits, checks, unrecorded = [], notThese = new Map(),
   return plan;
 }
 
-module.exports = { toDay, shiftEtDay, windowOf, withWindows, depositId, depositCents, readingKey, readingsFor, planDeposits, MARKED_PAID_WINDOW };
+module.exports = { toDay, shiftEtDay, withWindows, depositId, depositCents, readingKey, readingsFor, planDeposits, MARKED_PAID_WINDOW };

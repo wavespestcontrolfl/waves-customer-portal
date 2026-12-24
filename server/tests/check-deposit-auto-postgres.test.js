@@ -243,8 +243,10 @@ jest.setTimeout(60000);
     await pay(first, { reference: null });
     for (let i = 0; i < 10; i += 1) await pay(await makeBill(10, { customerId: first.customer_id }), { reference: null });
     await makeBill(300, { first: 'Casey', last: 'Openbill' });
+    await makeBill(105, { first: 'Casey', last: 'Openbill' });
     await deposit(300);
-    expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(1);
+    await deposit(105);
+    expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(2);
   });
 
   test('an open question whose checks changed rewrites its alert without a second one', async () => {
@@ -425,6 +427,16 @@ jest.setTimeout(60000);
       await deposit(117);
       await makeBill(117, { first: 'Casey', last: 'Openbill' });
       expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(0);
+    });
+
+    test('a payment that covered an old deposit is never free for a new one, however long ago that was', async () => {
+      const old = await payOldWay(117);
+      await knex('payments').where({ customer_id: old.customer_id }).update({ payment_date: day(-17) });
+      await deposit(117, -31);
+      await deposit(117, -4);
+      await pay(await makeBill(117, { first: 'Jordan', last: 'Sample' }));
+      await deposit(117);
+      expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 2 });
     });
 
     test('sums that overlap are held: neither deposit is offered to an open bill', async () => {

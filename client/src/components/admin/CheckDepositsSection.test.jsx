@@ -149,7 +149,8 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(MATCH, { method: "POST", body: JSON.stringify({ checkDepositIds: ["b"] }) }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith("Deposit matched to the check."));
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Dismiss" }));
+    expect(await screen.findByText("Is the $117.00 deposit none of these checks? They will not be offered for it again.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "None of these" }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(MATCH.replace("match", "dismiss"), { method: "POST", body: JSON.stringify({ checkDepositIds: ["a", "b"] }) }));
   });
 
