@@ -264,6 +264,8 @@ describe('finding quarterly pest at the quoted home', () => {
 test('the count of homes takes one home once, however its address was typed', () => {
   const homes = ['12 Example Way, Bradenton, FL 34211', '12 example way,  Bradenton, FL', '12 Example Way, Bradenton, FL 34211, USA', '12 Example Way, Venice, FL 34285', '', null];
   expect(Terms.distinctHomes(homes.map((address) => ({ address })))).toBe(4);
+  const streetOnly = ['12 Example Way', '12 Example Way, Venice, FL 34285', '12 Example Way, Bradenton, FL 34211'];
+  for (const order of [streetOnly, [...streetOnly].reverse()]) expect(Terms.distinctHomes(order.map((address) => ({ address })))).toBe(2);
 });
 
 describe('the pest schedule on the customer page', () => {

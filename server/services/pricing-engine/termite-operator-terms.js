@@ -118,12 +118,14 @@ async function assertQuarterlyPestAtHome(trx, estimate, estimateData, message) {
   }
 }
 
-// One home per address however it was typed; an address that cannot be read counts as its own home.
+// One home per address however it was typed; an address that cannot be read counts as its own home. Fullest addresses
+// first, so the answer does not depend on row order.
 function distinctHomes(rows) {
   const { normalizedEstimateStreet, sameScopeKey } = require('../estimate-property-linkage');
+  const known = (key) => key.split('|').filter(Boolean).length;
+  const keys = rows.map(({ address }) => normalizedEstimateStreet(address) || '').sort((a, b) => known(b) - known(a));
   const homes = [];
-  for (const { address } of rows) {
-    const key = normalizedEstimateStreet(address);
+  for (const key of keys) {
     if (!key || !homes.some((home) => sameScopeKey(home, key))) homes.push(key);
   }
   return homes.length;
