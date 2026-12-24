@@ -384,7 +384,7 @@ async function main() {
         .getByRole("button", { name: "Incentives", exact: true })
         .click();
       await page
-        .getByText("Totals and rules", { exact: true })
+        .getByText("Cap per technician", { exact: true })
         .waitFor();
       await capture("incentives");
       await Promise.all([

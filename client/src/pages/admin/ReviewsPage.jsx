@@ -2,7 +2,7 @@
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
+import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
 import { BarList } from "../../components/dashboard/chartPrimitives";
 import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
 import {
@@ -710,7 +710,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                     review.missingSince,
                   ).toLocaleDateString("en-US", {
                     timeZone: "America/New_York",
-                  })}. The full text is retained here as evidence for a missing-reviews support case.`}
+                  })}`}
                 >
                   Removed from Google
                 </Badge>
@@ -750,12 +750,6 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
             className="text-alert-fg text-ui-body mb-[8px] rounded-md border-hairline border-zinc-200 p-[10px]"
           >
             {cardError}
-          </div>
-        )}
-        {review.missingSince && (
-          <div className="text-ui-body text-ink-secondary mb-[8px]">
-            Removed from Google: replying is disabled. The review is retained
-            here as evidence for a missing-reviews support case.
           </div>
         )}
         <ReviewAutoReplyPanel
@@ -1242,6 +1236,7 @@ function RepairCandidateCard({
   );
 }
 const PAYOUT_LEDGER_INITIAL_LIMIT = 50;
+const countOf = (n, one, many = `${one}s`) => `${n || 0} ${Number(n) === 1 ? one : many}`;
 
 function PayoutLedgerCard({
   payouts,
@@ -1252,7 +1247,6 @@ function PayoutLedgerCard({
   onToggleShowAll,
   onRequestMarkPaid,
 }) {
-  const hasMoreRows = payouts.length > PAYOUT_LEDGER_INITIAL_LIMIT;
   const visiblePayouts = showAllPayouts
     ? payouts
     : payouts.slice(0, PAYOUT_LEDGER_INITIAL_LIMIT);
@@ -1273,19 +1267,15 @@ function PayoutLedgerCard({
         </Button>
       </div>
 
-      {hasMoreRows && (
+      {hiddenCount > 0 && (
         <div className="flex justify-between items-center gap-[8px] flex-wrap rounded-md border-hairline border-zinc-200 p-[10px] mb-[10px] text-ui-body text-ink-secondary">
           <span>
             Showing {visiblePayouts.length} of {payouts.length} payouts.
-            {hiddenCount > 0 && pendingCount > 0
+            {pendingCount > 0
               ? ` Mark Pending Paid includes all ${pendingCount} pending (${money(pendingTotalCents)}).`
               : ""}
           </span>
-          <Button onClick={onToggleShowAll} variant="ghost">
-            {showAllPayouts
-              ? `Show first ${PAYOUT_LEDGER_INITIAL_LIMIT}`
-              : `Show all ${payouts.length}`}
-          </Button>
+          <Button onClick={onToggleShowAll}>Load</Button>
         </div>
       )}
 
@@ -1659,15 +1649,12 @@ function ReviewIncentivesPanel() {
       ) : data && (
         <>
           <div className="mb-[18px]">
-            <CompactStatSummary columns={2} items={[
+            <CompactStatSummary columns={4} items={[
               { label: "Pending", value: money(summary.pendingCents), tone: summary.pendingCents > 0 ? "warn" : "success", sub: `${summary.pendingCount || 0} unpaid` },
               { label: "Unmatched", value: needsAttributionCount, tone: needsAttributionCount > 0 ? "alert" : undefined },
-            ]} />
-            <CompactStatDisclosure label="Totals and rules" columns={2} items={[
-              { label: "Earned", value: money(summary.earnedCents), sub: `${summary.payoutCount || 0} bonuses` },
-              { label: "Paid", value: money(summary.paidCents), sub: `${summary.paidCount || 0} bonuses` },
-              { label: "Reviews", value: confirmedGoogleReviews },
-              { label: "Bonus", value: money(policy.amountCents), sub: "a confirmed Google review" },
+              { label: "Earned", value: money(summary.earnedCents), sub: `${countOf(summary.payoutCount, "bonus", "bonuses")}, ${countOf(confirmedGoogleReviews, "review")}` },
+              { label: "Paid", value: money(summary.paidCents), sub: countOf(summary.paidCount, "bonus", "bonuses") },
+              { label: "Bonus per review", value: money(policy.amountCents) },
               { label: "Active since", value: programStartLabel },
               { label: "Cap per technician", value: monthlyCapLabel(capPolicy, capReadFailed) },
             ]} />
@@ -2224,8 +2211,6 @@ export default function ReviewsPage() {
   // replies.
   const ratedTotal = responded + unresponded;
   const respondedCount = responded;
-  const responseRate =
-    ratedTotal > 0 ? Math.round((respondedCount / ratedTotal) * 100) : 0;
 
   // --- Filtering ---
   const trimmedSearch = search.trim().toLowerCase();
@@ -2391,13 +2376,10 @@ export default function ReviewsPage() {
 
               {/* Stats bar */}
               <div className="mb-6">
-                <CompactStatSummary columns={2} items={[
+                <CompactStatSummary items={[
                   { label: "Total Reviews", value: totalReviews, sub: <span><span>{Number(avgRating).toFixed(1)}</span> <Stars count={Math.round(avgRating)} size={13} /></span> },
-                  { label: "No reply", value: unresponded, tone: unresponded > 0 ? "warn" : "success" },
-                ]} />
-                <CompactStatDisclosure label="Review totals" columns={2} items={[
+                  { label: "No reply", value: unresponded, tone: unresponded > 0 ? "warn" : "success", sub: ratedTotal > 0 ? `${respondedCount} of ${ratedTotal} replied` : undefined },
                   { label: "New This Month", value: newThisMonth },
-                  { label: "Response Rate", value: `${responseRate}%`, tone: responseRate >= 90 ? "success" : responseRate >= 70 ? "warn" : "alert", sub: `${respondedCount} of ${ratedTotal} replied` },
                 ]} />
               </div>
               {/* Filter bar */}

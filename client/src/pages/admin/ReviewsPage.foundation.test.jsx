@@ -160,7 +160,10 @@ describe("Reviews workspace foundation", () => {
         ),
       ).toBe(true),
     );
-    expect((await screen.findByText("Bonus")).nextElementSibling).toHaveTextContent("$15");
+    expect((await screen.findByText("Bonus per review")).nextElementSibling).toHaveTextContent("$15");
+    // Totals and rules show when the tab opens: nothing sits behind a closed section.
+    for (const label of ["Pending", "Earned", "Paid", "Active since", "Cap per technician"]) expect(screen.getByText(label)).toBeVisible();
+    expect(document.querySelector("details")).toBeNull();
 
     const period = screen.getByRole("combobox");
     expect(period).toHaveValue("30");
@@ -540,7 +543,7 @@ describe("Reviews workspace foundation", () => {
       }
       throw new Error(`Unexpected request: ${path}`);
     }));
-    const unknownShown = () => ["Pending", "Unmatched", "Bonus", "Not configured", "Unavailable"]
+    const unknownShown = () => ["Pending", "Unmatched", "Bonus per review", "Not configured", "Unavailable"]
       .filter((text) => screen.queryByText(text));
     window.history.pushState({}, "", "/admin/reviews?tab=incentives");
     const first = render(<ReviewsPage />);
@@ -767,7 +770,7 @@ describe("Reviews workspace foundation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
 
     // $0 amountCents is preserved (not coerced to $5 or $15).
-    expect((await screen.findByText("Bonus")).nextElementSibling).toHaveTextContent("$0");
+    expect((await screen.findByText("Bonus per review")).nextElementSibling).toHaveTextContent("$0");
     expect(screen.getByText(/Showing 50 of 55 payouts/)).toBeInTheDocument();
     expect(screen.queryByText("Tech 55")).toBeNull();
 
@@ -779,9 +782,11 @@ describe("Reviews workspace foundation", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(posts).toEqual([]);
 
-    // Expanding shows row 55.
-    fireEvent.click(screen.getByRole("button", { name: "Show all 55" }));
+    // Load lists the rest (row 55), then the notice and its button are gone.
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(await screen.findByText("Tech 55")).toBeInTheDocument();
+    expect(screen.queryByText(/Showing 50 of 55 payouts/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
   });
 
   it("offers no Skip auto or Dismiss while Google has not said whether the reply landed", async () => {
@@ -821,6 +826,10 @@ describe("Reviews workspace foundation", () => {
     const card = within((await screen.findByText("Riley Open")).closest('[id="review-rev-a"]'));
     const waiting = () => screen.getByText("No reply").nextElementSibling;
     expect(waiting()).toHaveTextContent(/^2$/);
+    // Every review total shows when the tab opens: nothing sits behind a closed section.
+    expect(screen.getByText("New This Month")).toBeVisible();
+    expect(screen.getByText("0 of 2 replied")).toBeVisible();
+    expect(document.querySelector("details")).toBeNull();
     fireEvent.click(card.getByRole("button", { name: "Dismiss" }));
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Dismiss this review?" })).getByRole("button", { name: "Dismiss Review" }));
     await waitFor(() => expect(screen.queryByText("Riley Open")).toBeNull());
@@ -922,8 +931,7 @@ describe("Reviews workspace foundation", () => {
 
       // Submitting reply updates stats: unresponded 1 -> 0, responded 0 -> 1.
       fireEvent.click(screen.getByRole("button", { name: "Reply" }));
-      await waitFor(() => expect(screen.getByText("1 of 1 replied")).toBeInTheDocument());
-      expect(screen.getByText("100%")).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByText("1 of 1 replied")).toBeVisible());
     } finally {
       window.history.replaceState({}, "", "/");
     }
