@@ -72,6 +72,7 @@ const IRREVERSIBLE_TOOL_NAMES = new Set([
   'send_payout',
   'cancel_payout',
   'buy_store_order',
+  'publish_blog_post',
   'post_to_social',
   // A charged late-cancel fee, a voided invoice, and a reversed inspection
   // credit are all real money movement no portal path undoes (Codex
@@ -206,6 +207,9 @@ CURATED_PREVIEW_TOOL_NAMES.add('staff_login');
 // price_store_order / buy_store_order: their card lines come from their own preview (store-order-tools.js cardLines). No customer is contacted.
 CURATED_PREVIEW_TOOL_NAMES.add('price_store_order');
 CURATED_PREVIEW_TOOL_NAMES.add('buy_store_order');
+// open_blog_preview / publish_blog_post: their card lines come from their own preview (blog-publish-tools.js cardLines). No customer is contacted.
+CURATED_PREVIEW_TOOL_NAMES.add('open_blog_preview');
+CURATED_PREVIEW_TOOL_NAMES.add('publish_blog_post');
 // post_to_social: its card lines come from its own preview (social-post-tools.js cardLines). No customer is contacted.
 CURATED_PREVIEW_TOOL_NAMES.add('post_to_social');
 // switch_visit_to_annual_prepay: its card lines come from its own preview (prepay-switch-tools.js cardLines). It sends nothing.
@@ -214,6 +218,7 @@ CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 CURATED_PREVIEW_TOOL_NAMES.add('schedule_sms');
 // mark_en_route: its card lines come from its own preview (en-route-tools.js cardLines). It messages the customer.
 CURATED_PREVIEW_TOOL_NAMES.add('mark_en_route');
+CURATED_PREVIEW_TOOL_NAMES.add('add_house_note');
 // split_visit: its card lines come from its own preview (split-visit-tools.js cardLines). It messages nobody.
 CURATED_PREVIEW_TOOL_NAMES.add('split_visit');
 // complete_visit: its card lines come from its own preview (complete-visit-tools.js cardLines).
@@ -300,6 +305,7 @@ const ACTION_LABELS = {
   update_customer: 'Update customer record',
   bulk_update_customers: 'Update multiple customers',
   update_property_access: 'Update property access notes',
+  add_house_note: 'Add to the house note',
   merge_customers: 'Merge duplicate customer',
   delete_duplicate_customer: 'Delete empty duplicate customer',
   add_customer_property: 'Add saved property',
@@ -335,6 +341,8 @@ const ACTION_LABELS = {
   staff_login: 'Change a staff login',
   price_store_order: 'Ask a store for its total',
   buy_store_order: 'Buy the cart from a store',
+  open_blog_preview: 'Open a blog preview',
+  publish_blog_post: 'Publish a blog post',
   post_to_social: 'Post to our social pages',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
@@ -438,6 +446,9 @@ const OWN_CARD_LINES = {
   // The store, every product and the total; the money lines are billing.
   price_store_order: (p) => require('./store-order-tools').cardLines(p),
   buy_store_order: (p) => require('./store-order-tools').cardLines(p),
+  // The post, what goes live and what follows by itself.
+  open_blog_preview: (p) => require('./blog-publish-tools').cardLines(p),
+  publish_blog_post: (p) => require('./blog-publish-tools').cardLines(p),
   // Every page, the exact words and the link.
   post_to_social: (p) => require('./social-post-tools').cardLines(p),
   // Who is told, the visit, the technician, and the other visits that move with it.
@@ -454,6 +465,8 @@ const OWN_CARD_LINES = {
   new_contract: (p) => require('./new-contract-tools').cardLines(p),
   // The amount, who was paid, the category and any look-alike already in the books.
   enter_expense: (p) => require('./enter-expense-tools').cardLines(p),
+  // The words that are added, and that nothing is replaced.
+  add_house_note: (p) => require('./house-note-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.

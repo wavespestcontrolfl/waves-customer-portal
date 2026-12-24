@@ -1,3 +1,5 @@
+// No visit here waits with the customer's other linked jobs (linked-day-jobs.js).
+jest.mock('../services/linked-day-jobs', () => ({ ...jest.requireActual('../services/linked-day-jobs'), assertNotHeld: jest.fn(async () => {}) }));
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({
   info: jest.fn(),

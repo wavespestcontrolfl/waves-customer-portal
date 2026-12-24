@@ -70,6 +70,7 @@ describe('chargeInvoiceWithSavedCard — held-visit and signed-agreement guards'
 
     const stripeClient = { paymentIntents: { retrieve: jest.fn(), cancel: jest.fn(), create: jest.fn() } };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));

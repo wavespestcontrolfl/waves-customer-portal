@@ -12,7 +12,7 @@ const serve = (...replies) => vi.stubGlobal('fetch', vi.fn(async () => replies.s
 const job = (over) => ({ id: 'a', start: '08:00', title: '12 Palm Ave', sub: 'Quarterly Pest Control', price: 108, ownInvoice: null, done: false, linked: true, canChange: true, ...over });
 const b = { id: 'b', start: '09:00', title: '48 Shell St', price: 100.8 };
 const c = { id: 'c', start: '14:00', title: '305 Gulf Rd', price: 109.8, linked: false };
-const two = { jobs: [job({ done: true }), job(b), job(c)], count: 2, total: 208.8 };
+const two = { stamp: 's1', jobs: [job({ done: true }), job(b), job(c)], count: 2, total: 208.8 };
 const three = { jobs: [job({ done: true }), job(b), job({ ...c, linked: true })], count: 3, total: 318.6 };
 
 it('shows each job, what shares the invoice, and links another job with one tap', async () => {
@@ -28,7 +28,7 @@ it('shows each job, what shares the invoice, and links another job with one tap'
   expect(await screen.findByText('One invoice, 3 jobs')).toBeInTheDocument();
   expect(screen.getByText('$318.60')).toBeInTheDocument();
   expect(fetch.mock.calls[1][0]).toContain('/admin/schedule/a/same-day-jobs');
-  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ jobId: 'c', linked: true, seen: ['a', 'b'] });
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ jobId: 'c', linked: true, stamp: 's1' });
   expect(onChanged).toHaveBeenCalledTimes(1);
 });
 

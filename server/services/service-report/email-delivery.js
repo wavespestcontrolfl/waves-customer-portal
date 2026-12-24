@@ -15,7 +15,7 @@ const { shouldSendServiceReportV1Delivery } = require('./delivery');
 const { buildServiceReportDynamicContext } = require('./dynamic-context');
 const { safePdfRenderError } = require('./pdf-events');
 const { dateOnlyStamp, formatReadyTime } = require('./time-format');
-const { getServiceReportEmailRecipients, withAccountPrimaryContactStrict, serviceReportEmailOptedOut, prefsUnavailable, SERVICE_CONTACT_COLUMNS, PREFS_UNAVAILABLE } = require('../customer-contact');
+const { withAccountPrimaryContactStrict, serviceReportEmailOptedOut, prefsUnavailable, SERVICE_CONTACT_COLUMNS, PREFS_UNAVAILABLE } = require('../customer-contact');
 const { inspectionCreditReportNote } = require('../inspection-credit');
 const { publicPortalUrl } = require('../../utils/portal-url');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../../constants/business');
@@ -641,9 +641,15 @@ async function postSendReportAgreementReminder(pendingAgreementAppend, templateO
   });
 }
 
+function noRecipientReason(prefs, contactsOnly) {
+  if (serviceReportEmailOptedOut(prefs)) return 'Suppressed: customer opted out of service report email';
+  return contactsOnly ? 'Suppressed: this report is in the same-day reports email' : 'No service report recipient email';
+}
+
 async function sendServiceReportV1Email(recordId, {
   token, reportUrl, pdfUrl, forceFreshPdf = false, verifyBeforeSend = null, verifySendSealHeld = null,
   idempotencyKeySuffix = '',
+  contactsOnly, // the account holder gets one email that lists every report of the day (linked-day-messages.js)
   // #3168: the assessment the caller's fence sealed. Pinning it on the render
   // is what makes the attachment's content provable — the renderer navigates
   // to the report page, which fetches its own data, so without a pin the file
@@ -692,8 +698,7 @@ async function sendServiceReportV1Email(recordId, {
   // non-decision as an unreadable prefs row (retry, never a terminal skip).
   let recipients;
   try {
-    recipients = await require('../contact-notification-prefs')
-      .filterReportEmailRecipientsByContactPrefs(getServiceReportEmailRecipients(reportCustomer, prefs || {}), reportCustomer);
+    recipients = await require('../contact-notification-prefs').reportEmailRecipients(reportCustomer, prefs, contactsOnly && 'contacts');
   } catch (err) {
     return { ok: false, transient: true, reason: 'prefs_unavailable', error: `Contact notification choices unavailable: ${err.message}` };
   }
@@ -724,10 +729,7 @@ async function sendServiceReportV1Email(recordId, {
     // and raises no alert) from a genuine missing-recipient gap (the
     // generic message below, classified as a real failure so staff still
     // see it).
-    const error = serviceReportEmailOptedOut(prefs)
-      ? 'Suppressed: customer opted out of service report email'
-      : 'No service report recipient email';
-    return { ok: false, skipped: true, error };
+    return { ok: false, skipped: true, error: noRecipientReason(prefs, contactsOnly) };
   }
 
   const reportToken = token || service.report_view_token;

@@ -130,6 +130,7 @@ async function assertScheduledInvoiceNotPacketOwned(trx, scheduledServiceId, pac
 // covering invoice that is void / refunded / cancelled settles nothing, so
 // the visit bills normally again.
 async function assertScheduledInvoiceNotBilledElsewhere(trx, scheduledServiceId) {
+  await require('./linked-day-jobs').assertNotHeld(trx, scheduledServiceId);
   const covering = await trx('visit_billing_dispositions as d')
     .join('invoices as i', 'i.id', 'd.invoice_id')
     .where('d.scheduled_service_id', scheduledServiceId)

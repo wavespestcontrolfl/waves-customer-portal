@@ -160,7 +160,7 @@ describe('pending-actions service', () => {
   // no commit-time pin must stay at the short life.
   test('the 60-minute class is exactly the reviewed list and excludes comms, money and unpinned writes', () => {
     expect([...LONG_TTL_TOOL_NAMES].sort()).toEqual([
-      'add_customer_property', 'adjust_stock', 'create_customer', 'create_restock_request', 'set_primary_property',
+      'add_customer_property', 'add_house_note', 'adjust_stock', 'create_customer', 'create_restock_request', 'set_primary_property',
       'toggle_estimate_v2_view', 'toggle_show_one_time_option', 'update_customer_property', 'update_lead_contact',
       'update_lead_status', 'update_property_access', 'update_restock_request',
     ]);

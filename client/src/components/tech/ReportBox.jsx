@@ -20,7 +20,7 @@ export function ReportBox({ id, label, note, noteError, children }) {
   );
 }
 
-function TwoAnswers({ id, options, value, onChange }) {
+export function TwoAnswers({ id, options, value, onChange }) {
   return (
     <div id={id} role="group" aria-labelledby={`${id}-label`} className="mt-1 grid grid-cols-2 gap-2">
       {options.map((option) => (
@@ -33,6 +33,9 @@ function TwoAnswers({ id, options, value, onChange }) {
 }
 
 export function ReportBoxRow({ field, previous, id, note, noteError, ...control }) {
+  const input = <ProjectFindingFieldInput field={field} id={id} name={`findings.${field.key}`} {...control} />;
+  // Each added product is a box of its own.
+  if (field.type === 'applications') return input;
   const twoAnswers = field.type === 'select' && field.options?.length === 2 && field.options.every((option) => typeof option === 'string');
   return (
     <>
@@ -40,7 +43,7 @@ export function ReportBoxRow({ field, previous, id, note, noteError, ...control 
       <ReportBox {...{ id, note, noteError }} label={field.label !== field.section && boxLabel(field)}>
         {twoAnswers
           ? <TwoAnswers id={id} options={field.options} value={control.value} onChange={control.onChange} />
-          : <ProjectFindingFieldInput field={field} id={id} name={`findings.${field.key}`} {...control} />}
+          : input}
       </ReportBox>
     </>
   );

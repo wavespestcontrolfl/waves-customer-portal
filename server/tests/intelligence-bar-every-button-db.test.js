@@ -32,19 +32,14 @@ jest.mock('../services/messaging/providers/twilio-sms', () => ({
 
 const { UI_GATED_WRITE_TOOL_NAMES, CONFIRMED_ENDPOINT_WRITE_TOOL_NAMES } = require('../services/intelligence-bar/write-gates');
 const CASES = require('./helpers/ib-button-cases');
-const NOT_YET = require('./fixtures/ib-buttons-without-a-case.json');
 
 const toolOf = (key) => key.split(' (')[0];
 const WRITE_TOOLS = [...UI_GATED_WRITE_TOOL_NAMES, ...CONFIRMED_ENDPOINT_WRITE_TOOL_NAMES].sort();
 
 describe('every write button has a case', () => {
-  test('a write tool has a case, or is on the list of buttons still to cover', () => {
-    expect(WRITE_TOOLS.filter((name) => !CASES[name] && !NOT_YET.includes(name))).toEqual([]);
-  });
-  test('the list of buttons still to cover only names real tools without a case, and only shrinks', () => {
-    expect(NOT_YET.filter((name) => CASES[name] || !WRITE_TOOLS.includes(name))).toEqual([]);
+  test('each write tool has a case, and each case names a real write tool', () => {
+    expect(WRITE_TOOLS.filter((name) => !CASES[name])).toEqual([]);
     expect(Object.keys(CASES).filter((name) => !WRITE_TOOLS.includes(toolOf(name)))).toEqual([]);
-    expect(NOT_YET.length).toBeLessThanOrEqual(11);
   });
 });
 
@@ -87,7 +82,10 @@ suite('every write button works from card to saved row (scripted model)', () => 
     const pressed = await h.api(h.actors.owner, 'POST', '/execute', { ...body, confirmed: true });
     if (!pressed.body?.success) throw new Error(`Refused: ${pressed.status} ${JSON.stringify(pressed.body).slice(0, 700)}`);
     // A second press of the same yes does nothing more.
+    const done = async () => ({ rows: await c.read(h, s), asked: mockOutside.asked.length, stripe: mockStripe.writes(), emails: emails() });
+    const first = await done();
     await h.api(h.actors.owner, 'POST', '/execute', { ...body, confirmed: true });
+    expect(await done()).toEqual(first);
   };
 
   test.each(Object.keys(CASES).filter((name) => !only || only.includes(toolOf(name))))('%s', async (name) => {
@@ -113,6 +111,7 @@ suite('every write button works from card to saved row (scripted model)', () => 
       const proposed = turn.toolCalls.map((t) => t.result);
       if (turn.cards.length !== 1) throw new Error(`no card: ${turn.status} ${JSON.stringify(proposed).slice(0, 700)} ${turn.toolCalls.length ? '' : JSON.stringify(turn.body).slice(0, 700)}`);
       expect(turn.card.tool).toBe(tool);
+      expect(turn.card.contract.plain).toBeTruthy();
       // A card is a question: nothing changed and nobody was contacted before the tap.
       expect(await c.read(h, s)).toEqual(before);
       expect(mockSendViaTwilio).not.toHaveBeenCalled();
@@ -131,9 +130,13 @@ suite('every write button works from card to saved row (scripted model)', () => 
       expect(after).toMatchObject(c.expect(s));
       expect(after).not.toEqual(before);
       for (let i = 0; i < 50 && emails() < (c.emails || 0); i += 1) await new Promise((r) => setTimeout(r, 100));
-      // The same card cannot run twice: the texts, emails and Stripe writes are exactly the declared ones, once.
+      // The same card cannot run twice: the rows and outside calls stay as they were, and the texts, emails and Stripe
+      // writes are exactly the declared ones, once.
+      const asked = mockOutside.asked.length;
       expect((await h.confirm(actor, turn.card)).status).toBe(409);
       expect(await h.settle({ expect: c.sends || 0 })).toBe(c.sends || 0);
+      expect(await c.read(h, s)).toEqual(after);
+      expect(mockOutside.asked.length).toBe(asked);
       expect(emails()).toBe(c.emails || 0);
       expect(mockStripe.writes()).toEqual(c.stripe ? c.stripe(s) : []);
     } finally {

@@ -6375,24 +6375,6 @@
       "status": "unmapped"
     },
     {
-      "id": "25418f0adc1315db20746c13",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 136,
-        "handler": "AutonomousContentReviewPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/internal-links",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "tckEALAZyH2NNKsNzcXptX69wZaHsgm0_WmhqnXKV3E",
-      "status": "unmapped",
-      "relocatedFrom": "5efa211c5f084b71a03d8a11",
-      "relocationReview": "PR #4714 admin auto-refresh reliability, 2026-09-24: source review plus focused internal-link polling, dirty-note, selection, request-ownership, and error-recovery regressions. The unchanged internal-link list GET moved into the request-sequenced loadLinks callback, which is reused for visible-page refresh without changing its route or query."
-    },
-    {
       "id": "258309358bc3e322acce6532",
       "module": "EstimatesPageV2.jsx",
       "ui": {
@@ -11469,7 +11451,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "w_mhUFKe4nGjo1m7BcAudgeBYJEy6_1GomtXLJAxRnE",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "w_mhUFKe4nGjo1m7BcAudgeBYJEy6_1GomtXLJAxRnE",
+      "tools": [
+        "open_blog_preview"
+      ],
+      "domainOperation": "routes/admin-content-v2.js openBlogPreview",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_BLOG_PUBLISH, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The post, its text and its publishing state are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The post by title. The same lease, content checks and preview as the button. Nothing goes live.",
+      "review": "Owner 2026-12-24. Request traced against the Blog page handler.",
+      "verifiedScopes": [
+        "owner: open the preview of a post, an update or a retry"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "edits not saved yet",
+          "reason": "The button saves the editor first; the bar uses the text as saved."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-blog-publish-postgres.test.js"
+      ]
     },
     {
       "id": "44605d8ddc598c617072e0f0",
@@ -16085,22 +16088,6 @@
         "server/tests/admin-invoices-create-handler-replay.test.js",
         "server/tests/intelligence-bar-write-gate-contract.test.js"
       ]
-    },
-    {
-      "id": "5efa211c5f084b71a03d8a11",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 131,
-        "handler": "loadLinks"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/internal-links",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "tckEALAZyH2NNKsNzcXptX69wZaHsgm0_WmhqnXKV3E",
-      "status": "unmapped"
     },
     {
       "id": "5f09d481def70366f1f6b475",
@@ -21186,7 +21173,28 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "sZupUXmetllyk96tqgDoFLVhrWTZ0F6kM-eLCeju_HM",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "sZupUXmetllyk96tqgDoFLVhrWTZ0F6kM-eLCeju_HM",
+      "tools": [
+        "publish_blog_post"
+      ],
+      "domainOperation": "services/content-astro/astro-publisher.js mergeAstro",
+      "permission": "Owner login only (ibFullAccess); other admin logins and technicians never see or run the tool. Dark behind GATE_IB_BLOG_PUBLISH, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The post, its text and its publishing state are pinned and derived again at Confirm.",
+      "inputsAndEffects": "The post by title. The same checks and go-live step as the button, pinned to the commit the card was made for.",
+      "review": "Owner 2026-12-24. Request traced against the Blog page handler.",
+      "verifiedScopes": [
+        "owner: put an open preview live"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "approving a removal",
+          "reason": "Refused; taking a post off the website stays on the Blog page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-blog-publish-postgres.test.js"
+      ]
     },
     {
       "id": "7e8075dc6265360624d2f14e",
@@ -28618,30 +28626,6 @@
       "status": "unmapped"
     },
     {
-      "id": "abc9c0c64f787162272d89d2",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 285,
-        "handler": "submitLinkDecision"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/content/internal-links/:param/decision",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "Nwxb_F3v0DCj2xMZzVYiCEqpyBYhnH7fSoXNdezNeC8",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "cCFCevtNqm3PGdA3be09awxabOrNtAc1kEiUQSUUZH4",
-      "evidence": [
-        "client/src/pages/admin/AutonomousContentReviewPage.test.jsx"
-      ],
-      "exception": {
-        "review": "PR #4714 admin auto-refresh reliability, 2026-09-24: source review plus focused internal-link polling, dirty-note, selection, request-ownership, and error-recovery regressions.",
-        "reason": "Existing authenticated POST /admin/content/internal-links/:id/decision now captures the selected link ID before submitting and applies the response only while that selection still owns it. Decision, note payload, authorization, and server effects are unchanged; the surrounding guards prevent stale reads and responses from overwriting a newer selection or dirty note. Intelligence Bar parity remains unsupported/unverified."
-      }
-    },
-    {
       "id": "abd0d3d1b98cd3832c351c41",
       "module": "Customer360ProfileV2.jsx",
       "ui": {
@@ -29790,22 +29774,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "OI47SukbBknX3fwwmaRC5W3Bmt-cJsXuQj2_9LGfMRk",
-      "status": "unmapped"
-    },
-    {
-      "id": "b21d17a94257af40f0298de4",
-      "module": "AutonomousContentReviewPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/AutonomousContentReviewPage.jsx",
-        "line": 214,
-        "handler": "AutonomousContentReviewPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/content/internal-links/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "uRdlN4zHDyUJWdcxP23txvNMdTb29pvMJbR_vjd39NE",
       "status": "unmapped"
     },
     {

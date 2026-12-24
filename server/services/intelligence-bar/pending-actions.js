@@ -38,6 +38,8 @@ const TTL_MINUTES = 10;
 //  - toggle_estimate_v2_view / toggle_show_one_time_option: the estimate
 //    fingerprint is re-read and the write is conditional on the pinned
 //    _expected_flag_value.
+//  - add_house_note: only adds words; the note is read again under its row lock
+//    at Confirm, so words saved in the meantime stay (house-note-tools.js).
 // Left at 10 on purpose: customer messages and money (send_sms, reply_via_sms,
 // send_email_reply, send_invoice, resend_receipt, trigger_review_request,
 // submit_review_reply, approve_price, cancel_plan, remove_saved_payment_method
@@ -52,6 +54,7 @@ const LONG_TTL_TOOL_NAMES = new Set([
   'update_customer_property',
   'set_primary_property',
   'update_property_access',
+  'add_house_note',
   'create_customer',
   'update_lead_contact',
   'adjust_stock',

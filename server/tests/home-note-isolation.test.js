@@ -33,7 +33,8 @@ test('only the staff routes load the home-note service; no customer, report, pub
     .map((file) => path.relative(SERVER, file))
     .sort();
   // services/tech-instant-answers.js is deterministic, staff-only (GET /api/tech/answers), never sent to customers or models.
-  expect(loaders).toEqual(['routes/admin-customers.js', 'routes/admin-schedule.js', 'services/tech-instant-answers.js']);
+  // services/intelligence-bar/house-note-tools.js adds words to it from a card and never shows the stored note (intelligence-bar-house-note-postgres.test.js).
+  expect(loaders).toEqual(['routes/admin-customers.js', 'routes/admin-schedule.js', 'services/intelligence-bar/house-note-tools.js', 'services/tech-instant-answers.js']);
 });
 
 test('the service never logs or audits the note body', () => {

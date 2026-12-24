@@ -29,6 +29,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
     }));
     const stripeClient = { paymentIntents: { create: jest.fn() } };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock' }));
@@ -72,6 +73,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
     };
 
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -145,6 +147,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
       },
     };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -214,6 +217,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
       },
     };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -298,6 +302,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
       },
     };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -361,6 +366,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
 
     const stripeClient = { paymentIntents: { retrieve: jest.fn(), cancel: jest.fn(), create: jest.fn() } };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -425,6 +431,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
 
     const stripeClient = { paymentIntents: { retrieve: jest.fn(), cancel: jest.fn(), create: jest.fn() } };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -494,6 +501,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
 
     const stripeClient = { paymentIntents: { retrieve: jest.fn(), cancel: jest.fn(), create: jest.fn() } };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -564,6 +572,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
 
     const stripeClient = { paymentIntents: { retrieve: jest.fn(), cancel: jest.fn(), create: jest.fn() } };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -635,6 +644,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
 
     const stripeClient = { paymentIntents: { retrieve: jest.fn(), cancel: jest.fn(), create: jest.fn() } };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -706,6 +716,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
 
     const stripeClient = { paymentIntents: { retrieve: jest.fn(), cancel: jest.fn(), create: jest.fn() } };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -782,6 +793,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
 
     const stripeClient = { paymentIntents: { retrieve: jest.fn(), cancel: jest.fn(), create: jest.fn() } };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -847,6 +859,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
 
     const stripeClient = { paymentIntents: { retrieve: jest.fn(), cancel: jest.fn(), create: jest.fn() } };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -922,6 +935,7 @@ describe('StripeService.quoteInvoiceSavedCardCharge', () => {
 
     const stripeClient = { paymentIntents: { retrieve: jest.fn(), cancel: jest.fn(), create: jest.fn() } };
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));
@@ -1030,6 +1044,7 @@ describe('chargeInvoiceWithSavedCard — invoice Bill-To and deleted accounts un
     const stripeClient = { paymentIntents: { retrieve: jest.fn(), cancel: jest.fn(), create: jest.fn() } };
     const resolveForInvoice = jest.fn(async () => ({ payerId: null })); // the customer's CURRENT default: self-pay
     jest.doMock('../models/db', () => db);
+    jest.doMock('../services/linked-day-jobs', () => ({ assertSharedBill: jest.fn(async () => {}) })); // needs a real database: linked-day-release-postgres.test.js
     jest.doMock('stripe', () => jest.fn(() => stripeClient));
     jest.doMock('../config', () => ({}));
     jest.doMock('../config/stripe-config', () => ({ secretKey: 'sk_test_mock', publishableKey: 'pk_test_mock' }));

@@ -335,6 +335,13 @@ describe('ProjectReportViewPage pre-treat sticker', () => {
     expect(sticker).not.toHaveTextContent('wavespestcontrol.com/register');
   });
 
+  it.each([['2027-12-24', '12/24/2027'], ['June 2027', 'June 2027']])('prints a renewal of %s as %s', async (renewal_due, printed) => {
+    const { findByTestId } = renderProjectReport(payload('pre_treatment_termite_certificate', {
+      findings: { ...findings, renewal_due },
+    }));
+    expect(await findByTestId('termite-notice-sticker')).toHaveTextContent(printed);
+  });
+
   it('"No warranty" drops the contract clause and the warranty call to action', async () => {
     const { findByTestId } = renderProjectReport(payload('pre_treatment_termite_certificate', {
       findings: { ...findings, warranty_type: 'No warranty' },
