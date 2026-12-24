@@ -5949,7 +5949,7 @@ function AnalyticsTab() {
             Traffic sources
           </div>{" "}
           <div className="flex flex-col [gap:6px]">
-            {sources.map((s, i) => {
+            <SeoPaged rows={sources}>{(shown) => shown.map((s, i) => {
               const totalSessions = sources.reduce(
                 (sum, x) => sum + (parseInt(x.sessions) || 0),
                 0,
@@ -5994,7 +5994,7 @@ function AnalyticsTab() {
                   </div>{" "}
                 </div>
               );
-            })}
+            })}</SeoPaged>
           </div>{" "}
         </UiCard>
       )}
@@ -6012,33 +6012,29 @@ function AnalyticsTab() {
               <div className="[flex:1]">Page</div>{" "}
               <div className="[width:70px] text-right">Sessions</div>{" "}
               <div className="[width:70px] text-right">Bounce</div>{" "}
-              <div className="[width:70px] text-right">Avg Time</div>{" "}
             </div>
             {topPages.slice(0, 20).map((p, i) => (
               <div
                 key={i}
-                className="seo-top-pages-row flex max-sm:flex-wrap max-sm:gap-1 max-sm:[&>div:first-child]:w-full max-sm:[&>div:first-child]:flex-none items-center [padding:8px_12px] rounded-sm"
+                className="seo-top-pages-row flex max-sm:flex-wrap max-sm:gap-x-4 max-sm:gap-y-1 max-sm:[&>div:first-child]:w-full max-sm:[&>div:first-child]:flex-none items-center [padding:8px_12px] rounded-sm"
                 style={{
                   background: i % 2 === 0 ? "var(--surface-hover)" : "transparent",
                 }}
               >
                 {" "}
-                <div className="[flex:1] text-ui-body text-zinc-900 overflow-hidden text-ellipsis whitespace-nowrap break-all">
+                <div className="[flex:1] text-ui-body text-zinc-900 overflow-hidden text-ellipsis whitespace-nowrap max-sm:whitespace-normal break-all">
                   {p.landingPage || p.page || p.pagePath}
                 </div>{" "}
-                <div className="[width:70px] text-right text-ui-body font-medium text-zinc-900 shrink-0">
-                  {fmt(p.sessions || p.pageviews)}
+                <div className="sm:[width:70px] sm:text-right text-ui-body font-medium text-zinc-900 shrink-0">
+                  {fmt(p.sessions || p.pageviews)}<span className="sm:hidden font-normal text-ink-secondary"> sessions</span>
                 </div>{" "}
                 <div
                   style={{
                     color: p.bounceRate > 0.6 ? "var(--waves-ring-alert)" : "var(--text-secondary)",
                   }}
-                  className="[width:70px] text-right text-ui-body shrink-0"
+                  className="sm:[width:70px] sm:text-right text-ui-body shrink-0"
                 >
-                  {pct(p.bounceRate)}
-                </div>{" "}
-                <div className="[width:70px] text-right text-ui-body text-ink-secondary shrink-0">
-                  {dur(p.avgSessionDuration)}
+                  {pct(p.bounceRate)}<span className="sm:hidden text-ink-secondary"> bounce</span>
                 </div>{" "}
               </div>
             ))}

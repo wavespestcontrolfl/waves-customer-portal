@@ -206,6 +206,39 @@ describe("Links, Mentions", () => {
   });
 });
 
+describe("Analytics", () => {
+  const sources = numbered(25, (n) => ({ source: `source-${two(n)}`, medium: "referral", sessions: 100 - n }));
+  const open = async () => {
+    answer({
+      "/admin/analytics/sources": { data: sources },
+      "/admin/analytics/landing-pages": { data: [{ landingPage: "/example-page", sessions: 1234, bounceRate: 0.45, conversions: 3 }] },
+    });
+    renderPage("?view=analytics");
+    await screen.findByText("Traffic sources");
+  };
+
+  it("opens the traffic sources on twenty rows and loads the rest", async () => {
+    await open();
+    const rows = () => screen.queryAllByText(/^source-\d\d \/ referral$/);
+    expect(rows()).toHaveLength(20);
+
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(rows()).toHaveLength(25);
+    expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
+  });
+
+  it("names each number of a landing page and has no column that is never filled", async () => {
+    await open();
+    const card = screen.getByText("Top landing pages").closest(".ui-card");
+    expect(within(card).queryByText("Avg Time")).not.toBeInTheDocument();
+
+    const row = within(card).getByText("/example-page").parentElement;
+    expect(row).toHaveTextContent("1,234 sessions");
+    expect(row).toHaveTextContent("45.0% bounce");
+    expect(row).not.toHaveTextContent("—");
+  });
+});
+
 describe("Links, Overview", () => {
   it("keeps the link scan and the link totals off the other Links tabs", async () => {
     answer({ "/admin/seo/backlinks": { total: 7, citations: [], citationStats: { total: 0 } } });
