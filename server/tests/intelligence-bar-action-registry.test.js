@@ -403,7 +403,7 @@ const SCOPE_SNAPSHOT = {
     // reads: a customer or record selector confines the rows to one customer
     'check_customer_status', 'compute_estimate', 'draft_review_reply', 'list_agent_review_drafts', 'draft_sms', 'draft_sms_reply', 'find_available_slots', 'find_schedule_gaps',
     'get_call_log', 'get_closeout_bill_preview', 'get_closeout_status', 'get_conversation_thread', 'get_customer_detail', 'get_customer_estimate_context', 'get_customer_text_status', 'get_customer_visit_gps_proof', 'get_estimate_detail',
-    'get_open_commitments', 'get_service_history',
+    'get_open_commitments', 'get_service_history', 'trace_message',
     // billing readers (W9): one customer's invoices / one invoice, by customer or invoice selector
     'get_customer_invoices', 'get_invoice_detail',
     'get_stop_details', 'get_lawn_stop_context', 'query_revenue', 'search_messages', 'list_queued_messages',

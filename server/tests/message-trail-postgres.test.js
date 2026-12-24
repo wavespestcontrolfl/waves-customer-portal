@@ -1,0 +1,108 @@
+/**
+ * trace_message ("Why didn't they get it?") on real PostgreSQL: each reason comes from a saved row, a missing reason is
+ * said to be missing, and the read writes nothing. Nothing here sends. Synthetic names only.
+ */
+const { randomUUID } = require('crypto');
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.setTimeout(60000);
+
+(process.env.DATABASE_URL ? describe : describe.skip)('trace_message (real PG)', () => {
+  let db;
+  let trace;
+  const made = [];
+
+  beforeAll(() => {
+    // Real rows are written: only a dedicated QA database (or CI's), never anything else.
+    const url = new URL(process.env.DATABASE_URL);
+    const ok = /^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname) || (process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(url.hostname) && url.pathname === '/waves_test');
+    if (!ok) throw new Error('A dedicated waves_qa_<32 hex> database is required');
+    db = require('../models/db');
+    const { executeCommsTool } = require('../services/intelligence-bar/comms-tools');
+    trace = (customer, kind) => executeCommsTool('trace_message', { customer_id: customer.id, kind });
+  });
+  afterAll(async () => {
+    if (!db) return;
+    for (const { id, email } of made) {
+      await db('email_suppressions').where({ email }).del();
+      await db('email_messages').where({ recipient_id: id }).del();
+      for (const table of ['sms_log', 'messaging_audit_log', 'invoices', 'scheduled_services', 'property_notification_prefs', 'customer_properties', 'notification_prefs', 'property_preferences']) await db(table).where({ customer_id: id }).del();
+      await db('customers').where({ id }).del();
+    }
+    await db.destroy();
+  });
+
+  async function person(over = {}) {
+    const id = randomUUID();
+    const customer = { id, first_name: 'Fixture', last_name: 'Trail', phone: `+1202555${String(Math.floor(1000 + Math.random() * 8999))}`, email: `${id}@example.invalid`, ...over };
+    await db('customers').insert(customer);
+    await db('notification_prefs').insert({ customer_id: id, sms_enabled: true }).onConflict('customer_id').merge();
+    made.push(customer);
+    return customer;
+  }
+  async function text(customer, purpose, { blocked, ...log } = {}) {
+    const sid = blocked ? null : `SM${randomUUID().replace(/-/g, '')}`;
+    await db('messaging_audit_log').insert({
+      customer_id: customer.id, to_hash: 'x', to_last4: customer.phone.slice(-4), audience: 'customer', purpose, channel: 'sms', body_hash: 'x', provider_message_id: sid, sent_at: blocked ? null : new Date(), blocked_code: blocked || null,
+    });
+    if (sid) await db('sms_log').insert({ customer_id: customer.id, direction: 'outbound', from_phone: '+12025550100', to_phone: customer.phone, twilio_sid: sid, message_type: purpose, status: 'delivered', ...log });
+  }
+  const email = (customer, templateKey, over) => db('email_messages').insert({ recipient_type: 'customer', recipient_id: customer.id, recipient_email_snapshot: customer.email, template_key: templateKey, ...over });
+
+  test('a reminder the carrier could not deliver says so in plain words', async () => {
+    const c = await person();
+    await text(c, 'appointment_reminder_24h', { status: 'undelivered', metadata: JSON.stringify({ twilio_error_code: '30003' }) });
+    await text(c, 'payment_receipt');
+    const trail = await trace(c, 'reminder');
+    expect(trail.tries).toHaveLength(1);
+    expect(trail.tries[0]).toMatchObject({ by: 'text', result: 'not delivered', because: 'The phone was off or out of reach.', to_number_ending: c.phone.slice(-4) });
+    expect(trail.reason_on_file).toBe(true);
+  });
+
+  test('a stopped email gives the reason, whether one would go today, and the way to send the receipt again', async () => {
+    const c = await person();
+    const invoice = randomUUID();
+    await db('invoices').insert({ id: invoice, customer_id: c.id, invoice_number: `T-${invoice.slice(0, 8)}`, token: randomUUID(), status: 'paid', paid_at: new Date(), total: 10, subtotal: 10 });
+    await email(c, 'invoice.receipt', { status: 'blocked', error_message: 'Suppressed: bounce' });
+    await db('email_suppressions').insert({ email: c.email, suppression_type: 'bounce', status: 'active' });
+    const trail = await trace(c, 'receipt');
+    const bounced = 'An earlier email to this address bounced, so our emails to it are stopped.';
+    expect(trail.tries[0]).toMatchObject({ by: 'email', result: 'stopped', because: bounced });
+    expect(trail.would_it_go_today).toMatchObject({ text: { allowed: true }, email: { allowed: false, reason: bounced } });
+    expect(trail.records[0]).toMatchObject({ due: 'yes', receipt_sent: 'no send recorded', send_again: { first: 'resend_receipt', with: { invoice_id: invoice } } });
+  });
+
+  test('a visit nobody drove to yet owed no on-the-way message', async () => {
+    const c = await person();
+    const { etDateString } = require('../utils/datetime-et');
+    await db('scheduled_services').insert({ id: randomUUID(), customer_id: c.id, scheduled_date: etDateString(), window_start: '09:00', window_end: '10:00', service_type: 'Pest Control', status: 'confirmed' });
+    expect((await trace(c, 'on_the_way')).records[0]).toMatchObject({ due: 'no', because: expect.stringMatching(/Nobody tapped En route/) });
+  });
+
+  test('nothing sent and nothing stopping it: no reason is on file', async () => {
+    const trail = await trace(await person(), 'estimate');
+    expect(trail).toMatchObject({ tries: [], records: [], reason_on_file: false });
+    expect(trail.could_not_read).toBeUndefined();
+  });
+
+  test("another mail system's error never shows an address, and our own fault is not blamed on them", async () => {
+    const c = await person();
+    await email(c, 'estimate.delivery', { status: 'failed', error_message: `554 refused <${c.email}> for policy` });
+    await email(c, 'estimate.extended', { status: 'failed', error_message: 'connect ECONNREFUSED 127.0.0.1:1' });
+    const said = JSON.stringify((await trace(c, 'estimate')).tries);
+    expect(said).not.toContain(c.email);
+    expect(said).not.toMatch(/ECONN/);
+    expect(said).toMatch(/Our mail service could not send it/);
+  });
+
+  test('a log that cannot be read is named, never taken for "nothing was sent"', async () => {
+    const c = await person();
+    const partlyDown = Object.assign((table) => { if (table === 'email_messages') throw Object.assign(new Error('down'), { code: '42P01' }); return db(table); }, { raw: db.raw.bind(db) });
+    let messageTrail;
+    jest.isolateModules(() => {
+      jest.doMock('../models/db', () => partlyDown);
+      ({ messageTrail } = require('../services/message-trail'));
+    });
+    jest.dontMock('../models/db');
+    expect((await messageTrail(c, { kind: 'receipt' })).could_not_read).toEqual(['email log']);
+  });
+});
