@@ -283,7 +283,7 @@ function cardSprayersFor(rows, catalogRows) {
 // resolves to source 'none' (a deliberate "nothing curated for a
 // follow-up yet", never the cleanout mix a fresh initial visit gets).
 function pickerNamesForVisit(programKey, visit) {
-  if (programKey !== 'bee_wasp' || !Array.isArray(visit?.mixRates)) return [];
+  if (!(programKey === 'bee_wasp' || visit?.reserviceCard) || !Array.isArray(visit?.mixRates)) return [];
   return dedupeEntries(visit.mixRates.map((r) => r?.product)).map((e) => e.name);
 }
 
@@ -323,7 +323,8 @@ function resolveCompletionDefaultProductNames({
   }
 
   // Bee & Wasp keeps completionDefaultProducts empty (species ID/referral first),
-  // but exposes its mixRates products as 1-tap picker pills on Fast Complete.
+  // but exposes its mixRates products as 1-tap picker pills on Fast Complete. The Ant Re-Service card does the same: the
+  // tech taps the inside product, the outside one or both, so a product is never recorded where it was not used.
   const pickerNames = pickerNamesForVisit(programKey, visit);
   return { programKey, matchedVisit, source: 'none', entries: [], names: [], pickerNames, ...lineFactsByName(visit, pickerNames), cardRateLines: cardRateLines(visit), sprayerRows: sprayerRows(visit) };
 }

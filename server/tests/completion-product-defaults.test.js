@@ -496,6 +496,12 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     expect(realProtocols.pest.visits.find((v) => v.visit === 1).completionDefaultProducts).toBeUndefined();
   });
 
+  test('an ant re-service pre-records nothing and offers both its products to tap', () => {
+    const result = resolveCompletionDefaultProductNames({ protocols: require('../config/protocols.json'), serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service_ants' });
+    expect(result).toMatchObject({ matchedVisit: { reason: 'reservice_ants' }, source: 'none', names: [], pickerNames: ['Atticus Antapex WSG', 'Taurus SC'] });
+    expect(result.methodsByName['atticus antapex wsg']).toBe('spot_treatment');
+  });
+
   test('bee_wasp keeps products empty and resolves mixRates into pickerProducts in orchestrator', async () => {
     const tables = {
       products_catalog: [
