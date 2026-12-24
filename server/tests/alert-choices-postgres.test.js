@@ -171,6 +171,16 @@ describeDb('alert choices', () => {
     expect(await levelIn(ann, OFFICE, 'sms_reply')).toBe('list');
   });
 
+  test('"Mark all read" leaves what is on this person\'s list new for everyone else', async () => {
+    await saveAlertChoice(ann, OFFICE, { id: 'customer_landline_from_call', level: 'list' });
+    const id = await raise('customer_landline_from_call', { triggerKey: 'customer_landline_from_call' });
+    const readAt = async () => (await db('notifications').where({ id }).first('read_at')).read_at;
+    await NotificationService.markAllReadAdmin({ role: 'admin', technicianId: ann });
+    expect(await readAt()).toBeNull();
+    await NotificationService.markAllReadAdmin({ role: 'admin', technicianId: bea });
+    expect(await readAt()).not.toBeNull();
+  });
+
   test('a switch turned down on the old page also holds in the bell', async () => {
     const id = await raise('sms_reply', { triggerKey: 'sms_reply' });
     const seen = async () => (await bell(ann)).find((row) => row.id === id);
