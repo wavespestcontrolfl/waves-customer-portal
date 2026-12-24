@@ -36,7 +36,7 @@ const HOLD_CODES = ['QUIET_HOURS_HOLD', 'MOVE_HOLD', 'PUSH_IN_FLIGHT', 'REMINDER
 
 const digest = () => require('./same-day-reminder-digest');
 const hoursUntil = (m, now) => (m.apptTime.getTime() - now.getTime()) / HOUR;
-const planKey = (plan) => plan && [plan.lead, ...plan.covered].map((m) => `${m.r.id}@${m.apptTime.getTime()}@${Boolean(m.dayOnly)}@${m.prefs.channel}`).join('|');
+const planKey = (plan) => plan && [plan.phone, ...[plan.lead, ...plan.covered].map((m) => `${m.r.id}@${m.apptTime.getTime()}@${Boolean(m.dayOnly)}@${m.prefs.channel}`)].join('|');
 
 // The visit's reminder settings, when a text would really carry this tier's reminder; else null.
 async function textPrefs(r, tier, helpers, lend = null) {
@@ -108,14 +108,15 @@ async function planDay({ tier, entries, now, helpers }) {
   if (!state) return null;
   const link = state === 'send' ? await helpers.buildAppointmentLink(lead.r.scheduled_service_id, { customerId, day }) : null;
   if (link && !link.url) return null;
-  return { tier, day, customerId, lead, covered, state, link };
+  return { tier, day, customerId, phone: customer.phone, lead, covered, state, link };
 }
 
-// Is the plan still true, read fresh at the send? Same first stop, same covered visits, same hours, promises and channels.
+// Is the plan still true, read fresh at the send? Same first stop, same covered visits, same hours, promises and channels, same phone number for the
+// signed link. Read from all the customer's rows, so a visit added to the day since then counts too.
 async function stillHolds(plan, now, helpers) {
   try {
     const rows = await db('appointment_reminders').where({ customer_id: plan.customerId, cancelled: false, confirmation_sent: true, windows_preclosed: false })
-      .whereIn('id', plan.rowIds)
+      .whereNotIn('id', plan.elsewhere)
       .where((q) => q.whereNull('move_hold_until').orWhere('move_hold_until', '<', now));
     const entries = digest().groupCandidatesByCustomerDay(rows, plan.tier, now, etDateString(addETDays(now, 1)), helpers.holdFreshCallBookedRow)
       .get(`${plan.customerId}|${plan.day}`) || [];
@@ -181,8 +182,9 @@ class DayPlans {
     Object.assign(this, { now, helpers, plans: [], byRow: new Map(), closed: new Set() });
   }
 
-  add(plan, rowIds) {
-    Object.assign(plan, { rowIds, coveredAt: new Date(), outcome: null });
+  add(plan) {
+    // elsewhere: rows another plan already speaks for.
+    Object.assign(plan, { elsewhere: [...this.byRow.keys()], coveredAt: new Date(), outcome: null });
     this.plans.push(plan);
     for (const m of [plan.lead, ...plan.covered]) this.byRow.set(m.r.id, plan);
   }
@@ -269,7 +271,7 @@ async function planReminderDays(rows, now, helpers) {
       const plan = await planDay({ tier, entries, now, helpers }).catch((err) => {
         logger.warn(`[reminder-day] ${tier} day ${key} not planned, each visit is judged alone: ${err.message}`);
       });
-      if (plan) plans.add(plan, entries.map((e) => e.r.id));
+      if (plan) plans.add(plan);
     }
   }
   return plans;
@@ -281,30 +283,29 @@ async function dayStillListed({ customer_id: customerId, day }) {
 
 /**
  * Before the scan reads its rows: a first stop that left the day after its text, or a day its page may no longer list (a
- * service contact, a payer or a grouped stop came since), gives the visits it stood for their reminder back, once (only
+ * service contact, a payer or a grouped stop came since; or the gate was switched off, which closes the list), gives the visits it stood for their reminder back, once (only
  * closes stamped by that text). Never throws. Gate off: nothing.
  */
 async function reopenLostDays(now) {
-  if (!live()) return;
   try {
     const told = await db('messaging_audit_log as a').join('scheduled_services as s', db.raw('s.id::text'), 'a.appointment_id')
       .whereIn('a.purpose', Object.values(TIERS).map((t) => t.purpose))
-      .where('a.sent_at', '>=', new Date(now.getTime() - 5 * 24 * HOUR))
+      .where('a.sent_at', '>=', new Date(now.getTime() - 5 * 24 * HOUR)).whereRaw(REAL_TEXT)
       .whereRaw("jsonb_exists(a.metadata, 'day_reminder') AND jsonb_exists(a.metadata, 'digest_members')")
       .select('a.purpose', 'a.appointment_id', 'a.metadata', 's.customer_id', 's.status', db.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"));
     // A visit a 24-hour text stood for is past its 72-hour reminder: only the 24-hour one comes back.
-    const past72h = new Set(told.filter((t) => t.purpose === TIERS['24h'].purpose).flatMap((t) => t.metadata.digest_service_ids));
+    const past72h = new Set(told.filter((t) => t.purpose === TIERS['24h'].purpose).flatMap((t) => t.metadata.digest_service_ids.map((id) => `${id}@${t.metadata.day_reminder.day}`)));
     for (const row of told) {
-      if (!RETAINED_HISTORY_STATUSES.includes(row.status) && row.day === row.metadata.day_reminder.day && await dayStillListed(row)) continue;
+      if (live() && !RETAINED_HISTORY_STATUSES.includes(row.status) && row.day === row.metadata.day_reminder.day && await dayStillListed(row)) continue;
       const [tier, { sent }] = Object.entries(TIERS).find(([, t]) => t.purpose === row.purpose);
       const query = db('appointment_reminders').where({ cancelled: false, [sent]: true })
-        .whereIn('scheduled_service_id', row.metadata.digest_service_ids.filter((id) => id !== row.appointment_id && !(tier === '72h' && past72h.has(id))))
+        .whereIn('scheduled_service_id', row.metadata.digest_service_ids.filter((id) => id !== row.appointment_id && !(tier === '72h' && past72h.has(`${id}@${row.metadata.day_reminder.day}`))))
         .where(`${sent}_at`, new Date(row.metadata.day_reminder.covered_at));
       if (tier === '72h') query.where('appointment_time', '>', new Date(now.getTime() + 24.25 * HOUR));
       else query.whereRaw("(appointment_time AT TIME ZONE 'America/New_York')::date = ?::date", [etDateString(addETDays(now, 1))]);
       // updated_at moves past the text's sent_at, so the crash repair does not close them again.
       const reopened = await query.update({ [sent]: false, [`${sent}_at`]: null, updated_at: new Date() });
-      if (reopened) logger.info(`[reminder-day] ${tier}: the first stop left the day or its page lists it no more, ${reopened} reminder(s) reopened`);
+      if (reopened) logger.info(`[reminder-day] ${tier}: the first stop left the day, its page lists it no more, or the gate is off: ${reopened} reminder(s) reopened`);
     }
   } catch (err) {
     logger.warn(`[reminder-day] reopen pass skipped: ${err.message}`);

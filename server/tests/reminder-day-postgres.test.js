@@ -564,6 +564,51 @@ postgres('one reminder for a customer\'s day', () => {
     }
   });
 
+  test('changed while the text is written: a new phone number, or an earlier visit added, holds the text until it is planned again', async () => {
+    const c = await makeCustomer(['own_home', 'family_home', 'own_home']);
+    const [a] = [await visit(c, 0, '11:00'), await visit(c, 1, '12:00')];
+    let spy = during(require('../routes/admin-sms-templates'), 'getTemplate', () => mockPg('customers').where({ id: c.id }).update({ phone: '+19415550123' }));
+    await scan('11:00');
+    spy.mockRestore();
+    const answer = async (n) => { const r = await sendCustomerMessage.mock.results[n].value; return [r.sent, r.code]; };
+    expect([texts().length, await answer(0)]).toEqual([1, [false, 'REMINDER_PREFERENCES_HOLD']]);
+    let earlier;
+    spy = during(require('../routes/admin-sms-templates'), 'getTemplate', async () => { earlier = earlier || await visit(c, 2, '10:45'); });
+    await scan('11:05');
+    spy.mockRestore();
+    expect([texts()[1].to, texts()[1].appointmentId, await answer(1)]).toEqual(['+19415550123', a.id, [false, 'REMINDER_PREFERENCES_HOLD']]);
+    await scan('11:10');
+    expect(texts().slice(2).map((m) => [m.to, m.appointmentId])).toEqual([['+19415550123', earlier.id]]);
+  });
+
+  test('the gate is switched off after the text: the visits it stood for get their own reminder, once', async () => {
+    const c = await makeCustomer(['own_home', 'family_home']);
+    const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];
+    await scan();
+    expect(about()).toEqual([a.id]);
+    process.env.GATE_DAY_REMINDER_FIRST_STOP = 'false';
+    await scan('12:15'); await scan('12:30');
+    expect(about()).toEqual([a.id, b.id]);
+  });
+
+  test('a 24-hour text about another day does not hold back a moved visit\'s 72-hour reminder', async () => {
+    const c = await makeCustomer(['own_home', 'family_home', 'own_home']);
+    const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];
+    await scan();
+    const day = dayPlus(3);
+    await mockPg('scheduled_services').where({ id: b.id }).update({ scheduled_date: day, window_start: '11:30', window_end: '12:30' });
+    await mockPg('appointment_reminders').where({ scheduled_service_id: b.id }).update({ appointment_time: parseETDateTime(`${day}T11:30`), reminder_72h_sent: false, reminder_72h_sent_at: null, reminder_24h_sent: false, reminder_24h_sent_at: null });
+    const first = await visit(c, 2, '11:00', { day });
+    // The customer was told about the move.
+    const told = jest.spyOn(require('../services/auto-dispatch/told-visits'), 'resolvePromises').mockResolvedValue(new Map());
+    await scan('12:15');
+    expect(about()).toEqual([a.id, first.id]);
+    await mockPg('scheduled_services').where({ id: first.id }).update({ status: 'cancelled' });
+    await scan('12:30');
+    told.mockRestore();
+    expect(texts().slice(2).map((m) => [m.appointmentId, m.purpose])).toEqual([[b.id, 'appointment_reminder_72h']]);
+  });
+
   test('both of the first stop\'s texts are out, then it is cancelled: only the 24-hour reminder comes back', async () => {
     const c = await makeCustomer(['own_home', 'family_home']);
     const [a, b] = [await visit(c, 0, '08:00', { reminder: { reminder_72h_sent: false } }), await visit(c, 1, '15:00', { reminder: { reminder_72h_sent: false } })];
