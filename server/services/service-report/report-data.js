@@ -4877,7 +4877,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     companionSnapshots
       .filter((snapshot) => staffViewer || snapshot.delivery === 'auto_send')
       .map(async (snapshot) => {
-        const companionActivity = await loadActivityCustomerView(knex, { snapshot, service }).catch(() => null);
+        const companionActivity = await loadActivityCustomerView(knex, { snapshot, service: joined.visitOf(snapshot) }).catch(() => null);
         return {
           type: snapshot.type,
           typeLabel: snapshot.typeLabel || null,
@@ -4892,7 +4892,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
           internalOnly: snapshot.delivery !== 'auto_send',
           activity: companionActivity,
           visitTimeline: companionActivity
-            ? await buildTypedVisitTimeline(knex, { activityView: companionActivity, snapshot, service }).catch(() => null)
+            ? await buildTypedVisitTimeline(knex, { activityView: companionActivity, snapshot, service: joined.visitOf(snapshot) }).catch(() => null)
             : null,
         };
       }),

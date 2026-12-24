@@ -58,7 +58,9 @@ async function joinPestReport({ body, record, findingsType, payLinkOwed, already
       await mergeNotes(trx, host.id, { joinedReportRecordId: record.id }, { pdf_storage_key: null });
       const patch = { reportedOnServiceRecordId: host.id };
       // The report email attaches the PDF as it is when the worker sends it: one still waiting carries this section too.
-      const waiting = await trx('service_report_deliveries').where({ service_record_id: host.id, channel: 'email', status: 'queued' }).first('id');
+      // Locked until the join commits: the worker skips a locked row, and one it already claimed is no longer waiting.
+      const waiting = await trx('service_report_deliveries').where({ service_record_id: host.id, channel: 'email', status: 'queued' })
+        .forUpdate().first('id');
       if (waiting) patch.serviceReportV1EmailStatus = 'skipped';
       await mergeNotes(trx, record.id, patch);
       record.structured_notes = { ...parseJsonObject(record.structured_notes), ...patch };
@@ -78,12 +80,13 @@ async function joinedBaitRecord(service, conn) {
   const snapshot = parseJsonObject(row?.service_data).typedReportSnapshot;
   if (snapshot?.type !== BAIT_TYPE) return null;
   const delivery = parseJsonObject(row.structured_notes).typedReportDelivery || 'auto_send';
-  return { id: row.id, serviceName: row.service_type, snapshot: { ...snapshot, delivery } };
+  return { id: row.id, serviceName: row.service_type, snapshot: { ...snapshot, delivery, recordId: row.id } };
 }
 
 /**
  * What a report prints beside its own service: `companions` (its companion snapshots, then the joined bait station
- * visit's), `serviceNames` (the joined visit's name) and `stationRecordId` (the record whose station checks its map shows).
+ * visit's), `serviceNames` (the joined visit's name), `stationRecordId` (the record whose station checks its map shows)
+ * and `visitOf` (the visit a companion's own history is read for: the joined visit's scores are under its own record).
  */
 async function reportSections(service, serviceData, conn) {
   const own = Array.isArray(serviceData.companionReportSnapshots) ? serviceData.companionReportSnapshots : [];
@@ -92,7 +95,14 @@ async function reportSections(service, serviceData, conn) {
     companions: [...own, joined?.snapshot].filter((snapshot) => snapshot && typeof snapshot === 'object' && snapshot.type),
     serviceNames: joined ? [joined.serviceName] : [],
     stationRecordId: joined ? joined.id : service.id,
+    visitOf: (snapshot) => ({ ...service, id: snapshot.recordId || service.id }),
   };
 }
 
-module.exports = { joinPestReport, reportSections };
+// The station map a report prints, for its PDF cache key: whose checks, and the joined form's type.
+function joinedStationMap(service) {
+  const { joinedReportRecordId } = parseJsonObject(service.structured_notes);
+  return { recordId: joinedReportRecordId || service.id, types: joinedReportRecordId ? [BAIT_TYPE] : [] };
+}
+
+module.exports = { joinPestReport, reportSections, joinedStationMap };

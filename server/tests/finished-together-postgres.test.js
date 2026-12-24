@@ -162,6 +162,9 @@ postgres('a bait station visit finished with the pest visit', () => {
     expect(report.serviceDisplayName).toBe('Quarterly Pest Control Service and Quarterly Rodent Bait Station Service');
     expect(report.companionReports).toEqual([expect.objectContaining({ type: 'rodent_bait_station', internalOnly: false })]);
     expect(report.companionReports[0].findings.length).toBeGreaterThan(0);
+    // The bait station visit's own score, once, under its own record.
+    expect(report.companionReports[0].activity.history.map((point) => [point.serviceRecordId, point.isCurrent]))
+      .toEqual([[(await recordOf(f.baitId)).id, true]]);
     const own = await reportOf(f.baitId);
     expect(own.companionReports).toEqual([]);
     expect(await mockPg('scheduled_services').whereIn('id', [f.pestId, f.baitId]).pluck('status')).toEqual(['completed', 'completed']);
@@ -223,6 +226,46 @@ postgres('a bait station visit finished with the pest visit', () => {
     };
     expect(await join('sent')).toBeUndefined();
     expect(await join('queued')).toBe('skipped');
+  }));
+
+  test('a report email the worker claims while the visits join is not counted on', () => withStop({}, async (f) => {
+    const { joinPestReport } = require('../services/finished-together');
+    await finishPest(f);
+    const pest = await recordOf(f.pestId);
+    delete process.env.GATE_FINISH_PEST_AND_BAIT;
+    await finishBait(f);
+    process.env.GATE_FINISH_PEST_AND_BAIT = 'true';
+    const email = { service_record_id: pest.id, channel: 'email' };
+    await mockPg('service_report_deliveries').where(email).del();
+    await mockPg('service_report_deliveries').insert({ ...email, customer_id: f.customerId, status: 'queued' });
+    const record = { ...(await recordOf(f.baitId)), structured_notes: {} };
+    const worker = await mockPg.transaction();
+    await worker('service_report_deliveries').where(email).update({ status: 'sending' });
+    const joining = joinPestReport({ body: { finishedWith: f.pestId }, record, findingsType: 'rodent_bait_station', payLinkOwed: false, alreadyTold: false }, mockPg);
+    await new Promise((resolve) => { setTimeout(resolve, 400); });
+    await worker.commit();
+    await joining;
+    expect(record.structured_notes.reportedOnServiceRecordId).toBe(pest.id);
+    expect(record.structured_notes.serviceReportV1EmailStatus).toBeUndefined();
+  }));
+
+  test('a moved station makes the joined report’s PDF new, and never an ordinary pest report’s', () => withStop({}, async (f) => {
+    const { stationMapPdfSignature } = require('../services/termite-stations');
+    process.env.SERVICE_REPORT_STATION_MAP_ENABLED = 'true';
+    try {
+      const signature = async () => stationMapPdfSignature(await recordOf(f.pestId), mockPg);
+      const [station] = await mockPg('termite_stations').insert({ customer_id: f.customerId, station_number: 1, program: 'rodent', is_active: true, geometry_image: JSON.stringify({ type: 'circle', cx: 0.4, cy: 0.5, r: 0.03 }) }).returning('id');
+      await finishPest(f);
+      expect(await signature()).toBe('');
+      await finishBait(f);
+      const before = await signature();
+      expect(before).toMatch(/^-sm1x/);
+      await mockPg('termite_stations').where({ id: station.id }).update({ updated_at: new Date(Date.now() + 60000) });
+      expect(await signature()).not.toBe(before);
+    } finally {
+      delete process.env.SERVICE_REPORT_STATION_MAP_ENABLED;
+      await mockPg('termite_stations').where({ customer_id: f.customerId }).del();
+    }
   }));
 
   test('the whole completion leaves no second report email behind', () => withStop({}, async (f) => {
