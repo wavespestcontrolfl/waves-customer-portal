@@ -1,12 +1,17 @@
 // admin-ui-standard: v1
-// The slides of the two cards in Quotes, from /admin/leads/analytics/speed and /admin/estimates/results
-// (server/services/quote-charts.js). Pure: no React, no fetches. A slide's shape is in SliderCard.jsx.
+// The slides of the two cards in Quotes, from the feeds QuoteCharts.jsx reads. Pure: no React, no fetches. A slide's shape is in SliderCard.jsx.
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "../../../components/dashboard/chartPrimitives";
 import { blankSlide, money } from "../dashboard/key-numbers";
 import { compact, monthColumn, sum } from "../dashboard/money-cards";
+import { lostReasonLabel } from "../../../lib/leadLostReasons";
+import { isCallTodayEstimate } from "@estimate-call-today";
+import { isFollowUpOverdueEstimate, isGoingColdEstimate, isPickReasonEstimate, isSentGroupEstimate } from "../PipelineAnalytics";
+import { classifyEstimateForPipeline } from "../EstimatePage";
+import { estimateListWords } from "./estimateSearch";
 
 const SHOWN = 6;
 const pct = (part, whole) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
+const TOP_ROWS = 6;
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const tenth = (n) => Math.round(n * 10) / 10;
 
@@ -91,3 +96,86 @@ export function resultSlides(feed, error) {
     steps(feed.steps, feed.recentDays),
   ];
 }
+
+// Reasons, the most common first. `reasons` is [{ key, label, count }].
+function whyLost(reasons, what, period) {
+  const all = sum(reasons, (r) => r.count);
+  if (!all) return { name: "Lost", say: `No lost ${what}s`, sub: period };
+  return {
+    name: "Lost", say: reasons[0].key === "none" ? "Most have no reason given" : `Top reason: ${reasons[0].label}`, sub: `${count(all, `lost ${what}`)} by reason, ${period}`,
+    rows: reasons.slice(0, TOP_ROWS).map((r, i) => ({ key: r.key, label: r.label, amount: r.count, color: i === 0 ? CHART_BAR : CHART_BAR_SOFT, value: `${r.count} (${pct(r.count, all)}%)` })),
+  };
+}
+// "Expired — never opened" is "Never opened" here.
+const shortReason = (label) => label.replace(/^(Expired|Declined) — (.)/, (_all, _word, first) => first.toUpperCase());
+const orBlank = (name, { value, error } = {}, build) => (value ? build(value) : blankSlide(name, value, error));
+
+// Too few people to compare are counted, not turned into a percent.
+function bookedOf({ booked, people, small }) {
+  if (!people) return "Nobody";
+  return small ? `${booked} of ${people}` : `${pct(booked, people)}% of ${people}`;
+}
+
+// The website price tool beside the plain request form, by person.
+function askedOnline({ rows, bookedDays, windowDays }) {
+  const people = sum(rows, (r) => r.people);
+  const name = "Website";
+  if (!people) return { name, say: "No website requests yet", sub: `Last ${windowDays} days` };
+  const [best] = [...rows].filter((r) => !r.small).sort((a, b) => b.booked / b.people - a.booked / a.people);
+  return {
+    name, say: best ? `${best.label}: ${pct(best.booked, best.people)}% book` : `${people} asked on the website`, sub: `New customers booked within ${bookedDays} days, by how they asked, last ${windowDays} days`, whole: 100,
+    rows: rows.map((r) => ({ key: r.path, label: r.label, amount: pct(r.booked, r.people), color: r === best ? CHART_BAR : CHART_BAR_SOFT, value: bookedOf(r) })),
+  };
+}
+
+export const leadSlides = ({ speed, lost, paths }) => [
+  ...speedSlides(speed?.value, speed?.error),
+  orBlank("Lost", lost, ({ reasons }) => whyLost(reasons.map((r) => ({ key: r.reason || "none", label: r.reason ? lostReasonLabel(r.reason) : "No reason given", count: Number(r.count) })), "lead", "this year")),
+  orBlank("Website", paths, askedOnline),
+];
+
+// Open estimates that need someone, each row the list it opens.
+const NEEDS = [
+  ["call_today", isCallTodayEstimate], ["follow_up_overdue", isFollowUpOverdueEstimate, CHART_ALERT], ["going_cold", isGoingColdEstimate],
+  ["pricing_risk", (e) => e.pricingRisk?.hasRisk], ["pick_reason", isPickReasonEstimate],
+];
+function openNow(estimates, truncated, onList) {
+  const live = estimates.filter((e) => !e.archivedAt);
+  const open = live.filter((e) => isSentGroupEstimate({ ...e, _class: classifyEstimateForPipeline(e) })); // what typing "sent" lists
+  return {
+    name: "Open", say: `${open.length} open, ${money(sum(open, (e) => Number(e.monthlyTotal) || 0))} a month`, sub: "Estimates that need something now", note: truncated && "Older estimates are not counted",
+    rows: NEEDS.map(([list, needs, color = CHART_BAR]) => {
+      const amount = live.filter((e) => needs(e)).length;
+      return { key: list, label: estimateListWords(list), amount, color, value: `${amount}`, onPick: () => onList(list) };
+    }),
+  };
+}
+
+const ENOUGH = 10; // fewer decided estimates than this cannot name a winner
+function byService(services, days) {
+  const rows = services.filter((s) => s.total > 0).slice(0, TOP_ROWS);
+  if (!rows.length) return { name: "Services", say: "Nothing decided yet", sub: `Last ${days} days` };
+  const [best] = rows.filter((s) => s.total >= ENOUGH).sort((a, b) => b.winRatePct - a.winRatePct);
+  return {
+    name: "Services", say: best ? `${best.label} wins ${Math.round(best.winRatePct)}%` : `${sum(rows, (s) => s.total)} decided`, sub: `Share of estimates accepted by service, last ${days} days`, whole: 100,
+    rows: rows.map((s) => ({ key: s.key, label: s.label, amount: s.winRatePct || 0, color: s === best ? CHART_BAR : CHART_BAR_SOFT, value: `${Math.round(s.winRatePct || 0)}% of ${s.total}` })),
+  };
+}
+
+function visits(s) {
+  const name = "Visits";
+  if (!s.booked) return { name, say: "No assessment visits", sub: "Last 90 days" };
+  const row = (label, amount, color) => ({ key: label, label, amount, color, value: `${amount}` });
+  return {
+    name, say: s.showed ? `${pct(s.won, s.showed)}% of assessment visits win` : "No visit has happened yet", sub: `${count(s.booked, "assessment visit")} booked, last 90 days`,
+    rows: [row("Booked", s.booked, CHART_BAR_SOFT), row("Showed", s.showed || 0, CHART_BAR_SOFT), row("Won", s.won || 0, CHART_BAR), row("Still open", (s.warm || 0) + (s.cold || 0), CHART_BAR_SOFT), row("No-show", s.no_show || 0, CHART_ALERT)],
+  };
+}
+
+export const estimateSlides = ({ results, slices, consultations }, { estimates, loading, error, truncated, onList }) => [
+  ...resultSlides(results?.value, results?.error),
+  !loading && !error ? openNow(estimates, truncated, onList) : blankSlide("Open", null, error),
+  orBlank("Lost", slices, ({ byDisposition, days }) => whyLost(byDisposition.filter((d) => d.group === "lost").map((d) => ({ key: d.code, label: shortReason(d.label), count: d.count })), "estimate", `last ${days} days`)),
+  orBlank("Services", slices, ({ byServiceLine, days }) => byService(byServiceLine, days)),
+  orBlank("Visits", consultations, visits),
+];
