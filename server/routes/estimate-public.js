@@ -12614,7 +12614,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         // estimates → leads → call_log. This lock also removes the
         // read-then-update gap on the verdict below.
         const freshLinkRow = await trx('estimates').where({ id: estimate.id }).forUpdate().first(
-          'estimate_data', 'status', 'customer_id', 'bill_by_invoice', 'show_one_time_option',
+          'estimate_data', 'status', 'customer_id', 'address', 'price_locked_at', 'bill_by_invoice', 'show_one_time_option',
         );
         let freshLinkData = null;
         try {
@@ -12656,6 +12656,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           err.code = 'OFF_CUSTOMER_SURFACE';
           throw err;
         }
+        await assertQuarterlyPestAtHome(trx, freshLinkRow || {}, freshLinkData, 'This estimate needs an update before it can be approved. Please call us and we\'ll send you a new one.');
         // Moving PR B1: a new-home estimate accepts only while its move still
         // stands behind it, judged on the move row share-locked HERE, in the
         // accept's own transaction, for every branch (the one-time accept
@@ -31031,7 +31032,7 @@ function sanitizePublicOneTimeBreakdown(breakdown) {
 // a payload carries it, in a list or as a scalar (normalizeOneTimeBreakdown copies the first warning into the row's `reason`).
 const WDO_STAFF_NOTE_MARKER = require('../services/pricing-engine/constants').SPECIALTY.wdo.sizeTable.staffNoteMarker;
 const { INTERNAL_PRICE_OVERRIDE_KEYS } = require('../services/pricing-engine/line-price-raises');
-const { OPERATOR_TERMITE_TERMS_KEY, includedRowLabel, operatorTermiteTermsReplay, pestTiersOffered, quarterlyPestAtHomeLapsed } = require('../services/pricing-engine/termite-operator-terms');
+const { OPERATOR_TERMITE_TERMS_KEY, includedRowLabel, operatorTermiteTermsReplay, pestTiersOffered, quarterlyPestAtHomeLapsed, assertQuarterlyPestAtHome } = require('../services/pricing-engine/termite-operator-terms');
 const STRIPPED_INTERNAL_KEYS = new Set(['marginFloorMonthly', 'termiteTermsApplied', OPERATOR_TERMITE_TERMS_KEY, ...INTERNAL_PRICE_OVERRIDE_KEYS]);
 const isWdoStaffNote = (value) => typeof value === 'string' && value.startsWith(WDO_STAFF_NOTE_MARKER);
 function stripInternalMarginFieldsDeep(value, depth = 0) {

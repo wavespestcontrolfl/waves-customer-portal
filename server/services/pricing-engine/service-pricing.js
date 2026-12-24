@@ -5960,7 +5960,7 @@ function resolveAnnualTermiteProgram({ mode, annualPlan, stations, installCost, 
       annualFee,
       // Staff screens only: stripped from every customer payload (STRIPPED_INTERNAL_KEYS).
       ...(operatorTerms ? {
-        termiteTermsApplied: { regularSetupFee, ourAnnualFee, otherYearlyPrice: operatorTerms.otherYearlyPrice },
+        termiteTermsApplied: { regularSetupFee, ourAnnualFee, otherYearlyPrice: operatorTerms.otherYearlyPrice, needsPestAtHome: operatorTerms.needsPestAtHome },
       } : {}),
     },
     planKnobs: { plan: mode, ...Object.fromEntries(TERMITE_ANNUAL_PLAN_KNOBS.map(([key]) => [key, annualPlan[key]])) },

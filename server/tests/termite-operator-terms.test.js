@@ -206,6 +206,7 @@ describe('finding quarterly pest at the quoted home', () => {
     await expect(found([linked], { propertyFail: true })).rejects.toThrow('property read failed');
     expect(await found([linked])).toBe(false);
     expect(await found([linked, visit()])).toBe(true);
+    expect(await found([{ ...linked, property_id: null }])).toBe(false);
   });
 
   test('a past, cancelled-series, callback or one-time visit is not an active plan, with the tier rollout on or off', async () => {
@@ -220,10 +221,10 @@ describe('finding quarterly pest at the quoted home', () => {
 
   test('a sent quote that leaned on it asks for a new quote once the plan is gone, changed or unreadable', async () => {
     const db = require('../models/db');
-    const open = async (rows, { terms = { ...free(205), quarterlyPestAtHome: true, yearlyFloors: FLOORS }, status = 'sent', ...failing } = {}) => {
+    const open = async (rows, { terms = { ...free(205), quarterlyPestAtHome: true, yearlyFloors: FLOORS }, services = {}, status = 'sent', ...failing } = {}) => {
       db.mockImplementation(database(rows, failing));
-      const saved = savedQuote(20, free(205), {});
-      const estimate = { id: 'e1', status, customer_id: 'c1', address: ADDRESS, estimate_data: { ...saved, operatorTermiteTerms: terms } };
+      const row = { engineInputs: inputs(20, { services }), operatorTermiteTerms: terms };
+      const estimate = { id: 'e1', status, customer_id: 'c1', address: ADDRESS, estimate_data: { ...row, result: mapV1ToLegacyShape(generateEstimate({ ...row.engineInputs, ...row })) } };
       await estimatePublic.reconcileFrozenMembershipSnapshot(estimate);
       return estimate.estimate_data.membershipLapsedRequote === true;
     };
@@ -232,6 +233,7 @@ describe('finding quarterly pest at the quoted home', () => {
     expect(await open([visit({ recurring_pattern: 'monthly' })])).toBe(true);
     expect(await open([visit()], { fail: true })).toBe(true);
     expect(await open([], { status: 'accepted' })).toBe(false);
+    expect(await open([], { services: PEST })).toBe(false);
     expect(await open([], { terms: { ...free(260), quarterlyPestAtHome: true, yearlyFloors: FLOORS } })).toBe(false);
     expect(await open([], { terms: { ...free(205), yearlyFloors: FLOORS } })).toBe(false);
   });

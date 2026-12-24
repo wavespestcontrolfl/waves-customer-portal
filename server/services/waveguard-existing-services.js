@@ -418,21 +418,16 @@ async function loadExistingQualifyingServiceKeys(database, customerId, { streetS
 
 // Quarterly recurring pest at ONE address: the termite price match's lower floor (termite-operator-terms.js). It moves a
 // price, so only a live upcoming visit counts (planGate: false runs those checks whatever the tier rollout says) and its
-// street must be proven: a visit no one can place is skipped, and a failed read throws.
+// street must be on the visit, its property or its estimate: the customer's main address is no proof, so a visit no one
+// can place is skipped. A failed read throws.
 async function hasQuarterlyPestAtAddress(database, customerId, address) {
-  const { normalizedEstimateStreet, normalizedStampedStreet } = require('./estimate-property-linkage');
-  const estimateStreet = normalizedEstimateStreet(address);
+  const estimateStreet = require('./estimate-property-linkage').normalizedEstimateStreet(address);
   if (!customerId || !estimateStreet) return false;
   const { normalizeRecurringPattern } = require('./recurring-appointment-seeder');
   const rows = (await loadExistingRecurringQualifyingRows(database, customerId, { strict: true, planGate: false }))
     .filter((row) => qualifyingKeysForRow(row).includes('pest_control') && normalizeRecurringPattern(row.recurring_pattern) === 'quarterly');
-  const home = await database('customers').where({ id: customerId }).first('address_line1', 'address_line2', 'city', 'zip');
-  const scope = {
-    estimateStreet, requireSharedLocality: true,
-    customerPrimaryStreet: normalizedStampedStreet(home?.address_line1, home?.address_line2, home?.city, home?.zip),
-  };
   for (const row of rows) {
-    const here = await filterRowsToStreet(database, [row], scope).catch((err) => {
+    const here = await filterRowsToStreet(database, [row], { estimateStreet, requireSharedLocality: true }).catch((err) => {
       if (err.code === 'STREET_UNPROVABLE') return [];
       throw err;
     });

@@ -441,6 +441,64 @@ suite('public accept — billing lane of the customer the accept creates', () =>
     });
   });
 
+  // The met termite price leaned on quarterly pest already active at the home; the plan can end between the last look and the accept.
+  describe('a termite price that counts on the pest plan at the home', () => {
+    const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
+    const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+    const Terms = require('../services/pricing-engine/termite-operator-terms');
+    const quoteFor = async ({ pestVisit }) => {
+      const customer = existingCustomer({ pipeline_stage: 'active_customer', waveguard_tier: 'Bronze', address_line1: '9 Other Rd', city: 'Bradenton', zip: '34205' });
+      const row = {
+        engineInputs: { homeSqFt: 2000, lotSqFt: 9000, stories: 1, propertyType: 'single_family', services: { termite: { system: 'trelona', monitoringTier: 'basic', plan: 'annual_monitoring' } } },
+        operatorTermiteTerms: { waiveSetup: true, otherYearlyPrice: 205, quarterlyPestAtHome: true, yearlyFloors: { withPest: 205, alone: 235 } },
+      };
+      const result = mapV1ToLegacyShape(generateEstimate({ ...row.engineInputs, ...row }));
+      expect(result.results.tmBait.annualFee).toBe(205);
+      const { estimateId, token } = await estimateFixture(mockTransaction, { estimateData: { ...row, result }, monthly: 17.08, annual: 205, linkedCustomer: customer });
+      if (pestVisit) {
+        await mockTransaction('scheduled_services').insert({
+          customer_id: customer.id, scheduled_date: '2099-01-05', service_type: 'Quarterly Pest Control', status: 'confirmed', is_recurring: true, recurring_pattern: 'quarterly',
+          service_address_line1: '123 Synthetic Ave', service_address_city: 'Bradenton', service_address_zip: '34205',
+        });
+      }
+      return { estimateId, token };
+    };
+    const statusOf = async (estimateId) => (await mockTransaction('estimates').where({ id: estimateId }).first('status')).status;
+    const markWon = (estimateId) => require('../services/estimate-manual-acceptance').markEstimateManuallyAccepted({
+      estimateId, database: mockTransaction, leadLinkService: { markLinkedLeadEstimateAccepted: jest.fn(), resolveLinkedLeadWon: jest.fn() }, estimateConverter: { convertEstimate: jest.fn(async () => ({})) },
+    });
+
+    test('the office marks it won only while that plan is there', async () => {
+      const gone = await quoteFor({ pestVisit: false });
+      await expect(markWon(gone.estimateId)).rejects.toMatchObject({ statusCode: 409, code: 'membership_lapsed_requote' });
+      expect(await statusOf(gone.estimateId)).toBe('sent');
+      const kept = await quoteFor({ pestVisit: true });
+      await markWon(kept.estimateId);
+      expect(await statusOf(kept.estimateId)).toBe('accepted');
+      await expect(markWon(kept.estimateId)).resolves.toBeTruthy();
+    });
+
+    test('online: refused when the plan ends after the page was checked, accepted while it is there', async () => {
+      const gone = await quoteFor({ pestVisit: false });
+      const existing = require('../services/waveguard-existing-services');
+      const real = existing.hasQuarterlyPestAtAddress;
+      const looks = [];
+      const spy = jest.spyOn(existing, 'hasQuarterlyPestAtAddress').mockImplementation(async (...args) => {
+        const answer = looks.length === 0 ? true : await real(...args);
+        looks.push(answer);
+        return answer;
+      });
+      const res = await putAccept(gone.token);
+      expect({ status: res.status, looks }).toEqual({ status: 409, looks: [true, false] });
+      expect((await res.json()).error).not.toMatch(/pest|price/i);
+      spy.mockRestore();
+      expect(await statusOf(gone.estimateId)).toBe('sent');
+      const kept = await quoteFor({ pestVisit: true });
+      expect((await putAccept(kept.token)).status).toBe(200);
+      expect(await statusOf(kept.estimateId)).toBe('accepted');
+    });
+  });
+
   // A web lead's lawn quote was refused at accept as an old lawn price: its priced request is saved under the
   // automation record, where the page did not look, so the page had no current lawn schedule to offer.
   describe('a quote made from a web lead that includes lawn care', () => {

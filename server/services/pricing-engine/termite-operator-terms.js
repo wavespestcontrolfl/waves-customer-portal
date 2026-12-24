@@ -47,10 +47,10 @@ function normalizeOperatorTermiteTerms(raw) {
 function termiteTermsForPricing(input, plan, quarterlyPestQuoted) {
   const terms = plan === 'annual_monitoring' ? normalizeOperatorTermiteTerms(input?.[OPERATOR_TERMITE_TERMS_KEY]) : null;
   if (!terms) return null;
-  const hasPestPlan = quarterlyPestQuoted || terms.quarterlyPestAtHome === true;
+  const needsPestAtHome = !quarterlyPestQuoted && terms.quarterlyPestAtHome === true;
   // Worked out on every pricing, never replayed: a customer who drops pest leaves the withPest floor.
   const floors = terms.yearlyFloors || liveYearlyFloors();
-  return { ...terms, yearlyFloor: hasPestPlan ? floors.withPest : floors.alone };
+  return { ...terms, needsPestAtHome, yearlyFloor: quarterlyPestQuoted || needsPestAtHome ? floors.withPest : floors.alone };
 }
 
 // Never above our price; with no floor set, ours stands. Their cents drop, so the whole-dollar fee is never above what they pay.
@@ -101,14 +101,24 @@ async function stampQuarterlyPestAtHome(carrier, database, { customerId, lead, a
   if (found) carrier[OPERATOR_TERMITE_TERMS_KEY] = { ...rest, quarterlyPestAtHome: true };
 }
 
-// An open quote whose fee leaned on that pest plan, each time it is shown or accepted: true once the plan is gone or
-// changed, or cannot be read. The caller then asks for a new quote; it never re-prices what was sent.
+// An open quote whose fee leaned on that pest plan alone (no quarterly pest on the quote itself), each time it is shown
+// or accepted: true once the plan is gone or changed, or cannot be read. The caller then asks for a new quote; it never
+// re-prices what was sent.
 async function quarterlyPestAtHomeLapsed(estimateData, database, { customer_id: customerId, address }) {
-  if (estimateData?.[OPERATOR_TERMITE_TERMS_KEY]?.quarterlyPestAtHome !== true || !savedFeeDependsOnPest(estimateData)) return false;
+  const { needsPestAtHome } = estimateData?.result?.results?.tmBait?.termiteTermsApplied || {};
+  if (needsPestAtHome !== true || !savedFeeDependsOnPest(estimateData)) return false;
   try {
     return !(await require('../waveguard-existing-services').hasQuarterlyPestAtAddress(database, customerId, address));
   } catch {
     return true;
+  }
+}
+
+// Both accepts, on the row they have locked. An already accepted quote keeps its deal.
+async function assertQuarterlyPestAtHome(trx, estimate, estimateData, message) {
+  if (estimate.status === 'accepted' || estimate.price_locked_at) return;
+  if (await quarterlyPestAtHomeLapsed(estimateData, trx, estimate)) {
+    throw Object.assign(new Error(message), { status: 409, statusCode: 409, code: 'membership_lapsed_requote' });
   }
 }
 
@@ -142,5 +152,6 @@ module.exports = {
   postedOperatorTermiteTerms,
   stampQuarterlyPestAtHome,
   quarterlyPestAtHomeLapsed,
+  assertQuarterlyPestAtHome,
   sanitizeClientOperatorTermiteTerms,
 };
