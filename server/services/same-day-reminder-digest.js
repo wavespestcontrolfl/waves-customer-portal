@@ -589,5 +589,5 @@ module.exports = {
   formatDigestAddress, buildDigestBody, buildDigestAuditMeta, runSameDayReminderDigests,
   applySameDayDigestPass, recoverBouncedDigestSms, hasDeliveredDigestReminder,
   // Shared with the one-reminder-per-day plan (reminder-day.js).
-  groupCandidatesByCustomerDay, loadLiveServiceForDigest, reconcilePriorDeliveredDigests,
+  groupCandidatesByCustomerDay, loadLiveServiceForDigest, reminderFloorMs,
 };

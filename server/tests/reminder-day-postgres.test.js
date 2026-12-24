@@ -351,6 +351,8 @@ postgres('one reminder for a customer\'s day', () => {
     spy.mockRestore();
     const answers = await Promise.all(sendCustomerMessage.mock.results.map((r) => r.value));
     expect(answers.map((r) => [r.sent, r.code])).toEqual([[false, 'PURPOSE_OPTED_OUT']]);
+    // The quiet home borrowed the reminder for a text: refused, its email copy does not go either.
+    expect(emails()).toEqual([]);
   });
 
   test('the first stop is cancelled after the text: the visits it stood for get their reminder back, once', async () => {
@@ -533,6 +535,63 @@ postgres('one reminder for a customer\'s day', () => {
     expect(about()).toEqual([a.id, b.id]);
     await scan('12:45');
     expect(about()).toEqual([a.id, b.id]);
+  });
+
+  test('a landline customer\'s day is never planned around a text', async () => {
+    const planned = async (extra) => {
+      const c = await makeCustomer(['own_home', 'family_home'], { extra });
+      await visit(c, 0, '08:00'); await visit(c, 1, '09:00');
+      const rows = await mockPg('appointment_reminders').where({ customer_id: c.id });
+      const plans = await require('../services/reminder-day').planReminderDays(rows, parseETDateTime(`${TODAY}T12:00`), Reminders._test.sameDayDigestHelpers());
+      return plans.byRow.size;
+    };
+    expect([await planned({ line_type: 'landline' }), await planned({})]).toEqual([0, 2]);
+  });
+
+  test('a quiet first stop whose text is not accepted sends no email either; the other home speaks for itself', async () => {
+    for (const channel of ['sms', 'both']) {
+      // The always-email switch turns text only into text + email; off, a refused text falls back to email instead.
+      process.env.GATE_REMINDER_24H_ALWAYS_EMAIL = String(channel === 'both');
+      const c = await makeCustomer(['own_home', RENTAL], { prefs: { service_reminder_24h_channel: channel } });
+      const [a, b] = [await visit(c, 1, '08:00'), await visit(c, 0, '09:00')];
+      refuse = (m) => (m.appointmentId === a.id ? { sent: false, blocked: true, code: 'LANDLINE' } : null);
+      await scan();
+      expect(emails()).not.toContain(a.id);
+      expect(about()).toContain(b.id);
+    }
+  });
+
+  test('a covered visit moved while a crash is repaired keeps its reminder at the new hour', async () => {
+    const c = await makeCustomer(['own_home', 'family_home']);
+    const [, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];
+    await scan();
+    await mockPg('appointment_reminders').where({ scheduled_service_id: b.id }).update({ reminder_24h_sent: false, reminder_24h_sent_at: null });
+    const legs = visitOnly();
+    legs.notify.mockImplementation(async () => { await mockPg('appointment_reminders').where({ scheduled_service_id: b.id }).update({ appointment_time: parseETDateTime(`${dayPlus(4)}T09:00`), reminder_72h_sent: false }); return true; });
+    await scan('12:15');
+    legs.restore();
+    expect([await sentFlag(b), await sentFlag(b, 'reminder_72h_sent')]).toEqual([false, false]);
+  });
+
+  test('a covered visit that loses its 24-hour reminder after the plan is planned again', async () => {
+    process.env.GATE_DAY_ONLY_PROMISE = 'true';
+    const day = dayPlus(3);
+    const c = await makeCustomer(['own_home', 'family_home']);
+    const [a, b] = [await visit(c, 0, '11:00', { day }), await visit(c, 1, '12:00', { day })];
+    const promise = require('../services/time-promise');
+    const real = promise.dayOnlySendDecision;
+    let asked = 0; // about b: once for the plan, once more right before the send
+    const spy = jest.spyOn(promise, 'dayOnlySendDecision').mockImplementation(async (conn, input) => {
+      if (input.id === b.id) asked += 1;
+      return input.id === b.id && asked > 1 ? { dayOnly: false } : real(conn, input);
+    });
+    await scan();
+    spy.mockRestore();
+    expect([asked > 1, about()]).toEqual([true, []]);
+    await scan('12:15');
+    delete process.env.GATE_DAY_ONLY_PROMISE;
+    expect(about()).toEqual([a.id]);
+    expect(texts()[0].metadata.digest_members.map((m) => m.scheduled_service_id)).toEqual([a.id, b.id]);
   });
 
   test('a crash after the text left a covered row open: it is closed, not texted', async () => {

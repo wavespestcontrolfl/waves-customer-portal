@@ -984,7 +984,7 @@ async function deliverAppointmentNotice(args) {
   return reached;
 }
 
-async function deliverHolderNotice({ channel, kind, customerId, scheduledServiceId = null, apptTime = null, serviceLabel = 'service', rescheduleUrl = null, smsAttempt, smsOutcome = null, cardHoldNote = null, emailIdempotencyKey = null, stillOwnsClaim = null, dayState, skipOptedOutHolderFallback }) {
+async function deliverHolderNotice({ channel, kind, customerId, scheduledServiceId = null, apptTime = null, serviceLabel = 'service', rescheduleUrl = null, smsAttempt, smsOutcome = null, cardHoldNote = null, emailIdempotencyKey = null, stillOwnsClaim = null, dayState, skipOptedOutHolderFallback, lentHome }) {
   // LAST-moment unit-move hold check, at the one chokepoint every
   // confirmation/72h/24h leg passes — inline creation confirmations
   // included (codex #3609 r30 P1): a grouped move stamped after a caller's
@@ -1030,7 +1030,9 @@ async function deliverHolderNotice({ channel, kind, customerId, scheduledService
   // has moved, no later leg (the 'both' email) may go out on the
   // superseded pass's behalf (codex #3677 P1). Null = unconditional.
   const legPermitted = async () => !stillOwnsClaim || !!(await stillOwnsClaim());
-  const sendEmailLeg = async (allowSkip) => (await legPermitted()) ? sendAppointmentNoticeEmail(emailArgsNow(allowSkip)) : { ok: false, reason: 'claim_lost' };
+  // A quiet home speaks for the holder's day only by a text that was accepted (reminder-day.js): without one, no email either.
+  const sendEmailLeg = async (allowSkip) => ((!lentHome || smsOutcome?.servedPhones?.length) && await legPermitted()) ? sendAppointmentNoticeEmail(emailArgsNow(allowSkip)) : { ok: false, reason: 'claim_lost' };
+  const sendEmailFallback = async () => !lentHome && deliverAppointmentEmailFallback({ ...emailArgsNow(), smsOutcome, requestedChannel: ch });
   const runSms = async () => {
     if (!(await legPermitted())) return false;
     try {
@@ -1128,7 +1130,7 @@ async function deliverHolderNotice({ channel, kind, customerId, scheduledService
     // A successful fallback email IS a real delivery (GH codex r2 P1):
     // callers that ledger the visit effect must see it, or a failed
     // finalize would skip the durable close and a sibling could resend.
-    const fallbackOk = await deliverAppointmentEmailFallback({ ...emailArgsNow(), smsOutcome, requestedChannel: ch });
+    const fallbackOk = await sendEmailFallback();
     if (fallbackOk && smsOutcome) smsOutcome.fallbackEmailOk = true;
   }
   return smsOk;
@@ -4350,6 +4352,40 @@ async function sendCancellationNotice({ record, scheduledServiceId, options, not
 }
 
 
+// Durability backstop for deferred confirmations. Admin saves insert the
+// reminder row with confirmation_sent=false and fire the Twilio send off the
+// request path (setImmediate). If the process restarts before that send runs,
+// the row would be stranded at confirmation_sent=false — and since the main
+// reminder query requires confirmation_sent=true, the customer would
+// also miss the 72h/24h reminders. Heal any stranded row here before the
+// reminder pass; the 2-minute age floor keeps us from racing an in-flight
+// deferred task. sendConfirmation is idempotent and marks confirmation_sent
+// even on landline/failure/past, so a recovered future row can also pick up
+// its reminder in the same run.
+async function recoverStrandedConfirmationRows(now) {
+  try {
+    const staleCutoff = new Date(now.getTime() - 2 * 60 * 1000);
+    const stranded = await db('appointment_reminders')
+      // windows_preclosed belt-and-braces: placeholders insert with the
+      // confirmation already closed, but a pre-closed row must never be
+      // healable into an 08:00 confirmation even if a flag write regresses.
+      .where({ cancelled: false, confirmation_sent: false, windows_preclosed: false })
+      .where('created_at', '<', staleCutoff)
+      .whereNotExists(function () {
+        this.select(1)
+          .from('customers')
+          .whereRaw('customers.id = appointment_reminders.customer_id')
+          .whereNotNull('customers.deleted_at');
+      })
+      .select('scheduled_service_id');
+    await require('./save-sms-preview').recoverStrandedConfirmations(
+      db, stranded.map((r) => r.scheduled_service_id), now, AppointmentReminders.sendConfirmation, logger,
+    );
+  } catch (e) {
+    logger.error(`[appt-remind] Deferred confirmation recovery sweep failed: ${e.message}`);
+  }
+}
+
 // One reminder for a customer's whole day first (reminder-day.js), then the list text for what that leaves.
 async function planSameDayReminders(rows, now, results) {
   const helpers = sameDayDigestHelpers();
@@ -4357,7 +4393,7 @@ async function planSameDayReminders(rows, now, results) {
   const own = await require('./same-day-reminder-digest').applySameDayDigestPass({
     reminders: rows.filter((r) => !dayPlans.byRow.has(r.id) && !dayPlans.closed.has(r.id)), now, results, helpers,
   });
-  return { dayPlans, reminders: [...dayPlans.order(rows.filter((r) => dayPlans.byRow.has(r.id))), ...own] };
+  return { dayPlans, reminders: dayPlans.due([...dayPlans.order(rows.filter((r) => dayPlans.byRow.has(r.id))), ...own]) };
 }
 
 // The page link in a 24-hour text: the day's own link when this text speaks for the customer's whole day.
@@ -5215,37 +5251,7 @@ const AppointmentReminders = {
     // this same run's confirmation-recovery and reminder passes below.
     await AppointmentReminders.selfHealMissingReminderRows();
 
-    // Durability backstop for deferred confirmations. Admin saves insert the
-    // reminder row with confirmation_sent=false and fire the Twilio send off the
-    // request path (setImmediate). If the process restarts before that send runs,
-    // the row would be stranded at confirmation_sent=false — and since the main
-    // reminder query below requires confirmation_sent=true, the customer would
-    // also miss the 72h/24h reminders. Heal any stranded row here before the
-    // reminder pass; the 2-minute age floor keeps us from racing an in-flight
-    // deferred task. sendConfirmation is idempotent and marks confirmation_sent
-    // even on landline/failure/past, so a recovered future row can also pick up
-    // its reminder in the same run.
-    try {
-      const staleCutoff = new Date(now.getTime() - 2 * 60 * 1000);
-      const stranded = await db('appointment_reminders')
-        // windows_preclosed belt-and-braces: placeholders insert with the
-        // confirmation already closed, but a pre-closed row must never be
-        // healable into an 08:00 confirmation even if a flag write regresses.
-        .where({ cancelled: false, confirmation_sent: false, windows_preclosed: false })
-        .where('created_at', '<', staleCutoff)
-        .whereNotExists(function () {
-          this.select(1)
-            .from('customers')
-            .whereRaw('customers.id = appointment_reminders.customer_id')
-            .whereNotNull('customers.deleted_at');
-        })
-        .select('scheduled_service_id');
-      await require('./save-sms-preview').recoverStrandedConfirmations(
-        db, stranded.map((r) => r.scheduled_service_id), now, AppointmentReminders.sendConfirmation, logger,
-      );
-    } catch (e) {
-      logger.error(`[appt-remind] Deferred confirmation recovery sweep failed: ${e.message}`);
-    }
+    await recoverStrandedConfirmationRows(now);
 
     await require('./reminder-day').reopenLostDays(now);
     try {
@@ -5277,8 +5283,6 @@ const AppointmentReminders = {
         .select('*').then((rows) => planSameDayReminders(rows, now, results));
 
       for (const r of reminders) {
-        // One reminder for the customer's whole day: this row waits, or the day's first stop spoke for it.
-        if (dayPlans.skips(r)) continue;
         // Live-status guard. The reminder row carries its own cancelled flag, but
         // that flag is only as good as the cancel path that should have set it.
         // Re-read the source-of-truth service status here so a job that moved to
