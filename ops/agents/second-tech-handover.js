@@ -346,6 +346,14 @@ function baitSeriesTest(baitAddonSeriesIds, visits = []) {
   return (p) => isBaitSeries(p) || marked.has(p.id);
 }
 
+/** The customers with bait work: an active series that carries it, or a one-time visit that is (or has an add-on of) bait work. */
+function baitCustomersOf({ active, oneTime = [], baitAddonSeriesIds, visits }) {
+  const carriesBait = baitSeriesTest(baitAddonSeriesIds, visits);
+  // A one-time visit is its own series_id, so an add-on read marks it the same way.
+  const singles = oneTime.filter((v) => isBaitSeries(v) || carriesBait({ id: v.series_id }));
+  return new Set([...active.filter(carriesBait), ...singles].map((p) => p.customer_id));
+}
+
 /** The weekdays the target works, and where that came from (no --to = the ruled Mon-Thu). */
 function targetWorkDays(to) {
   if (!to) return { workDays: ASSUMED_WORK_DAYS, workDaysSource: 'assumed_mon_thu' };
@@ -615,10 +623,7 @@ function buildPlan({
   // Customers with an active bait plan, a bait add-on on an active series, or one appointment ahead whose OWN service
   // is bait work (a pest series visit changed to the combined pest + bait service). A run that leaves termite out keeps
   // every series of theirs with the owner.
-  const carriesBait = baitSeriesTest(baitAddonSeriesIds, visits);
-  // A one-time visit that is bait work, or has a bait add-on, marks its customer too (it is its own series_id).
-  const baitCustomers = new Set([...active.filter(carriesBait), ...(oneTime || []).filter((v) => isBaitSeries(v) || carriesBait({ id: v.series_id }))]
-    .map((p) => p.customer_id));
+  const baitCustomers = baitCustomersOf({ active, oneTime, baitAddonSeriesIds, visits });
   const termiteOut = !lines.includes('termite');
   const onFrom = active.filter((series) => seriesTechnicianId(series) === from);
 
