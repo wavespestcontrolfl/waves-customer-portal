@@ -2161,6 +2161,7 @@
         "visit": 7,
         "month": "Any",
         "visit_type": "Spider Re-Service",
+        "reserviceCard": true,
         "primary": "Spider Re-Service\nFind where the spiders are: webs, eaves, corners, garage, lanai, window and door frames\nKnock down webs and egg sacs before applying\nTreat webbing sites, cracks and crevices with Onslaught FastCap",
         "secondary": "Point out what feeds them: outdoor lights and the insects they draw, clutter, gaps",
         "lineMeta": {
@@ -2208,6 +2209,7 @@
         "visit": 8,
         "month": "Any",
         "visit_type": "Ant Re-Service",
+        "reserviceCard": true,
         "primary": "Ant Re-Service\nIdentify the ant and follow the trail before applying\nInside activity: treat trails, cracks and crevices with Atticus Antapex WSG\nOutside activity: treat the foundation band with Taurus SC",
         "secondary": "Treat only the side with activity, inside, outside or both\nNever spray a repellent on an active trail",
         "lineMeta": {
@@ -3478,7 +3480,7 @@
         "visit": 1,
         "month": "Any",
         "primary": "German Roach Cleanout\nInspect kitchen, baths, hinges, appliance motors, plumbing voids, cabinet seams, food storage\nUse non-repellent crack-and-crevice treatment where label allows\nApply growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft",
-        "secondary": "Vacuum visible clusters before applying, when practical\nOptional: apply cockroach gel bait in targeted placements, away from the spray\nOptional: place glue boards and record count/location\nExplain sanitation and follow-up requirements",
+        "secondary": "Vacuum visible clusters before applying, when practical\nBackup growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft\nOptional: apply cockroach gel bait in targeted placements, away from the spray\nOptional: place glue boards and record count/location\nExplain sanitation and follow-up requirements",
         "lineMeta": {
           "Optional: apply cockroach gel bait in targeted placements, away from the spray": {
             "scope": "interior",
@@ -3498,6 +3500,22 @@
           },
           "Apply growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft": {
             "scope": "interior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Gentrol Complete EC3"
+            ],
+            "completionApplicationMethod": "spot_treatment",
+            "labelRatePerGallon": {
+              "amount": 2.6,
+              "unit": "fl_oz",
+              "use": "German cockroaches, clean-out",
+              "epa": "89459-119",
+              "carrierGalPer1000": 1
+            }
+          },
+          "Backup growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft": {
+            "scope": "interior",
+            "backupFor": "Gentrol Complete EC3",
             "treatmentApplied": true,
             "catalogProductHints": [
               "Tekko Pro IGR"
@@ -3520,10 +3538,10 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Antapex WSG and Tekko Pro on every cleanout; gel bait and glue boards are optional. Never bait a sprayed surface. Growth regulator once: up to 6 months on roach nymphs (label), none at follow-up. Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not spray household sprays over treated cracks or wipe any gel bait placed; keep food sealed and confirm the 10-to-14-day follow-up.",
+        "notes": "Antapex WSG and Gentrol on every cleanout; no Gentrol, use Tekko Pro. Never both. Gel bait and glue boards are optional. Never bait a sprayed surface: Gentrol also carries a pyrethroid. Growth regulator once, none at follow-up: Gentrol lasts 3 to 4 months, Tekko Pro up to 6 (labels). Gentrol goes down again only after 21 days. Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not spray household sprays over treated cracks or wipe any gel bait placed; keep food sealed and confirm the 10-to-14-day follow-up.",
         "completionDefaultProducts": [
           "Atticus Antapex WSG",
-          "Tekko Pro IGR"
+          "Gentrol Complete EC3"
         ],
         "mixRates": [
           {
@@ -3544,7 +3562,23 @@
             "epa": "91234-401"
           },
           {
+            "product": "Gentrol Complete EC3",
+            "where": "Inside: cracks, crevices and spots",
+            "perGallon": {
+              "amount": 2.6,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "21 days between applications. Indoors only; add it to the tank last",
+            "epa": "89459-119"
+          },
+          {
             "product": "Tekko Pro IGR",
+            "condition": "Backup, when there is no Gentrol",
             "where": "Inside: cracks, crevices and spots",
             "perGallon": {
               "amount": 2,

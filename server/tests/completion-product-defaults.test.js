@@ -368,10 +368,11 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
 
   test('cockroach visit 1 carries the roach defaults with their interior protocol methods', () => {
     const cockroachVisit1 = realProtocols.cockroach.visits.find((v) => v.visit === 1);
-    expect(cockroachVisit1.completionDefaultProducts).toEqual(['Atticus Antapex WSG', 'Tekko Pro IGR']);
+    expect(cockroachVisit1.completionDefaultProducts).toEqual(['Atticus Antapex WSG', 'Gentrol Complete EC3']);
     expect(resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType: 'Cockroach Control Service' }).methodsByName)
       .toEqual({
         'atticus antapex wsg': 'spot_treatment',
+        'gentrol complete ec3': 'spot_treatment',
         'tekko pro igr': 'spot_treatment',
       });
   });
@@ -386,7 +387,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
       const result = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType });
       expect(result.programKey).toBe('cockroach');
       expect(result.matchedVisit.visit).toBe(1);
-      expect(result.names).toEqual(['Atticus Antapex WSG', 'Tekko Pro IGR']);
+      expect(result.names).toEqual(['Atticus Antapex WSG', 'Gentrol Complete EC3']);
     }
   });
 
@@ -444,7 +445,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     expect(result.programKey).toBe('cockroach');
     expect(result.matchedVisit.visit).toBe(1);
     expect(result.source).toBe('protocol_visit');
-    expect(result.names).toEqual(['Atticus Antapex WSG', 'Tekko Pro IGR']);
+    expect(result.names).toEqual(['Atticus Antapex WSG', 'Gentrol Complete EC3']);
   });
 
   test('mosquito: the barrier visits prefill PolyZone + Tekko Pro; source reduction and callbacks prefill nothing (owner 2026-11-25, D7)', () => {

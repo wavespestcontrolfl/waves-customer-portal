@@ -662,7 +662,8 @@ async function withCardUse(visits, conn) {
   const { cardKeyFor } = require('../reservice-pest-card');
   const services = new Map((await conn('services').whereIn('id', [...new Set(visits.map((v) => v.service_id).filter(Boolean))]).select('id', 'service_key', 'category')).map((s) => [s.id, s]));
   const addons = await addonsByVisit(visits.map((v) => v.id), conn);
-  const catalog = await loadCatalog(conn);
+  // Read without stock counts, so a product that is out is still planned and bought, not replaced by its card's backup.
+  const catalog = (await loadCatalog(conn)).map((product) => ({ ...product, inventory_on_hand: null }));
   const out = [];
   for (const v of visits) {
     const identity = identityOf(v, services.get(v.service_id));

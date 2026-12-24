@@ -67,6 +67,7 @@ const { getAreaRainfall } = require('./lawn-water-area');
 const { latestComparableGroupApplication, evaluateWaveGuardManagerApprovals } = require('./waveguard-approval-engine');
 const { fertilizerSafetyRules } = require('./lawn-fertilizer-safety');
 const { resolveProductIn, noProductSentence, governedRateFor, addOnKeyOfVisit } = require('./area-addon-governed-rate');
+const { planOnHand } = require('../utils/protocol-backup-product');
 const { labelUseRate, labelRateCarrier, labelRateHoldText, perGallonRate, normalizeEpa } = require('../utils/protocol-label-rate');
 const { previewText } = require('../utils/visit-notes');
 const { isConsultation } = require('./truck-kit');
@@ -1948,10 +1949,10 @@ function linesFromLineMeta(visit, catalog) {
       // Conditional when the line sits in the visit's secondary text OR is
       // phrased as a condition (isConditionalLine).
       const conditional = Boolean(raw && (secondary.includes(raw) || isConditionalLine(raw)));
-      lines.push({ raw, product, role: conditional ? 'conditional' : 'base', selected: !conditional, ...declaredTankRate(meta, meta.catalogProductHints, product) });
+      lines.push({ raw, product, role: conditional ? 'conditional' : 'base', selected: !conditional, backupFor: meta.backupFor, ...declaredTankRate(meta, meta.catalogProductHints, product) });
     }
   }
-  return lines;
+  return planOnHand(lines);
 }
 
 // A protocol line that hangs on a diagnosis or a judgement call — "if
@@ -2116,7 +2117,7 @@ const stockItem = (line) => {
   const stock = stockForLine(line);
   const outlookLow = lowReason(line.outlook, stock.inventory?.onHand, stock.inventory?.unit);
   const lowAt = Number(outlookLow ? line.outlook.lowAt : line.product.low_stock_threshold);
-  return { productId: String(line.product.id), name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), lowAt, ...stock };
+  return { productId: String(line.product.id), name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), lowAt, ...stock, short: stock.short && !line.backedUp };
 };
 
 // The identity of a card: the product AND, for a chemical area add-on riding a host visit, the add-on. It is the identity the
