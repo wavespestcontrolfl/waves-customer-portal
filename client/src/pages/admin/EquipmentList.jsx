@@ -2,6 +2,8 @@
 import { Fragment, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { MakerName } from "../../components/admin/BrandLogo";
+import ProductPhoto from "../../components/ProductPhoto";
+import PhotoEditor from "../../components/admin/PhotoEditor";
 import { Button, Card, Field, Select, cn } from "../../components/ui";
 import EquipmentListFilters, { matchesEquipmentSearch, vehicleLabel } from "./EquipmentListFilters";
 import { CountTab } from "./inventoryCompactHelpers";
@@ -97,7 +99,7 @@ function usageText(e) {
 }
 
 // One line per item, laid out as on Inventory; a tap opens the rest of what is stored, and Edit for the office.
-function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit }) {
+function EquipmentRow({ item: e, canEdit, saving, photoSpace, expanded, onToggle, onEdit, onPhoto, showToast }) {
   const attention = attentionText(e);
   const usage = usageText(e);
   const maker = [e.make, e.model].filter(Boolean).join(" ");
@@ -108,7 +110,9 @@ function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit }) 
   ].filter(([, value]) => value);
   return <li className="border-t border-zinc-200 first:border-t-0">
       <button type="button" aria-expanded={expanded} onClick={onToggle} className="u-focus-ring flex min-h-[64px] w-full items-center justify-between gap-3 border-0 bg-transparent px-3 py-2 text-left">
-        <span className="min-w-0 [overflow-wrap:anywhere]">
+        {/* The picture's space stays when this one has none, so the names line up. */}
+        {photoSpace && <span className="w-[40px] shrink-0"><ProductPhoto url={e.photoUrl} size={40} /></span>}
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           <span className="block text-16 font-semibold text-ink-primary">
             <MakerName of={e.make} product={e.name}>{e.name}</MakerName>
             {isGone(e) && <span className="font-medium text-ink-secondary"> · {e.status === "sold" ? "Sold" : "Retired"}</span>}
@@ -124,6 +128,7 @@ function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit }) 
         </span>
       </button>
       {expanded && <div className="px-3 pb-3">
+          {canEdit ? <PhotoEditor url={e.photoUrl} name={e.name} path={`/admin/equipment/equipment/${e.id}/photo`} showToast={showToast} onSaved={onPhoto} /> : <ProductPhoto url={e.photoUrl} size={72} />}
           <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-14">
             {facts.map(([label, value], index) => <Fragment key={index}><dt className="text-ink-secondary">{label}</dt><dd className="m-0 min-w-0 text-ink-primary [overflow-wrap:anywhere]">{value}</dd></Fragment>)}
           </dl>
@@ -133,7 +138,7 @@ function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit }) 
 }
 
 // The Assets list, laid out like Inventory's products. The row being edited holds its form.
-export default function EquipmentList({ items, vehicles, canEdit, saving, editingId, form, onEdit }) {
+export default function EquipmentList({ items, vehicles, canEdit, saving, editingId, form, onEdit, onPhoto, showToast }) {
   const [search, setSearch] = useState("");
   const [place, setPlace] = useState("all");
   const [vehicleFilter, setVehicleFilter] = useState("");
@@ -147,6 +152,7 @@ export default function EquipmentList({ items, vehicles, canEdit, saving, editin
   // Retired and sold rows show only to a search.
   const shown = e => (search.trim() || !isGone(e)) && tab.holds(e) && onTruck(e, truck) && matchesEquipmentSearch(e, search, ASSET_SEARCH_FIELDS);
   const rows = items.filter(e => e.id === editingId || shown(e)).sort((a, b) => listRank(a) - listRank(b));
+  const photoSpace = items.some(e => e.photoUrl);
   if (items.length === 0) return null;
   return <>
       <div className="inv-search-sticky">
@@ -167,7 +173,7 @@ export default function EquipmentList({ items, vehicles, canEdit, saving, editin
           <ul className="m-0 list-none p-0">
             {rows.map(e => e.id === editingId
               ? <li key={e.id} className="border-t border-zinc-200 first:border-t-0">{form}</li>
-              : <EquipmentRow key={e.id} item={e} canEdit={canEdit} saving={saving} expanded={expanded === e.id} onToggle={() => setExpanded(expanded === e.id ? null : e.id)} onEdit={() => onEdit(e)} />)}
+              : <EquipmentRow key={e.id} item={e} canEdit={canEdit} saving={saving} photoSpace={photoSpace} onPhoto={onPhoto} showToast={showToast} expanded={expanded === e.id} onToggle={() => setExpanded(expanded === e.id ? null : e.id)} onEdit={() => onEdit(e)} />)}
           </ul>
         </Card>}
     </>;

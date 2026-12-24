@@ -237,4 +237,22 @@ describe('the list reads like Inventory', () => {
     const put = fetch.mock.calls.find(([, options]) => options?.method === 'PUT');
     expect(JSON.parse(put[1].body).current_miles).toBe(62000);
   });
+
+  it('adds a photo to an opened item, and shows no picture space until one exists', async () => {
+    rows = [METER, DUSTER];
+    mountAssets();
+    const name = await screen.findByText(METER.name);
+    const row = name.closest('button');
+    expect(row.querySelector('.w-\\[40px\\]')).toBeNull();
+    fireEvent.click(row);
+    expect(screen.getByRole('button', { name: 'Add photo' })).toBeInTheDocument();
+    rows = [{ ...METER, photoUrl: 'https://signed.example/a' }, DUSTER];
+    fireEvent.change(screen.getByLabelText(`Photo of ${METER.name}`), { target: { files: [new File(['synthetic'], 'meter.jpg', { type: 'image/jpeg' })] } });
+    await screen.findByRole('button', { name: 'Replace photo' });
+    const [url, init] = fetch.mock.calls.find(([path]) => String(path).endsWith('/photo'));
+    expect(String(url)).toContain(`/admin/equipment/equipment/${METER.id}/photo`);
+    expect(init.body.get('photo').name).toBe('meter.jpg');
+    // The other name moves over with it, so the names line up.
+    expect(screen.getByText(DUSTER.name).closest('button').querySelector('.w-\\[40px\\]')).not.toBeNull();
+  });
 });
