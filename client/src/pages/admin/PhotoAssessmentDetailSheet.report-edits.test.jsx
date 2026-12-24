@@ -19,7 +19,7 @@ const detail = {
     hidden_findings: [],
     summary: "",
     summary_max: 1000,
-    findings: [{ name: "Drought stress", label: "Dry turf" }],
+    findings: [{ name: "Drought stress", label: "Dry turf", names: ["Drought stress"] }],
     unreleased: false,
     edited_at: null,
   },
