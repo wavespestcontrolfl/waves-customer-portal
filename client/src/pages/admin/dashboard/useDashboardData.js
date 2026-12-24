@@ -15,9 +15,7 @@ import { isBuyerViewPayload } from "./buyer-view-shape";
 // The section column also keeps unopened mobile analytics off the network: "key" is the Key numbers screen, and
 // "shared" feeds serve every report section. "all" is every report, so a feed only Key numbers reads stays out of it.
 const REQUESTS = [
-  ["alerts", "/admin/dashboard/alerts", "today"],
   ["today", "/admin/dashboard/today-completion", ["today", "key"]],
-  ["staleVisits", "/admin/command-center/stale-visits", "today"],
   ["kpis", "/admin/dashboard/core-kpis", "shared", true],
   ["buyerView", "/admin/dashboard/buyer-view", ["today", "cash", "key"]],
   ["opsScoreboard", "/admin/dashboard/ops-scoreboard", "today"],
@@ -59,15 +57,13 @@ const REQUESTS = [
   ["billing", "/admin/billing-health", "cash"],
   ["cashForecast", "/admin/dashboard/cash-runway", ["cash", "key"]],
 ];
-const OPERATIONAL_KEYS = new Set(["alerts", "today", "staleVisits"]);
+const OPERATIONAL_KEYS = new Set(["today"]);
 // A feed may only show data, and above all an empty backlog or a zero, after
 // a response with the container its card reads. A malformed 200 ({}) is
 // unavailable (retry), never a false "No estimates sent".
 const isRecord = (value) => !!value && typeof value === "object" && !Array.isArray(value);
 const REQUIRED_SHAPE = {
-  alerts: (value) => Array.isArray(value.alerts),
   kpiTargets: (value) => Array.isArray(value.targets),
-  staleVisits: (value) => Array.isArray(value.visits),
   today: (value) => typeof value.total === "number",
   opsScoreboard: (value) => isRecord(value.window),
   paidCallbacks: (value) => Array.isArray(value.items),

@@ -33,8 +33,9 @@ export function useTextBox({ photos, setPhotos, draft, sending, open = true, ...
   };
 }
 
-/** The box itself. `children` go between the photos and what Quick Links draws. */
-export default function TextBox({ box, id, label, inputClassName = "", onKeyDown, onFocus, onBlur, children }) {
+/** The box itself. `children` go between the photos and what Quick Links draws. `toolsOnTap`: a box that opens already
+ * written shows its buttons once tapped. `wordsOnly`: a set text whose send takes no photos or links: the mic alone. */
+export default function TextBox({ box, id, label, inputClassName = "", onKeyDown, onFocus, onBlur, toolsOnTap, wordsOnly, children }) {
   const { dict, tools, photos, photoTools, inputRef, draft, sending } = box;
   useAutoGrowTextarea(inputRef, draft, MESSAGE_BOX_MAX_HEIGHT);
   return (
@@ -48,8 +49,9 @@ export default function TextBox({ box, id, label, inputClassName = "", onKeyDown
         busy={tools.working || photoTools.uploading || photos.length > 0}
         onToggle={dict.dictation.toggle}
         attaching={sending || photoTools.uploading}
-        addAttachments={photoTools.addPhotos}
-        extra={tools.buttons}
+        addAttachments={wordsOnly ? undefined : photoTools.addPhotos}
+        extra={wordsOnly ? undefined : tools.buttons}
+        keepOpen={toolsOnTap ? false : undefined}
       >
         {(inUse) => (
           <Textarea

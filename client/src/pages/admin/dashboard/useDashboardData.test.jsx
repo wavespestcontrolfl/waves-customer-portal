@@ -13,8 +13,6 @@ const deferred = () => {
 };
 const response = (path) => {
   if (path === '/admin/kpi-targets') return { targets: [] };
-  if (path.endsWith('/alerts')) return { alerts: [] };
-  if (path.endsWith('/stale-visits')) return { visits: [] };
   if (path.endsWith('/today-completion')) return { total: 2, completed: 1 };
   if (path.endsWith('/ops-scoreboard')) return { window: { from: '2026-06-24', to: '2026-06-30' } };
   if (path.includes('/paid-callbacks')) return { items: [] };
@@ -64,15 +62,14 @@ describe('dashboard request recovery', () => {
     expect(result.current.values.kpiTargets).toEqual({ targets: [] });
   });
 
-  it('publishes overdue visits and completion while analytics is stalled', async () => {
+  it('publishes the day\'s completion while analytics is stalled', async () => {
     const stalled = deferred();
     adminFetch.mockImplementation((path) => path.includes('/service-mix') ? stalled.promise : Promise.resolve(response(path)));
     const { result } = renderHook(() => useDashboardData('all', 'period=mtd'));
-    await waitFor(() => expect(result.current.values.staleVisits).toEqual({ visits: [] }));
+    await waitFor(() => expect(result.current.values.today).toEqual({ total: 2, completed: 1 }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/dashboard/service-mix?period=mtd', expect.anything()));
-    expect(result.current.values.today.completed).toBe(1);
     expect(result.current.pending.mix).toBe(true);
-    expect(result.current.pending.staleVisits).toBe(false);
+    expect(result.current.pending.today).toBe(false);
   });
 
   it('treats a buyer view missing any container the row reads as unavailable, never as data', async () => {
@@ -87,7 +84,7 @@ describe('dashboard request recovery', () => {
     const { result, rerender } = renderHook(({ tab }) => useDashboardData(tab, 'period=mtd'), { initialProps: { tab: 'today' } });
     await waitFor(() => expect(result.current.refreshing).toBe(false));
     const paths = adminFetch.mock.calls.map(([path]) => path);
-    expect(paths).toHaveLength(13);
+    expect(paths).toHaveLength(11);
     expect(paths).toContain('/admin/dashboard/recurring-plans-bridge?months=12');
     expect(paths).toContain('/admin/dashboard/buyer-view');
     expect(paths).toContain('/admin/dashboard/ops-scoreboard');
@@ -98,7 +95,7 @@ describe('dashboard request recovery', () => {
     rerender({ tab: 'profit' });
     await waitFor(() => expect(result.current.values.ebitda).toBeTruthy());
     // Work and routes already loaded for the Today scorecard, so Profit does not ask for it again.
-    expect(adminFetch.mock.calls.slice(13).map(([path]) => path)).toEqual([
+    expect(adminFetch.mock.calls.slice(11).map(([path]) => path)).toEqual([
       '/admin/dashboard/service-mix?period=mtd',
       '/admin/dashboard/ebitda-bridge',
       '/admin/dashboard/office-cost-per-stop?months=12',
@@ -108,24 +105,24 @@ describe('dashboard request recovery', () => {
     ]);
     expect(result.current.values.kpis).toBe(retainedKpis);
     expect(adminFetch.mock.calls.some(([path]) => path.includes('/calls-by-source'))).toBe(false);
-    expect(result.current.values.staleVisits).toBeUndefined();
+    expect(result.current.values.today).toBeUndefined();
     rerender({ tab: 'today' });
-    expect(result.current.values.staleVisits).toEqual({ visits: [] });
-    expect(adminFetch).toHaveBeenCalledTimes(19);
+    expect(result.current.values.today).toEqual({ total: 2, completed: 1 });
+    expect(adminFetch).toHaveBeenCalledTimes(17);
     rerender({ tab: 'profit' });
     expect(result.current.values.ebitda).toBeTruthy();
     expect(result.current.values.kpis).toBe(retainedKpis);
-    expect(adminFetch).toHaveBeenCalledTimes(19);
+    expect(adminFetch).toHaveBeenCalledTimes(17);
   });
 
   it('refreshes a stale hidden section while reusing shared feeds refreshed more recently', async () => {
     let now = 2_000_000_000_000;
     vi.spyOn(Date, 'now').mockImplementation(() => now);
-    let alertLoads = 0;
+    let todayLoads = 0;
     adminFetch.mockImplementation(async (path) => {
-      if (path.endsWith('/alerts')) {
-        alertLoads += 1;
-        return { alerts: alertLoads === 1 ? [] : [{ id: 'new-alert' }] };
+      if (path.endsWith('/today-completion')) {
+        todayLoads += 1;
+        return { total: 2, completed: todayLoads };
       }
       return response(path);
     });
@@ -145,14 +142,12 @@ describe('dashboard request recovery', () => {
     now += 30 * 1000;
     rerender({ tab: 'today' });
 
-    expect(result.current.values.alerts).toEqual({ alerts: [] });
-    expect(result.current.pending.alerts).toBe(true);
+    expect(result.current.values.today).toEqual({ total: 2, completed: 1 });
+    expect(result.current.pending.today).toBe(true);
     expect(result.current.values.kpis).toBe(freshSharedKpis);
     await waitFor(() => expect(result.current.refreshing).toBe(false));
     expect(adminFetch.mock.calls.map(([path]) => path)).toEqual([
-      '/admin/dashboard/alerts',
       '/admin/dashboard/today-completion',
-      '/admin/command-center/stale-visits',
       '/admin/dashboard/buyer-view',
       '/admin/dashboard/ops-scoreboard',
       '/admin/dashboard-ops/paid-callbacks',
@@ -160,7 +155,7 @@ describe('dashboard request recovery', () => {
       '/admin/ads/capital-allocation?period=quarter',
       '/admin/dashboard/recurring-plans-bridge?months=12',
     ]);
-    expect(result.current.values.alerts).toEqual({ alerts: [{ id: 'new-alert' }] });
+    expect(result.current.values.today).toEqual({ total: 2, completed: 2 });
     expect(result.current.values.kpis).toBe(freshSharedKpis);
   });
 
@@ -205,9 +200,7 @@ describe('dashboard request recovery', () => {
     adminFetch.mockReturnValue(stalled.promise);
     const { unmount } = renderHook(() => useDashboardData('all', 'period=mtd'));
     expect(adminFetch).toHaveBeenCalledTimes(4);
-    expect(adminFetch.mock.calls.slice(0, 3).map(([path]) => path)).toEqual([
-      '/admin/dashboard/alerts', '/admin/dashboard/today-completion', '/admin/command-center/stale-visits',
-    ]);
+    expect(adminFetch.mock.calls[0][0]).toBe('/admin/dashboard/today-completion');
     const signals = adminFetch.mock.calls.map(([, options]) => options.signal);
     unmount();
     expect(signals.every((signal) => signal.aborted)).toBe(true);
@@ -218,33 +211,33 @@ describe('dashboard request recovery', () => {
   it('times out an unresponsive request and allows a successful retry', async () => {
     vi.useFakeTimers();
     const stalled = deferred();
-    adminFetch.mockImplementation((path) => path.endsWith('/stale-visits') ? stalled.promise : Promise.resolve(response(path)));
+    adminFetch.mockImplementation((path) => path.endsWith('/today-completion') ? stalled.promise : Promise.resolve(response(path)));
     const { result } = renderHook(() => useDashboardData('today', 'period=mtd'));
     await settle();
     await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
-    expect(result.current.errors.staleVisits.message).toMatch(/timed out/);
+    expect(result.current.errors.today.message).toMatch(/timed out/);
     expect(result.current.refreshing).toBe(false);
     adminFetch.mockImplementation(async (path) => response(path));
     await act(async () => result.current.refresh());
-    expect(result.current.errors.staleVisits).toBeNull();
-    expect(result.current.values.staleVisits).toEqual({ visits: [] });
+    expect(result.current.errors.today).toBeNull();
+    expect(result.current.values.today).toEqual({ total: 2, completed: 1 });
     expect(result.current.lastUpdated).not.toBeNull();
     // A provider which ignores abort cannot overwrite the successful retry.
-    await act(async () => stalled.resolve({ visits: [{ id: 'late' }] }));
-    expect(result.current.values.staleVisits.visits).toEqual([]);
+    await act(async () => stalled.resolve({ total: 9, completed: 9 }));
+    expect(result.current.values.today).toEqual({ total: 2, completed: 1 });
   });
 
-  it('retains the previous empty backlog but marks it stale when refresh fails', async () => {
+  it('retains the previous count but marks it stale when refresh fails', async () => {
     const { result } = renderHook(() => useDashboardData('today', 'period=mtd'));
     await waitFor(() => expect(result.current.refreshing).toBe(false));
     adminFetch.mockImplementation(async (path) => {
-      if (path.endsWith('/stale-visits')) throw new Error('Unavailable');
+      if (path.endsWith('/today-completion')) throw new Error('Unavailable');
       return response(path);
     });
     await act(async () => result.current.refresh());
-    expect(result.current.values.staleVisits).toEqual({ visits: [] });
-    expect(result.current.errors.staleVisits.message).toBe('Unavailable');
-    expect(result.current.pending.staleVisits).toBe(false);
+    expect(result.current.values.today).toEqual({ total: 2, completed: 1 });
+    expect(result.current.errors.today.message).toBe('Unavailable');
+    expect(result.current.pending.today).toBe(false);
   });
 
   it('rejects a root dashboard response without kpis, retains prior data, and recovers on refresh', async () => {
@@ -275,12 +268,12 @@ describe('dashboard request recovery', () => {
       initialProps: { period: 'period=mtd' },
     });
     await waitFor(() => expect(result.current.refreshing).toBe(false));
-    const retainedAlerts = result.current.values.alerts;
+    const retainedToday = result.current.values.today;
     adminFetch.mockClear();
 
     rerender({ period: 'period=qtd' });
 
-    expect(result.current.values.alerts).toBe(retainedAlerts);
+    expect(result.current.values.today).toBe(retainedToday);
     await waitFor(() => expect(result.current.refreshing).toBe(false));
     expect(adminFetch.mock.calls.map(([path]) => path)).toEqual([
       '/admin/dashboard/core-kpis?period=qtd',
@@ -292,7 +285,7 @@ describe('dashboard request recovery', () => {
       '/admin/dashboard/service-lines?period=qtd',
       '/admin/dashboard/service-mix?period=qtd',
     ]);
-    expect(result.current.values.alerts).toBe(retainedAlerts);
+    expect(result.current.values.today).toBe(retainedToday);
     expect(result.current.values.kpis.path).toContain('period=qtd');
   });
 
@@ -303,7 +296,7 @@ describe('dashboard request recovery', () => {
     adminFetch.mockImplementation((path) => {
       if (!switched) return oldCycle.promise;
       const changedPeriod = path.includes('period=qtd');
-      const operational = path.endsWith('/alerts') || path.endsWith('/today-completion') || path.endsWith('/stale-visits');
+      const operational = path.endsWith('/today-completion');
       if (changedPeriod || operational) {
         return newCycle.promise.then(() => (changedPeriod ? { path: 'new-period' } : response(path)));
       }
@@ -321,20 +314,18 @@ describe('dashboard request recovery', () => {
     expect(oldSignals.every((signal) => signal.aborted)).toBe(true);
     expect(adminFetch).toHaveBeenCalledTimes(8);
     expect(adminFetch.mock.calls.slice(4).map(([path]) => path)).toEqual([
-      '/admin/dashboard/alerts',
       '/admin/dashboard/today-completion',
-      '/admin/command-center/stale-visits',
       '/admin/dashboard/core-kpis?period=qtd',
+      '/admin/dashboard/revenue-by-city?period=qtd',
+      '/admin/dashboard/calls-by-source?period=qtd',
     ]);
-    expect(result.current.pending.alerts).toBe(true);
+    expect(result.current.pending.today).toBe(true);
 
     await act(async () => newCycle.resolve());
     await waitFor(() => expect(result.current.refreshing).toBe(false));
-    expect(adminFetch).toHaveBeenCalledTimes(45);
-    expect(adminFetch.mock.calls.slice(4, 15).map(([path]) => path)).toEqual([
-      '/admin/dashboard/alerts',
+    expect(adminFetch).toHaveBeenCalledTimes(43);
+    expect(adminFetch.mock.calls.slice(4, 13).map(([path]) => path)).toEqual([
       '/admin/dashboard/today-completion',
-      '/admin/command-center/stale-visits',
       '/admin/dashboard/core-kpis?period=qtd',
       '/admin/dashboard/revenue-by-city?period=qtd',
       '/admin/dashboard/calls-by-source?period=qtd',
@@ -345,14 +336,14 @@ describe('dashboard request recovery', () => {
       '/admin/dashboard/service-mix?period=qtd',
     ]);
     expect(result.current.values.kpis).toEqual({ path: 'new-period' });
-    expect(result.current.values.alerts).toEqual({ alerts: [] });
-    expect(result.current.pending.alerts).toBe(false);
+    expect(result.current.values.today).toEqual({ total: 2, completed: 1 });
+    expect(result.current.pending.today).toBe(false);
 
     await act(async () => oldCycle.resolve({
-      path: 'old-period', alerts: [{ id: 'late' }], visits: [{ id: 'late' }], total: 99,
+      path: 'old-period', total: 99, completed: 99,
     }));
     expect(result.current.values.kpis).toEqual({ path: 'new-period' });
-    expect(result.current.values.alerts).toEqual({ alerts: [] });
+    expect(result.current.values.today).toEqual({ total: 2, completed: 1 });
   });
 
   it('does not show old-period KPIs or accept late results after a period switch', async () => {
@@ -378,7 +369,7 @@ describe('dashboard request recovery', () => {
     expect(adminFetch).not.toHaveBeenCalled();
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     await act(async () => document.dispatchEvent(new Event('visibilitychange')));
-    expect(adminFetch).toHaveBeenCalledTimes(13);
+    expect(adminFetch).toHaveBeenCalledTimes(11);
   });
 
   it('refreshes a visible dashboard after one minute', async () => {
@@ -390,7 +381,7 @@ describe('dashboard request recovery', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(59999); });
     expect(adminFetch).not.toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(adminFetch).toHaveBeenCalledTimes(13);
+    expect(adminFetch).toHaveBeenCalledTimes(11);
     expect(result.current.refreshing).toBe(false);
   });
 
@@ -416,8 +407,6 @@ describe('dashboard request recovery', () => {
     adminFetch.mockResolvedValue({});
     const { result } = renderHook(() => useDashboardData('today', 'period=mtd'));
     await waitFor(() => expect(result.current.refreshing).toBe(false));
-    expect(result.current.errors.alerts).toBeInstanceOf(Error);
-    expect(result.current.errors.staleVisits).toBeInstanceOf(Error);
     expect(result.current.errors.today).toBeInstanceOf(Error);
     expect(result.current.lastUpdated).toBeNull();
   });

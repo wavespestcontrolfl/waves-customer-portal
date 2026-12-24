@@ -1,7 +1,6 @@
 import {
   Activity,
   Banknote,
-  Bell,
   BookMarked,
   BookOpen,
   Building2,
@@ -61,14 +60,6 @@ export const ADMIN_NAV_ITEMS = {
     keywords: ["home", "overview", "numbers"],
     // server/routes/admin-dashboard.js is requireAdmin — the page is a wall
     // of 403s for any other role. Technicians land on Schedule.
-    adminOnly: true,
-  },
-  alerts: {
-    id: "alerts",
-    path: "/admin/alerts",
-    label: "Alerts",
-    icon: Bell,
-    keywords: ["today", "board", "alerts", "inbox", "action queue", "notifications"],
     adminOnly: true,
   },
   // The technician field workspace (route, visits, tools) inside Waves Admin.
@@ -394,7 +385,7 @@ const FIELD_OPS_ITEM_IDS = [
 ];
 
 const NAV_SECTION_DEFINITIONS = [
-  { section: "Daily", itemIds: ["alerts", "schedule", "communications", "pipeline", "customers", "dashboard", "today"] },
+  { section: "Daily", itemIds: ["schedule", "communications", "pipeline", "customers", "dashboard", "today"] },
   { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
   { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
   { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
@@ -484,7 +475,7 @@ const WORKSPACE_GROUPS = [
     label: "Daily",
     icon: Calendar,
     alwaysOpen: true,
-    itemIds: ["alerts", "schedule", "communications", "pipeline", "customers", "dashboard"],
+    itemIds: ["schedule", "communications", "pipeline", "customers", "dashboard"],
     section: "Daily",
   },
   {
@@ -522,7 +513,7 @@ const WORKSPACE_GROUPS = [
 // Daily pages that are not tabs sit under Money and Field; Agents and Settings
 // are System links. Group ids are saved on each device, so they stay as they are.
 const MOBILE_BUSINESS_GROUPS = [
-  { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes"] },
+  { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "dashboard", "recovery", "payers", "banking", "taxes"] },
   { id: "fieldOps", label: "Field", icon: Wrench, itemIds: [...FIELD_OPS_ITEM_IDS] },
   { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
   { id: "team", label: "Company", icon: Users, itemIds: ["staff"] },

@@ -103,7 +103,7 @@ How: `buttons: { kind, items: [{ id, label, prompt?, args? }] }` in the spec, ke
 `id` is a slug; `label` is at most 32 characters; `prompt` is one sentence of at most 110 characters
 that the bell asks before it sends (give one to any step the bell cannot undo); `args` holds up to
 four short strings or numbers that the handler checks again at the tap. `composeAdminAlert` checks
-the shape and the section 3 tokens in labels and prompts. The Alerts page Feed shows the same buttons as the bell. The bell list serves a row's buttons as
+the shape and the section 3 tokens in labels and prompts. The bell list serves a row's buttons as
 `actions` (`{ id, label, prompt }`) to the admin role only, on open rows, while the kind's gate is
 on. A kind whose buttons depend on the record as it stands now gives its handler `visibleItems(rows)`:
 one read for that kind's rows on the page, answering which stored buttons each row serves (a row it
@@ -474,7 +474,15 @@ customer's message by this rule.
 | `may-cancel:` | the latest health score is at risk | the score recovers |
 | `card-expiring:` | an Auto Pay card expires within 7 days | the card is updated or no longer charged |
 | `customer-duplicate` (counted only) | possible duplicates wait | none are left |
+| `closeout-gap` (counted only) | a visit completed today is not closed out | it is closed out, or the day ends |
+| `plan-at-risk` (counted only) | a recurring account's next bill cannot be counted on | none are left |
+| `builder-warranty` (counted only) | a lead's builder warranty is ending | the window passes or the lead closes |
+| `lead-source` (counted only) | a lead this week has no source | the source is added, or the week passes |
+| `number-unknown` (counted only) | a number that is not set up rang today | it is set up, or the day ends |
+| `lawn-price` (counted only) | the lawn price check failed | the check passes |
 
+- The last six (`attention-bell-checks.js`) read the item `dashboard-alerts.js` computes. A count held through an outage
+  changes nothing.
 - The viewed, declined, expiring and may-cancel bells also clear once a person calls, texts or emails the customer
   (`attention_contacted`, `admin-alert-relevance.js`).
 - Done by hand stays done while the same work stands. Work that was settled and comes back rings again.
