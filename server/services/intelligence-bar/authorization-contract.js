@@ -176,6 +176,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('void_invoice');
 CURATED_PREVIEW_TOOL_NAMES.add('refund_payment');
 // charge_saved_card: its card lines come from its own preview (charge-card-tools.js cardLines). It takes money and sends a receipt.
 CURATED_PREVIEW_TOOL_NAMES.add('charge_saved_card');
+// apply_account_credit: its card lines come from its own preview (apply-credit-tools.js cardLines). It uses the customer's credit.
+CURATED_PREVIEW_TOOL_NAMES.add('apply_account_credit');
 // switch_visit_to_annual_prepay: its card lines come from its own preview (prepay-switch-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 // schedule_sms: its card lines come from its own preview (schedule-sms-tools.js cardLines): the exact text, who and when.
@@ -243,6 +245,7 @@ const BILLING_TOOL_NAMES = new Set([
   'cancel_payment_plan',
   'refund_payment',
   'charge_saved_card',
+  'apply_account_credit',
 ]);
 
 const ACTION_LABELS = {
@@ -282,6 +285,7 @@ const ACTION_LABELS = {
   void_invoice: 'Void an invoice (sends nothing)',
   refund_payment: 'Refund a payment to the customer',
   charge_saved_card: 'Charge a saved card or bank account',
+  apply_account_credit: 'Pay an invoice with account credit',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
   edit_invoice: 'Edit an invoice’s title, notes or due date (sends nothing)',
@@ -365,6 +369,8 @@ const OWN_CARD_LINES = {
   refund_payment: (p) => require('./refund-tools').cardLines(p),
   // The total, the method, the invoice, any credit, surcharge, billing dispute or payment plan.
   charge_saved_card: (p) => require('./charge-card-tools').cardLines(p),
+  // The credit used and left, the invoice, and everything that follows it becoming prepaid.
+  apply_account_credit: (p) => require('./apply-credit-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.
