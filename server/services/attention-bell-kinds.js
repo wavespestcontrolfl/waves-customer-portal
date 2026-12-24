@@ -17,7 +17,7 @@
 
 const db = require('../models/db');
 const { fitAction } = require('./admin-alert-names');
-const { callButtonField } = require('./alert-call-button');
+const { callButtons } = require('./alert-call-button');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
 
@@ -41,9 +41,11 @@ function priceLabel(row) {
 
 // One bell's words and record. `templates` take the person's or product's name, longest first (fitAction).
 function item({ id, area, name, templates, why, link, subject, doneWhen, customerId = null, refs = {} }) {
+  const call = callButtons({ customerId, ...refs });
   const spec = {
     area, severity: 'needs-you', who: 'person', action: fitAction(area, name, templates), why, link, subject, doneWhen,
-    ...callButtonField({ customerId, ...refs }),
+    // One tap calls (owner 2026-12-24: "no pop-ups. It's click to call"): no question first.
+    ...(call && { buttons: { ...call, items: call.items.map(({ prompt: _asked, ...button }) => button) } }),
   };
   return { id: String(id), spec, metadata: { ...(customerId ? { customerId } : {}), ...refs } };
 }

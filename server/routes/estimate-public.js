@@ -17254,7 +17254,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         link: `/admin/estimates?estimateId=${estimate.id}`,
         subject: { type: 'estimate', id: estimate.id },
         doneWhen: notificationPayload.adminDoneWhen || 'already_done',
-        who: 'person',
+        who: 'person', ...require('../services/alert-call-button').callButtonField({ customerId, estimateId: estimate.id }),
       }, { icon: '\u2705', bell: true, fyiRow: true, detail: notificationPayload.adminBody, metadata: { triggerKey: 'estimate_accepted', estimateId: estimate.id, customerId, invoiceId } });
       if (customerId) {
         await NotificationService.notifyCustomer(customerId, 'account', notificationPayload.customerTitle, notificationPayload.customerBody, {
