@@ -646,6 +646,7 @@ jobs:
             tests/estimate-acceptance-schedule-check.test.js \
             tests/intelligence-bar-apply-credit-postgres.test.js \
             tests/intelligence-bar-bill-to-postgres.test.js \
+            tests/intelligence-bar-invoice-amounts-postgres.test.js \
             tests/intelligence-bar-manual-sms-reservation-postgres.test.js \
             tests/intelligence-bar-multi-card-db.test.js \
             tests/intelligence-bar-property-access-postgres.test.js \

@@ -1,6 +1,6 @@
 // Autonomous weekly vendor price scan (price-scan lane). The piece that makes the
-// lane RUN by itself: pick the products job costing booked the most material cost for
-// over the last 12 months that have a SiteOne baseline, scan the public competitors
+// lane RUN by itself: pick the products we spent the most on over the last 12 months
+// (booked job cost or SiteOne invoices) that have a SiteOne baseline, scan the public competitors
 // we have adapters for (DoMyOwn / Solutions / Keystone) for a cheaper published
 // per-unit price, and stage ONE price-match draft for the SiteOne rep (Mark) in
 // /admin/price-match. Nothing is emailed — a human reviews + sends the draft.
@@ -16,6 +16,7 @@ const { createDraft } = require('./price-match-draft');
 const { selectAdapterKey, getAdapter } = require('./adapters/registry');
 const { quantityToOz } = require('./extract');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
+const { invoiceSpendByProduct } = require('./invoice-check');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
 
 // A pack size is only usable if it normalizes to oz — that's exactly what verifyMatch's
@@ -209,6 +210,14 @@ async function bookedSpendByProduct(db, productIds, { now = new Date() } = {}) {
   return spend;
 }
 
+// What a product ranks on: the larger of its booked job cost and its SiteOne invoice dollars over the last 12 months
+// (owner plan 2026-12-23: rank by invoice dollars, not only booked cost). The larger, not the sum: both count the same
+// purchase, once when it is bought and once when it is used.
+async function rankingSpendByProduct(db, productIds) {
+  const [booked, invoiced] = await Promise.all([bookedSpendByProduct(db, productIds), invoiceSpendByProduct(db)]);
+  return new Map(productIds.map((id) => [id, Math.max(booked.get(id) || 0, invoiced.get(id) || 0)]));
+}
+
 // Attach decrypted login credentials to the spec vendors that use a login adapter (Veseris).
 // Resolves each vendor's creds ONCE (cached by vendor_id). A vendor with no usable creds is
 // left without — base.js then skips it cleanly (login_required) rather than scraping a gated,
@@ -231,10 +240,10 @@ async function attachLoginCredentials(db, specs, deps = {}) {
 }
 
 // PURE: dedup baseline rows to one per product (caller orders by recency so the first
-// row per product wins), rank by booked spend (then SiteOne price), take the top
-// `limit`, and shape each into a scan spec. A product with no booked spend in the
+// row per product wins), rank by spend (then SiteOne price), take the top
+// `limit`, and shape each into a scan spec. A product with no spend in the
 // window is not scanned. `urlByProduct` is a Map of product_id -> Map(vendor_id -> url);
-// `spendByProduct` is a Map of product_id -> spend (bookedSpendByProduct).
+// `spendByProduct` is a Map of product_id -> spend (rankingSpendByProduct).
 function assembleScanSpecs(baselineRows, urlByProduct, { limit = DEFAULT_LIMIT, vendors = [], spendByProduct = new Map() } = {}) {
   const byProduct = new Map();
   for (const r of baselineRows || []) if (!byProduct.has(r.id)) byProduct.set(r.id, r);
@@ -270,7 +279,7 @@ async function selectScanProducts(db, { limit = DEFAULT_LIMIT, siteoneId, vendor
       .orderBy('so.last_checked_at', 'desc'); // most-recent SiteOne row wins the per-product dedup
 
     const ids = [...new Set(baselineRows.map((r) => r.id))];
-    const spendByProduct = await bookedSpendByProduct(db, ids);
+    const spendByProduct = await rankingSpendByProduct(db, ids);
     const vendorById = new Map((vendors || []).map((v) => [v.id, v]));
     const vendorIds = [...vendorById.keys()];
     const urlByProduct = new Map(); // product_id -> Map(vendor_id -> url)
@@ -561,6 +570,7 @@ module.exports = {
   assembleScanSpecs,
   toScanSpec,
   bookedSpendByProduct,
+  rankingSpendByProduct,
   SPEND_WINDOW_DAYS,
   opportunityToMatch,
   tallyBreakdown,

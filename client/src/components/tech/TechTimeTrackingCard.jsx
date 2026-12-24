@@ -57,7 +57,7 @@ function customerLabel(service) {
   return service?.customerName || service?.customer_name || 'next stop';
 }
 
-function hoursLabel(minutes) {
+export function hoursLabel(minutes) {
   const total = Math.round(Number(minutes) || 0);
   return total >= 60 ? `${Math.floor(total / 60)} h ${total % 60} m` : `${total} m`;
 }
@@ -72,7 +72,7 @@ function shiftLine({ clockedIn, onBreak, shiftStart, todaySummary }, nextStop) {
 // The truck's GPS sets the shift for a technician whose own truck is linked. `action`
 // is a step GPS cannot do for this person. `byHand` is the backup inside My hours, for
 // work GPS cannot see: a shop or supplier stop, or a tracker fault.
-function clockSteps({ clockedIn, truckTracksMe, truckClockOutActive, todaySummary }, nextStop, visitDone) {
+export function clockSteps({ clockedIn, truckTracksMe, truckClockOutActive, todaySummary }, nextStop, visitDone) {
   // GPS closes a shift only after a completed visit (truck-end-apply), so a shop or supplier day keeps the button.
   if (clockedIn && truckTracksMe && truckClockOutActive && (nextStop || visitDone)) return { note: 'Truck GPS ends it after your last stop.', action: null, byHand: 'out' };
   if (clockedIn) return { note: 'Clock out when your work day is done.', action: 'out', byHand: null };
@@ -102,7 +102,7 @@ function ClockButton({ step, busy, act, primary = false }) {
   );
 }
 
-function LegacyActiveTimers({ clockedIn, onBreak, currentJob, nextStop, disabled, act }) {
+export function LegacyActiveTimers({ clockedIn, onBreak, currentJob, nextStop, disabled, act }) {
   const nextStopIsCurrent = Boolean(currentJob && nextStop && String(currentJob.jobId) === String(nextStop.id));
   const showEndJob = clockedIn && !onBreak && Boolean(currentJob);
   return (
@@ -162,7 +162,8 @@ function ClockCard({ loading, status, load, feedback, ...body }) {
   );
 }
 
-export default function TechTimeTrackingCard({ nextStop, visitDone = false }) {
+// The shift as the server has it, and a punch. The card on Today and the line on Schedule (ClockLine) share it.
+export function useTimeClock() {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
@@ -189,7 +190,7 @@ export default function TechTimeTrackingCard({ nextStop, visitDone = false }) {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    // Window focus: the clock is a long-lived card on the Today page.
+    // Window focus: the clock is long-lived on Today and on Schedule.
     // A clock alert above the page can punch too, so its change is read here.
     window.addEventListener('focus', load);
     window.addEventListener('waves:time-clock-changed', load);
@@ -212,6 +213,11 @@ export default function TechTimeTrackingCard({ nextStop, visitDone = false }) {
     }
   };
 
+  return { status, loading, busy, feedback, act, load };
+}
+
+export default function TechTimeTrackingCard({ nextStop, visitDone = false }) {
+  const { status, loading, busy, feedback, act, load } = useTimeClock();
   const byHand = status ? clockSteps(status, nextStop, visitDone).byHand : null;
   return (
     <>

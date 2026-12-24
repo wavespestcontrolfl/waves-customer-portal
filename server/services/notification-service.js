@@ -13,6 +13,7 @@ function safeErrorSummary(err) {
 const { qualifyNotificationLink } = require('./notification-links');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { stampClaudeQueue, rescueClaudeFault, keepSentToClaude, isActivityOnlyClaudeQueue, SENT_TO_CLAUDE_CLASS } = require('./admin-alert-routing');
+const { alertLevel } = require('./admin-alert-levels');
 
 const CUSTOMER_PREFERENCE_KEYS = new Set([
   'appointment_confirmation',
@@ -522,6 +523,9 @@ function mergeRefreshMetadataByRing(existingMeta, metadata, shouldRing, { forceA
   return { ...existingMeta, ...rest };
 }
 
+// A quiet-list row (admin-alert-levels.js) is written already read, so nothing counts it or shows it as new.
+const listedAsRead = (metadata) => (metadata?.level === 'list' ? { read_at: new Date() } : {});
+
 // create()'s bell-policy drop (GATE_ADMIN_BELL_POLICY): no row, one log line and the muted record. Pulled out of
 // create() to keep its complexity down.
 async function silenceForBellPolicy({ category, title, metadata }) {
@@ -726,6 +730,7 @@ const NotificationService = {
         icon: icon || getCategoryIcon(category),
         link: link || null,
         metadata: rowMetadata ? JSON.stringify(rowMetadata) : null,
+        ...listedAsRead(rowMetadata),
       }).returning('*');
       return notif;
     } catch (err) {
@@ -741,6 +746,10 @@ const NotificationService = {
   // so the row is written exactly as without it. Only the banner reads it.
   async notifyAdmin(category, title, body, opts = {}) {
     const { bannerKind = null, ...writeOpts } = opts;
+    // Off or the quiet list (admin-alert-levels.js), for every admin alert alike.
+    const level = alertLevel({ dedupeKey: opts.dedupeKey, metadata: opts.metadata, bell: opts.bell });
+    if (level === 'off') return silenceForBellPolicy({ category, title, metadata: opts.metadata });
+    if (level === 'list') return this.writeAdmin(category, title, body, { ...writeOpts, bell: true, ringOnRefresh: false, metadata: { ...opts.metadata, level } });
     const written = await this.writeAdmin(category, title, body, bannerKind ? writeOpts : opts);
     require('./bell-banners').bannerAfterWrite(written, { metadata: bannerKind ? { ...opts.metadata, triggerKey: bannerKind } : opts.metadata, trx: opts.trx });
     return written;

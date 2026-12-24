@@ -122,4 +122,15 @@ describe('the shared snapshot', () => {
     await at(4, async () => { throw new Error('down'); });
     expect(build).toHaveBeenCalledTimes(3);
   });
+  test('a first build that failed is tried again at the next read', async () => {
+    const outlook = new Map();
+    const build = jest.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce(outlook);
+    const at = reader(build);
+    await at(0);
+    await flush();
+    expect(await at(1)).toBeNull();
+    await flush();
+    expect(await at(2)).toBe(outlook);
+    expect(build).toHaveBeenCalledTimes(2);
+  });
 });

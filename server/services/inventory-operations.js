@@ -93,12 +93,10 @@ async function notifyTechRestockAsk(trx, request, product, { actorName } = {}) {
 async function closeTechRestockAskBell(trx, requestId, resolution = 'Restock request handled') {
   if (!requestId) return;
   try {
-    await trx.transaction((sp) => require('./admin-alert-episodes').closeAdminAlertKeys(
-      sp,
-      [techRestockAskKey(requestId)],
-      'restock_request_closed',
-      { resolution },
-    ));
+    await trx.transaction(async (sp) => {
+      await require('./admin-alert-episodes').closeAdminAlertKeys(sp, [techRestockAskKey(requestId)], 'restock_request_closed', { resolution });
+      await require('./procurement/cart-stop').closeStoppedAlerts(sp, [requestId]);
+    });
   } catch (err) {
     require('./logger').error(`[inventory] tech restock ask bell close failed (non-blocking): ${err.message}`);
   }
@@ -1023,4 +1021,4 @@ module.exports = { previewStockAdjustment, adjustStock, attributeMovementTechnic
   previewRestockAction, updateRestockRequest, changeRestockCount, productIdentity, createCatalogProduct,
   lockCatalogCreate, findActiveProductByExactName, findAliasByNormalizedName, createProductAlias, stockShortfallKey,
   clearStockShortfallAlert, notifyUnverifiedStockArrival, unverifiedArrivalKey,
-  techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell, receiptStockAddedSince };
+  cleanAlertWord, firstNameOf, techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell, receiptStockAddedSince };

@@ -72,6 +72,7 @@
  * manual commission pay line for them.
  */
 const { readSalesPilotStart, OFFER_V11_EFFECTIVE_ON } = require('./dynamic-sales-ladder');
+const { lockLadderStartShared } = require('./payroll-lock');
 const { loadMilestonePlanEvents, syncMilestoneAutoRefunds, buildMilestoneEntries } = require('./payroll-commission-milestones');
 const { recordAuditEvent } = require('./audit-log');
 const { stackDocumentDiscounts } = require('./discount-stack');
@@ -148,6 +149,7 @@ function salesRateTermsSql(date, unverifiedNonRecurringSql = "e.accepted_service
 }
 
 async function addSales(trx, weekEnd) {
+  await lockLadderStartShared(trx);
   const start = await readSalesPilotStart(trx);
   const terms = salesRateTermsSql;
   const accepted = await trx.raw(`

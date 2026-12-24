@@ -1837,6 +1837,30 @@ function withSendConflictError(result) {
   return { ...result, error: result.error || result.reason || 'Invoice is held for review before sending' };
 }
 
+// An edit the update refuses, in the answer the page and the bar's preview both read.
+function sendInvoiceEditError(err, res, next) {
+  // Codex pre-push audit P1 (round 4 on PR #4655): the discount-stacking
+  // gate-divergence check (calculateUpdateFinancials) throws a plain
+  // isOperational/statusCode error, same shape POST / already surfaces —
+  // never matches the editability-guard message regex below, so it must
+  // be checked first or it would fall through to the generic next(err).
+  if (err?.isOperational && err.statusCode) {
+    return res.status(err.statusCode).json({ error: err.message, code: err.code });
+  }
+  // Editability guards (status race, live PaymentIntent, payment plan,
+  // annual prepay, deposit/account credit, applied-money/dispute fence)
+  // are operator-actionable conflicts, not server faults — surface them
+  // so the UI can toast the reason. "could not verify the" covers every
+  // fail-closed verify fence ("Could not verify the X — refusing to
+  // edit"): a transient read failure is a retry, not a server fault.
+  if (/can be edited|already started paying|annual prepay term|active payment plan|deposit credit|account credit applied|payment already applied|part payment on it|payment dispute|sending right now|just went out|saved-card charge|could not verify the/i.test(err.message)) {
+    return res.status(409).json({ error: err.message });
+  }
+  if (/Invalid line-item discount/i.test(err.message)) {
+    return res.status(400).json({ error: err.message });
+  }
+  next(err);
+}
 const invoiceUpdateHandler = async (req, res, next) => {
   try {
     if (await tryHandleChemicalHoldRelease(req, res)) return;
@@ -1867,27 +1891,7 @@ const invoiceUpdateHandler = async (req, res, next) => {
     if (!invoice) return res.status(404).json({ error: 'Not found' });
     res.json(invoice);
   } catch (err) {
-    // Codex pre-push audit P1 (round 4 on PR #4655): the discount-stacking
-    // gate-divergence check (calculateUpdateFinancials) throws a plain
-    // isOperational/statusCode error, same shape POST / already surfaces —
-    // never matches the editability-guard message regex below, so it must
-    // be checked first or it would fall through to the generic next(err).
-    if (err?.isOperational && err.statusCode) {
-      return res.status(err.statusCode).json({ error: err.message, code: err.code });
-    }
-    // Editability guards (status race, live PaymentIntent, payment plan,
-    // annual prepay, deposit/account credit, applied-money/dispute fence)
-    // are operator-actionable conflicts, not server faults — surface them
-    // so the UI can toast the reason. "could not verify the" covers every
-    // fail-closed verify fence ("Could not verify the X — refusing to
-    // edit"): a transient read failure is a retry, not a server fault.
-    if (/can be edited|already started paying|annual prepay term|active payment plan|deposit credit|account credit applied|payment already applied|part payment on it|payment dispute|sending right now|just went out|saved-card charge|could not verify the/i.test(err.message)) {
-      return res.status(409).json({ error: err.message });
-    }
-    if (/Invalid line-item discount/i.test(err.message)) {
-      return res.status(400).json({ error: err.message });
-    }
-    next(err);
+    sendInvoiceEditError(err, res, next);
   }
 };
 router.put('/:id', requireAdmin, invoiceUpdateHandler);
@@ -4495,6 +4499,16 @@ function barActorRequest(actor, extra) {
 function editInvoiceFromBar({ invoiceId, body, actor, expected }) {
   return runInvoiceHandler(invoiceUpdateHandler, barRequest(invoiceId, body, actor, barActorRequest(actor, { ibExpectedEdit: expected })));
 }
+// change_invoice_amounts' card: what the save above would produce, or its refusal. Nothing is written.
+function previewInvoiceEditFromBar({ invoiceId, body }) {
+  return runInvoiceHandler(async (req, res, next) => {
+    try {
+      res.json(await InvoiceService.update(req.params.id, req.body, { preview: true }));
+    } catch (err) {
+      sendInvoiceEditError(err, res, next);
+    }
+  }, barRequest(invoiceId, body));
+}
 function archiveInvoiceFromBar({ invoiceId, expected }) {
   return runInvoiceHandler(invoiceArchiveHandler, { params: { id: invoiceId }, body: {}, ibExpectedArchive: expected });
 }
@@ -4559,6 +4573,7 @@ function createInvoiceFromServiceFromBar({ body, approved }) {
 
 module.exports = router;
 module.exports.editInvoiceFromBar = editInvoiceFromBar;
+module.exports.previewInvoiceEditFromBar = previewInvoiceEditFromBar;
 module.exports.archiveInvoiceFromBar = archiveInvoiceFromBar;
 module.exports.unarchiveInvoiceFromBar = unarchiveInvoiceFromBar;
 module.exports.unvoidInvoiceFromBar = unvoidInvoiceFromBar;

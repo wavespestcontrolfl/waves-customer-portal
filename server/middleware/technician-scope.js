@@ -268,6 +268,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // stay admin-only.
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/waveguard-forecast\/[^/]+\/restock-request$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/restock-requests$/ },
+  // Ask for something that is not listed (owner 2026-12-23). The router pins it to the signed-in technician; answering is the office's.
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/item-asks$/ },
   // Truck check (docs/tool-inventory-tracker-scope.md): a
   // technician reads their own truck's kit and records a check of it. The
   // route resolves the truck from the login (the equipment row with category

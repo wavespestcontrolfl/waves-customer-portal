@@ -19,7 +19,7 @@
  *     { externalOrderNumber, amountCents, evidence, dryRun }
  *     One SiteOne order for all lines ({ vendorSku, quantity } = one line). A
  *     refusal over one item carries err.vendorSku. beforeSubmit(cents, what).
- *   quoteOrder({ lines, beforeSubmit }) → { totalCents, evidence }
+ *   quoteOrder({ lines, beforeSubmit }) → { totalCents, inStock, evidence }
  *     The same walk up to the review page. It can never click Place order,
  *     whatever the dry-run setting says: only place() sets run.buy.
  *   RefusedError (err.refuse) = parked, nothing submitted.
@@ -333,6 +333,7 @@ async function rowReading(row) {
     sku: String((await row.getAttribute('data-itemnumber').catch(() => '')) || '').trim(),
     entry: String((await row.getAttribute('data-cartentry').catch(() => '')) || '').trim(),
     requested: String((await row.getAttribute('data-requestedqty').catch(() => '')) || '').trim(),
+    stock: String((await row.getAttribute('data-homestoreqty').catch(() => '')) || '').trim(), // on hand at the branch (live 12-23)
     inputQty: await row.locator(SELECTORS.cartQtyInput).count().then(async (n) => {
       if (!n) return null;
       const el = row.locator(SELECTORS.cartQtyInput).nth(0);
@@ -623,6 +624,7 @@ async function verifyOwnRows(run) {
     // its place later is never adopted.
     const withOurItem = readings.filter((r) => r.sku === line.sku);
     if (withOurItem.length === 1 && !line.entry) line.entry = withOurItem[0].entry || null;
+    if (withOurItem.length === 1 && /^\d+(\.\d+)?$/.test(withOurItem[0].stock)) line.stock = Number(withOurItem[0].stock);
   }
   const good = readings.length === added.length && added.every((line) => readings.some((r) => holdsLine(line, r) && r.entry === (line.entry || '')));
   if (!good) throw new RefusedError('cart_mismatch', `SiteOne cart after add is not exactly ${added.map((line) => `${line.sku} x ${line.qty}`).join(', ')} (${readings.length} line(s))`, evidence);
@@ -635,8 +637,10 @@ async function addLine(run, line) {
     await checkProduct(run, line);
     await addToCart(run, line);
     await verifyOwnRows(run);
+    const short = run.lines.find((own) => own.added && own.stock < own.qty); // an earlier line too: its count was just read again
+    if (short) throw Object.assign(new RefusedError('not_available', `SiteOne has ${short.stock} of item ${short.sku} at this branch, ${short.qty} wanted`, run.evidence), { vendorSku: short.sku });
   } catch (err) {
-    if (err.refuse) err.vendorSku = line.sku;
+    if (err.refuse && !err.vendorSku) err.vendorSku = line.sku;
     throw err;
   }
 }
@@ -1036,7 +1040,8 @@ async function walk(run) {
   return clickPlaceOrder(run, bound);
 }
 
-const walkForQuote = async (run) => ({ totalCents: (await walkToReview(run)).totalCents, evidence: run.evidence });
+// `inStock`: how many of the lines SiteOne shows enough of at the branch (a line without a count is not one of them).
+const walkForQuote = async (run) => ({ totalCents: (await walkToReview(run)).totalCents, inStock: run.lines.filter((line) => line.stock >= line.qty).length, evidence: run.evidence });
 
 // ---- place() ----------------------------------------------------------------
 
@@ -1088,7 +1093,7 @@ async function drive(args, opts, steps, { dryRun }) {
   const gate = async (cents, what) => {
     checkPriceJump({ priceOnFileMicros, quantity: lines[0].qty, evidence }, cents, what); // before the cap check: a jump never reserves money
     let verdict;
-    try { verdict = await args.beforeSubmit(cents, what); } catch (e) { throw runLevel(`siteone cdp: cap check failed at the ${what}: ${String(e.message).slice(0, 120)}`); }
+    try { verdict = await args.beforeSubmit(cents, what); } catch (e) { throw Object.assign(runLevel(`siteone cdp: cap check failed at the ${what}: ${String(e.message).slice(0, 120)}`), e.switchChanged ? { switchChanged: true } : {}); }
     if (!verdict || verdict.ok !== true) throw new RefusedError(verdict?.reason || 'over_cap', verdict?.message || `cap check refused the ${what}`, evidence, cents);
   };
   const { browser, page } = await openPageInOwnerChrome(env, connect);

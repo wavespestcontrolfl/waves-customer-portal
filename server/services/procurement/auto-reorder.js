@@ -132,13 +132,10 @@ async function ringRestockBell({ notify, product, request }) {
   const oldTitle = `Restock: ${product.name} is low (${onHand} ${unit})`;
   const oldBody = `Reorder ${num(request.requested_quantity)} ${unit}${where} — order manually, then mark the restock request ordered.${link}`;
   const bellLink = '/admin/inventory?tab=restock';
-  // A cart order the portal will not place (tech-cart.js): asked for, not low.
-  const asked = request.source === 'cart_order';
-  const askedFor = meta.cart?.office ? [(n) => `order ${n} by hand`, (n) => `order ${n}`] : [(n) => `order ${n}, a tech needs it`, (n) => `order ${n}`];
   return raiserFor(notify)('system', {
     area: 'Inventory',
-    action: fitAction('Inventory', product.name, asked ? askedFor : [(n) => `restock ${n}, stock is low`, (n) => `restock ${n}`]),
-    why: `${asked ? 'The portal did not place this order' : 'Stock is low'}; order it manually, then mark the restock request ordered.`,
+    action: fitAction('Inventory', product.name, [(n) => `restock ${n}, stock is low`, (n) => `restock ${n}`]),
+    why: 'Stock is low; order it manually, then mark the restock request ordered.',
     severity: 'needs-you',
     link: bellLink,
     subject: { type: 'check', id: `auto-reorder:${request.id}` },
