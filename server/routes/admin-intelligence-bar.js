@@ -1074,6 +1074,13 @@ const PINNED_DISPLAY_BUILDERS = {
   staff_login: (params, preview) => (preview?.preview === true && preview.tool === 'staff_login'
     ? { person: preview.name, change: preview.action.replace('_', ' '), ...(preview.new_email ? { email: preview.new_email } : {}) }
     : null),
+  // price_store_order / buy_store_order: the card names the store and the money; every product rides the contract.
+  price_store_order: (params, preview) => (preview?.preview === true && preview.tool === 'price_store_order'
+    ? { store: preview.store, ...(preview.branch ? { branch: preview.branch } : {}), our_prices: preview.amount, buys: 'nothing' }
+    : null),
+  buy_store_order: (params, preview) => (preview?.preview === true && preview.tool === 'buy_store_order'
+    ? { store: preview.store, ...(preview.branch ? { branch: preview.branch } : {}), total: preview.amount }
+    : null),
   // send_payout / cancel_payout: the card names the money and the speed; the lines ride the contract.
   send_payout: (params, preview) => (preview?.preview === true && preview.tool === 'send_payout'
     ? { amount: preview.amount, speed: preview.speed, fee_estimate: preview.fee_estimate, left_after: preview.left_after }
@@ -1212,6 +1219,9 @@ const VERIFIED_VERSION_PARAMS = {
   send_payout: '_verified_payout_version',
   // staff_login binds the person, their login as it was, and the change.
   staff_login: '_verified_staff_login_version',
+  // price_store_order / buy_store_order bind the store, the branch, every line and the total.
+  price_store_order: '_verified_store_order_version',
+  buy_store_order: '_verified_store_order_version',
   cancel_payout: '_verified_payout_version',
   // switch_visit_to_annual_prepay binds the visit, the billing type and every figure the card showed (prepay-switch-tools.js _version).
   switch_visit_to_annual_prepay: '_verified_prepay_switch_version',
@@ -3843,6 +3853,7 @@ RULES:
 - En route: mark_en_route (when it is in your tools) marks ONE of today's visits En route behind a confirmation card, and tells the customer their technician is on the way. Look the visit up first; with more than one match, ask which.
 - Documents: send_contract (when it is in your tools) sends ONE document that already exists for a customer, or reminds them about it, behind a confirmation card. Call it without contract_id to see their open documents. If it isn't clear which one, ask. It can't make or change a document.
 - Staff logins: staff_login (when it is in your tools) adds a technician, changes the email someone signs in with, or turns a login off or back on, always on a confirmation card. An email address must be TYPED by the operator in the message that asks for it: if it was spoken, ask them to type the request. Never spell, guess or look one up. Pay, office access, PINs, Google sign-in and the owner's login are on the Staff page.
+- Ordering supplies: price_store_order then buy_store_order (when they are in your tools), each on its own confirmation card. The first asks the store for its total and buys nothing; the second buys at that total. Never say something was ordered when it was only priced or approved, and never pick a store or a branch. create_restock_request adds a product to the cart.
 - New documents: new_contract (when it is in your tools) fills in ONE new document for a customer and sends it, behind a confirmation card. Call it without a document to see which ones it can make. It answers with the blanks it needs: ask the operator for each one. NEVER fill in a price, date, term or name the operator didn't say. If they give a price and the document has no blank for one, tell them it won't show the price.
 - Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
