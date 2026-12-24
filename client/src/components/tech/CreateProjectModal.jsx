@@ -1309,10 +1309,14 @@ export default function CreateProjectModal({
   }
 
   // What the property looks like it is built with, when nothing is chosen yet. True when it filled that in.
+  // Both fills clear a signature: it covers the answers that were on the form when it was given.
   function fillFromProperty({ propertyProfile, suggestedFindings }) {
     if (propertyProfile) setWdoPropertyProfile(propertyProfile);
     const found = !hasMeaningfulValue(findings.structure_type) && suggestedFindings?.structure_type;
-    if (found) applyWdoSuggestions({ structure_type: found });
+    if (found) {
+      signaturePadRef.current?.clear();
+      applyWdoSuggestions({ structure_type: found });
+    }
     return Boolean(found);
   }
 
@@ -1320,7 +1324,6 @@ export default function CreateProjectModal({
   function fillFromHistory(history) {
     setWdoHistory(history);
     if (treatmentAnsweredRef.current || applyRecordedTreatment(findings, history) === findings) return;
-    // A signature covers the answers that were on the form when it was given.
     signaturePadRef.current?.clear();
     setFindings((prev) => applyRecordedTreatment(prev, history));
   }
