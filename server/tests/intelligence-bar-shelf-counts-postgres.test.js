@@ -316,6 +316,23 @@ jest.setTimeout(60000);
     expect((await preview({ said: 'plimsoll dust, two tubes' })).needs_answer[0].ask).toMatch(/isn't clear on file/);
     expect((await preview({ said: 'plimsoll dust, 6 pieces' })).lines[0]).toMatchObject({ after: 6 });
   });
+  test('a percentage says how full it is, unless it is the strength in the name', () => {
+    for (const words of ['Armada 50 WDG, 50% of a bag', 'Armada 50 WDG, fifty percent of a bag', 'a bag of Armada at 50%', 'Armada one bag, 50 percent full']) expect(readAmount(words, ['Armada 50 WDG'])).toHaveProperty('ask');
+    expect(readAmount('zorvex 9.1%, 2 jugs', ['Zorvex SC 9.1%'])).toMatchObject({ amount: 2, unit: 'container' });
+    expect(readAmount('zorvex 9.1%, 50% of a jug', ['Zorvex SC 9.1%'])).toHaveProperty('ask');
+  });
+  test('a word for a kind of product names none, and a count that may be the same product holds back the other', async () => {
+    expect(await preview({ said: 'gel, two tubes' })).toMatchObject({ code: 'invalid_input', error: expect.stringMatching(/names no product/) });
+    const card = await preview({ said: 'zorvex 1 jug' }, { said: 'quillrite wdg 2 bags on the shelf' }, { said: 'quillrite 1 bag in the shop' });
+    expect(card.lines.map((line) => line.product)).toEqual(['Zorvex 7.9 F']);
+    expect(card.needs_answer).toHaveLength(2);
+  });
+  test('an amount is rounded once, after it is converted, and a package unit nobody can hold is asked about', async () => {
+    await db('products_catalog').where({ id: ids.quillTl }).update({ inventory_on_hand: 1 });
+    expect((await preview({ said: 'quillrite TL, 1/3 gallon' })).lines[0]).toMatchObject({ after: 42.6667, entered: '0.33333 gal' });
+    await db('products_catalog').where({ id: ids.fresh }).update({ container_size: '25 gm' });
+    expect((await preview({ said: 'plimsoll dust, two tubes' })).needs_answer[0].ask).toMatch(/ounces, pounds or pieces/);
+  });
   test('a question makes no card', async () => {
     const { stockProposalTarget } = require('../services/intelligence-bar/procurement-tools');
     const card = await preview({ said: '2 jugs of zorvex' }, { said: '3 bags of fernbrook' });
