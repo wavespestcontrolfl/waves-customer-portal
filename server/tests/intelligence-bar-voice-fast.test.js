@@ -241,8 +241,13 @@ describe('off the route is no move', () => {
     'pull John Carver in Venice off my route for the 29th',
     'take John Carver in Venice off the schedule for the 29th',
     'remove John Carver in Venice from my calendar on the 29th',
+    'take John Carver in Venice off my pest control route for the 29th',
   ])('%s', async (words) => {
     expect(await check(words, { day: '2026-12-29' })).toMatchObject({ kind: 'full_bar', reason: 'off_the_route' });
+  });
+
+  test('also when the day is another one than the visit is on', async () => {
+    expect(await check('take John Carver in Venice off my pest control route for the 30th', { day: '2026-12-30' })).toMatchObject({ kind: 'full_bar', reason: 'off_the_route' });
   });
 
   test('a move to the day it is on already changes nothing, so it is no card', async () => {
@@ -258,4 +263,10 @@ test('"her garage code changed" beside the new code is no note', async () => {
   const words = "Tom Nguyen's garage code changed, it's 9035 now";
   const heard = { action: 'save_access', person: 'Tom Nguyen', garage_code: '9035', access_note: "Tom Nguyen's garage code changed" };
   expect((await check(words, heard)).toolUse.input).toEqual({ customer_id: 'tom', garage_code: '9035' });
+});
+
+test('how to get in stays a note beside a code', async () => {
+  const words = "Tom Nguyen's lockbox code is 4402, for entry it's the side gate";
+  const heard = { action: 'save_access', person: 'Tom Nguyen', lockbox_code: '4402', access_note: "for entry it's the side gate" };
+  expect((await check(words, heard)).toolUse.input).toEqual({ customer_id: 'tom', lockbox_code: '4402', access_notes: "for entry it's the side gate" });
 });
