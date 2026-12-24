@@ -3,7 +3,7 @@
 import '@testing-library/jest-dom/vitest';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ItemLookup from './InventoryItemLookup';
 import { ProductForm } from './inventoryCompactHelpers';
 
@@ -47,7 +47,11 @@ it('shows the record and fills the form only once it is picked', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Not this one' }));
   expect(form).toMatchObject({ lookupId: 'lookup-1', activeIngredient: '' });
   expect(form).not.toHaveProperty('epaRegNumber');
-  expect(sent()).toEqual([{ name: 'Taurus SC' }]);
+  // the wrong record: the number on the bottle still finds the right one
+  fireEvent.change(screen.getByLabelText('EPA number on the bottle'), { target: { value: '999999-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Look it up at EPA' }));
+  await waitFor(() => expect(sent()).toHaveLength(2));
+  expect(sent()).toEqual([{ name: 'Taurus SC' }, { name: 'Taurus SC', registration: '999999-1' }]);
 });
 
 it('another name drops the lookup, its EPA number and its ingredient', async () => {
@@ -88,7 +92,9 @@ it('closing the form drops the lookup, picked or still on its way', async () => 
   let arrive;
   fetch.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
   fireEvent.click(screen.getByRole('button', { name: 'Look it up at EPA' }));
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled(); // an early save would store "no EPA number"
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(form).not.toHaveProperty('lookingUp');
   await act(async () => arrive({ ok: true, status: 200, json: async () => ({ id: 'late', name: 'Taurus SC', candidates: [record()] }) }));
   expect(form).not.toHaveProperty('lookupId');
 });
@@ -101,4 +107,17 @@ it('a long ingredient list shows whole and is never cut to fit', async () => {
   expect(screen.getByText(/number Three of a mix 1.5%$/)).toBeInTheDocument();
   expect(screen.getByText(/Type the active ingredient below/)).toBeInTheDocument();
   expect(form.activeIngredient).toBe('');
+});
+
+it('after an error, another name starts without the old bottle number', async () => {
+  answer = { candidates: [] };
+  fetch.mockResolvedValue({ ok: false, status: 422, json: async () => ({ error: 'EPA has no active record' }) });
+  await look();
+  expect(await screen.findByText('EPA has no active record')).toBeInTheDocument();
+  expect(form).not.toHaveProperty('lookingUp');
+  fireEvent.change(screen.getByLabelText('EPA number on the bottle'), { target: { value: '53883-279' } });
+  fireEvent.change(screen.getByLabelText(/^Product name/), { target: { value: 'Demand CS' } });
+  expect(screen.queryByText('EPA has no active record')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Look it up at EPA' }));
+  expect(sent()[1]).toEqual({ name: 'Demand CS' });
 });

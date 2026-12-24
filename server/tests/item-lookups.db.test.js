@@ -14,7 +14,8 @@ const express = require('express');
 const epa = require('../services/epa-product-label');
 const { technicianMayReach } = require('../middleware/technician-scope');
 
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 
 test('a technician cannot reach a lookup', () => {
   expect(technicianMayReach('POST', '/api/admin/inventory/item-lookups')).toBe(false);
@@ -97,10 +98,10 @@ describeDb('a lookup for a new product', () => {
     expect((await post('/item-lookups', { name, registration: NUMBER })).status).toBe(502);
     epa.findEpaRegistrationByName.mockResolvedValueOnce({ status: 'ambiguous', registrations: [NUMBER, '999999-2'] });
     epa.epaFacts.mockRejectedValueOnce(epa.labelError('EPA document exceeds the supported size.'));
-    expect(await post('/item-lookups', { name })).toEqual({ status: 422, body: { error: `EPA has no readable record for ${NUMBER}. Check the number.` } });
-    expect(await kept()).toEqual(before);
+    expect(await post('/item-lookups', { name })).toEqual({ status: 422, body: { error: `EPA has no active record with a readable label for ${NUMBER}. Check the number.` } });
     epa.epaFacts.mockRejectedValueOnce(Object.assign(epa.labelError('Cancelled.'), { inactive: true }));
-    expect((await lookUp({ registration: NUMBER })).candidates).toEqual([]);
+    expect((await post('/item-lookups', { name, registration: NUMBER })).status).toBe(422);
+    expect(await kept()).toEqual(before);
   });
 
   test('a technician is refused', async () => {

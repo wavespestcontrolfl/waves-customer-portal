@@ -23,14 +23,13 @@ function registrationsFrom(found) {
   return found.registrations;
 }
 
-// One EPA record, or null when EPA itself says the number is no longer active. Anything else that cannot be read stops the
-// lookup, so it never shows as "not found" and never drops one of several records without a word.
+// One EPA record. A cancelled one, one with no label, or one that cannot be read stops the lookup and says which number, so
+// it never shows as "not found" and never drops one of several records without a word.
 async function readRecord(registration) {
   try {
     return await epaFacts(registration);
   } catch (err) {
-    if (err.inactive) return null;
-    if (err.statusCode === 422) throw refuse(422, `EPA has no readable record for ${registration}. Check the number.`);
+    if (err.statusCode === 422) throw refuse(422, `EPA has no active record with a readable label for ${registration}. Check the number.`);
     throw err;
   }
 }
@@ -38,7 +37,7 @@ async function readRecord(registration) {
 async function searchEpa(name, registration) {
   const found = registration ? { status: 'found', registration } : await findEpaRegistrationByName(name);
   if (found.status === 'unavailable') throw refuse(502, 'EPA did not answer. Try again in a minute.');
-  const candidates = (await Promise.all(registrationsFrom(found).map(readRecord))).filter(Boolean);
+  const candidates = await Promise.all(registrationsFrom(found).map(readRecord));
   return { reason: candidates.length ? null : found.reason || found.status, candidates };
 }
 

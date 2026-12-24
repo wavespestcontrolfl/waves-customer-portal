@@ -19,7 +19,7 @@ const ingredientText = (record) => record.ingredients.map(strength).join(", ");
 // A list too long for the field is never cut short: the person types it.
 const fits = (record) => ingredientText(record).length <= INGREDIENT_MAX;
 // The form without a lookup, and without the ingredient its picked record filled in. A retyped ingredient stays.
-const without = ({ lookupId, epaRegNumber, ...form }, candidates = []) => {
+const without = ({ lookupId, epaRegNumber, lookingUp, ...form }, candidates = []) => {
   const picked = candidates.find((record) => record.registration === epaRegNumber);
   return picked && ingredientText(picked) === form.activeIngredient ? { ...form, activeIngredient: "" } : form;
 };
@@ -44,14 +44,14 @@ function EpaRecord({ record, picked, onPick }) {
 export default function ItemLookup({ form, setForm }) {
   const name = form.name.replace(/\s+/g, " ").trim();
   const [number, setNumber] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [answer, setAnswer] = useState(null);
   // A lookup belongs to the name it was made for: another name drops it, and what it filled in.
   const found = answer?.name === name ? answer : null;
   useEffect(() => {
-    if (answer && !found) { setAnswer(null); setNumber(""); setForm((f) => without(f, answer.candidates)); }
+    if (answer && !found) { setAnswer(null); setForm((f) => without(f, answer.candidates)); }
   }, [answer, found, setForm]);
+  useEffect(() => { setNumber(""); setError(""); }, [name]);
   // Closing the form drops the lookup too: the draft is kept, and would come back with an EPA number nobody can see.
   const open = useRef(false);
   const last = useRef(null);
@@ -62,44 +62,43 @@ export default function ItemLookup({ form, setForm }) {
   }, [setForm]);
 
   const look = async () => {
-    setBusy(true);
     setError("");
+    setAnswer(null);
+    // Save waits for the answer (ProductForm): saved early, the product would be stored as having no EPA number.
+    setForm((f) => ({ ...without(f, answer?.candidates), lookingUp: true }));
     try {
-      const next = await adminFetch("/admin/inventory/item-lookups", { method: "POST", body: JSON.stringify({ name, ...(number.trim() && { registration: number.trim() }) }) });
+      const next = await adminFetch("/admin/inventory/item-lookups", { method: "POST", body: JSON.stringify({ name, ...(typed && { registration: typed }) }) });
       if (!open.current) return;
       setAnswer(next);
       setForm((f) => ({ ...without(f), lookupId: next.id }));
     } catch (err) {
+      if (!open.current) return;
       setError(err.message);
-    } finally {
-      setBusy(false);
+      setForm((f) => without(f));
     }
   };
   const pick = (record) => setForm((f) => (f.epaRegNumber === record.registration
     ? { ...without(f, found.candidates), lookupId: f.lookupId }
     : { ...f, epaRegNumber: record.registration, activeIngredient: fits(record) ? ingredientText(record) : "" }));
 
+  const unpicked = !form.epaRegNumber;
+  const typed = number.trim();
+  const canLook = Boolean(name) && !form.lookingUp && (typed ? EPA_NUMBER.test(typed) : !found);
   return (
     <div className="grid gap-2">
-      {found?.candidates.length > 0 && (
+      {found && (
         <ul className="m-0 list-none p-0" aria-label="EPA records">
           {found.candidates.map((record) => (
             <EpaRecord key={record.registration} record={record} picked={form.epaRegNumber === record.registration} onPick={() => pick(record)} />
           ))}
         </ul>
       )}
-      {found && !found.candidates.length && (
-        <>
-          <p role="status" className="m-0">Not found at EPA. {NOT_FOUND[found.reason]}</p>
-          <Field label="EPA number on the bottle"><Input value={number} placeholder="53883-279" onChange={(e) => setNumber(e.target.value)} /></Field>
-        </>
-      )}
+      {found?.reason && <p role="status" className="m-0">Not found at EPA. {NOT_FOUND[found.reason]}</p>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      {!found?.candidates.length && (
-        <Button variant="ghost" disabled={busy || !name || (Boolean(found) && !EPA_NUMBER.test(number.trim()))} onClick={look}>
-          {busy ? "Looking…" : "Look it up at EPA"}
-        </Button>
+      {unpicked && (found || error) && (
+        <Field label="EPA number on the bottle"><Input value={number} placeholder="53883-279" onChange={(e) => setNumber(e.target.value)} /></Field>
       )}
+      {unpicked && <Button variant="ghost" disabled={!canLook} onClick={look}>{form.lookingUp ? "Looking…" : "Look it up at EPA"}</Button>}
     </div>
   );
 }
