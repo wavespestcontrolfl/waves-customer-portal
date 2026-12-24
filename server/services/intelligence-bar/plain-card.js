@@ -10,7 +10,8 @@
  *
  * WARNINGS NEVER FOLD. A customer message, money, something that cannot be undone and a double booking always show
  * above the button. A tool's own words list in `says` what this card really said; whatever is not there is added here
- * from the contract, so new or changed words cannot lose one. Two rules for anyone adding words: promise "no text" only
+ * from the contract, so new or changed words cannot lose one. The contract's other sentences show too, unless COVERED
+ * says this tool's words already carry them. Two rules for anyone adding words: promise "no text" only
  * when the contract contacts nobody, and claim 'undo' unsaid only where the button plainly sends or books something.
  */
 
@@ -60,6 +61,21 @@ function laterVisits(plan) {
   return `${n} later visit${n === 1 ? ' moves' : 's move'} too, starting ${plainDay(next.to_date)} (was ${plainDay(next.from_date)}).`;
 }
 
+// The contract sentences a tool's own words already say, and record keeping that changes nothing for the operator.
+const COVERED = {
+  reschedule_appointment: /^(Move |Visit \d{4}|No customer text|Recurring plan:|Ends the active)/,
+  move_stops_to_day: /^Ends the active/,
+  quick_move: /^Visit \d{4}|^Technician: .*\(unchanged\)|: .+ → /,
+  create_appointment: /^(When:|Sets reminders|Booked for:|Service:)/,
+  update_customer: /^Customer:/,
+  cancel_appointment: /^(Cancel .* on |Runs the Dispatch cancel|Also cancels the linked)/,
+  create_invoice: /^It is not linked/,
+  send_invoice: /^(Invoice |No |Not )/,
+  schedule_sms: /^(It stays in|Queued for)/,
+};
+const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
+const LIVE = ['en_route', 'on_site'];
+
 // One builder per most-used card. Each reads only what the server resolved for this proposal.
 const WORDS = {
   move_stops_to_day({ preview, contract }) {
@@ -70,6 +86,7 @@ const WORDS = {
       title: `Move ${many} to ${plainDay(preview.would_move_to)}?`,
       rows: preview.stops.map((stop) => ({ label: [stop.customer, stop.city].filter(Boolean).join(', '), value: plainDay(stop.old_date) && `from ${plainDay(stop.old_date)}` })),
       lines: [silent && `No text goes to ${preview.stops.length === 1 ? 'the customer' : 'the customers'}.`],
+      warnings: [preview.stops.some((stop) => LIVE.includes(stop.status)) && `The technician is on the way to or at ${preview.stops.filter((stop) => LIVE.includes(stop.status)).map((stop) => stop.customer).join(', ')} now. Moving ends that work.`],
       button: `Move ${many}`, done: `${many} moved.`, not_done: 'Not moved.', says: silent ? ['contact'] : [],
     };
   },
@@ -117,8 +134,9 @@ const WORDS = {
     const notice = params.time_window ? `${first(name)} gets a booking confirmation by text or email, if they take them.` : silent;
     return {
       title: `Book ${name ? `a visit for ${name}` : 'this visit'}?`,
+      place: preview.pinned_property?.address || null,
       rows: [{ label: 'When', value: slot(params.scheduled_date, params.time_window) }, { label: 'Service', value: params.service_type }],
-      lines: [price && sentence(price.label), notice],
+      lines: [price && sentence(price.label), notice, contract.effects.some((e) => /^Sets reminders/.test(e.label)) && 'Reminders are set for 3 days and 1 day before.'],
       warnings: [busy && (other ? `${[other.customer, other.service, other.window].filter(Boolean).join(', ')} is already booked at this time. Both stay on the calendar.` : 'Another visit is already booked at this time. Both stay on the calendar.')],
       button: busy ? 'Book anyway' : 'Book visit',
       done: 'The visit is booked.', not_done: 'Not booked.', says: ['undo', busy && 'overlap', notice && 'contact', price && 'price'],
@@ -149,9 +167,9 @@ const WORDS = {
     const tells = preview.send_confirmation === true;
     return {
       title: `Cancel ${whose(preview.customer_name)} plan?`,
-      rows: [['Covers', 'scope'], ['Ends', 'effective'], ['Visits taken off', 'visits to pull'], ['First one off', 'next visit cancelled'], ['Plan level', 'tier'], ['Prepaid year', 'prepay'], ['Still owed', 'open balance']]
+      rows: [['Covers', 'scope'], ['Ends', 'effective'], ['Visits taken off', 'visits to pull'], ['First one off', 'next visit cancelled'], ['Plan level', 'tier'], ['Prepaid year', 'prepay'], ['Termite stations', 'termite stations'], ['Still owed', 'open balance']]
         .map(([name, key]) => ({ label: name, value: factOf(contract, key) })).filter((row) => row.value && row.value !== '0'),
-      lines: [!tells && `No message goes to ${who}.`],
+      lines: [!tells && `No message goes to ${who}.`, factOf(contract, 'waive late fee') === 'true' && 'Any late-cancel fee is waived.'],
       warnings: [tells && `${who} gets a message saying the plan is canceled (${factOf(contract, 'send confirmation') || 'text or email'}).`],
       button: 'Cancel plan', done: `${whose(preview.customer_name)} plan is canceled.`, not_done: 'Not canceled.', says: ['contact'],
     };
@@ -205,7 +223,9 @@ const WORDS = {
     return {
       title: `Send ${preview.customer_name} the ${preview.amount_due} bill?`,
       rows: [{ label: 'Bill', value: preview.invoice_number }],
-      lines: [preview.text, preview.email, ...contract.effects.filter((e) => e.kind === 'comms' && /reminder/i.test(e.label)).map((e) => sentence(e.label))],
+      lines: [preview.text, preview.email, ...contract.effects.filter((e) => e.kind === 'comms' && /reminder/i.test(e.label)).map((e) => sentence(e.label)),
+        // What the send also does: closes a visit, asks for a review, uses credit.
+        ...(preview.effects || []).filter((e) => !COVERED.send_invoice.test(e.text)).map((e) => sentence(e.text))],
       button: 'Send bill', done: 'The bill is sent.', not_done: 'Not sent.', says: ['contact', 'undo', 'money'],
     };
   },
@@ -233,6 +253,7 @@ function label(key) {
 // Any other card: its label as a question, then every line of the contract except record numbers and repeats.
 const isSentence = (text) => /^[A-Z\d$“"]/.test(text);
 const PLUMBING = /\b(hash|version|ids?|fingerprint)$|^(would (create|update|merge)|sends to customer|notif(y|ies) customers?|will text customers|status|lines|eligible)$/i;
+const WRITTEN = /\b(body|message|subject|text|reply)$|^notes?$/i; // words someone will read: shown exactly as they are
 const EMPTY = /^(none|no|nothing|false|unset|—|)( (→|->) (none|unset|—))?$/i;
 const MANY = 12;
 
@@ -240,12 +261,13 @@ const MANY = 12;
 function factsOf(contract, alreadySaid) {
   const spoken = [...alreadySaid, ...contract.effects.filter((e) => isSentence(e.label)).map((e) => e.label)].join('\n');
   return contract.effects.filter((e) => !isSentence(e.label) && e.label.includes(': '))
-    .map((e) => ({ kind: e.kind, key: e.label.slice(0, e.label.indexOf(': ')), value: noIds(e.label.slice(e.label.indexOf(': ') + 2)).trim() }))
+    .map((e) => ({ kind: e.kind, key: e.label.slice(0, e.label.indexOf(': ')), value: e.label.slice(e.label.indexOf(': ') + 2).trim() }))
+    .map((fact) => (WRITTEN.test(fact.key) ? fact : { ...fact, value: noIds(fact.value).trim() }))
     .filter(({ key, value }) => !PLUMBING.test(key) && !EMPTY.test(value) && !/[{}]/.test(value) && !(value.length > 3 && (spoken.includes(value) || spoken.includes(sentence(value)))))
     // The same words twice (a cut copy ends in an ellipsis) are said once.
     .filter((fact, n, all) => fact.value.length < 8 || !all.some((other, m) => m !== n && other.value.includes(fact.value.replace(/…$/, '')) && (other.value.length > fact.value.length || m < n)));
 }
-const asRow = (fact) => ({ label: label(fact.key), value: sentence(fact.value) });
+const asRow = (fact) => ({ label: label(fact.key), value: WRITTEN.test(fact.key) ? fact.value : sentence(fact.value) });
 
 /** One 'key: value' line of the contract in plain dates, or null. */
 function factOf(contract, key) {
@@ -273,6 +295,15 @@ function commonWords({ preview, contract }) {
   };
 }
 
+/** A message line with its record numbers cut, but never inside the quoted message itself. */
+const messageLine = (text) => text.replace(/^[^"“]*/, noIds);
+
+/** Contract sentences that a tool's own words did not cover. */
+function uncovered(contract, toolName) {
+  return contract.effects.filter((e) => ['operational', 'customer'].includes(e.kind) && isSentence(e.label) && !DOUBLE_BOOKED.test(e.label)
+    && !RECORD_KEEPING.test(e.label) && !COVERED[toolName]?.test(e.label)).map((e) => sentence(e.label));
+}
+
 // The warnings the words above did not say, from the contract itself. A message's own words are never reworded.
 function unsaid(contract, says) {
   const spoken = (kind) => contract.effects.filter((e) => e.kind === kind && isSentence(e.label) && !DOUBLE_BOOKED.test(e.label));
@@ -282,7 +313,7 @@ function unsaid(contract, says) {
     if (contract.notifies_customer) {
       warnings.push(contract.effects.some((e) => e.kind === 'comms' && /\bmay be (contacted|texted|emailed)\b/i.test(e.label)) ? 'The customer may get a message.' : 'The customer gets a message.');
     }
-    lines.push(...spoken('comms').filter((e) => !CONTACTED.test(e.label)).map((e) => noIds(e.label).replace(NO_ONE, '$1.')));
+    lines.push(...spoken('comms').filter((e) => !CONTACTED.test(e.label)).map((e) => messageLine(e.label).replace(NO_ONE, '$1.')));
   }
   if (!says.includes('money')) {
     lines.push(...spoken('billing').filter((e) => !(says.includes('price') && /^price/i.test(e.label))).map((e) => sentence(e.label)));
@@ -306,7 +337,7 @@ function plainCard({ toolName, params, preview, contract, place = null }) {
   const card = {
     ...said,
     rows: [...(said.rows || []).filter((row) => row && row.value != null), ...money.map(asRow)],
-    lines: tidy([...(said.lines || []), ...rest.lines]),
+    lines: tidy([...(said.lines || []), ...rest.lines, ...(words ? uncovered(contract, toolName) : [])]),
     warnings: tidy([...(said.warnings || []), ...rest.warnings]),
   };
   return Object.fromEntries(Object.entries(card).filter(([, value]) => value != null && value !== false && !(Array.isArray(value) && !value.length)));

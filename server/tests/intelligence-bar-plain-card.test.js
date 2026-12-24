@@ -91,6 +91,38 @@ test.each([['morning', '8 AM'], ['afternoon', '12 PM'], ['9 AM', '9 AM'], ['14',
   expect(plainCard({ toolName: 'reschedule_appointment', params: { ...params, new_time_window: asked }, preview, contract: contractOf() }).to).toBe(`Wed, Dec 30, ${shown}`);
 });
 
+test('booking for one of several properties shows which one', () => {
+  const card = plainCard({ toolName: 'create_appointment', params: { scheduled_date: '2026-12-30', time_window: '9 AM' }, preview: { pinned_customer: { name: 'Sam Rivera' }, pinned_property: { address: '1 Example Grove, Sarasota' } }, contract: contractOf({ notifies_customer: true }) });
+  expect(card.place).toBe('1 Example Grove, Sarasota');
+});
+
+test('sending a bill says what else the send does, and stays quiet about what it does not do', () => {
+  const effects = [{ kind: 'operational', text: 'Marks the visit on 2026-12-22 complete.' }, { kind: 'comms', text: 'A review request goes out tomorrow.' }, { kind: 'operational', text: 'No attachments.' }];
+  const contract = contractOf({ notifies_customer: true, effects: effects.map(({ kind, text }) => ({ kind, label: text })) });
+  const card = plainCard({ toolName: 'send_invoice', preview: { preview: true, customer_name: 'Sam Rivera', amount_due: '$117.00', invoice_number: 'TST-1', text: 'Text to Sam', effects }, contract });
+  expect(card.lines).toEqual(['Text to Sam', 'Marks the visit on Tue, Dec 22 complete.', 'A review request goes out tomorrow.']);
+});
+
+test('a contract sentence no words cover is still shown on a card with its own words', () => {
+  const contract = contractOf({ effects: [{ kind: 'operational', label: 'Also takes this visit off the shared route' }, { kind: 'operational', label: 'A reschedule audit entry is appended' }] });
+  for (const toolName of Object.keys(PREVIEWS)) {
+    const text = said(plainCard({ toolName, ...PREVIEWS[toolName], contract }));
+    expect(text).toMatch(/Also takes this visit off the shared route/);
+  }
+});
+
+test('moving a stop the technician is at now says so', () => {
+  const preview = { would_move_to: '2026-12-30', stops: [{ customer: 'Sam Rivera', old_date: '2026-12-29', status: 'on_site' }] };
+  expect(plainCard({ toolName: 'move_stops_to_day', preview, contract: contractOf() }).warnings.join()).toMatch(/at Sam Rivera now/);
+});
+
+test('words the customer will read are shown exactly as they go out', () => {
+  const body = 'See https://vendor.example/tickets/0b7b1c1e-1111-4222-8333-444455556666 by 2027-01-20 — thanks';
+  const text = `Text to Sam: "${body}"`;
+  expect(plainCard({ toolName: 'send_email_reply', preview: {}, contract: contractOf({ effects: [{ kind: 'comms', label: `body: ${body}` }] }) }).rows).toEqual([{ label: 'Body', value: body }]);
+  expect(plainCard({ toolName: 'other', preview: {}, contract: contractOf({ effects: [{ kind: 'comms', label: text }] }) }).lines).toContain(text);
+});
+
 test('money facts are never dropped from a tool with its own words', () => {
   const contract = contractOf({ effects: [{ kind: 'billing', label: 'late fee: $15.00' }] });
   expect(plainCard({ toolName: 'reschedule_appointment', ...PREVIEWS.reschedule_appointment, contract }).rows).toContainEqual({ label: 'Late fee', value: '$15.00' });
