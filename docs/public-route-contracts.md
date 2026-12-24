@@ -11734,6 +11734,8 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 
 **Intelligence Bar saved-card charge (`GATE_IB_CHARGE_SAVED_CARD`, owner 2026-12-24): no public route changes.** `POST /api/admin/invoices/:id/charge-card` keeps its guards, body, responses and status codes; its handler is now a named function so the Intelligence Bar can run the same code in process for the owner login. The new gate is read only by the Intelligence Bar.
 
+**Customer GPS visit times and their switch removed (owner 2026-12-23): no public route changes.** The switch in `server/config/feature-gates.js` had one reader, `server/services/visit-gps-proof.js`, which no route or job called. Both are deleted. Truck GPS stays staff-only.
+
 **Intelligence Bar apply account credit (`GATE_IB_APPLY_CREDIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/invoices/:id/apply-credit` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same registered handler in process for the owner login. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar change invoice amounts (`GATE_IB_INVOICE_AMOUNTS`, owner 2026-12-24): no public route changes.** `PUT /api/admin/invoices/:id` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same handler in process for the owner login. The new gate is read only by the Intelligence Bar.
