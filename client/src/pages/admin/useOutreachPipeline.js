@@ -8,8 +8,8 @@ const FILTERS = {
   winback: (c) => c.daysAgo >= 60 && c.askCount === 0,
 };
 
-// The Pipeline tab's rows. The page loads the 200 most recent customers; a
-// search also asks the server, so any eligible customer can be found.
+// The Pipeline tab's rows. The page loads every eligible customer (the server
+// stops at 1,000); a search also asks the server, so one past that is found.
 // `known` adds the found customers, so one stays open, selected and sendable
 // after the search text changes. Without a search only loaded rows are listed.
 export default function useOutreachPipeline({ customers, search, location, filter, load }) {

@@ -26,9 +26,6 @@ export default function ReviewCatchUpList() {
     <div className="space-y-3">
       <Card className="p-4 space-y-1">
         <h2 className="m-0 text-18 font-semibold">Never asked for a review: {list.customers.length}{list.more && '+'}</h2>
-        <p className="m-0 text-ui-body text-ink-secondary">
-          Served in the last {list.days} days, with no review on record. Some may have reviewed already: Google does not tell us who posted.
-        </p>
         {!canText && <p className="m-0 text-ui-body text-ink-secondary">Texting from this list is switched off.</p>}
       </Card>
       {list.customers.length > 0 && (

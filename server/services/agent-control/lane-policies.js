@@ -148,6 +148,9 @@ const LANE_RUNTIME = {
   // Call sound check (GATE_CALL_SOUND_CHECK): one Gemini listen per newly processed call recording; the answer is a note on the call.
   // offline: no second provider hears audio; a miss leaves the call without a note.
   call_sound_check: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification', expected_duration_ms: 30_000, stall_after_ms: 150_000, hard_timeout_ms: 150_000 },
+  // Bait stations planned from a county photo (GATE_STATION_AI_PLACEMENT): one Gemini batch call per home, answered within a day.
+  // offline: no second reader; a miss leaves the map blank and tells the office.
+  station_placement: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification' },
   call_commitments: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'structured_extraction' },
   // The hourly cron only verifies follow-ups (no model call); the model runs
   // per scored call and for the weekly recommendation — candidate-driven.

@@ -3,7 +3,7 @@
 **Decision:** On every service's Complete service sheet:
 
 - A bar says its own section's title at rest (Products, Tips, Blog post, Customize review text, Follow-up text). There is no title row above it, and its mic shows only while the bar is in use (`TapBar`). The visit note is one line that grows; its mic and a plus for photos show on tap.
-- Products are one line each with the amount. A tap opens that line's gallons or amount under it, one at a time; "Didn't use" takes it off (`ProductList`). Edit, Hide, "Used a different amount" and the feet-around-the-home buttons are gone: amounts come from the home's size, and one line says so only when no size is on file. A label, county or held line stays in sight whether or not its product is open.
+- Products are one line each with the amount. A tap opens that line's gallons or amount under it, one at a time; "Didn't use" takes it off (`ProductList`). Edit, Hide, "Used a different amount" and the feet-around-the-home buttons are gone: amounts come from the home's size. Only when no size is on file does one line say so, with the feet around the home to pick; the pick is saved for that home, so the next visit asks nothing. A label, county or held line stays in sight whether or not its product is open.
 - Stock says nothing here. Low stock never holds a visit, the office gets its alert, and Inventory lists what did not come off.
 - An open promise is a reminder near the top with nothing to tap. The sheet sends no promise marks, so the office settles a promise.
 - The completion text always goes, so its switch is gone. "Include payment link" stays.
