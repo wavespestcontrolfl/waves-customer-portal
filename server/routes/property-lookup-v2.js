@@ -348,12 +348,20 @@ function lookupCoalesceKey(address, options) {
   }
 }
 
+// County wall lengths are added per caller, after the shared (coalesced) lookup.
+async function performPropertyLookup(address, options = {}) {
+  const { totalBudgetMs, responseMarginMs } = getLookupTimingConfig();
+  const deadline = options.prioritizeAccuracy ? null : Date.now() + totalBudgetMs - responseMarginMs;
+  const result = await performSharedPropertyLookup(address, options);
+  return require('../services/property-lookup/termite-bait-walls').withTermiteBaitWalls(address, result, options, deadline);
+}
+
 // Thin wrapper: an uncaught throw anywhere after the 'pending' attempt
 // stamp would otherwise leave the row pending forever — indistinguishable
 // from a running lookup, silently undercounting the failure segments
 // (codex r9 P2). The wrapper stamps a terminal 'error' outcome and
 // rethrows; behavior toward callers is unchanged.
-async function performPropertyLookup(address, options = {}) {
+async function performSharedPropertyLookup(address, options = {}) {
   // Suite sizing is opt-in per caller AND dark behind its gate: gate off,
   // an opt-in caller gets exactly the ordinary lookup (same coalescing key
   // too), so the flip is the single on/off for the whole feature.
@@ -1236,7 +1244,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
   await applyLiveManateePixelTurf(result, { prefetch: pixelTurfPrefetch }); result.meta.lookupMs = Date.now() - t0;
 
   // ── STEP 5: Persist ── (fail-open; never caches a failed lookup)
-  let saved = false; if (persist) saved = Boolean(await saveLookup(address, result, attemptId)); attachDeferredManateePixelTurf(address, result, pixelTurfPrefetch, { saved, attemptId, attachPixelTurf: attachPixelTurfToCachedLookup, attachDiag: attachPixelTurfDiagToCachedLookup });
+  let saved = false; if (persist) saved = Boolean(await saveLookup(address, result, attemptId)); result.meta.attemptId = attemptId; attachDeferredManateePixelTurf(address, result, pixelTurfPrefetch, { saved, attemptId, attachPixelTurf: attachPixelTurfToCachedLookup, attachDiag: attachPixelTurfDiagToCachedLookup });
 
   // Finalize the attempt stamp with WHY this lookup resolved or didn't —
   // "no parcel" used to bucket incomplete addresses, geocode failures, new
@@ -1391,7 +1399,7 @@ async function buildResultFromCachedLookup(address, row, verifiedOverrides, t0, 
       timestamp: new Date().toISOString(),
       lookupMs: Date.now() - t0,
       cache: 'hit',
-      cachedAt: row.data_saved_at || row.updated_at || null,
+      cachedAt: row.data_saved_at || row.updated_at || null, attemptId: row.payload_attempt_id,
     },
   };
   const pixelReapplied = reapplyStoredManateePixelTurf(result);
@@ -6822,7 +6830,7 @@ function mergeAiAnalyses(providerResults) {
   if (confidences.length) {
     merged.confidenceScore = Math.round(confidences.reduce((sum, n) => sum + n, 0) / confidences.length);
   }
-  merged._sources = sorted.map((r) => r.provider);
+  merged._sources = sorted.map((r) => r.provider); merged._sharedWallCounts = sorted.map((r) => r.analysis?.sharedWallCount);
   merged.aiSources = merged._sources;
   for (const { provider, analysis } of sorted) {
     merged[`_${provider}Confidence`] = analysis?.confidenceScore || null;

@@ -207,7 +207,7 @@ const officePrices = () => new PriceRefusal(422, OFFICE_PRICES.error, { code: OF
 // nothing and is never counted, so an honest day (a price, a re-price, the save) spends one unit per new address.
 const DAILY_PAID_LOOKUPS = 30;
 
-async function lookupFor(req, address) {
+async function lookupFor(req, address, termiteBaitWalls) {
   const { performPropertyLookup } = require('../routes/property-lookup-v2');
   const { lookupOptionsFor } = require('./property-lookup/lookup-callers');
   const unavailable = (err) => {
@@ -217,7 +217,7 @@ async function lookupFor(req, address) {
   // The free read first: only a cache miss spends money.
   let cached;
   try {
-    cached = await performPropertyLookup(address, lookupOptionsFor('tech_estimate_tool', { cacheOnly: true, persist: false }));
+    cached = await performPropertyLookup(address, lookupOptionsFor('tech_estimate_tool', { cacheOnly: true, persist: false, termiteBaitWalls }));
   } catch (err) {
     throw unavailable(err);
   }
@@ -232,7 +232,7 @@ async function lookupFor(req, address) {
     throw new PriceRefusal(429, 'You reached today\'s limit of new address lookups. Ask the office to price this one.', { code: 'daily_limit' });
   }
   try {
-    return await performPropertyLookup(address, lookupOptionsFor('tech_estimate_tool', { prioritizeAccuracy: true }));
+    return await performPropertyLookup(address, lookupOptionsFor('tech_estimate_tool', { prioritizeAccuracy: true, termiteBaitWalls }));
   } catch (err) {
     throw unavailable(err);
   }
@@ -410,7 +410,7 @@ async function prepareQuote(req, body) {
     ? await Raises.loadActiveCustomerServiceKeys(db, subject, { failClosed: needsStrictActiveCheck, PriceRefusal })
     : new Set();
   if (needsStrictActiveCheck) Raises.assertNoRaiseOnActiveServices(priceRaises, activeKeys, PriceRefusal);
-  const lookup = await lookupFor(req, subject.address);
+  const lookup = await lookupFor(req, subject.address, keys.includes('TERMITE_BAIT'));
   assertCountyConfirmedHome(lookup, subject.address);
   const layered = layerFacts(lookup, facts, keys);
   const { buildEngineInput } = require('./estimator-engine/draft-builder');
