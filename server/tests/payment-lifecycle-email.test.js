@@ -42,6 +42,7 @@ let mockChangeEmailsGate = true;
 jest.mock('../config/feature-gates', () => ({
   isEnabled: (name) => (name === 'paymentMethodChangeEmails' ? mockChangeEmailsGate : false),
   gates: {},
+  refundTextLive: () => process.env.GATE_REFUND_TEXT === 'true',
 }));
 
 const db = require('../models/db');
@@ -835,7 +836,21 @@ describe('payment lifecycle email sender', () => {
     expect(JSON.stringify(payload)).not.toMatch(/pi_sensitive|re_sensitive|pm_/);
   });
 
-  test('skips refund notice for a payer-billed invoice payment (homeowner must not be emailed)', async () => {
+  test('the refund text is handed the same refund, and its failure never stops the email', async () => {
+    const queue = jest.spyOn(require('../services/refund-text'), 'queueRefundText').mockRejectedValue(new Error('down'));
+    setDbQueues({
+      payments: [chain({ first: payment({ refund_amount: '49.00' }) })],
+      payment_methods: [chain({ first: paymentMethod() })],
+      ...lifecycleQueues(),
+    });
+    await PaymentLifecycleEmail.sendRefundIssued({ customerId: 'cust-1', paymentId: 'pay-1', refundId: 're_1', refundAmount: '49.00', refundDate: '2026-05-20' });
+    expect(queue).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'cust-1', paymentId: 'pay-1', refundId: 're_1', amount: '49.00' }));
+    expect(EmailTemplates.sendTemplate).toHaveBeenCalledTimes(1);
+    queue.mockRestore();
+  });
+
+  test('skips refund notice for a payer-billed invoice payment (homeowner must not be emailed or texted)', async () => {
+    const queue = jest.spyOn(require('../services/refund-text'), 'queueRefundText');
     setDbQueues({
       payments: [chain({ first: payment({ invoice_id: 'inv-1' }) })],
       invoices: [chain({ first: invoice({ payer_id: 7 }) })],
@@ -849,6 +864,8 @@ describe('payment lifecycle email sender', () => {
     });
 
     expect(result).toMatchObject({ ok: false, skipped: true, reason: 'payer_billed' });
+    expect(queue).not.toHaveBeenCalled();
+    queue.mockRestore();
     expect(EmailTemplates.sendTemplate).not.toHaveBeenCalled();
   });
 
