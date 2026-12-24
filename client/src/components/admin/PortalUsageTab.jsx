@@ -7,6 +7,9 @@ import { tabTimingSummary } from "../../hooks/useMobileTabTiming";
 import React, { useEffect, useMemo, useState } from "react";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { ADMIN_NAV_ITEMS } from "../../config/adminNavigation";
+import { Exhibit } from "../dashboard/exhibits";
+import { Lollipops } from "../dashboard/Lollipops";
+import { usageTitle } from "../../lib/teamHeadlines";
 import {
   ActionFeedback,
   Button,
@@ -136,7 +139,6 @@ export default function PortalUsageTab({ canAdmin }) {
 
   const pages = data?.pages || [];
   const insights = useMemo(() => {
-    const regular = pages.slice(0, 3).map((page) => labelFor(page.pageKey));
     const opens = [...pages]
       .filter((page) => (page.sources?.load || 0) > 0)
       .sort((a, b) => (b.sources?.load || 0) - (a.sources?.load || 0))
@@ -149,18 +151,18 @@ export default function PortalUsageTab({ canAdmin }) {
       })
       .slice(0, 3)
       .map((page) => labelFor(page.pageKey));
-    return { regular, opens, buried };
+    return [
+      ["App opens land on:", opens],
+      ["Used often but not in the nav you tap:", buried],
+    ].filter(([, names]) => names.length > 0);
   }, [pages]);
+
+  // The server ranks pages by days used. The table below has the rest.
+  const mostUsed = pages.slice(0, 8).map((page) => ({ key: page.pageKey, label: labelFor(page.pageKey), days: page.activeDays }));
 
   return (
     <UiSurface className="space-y-5">
-      <div>
-        <h2 className="text-18 leading-[1.35] font-medium text-ink-primary">Portal usage</h2>
-        <p className="mt-1 max-w-2xl text-ui-body text-ink-secondary">
-          See how often staff open each page and how they get there.
-          The report tracks page names and navigation, without customer details.
-        </p>
-      </div>
+      <h2 className="text-18 leading-[1.35] font-medium text-ink-primary">Portal usage</h2>
 
       <PhoneTabTimings />
 
@@ -214,20 +216,19 @@ export default function PortalUsageTab({ canAdmin }) {
               : null}
           </p>
 
-          <Card>
-            <CardBody className="space-y-2">
-              <p><span className="font-medium">Most regular:</span> {insights.regular.join(", ")}</p>
-              {insights.opens.length > 0 && (
-                <p><span className="font-medium">App opens land on:</span> {insights.opens.join(", ")}</p>
-              )}
-              {insights.buried.length > 0 && (
-                <p>
-                  <span className="font-medium">Used often but not in the nav you tap:</span>{" "}
-                  {insights.buried.join(", ")} — candidates for a promotion to the dashboard or tab bar.
-                </p>
-              )}
-            </CardBody>
-          </Card>
+          <Exhibit title={usageTitle({ rows: mostUsed, days: data.windowDays, everyone: scope === "all" })}>
+            <Lollipops rows={mostUsed.map((row) => ({ key: row.key, label: row.label, value: row.days }))} max={data.windowDays} />
+          </Exhibit>
+
+          {insights.length > 0 && (
+            <Card>
+              <CardBody className="space-y-2">
+                {insights.map(([label, names]) => (
+                  <p key={label}><span className="font-medium">{label}</span> {names.join(", ")}</p>
+                ))}
+              </CardBody>
+            </Card>
+          )}
 
           <Card>
             <CardBody className="p-0">
@@ -260,11 +261,6 @@ export default function PortalUsageTab({ canAdmin }) {
               </Table>
             </CardBody>
           </Card>
-
-          <p className="max-w-2xl text-ui-body text-ink-secondary">
-            Ranked by days used, then views — regular daily pages float to the
-            top even when a one-off deep dive racks up more clicks.
-          </p>
         </>
       )}
     </UiSurface>

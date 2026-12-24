@@ -1,6 +1,8 @@
 // admin-ui-standard: v1
 import React from "react";
-import { Badge, Card, Table, TBody, TD, TH, THead, TR, cn } from "../../../components/ui";
+import { Exhibit } from "../../../components/dashboard/exhibits";
+import { agentsTitle } from "../../../lib/teamHeadlines";
+import { Badge, Table, TBody, TD, TH, THead, TR, cn } from "../../../components/ui";
 import { nf, pct, usd } from "./Metric";
 
 // The Overview's first screen: one row per product area with the window's
@@ -11,20 +13,32 @@ import { nf, pct, usd } from "./Metric";
 
 const WIDE = "hidden md:table-cell";
 // Number columns sit closer together on a phone, so an area name keeps one line beside three of them.
-const NUMBER = "px-2 last:pr-3 md:px-3";
+const NUMBER = "px-1.5 md:px-3";
+
+const errorRate = (area) => (area.okRate == null ? null : 1 - area.okRate);
+const perCall = (area) => (area.calls > 0 && area.estCostUsd != null ? area.estCostUsd / area.calls : null);
+const cents = (amount) => (amount == null || amount >= 1 ? usd(amount) : `${(amount * 100).toFixed(1)}¢`);
 
 function change(delta) {
   if (!delta) return null;
   return `${delta.calls > 0 ? "+" : ""}${nf.format(delta.calls)}`;
 }
 
+// A shaded cell is darker the higher its number is among the areas; red shades cost per call and errors.
 const COLUMNS = [
   { key: "lanes", label: "Lanes", className: WIDE, value: (a) => nf.format(a.lanes) },
-  { key: "calls", label: "Calls", value: (a) => nf.format(a.calls) },
+  { key: "calls", label: "Calls", shade: "var(--waves-sky)", amount: (a) => a.calls, value: (a) => nf.format(a.calls) },
   { key: "change", label: "Change", className: WIDE, value: (a) => change(a.deltaVsPrior) },
-  { key: "errors", label: "Errors", value: (a) => pct(a.okRate == null ? null : 1 - a.okRate) },
-  { key: "cost", label: "Cost", value: (a) => usd(a.estCostUsd) },
+  { key: "cost", label: "Cost", costed: true, shade: "var(--waves-sky)", amount: (a) => a.estCostUsd, value: (a) => usd(a.estCostUsd) },
+  { key: "each", label: "Per call", costed: true, shade: "var(--waves-ring-alert)", amount: perCall, value: (a) => cents(perCall(a)) },
+  { key: "errors", label: "Errors", shade: "var(--waves-ring-alert)", amount: errorRate, value: (a) => pct(errorRate(a)) },
 ];
+
+const shaded = (column, area, most) => {
+  const amount = column.shade && column.amount(area);
+  if (!amount || !most) return undefined;
+  return { backgroundColor: `color-mix(in srgb, ${column.shade} ${Math.round(4 + (amount / most) * 36)}%, transparent)` };
+};
 
 function AreaRow({ area, columns, onOpen }) {
   const attention = Object.values(area.attention || {}).some((count) => count > 0);
@@ -36,42 +50,54 @@ function AreaRow({ area, columns, onOpen }) {
           {area.label}
         </button>
         {attention ? (
-          <Badge tone="alert" dot className="ml-2 whitespace-nowrap">
+          <Badge tone="alert" dot className="whitespace-nowrap max-md:flex md:ml-2">
             Needs attention
           </Badge>
         ) : null}
       </TD>
-      {columns.map((c) => (
-        <TD key={c.key} align="right" nums className={cn("whitespace-nowrap", NUMBER, c.className)}>
-          {c.value(area) ?? "—"}
+      {columns.map((c, i) => (
+        <TD key={c.key} align="right" nums className={cn("relative whitespace-nowrap", NUMBER, c.className)}>
+          <span aria-hidden="true" className="waves-chart-pop absolute inset-px" style={{ ...shaded(c, area, c.most), animationDelay: `${i * 60}ms` }} />
+          <span className="relative">{c.value(area) ?? "—"}</span>
         </TD>
       ))}
     </TR>
   );
 }
 
+const headline = (areas, costed) => agentsTitle({
+  costed,
+  rows: areas.map((a) => ({
+    label: a.label, calls: a.calls, cost: a.estCostUsd || 0, perCall: perCall(a),
+    errorPct: Math.round((errorRate(a) || 0) * 100),
+  })),
+});
+
 // `costed` is false while cost tracking is off: the column is left out, never shown empty.
 export default function AreaBoard({ areas, costed, onOpen }) {
-  const columns = COLUMNS.filter((c) => costed || c.key !== "cost");
+  const columns = COLUMNS.filter((c) => costed || !c.costed)
+    .map((c) => ({ ...c, most: c.shade ? Math.max(0, ...areas.map((a) => c.amount(a) || 0)) : 0 }));
   return (
-    <Card className="overflow-hidden">
-      <Table aria-label="Product areas">
-        <THead>
-          <TR>
-            <TH scope="col">Area</TH>
-            {columns.map((c) => (
-              <TH key={c.key} scope="col" align="right" className={cn(NUMBER, c.className)}>
-                {c.label}
-              </TH>
+    <Exhibit title={headline(areas, costed)}>
+      <div className="max-md:-mx-4">
+        <Table aria-label="Product areas">
+          <THead>
+            <TR>
+              <TH scope="col">Area</TH>
+              {columns.map((c) => (
+                <TH key={c.key} scope="col" align="right" className={cn(NUMBER, c.className)}>
+                  {c.label}
+                </TH>
+              ))}
+            </TR>
+          </THead>
+          <TBody>
+            {areas.map((a) => (
+              <AreaRow key={a.key} area={a} columns={columns} onOpen={onOpen} />
             ))}
-          </TR>
-        </THead>
-        <TBody>
-          {areas.map((a) => (
-            <AreaRow key={a.key} area={a} columns={columns} onOpen={onOpen} />
-          ))}
-        </TBody>
-      </Table>
-    </Card>
+          </TBody>
+        </Table>
+      </div>
+    </Exhibit>
   );
 }

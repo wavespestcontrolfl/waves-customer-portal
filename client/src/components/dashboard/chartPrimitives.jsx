@@ -58,7 +58,7 @@ export function fmtMonth(ym) {
 // ─── Chart-card wrapper & Empty state ─────────────────────────────
 // Draws the marks inside, once, when they scroll into view. The numbers never wait
 // for it. Reduced motion, print and old browsers get the finished chart.
-function DrawIn({ children }) {
+export function DrawIn({ children }) {
   const ref = useRef(null);
   const [draw, setDraw] = useState(undefined);
   useLayoutEffect(() => {

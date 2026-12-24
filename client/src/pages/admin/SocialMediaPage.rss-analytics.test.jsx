@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 
@@ -146,7 +146,7 @@ describe("Analytics tab", () => {
     expect(await screen.findByText(/Analytics unavailable/)).toBeInTheDocument();
     expect(screen.queryByText("No analytics data yet")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.getByText("Platforms")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("No social posts failed")).toBeInTheDocument());
   });
 
   it("keeps the empty message for a successful empty response", async () => {
@@ -164,7 +164,7 @@ describe("Analytics tab", () => {
       }),
     });
     renderTab("analytics");
-    expect((await screen.findByText("Skipped")).closest("li")).toHaveTextContent("Skipped 1");
+    expect(await screen.findByText("1 skipped")).toBeInTheDocument();
   });
 
   it("shows every place we post week by week, including the ones with nothing yet", async () => {
@@ -202,12 +202,10 @@ describe("Analytics tab", () => {
       }),
     });
     renderTab("analytics");
-    expect(await screen.findByText("9 posts, 5 published (56%), 0.8 a week, most on Google Business")).toBeInTheDocument();
-    const platform = screen.getByText("Posted").closest("ul");
-    expect(within(platform).getAllByRole("listitem").map((part) => part.textContent)).toEqual(["Posted 5", "Failed 2", "Scheduled 1", "Draft 1"]);
+    expect(await screen.findByText("Google Business has all 2 failed posts")).toBeInTheDocument();
+    expect(screen.getByText("5 posted, 2 failed, 1 scheduled, 1 draft")).toBeInTheDocument();
     expect(screen.getByText("11/2/2026, 1 like, 2 comments")).toBeInTheDocument();
     expect(screen.getByText("Score 7")).toBeInTheDocument();
-    expect(screen.getByText("1 post with data. A like scores 1, a comment 3, a share 5.")).toBeInTheDocument();
     expect(screen.getByText("New post").closest("li")).not.toHaveTextContent(/like/);
   });
 
@@ -222,9 +220,9 @@ describe("Analytics tab", () => {
       "GET /admin/social-media/analytics": async () => response({ byPlatform: { gbp: { total: 5, success: 5 } }, summary: {} }),
     });
     renderTab("analytics");
-    const chart = (await screen.findByText("Posted")).closest("[data-chart-draw]");
+    const chart = (await screen.findByText("5 posted")).closest("[data-chart-draw]");
     expect(chart).toHaveAttribute("data-chart-draw", "wait");
-    expect(chart).toHaveTextContent("Posted 5");
+    expect(chart).toHaveTextContent("5 posted");
     act(() => reach());
     expect(chart).toHaveAttribute("data-chart-draw", "go");
   });
