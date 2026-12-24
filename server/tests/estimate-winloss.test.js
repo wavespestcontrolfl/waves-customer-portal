@@ -185,7 +185,7 @@ describe('winLossSlices', () => {
   });
 
   test('archived rows drop symmetrically — rates come from active rows only', async () => {
-    // PipelineAnalytics computes close-rate from non-archived rows because
+    // The close rate is computed from non-archived rows because
     // archived losses are never fetched; counting archived wins here would
     // inflate every win-rate slice.
     mockDbHandler = estimatesTable([
