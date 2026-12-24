@@ -13,8 +13,7 @@ export function socialHeadline(rows) {
 }
 
 export function usageHeadline({ rows, days, everyone }) {
-  const who = everyone ? "the team" : "you";
   const top = soleLeader(rows, (row) => row.days);
-  if (!top) return { figure: rows.length, line: `pages ${who} used most in ${days} days` };
-  return { figure: top.days, line: `of ${days} days ${who} used ${top.label}` };
+  const page = top ? top.label : `${everyone ? "its" : "your"} top pages`;
+  return { figure: Math.max(0, ...rows.map((row) => row.days)), line: `of ${days} days ${everyone ? "the team" : "you"} used ${page}` };
 }

@@ -16,6 +16,8 @@ describe("team headlines follow the numbers", () => {
     const rows = [{ label: "Schedule", days: 28 }, { label: "Messages", days: 27 }];
     expect(usageHeadline({ rows, days: 30 })).toEqual({ figure: 28, line: "of 30 days you used Schedule" });
     expect(usageHeadline({ rows, days: 30, everyone: true }).line).toBe("of 30 days the team used Schedule");
-    expect(usageHeadline({ rows: [rows[0], { label: "Leads", days: 28 }], days: 30 })).toEqual({ figure: 2, line: "pages you used most in 30 days" });
+    const tied = [rows[0], { label: "Leads", days: 28 }, { label: "Messages", days: 2 }];
+    expect(usageHeadline({ rows: tied, days: 30 })).toEqual({ figure: 28, line: "of 30 days you used your top pages" });
+    expect(usageHeadline({ rows: tied, days: 30, everyone: true }).line).toBe("of 30 days the team used its top pages");
   });
 });
