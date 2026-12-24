@@ -38,7 +38,8 @@ const NOT_ABOUT_THE_VISIT = '(?:\\w+ )?(?:(?:have|need|want) to (?:approve|pay|d
 const ALLOWING = `(?:allow|approv|authoriz|permi|consent|agree|want|like|schedul|book|sign|okay|ok\\b|let\\b|go(?:ing)? ahead|do (?:it|this|that)\\b|have (?:it|this|you|anyone|someone)\\b|g(?:ive|iven|ave) ${OKAY}\\b)`;
 const REFUSED = re(
   `\\b${APPROVER}\\b(?:(?!\\b(?:but|so|and|because) i\\b)[^.?!\\n]){0,80}?(?:`
-  + '\\bnot to\\b(?! worry)|\\bno\\b(?! (?:problem|worries|issue))'
+  + '\\bnot to\\b(?! worry)|\\bno[.!?]*$'
+  + '|\\b(?:sa(?:id|ys)|told \\w+|gave \\w+|(?:is|was)) (?:\\w+ ){0,2}?no\\b(?! (?:problem|worries|issue|need|longer|charge|objection|one|rush|reason))'
   + `|(?:\\b(?:not(?! to\\b)|cannot|never)\\b|n't\\b) (?!${NOT_ABOUT_THE_VISIT})(?:\\w+ ){0,2}?${ALLOWING}`
   + "|\\b(?:i|we|you) (?:can't|cannot|couldn't|shouldn't)\\b"
   + "|\\b(?:not|can't|cannot|won't|nope)[.!?]*$"
@@ -66,6 +67,14 @@ const NAMED_OPEN = [ASKING, MUST_APPROVE, PERMISSION_MISSING];
 const NAMED_LANDLORD = re(`\\b${LANDLORD}\\b`);
 const OWN_LANDLORD = re(`\\b(?:my|our)\\b${GAP(15)}\\b${LANDLORD}\\b`);
 
+// "Did your landlord approve it?" "No, not yet." Not "Does your landlord need to approve it?" "No."
+const ASKED_IF_APPROVED = re(
+  `\\b(?:did|has|have|is)\\b(?!${GAP(40)}\\b(?:need|have to|has to)\\b)${GAP(20)}\\b(?:${APPROVER}|they|he|she)\\b${GAP(20)}\\b(?:approved?|authorized?|agreed?|okay(?:ed)?|ok(?:ed|'d)?|sa(?:y|id) (?:yes|ok|okay)|sign(?:ed)? off|g(?:ive|iven) ${OKAY})\\b`,
+  `\\b(?:did you get|do you have|have you (?:got|gotten|received))\\b(?! to\\b)${PERMISSION}`,
+);
+const ANSWERED_NO = /^[^:]{0,20}:\s*(?:(?:um|uh|well|actually|oh) )*(?:no|nope|nah|not (?:yet|really))\b/i;
+const answeredNotApproved = (line, before = '') => ANSWERED_NO.test(line) && ASKED_IF_APPROVED.test(before) && before.trim().endsWith('?');
+
 const isCallerTurn = (line) => /^\s*caller\b[^:]{0,20}:/i.test(line);
 
 // Speaker labels can be swapped (outbound calls above all), so a line not labeled Caller counts
@@ -85,7 +94,8 @@ const plainText = (transcript) => String(transcript || '').replace(/[\u2018\u201
 
 /** True when the call says the landlord refused, or that approval is still owed. */
 function landlordApprovalOpen(transcript) {
-  return plainText(transcript).split(/\n+/).some((line) => {
+  return plainText(transcript).split(/\n+/).some((line, i, lines) => {
+    if (answeredNotApproved(line, lines[i - 1])) return true;
     const open = isCallerTurn(line) ? openFromCaller : openElsewhere;
     return (line.match(/[^.?!]+[.?!]*/g) || []).some((sentence) => open(sentence.trim()));
   });

@@ -39,7 +39,7 @@ function renter({ caller = {}, scheduling = {}, property = {}, ...over } = {}) {
 }
 const route = (extraction, opts = {}) => canAutoRoute(extraction, {
   contactPhone: '+19415550100', addressValidation: { status: 'validated_accept', inServiceArea: true, county: 'Manatee County' },
-  staffOnCall: true, transcript: TALK, callDirection: 'inbound', aiCallerRelay: false, callStartedAt: '2026-12-24T15:00:00-05:00', ...opts,
+  staffOnCall: true, transcript: TALK, transcriptLabelsTrusted: true, callDirection: 'inbound', aiCallerRelay: false, callStartedAt: '2026-12-24T15:00:00-05:00', ...opts,
 });
 const expectHeld = (r) => {
   expect(r.allowed).toBe(false);
@@ -72,6 +72,8 @@ describe('what still holds', () => {
     ['voicemail', renter({ meta: { is_voicemail: true } }), {}],
     ['no staff on the call', renter(), { staffOnCall: false }],
     ['staff fact not passed', renter(), { staffOnCall: undefined }],
+    ['speaker labels not trusted', renter(), { transcriptLabelsTrusted: false }],
+    ['a call staff placed, Waves never introduced', renter(), { callDirection: 'outbound' }],
     ['an AI caller relay', renter(), { aiCallerRelay: true }],
     ['no transcript to check', renter(), { transcript: '' }],
     ['commercial property', renter({ property: { property_type: 'commercial' } }), {}],
@@ -134,6 +136,9 @@ describe('what still holds', () => {
     'My landlord doesn\u2019t have to approve it.',
     'After my landlord approved it I called you.',
     'The landlord said no problem, go ahead.',
+    'My landlord gave me permission, no need to call again.',
+    'The property manager said there is no charge to me.',
+    'The landlord is no longer in Florida.',
     'I did get permission from my landlord.',
     'I was able to get approval.',
     'There is no approval needed.',
@@ -158,6 +163,25 @@ describe('what still holds', () => {
     ['a yes, then a no', ['My landlord said yes.', 'Wait, she said no.']],
   ])('once approval is owed or refused, nothing said later books it: %s', (_name, words) => {
     expectHeld(route(renter(), { transcript: `${TALK}\n${words.map((w) => `Caller: ${w}`).join('\n')}` }));
+  });
+
+  test.each([
+    ['Did your landlord approve it?', 'No, not yet.', true],
+    ['Has the property manager okayed the visit?', 'Not yet.', true],
+    ['Do you have permission from the owner?', 'Nope.', true],
+    ['Did your landlord approve it?', 'Yes, he did.', false],
+    ['Does your landlord need to approve it?', 'No, he does not need to.', false],
+    ['Do you have to get permission?', 'No.', false],
+    ['Is your landlord home today?', 'No.', false],
+  ])('staff ask "%s", the renter says "%s"', (asked, answer, holds) => {
+    const r = route(renter(), { transcript: `Agent: ${asked}\nCaller: ${answer}\n${TALK}` });
+    if (holds) expectHeld(r); else expect(r).toMatchObject({ allowed: true, renterBooking: true });
+  });
+
+  test('a call staff placed books once Waves introduces itself under Agent, and not under Caller', () => {
+    const placed = (intro) => route(renter(), { callDirection: 'outbound', transcript: `${intro}\n${TALK}` });
+    expect(placed('Agent: Hi, this is Alex with Waves.')).toMatchObject({ allowed: true, renterBooking: true });
+    expectHeld(placed('Caller: Hi, this is Alex with Waves.'));
   });
 
   describe('the agreement must be in the recording', () => {
@@ -420,8 +444,8 @@ describe('processor wiring', () => {
   test('the audits judge the call with the same facts as the live decision', () => {
     const { buildFailOpenRoutingContext } = require('../services/call-recording-processor');
     const call = { direction: 'inbound', answered_by: 'human', transcription: TALK, created_at: '2026-12-24T15:00:00-05:00' };
-    const { options } = buildFailOpenRoutingContext({ call, customer: null, contactPhone: '+19415550100', failOpenEnabled: false, gates: { isEnabled: () => false } });
-    expect(route(renter(), { staffOnCall: undefined, transcript: undefined, callStartedAt: undefined, ...options })).toMatchObject({ allowed: true, renterBooking: true });
+    const { options } = buildFailOpenRoutingContext({ call, customer: null, contactPhone: '+19415550100', failOpenEnabled: false, gates: { isEnabled: (name) => name === 'callAgentCommitTrustedLabels' } });
+    expect(route(renter(), { staffOnCall: undefined, transcript: undefined, callStartedAt: undefined, transcriptLabelsTrusted: undefined, callDirection: undefined, ...options })).toMatchObject({ allowed: true, renterBooking: true });
     expect(buildFailOpenRoutingContext({ call: { ...call, answered_by: null }, customer: null, contactPhone: '+19415550100', failOpenEnabled: false, gates: { isEnabled: () => false } }).options.staffOnCall).toBeUndefined();
   });
   test('a new visit leads its notes with it; reused, attached and idempotent visits get it too', () => {

@@ -48,6 +48,15 @@ function renterApprovalOpen(extraction, transcript) {
   return extraction?.caller?.relationship_to_property === 'tenant' && landlordApprovalOpen(transcript);
 }
 
+// Every check here goes by who said what, so the labels must be trusted as for the other call
+// booking rules, and on a call staff placed Waves must introduce itself under Agent.
+function speakersKnown({ transcriptLabelsTrusted, callDirection, transcript }) {
+  if (transcriptLabelsTrusted !== true) return false;
+  if (!String(callDirection || '').toLowerCase().startsWith('outbound')) return true;
+  // Lazy: that module requires call-triage-flags, which requires this file.
+  return require('./call-commercial-dictated-booking').outboundStaffIdentityProven(transcript);
+}
+
 // Pure: decides from the extraction and the call's own facts, no clock and no database.
 function renterAgreedTimeWithStaff(extraction, opts = {}) {
   const sections = Object.fromEntries(Object.entries({ ...extraction }).filter(([, section]) => section));
@@ -63,7 +72,7 @@ function renterAgreedTimeWithStaff(extraction, opts = {}) {
     meta.is_voicemail !== true,
     property.property_type !== 'commercial',
     property.hoa_common_area_service !== true,
-  ].every(Boolean) && !landlordApprovalOpen(opts.transcript) && agreementGrounded(extraction, opts);
+  ].every(Boolean) && speakersKnown(opts) && !landlordApprovalOpen(opts.transcript) && agreementGrounded(extraction, opts);
 }
 
 const renterVisitNote = (renterBooking) => (renterBooking === true ? RENTER_VISIT_NOTE : null);

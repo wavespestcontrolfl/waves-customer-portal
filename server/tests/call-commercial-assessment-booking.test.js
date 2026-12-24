@@ -521,9 +521,11 @@ describe('GATE_CALL_COMMERCIAL_ASSESSMENT_BOOKING: the processor predicate, the 
     ]) {
       expect(options).toEqual(expect.objectContaining(base));
       // The renter rule's facts (call-renter-booking.js) ride together, only when staff was on the call.
-      const { staffOnCall, transcript, callStartedAt, ...rest } = options;
+      const { staffOnCall, transcript, callStartedAt, callDirection, transcriptLabelsTrusted, ...rest } = options;
       expect(staffOnCall === true).toBe(transcript !== undefined);
       expect(staffOnCall === true).toBe(callStartedAt !== undefined);
+      expect(staffOnCall === true).toBe(callDirection !== undefined);
+      expect(staffOnCall === true).toBe(transcriptLabelsTrusted !== undefined);
       expect(Object.keys(rest).sort()).toEqual(Object.keys(base).sort());
     }
   });
