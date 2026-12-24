@@ -68,10 +68,7 @@ function ProductPicture({ productId }) {
   return url ? <ProductPhoto url={url} size={96} /> : <Icon of={Package} />;
 }
 
-const gearPicture = ({ key, photo }) => {
-  const url = photo || (key === 'flowzone_battery' ? '/brands/flowzone.jpg' : null);
-  return url ? <ProductPhoto url={url} size={96} /> : <Icon of={GEAR_ICONS[key] || Wrench} />;
-};
+const gearPicture = ({ key, photo }) => (photo ? <ProductPhoto url={photo} size={96} /> : <Icon of={GEAR_ICONS[key] || Wrench} />);
 // The evening before, a battery is something to charge.
 const gearName = ({ key, name }, later) => (later && CHARGED.has(key) ? `Charge the ${name}` : name);
 
