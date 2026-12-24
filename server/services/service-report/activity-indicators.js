@@ -1151,7 +1151,7 @@ function validateTypedFindings({ type, values, expectedType, enforceRequired = f
     if (value == null || value === '') continue;
     if (field.type === 'select' && Array.isArray(field.options) && field.options.length) {
       // A retired choice is no longer offered, but a phone still on the old screen may send it.
-      if (![...field.options, ...(field.retiredOptions || [])].includes(String(value))) {
+      if (![field.options, field.retiredOptions].flat().includes(String(value))) {
         errors.push(`Invalid value for ${field.key}: ${value}`);
       }
     }
