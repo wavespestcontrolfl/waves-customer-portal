@@ -87,8 +87,11 @@ const OUTCOMES = Object.freeze({
 });
 
 // An install's planned stations are new: the note has nothing to say about their condition, no card asks about them, and only a
-// completed visit installs them.
-const plannedView = (registry, outcomeId) => (registry.planned ? { known: outcomeId === 'completed', opensCard: false, asksNote: false } : null);
+// completed visit installs them. Each is sent as a new station where the map shows it: finishing the visit installs them.
+const plannedView = (registry, outcomeId) => (registry.planned ? {
+  known: outcomeId === 'completed', opensCard: false, asksNote: false,
+  entries: planEntries(registry.stations, registry.image).map((entry) => ({ ...entry, status: 'ok' })),
+} : null);
 
 // The station state for one visit, composed from the registry (the property's
 // stations), the note's read (a state machine) and the tech's marks. `enabled` is
@@ -123,19 +126,16 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
   const ready = active && !declined && !hold;
   const pinned = registry.stations.filter((station) => station.pinned);
   const plan = plannedView(registry, outcomeId);
-  const planned = plan != null;
   const viewOf = (status) => plan || READ_VIEW[status];
   const view = viewOf(read.status);
   // The stations are KNOWN: the note's read succeeded for this note, or the tech
   // checked them by hand. Everything asserted goes through this.
   const known = () => ready && viewOf(read.statusNow()).known;
-  const completeHold = () => (planned ? '' : outcome.hold(view.hold, checkedCount));
   const statuses = () => checkedStatuses(marks.marksRef.current, inspectionOnly);
   const checkedCount = Object.keys(checkedStatuses(marks.marks, inspectionOnly)).length;
   const roster = pinned.map((station) => ({ id: station.id, number: station.number }));
 
   const stationRead = ready && view.asksNote !== false ? {
-    roster,
     body: () => ({ stations: roster }),
     begin: (readNote) => read.send({ type: 'readStarted', note: readNote }),
     // Settles the read for the note it read; '' when it succeeded, else why not.
@@ -155,7 +155,7 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
 
   return {
     active,
-    planned,
+    planned: plan != null,
     program,
     state: registry.state,
     hold,
@@ -173,12 +173,12 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     // The card shows before a report exists when the read failed or was done by hand.
     cardOpen: active && view.opensCard,
     // Nothing to say on the report step: declined, or planned stations, which have their own card at the top of the visit.
-    silent: [declined, planned].includes(true),
+    silent: [declined, plan].some(Boolean),
     // What may happen now: Generate waits on the registry; Complete on the stations
     // being known, then on a consumption mark beside "None".
     gate: {
       generate: hold,
-      complete: (ready && completeHold()) || '',
+      complete: ([ready, !plan].every(Boolean) && outcome.hold(view.hold, checkedCount)) || '',
       conflict: (values) => (active && !declined ? rodentConsumptionHold({ program, statuses: marks.marks.statuses, values }) : null) || '',
     },
     stationRead,
@@ -188,17 +188,11 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     applyHeard: marks.applyHeard,
     // `termiteStations` as the full form sends it: an entry per pinned station, and
     // none while the stations are not known (never built from defaults).
-    // Planned stations are sent as new ones, each where the map shows it: finishing the visit installs them.
-    entries: () => {
-      if (!known()) return [];
-      return planned ? planEntries(registry.stations, registry.image).map((entry) => ({ ...entry, status: 'ok' })) : pinned.map((station) => stationCheckEntry(station.id, statuses()));
-    },
+    entries: () => (known() ? view.entries || pinned.map((station) => stationCheckEntry(station.id, statuses())) : []),
     // The tech's per-station statuses for the report writer, an exception each by
     // station number (an empty list: every station is OK; on an inspection only, the
     // stations checked, OK included); null while the stations are not known. Authoritative over what the note says.
-    currentChecks: () => (known()
-      ? pinned.filter((station) => statuses()[station.id]).map((station) => ({ number: station.number, status: statuses()[station.id] }))
-      : null),
+    currentChecks: () => (known() ? pinned.map(({ id, number }) => ({ number, status: statuses()[id] })).filter((check) => check.status) : null),
     tap: marks.tap,
     checkAll: marks.checkAll,
     flag: marks.flag,
@@ -207,8 +201,6 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     reloadRegistry: reload,
     rosterChanged,
     rosterEpoch,
-    // The ids the completion binds to (stationRosterSeen): the stations checked.
-    rosterIds: () => pinned.map((station) => station.id),
   };
 }
 
