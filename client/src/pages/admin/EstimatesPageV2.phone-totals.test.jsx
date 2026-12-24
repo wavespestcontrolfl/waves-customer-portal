@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Quote totals and the one row of lists, the same on a computer and a phone. Totals load only when opened.
+// Quote totals and the lists typed in the search box, the same on a computer and a phone. Totals load only when opened.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -84,6 +84,8 @@ async function renderList(width) {
   await screen.findByText("Fixture sent-1");
   return view;
 }
+const box = () => screen.getByRole("searchbox", { name: "Search estimates" });
+const type = (value) => fireEvent.change(box(), { target: { value } });
 const totals = () => within(screen.getByRole("region", { name: "Quote totals" }));
 const openTotals = () => fireEvent.click(totals().getByRole("button", { name: "Quote totals" }));
 const rowIds = (container) =>
@@ -106,34 +108,27 @@ it("shows the desktop's numbers on a phone, archived wins included", async () =>
   expect(totals().getByText("Source card")).toBeInTheDocument();
 });
 
-it.each([1440, 390])("shows the same eight lists at %ipx, which stay on screen while a list loads", async (width) => {
-  await renderList(width);
-  const row = () => within(screen.getByRole("group", { name: "Estimate list" })).getAllByRole("button");
-  expect(row().map((b) => b.textContent)).toEqual([
-    "All (4)", "Drafts (0)", "Call today (0)", "Awaiting (2)", "Reason (0)", "Won (2)", "Lost (1)", "Archived",
-  ]);
-  fireEvent.click(row()[6]);
-  expect(screen.getByText("Loading estimates…")).toBeInTheDocument();
-  expect(row()[6]).toHaveAttribute("aria-pressed", "true");
-  await screen.findByText("Fixture lost-1");
-  expect(screen.queryByText("Fixture sent-1")).toBeNull();
-});
-
-it.each([1440, 390])("the chart steps aside at %ipx while a search is typed", async (width) => {
-  await renderList(width);
-  const search = (value) => fireEvent.change(screen.getByRole("searchbox", { name: "Search estimates" }), { target: { value } });
+it.each([1440, 390])("finds a list, a period and an order by typing at %ipx, with no row of buttons", async (width) => {
+  const { container } = await renderList(width);
+  expect(screen.queryByRole("group", { name: "Estimate list" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(All|Drafts|Awaiting|Won|Lost|Archived|Date|Sort)\b/ })).toBeNull();
+  const inOrder = () => Array.from(container.querySelectorAll("[data-estimate-id]")).map((n) => n.getAttribute("data-estimate-id"));
   expect(screen.getByText("Results chart")).toBeVisible();
-  search("won");
+  type("lost");
   expect(screen.getByText("Results chart")).not.toBeVisible();
-  search("");
+  expect(rowIds(container)).toEqual(["lost-1"]);
+  type("awaiting");
+  expect(rowIds(container)).toEqual(["sent-1", "sent-2"]);
+  type("sent today");
+  expect(rowIds(container)).toEqual(["sent-1"]);
+  type("oldest");
+  expect(inOrder()).toEqual(["lost-1", "sent-2", "won-1", "sent-1"]);
+  type("highest");
+  expect(inOrder()[0]).toBe("won-1");
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(inOrder()).toEqual(["sent-1", "won-1", "sent-2", "lost-1"]);
+  expect(box()).toHaveValue("");
   expect(screen.getByText("Results chart")).toBeVisible();
-});
-
-it("(mobile) the highest amount comes first whatever day it was made", async () => {
-  const { container } = await renderList(390);
-  fireEvent.click(screen.getByRole("button", { name: "Sort: Newest" }));
-  fireEvent.click(await screen.findByRole("button", { name: /high → low/ }));
-  expect(container.querySelector("[data-estimate-id]")).toHaveAttribute("data-estimate-id", "won-1");
 });
 
 it.each([1440, 390])("loads the totals only when they are opened at %ipx", async (width) => {
@@ -145,29 +140,28 @@ it.each([1440, 390])("loads the totals only when they are opened at %ipx", async
   expect(archivedWinReads).toBe(2);
 });
 
-it("the Won tile, the Won chip and the Won list agree, archived wins included; All leaves them out", async () => {
+it("the Won tile types Won, which finds the wins it counted, archived ones included; the open list leaves those out", async () => {
   const { container } = await renderList(390);
   expect(rowIds(container)).toEqual(["lost-1", "sent-1", "sent-2", "won-1"]);
-  expect(screen.getByRole("button", { name: "All (4)" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Won (2)" })).toBeInTheDocument();
   openTotals();
   await totals().findByText("Pipeline value");
   const wonTile = totals().getByRole("button", { name: /^Won / });
   expect(within(wonTile).getByText("2")).toBeInTheDocument();
   fireEvent.click(wonTile);
   await waitFor(() => expect(rowIds(container)).toEqual(["won-1", "won-old"]));
+  expect(box()).toHaveValue("Won");
 });
 
 it("keeps the same totals while the phone list shows Archived", async () => {
   const { container } = await renderList(390);
-  fireEvent.click(screen.getByRole("button", { name: /^Archived/ }));
+  type("archived");
   await waitFor(() => expect(rowIds(container)).toEqual(["won-old"]));
   openTotals();
   await totals().findByText("Pipeline value");
   expect(cards(totals())[0]).toContain("2 open");
 });
 
-it("(desktop) a tile outside the row is named, with a way back", async () => {
+it("(desktop) a tile is named, with a way back", async () => {
   const { container } = await renderList(1440);
   openTotals();
   await totals().findByText("Pipeline value");
@@ -178,10 +172,9 @@ it("(desktop) a tile outside the row is named, with a way back", async () => {
   await waitFor(() => expect(rowIds(container)).toHaveLength(4));
 });
 
-it("a tile closes the totals, clears the date filter and lists exactly its quotes, named with a way back", async () => {
+it("a tile closes the totals, drops a typed date and lists exactly its quotes, named with a way back", async () => {
   const { container } = await renderList(390);
-  fireEvent.click(screen.getAllByRole("button", { name: /^Date/ })[0]);
-  fireEvent.click(await screen.findByRole("button", { name: "Today" }));
+  type("today");
   await waitFor(() => expect(rowIds(container)).toEqual(["sent-1"]));
   openTotals();
   await totals().findByText("Pipeline value");
