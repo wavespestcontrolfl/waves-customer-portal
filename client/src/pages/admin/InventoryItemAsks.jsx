@@ -1,8 +1,8 @@
 // admin-ui-standard: v1
 // "Not listed? Ask for it" (owner 2026-12-23): a technician asks for something that is not in Inventory or Equipment, and
 // the office's side of that ask, as its own kind of line on the Order list. Nothing here buys or adds anything by itself.
-import { useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Camera, Package, Wrench } from "lucide-react";
 import { PhotoTray, StaffChatPhotos, useDraftPhotos } from "../../components/admin/StaffChat";
 import { ActionFeedback, Button, Field, Input, Radio } from "../../components/ui";
@@ -116,6 +116,17 @@ const addLink = (ask) => {
   const params = new URLSearchParams({ tab: ask.kind === "equipment" ? "assets" : "products", new: "1", name: ask.name, item_ask: ask.id });
   return `/admin/${ask.kind === "equipment" ? "equipment" : "inventory"}?${params}`;
 };
+
+// The new-product form opened from an ask: its name to start with, the field that ties the save to the ask, and the way back
+// to the list, where the item still has to be bought. Without an ask in the address all three do nothing.
+export const NO_ASK = { name: "", fields: {}, backToList: () => {} };
+export function useAskToAdd({ canAuthor, setShowAddForm, onSelectTab }) {
+  const [params] = useSearchParams();
+  const itemAskId = canAuthor ? params.get("item_ask") : null;
+  useEffect(() => { if (itemAskId) setShowAddForm(true); }, [itemAskId, setShowAddForm]);
+  if (!itemAskId) return NO_ASK;
+  return { name: params.get("name") || "", fields: { itemAskId }, backToList: () => onSelectTab("restock") };
+}
 
 // What the office can open under a line: why, the photos, what is on file, and the two rarer answers.
 function OfficeDetail({ ask, busy, onAdd, onDecline }) {

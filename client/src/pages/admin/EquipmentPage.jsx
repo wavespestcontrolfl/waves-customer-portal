@@ -356,6 +356,9 @@ function EquipmentRow({ item: e, canEdit, saving, onEdit }) {
         </div>}
     </li>;
 }
+// The save field and id of what this page was opened for: a receipt line, or a technician's ask. Neither: an empty id.
+const linkedField = (params) => (params.get("receipt_line") ? ["receipt_line_id", params.get("receipt_line")] : ["item_ask_id", params.get("item_ask") || ""]);
+
 function EquipmentTab({
   showToast,
   editing,
@@ -424,10 +427,8 @@ function EquipmentTab({
   // with edit=<row id> opens that row; the save carries receipt_line_id so
   // the purchase is filed under the row. Opened once per link, admin only.
   const [searchParams, setSearchParams] = useSearchParams();
-  const receiptLineId = searchParams.get("receipt_line") || "";
-  // An ask from the Order list ("Add to Equipment") opens the same new-row dialog: ?item_ask=<id>&new=1&name=….
-  const itemAskId = searchParams.get("item_ask") || "";
-  const linkId = receiptLineId || itemAskId;
+  // An ask from the Order list ("Add to Equipment") opens the same new-row dialog with item_ask=<id>.
+  const [linkField, linkId] = linkedField(searchParams);
   const openedLink = useRef("");
   useEffect(() => {
     if (!canEdit || !linkId || loading || openedLink.current === linkId) return;
@@ -435,9 +436,8 @@ function EquipmentTab({
     const row = editId ? items.find(e => e.id === editId) : null;
     if (editId && !row) return;
     openedLink.current = linkId;
-    const from = receiptLineId ? { receipt_line_id: receiptLineId } : { item_ask_id: itemAskId };
-    setEditing(row ? { ...editableRow(row), ...from } : { ...EMPTY_EQUIP, category: "tool", name: (searchParams.get("name") || "").slice(0, 200), ...from });
-  }, [canEdit, linkId, receiptLineId, itemAskId, loading, items, searchParams, setEditing]);
+    setEditing(row ? { ...editableRow(row), [linkField]: linkId } : { ...EMPTY_EQUIP, category: "tool", name: (searchParams.get("name") || "").slice(0, 200), [linkField]: linkId });
+  }, [canEdit, linkField, linkId, loading, items, searchParams, setEditing]);
   const clearLink = () => {
     const params = new URLSearchParams(searchParams);
     ["receipt_line", "item_ask", "edit", "new", "name"].forEach(k => params.delete(k));
@@ -480,7 +480,7 @@ function EquipmentTab({
           });
           showToast("Equipment added");
         }
-        if (editing.receipt_line_id || editing.item_ask_id) clearLink();
+        if (linkId) clearLink();
         setEditing(null);
         await reload();
       } catch (e) {
