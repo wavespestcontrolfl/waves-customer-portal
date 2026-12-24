@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../components/AddressAutocomplete', () => ({ default: () => <div /> }));
 
 import { TeamTab } from './staff/TeamTab';
+import { personButton } from './staff/rosterTestKit';
 
 const BASE_TECH = {
   id: 'tech-1', name: 'River Tech', email: 'river@example.com', role: 'technician',
@@ -37,7 +38,7 @@ describe('TeamTab Can create estimates', () => {
 
   it('shows the saved switch and sends the change on Save', async () => {
     const puts = setup({ ...BASE_TECH, can_create_estimates: false });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     const box = screen.getByRole('checkbox', { name: /Can create estimates/ });
     expect(box).not.toBeChecked();
     fireEvent.click(box);
@@ -48,7 +49,7 @@ describe('TeamTab Can create estimates', () => {
 
   it('a technician who has it loads ticked and saves unchanged', async () => {
     const puts = setup({ ...BASE_TECH, can_create_estimates: true });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     expect(screen.getByRole('checkbox', { name: /Can create estimates/ })).toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
@@ -57,7 +58,7 @@ describe('TeamTab Can create estimates', () => {
 
   it('a row without the switch saves without it, so an edit never turns it off', async () => {
     const puts = setup(BASE_TECH);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).not.toHaveProperty('canCreateEstimates');
@@ -72,7 +73,7 @@ describe('TeamTab Can create estimates', () => {
 
   it('shows Can raise estimate prices on Edit, leaves it unsent when unknown, and sends boolean on toggle', async () => {
     const puts = setup({ ...BASE_TECH, can_create_estimates: true, can_raise_estimate_prices: false });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     const box = screen.getByRole('checkbox', { name: /Can raise estimate prices/ });
     expect(box).not.toBeChecked();
     fireEvent.click(box);
@@ -84,7 +85,7 @@ describe('TeamTab Can create estimates', () => {
   it('sends Can use office messages only when it changed, so a stale form never hands it back', async () => {
     const puts = setup({ ...BASE_TECH, can_use_office_messages: false });
     const save = async (toggle, n) => {
-      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      fireEvent.click(await personButton('Edit'));
       const box = screen.getByRole('checkbox', { name: 'Can use office messages' });
       expect(box).not.toBeChecked();
       if (toggle) fireEvent.click(box);
@@ -98,7 +99,7 @@ describe('TeamTab Can create estimates', () => {
 
   it('shows Can handle billing on Edit and sends it on toggle', async () => {
     const puts = setup({ ...BASE_TECH, can_manage_billing: false });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     const box = screen.getByRole('checkbox', { name: /Can handle billing/ });
     expect(box).not.toBeChecked();
     fireEvent.click(box);
@@ -109,7 +110,7 @@ describe('TeamTab Can create estimates', () => {
 
   it('leaves Can handle billing out of a save that did not change it, so a stale form cannot hand it back', async () => {
     const puts = setup({ ...BASE_TECH, can_manage_billing: true });
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).not.toHaveProperty('canManageBilling');

@@ -8,6 +8,8 @@ import { addStaffCalendarDays } from '../../lib/staffTimeDate';
 import { etDateString } from '../../lib/timezone';
 import { resolveStaffTab } from './TimeTrackingPage';
 import { TeamTab } from './staff/TeamTab';
+import { openPerson, personButton } from './staff/rosterTestKit';
+import { fullDay } from './staff/rosterWords';
 
 function apiResponse(body) {
   return {
@@ -53,7 +55,7 @@ describe('TimeTrackingPage team account actions', () => {
 
     render(<TeamTab showToast={showToast} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Deactivate' }));
+    fireEvent.click(await personButton('Deactivate'));
 
     let dialog = await screen.findByRole('dialog', { name: 'Deactivate River Tech?' });
     expect(dialog).toHaveTextContent('Historical time, payroll, job, and audit records will be kept.');
@@ -78,7 +80,7 @@ describe('TimeTrackingPage team account actions', () => {
     resolveDelete(apiResponse({ success: true, deactivated: true }));
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('force=true'))).toBe(false);
     await waitFor(() => expect(showToast).toHaveBeenCalledWith('River Tech deactivated'));
-    expect(await screen.findByRole('button', { name: 'Activate' })).toBeInTheDocument();
+    expect(await personButton('Activate')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
   });
 
@@ -103,7 +105,7 @@ describe('TimeTrackingPage team account actions', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     render(<TeamTab showToast={showToast} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate' }));
+    fireEvent.click(await personButton('Activate'));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       '/api/admin/timetracking/technicians/tech-1',
@@ -113,7 +115,7 @@ describe('TimeTrackingPage team account actions', () => {
       }),
     ));
     expect(showToast).toHaveBeenCalledWith('River Tech activated');
-    expect(await screen.findByRole('button', { name: 'Deactivate' })).toBeInTheDocument();
+    expect(await personButton('Deactivate')).toBeInTheDocument();
   });
 
   it('shows a technician the roster with only its own Photo action: no add, edit, earnings or activation controls', async () => {
@@ -121,16 +123,20 @@ describe('TimeTrackingPage team account actions', () => {
     vi.stubGlobal('fetch', vi.fn(async () => apiResponse({
       technicians: [
         { id: 'tech-1', name: 'River Tech', role: 'technician', active: true },
+        { id: 'tech-3', name: 'Lake Tech', role: 'technician', active: true, field_dispatchable: true, capability_summary: { review_required: 1 } },
         { id: 'tech-2', name: 'Sky Tech', email: 'sky@example.com', role: 'technician', active: true },
       ],
     })));
 
     render(<TeamTab showToast={vi.fn()} />);
 
-    const ownRow = (await screen.findByText('Sky Tech')).closest('tr');
-    expect(within(ownRow).getByRole('button', { name: 'Photo' })).toBeInTheDocument();
+    expect(await personButton('Photo', 'Sky Tech')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'sky@example.com' })).toBeInTheDocument();
+    // A coworker the server sends a name and role for has nothing to open.
     expect(within(screen.getByText('River Tech').closest('tr')).queryByRole('button')).not.toBeInTheDocument();
-    for (const name of ['Add technician', 'Edit', 'Earnings', 'Capabilities', 'Deactivate', 'Activate']) {
+    expect(screen.queryByRole('group', { name: 'Staff view' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Review skills')).not.toBeInTheDocument();
+    for (const name of ['Add technician', 'Edit', 'Earnings', 'Skills', 'Deactivate', 'Activate']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
   });
@@ -148,11 +154,63 @@ describe('TimeTrackingPage team account actions', () => {
 
     render(<TeamTab showToast={vi.fn()} />);
 
-    const river = await screen.findByRole('group', { name: 'Actions for River Tech' });
+    await openPerson('River Tech');
+    const river = screen.getByRole('group', { name: 'Actions for River Tech' });
     expect(within(river).getAllByRole('button').map((b) => b.textContent))
-      .toEqual(['Edit', 'Earnings', 'Capabilities', 'Photo', 'Deactivate']);
-    expect(screen.getByText(`FL Lic JE1 · exp ${soon} (soon)`)).toBeInTheDocument();
-    expect(screen.getByText(`FL Lic JE2 · expired ${past}`)).toBeInTheDocument();
+      .toEqual(['Edit', 'Earnings', 'Skills', 'Photo', 'Deactivate']);
+    expect(screen.getByText(`JE1, expires ${fullDay(soon)}`)).toBeInTheDocument();
+    expect(screen.getByText('River Tech').closest('tr')).toHaveTextContent('Renew license');
+    expect(screen.getByText('Lake Tech').closest('tr')).toHaveTextContent('License expired');
+    await openPerson('Lake Tech');
+    expect(screen.getByText(`JE2, expired ${fullDay(past)}`)).toBeInTheDocument();
+  });
+
+  it('a row says only what needs attention; the tabs and the search narrow the list', async () => {
+    const person = (id, name, more = {}) => ({ id, name, role: 'technician', active: true, employment_status: 'active', ...more });
+    vi.stubGlobal('fetch', vi.fn(async () => apiResponse({
+      technicians: [
+        person('1', 'River Tech', { phone: '+19415550112', email: 'river@example.com' }),
+        person('2', 'Lake Tech', { field_dispatchable: true, capability_summary: { review_required: 2 } }),
+        person('3', 'New Hire', { active: false, employment_status: 'prospective', hire_date: '2099-01-04T00:00:00.000Z' }),
+        person('4', 'Past Tech', { active: false, employment_status: 'inactive' }),
+      ],
+    })));
+    render(<TeamTab showToast={vi.fn()} />);
+
+    const row = (name) => screen.getByText(name).closest('tr');
+    await screen.findByText('River Tech');
+    expect(row('River Tech')).not.toHaveTextContent(/active/i);
+    expect(row('Lake Tech')).toHaveTextContent('Review skills');
+    expect(row('New Hire')).toHaveTextContent('Starts Jan 4');
+    expect(row('Past Tech')).toHaveTextContent('Inactive');
+
+    const tabs = within(screen.getByRole('group', { name: 'Staff view' }));
+    expect(tabs.getAllByRole('button').map((b) => b.textContent)).toEqual(['All 4', 'Attention 1', 'Hiring 1', 'Inactive 1']);
+    fireEvent.click(tabs.getByRole('button', { name: /Attention/ }));
+    expect(screen.queryByText('River Tech')).not.toBeInTheDocument();
+    expect(screen.getByText('Lake Tech')).toBeInTheDocument();
+    fireEvent.click(tabs.getByRole('button', { name: /All/ }));
+
+    const search = screen.getByRole('searchbox', { name: 'Search staff' });
+    fireEvent.change(search, { target: { value: '(941) 555-0112' } });
+    expect(screen.getByText('River Tech')).toBeInTheDocument();
+    expect(screen.queryByText('Lake Tech')).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: 'nobody here' } });
+    expect(screen.getByText('No one found')).toBeInTheDocument();
+  });
+
+  it('a phone calls, an email opens Gmail, and tapping either leaves the row closed', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => apiResponse({
+      technicians: [{ id: '1', name: 'River Tech', role: 'technician', active: true, phone: '+19415550112', email: 'river@example.com' }],
+    })));
+    render(<TeamTab showToast={vi.fn()} />);
+    const phone = await screen.findByRole('link', { name: '(941) 555-0112' });
+    expect(phone).toHaveAttribute('href', 'tel:+19415550112');
+    expect(screen.getByRole('link', { name: 'river@example.com' }))
+      .toHaveAttribute('href', 'https://mail.google.com/mail/?view=cm&fs=1&to=river%40example.com');
+    phone.addEventListener('click', (event) => event.preventDefault());
+    fireEvent.click(phone);
+    expect(screen.getByRole('button', { name: 'River Tech' })).toHaveAttribute('aria-expanded', 'false');
   });
 });
 
@@ -236,7 +294,7 @@ describe('TimeTrackingPage team edit form names', () => {
     ));
     vi.stubGlobal('fetch', fetchMock);
     render(<TeamTab showToast={showToast} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     const field = screen.getByRole('textbox', { name: 'Google sign-in' });
     expect(screen.getByText('Optional. A company Google account for Sign in with Google.')).toBeInTheDocument();
     fireEvent.change(field, { target: { value: ' River@WavesPestControl.com ' } });
@@ -256,7 +314,7 @@ describe('TimeTrackingPage team edit form names', () => {
 
     // An edit that leaves the address alone sends no Google request.
     fetchMock.mockClear();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(showToast).toHaveBeenCalledTimes(2));
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/google-signin'))).toBe(false);
@@ -267,7 +325,7 @@ describe('TimeTrackingPage team edit form names', () => {
       technicians: [{ id: 'tech-1', name: 'River Tech', role: 'technician', active: true, employment_status: 'active' }],
     })));
     render(<TeamTab showToast={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
     expect(screen.queryByRole('textbox', { name: 'Google sign-in' })).not.toBeInTheDocument();
   });
 
@@ -283,7 +341,7 @@ describe('TimeTrackingPage team edit form names', () => {
       }],
     })));
     render(<TeamTab showToast={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await personButton('Edit'));
 
     // A pay rate on the row opens the payroll section with the form.
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('River Tech');
