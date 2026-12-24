@@ -68,18 +68,19 @@ async function letGo(trx, ids) {
 }
 
 /**
- * The office said yes to prices (none, for a job that had none) that are not the same any more, or its invoice was
- * voided: nothing goes out on that yes, and Send is there again. `jobs` are the day's as they are now. Not once the
+ * The office said yes to prices (none, for a job that had none) that are not the same any more, to a bill that Auto Pay
+ * would now charge, or its invoice was voided: nothing goes out on that yes, and Send is there again. `jobs` are the day's as they are now. Not once the
  * shared invoice is made, nor for a job alone that has its invoice.
  */
 async function askAgain(trx, { id }, jobs = []) {
-  const group = await trx('linked_day_groups').where({ id }).first('id', 'send_requested_at', 'anchor_service_id');
+  const group = await trx('linked_day_groups').where({ id }).first('id', 'customer_id', 'send_requested_at', 'anchor_service_id');
   if (!group.send_requested_at || group.anchor_service_id) return false;
   const confirmed = await jobsOf(group, trx).whereIn('state', ['held', 'releasing', 'solo']).whereNotNull('submission')
     .whereNotExists(trx('invoices as i').whereRaw('i.scheduled_service_id = linked_day_jobs.scheduled_service_id').whereNotIn('i.status', ['void', 'canceled', 'cancelled']));
   const saidYesTo = (row) => (row.amount == null ? null : Number(row.amount));
   const changed = confirmed.some((row) => jobs.some((job) => String(job.id) === String(row.scheduled_service_id) && LinkedDayJobs.jobPrice(job) !== saidYesTo(row)));
-  if (!changed) return false;
+  const newlyCharged = confirmed.some((row) => parsed(row.submission).saidAutopay === false) && (await LinkedDayJobs.autopayOf(trx, group.customer_id)).autopay;
+  if (!changed && !newlyCharged) return false;
   await setJobs(trx, confirmed.map((row) => row.scheduled_service_id), { state: 'held', amount: null });
   await trx('linked_day_groups').where({ id }).update({ status: 'open', send_requested_at: null, send_requested_by: null });
   return true;

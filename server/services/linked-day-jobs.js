@@ -177,7 +177,7 @@ function dayRows(conn, days) {
   require('./visit-hold').excludeHeld(query, 's');
   return query.select('s.*', 'l.linked as choice', 'h.state as hold_state', 'g.send_requested_at', 'c.first_name', 'c.last_name', 'c.autopay_enabled', 'h.amount as billed_amount', 'g.status as group_status', 'c.billing_mode', 'c.per_application_fee', 'c.monthly_rate', 'c.property_type',
     'p.property_type as home_type',
-    conn.raw("h.submission #>> '{body,sendCompletionSms}' = 'true' as text_asked"), conn.raw("(hr.structured_notes::jsonb #>> '{completionPricing,amountCents}')::numeric as reviewed_cents"),
+    conn.raw('h.submission is not null as unsent'), conn.raw("h.submission #>> '{body,sendCompletionSms}' = 'true' as text_asked"), conn.raw("(hr.structured_notes::jsonb #>> '{completionPricing,amountCents}')::numeric as reviewed_cents"),
     ...homeColumns(conn),
     conn.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"));
 }
@@ -208,7 +208,7 @@ async function loadDays(conn, days, customerId = null) {
     byCustomerDay.set(key, [...(byCustomerDay.get(key) || []), row]);
   }
   // One finished job can be all that is left of a group that still waits.
-  const shared = [...byCustomerDay.values()].filter((jobs) => jobs.length > 1 || jobs[0].hold_state === 'held');
+  const shared = [...byCustomerDay.values()].filter((jobs) => jobs.length > 1 || jobs[0].unsent);
   if (!shared.length) return [];
   await markBilling(conn, shared.flat());
   return shared.map((jobs) => dayFrom(jobs, rows.filter((r) => r.day === jobs[0].day && !same(r.customer_id, jobs[0].customer_id))));
@@ -240,6 +240,12 @@ const repriced = (job) => job.reviewed_cents != null && Number(job.reviewed_cent
 // Whether jobs of that day can still be linked or unlinked.
 const canLinkOn = (day) => live() && day >= etDateString();
 
+/** Whether Auto Pay would charge this customer now. */
+async function autopayOf(conn, customerId) {
+  const customer = await conn('customers').where({ id: customerId }).first();
+  return { customer, autopay: await require('./autopay-eligibility').customerOnAutopay(customer, { db: conn }) };
+}
+
 // The opened job's day, for a caller who may read that job; null when it is not theirs or not there.
 async function dayOf(req, visitId, conn) {
   if (!UUID_RE.test(String(visitId))) return null;
@@ -251,10 +257,10 @@ async function dayOf(req, visitId, conn) {
     .where({ 'g.customer_id': visit.customer_id, 'g.service_date': visit.day }).whereNotNull('j.submission').first('g.id');
   const found = open ? (await loadDays(conn, [visit.day], visit.customer_id))[0] : null;
   if (!found?.jobs.some((j) => same(j.id, visitId))) return { found: null };
-  const customer = await conn('customers').where({ id: visit.customer_id }).first();
+  const { customer, autopay } = await autopayOf(conn, visit.customer_id);
   const prefs = await conn('notification_prefs').where({ customer_id: visit.customer_id }).first() || {};
   return { found: {
-    ...found, autopay: await require('./autopay-eligibility').customerOnAutopay(customer, { db: conn }),
+    ...found, autopay,
     texts: Boolean(customer.phone) && prefs.sms_enabled !== false && prefs.service_completed !== false,
   } };
 }
@@ -387,8 +393,11 @@ async function requestSend(req, visitId, { stamp }, conn = db) {
   return officeChange(req, visitId, stamp, conn, async (trx, found) => {
     if (!sendOf(found, 1)) throw refuse(409, 'nothing_to_send', CHANGED);
     const now = new Date();
-    // The prices the office said yes to: linked-day-release.js asks again when one is not the same by then.
-    for (const job of found.jobs.filter((j) => j.hold_state === 'held')) await trx('linked_day_jobs').where({ scheduled_service_id: job.id }).update({ amount: jobPrice(job) });
+    // The prices and the Auto Pay answer the office said yes to: linked-day-release.js asks again when one is not the same by then.
+    for (const job of found.jobs.filter((j) => j.hold_state === 'held')) {
+      await trx('linked_day_jobs').where({ scheduled_service_id: job.id })
+        .update({ amount: jobPrice(job), submission: trx.raw('submission || ?::jsonb', [JSON.stringify({ saidAutopay: found.autopay })]) });
+    }
     await trx('linked_day_groups').where({ customer_id: found.customerId, service_date: found.day, status: 'open' })
       .update({ send_requested_at: now, send_requested_by: req.technicianId || null, next_check_at: now, updated_at: now });
   }, { sending: true });
@@ -472,5 +481,5 @@ async function ridersTotal(conn, invoice, { oneCardOneJob = false, noCardRequest
 
 module.exports = {
   homeColumns, homeAddress, assertNotHeld, assertSharedBill, ridersTotal, linkedSet, loadDays, linkedVisitIds,
-  readBox, setLink, requestSend, waitingSql, isWaiting, lockDay, jobPrice, repriced, linkedJobsLive: live,
+  readBox, setLink, requestSend, waitingSql, isWaiting, lockDay, jobPrice, repriced, autopayOf, linkedJobsLive: live,
 };

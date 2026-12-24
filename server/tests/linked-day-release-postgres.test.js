@@ -421,6 +421,9 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     const { closeSentInvoices } = require('../services/linked-day-alerts');
     await closeSentInvoices();
     expect((await raised())[0].metadata.autoCleared).toBeUndefined();
+    await invoices().update({ status: 'sending' }); // a send in progress, which may still fail
+    await closeSentInvoices();
+    expect((await raised())[0].metadata.autoCleared).toBeUndefined();
     await invoices().update({ status: 'sent' });
     await closeSentInvoices();
     expect((await raised())[0].metadata.autoCleared).toBe(true);
@@ -764,6 +767,31 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
     await sweep(); await sweep();
     expect((await invoices()).map((bill) => Number(bill.total))).toEqual([140]);
+  });
+
+  test('the same when it is the only job left of the day', async () => {
+    await close(0);
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    await mockPg('linked_day_jobs').where({ scheduled_service_id: f.jobs[0] }).update({ state: 'solo' });
+    await mockPg('linked_day_groups').where({ customer_id: f.customerId }).update({ status: 'sent' });
+    await mockPg('scheduled_services').whereIn('id', f.jobs.slice(1)).update({ status: 'cancelled' });
+    await mockPg('scheduled_services').where({ id: f.jobs[0] }).update({ estimated_price: 130 });
+    await sweep();
+    await nothingWentOut();
+    expect(await group()).toMatchObject({ status: 'open', send_requested_at: null });
+  });
+
+  test('Auto Pay turned on after Send charges nothing until the office says yes to that', async () => {
+    await close(0); await close(1);
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    await autopay();
+    await sweep();
+    await nothingWentOut();
+    expect((await boxNow()).send.autopay).toBe(true);
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    await sweep();
+    expect(await invoices()).toHaveLength(1);
+    expect(Stripe.chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(1);
   });
 
   test('a job alone that has its invoice already is not asked about again when its price is edited', async () => {

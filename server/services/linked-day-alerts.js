@@ -68,7 +68,8 @@ async function reportFailure(group, tries) {
   }
 }
 
-const isUnsent = (invoice) => invoice?.status === 'draft' && !invoice.payer_id && require('./invoice-helpers').invoiceAmountDue(invoice) > 0;
+// 'sending' goes back to 'draft' when the send fails.
+const isUnsent = (invoice) => ['draft', 'sending'].includes(invoice?.status) && !invoice.payer_id && require('./invoice-helpers').invoiceAmountDue(invoice) > 0;
 
 /**
  * The job is out but its invoice reached nobody: no phone, texts off, or no text asked for. An ordinary close asks the

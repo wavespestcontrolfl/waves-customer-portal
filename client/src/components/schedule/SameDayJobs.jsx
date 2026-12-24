@@ -24,11 +24,12 @@ async function request(visitId, options, path = '') {
 // What Send does, in full, before it does it: who gets what, the amount, and what is left to bill later.
 function sendQuestion({ jobs, left, invoices, total, to, autopay, drafts }) {
   const amount = total == null ? '' : ` (${usd(total)})`;
-  const bill = invoices === 1 ? ` and one invoice${amount}` : ` and ${invoices} invoices${amount}`;
+  const sent = invoices - drafts;
+  const bill = `${sent === 1 ? ' and one invoice' : ` and ${sent} invoices`}${drafts ? '' : amount}`;
   return [
-    `${to || 'The customer'} gets the reports${invoices > drafts ? bill : ''} now for:\n${jobs.join('\n')}`,
-    drafts > 0 && drafts < invoices && `No text was asked for on ${drafts} of the invoices, so ${drafts === 1 ? 'it stays a draft' : 'they stay drafts'} for you to send.`,
-    drafts > 0 && drafts === invoices && `No text goes out, so ${invoices === 1 ? `the invoice${amount} stays a draft` : `the ${invoices} invoices${amount} stay drafts`} for you to send.`,
+    `${to || 'The customer'} gets the reports${sent ? bill : ''} now for:\n${jobs.join('\n')}`,
+    drafts > 0 && sent > 0 && `${drafts} more ${drafts === 1 ? 'invoice stays a draft' : 'invoices stay drafts'} for you to send: no text was asked for.${total == null ? '' : ` All ${invoices} invoices: ${usd(total)}.`}`,
+    drafts > 0 && !sent && `No text goes out, so ${invoices === 1 ? `the invoice${amount} stays a draft` : `the ${invoices} invoices${amount} stay drafts`} for you to send.`,
     autopay && 'Auto Pay may charge the card on file.',
     left.length > 0 && `Not finished, billed later:\n${left.join('\n')}`,
   ].filter(Boolean).join('\n\n');

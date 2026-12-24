@@ -97,6 +97,6 @@ it('Send says which part of several invoices no text will carry', async () => {
   render(<SameDayJobs visitId="a" />);
   fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
   const question = await screen.findByRole('dialog');
-  expect(question).toHaveTextContent('Pat Sample gets the reports and 2 invoices ($208.80) now for:');
-  expect(question).toHaveTextContent('No text was asked for on 1 of the invoices, so it stays a draft for you to send.');
+  expect(question).toHaveTextContent('Pat Sample gets the reports and one invoice now for:');
+  expect(question).toHaveTextContent('1 more invoice stays a draft for you to send: no text was asked for. All 2 invoices: $208.80.');
 });
