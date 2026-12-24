@@ -65,7 +65,9 @@ function centsSpent(response, rates) {
 
 // ── Which visits ──────────────────────────────────────────────────────────
 
-const stationWork = (q) => q.whereRaw("ss.service_type ~* 'termite|rodent|bait'");
+// By the catalog service as well as the label: a visit can carry a label of its own. Which form it uses is settled by its profile.
+const stationWork = (q) => q.whereRaw(`(concat_ws(' ', ss.service_type, ss.service_key_snapshot) ~* 'termite|rodent|bait'
+  OR EXISTS (SELECT 1 FROM services s WHERE s.id = ss.service_id AND s.service_key ~* 'termite|rodent|bait'))`);
 
 // Visits still to come: a visit on hold is off the route, so it is not one.
 const openVisits = () => excludeHeld(db('scheduled_services as ss')
@@ -216,6 +218,8 @@ async function askAbout(visit, program, now) {
     if (read) await saveStationPhoto(read.frame.photo, read.mapPhoto);
   } catch (err) { await tryLater(row, visit, now, err); return false; }
   if (!read) { await leftBlank(row, 'no_photo', { cost_cents: 0 }); return false; }
+  // The photo can take a while: nothing is paid for a visit that was called off, moved or fitted meanwhile.
+  if (!(await installOf(row, now))) { await settle(row.id, { status: 'unused', cost_cents: 0 }); return false; }
   try {
     const batchName = await submitGeminiBatch(rates.model, read.request, { name: 'station-placement', key: row.id });
     await settle(row.id, { status: 'submitted', batch_name: batchName, photo: JSON.stringify(read.frame) });
@@ -263,17 +267,21 @@ async function collect(row, now) {
   else await setAside(row);
 }
 
+// One short line for the office (110 characters at most, or it is cut), or null when there is nothing to say.
+function warningOf({ planned, quoted, gap, program }) {
+  const over = quoted && planned > quoted;
+  if (over && gap) return `${planned} stations planned, ${quoted} quoted, same price; ${gap.feet} ft on the ${gap.side} side has no soil and may need drilling.`;
+  if (over) return `${planned} ${program} stations planned and ${quoted} quoted, so bring extra; the price does not change.`;
+  return gap ? `There is no soil for ${gap.feet} ft on the ${gap.side} side, so a drilled station may be needed there.` : null;
+}
+
 async function publish(row, visit) {
   if (!row.answer) { await leftBlank(row, 'no_answer'); return; }
   const quoted = await quotedCount(visit, row.program);
   const { spots, gap, blank } = readSpots(row.answer.said, { frame: row.photo, program: row.program, quoted });
   if (blank) { await leftBlank(row, blank, { spots: null, quoted_count: quoted }); return; }
-  const over = quoted && spots.length > quoted;
-  const notes = [
-    over && `The map plans ${spots.length} ${row.program} stations and the estimate has ${quoted}, so bring extra; the price does not change.`,
-    gap && `There is no soil for ${gap.feet} ft on the ${gap.side} side, so a drilled station may be needed there.`,
-  ].filter(Boolean);
-  const notice = notes.length ? JSON.stringify({ action: over ? 'more stations than quoted' : 'wide gap between stations', why: notes.join(' '), doneWhen: 'install_finished' }) : null;
+  const why = warningOf({ planned: spots.length, quoted, gap, program: row.program });
+  const notice = why && JSON.stringify({ action: quoted && spots.length > quoted ? 'more stations than quoted' : 'wide gap between stations', why, doneWhen: 'install_finished' });
   await settle(row.id, { status: 'planned', reason: null, spots: JSON.stringify(spots), quoted_count: quoted, notice });
   if (!notice) await closeNotice(row);
 }

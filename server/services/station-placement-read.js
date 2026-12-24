@@ -186,13 +186,15 @@ function spotsFor(program, { house, by, door, cover, count }) {
   return { points: G.placeRodent(wall, house, count, { outside, blocked: [...cages, ...patios], paved, cover, door }).map((d) => G.pointAt(wall, d)), gap: null };
 }
 
+// A shape that runs to the photo's edge goes on past it, nobody knows how far.
+const cutOff = (points) => points.some((p) => Math.min(p.x, p.y) < PHOTO_EDGE || Math.max(p.x, p.y) > 1000 - PHOTO_EDGE);
+
 // The booked home's roof in feet, or why there is none to trust: a bad answer, a shared roof, one under trees or another home's.
 function houseIn(answer, frame, feet) {
   if (!validAnswer(answer)) return { blank: 'bad_answer' };
   const unread = answer.hidden_tenths >= HIDDEN_TENTHS ? 'roof_hidden' : { attached: 'shared_roof', hidden: 'roof_hidden' }[answer.home];
   if (unread) return { blank: unread };
-  // A roof that runs to the photo's edge goes on past it.
-  if (answer.roof.some((p) => Math.min(p.x, p.y) < PHOTO_EDGE || Math.max(p.x, p.y) > 1000 - PHOTO_EDGE)) return { blank: 'off_the_map' };
+  if ([answer.roof, ...answer.areas.filter((area) => area.kind === 'cage').map((area) => area.points)].some(cutOff)) return { blank: 'off_the_map' };
   const house = answer.roof.map(feet);
   // Crossed walls or a sliver is not a house: spots around it would be nonsense.
   if (G.polygonArea(house) < MIN_HOUSE_SQFT || !G.isSimplePolygon(house)) return { blank: 'bad_answer' };

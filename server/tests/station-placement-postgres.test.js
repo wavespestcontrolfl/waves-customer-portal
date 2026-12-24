@@ -362,6 +362,38 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(mockAlerts).toHaveLength(1);
   });
 
+  test('a visit called off, moved or fitted while its photo loaded is not paid for', async () => {
+    const id = await visit(await home());
+    mockSaved.mockImplementationOnce(async () => { await trx('scheduled_services').where({ id }).update({ status: 'cancelled' }); });
+    await runStationPlacement(NOON);
+    expect(google.posts).toEqual([]);
+    expect(await plans()).toMatchObject([{ status: 'unused', cost_cents: '0.000' }]);
+    await trx('scheduled_services').where({ id }).update({ status: 'confirmed' });
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+  });
+
+  test('a visit with a label of its own is found by its catalog service, as an install and as an earlier one', async () => {
+    const customerId = await home();
+    await visit(customerId, { service_type: 'Custom visit', status: 'completed', scheduled_date: day(-30) });
+    await visit(customerId);
+    await visit(await home({ latitude: 27.5 }), { service_type: 'Custom visit' });
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+    expect(await plans()).toMatchObject([{ home: '27.50000,-82.46000' }]);
+  });
+
+  test('more stations than quoted and a wide gap fit in one short line for the office', async () => {
+    const estimate = (await trx('estimates').insert({ customer_name: 'Sample', status: 'accepted', estimate_data: JSON.stringify({ results: { tmBait: { sta: 3 } } }) }).returning('id'))[0].id;
+    await visit(await home(), { source_estimate_id: estimate }, 'termite_bait');
+    await runStationPlacement(NOON);
+    answered(answer({ areas: [{ kind: 'driveway', points: box(390, 600, 640, 1000) }] }));
+    await runStationPlacement(NOON);
+    expect(mockAlerts).toHaveLength(1);
+    expect(mockAlerts[0].headline).toBe('Schedule — Sample: more stations than quoted');
+    expect(mockAlerts[0].why).toMatch(/^\d+ stations planned, 3 quoted, same price; \d+ ft on the south side has no soil and may need drilling\.$/);
+  });
+
   test('a wide paved stretch with no soil is flagged to the office', async () => {
     await visit(await home(), {}, 'termite_bait');
     await runStationPlacement(NOON);
