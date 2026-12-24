@@ -16,6 +16,7 @@ If the cards you prepare in this turn finish everything the operator asked, writ
 Leave it out when anything is left: a question to answer, another change, something to look up, a warning or a doubt to mention. Never write it in a turn that prepares no card.`;
 
 // `choose`: a card that asks for a product first has no Confirm yet.
+// What a card itself warns about (contract.plain.warnings) is on the card, above its Confirm; no closing turn repeats it.
 const WARNS = /choose|warn|caution|conflict|duplicate|problem|missing|blocked|unresolved/i;
 const carriesWarning = value => Boolean(value) && typeof value === 'object'
   && Object.entries(value).some(([key, inner]) => (WARNS.test(key) && ![null, false, 0, ''].includes(inner) && !(Array.isArray(inner) && !inner.length))

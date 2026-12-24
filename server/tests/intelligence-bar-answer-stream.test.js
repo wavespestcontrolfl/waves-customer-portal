@@ -49,6 +49,13 @@ test('a flag another step adds to the reply is in the last line too', () => {
   expect(res.lines.at(-1)).toEqual({ status: 200, body: { response: 'done', threadRolledOver: true } });
 });
 
+test('a recording link is hidden in the last line, as in every staff reply', () => {
+  const res = streaming();
+  res.answer.onText(LONG);
+  res.json({ calls: [{ recording_url: 'https://example.invalid/r' }] });
+  expect(res.lines.at(-1).body.calls[0]).toEqual({ recording_available: true });
+});
+
 test('a failure after words were shown ends the stream with its status; before that it is the ordinary error', () => {
   const res = streaming(); const next = jest.fn();
   const early = new Error('early');

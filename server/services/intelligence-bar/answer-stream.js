@@ -13,6 +13,7 @@
  * request_key gets that saved answer instead of a second run.
  */
 const { MARK, withoutMark } = require('./card-ending');
+const { redactStaffCallRecordingUrls } = require('../../middleware/staff-call-recording-privacy');
 
 const TYPE = 'application/x-ndjson';
 // A short line before a step ("Let me look that up") is held back; only words this long, or a finished turn, are shown.
@@ -47,7 +48,8 @@ function streamWhenAsked(req, res, next) {
   };
   res.json = (body) => {
     if (!res.headersSent) return json(body);
-    line({ status: res.statusCode, body });
+    // The staff router hides recording links in every res.json; this line does not pass through that one.
+    line({ status: res.statusCode, body: redactStaffCallRecordingUrls(body) });
     return res.end();
   };
   res.answer = {

@@ -12,7 +12,6 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const TaskContext = require('./task-context');
-const { invoiceAmountDue } = require('../invoice-helpers');
 const { loadLivePayerLinkage } = require('../payer-linkage');
 const { excludeHeld } = require('../visit-hold');
 const { isTechnicianRequest, technicianServicesCustomer, technicianCurrentVisitFilter, TECH_DEAD_ASSIGNMENT_STATUSES } = require('../technician-visit-scope');
@@ -52,6 +51,13 @@ function insideLongerName(prompt, name) {
   });
 }
 
+// A first or last name on its own follows one of these. After any other word it is the end of a name nobody on file has:
+// "John Sample's number" is not Alice Sample.
+const BEFORE_A_NAME = /^(?:at|for|to|from|with|of|about|is|was|are|were|did|does|has|had|and|or|text|sms|message|call|email|show|open|find|tell|ask|remind|see|mr|mrs|ms|miss|dr|customer|please)$/;
+const saidAlone = (clause, name) => clause.split(' ').some((word, i, words) => word === name && (i === 0 || BEFORE_A_NAME.test(words[i - 1])));
+const saidOf = (clause, row) => ` ${clause} `.includes(` ${TaskContext.normalizeName(fullName(row))} `)
+  || [row.first_name, row.last_name].some(name => name && saidAlone(clause, TaskContext.normalizeName(name)));
+
 function soundsLike(row, said) {
   const { soundOf } = require('./voice-fast'); // loaded on use: it brings the senders with it
   return said.some(name => [fullName(row), ...(name.includes(' ') ? [] : [row.first_name, row.last_name])].some(own => own && soundOf(own) === soundOf(name)));
@@ -75,11 +81,11 @@ async function peopleNamed(req, prompt) {
   // Two different people named: the question is about both, so neither card is the answer.
   if (new Set(full.map(row => TaskContext.normalizeName(fullName(row)))).size > 1 || full.length === MATCH_LIMIT) return [];
   const named = full.length ? { matches: full, complete: true } : await TaskContext.namedCustomers(prompt);
-  if (named.multiple || !named.complete) return [];
+  if (named.multiple || !named.complete || !named.matches.every(row => saidOf(clause, row))) return [];
   // The office bar itself asks which of two same-name customers is meant, before any AI, and the pick comes back here.
   if (named.matches.length > 1 && !isTechnicianRequest(req)) return [];
   if (named.matches.length) return named.matches;
-  const said = [...TaskContext.loneNames(prompt, clause.split(' ')), ...phrases];
+  const said = [...TaskContext.loneNames(prompt, clause.split(' ')).filter(name => saidAlone(clause, name)), ...phrases];
   return said.length ? (await todaysStops(req)).filter(row => soundsLike(row, said)) : [];
 }
 
@@ -95,11 +101,12 @@ async function lastBill(req, customerId) {
     if (payer.failed) return undefined; // who pays is not known: leave the line out rather than guess
     bills.whereNotIn('id', [...payer.payerInvoiceIds]);
   }
-  const bill = await bills.first('id', 'status', 'total', 'credit_applied', 'amount_paid', 'paid_at', 'sent_at', 'sms_sent_at', 'email_sent_at');
+  const bill = await bills.first('id', 'status', 'total', 'paid_at', 'sent_at', 'sms_sent_at', 'email_sent_at');
   if (!bill) return null;
   const paid = ['paid', 'prepaid'].includes(bill.status);
   const sent = [bill.sent_at, bill.sms_sent_at, bill.email_sent_at].filter(Boolean).map(at => new Date(at).getTime());
-  return { status: bill.status, total: Number(bill.total) || 0, due: paid || bill.status === 'refunded' ? 0 : invoiceAmountDue(bill),
+  // No balance: what is still owed takes the payment checks in billing-reader-tools.js, which the answer itself runs.
+  return { status: bill.status, total: Number(bill.total) || 0,
     paid_on: paid && bill.paid_at ? etDateString(new Date(bill.paid_at)) : null, sent_on: sent.length ? etDateString(new Date(Math.min(...sent))) : null };
 }
 

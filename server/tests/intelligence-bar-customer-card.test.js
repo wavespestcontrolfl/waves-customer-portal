@@ -59,17 +59,16 @@ test('a named customer: today, the last visit and the last bill', async () => {
     today: [{ service: 'Roach treatment', time: '14:00', status: 'on_site' }],
     last_visit: { service: 'Quarterly pest', date: '2026-07-09' },
     // 1 AM UTC on the 29th is still the 28th here.
-    last_bill: { status: 'paid', total: 180, due: 0, paid_on: '2026-07-28', sent_on: '2026-07-09' },
+    last_bill: { status: 'paid', total: 180, paid_on: '2026-07-28', sent_on: '2026-07-09' },
   } });
   const last = mockCalls.find(call => call.table === 'service_records');
   expect(last.filters).toContainEqual(['where', 'service_date', '<', etDateString()]);
 });
 
-test('a part-paid bill shows what is left', async () => {
-  named([jon]);
-  mockRows.invoices = [{ id: 'i', status: 'sent', total: 180, credit_applied: 20, amount_paid: 60, created_at: '2026-07-09T16:00:00Z' }];
+test('an open bill makes no claim about what is owed', async () => {
+  mockRows.invoices = [{ id: 'i', status: 'sent', total: 180, credit_applied: 20, amount_paid: 60, sent_at: '2026-07-09T16:00:00Z' }];
   const { card } = await customerCard({ req: office, prompt: 'Jon Sampel' });
-  expect(card.last_bill).toMatchObject({ total: 180, due: 100, paid_on: null });
+  expect(card.last_bill).toEqual({ status: 'sent', total: 180, paid_on: null, sent_on: '2026-07-09' });
 });
 
 test('a dictated name spelled another way finds today\'s stop', async () => {
@@ -168,6 +167,15 @@ test('a different surname is a different person, even when the first name sounds
   expect(await customerCard({ req: office, prompt: 'Text John Smith' })).toEqual({});
   expect((await customerCard({ req: office, prompt: 'Text John Sample' })).card.customer_id).toBe(A);
   expect((await customerCard({ req: office, prompt: 'Text John' })).card.customer_id).toBe(A);
+});
+
+test('with the real name lookup, one shared surname is not the person named', async () => {
+  TaskContext.namedCustomers.mockRestore();
+  mockRows.customers = [{ ...jon, first_name: 'Alice' }];
+  for (const prompt of ["What is John Sampel's phone number?", "what is john sampel's phone number", 'text john sampel']) {
+    expect(await customerCard({ req: office, prompt })).toEqual({});
+  }
+  expect((await customerCard({ req: office, prompt: "What is Alice's phone number?" })).card.customer_id).toBe(A);
 });
 
 test('drafts and voided bills are not the last bill', async () => {

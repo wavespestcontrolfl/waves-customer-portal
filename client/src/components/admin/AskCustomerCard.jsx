@@ -22,11 +22,12 @@ function clock(time) {
   return `${hour % 12 || 12}${minute ? `:${String(minute).padStart(2, "0")}` : ""} ${hour < 12 ? "AM" : "PM"}`;
 }
 
-function billLine({ total, due, status, paid_on: paidOn, sent_on: sentOn }) {
+/** An open bill only says what was sent and when: whether it is owed is for the answer, which checks payments. */
+function billLine({ total, status, paid_on: paidOn, sent_on: sentOn }) {
   if (["paid", "prepaid"].includes(status)) return listed(fmtMoney(total), paidOn ? `paid ${day(paidOn)}` : "paid");
   if (status === "refunded") return listed(fmtMoney(total), "refunded");
   if (status === "processing") return listed(fmtMoney(total), "payment processing");
-  return listed(due < total ? `${fmtMoney(due)} left of ${fmtMoney(total)}` : `${fmtMoney(total)}, not paid`, sentOn && `sent ${day(sentOn)}`);
+  return listed(fmtMoney(total), sentOn && `sent ${day(sentOn)}`);
 }
 
 /**
@@ -45,10 +46,10 @@ export function useAskLive(request) {
     read.current = body;
     request("/admin/intelligence-bar/customer-card", { method: "POST", body: JSON.stringify(body) })
       .then((found) => {
-        if (newest.current !== mine || !(found?.card || found?.choices?.length)) return;
-        if (found.card) read.current = { customer_id: found.card.customer_id };
-        setShown(found);
-      }, () => {});
+        if (newest.current !== mine) return;
+        if (found?.card) read.current = { customer_id: found.card.customer_id };
+        setShown(found?.card || found?.choices?.length ? found : null);
+      }, () => { if (newest.current === mine) setShown(null); });
     return (text) => { if (newest.current === mine) setWords(text); };
   }, [clear, request]);
   /** A new question. Returns where its words go as they come. */

@@ -10,7 +10,7 @@ const year = new Date().getFullYear();
 const CARD = { customer_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Synthetic Person', phone: '+19415550100',
   today: [{ service: 'Roach treatment', time: '14:00', status: 'on_site' }],
   last_visit: { service: 'Quarterly pest', date: `${year}-07-09` },
-  last_bill: { status: 'paid', total: 180, due: 0, paid_on: `${year}-07-28`, sent_on: `${year}-07-09` } };
+  last_bill: { status: 'paid', total: 180, paid_on: `${year}-07-28`, sent_on: `${year}-07-09` } };
 const show = (shown, props) => render(<MemoryRouter><AskCustomerCard shown={shown} canCall onPick={vi.fn()} onNavigate={vi.fn()} {...props} /></MemoryRouter>);
 const withBill = last_bill => show({ card: { ...CARD, last_bill } });
 afterEach(cleanup);
@@ -37,11 +37,10 @@ it('uses the phone\'s own dialer for a login the call route refuses, and no Call
 });
 
 it.each([
-  [{ status: 'viewed', total: 180, due: 180, sent_on: `${year}-07-09` }, '$180.00, not paid, sent Jul 9'],
-  [{ status: 'sent', total: 180, due: 80, sent_on: `${year}-07-09` }, '$80.00 left of $180.00, sent Jul 9'],
-  [{ status: 'overdue', total: 180, due: 180, sent_on: null }, '$180.00, not paid'],
-  [{ status: 'processing', total: 180, due: 180, sent_on: `${year}-07-09` }, '$180.00, payment processing'],
-  [{ status: 'refunded', total: 180, due: 0, sent_on: `${year}-07-09` }, '$180.00, refunded'],
+  [{ status: 'viewed', total: 180, sent_on: `${year}-07-09` }, '$180.00, sent Jul 9'],
+  [{ status: 'overdue', total: 180, sent_on: null }, '$180.00'],
+  [{ status: 'processing', total: 180, sent_on: `${year}-07-09` }, '$180.00, payment processing'],
+  [{ status: 'refunded', total: 180, sent_on: `${year}-07-09` }, '$180.00, refunded'],
   [null, 'None yet'],
 ])('says plainly how the last bill stands: %j', (bill, words) => {
   withBill(bill);
@@ -107,6 +106,15 @@ it('reads the same customer again after a confirmed change, keeping the card up 
   expect(result.current.shown.card.name).toBe(CARD.name);
   await waitFor(() => expect(result.current.shown.card.phone).toBe('+19415550199'));
   expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ customer_id: CARD.customer_id });
+});
+
+it.each([['fails', () => Promise.reject(new Error('offline'))], ['finds nobody', async () => ({})]])('a second read that %s takes the old card away', async (_how, second) => {
+  const request = vi.fn(async () => ({ card: CARD }));
+  const { result } = renderHook(() => useAskLive(request));
+  await act(async () => { result.current.ask('first'); });
+  request.mockImplementation(second);
+  await act(async () => result.current.refresh());
+  expect(result.current.shown).toBeNull();
 });
 
 it('does not ask which customer beside names that are already on screen', () => {
