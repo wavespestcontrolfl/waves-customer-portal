@@ -33,6 +33,7 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { Fragment, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import AddressAutocomplete from '../AddressAutocomplete';
+import AddressConfirmButton from '../admin/AddressConfirmButton';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
 import { TierMark } from '../admin/TierShield';
@@ -216,7 +217,8 @@ export function useAddressAskLookup(
     addressAskPending: !!customerKey && (!resultIsCurrent || lookup.status === 'loading'),
     addressAskStatus: resultIsCurrent ? lookup.status : (customerKey ? 'loading' : 'idle'),
     setAddressAsk: (notice) => {
-      if (customerKey) setLookup({ lookupKey, status: 'ready', notice });
+      // A late answer never replaces the one for the home now selected.
+      setLookup((now) => (customerKey && now.lookupKey === lookupKey ? { lookupKey, status: 'ready', notice } : now));
     },
   };
 }
@@ -6366,6 +6368,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             >
               <strong>{addressAsk.heading}</strong>
               {` — ${addressAsk.message} ${ADDRESS_ASK_FOOTER}`}
+              <AddressConfirmButton notice={addressAsk} customerId={selectedCustomer.id} propertyId={addressAskPropertyId} onAnswer={setAddressAsk} />
             </div>
           )}
         </div>

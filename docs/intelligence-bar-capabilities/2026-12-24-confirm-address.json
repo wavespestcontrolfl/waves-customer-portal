@@ -1,0 +1,22 @@
+[
+  {
+    "id": "eae38dc9e1fdb8e8110e3789",
+    "module": "AddressConfirmButton.jsx",
+    "ui": {
+      "file": "client/src/components/admin/AddressConfirmButton.jsx",
+      "line": 18,
+      "handler": "confirm"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/triage/confirm-address",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "jdujbxy9sh1Ck2DRaPDAGns9oVU1CvvmXi3cO81M838",
+    "exception": {
+      "review": "2026-12-24 Confirm on the address box: AddressConfirmButton.test.jsx, address-ask-notice.test.js and address-ask-confirm.db.test.js.",
+      "reason": "New Appointment and the estimate screen: an admin says the selected address was checked with the customer, and the open address cards that a yes answers close. Version-bound and judged again on the server; it sends nothing and changes no address or visit. No Intelligence Bar parity is claimed."
+    }
+  }
+]

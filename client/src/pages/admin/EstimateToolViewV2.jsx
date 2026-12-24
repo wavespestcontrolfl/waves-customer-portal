@@ -47,6 +47,7 @@ import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { ActionFeedback, Button, Badge, Card, Checkbox, Field, Input, SearchInput, Select, Textarea, UiSurface, cn } from "../../components/ui";
 import { hasIncludedReentryGuarantee } from "@estimate-purchased-warranty";
 import { buildLinePriceOverridesPayload } from "../../lib/linePriceOverrides";
+import AddressConfirmButton from "../../components/admin/AddressConfirmButton";
 import LinePriceOverridesCard from "../../components/admin/LinePriceOverridesCard";
 import "../../styles/estimate-workflow.css";
 import { ADDRESS_ASK_FOOTER, addressAskQuery } from "../../lib/addressAsks";
@@ -7079,6 +7080,10 @@ function EstimateToolViewV2({
                   <strong>{openAddressNotice.heading}</strong>
                   {` — ${openAddressNotice.message} ${ADDRESS_ASK_FOOTER}`}
                   {openAddressNotice.kind === "unit" ? " This lookup may be the whole building, not the unit." : ""}
+                  <AddressConfirmButton
+                    notice={openAddressNotice} customerId={addressNoticeCustomerId} serviceAddress={form.address || ""}
+                    onAnswer={(next) => setOpenAddressNotice((now) => (now === openAddressNotice ? next : now))}
+                  />
                 </div>
               )}
               {/* Gated on the DATA, not on existingCustomerMatch — the

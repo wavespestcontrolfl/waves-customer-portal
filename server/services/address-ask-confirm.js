@@ -1,0 +1,64 @@
+/**
+ * Confirm on the "check this address" box (owner 2026-12-24): the office has
+ * checked the selected address with the customer, so the cards asking about it
+ * close. The verdict is worked out again first; a card, call or address that
+ * changed since the box was shown closes nothing and answers the new verdict.
+ *
+ * It settles the ADDRESS, not the call. ADDRESS_CONFIRMED_RULE keeps
+ * officeClosedCall from reading it as "the office handled this call", which
+ * would drop a held visit from Schedule and silence the missed-booking alert.
+ */
+const { loadAddressAskNotice } = require('./address-ask-notice');
+const { ADDRESS_CONFIRMED_RULE } = require('./triage-auto-resolve');
+
+/** The customer's open address cards, scoped as GET /admin/triage scopes them. */
+function openAddressCards(conn, customerId, reasons) {
+  return conn('triage_items as t')
+    .leftJoin('call_log as c', 'c.id', 't.call_log_id')
+    .leftJoin('sms_log as s', 's.id', 't.sms_log_id')
+    .whereRaw('COALESCE(c.customer_id, s.customer_id) = ?', [customerId])
+    .whereIn('t.status', ['open', 'in_progress'])
+    .whereIn('t.reason_code', reasons)
+    .whereRaw(
+      "NOT (t.reason_code = 'on_file_house_number_conflict' AND COALESCE(t.payload->>'dispute_customer_id', '') NOT IN ('', ?))",
+      [String(customerId)],
+    )
+    .orderBy('t.created_at', 'desc')
+    .select('t.id', 't.call_log_id', 't.reason_code', 't.payload', 't.created_at', 't.updated_at');
+}
+
+const versions = (cards) => (Array.isArray(cards) ? cards : [])
+  .map((c) => `${c?.id}|${new Date(c?.updated_at).getTime()}`).sort().join();
+
+/** { ok, notice }: whether it closed the cards, and what the box should say now. */
+async function confirmSelectedAddress({ conn, body, reasons, actorId, closeCard }) {
+  const { customer_id: customerId, property_id: propertyId, service_address: serviceAddress } = body;
+  const judge = async () => loadAddressAskNotice(conn, {
+    customerId, propertyId, serviceAddress, cards: await openAddressCards(conn, customerId, reasons),
+  });
+  const notice = await judge();
+  if (!notice?.confirm || versions(notice.confirm.cards) !== versions(body.cards)) return { ok: false, notice };
+
+  let changed = false;
+  await conn.transaction(async (trx) => {
+    for (const card of notice.confirm.cards) {
+      const result = await closeCard({
+        id: card.id,
+        nextStatus: 'resolved',
+        note: `Address confirmed: ${notice.confirm.address}`,
+        assignedTo: actorId,
+        expectedUpdatedAt: card.updated_at,
+        requireVersion: true,
+        conn: trx,
+        afterTransition: (t) => t('triage_items').where({ id: card.id }).update({ resolution_rule: ADDRESS_CONFIRMED_RULE }),
+      });
+      if (result.outcome !== 'ok') {
+        changed = true;
+        throw new Error('address card changed'); // all of them close, or none
+      }
+    }
+  }).catch((err) => { if (!changed) throw err; });
+  return { ok: !changed, notice: await judge() };
+}
+
+module.exports = { confirmSelectedAddress };
