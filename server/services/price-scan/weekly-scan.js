@@ -39,9 +39,12 @@ function realPackSize(v) {
 const DEFAULT_LIMIT = Number(process.env.PRICE_SCAN_MAX_PRODUCTS) || 25;
 const WEEKLY_LIMIT = 10;
 
-// The date when this is the Monday run or its rerun a day later, else undefined: the catch-up also reruns a check that
-// was started by hand on another day, and that one carries no note.
-const mondayRun = (now = new Date()) => ([1, 2].includes(etParts(now).dayOfWeek) ? now : undefined);
+// The Monday this run belongs to, also for its rerun on Tuesday, else undefined: the catch-up also reruns a check that was
+// started by hand on another day, and that one carries no note.
+function mondayRun(now = new Date()) {
+  const day = etParts(now).dayOfWeek;
+  return [1, 2].includes(day) ? addETDays(now, 1 - day) : undefined;
+}
 
 // The Monday run checks the ten products we spend most on, and a quarter of the others: over four Mondays, all of them.
 // `ranked` is biggest first. Never more than DEFAULT_LIMIT in one run.
@@ -459,6 +462,7 @@ async function runWeeklyScan(opts = {}) {
   }
   if (!specs.length) {
     logger.info('[price-scan] weekly scan: no products with an approved SiteOne baseline to scan');
+    await noteAlone(db, opts);
     return { ok: true, evaluated: 0, scanned: 0, opportunities: 0, draftId: null, vendors: vendors.map((v) => v.name) };
   }
 
@@ -509,6 +513,7 @@ async function stageAsksOnce(args) {
 
 // What we overpaid, what went up and the owner's list (my-list.js). A scan never fails because the note could not be made.
 async function loadNote(db, opts) {
+  if (!opts.monday) return [];
   try {
     return await (opts.mondayNote || require('./my-list').mondayNote)({ conn: db });
   } catch (err) {
@@ -520,10 +525,15 @@ async function loadNote(db, opts) {
 // One Monday email: the note rides on the new list, or goes alone when there is none. Only the scheduled run has it
 // (`opts.monday`), and not when it failed: that one is run again.
 async function stageWithNote({ db, create, matches, results, opts, failure }) {
-  const note = failure || !opts.monday ? [] : await loadNote(db, opts);
+  const note = failure ? [] : await loadNote(db, opts);
   const staged = await stageAsksOnce({ db, create, matches, results, pastAsks: opts.pastAsks, note });
   if (!staged.draftId) await (opts.emailNote || emailOwnerNote)(note);
   return staged;
+}
+
+// A week with nothing to search still has invoices and a list to tell about.
+async function noteAlone(db, opts) {
+  await (opts.emailNote || emailOwnerNote)(await loadNote(db, opts));
 }
 
 async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interrupt }) {

@@ -79,7 +79,7 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   // size of the product never clears it.
   const lineOf = (row) => {
     const number = row.itemNumber ?? all.find((finding) => finding.key === row.key && finding.latest.price === row.seenPrice)?.itemNumber;
-    return number ? watch.lines.find((line) => line.itemNumber === number) : null;
+    return number ? watch.lines.find((line) => line.itemNumber === number && !line.byRequest) : null;
   };
   const myList = decisions.filter((row) => LIVE.includes(row.status))
     .map((row) => ({ ...row, priceNow: lineOf(row)?.price ?? null, readOn: lineOf(row)?.readOn ?? null }));

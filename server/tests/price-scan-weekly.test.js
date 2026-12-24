@@ -360,10 +360,14 @@ test('every Monday checks the ten biggest products; four Mondays check all of th
   expect(assembleScanSpecs(rows, new Map(), { vendors: VENDORS, spendByProduct })).toHaveLength(25);
 });
 
-test('the Monday run and its rerun on Tuesday count as Monday; a rerun on another day does not (Eastern time)', () => {
-  const { mondayRun } = require('../services/price-scan/weekly-scan');
-  const day = (iso) => mondayRun(new Date(iso)) !== undefined;
-  expect(['2027-01-04T11:00:00Z', '2027-01-05T11:00:00Z', '2027-01-06T04:00:00Z', '2027-01-06T11:00:00Z', '2027-01-04T03:00:00Z'].map(day)).toEqual([true, true, true, false, false]);
+test('the Monday run and its rerun on Tuesday check the same products; a rerun on another day is not a Monday run', () => {
+  const { mondayRun, mondayShare } = require('../services/price-scan/weekly-scan');
+  const ranked = Array.from({ length: 47 }, (_, i) => i);
+  const share = (iso) => mondayShare(ranked, mondayRun(new Date(iso)));
+  expect(share('2027-03-08T14:00:00Z')).not.toEqual(share('2027-03-01T14:00:00Z'));
+  expect(share('2027-02-02T14:00:00Z')).toEqual(share('2027-02-01T14:00:00Z'));
+  expect(share('2026-12-08T14:00:00Z')).toEqual(share('2026-12-07T14:00:00Z')); // the 8th is the month's second week
+  expect(['2027-01-06T04:00:00Z', '2027-01-06T11:00:00Z', '2027-01-04T03:00:00Z'].map((iso) => Boolean(mondayRun(new Date(iso))))).toEqual([true, false, false]); // Eastern time
 });
 
 describe('the Monday note', () => {
@@ -389,6 +393,17 @@ describe('the Monday note', () => {
     const alone = await scan(nothing);
     expect(alone.createDraft).not.toHaveBeenCalled();
     expect(alone.emailNote).toHaveBeenCalledWith(['A line']);
+  });
+
+  test('a week with nothing to search still sends the note; a check by hand does not', async () => {
+    const run = async (monday) => {
+      const emailNote = jest.fn(async () => {});
+      const r = await runWeeklyScan({ vendorByName: async () => ({ id: 's1', name: 'SiteOne' }), vendors: VENDORS, specs: [], emailNote, mondayNote: async () => ['A line'], monday, db: {} });
+      expect(r).toMatchObject({ ok: true, evaluated: 0 });
+      return emailNote.mock.calls[0][0];
+    };
+    expect(await run(new Date('2027-01-04T11:00:00Z'))).toEqual(['A line']);
+    expect(await run(undefined)).toEqual([]);
   });
 
   test('a check started by hand sends no Monday note', async () => {
