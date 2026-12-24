@@ -210,10 +210,13 @@ async function press(holder, { cardId, cardHash }) {
 
 // ── The answer came after the phone stopped waiting ─────────────────
 
-/** One quiet notification on the iPhone that asked, under the sign-in of its pass. It names nobody. */
+/** One quiet notification on the iPhone that asked, under the sign-in of its pass. It names nobody. The page's own sign-in
+ * lasts 12 hours, the pass a week: here the pass must stand, also now that the answer is ready. */
 async function tellPhone(holder) {
   const apns = require('./apns');
-  const rows = await require('./tech-visit-notifications').namedDeviceRows(holder.tech.id, db).whereRaw("ps.subscription_data::jsonb->>'session_sid' = ?", [holder.sid]);
+  const rows = await require('./tech-visit-notifications').namedDeviceRows(holder.tech.id, db, 'true')
+    .whereRaw("ps.subscription_data::jsonb->>'session_sid' = ?", [holder.sid])
+    .whereExists(db('glasses_passes').where({ id: holder.passId, session_sid: holder.sid }).whereNull('ended_at').where('expires_at', '>', db.fn.now()).select(db.raw('1')));
   for (const row of rows) {
     const { topic, environment } = typeof row.subscription_data === 'string' ? JSON.parse(row.subscription_data) : row.subscription_data;
     await apns.send(row.device_token, { title: 'Waves', body: 'Your answer is ready.', url: '/admin/schedule?ask=latest', silent: true, tag: 'glasses-answer' },

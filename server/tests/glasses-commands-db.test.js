@@ -240,7 +240,7 @@ suite('commands from the glasses', () => {
     test('when the phone is gone, the work still ends and that iPhone gets one quiet notification with no name in it', async () => {
       const { STAFF_APP_BUNDLE_ID } = require('../services/apns');
       const device = (sessionSid, token) => ({ admin_user_id: owner, role: 'admin', platform: 'ios', active: true, device_token: token, staff_token_version: 1,
-        subscription_data: JSON.stringify({ topic: STAFF_APP_BUNDLE_ID, environment: 'production', session_sid: sessionSid, session_exp: Math.floor(Date.now() / 1000) + 3600 }) });
+        subscription_data: JSON.stringify({ topic: STAFF_APP_BUNDLE_ID, environment: 'production', session_sid: sessionSid, session_exp: Math.floor(Date.now() / 1000) - 3600 }) }); // the page was open yesterday; the pass still stands
       await db('push_subscriptions').insert([device(sid, `this-${tag}`), device(uuid(), `other-${tag}`)]);
       await visitFor('Eve');
       let answer;
@@ -260,6 +260,10 @@ suite('commands from the glasses', () => {
       expect(notice).toMatchObject({ silent: true, body: 'Your answer is ready.' });
       expect(JSON.stringify(notice)).not.toContain(name);
       expect(route).toEqual({ topic: STAFF_APP_BUNDLE_ID, production: true });
+      const holder = await require('../services/glasses-pass').holderOf(pass);
+      await send('DELETE', '/api/admin/glasses/pass', staff);
+      await require('../services/glasses-commands').tellPhone(holder);
+      expect(mockPush).toHaveBeenCalledTimes(1); // turned off meanwhile: that iPhone hears nothing more
     }, 30000);
 
     test('a question he never heard is not answered by his next command', async () => {
