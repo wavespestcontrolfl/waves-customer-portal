@@ -2464,7 +2464,7 @@ function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged
   const [saving, setSaving] = useState(false);
   const changes = changedSettings(form, saved);
   const change = (fields) => setForm((f) => ({ ...f, ...fields }));
-  const save = async () => {
+  const saveProductSettings = async () => {
     setSaving(true);
     try {
       await adminFetch(`/admin/inventory/${product.id}`, { method: "PUT", body: JSON.stringify(changes) });
@@ -2501,7 +2501,7 @@ function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged
       <DetailSection title="Bid kit product list">
         <Checkbox label="Show on the Bid kit product list (bid work)" checked={form.bidList} onChange={(e) => change({ bidList: e.target.checked })} />
       </DetailSection>
-      <Button onClick={save} disabled={saving || Object.keys(changes).length === 0} variant="primary" className="mb-4 w-full">{saving ? "Saving…" : "Save"}</Button>
+      <Button onClick={saveProductSettings} disabled={saving || Object.keys(changes).length === 0} variant="primary" className="mb-4 w-full">{saving ? "Saving…" : "Save"}</Button>
     </fieldset>
   );
 }
