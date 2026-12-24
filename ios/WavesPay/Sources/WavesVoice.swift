@@ -18,13 +18,15 @@ protocol WavesSpeaker: AnyObject {
 // The short lines Waves says by itself. A voice may keep them ready made, so their words live here only.
 enum WavesLine {
     static let photoSaved = "Photo saved."
+    static let goAhead = "Go ahead."
+    static let noteKept = "Note kept."
     static let nothingToRead = "Nothing to read out."
 }
 
 @MainActor
 final class WavesVoice {
     // In order: the first one that is ready speaks.
-    var speakers: [any WavesSpeaker] = [AppleSpeaker()]
+    var speakers: [any WavesSpeaker] = [KokoroSpeaker.shared, AppleSpeaker()]
     static let prepareSeconds: TimeInterval = 2
 
     private final class Message {

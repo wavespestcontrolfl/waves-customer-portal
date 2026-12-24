@@ -1,0 +1,106 @@
+import AVFoundation
+import FluidAudio
+import XCTest
+@testable import WavesPay
+
+@MainActor
+final class KokoroSpeakerTests: XCTestCase {
+    private var home: URL!
+    override func setUp() async throws {
+        home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    }
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: home) }
+
+    // A crash in the model library closes the app that takes card payments, so it may happen once and not again.
+    func testACrashWhileSpeakingTurnsTheVoiceOffUntilTheNextAppVersion() {
+        XCTAssertNil(VoiceFuse(folder: home, build: "16").blownReason)
+        VoiceFuse(folder: home, build: "16").begin(.speaking)
+        XCTAssertNotNil(VoiceFuse(folder: home, build: "16").blownReason)
+        XCTAssertNotNil(VoiceFuse(folder: home, build: "16").blownReason, "Still off at the start after that.")
+        XCTAssertNil(VoiceFuse(folder: home, build: "17").blownReason)
+    }
+
+    // The package logs words it cannot pronounce: a name or an address.
+    func testThePackageLogsNothingItIsAskedToSay() {
+        AppLogger.minimumLevel = .debug
+        AppLogger.mirrorsToConsole = true
+        _ = KokoroSpeaker(home: home)
+        XCTAssertEqual(AppLogger.minimumLevel, .fault)
+        XCTAssertFalse(AppLogger.mirrorsToConsole)
+    }
+
+    func testFinishedWorkLeavesNoMark() {
+        let fuse = VoiceFuse(folder: home, build: "16")
+        fuse.begin(.loading); fuse.begin(.speaking); fuse.end(.speaking); fuse.end(.loading)
+        XCTAssertNil(VoiceFuse(folder: home, build: "16").blownReason)
+    }
+
+    func testOneCutOffLoadIsForgivenAndTwoInARowAreNot() {
+        VoiceFuse(folder: home, build: "16").begin(.loading)
+        let second = VoiceFuse(folder: home, build: "16")
+        XCTAssertNil(second.blownReason)
+        second.begin(.loading)
+        XCTAssertNotNil(VoiceFuse(folder: home, build: "16").blownReason)
+    }
+
+    func testAnOffOrUnpreparedVoiceLetsAppleSayTheWholeMessage() async {
+        let unprepared = KokoroSpeaker(home: home)
+        let answer = await unprepared.prepare([WavesLine.noteKept, "The dog is in the back yard."], within: 2)
+        XCTAssertFalse(answer, "One ready-made line is not enough: never two voices in one message.")
+        VoiceFuse(folder: home).begin(.speaking)
+        let off = KokoroSpeaker(home: home)
+        let loaded = await off.load(mayPrepare: true)
+        XCTAssertFalse(loaded)
+        XCTAssertTrue(off.label.hasPrefix("Apple"))
+    }
+
+    func testTheShortLinesAreReadyWithoutTheModel() async {
+        let speaker = KokoroSpeaker(home: home)
+        for line in KokoroSpeaker.fixedLines {
+            let ready = await speaker.prepare([line], within: 2)
+            XCTAssertTrue(ready, line)
+        }
+        speaker.stop()
+    }
+
+    // The real files in the app, no network: a missing or wrong file shows here and not on the phone.
+    func testTheShippedModelMakesSound() async throws {
+        guard #available(iOS 18, *) else { throw XCTSkip("needs iOS 18") }
+        let speaker = KokoroSpeaker(home: home)
+        let loaded = await speaker.load(mayPrepare: true)
+        XCTAssertTrue(loaded)
+        let ready = await speaker.prepare([WavesLine.noteKept, "The dog is in the back yard."], within: 30)
+        XCTAssertTrue(ready)
+        speaker.volume = 0
+        var asked = 0
+        let all = await speaker.play { asked += 1; return true }
+        XCTAssertTrue(all)
+        XCTAssertEqual(asked, 2, "Asked once before each sentence: the receipts count on it.")
+        await speaker.unloadNow()
+        XCTAssertNil(VoiceFuse(folder: home).blownReason, "Good work leaves no mark.")
+    }
+
+    func testShortFormsBecomeWords() {
+        for (text, words) in [
+            ("Gate at 805 Oak St., unit #12.", "Gate at 805 Oak St., unit number 12."),
+            ("You are at 1207 53rd Ave E, Bradenton.", "You are at 1207 53rd Ave East, Bradenton."),
+            ("Turn on Shakedown St. The dog is loose.", "Turn on Shakedown Street. The dog is loose."),
+            ("St. Pete is far.", "St. Pete is far."),
+            ("Be there at 9:30 AM on Tue.", "Be there at 9:30 A M on Tuesday."),
+            ("The HOA wants the PM visit.", "The HOA wants the PM visit."),
+            ("r u here tmrw?", "are you here tomorrow?"),
+            ("Gate code is 0412.", "Gate code is 0, 4, 1, 2."),
+        ] { XCTAssertEqual(SpokenText.words(text), words) }
+    }
+
+    func testSilenceAndTheClickAfterTheWordsAreCut() {
+        let rate = KokoroSpeaker.rate
+        func tone(_ seconds: Double, _ level: Float) -> [Float] { (0..<Int(seconds * Double(rate))).map { level * sin(Float($0) * 0.2) } }
+        func quiet(_ seconds: Double) -> [Float] { [Float](repeating: 0, count: Int(seconds * Double(rate))) }
+        let out = KokoroSpeaker.trimmed(quiet(0.4) + tone(1, 0.5) + quiet(0.3) + tone(0.1, 0.05) + quiet(0.2))
+        XCTAssertEqual(Double(out.count) / Double(rate), 1.3, accuracy: 0.05)
+        // A quiet last word is no click.
+        let word = KokoroSpeaker.trimmed(tone(1, 0.5) + quiet(0.3) + tone(0.4, 0.1))
+        XCTAssertEqual(Double(word.count) / Double(rate), 1.9, accuracy: 0.05)
+    }
+}

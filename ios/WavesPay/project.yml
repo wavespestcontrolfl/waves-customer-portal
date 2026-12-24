@@ -31,6 +31,10 @@ packages:
     url: https://github.com/meta/meta-wearables-dat-ios
     from: "1.2.0"
 
+  # Voice A. VoiceKit/fetch-voice.sh (bootstrap.sh runs it) puts the pinned, patched package here.
+  FluidAudio:
+    path: Voice/FluidAudio
+
 targets:
   WavesPay:
     type: application
@@ -43,6 +47,11 @@ targets:
       # folder reference, so the .caf files land at the ROOT of the app bundle,
       # where iOS looks up the aps.sound name.
       - path: Resources/Sounds
+      # Voice A: the ready-made short lines, and the model files as one folder (fetched, not in git).
+      - path: Resources/Voice
+      - path: Voice/WavesVoice
+        type: folder
+        buildPhase: resources
     info:
       path: Resources/Info.plist
       properties:
@@ -134,6 +143,8 @@ targets:
         product: MWDATInputs
       - package: MetaWearablesDAT
         product: MWDATMockDevice
+      - package: FluidAudio
+        product: FluidAudio
 
   WavesPayGlassesTests:
     type: bundle.unit-test
@@ -142,6 +153,7 @@ targets:
     sources:
       - path: Tests/WavesPayGlassesTests.swift
       - path: Tests/WavesVoiceTests.swift
+      - path: Tests/KokoroSpeakerTests.swift
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
