@@ -764,6 +764,29 @@ describe('Agent Estimate draft tool', () => {
     );
   });
 
+  test('revising a draft sold on quarterly bait keeps that plan, though compute_estimate put the new one on the inputs', async () => {
+    const priced = async (savedBait, asked) => {
+      const { database } = makeDatabase({
+        estimate: {
+          id: 'estimate-bait', status: 'draft', source: 'estimator_engine',
+          estimate_data: JSON.stringify({ lead_id: 'lead-1', engineInputs: { homeSqFt: 2000, services: savedBait }, estimatorEngine: { origin: 'manual_agent' } }),
+        },
+      });
+      mockDb.mockImplementation(database);
+      mockTransactionDb = database;
+      mockGenerateEstimate.mockClear();
+      await executeEstimateTool('create_agent_estimate_draft', {
+        ...INPUT, estimateId: 'estimate-bait', engineInputs: { homeSqFt: 2000, services: { termite: asked } },
+      });
+      return mockGenerateEstimate.mock.calls[0][0].services.termite.plan;
+    };
+    const yearly = { system: 'trelona', monitoringTier: 'basic', plan: 'annual_monitoring' };
+    expect(await priced({ termite: { system: 'trelona' } }, yearly)).toBe('quarterly');
+    expect(await priced({ termite: { system: 'trelona' } }, { system: 'trelona' })).toBe('quarterly');
+    expect(await priced({ termite: yearly }, { system: 'trelona' })).toBe('annual_monitoring');
+    expect(await priced({ pest: { frequency: 'quarterly' } }, { system: 'trelona' })).toBe('annual_monitoring');
+  });
+
   test('will not revise an Agent Estimate draft that belongs to another lead', async () => {
     const existing = {
       id: 'estimate-other',

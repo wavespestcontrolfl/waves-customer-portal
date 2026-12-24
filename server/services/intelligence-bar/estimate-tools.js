@@ -40,7 +40,7 @@ const {
   normalizeProtocolKey,
 } = require('../protocol-reader');
 const { isSellableTreeShrubTier } = require('../pricing-engine/retired-sale-catalog');
-const { withNewTermiteBaitOffer } = require('../pricing-engine/new-termite-bait-offer');
+const { withNewTermiteBaitOffer, soldBaitWithNoPlan } = require('../pricing-engine/new-termite-bait-offer');
 const { agentEstimatePreviewFingerprint, agentEngineResultDigest } = require('../agent-estimate-preview');
 const { clearEstimatePricingCache } = require('../estimate-pricing-cache');
 const { executeProcurementTool } = require('./procurement-tools');
@@ -1448,12 +1448,20 @@ function duplicateCurrentServices(services = {}, activeServices = [], quoteAddre
 // guard on the next revision round-trip.
 // compute_estimate builds engine_input from a fixed field list that never carries livingAreaSqFt, so a draft that carries one
 // holds an area nothing verified. Both entry points drop it through this one function (pricing and the persisted inputs),
-// so the two cannot price the same measurements differently. Every draft here is a new quote, so home termite bait with
-// no plan named gets today's plan in the same place; a plan the office asked for by name stays.
-function normalizeAgentEngineInputs(engineInputs) {
+// so the two cannot price the same measurements differently. Home termite bait with no plan named gets today's plan in
+// the same place; a plan the office asked for by name stays, and `termitePlan` holds a revised draft to the one it sold.
+function normalizeAgentEngineInputs(engineInputs, termitePlan = null) {
   if (!engineInputs || typeof engineInputs !== 'object' || Array.isArray(engineInputs)) return engineInputs;
   const { livingAreaSqFt: _unverified, ...rest } = engineInputs;
-  return { ...rest, services: withNewTermiteBaitOffer(rest.services, { keepPlan: true, isCommercial: rest.isCommercial }) };
+  return { ...rest, services: withNewTermiteBaitOffer(rest.services, { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
+}
+
+// A draft saved before the yearly plan names no plan and was sold as quarterly. compute_estimate may already have put
+// today's plan on the inputs, so the saved draft decides, not the request.
+async function termitePlanSoldOnDraft(input, lead) {
+  const estimateId = input.estimateId || lead.estimate_id;
+  const draft = estimateId ? await db('estimates').where({ id: estimateId }).first() : null;
+  return draft?.status === 'draft' && soldBaitWithNoPlan(parseStoredJson(draft.estimate_data)) ? 'quarterly' : null;
 }
 
 async function resolveAgentActivePlanMembership(accountPricing) {
@@ -3487,7 +3495,7 @@ async function createAgentEstimateDraft(input, actionContext = {}) {
   const accountPricing = accountPricingFromContext(leadContext);
   const anchoredInput = {
     ...anchored.input,
-    engineInputs: normalizeAgentEngineInputs(anchored.input.engineInputs),
+    engineInputs: normalizeAgentEngineInputs(anchored.input.engineInputs, await termitePlanSoldOnDraft(input, leadResult.lead)),
     evidenceVerification: verifyAgentEvidenceQuotes(anchored.input.evidence, leadContext),
   };
   const preview = await computeAgentDraftPreview(anchoredInput, accountPricing);

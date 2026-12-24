@@ -20,17 +20,24 @@ const REQUEST_KEYS = ['termite', 'termiteBait', 'termite_bait'];
 
 // A new request someone else wrote (a phone model, the assistant). Measurements
 // stay; the plan is ours, never the model's. `keepPlan` leaves a plan the office
-// named on purpose. A business is left alone.
-function withNewTermiteBaitOffer(services, { keepPlan = false, isCommercial = false } = {}) {
+// named on purpose; `plan` is the program a saved draft was sold on. A business is left alone.
+function withNewTermiteBaitOffer(services, { keepPlan = false, isCommercial = false, plan = null } = {}) {
   const asked = isCommercial === true ? [] : REQUEST_KEYS.filter((key) => services?.[key]);
   if (!asked.length) return services;
   const out = { ...services };
   for (const key of asked) {
+    if (plan) out[key] = { ...Object(out[key]), plan };
     if (keepPlan && out[key].plan) continue;
     const { ownership: _ownership, bondTerm: _bondTerm, ...rest } = Object(out[key]);
     out[key] = { ...rest, ...NEW_TERMITE_BAIT_OFFER };
   }
   return out;
+}
+
+// True when a saved quote sold home bait with no plan on the request: the quarterly program.
+function soldBaitWithNoPlan(estData) {
+  const services = estData?.engineInputs?.services;
+  return REQUEST_KEYS.some((key) => services?.[key] && !services[key].plan);
 }
 
 // What a saved price line must keep so the quote still reads, replays and books as
@@ -41,4 +48,4 @@ function savedTermitePlanFields(line) {
   return { plan, stationsOwnedBy, stations, setup, annualFee, pricingKnobs };
 }
 
-module.exports = { NEW_TERMITE_BAIT_OFFER, NEW_TERMITE_BAIT_CADENCE, withNewTermiteBaitOffer, savedTermitePlanFields };
+module.exports = { NEW_TERMITE_BAIT_OFFER, NEW_TERMITE_BAIT_CADENCE, withNewTermiteBaitOffer, soldBaitWithNoPlan, savedTermitePlanFields };
