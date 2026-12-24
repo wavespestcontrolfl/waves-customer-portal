@@ -81,7 +81,9 @@ final class KokoroSpeakerTests: XCTestCase {
         let speaker = KokoroSpeaker(home: home)
         let loaded = await speaker.load(mayPrepare: true)
         XCTAssertTrue(loaded)
-        let ready = await speaker.prepare([WavesLine.noteKept, "The dog is in the back yard."], within: 30)
+        // It must not be put away between two sentences, however short the wait.
+        speaker.keepFor = 0.05
+        let ready = await speaker.prepare(["The dog is in the back yard.", "Please use the left side of the house."], within: 30)
         XCTAssertTrue(ready)
         speaker.volume = 0
         var asked = 0
@@ -102,6 +104,9 @@ final class KokoroSpeakerTests: XCTestCase {
             ("The HOA wants the PM visit.", "The HOA wants the PM visit."),
             ("r u here tmrw?", "are you here tomorrow?"),
             ("Gate code is 0412.", "Gate code is 0, 4, 1, 2."),
+            ("Gate code is #0412.", "Gate code is pound, 0, 4, 1, 2."),
+            ("The code to the lock box is: 5521# and ring twice.", "The code to the lock box is: 5, 5, 2, 1, pound and ring twice."),
+            ("Code *1234*", "Code star, 1, 2, 3, 4, star"),
         ] { XCTAssertEqual(SpokenText.words(text), words) }
     }
 

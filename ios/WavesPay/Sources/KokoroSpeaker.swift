@@ -125,7 +125,7 @@ final class KokoroSpeaker: WavesSpeaker {
     private func scheduleUnload() {
         unload?.cancel()
         unload = Task { [weak self] in
-            guard let wait = self?.keepFor, (try? await Task.sleep(for: .seconds(wait))) != nil else { return }
+            guard let wait = self?.keepFor, (try? await Task.sleep(for: .seconds(wait))) != nil, !Task.isCancelled else { return }
             await self?.unloadNow()
         }
     }
@@ -223,8 +223,10 @@ final class KokoroSpeaker: WavesSpeaker {
     // MARK: - Making sound
 
     private func make(_ sentence: String) async -> AVAudioPCMBuffer? {
+        // Not while it is working: the wait starts again after the last sentence.
+        unload?.cancel()
+        defer { scheduleUnload() }
         guard let maker, let samples = await Self.samples(SpokenText.words(sentence), maker: maker, fuse: fuse) else { return nil }
-        scheduleUnload()
         return Self.buffer(samples)
     }
 
@@ -238,7 +240,10 @@ final class KokoroSpeaker: WavesSpeaker {
             guard let made = try? await maker.synthesizeDetailed(text: piece), made.samples.allSatisfy(\.isFinite),
                 made.acousticFrames < KokoroAneVocoderPrecision.float32Frames
             else { return nil }
-            all += trimmed(made.samples)
+            // No sound for some words: better no sentence than one with a hole in it.
+            let part = trimmed(made.samples)
+            guard !part.isEmpty else { return nil }
+            all += part
         }
         return all.isEmpty ? nil : all
     }
@@ -349,16 +354,18 @@ enum SpokenText {
         (#"\bMon\b\.?(?=[ ,.]|$)"#, "Monday"), (#"\bTues?\b\.?"#, "Tuesday"), (#"\bWed\b\.?"#, "Wednesday"),
         (#"\bThu(?:rs?)?\b\.?"#, "Thursday"), (#"\bFri\b\.?"#, "Friday"),
     ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
-    private static let code = try! NSRegularExpression(pattern: #"\b([Cc]ode(?: is| to [a-z ]+ is)?:? #?)(\d{3,8})\b"#)
+    /// Key by key, with the keys around it: "#0412" is not number 412.
+    private static let code = try! NSRegularExpression(pattern: #"\b([Cc]ode(?: is| to [a-z ]+ is)?:? )([#*]?\d{3,8}[#*]?)(?!\w)"#)
+    private static func key(_ c: Character) -> String { c == "#" ? "pound" : c == "*" ? "star" : String(c) }
 
     static func words(_ text: String) -> String {
         let dotted = text.hasSuffix(".")
         var s = text
-        for (rule, by) in rules { s = rule.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: by) }
         for m in code.matches(in: s, range: NSRange(s.startIndex..., in: s)).reversed() {
             guard let r = Range(m.range(at: 2), in: s) else { continue }
-            s.replaceSubrange(r, with: s[r].map(String.init).joined(separator: ", "))
+            s.replaceSubrange(r, with: s[r].map(key).joined(separator: ", "))
         }
+        for (rule, by) in rules { s = rule.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: by) }
         return dotted && !s.hasSuffix(".") ? s + "." : s
     }
 
