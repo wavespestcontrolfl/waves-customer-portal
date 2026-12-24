@@ -4,7 +4,9 @@ import {
   STATION_FRAME_W,
   STATION_MAX_ZOOM,
   STATION_ZOOM_STEP,
+  pinRingRadius,
 } from './stationPinGeometry';
+import { StationPin } from './StationPin';
 
 export const STATION_NUDGE_BUTTONS = [
   { label: '←', name: 'Nudge pin left', dx: -1, dy: 0 },
@@ -20,10 +22,16 @@ export const STATION_ARROW_DELTAS = {
   ArrowDown: [0, 1],
 };
 
-export function StationPinGlyph({ station, fill, viewScale, isSelected, dragPreview, accent, disabled }) {
+// `station.at` is where its picture is drawn (layoutPins); while it is dragged the picture keeps
+// that distance from the crosshair, which marks the exact spot.
+export function StationPinGlyph({ program, station, status, fill, viewScale, isSelected, dragPreview, accent, disabled }) {
   const isDragging = dragPreview?.key === station.key;
   const cx = (isDragging ? dragPreview.cx : station.shape.cx) * STATION_FRAME_W;
   const cy = (isDragging ? dragPreview.cy : station.shape.cy) * STATION_FRAME_H;
+  const picture = {
+    x: station.at.x + cx - station.shape.cx * STATION_FRAME_W,
+    y: station.at.y + cy - station.shape.cy * STATION_FRAME_H,
+  };
   const ringColor = isDragging && dragPreview.blocked ? '#ef4444' : accent;
   return (
     <g style={{ cursor: disabled ? 'default' : isDragging ? 'grabbing' : 'grab' }}>
@@ -38,6 +46,19 @@ export function StationPinGlyph({ station, fill, viewScale, isSelected, dragPrev
           strokeDasharray={`${4 * viewScale} ${3 * viewScale}`}
         />
       )}
+      {(isSelected || isDragging) && (
+        <circle
+          cx={picture.x}
+          cy={picture.y}
+          r={(pinRingRadius(program) + (isDragging ? 3 : 0)) * viewScale}
+          fill="none"
+          stroke={ringColor}
+          strokeWidth={3 * viewScale}
+        />
+      )}
+      <g opacity={isDragging ? 0.92 : 1}>
+        <StationPin program={program} number={station.number} at={picture} status={status} color={fill} scale={viewScale} />
+      </g>
       {isDragging && (
         <g stroke={ringColor} strokeWidth={1.6 * viewScale} opacity={0.95} pointerEvents="none">
           <line x1={cx - 26 * viewScale} y1={cy} x2={cx - 14 * viewScale} y2={cy} />
@@ -46,35 +67,6 @@ export function StationPinGlyph({ station, fill, viewScale, isSelected, dragPrev
           <line x1={cx} y1={cy + 14 * viewScale} x2={cx} y2={cy + 26 * viewScale} />
         </g>
       )}
-      {(isSelected || isDragging) && (
-        <circle
-          cx={cx}
-          cy={cy}
-          r={(isDragging ? 20 : 17) * viewScale}
-          fill="none"
-          stroke={ringColor}
-          strokeWidth={3 * viewScale}
-        />
-      )}
-      <circle
-        cx={cx}
-        cy={cy}
-        r={12 * viewScale}
-        fill={fill}
-        stroke="rgba(255,255,255,0.95)"
-        strokeWidth={2.5 * viewScale}
-        opacity={isDragging ? 0.92 : 1}
-      />
-      <text
-        x={cx}
-        y={cy + 4 * viewScale}
-        textAnchor="middle"
-        fontSize={12 * viewScale}
-        fontWeight={700}
-        fill="#fff"
-      >
-        {station.number}
-      </text>
     </g>
   );
 }
