@@ -62,6 +62,11 @@ const WINDOW_SPAN = 15;
 // apply. Default is ZERO — every OTHER unwrapped site fails.
 const ALLOWLIST = [
   {
+    file: 'services/admin-alert-sms-consent-relevance.js',
+    snippet: "const texts = await conn('sms_log').where({ direction: 'inbound' }).whereIn('twilio_sid', sids).select('twilio_sid', 'from_phone');",
+    reason: "suppressedSids: inbound rows named by their MessageSid, read only for the sender's number; a send reservation is always an outbound row. No message is shown.",
+  },
+  {
     file: 'services/tech-visit-texts.js',
     snippet: "const rows = await conn('sms_log').where({ direction: 'inbound' }).whereIn(column, ids).select('id', 'from_phone', 'message_body', 'created_at', 'twilio_sid');",
     reason: "numberPieceIds: inbound rows named by their own id or MessageSid; a send reservation is always an outbound row. It returns ids only.",

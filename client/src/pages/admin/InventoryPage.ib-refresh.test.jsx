@@ -124,3 +124,32 @@ test('inventory rejects owner-only and unknown deep links for technicians', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Forecast' }));
   expect(screen.getByTestId('location')).toHaveTextContent('?tab=forecast&source=audit');
 });
+
+test('an edit typed in blocks keeps its meaning when the list reloads with another stock unit', async () => {
+  let unit = 'lb';
+  vi.stubGlobal('fetch', vi.fn(url => Promise.resolve(reply(url.includes('/inventory?')
+    ? { products: [{ ...product(4), inventoryUnit: unit, unitWeightOz: 1, lowStockThreshold: 1 }], total: 1 } : {}))));
+  mount(`tab=products&search=Synthetic&productId=${productId}`);
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[0]);
+  fireEvent.change(screen.getByLabelText('Low at (blocks)'), { target: { value: '64' } });
+  unit = 'g';
+  const listReads = () => fetch.mock.calls.filter(([url]) => url.includes('/inventory?')).length;
+  const before = listReads();
+  fireEvent.click(screen.getByText('Receive verified result'));
+  await waitFor(() => expect(listReads()).toBeGreaterThan(before));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const sent = () => fetch.mock.calls.filter(([, opts]) => opts?.method === 'PUT').map(([, opts]) => JSON.parse(opts.body));
+  await waitFor(() => expect(sent()).toEqual([{ lowStockThreshold: 4, expectedInventoryUnit: 'lb' }]));
+});
+
+test('a half-typed block count is cleared when the list reloads with another stock unit', async () => {
+  let unit = 'lb';
+  vi.stubGlobal('fetch', vi.fn(url => Promise.resolve(reply(url.includes('/inventory?')
+    ? { products: [{ ...product(4), inventoryUnit: unit, unitWeightOz: 1 }], total: 1 } : {}))));
+  mount(`tab=products&search=Synthetic&productId=${productId}`);
+  fireEvent.change(await screen.findByLabelText('Amount (blocks)'), { target: { value: '64' } });
+  unit = 'g';
+  fireEvent.click(screen.getByText('Receive verified result'));
+  expect(await screen.findByLabelText('Amount (g)')).toHaveValue(null);
+});

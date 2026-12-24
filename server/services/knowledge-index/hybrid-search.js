@@ -57,10 +57,9 @@ const MAX_PER_SOURCE = 6;
 // Per-source cap on each chunk list's candidates (see cappedCandidates).
 const PER_SOURCE_FETCH_LIMIT = 30;
 // Observational sources halve in fused score every ~8 months. Only
-// 'resolution' and 'call_research' decay (see module doc) — curated
-// corpora don't expire.
+// 'resolution' decays (see module doc) — curated corpora don't expire.
 const RESOLUTION_HALF_LIFE_DAYS = 240;
-const DECAYED_SOURCES = new Set(['resolution', 'call_research']);
+const DECAYED_SOURCES = new Set(['resolution']);
 
 const docKey = (source, sourceId) => `${source}:${sourceId}`;
 

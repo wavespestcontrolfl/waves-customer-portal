@@ -350,6 +350,7 @@ describe('trackAdminPageView', () => {
       ['/admin/knowledge', 'articles'],
       ['/admin/service-library', 'catalog'],
       ['/admin/timetracking', 'approvals'],
+      ['/admin/seo', 'dashboard'],
     ]) {
       __resetAdminUsageForTests();
       fetchMock.mockClear();

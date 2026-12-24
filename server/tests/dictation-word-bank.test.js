@@ -108,7 +108,7 @@ describe('common-english-words bundled filter', () => {
 });
 
 describe('dictation-word-bank strict source allow-list and extraction', () => {
-  test('never loads or ingests disallowed sources (pricing, cogs, resolution, call_research)', async () => {
+  test('never loads or ingests disallowed sources (pricing, cogs, resolution)', async () => {
     const calledSources = [];
     const fakeConnectors = [
       { source: 'product_label', load: async () => [{ sourceId: 'l1', title: 'Label', content: 'Zylomethrin spray Zylomethrin rate https://edis.ifas.ufl.edu doesn\'t 1234' }] },
@@ -116,7 +116,6 @@ describe('dictation-word-bank strict source allow-list and extraction', () => {
       { source: 'pricing', load: async () => [{ sourceId: 'p1', title: 'Price', content: 'Secretpriceword Secretpriceword' }] },
       { source: 'cogs', load: async () => [{ sourceId: 'c1', title: 'COGS', content: 'Secretcogsword Secretcogsword' }] },
       { source: 'resolution', load: async () => [{ sourceId: 'r1', title: 'Res', content: 'Secretresword Secretresword' }] },
-      { source: 'call_research', load: async () => [{ sourceId: 'cr1', title: 'Call', content: 'Secretcallword Secretcallword' }] },
     ];
     const knowledgeConnectors = {
       CONNECTORS: fakeConnectors,
@@ -133,7 +132,6 @@ describe('dictation-word-bank strict source allow-list and extraction', () => {
     expect(ALLOWED_CONNECTOR_SOURCES).not.toContain('pricing');
     expect(ALLOWED_CONNECTOR_SOURCES).not.toContain('cogs');
     expect(ALLOWED_CONNECTOR_SOURCES).not.toContain('resolution');
-    expect(ALLOWED_CONNECTOR_SOURCES).not.toContain('call_research');
 
     const keys = new Set(bank.terms.map((t) => t.key));
     expect(keys.has('zylomethrin')).toBe(true);
@@ -142,7 +140,6 @@ describe('dictation-word-bank strict source allow-list and extraction', () => {
     expect(keys.has('secretpriceword')).toBe(false);
     expect(keys.has('secretcogsword')).toBe(false);
     expect(keys.has('secretresword')).toBe(false);
-    expect(keys.has('secretcallword')).toBe(false);
     expect(keys.has('edis')).toBe(false);
     expect(keys.has("doesn't")).toBe(false);
 

@@ -338,6 +338,8 @@ function loadRecapCatalogProducts(knex = db, { extraColumns = [] } = {}) {
       // and the formulation that names a gel bait its name doesn't (Vendetta Plus),
       // so it is weighed in grams.
       'display_name', 'inventory_unit', 'inventory_on_hand', 'formulation', 'epa_reg_number',
+      // What one bait block weighs: the sheet counts Tomcat and Contrac in blocks.
+      'unit_weight_oz',
       ...extraColumns,
     )
     .then((rows) => rows.map((row) => ({ ...row, inventory_on_hand: numberOrNull(row.inventory_on_hand) })));

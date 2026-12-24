@@ -59,6 +59,7 @@ import {
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import { customerMessagesFromContext } from './CustomerMessages';
+import { recordedDimension } from '../../lib/fast-complete-products';
 import { WarningIcon } from './FastCompleteProductPicker';
 import {
   AmountEntry, CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, SavedView,
@@ -171,12 +172,7 @@ function productRow(product, { method, last = null, added = false, bedSqft = nul
   // The 13-0-13 amount starts blank (its dose follows the treated square feet, not last time's bag).
   const seedFrom = needsBedArea(product) ? null : last;
   const lastAmount = Number(seedFrom?.totalAmount);
-  // Read last time's unit in the product's own measure first: a bare "oz" is a
-  // fluid ounce for a liquid and a weight ounce for a dry product. Only a unit
-  // that belongs to another measure (a "lb" on a liquid row) moves the row.
-  const lastDimension = measureUnit(seedFrom?.amountUnit, own.dimension)
-    ? own.dimension
-    : Object.keys(UNIT_CHOICES).find((name) => measureUnit(seedFrom?.amountUnit, name));
+  const lastDimension = recordedDimension(seedFrom?.amountUnit, own.dimension);
   let dimension = own.dimension;
   let seeded = { amount: '', unit: own.unit };
   if (lastDimension && lastAmount > 0) {

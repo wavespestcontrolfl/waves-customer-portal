@@ -26,8 +26,12 @@ jobs:
       (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
         && github.event.workflow_run.conclusion != 'skipped'
         && (github.event.action != 'in_progress' || github.event.workflow_run.run_attempt > 1))
+      || (vars.MERGE_BATCH == 'on' && github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch'
+        && startsWith(github.event.workflow_run.head_branch, 'merge-batch/')
+        && github.event.workflow_run.run_attempt > 1)
       || (github.event.issue.pull_request && github.event.issue.state == 'open'
         && (startsWith(github.event.comment.user.login, 'chatgpt-codex-connector') || startsWith(github.event.comment.body, '/ready')))
+    # A batch is stamped by merge-batch.yml when it ends; here only a re-run by a person, which takes back an old green.
     # One check at a time per PR; the newest waiting one runs last, so the last word is never an older answer. Set on
     # the job, after `if`: on the workflow, any comment on the PR would push a waiting check out of the line.
     concurrency:
@@ -46,3 +50,4 @@ jobs:
       - run: node scripts/merge-ready --post
         env:
           GH_TOKEN: ${{ github.token }}
+          MERGE_BATCH: ${{ vars.MERGE_BATCH }}
