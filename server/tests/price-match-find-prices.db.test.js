@@ -116,6 +116,12 @@ describeDb('finding a better price', () => {
     const found = await find({ q: 'Zorvex SC' });
     expect(found.result.paid).toMatchObject([{ price: 100, on: '2026-12-10', perOz: 100 / 78 }]);
     expect(found.result.offers.map((o) => [o.price, o.lessThanPaid])).toEqual([[86, 14], [99, 1], [30, null]]); // never bought in 20 oz
+    // The generic we bought last still counts when its own price is out of date.
+    await buy('100000003-001', '2026-12-18', [['Quillmark SC 78 oz.', 90]]);
+    await knex('vendor_pricing').where({ product_id: ids.generic }).del();
+    const later = await find({ q: 'Zorvex SC' });
+    expect(later.result.paid.map((line) => line.price).sort()).toEqual([100, 90]);
+    expect(offer(later, 99).lessThanPaid).toBe(-9);
   });
 
   test('what SiteOne asked us later stands in for the saved price; another size, a case or an older read does not', async () => {
@@ -129,8 +135,38 @@ describeDb('finding a better price', () => {
     expect(await brand()).toEqual([[99, '2026-12-20']]);
     await read('Zorvex SC 78 oz.', 105, { at: new Date('2026-12-24T15:00:00Z') });
     expect(await brand()).toEqual([[105, '2026-12-24']]);
+    await read('Brindle Dust 78 oz.', 12, { at: new Date('2026-12-26T15:00:00Z') }); // the number is another product's
+    expect(await brand()).toEqual([[99, '2026-12-20']]);
     await read('Zorvex SC 78 oz.', null, { status: 'by_request' });
     expect(await brand()).toEqual([]);
+  });
+
+  test('a listing SiteOne took down, read without a name, is not something to buy', async () => {
+    await saveReadings(new Map([['70001', { status: 'missing' }]]), { conn: knex, now });
+    expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([86]);
+  });
+
+  test('of two prices for one size at one store the later one counts, also when it went up; another size is its own line', async () => {
+    await price(ids.brand, ids.store, 60);
+    await keep(ids.brand, ids.store, 75);
+    await keep(ids.brand, ids.store, 75, { quantity: '20 oz' });
+    const { offers } = (await find({ q: 'Zorvex SC' })).result;
+    expect(offers.filter((o) => o.store === 'Synthetic Store').map((o) => [o.price, o.pack])).toEqual([[75, '78 oz'], [75, '20 oz']]);
+  });
+
+  test('a guessed delivery stays the guess the check made, and a store selling its own goods is not another seller', async () => {
+    await knex('vendors').where({ id: ids.market }).update({ name: 'Walmart Business' });
+    await keep(ids.brand, ids.market, 40, { seller_name: 'Walmart.com', source_url: 'https://www.walmart.com/ip/1', shipping: { amount: 0, basis: 'estimated' } });
+    expect(offer(await find({ q: 'Zorvex SC' }), 40)).toMatchObject({ delivered: 40, seller: null, shipping: { amount: 0, estimated: true } });
+  });
+
+  test('a pack of unknown size still shows its stated delivery, and says when the delivery cost is not known', async () => {
+    await price(ids.plus, ids.store, 55, { quantity: null, shipping_cost: 10, landed_cost: 65 });
+    await price(ids.plus, ids.guess, 50, { quantity: null, shipping_cost: null, landed_cost: null });
+    const found = await find({ q: 'Zorvex SC Plus' });
+    expect(offer(found, 55)).toMatchObject({ delivered: 65, deliveryKnown: true });
+    expect(offer(found, 50)).toMatchObject({ delivered: 50, deliveryKnown: false });
+    expect(found.result.best).toBeNull();
   });
 
   test('one price saved under the brand and under its generic is one line, as it was read last', async () => {

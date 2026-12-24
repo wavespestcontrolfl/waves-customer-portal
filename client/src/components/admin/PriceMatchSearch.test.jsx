@@ -10,7 +10,7 @@ vi.mock("../../utils/admin-fetch", () => ({ adminFetch }));
 import PriceMatchSearch from "./PriceMatchSearch";
 
 const offer = (extra = {}) => ({
-  id: "o1", name: "Zorvex SC", generic: false, action: "buy", store: "SiteOne", branch: null, seller: null, price: 99, delivered: 99, lessThanPaid: null, pack: "78 oz",
+  id: "o1", name: "Zorvex SC", generic: false, action: "buy", store: "SiteOne", branch: null, seller: null, price: 99, delivered: 99, deliveryKnown: true, lessThanPaid: null, pack: "78 oz",
   shipping: { amount: 0, estimated: false }, rate: 99 / 78, per: "oz", url: "https://store.example/z", checkedOn: "2026-12-20", found: false, ...extra,
 });
 const result = (extra = {}) => ({ product: { id: "p1", name: "Zorvex SC", genericOf: [] }, offers: [offer()], best: "o1", paid: [], ...extra });
@@ -44,7 +44,7 @@ it("shows what we pay, each price per ounce, and marks only the best one", async
 it("says why a cheap price is not the best: a guessed delivery, another seller, a generic we may not buy yet", async () => {
   adminFetch.mockResolvedValue({ matches: [], result: result({ best: null, offers: [
     offer({ shipping: { amount: 15, estimated: true }, delivered: 114, rate: 114 / 78, lessThanPaid: -15, found: true }), offer({ id: "o3", seller: "Somebody LLC" }), offer({ id: "o4", generic: true, action: "ask_match", approvedOn: "2026-12-02", url: "javascript:alert(1)" }),
-    offer({ id: "o5", generic: true, action: "ask_match", approvedOn: null }), offer({ id: "o6", action: "ask_match" }),
+    offer({ id: "o5", generic: true, action: "ask_match", approvedOn: null }), offer({ id: "o6", action: "ask_match", deliveryKnown: false, shipping: null, rate: null, pack: null }),
   ] }) });
   await ask("zorvex");
   const [guess, seller, generic, takenBack, unnamed] = lines();
@@ -54,6 +54,8 @@ it("says why a cheap price is not the best: a guessed delivery, another seller, 
   expect(generic).toHaveTextContent("Not ready to buy yet. Ask Mark to match it");
   expect(takenBack).toHaveTextContent("Not an approved generic now. Do not buy it.");
   expect(takenBack).not.toHaveTextContent("same ingredient");
+  expect(unnamed).toHaveTextContent("$99.00 before delivery");
+  expect(unnamed).toHaveTextContent("delivery cost not known");
   expect(unnamed).toHaveTextContent("does not say if it is the brand or a generic");
   expect(within(generic).queryByRole("link")).toBeNull();
   expect(screen.getByText(/No clear best price yet/)).toBeInTheDocument();

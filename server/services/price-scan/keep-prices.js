@@ -18,9 +18,9 @@ function rowOf(product, candidate, now) {
     product_id: item.product_id, vendor_id: item.vendor_id, price: item.price, price_amount: item.price, currency: item.currency,
     quantity: item.quantity.slice(0, 50), normalized_unit_price: item.normalized_unit_price, price_type: item.price_type,
     availability_status: item.availability_status, source_type: SOURCE, source_url: item.source_url.slice(0, 700),
-    // A guessed delivery cost is not a number: it stays empty, and the basis says why.
+    // A guessed delivery cost is not a number: it stays empty, the basis says why, and the guess is kept beside it.
     shipping_estimate: basis === 'estimated' ? null : amount,
-    metadata: JSON.stringify({ name: candidate.name || null, seller: candidate.seller_name || null, shipping: basis }),
+    metadata: JSON.stringify({ name: candidate.name || null, seller: candidate.seller_name || null, shipping: basis, guess: basis === 'estimated' ? amount : null }),
     requires_approval: true, approval_reason: REASON, fetched_at: now, captured_at: now,
   };
 }

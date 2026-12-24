@@ -7,13 +7,17 @@
 // and not a generic we may not buy yet (approved_product_generics.buy_ok).
 const dbModule = require('../../models/db');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
-const { loadItems, loadPrices, loadGenerics, pricesOf, whatToDo, isGenericProduct, beforeTax, isOneContainer, ouncesIn } = require('./invoice-check');
+const { loadMatchCatalog } = require('../purchase-receipts/product-matcher');
+const {
+  loadItems, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, beforeTax, isOneContainer, ouncesIn, itemKey, listingKey,
+} = require('./invoice-check');
 const { quantityToOz } = require('./extract');
 const { SOURCE } = require('./keep-prices');
 const { newestByItem, READING_MAX_AGE_DAYS } = require('./price-watch');
 
 const KEPT_MAX_AGE_DAYS = 45; // the check gets round to every product in about four weeks
 const MAX_MATCHES = 8;
+const SAME_START = 12; // letters two names of one listing share
 const plain = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const etDay = (value) => (value instanceof Date ? value.toISOString() : String(value)).slice(0, 10); // a DATE column
 const cents = (value) => Math.round(value * 100) / 100;
@@ -36,48 +40,49 @@ async function matchProducts(conn, products, q) {
     .map((product) => ({ product, exact: closeness(product) === 0 }));
 }
 
-// The newest price the weekly check kept for each product, store and size, in the shape of a price list row.
+// The prices the weekly check kept, in the shape of price list rows.
 async function loadKept(conn, now) {
   const rows = await conn('price_snapshots').join('vendors', 'vendors.id', 'price_snapshots.vendor_id')
     .where('price_snapshots.source_type', SOURCE).where('price_snapshots.captured_at', '>=', addETDays(now, -KEPT_MAX_AGE_DAYS))
-    .whereRaw('vendors.active IS NOT FALSE').orderBy('price_snapshots.captured_at', 'desc')
-    .select('price_snapshots.*', 'vendors.name as vendor_name');
-  const newest = new Map();
-  for (const row of rows) {
-    const key = [row.product_id, row.vendor_id, row.quantity].join('|');
-    if (!newest.has(key)) newest.set(key, row);
-  }
-  return [...newest.values()].map(({ shipping_estimate: delivery, source_url: url, captured_at: readAt, ...row }) => ({
-    ...row, vendor_product_url: url, price_read_at: readAt, kept: { delivery: delivery == null ? null : Number(delivery), ...row.metadata },
+    .whereRaw('vendors.active IS NOT FALSE').select('price_snapshots.*', 'vendors.name as vendor_name');
+  return rows.map(({ shipping_estimate: delivery, source_url: url, captured_at: readAt, ...row }) => ({
+    ...row, vendor_product_url: url, price_read_at: readAt, kept: { ...row.metadata, delivery: Number(delivery ?? row.metadata?.guess ?? 0) },
   }));
 }
 
-const isSaved = (kept, saved) => saved.some((row) => row.vendor_id === kept.vendor_id && Number(row.price_amount ?? row.price) === Number(kept.price));
+const isSameSize = (a, b) => a > 0 && b > 0 && Math.abs(a - b) <= b * 0.02;
 
-// A saved number can be another item's, or cover two sizes: the listing we read must be one container of the row's own size.
-function isSameItem(row, { title, uom }) {
-  const [ounces, size] = [ouncesIn(title), quantityToOz(row.quantity)];
-  return isSameSize(ounces, size) && isOneContainer({ title, uom, ounces });
+// A saved number can be another item's, or cover two sizes: the listing we read must name the row's own product, begin like
+// the row's own link, and be one container of its size.
+function isSameItem(row, { title, uom }, lookup) {
+  const [ounces, link] = [ouncesIn(title), listingKey(row.vendor_product_url)];
+  return isSameSize(ounces, quantityToOz(row.quantity)) && isOneContainer({ title, uom, ounces })
+    && productOf(title, lookup)?.id === row.product_id && (!link || link.slice(0, SAME_START) === itemKey(title).slice(0, SAME_START));
 }
 
 // SiteOne's price as we last read it signed in, when that is newer than the saved one. One it no longer sells to us is left out.
-function withReading(row, readings, oldest) {
-  const reading = String(row.vendor_name).toLowerCase() === 'siteone' ? readings.get(String(row.vendor_sku || '').trim()) : null;
-  if (!reading || reading.read_on < oldest || reading.read_on <= etDateString(new Date(row.price_read_at)) || !isSameItem(row, reading)) return row;
-  if (['by_request', 'not_sold'].includes(reading.status)) return null;
+function withReading(row, reading, lookup) {
+  if (!reading || reading.read_on <= etDateString(new Date(row.price_read_at))) return row;
+  if (reading.status === 'not_sold') return null; // taken down: read without a name
+  if (!isSameItem(row, reading, lookup)) return row;
+  if (reading.status === 'by_request') return null;
   if (reading.status !== 'priced') return row;
   const sticker = { price: Number(reading.price), price_amount: Number(reading.price), price_read_at: new Date(`${reading.read_on}T17:00:00Z`) };
   return { ...row, ...sticker, normalized_unit_price: null, price_per_oz: null, landed_unit_price: null, landed_cost: null, tax_rate: null };
 }
 
 async function loadAllPrices(conn, now) {
-  const [saved, kept, readings] = await Promise.all([loadPrices(conn, now), loadKept(conn, now), newestByItem(conn, 'account', etDateString(now))]);
+  const [saved, kept, readings, catalog, listingKeys] = await Promise.all([
+    loadPrices(conn, now), loadKept(conn, now), newestByItem(conn, 'account', etDateString(now)), loadMatchCatalog(conn), loadListingKeys(conn, now),
+  ]);
+  const lookup = { catalog, listingKeys, byId: new Map(catalog.products.map((product) => [product.id, product])) };
   const oldest = etDateString(addETDays(now, -READING_MAX_AGE_DAYS));
-  const prices = new Map([...saved].map(([id, rows]) => [id, rows.map((row) => withReading(row, readings, oldest)).filter(Boolean)]));
-  for (const row of kept) {
-    const listed = prices.get(row.product_id) || [];
-    if (!isSaved(row, listed)) prices.set(row.product_id, [...listed, row]);
-  }
+  const readingOf = (row) => {
+    const reading = String(row.vendor_name).toLowerCase() === 'siteone' ? readings.get(String(row.vendor_sku || '').trim()) : null;
+    return reading?.read_on >= oldest ? reading : null;
+  };
+  const prices = new Map([...saved].map(([id, rows]) => [id, rows.map((row) => withReading(row, readingOf(row), lookup)).filter(Boolean)]));
+  for (const row of kept) prices.set(row.product_id, [...(prices.get(row.product_id) || []), row]);
   return prices;
 }
 
@@ -86,14 +91,18 @@ const brandsOf = (product, generics, byId) => generics
   .filter((g) => g.active && !g.former_name && g.product_id !== product.id && isGenericProduct(product, g))
   .map((g) => byId.get(g.product_id)).filter(Boolean);
 
-// A kept price knows its delivery cost, or that it is a guess; a saved one is worked out by the scorer.
+// A kept price knows its delivery cost, or the check's guess; a saved one is worked out by the scorer.
 function deliveryOf({ row, shipping, rank, perOz, perUnit, price }) {
-  if (row.kept?.delivery == null) return { shipping, rate: rank ?? null };
+  if (!row.kept) return { shipping, rate: rank ?? null };
   const sticker = perOz ?? perUnit;
   return { shipping: { amount: row.kept.delivery, basis: row.kept.shipping }, rate: sticker == null ? null : sticker * ((price + row.kept.delivery) / price) };
 }
 
-const otherSeller = ({ kept, vendor_name: store }) => (kept?.seller && !plain(kept.seller).startsWith(plain(store)) ? kept.seller : null);
+// "Walmart.com" at Walmart Business is the store itself.
+function otherSeller({ kept, vendor_name: store }) {
+  if (!kept?.seller) return null;
+  return `${plain(store)} `.startsWith(`${plain(kept.seller).replace(/ com$/, '')} `) ? null : kept.seller;
+}
 
 const approvedOn = (name, generics) => {
   const approval = generics.find((g) => g.active && g.generic_name === name);
@@ -101,10 +110,12 @@ const approvedOn = (name, generics) => {
 };
 
 // The delivered total the rate stands for, so the two always agree.
-function deliveredTotal({ price, perOz, perUnit }, { shipping, rate }) {
+function deliveredTotal({ price, perOz, perUnit, statedPackTotal }, { shipping, rate }) {
   const sticker = perOz ?? perUnit;
-  return cents(rate != null && sticker > 0 ? price * (rate / sticker) : price + (shipping?.amount || 0));
+  return cents(rate != null && sticker > 0 ? price * (rate / sticker) : statedPackTotal + (shipping?.amount || 0));
 }
+// Without a rate the scorer works out no delivery: then only a cost the row states itself is known.
+const isDeliveryKnown = (row, { shipping, rate }) => Boolean(shipping) || rate != null || row.shipping_cost != null || row.landed_cost != null;
 
 function offerOf(scored, { mode, advice, byId, generics }) {
   const { row, price } = scored;
@@ -112,25 +123,23 @@ function offerOf(scored, { mode, advice, byId, generics }) {
   const { generic, action } = advice.get(row.id);
   return {
     id: row.id, name: generic || byId.get(row.product_id)?.name, generic: Boolean(generic), approvedOn: generic ? approvedOn(generic, generics) : null, action, store: row.vendor_name,
-    branch: row.branch_name || null, seller: otherSeller(row), price: cents(price), delivered: deliveredTotal(scored, { shipping, rate }), pack: row.quantity || null,
+    branch: row.branch_name || null, seller: otherSeller(row), price: cents(price), delivered: deliveredTotal(scored, { shipping, rate }), deliveryKnown: isDeliveryKnown(row, { shipping, rate }), pack: row.quantity || null,
     shipping: shipping ? { amount: cents(shipping.amount), estimated: shipping.basis === 'estimated' } : null,
-    rate, per: mode === 'oz' ? 'oz' : 'each', url: row.vendor_product_url || null, checkedOn: etDateString(new Date(row.price_read_at)), found: Boolean(row.kept),
+    rate, per: mode === 'oz' ? 'oz' : 'each', url: row.vendor_product_url || null, checkedOn: etDateString(new Date(row.price_read_at)), readAt: new Date(row.price_read_at).getTime(), found: Boolean(row.kept),
   };
 }
 
-// One price can be saved under the brand and under its generic. The one read last is shown.
-function eachOnce(offers) {
-  const newestFirst = [...offers].sort((a, b) => b.checkedOn.localeCompare(a.checkedOn));
+// What one store asks for one size of one thing is the price read last: an older one is out of date, also when it was lower.
+// The same listing can be saved under the brand and under its generic.
+function newestOfEach(offers) {
   const seen = new Set();
-  return newestFirst.filter((offer) => {
-    const key = [offer.name, offer.store, offer.seller, offer.price, quantityToOz(offer.pack) ?? offer.pack].join('|');
+  return [...offers].sort((a, b) => b.readAt - a.readAt).filter((offer) => {
+    const key = [offer.name, offer.action, offer.store, offer.seller, quantityToOz(offer.pack) ?? offer.pack].join('|');
     return !seen.has(key) && seen.add(key);
   });
 }
 
 const canWin = (offer) => offer.rate != null && !offer.shipping?.estimated && !offer.seller && offer.action === 'buy';
-
-const isSameSize = (a, b) => a > 0 && b > 0 && Math.abs(a - b) <= b * 0.02;
 
 // How much less than the last price we paid for one container of the same size; null when we never bought that size.
 function lessThanPaid(offer, paid) {
@@ -157,9 +166,10 @@ async function pricesFor(product, { conn, now, products, scoreVendorRows }) {
     return true;
   }));
   const { mode, ranked } = score(rows.map(beforeTax), product);
-  const offers = eachOnce(ranked.map((scored) => offerOf(scored, { mode, advice, byId, generics })))
+  const offers = newestOfEach(ranked.map((scored) => offerOf(scored, { mode, advice, byId, generics })))
     .sort((a, b) => (a.rate ?? Infinity) - (b.rate ?? Infinity) || a.price - b.price);
-  const family = new Set([...roots.map((root) => root.id), ...rows.map((row) => row.product_id)]);
+  const related = generics.filter((g) => g.active && !g.former_name && roots.some((root) => root.id === g.product_id));
+  const family = new Set([...roots, ...products.filter((p) => related.some((g) => isGenericProduct(p, g)))].map((p) => p.id));
   const paid = items.filter((item) => family.has(item.productId)).map(paidFor);
   return {
     product: { id: product.id, name: product.name, genericOf: roots.slice(1).map((root) => root.name) },

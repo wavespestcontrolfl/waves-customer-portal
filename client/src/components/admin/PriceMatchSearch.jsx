@@ -10,7 +10,8 @@ const money = (value) => `$${Number(value).toLocaleString("en-US", { minimumFrac
 const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 const Quiet = ({ children }) => <p className="text-ui-body text-ink-secondary u-nums">{children}</p>;
 
-function delivery({ price, shipping }) {
+function delivery({ price, shipping, deliveryKnown }) {
+  if (!deliveryKnown) return "delivery cost not known";
   if (!shipping) return "delivery counted";
   if (shipping.amount <= 0) return "no delivery cost";
   return `${money(price)} plus ${shipping.estimated ? "about " : ""}${money(shipping.amount)} delivery${shipping.estimated ? ", our guess" : ""}`;
@@ -41,7 +42,7 @@ function Offer({ offer, best, brand }) {
         <h3 className="min-w-0 break-words text-ui-body font-medium">{offer.name}</h3>
         {best && <Badge tone="strong">Best price</Badge>}
       </div>
-      <p className="text-ui-body font-medium u-nums">{money(offer.delivered)} delivered{offer.pack ? ` for ${offer.pack}` : ""}{each}</p>
+      <p className="text-ui-body font-medium u-nums">{money(offer.delivered)}{offer.deliveryKnown ? " delivered" : " before delivery"}{offer.pack ? ` for ${offer.pack}` : ""}{each}</p>
       {compared && <p className="text-ui-body text-ink-primary u-nums">{compared}</p>}
       <Quiet>{offer.store}{offer.branch ? `, ${offer.branch}` : ""} · {delivery(offer)} · checked {day(offer.checkedOn)}{offer.found ? " by the weekly check" : ""}</Quiet>
       {offer.generic && offer.approvedOn && <Quiet>Generic, same ingredient{brand ? ` as ${brand}` : ""}. You approved it {day(offer.approvedOn)}.</Quiet>}

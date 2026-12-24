@@ -450,5 +450,5 @@ async function invoiceSpendByProduct(conn = dbModule, { now = new Date() } = {})
 
 module.exports = {
   runInvoiceCheck, loadItems, itemKey, sizesIn, ouncesIn, isOneContainer, invoiceSpendByProduct, loadSiteOneLines, listingKey,
-  loadPrices, loadGenerics, pricesOf, whatToDo, isGenericProduct, beforeTax, // find-prices.js reads prices by the same rules
+  loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, beforeTax, // find-prices.js reads prices by the same rules
 };
