@@ -19,18 +19,30 @@ const money = (value) => `$${Number(value).toFixed(2)}`;
 function toRow(row) {
   return {
     key: row.item_key, name: row.name, itemNumber: row.item_number, status: row.status, seenPrice: number(row.seen_price),
-    wantedPrice: number(row.wanted_price), wantedFrom: row.wanted_from, note: row.note, decidedAt: row.decided_at,
+    wantedPrice: number(row.wanted_price), wantedFrom: row.wanted_from, note: row.note, decidedAt: row.decided_at, actedAt: row.acted_at,
   };
 }
 
 // A decision keeps its finding off the week: a live one because it is on the list, a bought or skipped one for
-// SKIP_DAYS, unless we now pay more than we did then.
-function isSettled(finding, decision, since) {
-  if (!decision || decision.status === 'cleared') return false;
+// SKIP_DAYS, unless we now pay more than we did then. A cleared one is back at the wanted price: it stays off the same
+// way, until a later price is above that. `seen` is the price of today: { price, on }.
+function isSettled(seen, decision, since) {
+  if (!decision) return false;
   if (LIVE.includes(decision.status)) return true;
-  const paidMore = decision.seenPrice != null && finding.latest.price > decision.seenPrice;
-  return new Date(decision.decidedAt) >= since && !paidMore;
+  const cleared = decision.status === 'cleared';
+  if (cleared && decision.wantedPrice == null) return false;
+  const later = !cleared || seen.on > etDateString(new Date(decision.decidedAt));
+  const limit = cleared ? decision.wantedPrice : decision.seenPrice;
+  return new Date(decision.decidedAt) >= since && !(later && limit != null && seen.price > limit);
 }
+
+// The decision about an item: by its key or by SiteOne's item number, never one about another size of it.
+function decisionFinder(rows) {
+  return (key, itemNumber) => rows.find((row) => (key && row.key === key && (!row.itemNumber || !itemNumber || row.itemNumber === itemNumber))
+    || (itemNumber && row.itemNumber === itemNumber));
+}
+
+const only = (list) => (list.length === 1 ? list[0] : null);
 
 // SiteOne Partners points, with the day the monthly check read them.
 const pointsOf = (snapshot) => (snapshot?.points?.available == null ? null
@@ -43,22 +55,23 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
     loadProgramHistory(conn, { months: 1 }),
   ]);
   const { top, rest, checkItems, savedByItem, ...totals } = check;
-  const decisions = new Map(rows.map((row) => [row.item_key, toRow(row)]));
+  const decisions = rows.map(toRow);
+  const decisionOf = decisionFinder(decisions);
   const since = addETDays(now, -SKIP_DAYS);
-  const findings = [...top, ...rest].filter((finding) => !isSettled(finding, decisions.get(finding.key), since));
+  // SiteOne's item number of a finding: the one listing whose last purchase is the finding's.
+  const numberOf = ({ key, latest }) => only(watch.lines.filter((line) => line.key === key && line.last?.on === latest.on && line.last.price === latest.price))?.itemNumber ?? null;
+  const findings = [...top, ...rest].map((finding) => ({ ...finding, itemNumber: numberOf(finding) }))
+    .filter((finding) => !isSettled(finding.latest, decisionOf(finding.key, finding.itemNumber), since));
   const week = findings.filter((finding) => finding.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
-  // Only what he acted on counts as saved by the list, and only from invoices.
-  const acted = (key) => ['asked', 'bought', 'cleared'].includes(decisions.get(key)?.status);
-  const savedFromList = [...savedByItem].reduce((sum, [key, saved]) => sum + (acted(key) ? saved : 0), 0);
-  const priceNow = new Map(watch.lines.map((line) => [line.itemNumber, line]));
-  const myList = [...decisions.values()].filter((row) => LIVE.includes(row.status))
-    .map((row) => ({ ...row, priceNow: priceNow.get(row.itemNumber)?.price ?? null, readOn: priceNow.get(row.itemNumber)?.readOn ?? null }));
+  // Saved by the list: only purchases since he acted on the item, and only from invoices.
+  const savedFromList = decisions.filter((row) => row.actedAt).flatMap((row) => (savedByItem.get(row.key) || [])
+    .filter((saved) => saved.on >= etDateString(new Date(row.actedAt)))).reduce((sum, saved) => sum + saved.dollars, 0);
+  const lineOf = (row) => only(watch.lines.filter((line) => (row.itemNumber ? line.itemNumber === row.itemNumber : line.key === row.key)));
+  const myList = decisions.filter((row) => LIVE.includes(row.status))
+    .map((row) => ({ ...row, priceNow: lineOf(row)?.price ?? null, readOn: lineOf(row)?.readOn ?? null }));
   // What went up and is not said already: neither one of this week's items nor one he decided about.
-  const said = new Set([...week.map((finding) => finding.key), ...myList.map((row) => `item:${row.itemNumber}`)]);
-  const isNews = (line) => {
-    const keys = [line.productId, `item:${line.itemNumber}`].filter(Boolean).map(String);
-    return !keys.some((key) => said.has(key) || isSettled({ latest: { price: line.price } }, decisions.get(key), since));
-  };
+  const said = (line) => week.some((finding) => finding.key === line.key && (!finding.itemNumber || finding.itemNumber === line.itemNumber));
+  const isNews = (line) => !said(line) && !isSettled({ price: line.price, on: line.readOn }, decisionOf(line.key, line.itemNumber), since);
   return {
     ...totals, savedFromList: Math.round(savedFromList * 100) / 100, week, rest: findings.filter((finding) => !week.includes(finding)), checkItems, myList,
     points: pointsOf(history[0]),
@@ -77,8 +90,10 @@ async function decide({ key, name, itemNumber, status, seenPrice, wantedPrice, w
     item_key: String(key).slice(0, 300), name: String(name).slice(0, 300), item_number: itemNumber ? String(itemNumber).slice(0, 60) : null, status,
     seen_price: price(seenPrice), wanted_price: price(wantedPrice), wanted_from: wantedFrom ? String(wantedFrom).slice(0, 200) : null,
     note: note ? String(note).slice(0, 1000) : null, decided_by: by, decided_at: now, updated_at: now,
+    acted_at: ['asked', 'bought'].includes(status) ? now : null,
   };
-  const [saved] = await conn(TABLE).insert(row).onConflict('item_key').merge().returning('*');
+  const [saved] = await conn(TABLE).insert(row).onConflict('item_key')
+    .merge({ ...row, acted_at: conn.raw('COALESCE(??, EXCLUDED.acted_at)', [`${TABLE}.acted_at`]) }).returning('*'); // the first time he acted
   return toRow(saved);
 }
 
@@ -86,10 +101,13 @@ async function decide({ key, name, itemNumber, status, seenPrice, wantedPrice, w
 async function clearMatched(week, { conn = dbModule, now = new Date() } = {}) {
   const matched = week.myList.filter((row) => row.wantedPrice != null && row.priceNow != null && row.priceNow <= row.wantedPrice
     && row.readOn >= etDateString(new Date(row.decidedAt)));
-  if (matched.length) {
-    await conn(TABLE).whereIn('item_key', matched.map((row) => row.key)).whereIn('status', LIVE).update({ status: 'cleared', decided_at: now, updated_at: now });
+  const cleared = [];
+  for (const row of matched) { // only the decision that was read: he may have changed it since
+    const [name] = await conn(TABLE).where({ item_key: row.key, status: row.status, wanted_price: row.wantedPrice, decided_at: row.decidedAt })
+      .update({ status: 'cleared', decided_at: now, updated_at: now }).returning('name');
+    if (name) cleared.push(row.name);
   }
-  return matched.map((row) => row.name);
+  return cleared;
 }
 
 const DO = { ask_match: 'Ask Mark to match it', check_item: 'Check that it is the same item' };
@@ -140,4 +158,4 @@ async function mondayNote({ conn = dbModule, now = new Date() } = {}) {
   return noteLines(week, await clearMatched(week, { conn, now }));
 }
 
-module.exports = { loadWeek, decide, mondayNote, noteLines, STATUSES };
+module.exports = { loadWeek, decide, clearMatched, mondayNote, noteLines, STATUSES };

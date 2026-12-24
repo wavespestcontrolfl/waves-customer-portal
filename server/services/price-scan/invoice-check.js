@@ -282,13 +282,14 @@ const closePrice = (a, b) => Math.min(a.unitPrice, b.unitPrice) >= Math.max(a.un
 
 const sumOf = (lines, value) => lines.reduce((sum, line) => sum + value(line), 0);
 
-// Dollars saved since SAVED_FROM on one item, from invoices only: lower than the last price paid before that day.
+// What each purchase since SAVED_FROM saved on one item ({ on, dollars }), from invoices only: lower than the last price
+// paid before that day.
 function savedOn(lines) {
   const before = lines.filter((l) => l.paidOn < SAVED_FROM);
-  return sumOf(lines.filter((l) => l.paidOn >= SAVED_FROM), (l) => {
+  return lines.filter((l) => l.paidOn >= SAVED_FROM).map((l) => {
     const old = before.filter((b) => sameUnit(b, l)).pop();
-    return old && closePrice(old, l) ? Math.max(0, cents(cents(old.unitPrice * l.quantity) - l.amount)) : 0;
-  });
+    return { on: l.paidOn, dollars: old && closePrice(old, l) ? cents(cents(old.unitPrice * l.quantity) - l.amount) : 0 };
+  }).filter((saved) => saved.dollars > 0);
 }
 
 // Too cheap to be sure it is the same thing: check it. Not cheaper than what we pay: keep buying where we do.
@@ -338,7 +339,7 @@ function savedPerItem(lines, lookup, generics) {
     families.set(family, [...(families.get(family) || []), ...group.lines]);
   }
   const inOrder = (group) => group.sort((a, b) => a.paidOn.localeCompare(b.paidOn));
-  return new Map([...families].map(([key, group]) => [key, savedOn(inOrder(group))]).filter(([, saved]) => saved > 0));
+  return new Map([...families].map(([key, group]) => [key, savedOn(inOrder(group))]).filter(([, saved]) => saved.length));
 }
 
 function groupLines(lines, lookup) {
@@ -408,7 +409,7 @@ async function runInvoiceCheck(options = {}) {
   const top = worth.filter((i) => i.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
   return {
     from: fromDay, to: etDateString(now), spent, overpaid, overpaidPct: spent > 0 ? overpaid / spent : null,
-    saved: cents(sumOf([...savedByItem.values()], (saved) => saved)), savedFrom: SAVED_FROM, savedByItem,
+    saved: cents(sumOf([...savedByItem.values()].flat(), (saved) => saved.dollars)), savedFrom: SAVED_FROM, savedByItem,
     top, rest: worth.filter((i) => !top.includes(i)),
     checkItems: items.filter((i) => i.checkItem),
     skipped: skipped.filter((s) => s.receivedOn >= fromDay),

@@ -2,7 +2,8 @@
 const { randomUUID } = require('crypto');
 const knexFactory = require('knex');
 const list = require('../models/migrations/20261224130000_price_match_list');
-const { loadWeek, decide, mondayNote } = require('../services/price-scan/my-list');
+const actedAt = require('../models/migrations/20261224132000_price_match_list_acted_at');
+const { loadWeek, decide, clearMatched, mondayNote } = require('../services/price-scan/my-list');
 const { runInvoiceCheck } = require('../services/price-scan/invoice-check');
 const { runPriceWatch } = require('../services/price-scan/price-watch');
 
@@ -43,6 +44,7 @@ describeDb('the Price Match week through PostgreSQL', () => {
     knex = knexFactory({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema, 'public'], pool: { min: 0, max: 2 } });
     await knex.raw('CREATE SCHEMA ??', [schema]);
     await list.up(knex);
+    await actedAt.up(knex);
   }, 30000);
   beforeEach(() => knex('price_match_list').del());
   afterAll(async () => {
@@ -80,16 +82,55 @@ describeDb('the Price Match week through PostgreSQL', () => {
   });
 
   test('a rise is said once: not again when it is one of the week or he decided about it', async () => {
-    setFindings([finding('p1')], { lines: [watched('ZX-1', { productId: 'p1' }), watched('Q-2'), watched('Q-3')] });
+    setFindings([finding('p1')], { lines: [watched('ZX-1', { key: 'p1' }), watched('Q-2'), watched('Q-3')] });
     await decide({ key: 'item:Q-2', name: 'Q-2', itemNumber: 'Q-2', status: 'skipped', seenPrice: 64 }, { conn: knex, now });
     expect((await week()).watch.wentUp.map((line) => line.itemNumber)).toEqual(['Q-3']);
   });
 
-  test('only what he acted on counts as saved by the list', async () => {
-    setFindings([], { saved: [['A', 30], ['B', 20]] });
+  test('only purchases since he acted count as saved by the list, also after he skips the item later', async () => {
+    const saved = (on, dollars) => ({ on, dollars });
+    setFindings([], { saved: [['A', [saved('2026-12-26', 5), saved('2026-12-28', 30)]], ['B', [saved('2026-12-28', 20)]]] });
     await decide({ key: 'A', name: 'A', status: 'bought' }, { conn: knex, now });
     await decide({ key: 'B', name: 'B', status: 'skipped' }, { conn: knex, now });
     expect(await week()).toMatchObject({ saved: 50, savedFromList: 30, points: { available: 2000, readOn: '2026-12-01' } });
+    await decide({ key: 'A', name: 'A', status: 'skipped' }, { conn: knex, now: new Date(now.getTime() + DAY) });
+    expect((await week()).savedFromList).toBe(30);
+  });
+
+  test('a finding carries its item number, so its decision knows the price of today', async () => {
+    const last = { price: 100, on: '2026-12-20' };
+    setFindings([finding('p1')], { lines: [watched('ZX-1', { key: 'p1', last }), watched('ZX-2', { key: 'p1' })] });
+    const [found] = (await week()).week;
+    expect(found.itemNumber).toBe('ZX-1');
+    await decide({ ...found, status: 'asked', wantedPrice: 60 }, { conn: knex, now });
+    const after = await week();
+    expect(after.myList).toMatchObject([{ itemNumber: 'ZX-1', priceNow: 64, readOn: '2026-12-27' }]);
+    expect(after.watch.wentUp.map((line) => line.itemNumber)).toEqual(['ZX-2']); // another size is still news
+  });
+
+  test('an item we do not track is off the news once he decided about it', async () => {
+    setFindings([finding('title:quill')], { lines: [watched('Q-1', { key: 'title:quill' })] });
+    expect((await week()).watch.wentUp).toEqual([]); // it is one of the week
+    await decide({ key: 'title:quill', name: 'Quill', status: 'skipped', seenPrice: 100 }, { conn: knex, now });
+    expect(await week()).toMatchObject({ week: [], watch: { wentUp: [] } });
+  });
+
+  test('a cleared item stays away until a later price is above the wanted one', async () => {
+    setFindings([finding('A')]);
+    await decide({ key: 'A', name: 'A', status: 'cleared', seenPrice: 100, wantedPrice: 80 }, { conn: knex, now: new Date(now.getTime() - 3 * DAY) });
+    expect((await week()).week).toEqual([]); // the old invoice is still the last one
+    setFindings([finding('A', { latest: { price: 90, on: '2026-12-27' } })]);
+    expect(names((await week()).week)).toEqual(['A']);
+  });
+
+  test('a wanted price he changed meanwhile is not cleared by the old one', async () => {
+    const before = new Date(now.getTime() - 7 * DAY);
+    await decide({ key: 'zx', name: 'Zorvex', itemNumber: 'ZX-1', status: 'asked', wantedPrice: 65 }, { conn: knex, now: before });
+    setFindings([], { lines: [watched('ZX-1')] });
+    const read = await week();
+    await decide({ key: 'zx', name: 'Zorvex', itemNumber: 'ZX-1', status: 'asked', wantedPrice: 50 }, { conn: knex, now });
+    expect(await clearMatched(read, { conn: knex, now })).toEqual([]);
+    expect(await knex('price_match_list').select('status', 'wanted_price')).toEqual([{ status: 'asked', wanted_price: '50.00' }]);
   });
 
   test('an item on the list is cleared once SiteOne shows the wanted price, and the note says so once', async () => {

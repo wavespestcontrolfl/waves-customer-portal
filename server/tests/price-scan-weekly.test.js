@@ -344,11 +344,20 @@ describe('fetch-failure classification', () => {
   });
 });
 
-test('the Monday run checks ten products, and all of them on the first Monday of the month (Eastern time)', () => {
-  const { mondayLimit } = require('../services/price-scan/weekly-scan');
-  expect(mondayLimit(new Date('2027-01-04T11:00:00Z'))).toBe(25);
-  expect(mondayLimit(new Date('2027-01-11T11:00:00Z'))).toBe(10);
-  expect(mondayLimit(new Date('2027-02-01T03:00:00Z'))).toBe(10); // still January 31 here
+test('every Monday checks the ten biggest products; four Mondays check all of them, at most 25 at a time', () => {
+  const { mondayShare } = require('../services/price-scan/weekly-scan');
+  const ranked = Array.from({ length: 47 }, (_, i) => i + 1);
+  const mondays = ['2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25'].map((day) => mondayShare(ranked, new Date(`${day}T11:00:00Z`)));
+  for (const run of mondays) expect(run.slice(0, 10)).toEqual(ranked.slice(0, 10));
+  expect(mondays.map((run) => run.length)).toEqual([20, 19, 19, 19]);
+  expect(new Set(mondays.flat()).size).toBe(47);
+  expect(mondayShare(Array.from({ length: 200 }, (_, i) => i), new Date('2027-01-04T11:00:00Z'))).toHaveLength(25);
+  expect(mondayShare([1, 2, 3])).toEqual([1, 2, 3]);
+  // The scheduled run picks this way; a check by hand takes the top of the list.
+  const rows = Array.from({ length: 47 }, (_, i) => baselineRow({ id: `p${i}`, name: `P${i}` }));
+  const spendByProduct = new Map(rows.map((row, i) => [row.id, 1000 - i]));
+  expect(assembleScanSpecs(rows, new Map(), { vendors: VENDORS, spendByProduct, monday: new Date('2027-01-11T11:00:00Z') })).toHaveLength(19);
+  expect(assembleScanSpecs(rows, new Map(), { vendors: VENDORS, spendByProduct })).toHaveLength(25);
 });
 
 describe('the Monday note', () => {
@@ -357,12 +366,12 @@ describe('the Monday note', () => {
   const cheaper = { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: true, baseline: { vendor: 'SiteOne', price: 95, quantity: '78 oz' }, best: { vendor: 'DoMyOwn', price: 60, quantity: '78 oz', source_url: 'https://d/a' } } };
   const nothing = { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: false, best: { price: 200 }, baseline: {} } };
   const failed = { verified: [], skipped: [{ vendor: 'DoMyOwn', reason: 'fetch_error' }, { vendor: 'Solutions Pest & Lawn', reason: 'fetch_error' }] };
-  async function scan(result, { mondayNote = async () => ['A line'] } = {}) {
+  async function scan(result, { mondayNote = async () => ['A line'], monday = new Date('2027-01-04T11:00:00Z') } = {}) {
     const emailNote = jest.fn(async () => {});
     const createDraft = jest.fn(async (_db, matches) => ({ id: 7, included_count: matches.length }));
     const r = await runWeeklyScan({
       vendorByName: async () => ({ id: 's1', name: 'SiteOne' }), vendors: VENDORS, specs, pastAsks: { open: [], settled: [] },
-      scanMany: async () => [{ product, scan: result }], createDraft, emailNote, mondayNote, db: {},
+      scanMany: async () => [{ product, scan: result }], createDraft, emailNote, mondayNote, monday, db: {},
     });
     return { r, emailNote, createDraft };
   }
@@ -374,6 +383,12 @@ describe('the Monday note', () => {
     const alone = await scan(nothing);
     expect(alone.createDraft).not.toHaveBeenCalled();
     expect(alone.emailNote).toHaveBeenCalledWith(['A line']);
+  });
+
+  test('a check started by hand sends no Monday note', async () => {
+    const mondayNote = jest.fn();
+    expect((await scan(cheaper, { mondayNote, monday: null })).createDraft.mock.calls[0][2].note).toEqual([]);
+    expect(mondayNote).not.toHaveBeenCalled();
   });
 
   test('a failed run, which is run again, carries no note; a note that cannot be made does not fail the scan', async () => {

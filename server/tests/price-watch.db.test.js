@@ -182,7 +182,7 @@ describeDb('SiteOne price watch through PostgreSQL', () => {
 
   test('an item without a catalog product is matched by the name on the invoice', async () => {
     await read({ 'QM-9': found(`${QUILL} (QGCY)`, 22) });
-    expect((await watch()).wentUp[0]).toMatchObject({ itemNumber: 'QM-9', last: { price: 20, on: '2026-12-10' }, up: { last: 2 }, yearlyCost: 8 });
+    expect((await watch()).wentUp[0]).toMatchObject({ itemNumber: 'QM-9', key: expect.stringMatching(/^title:/), last: { price: 20, on: '2026-12-10' }, up: { last: 2 }, yearlyCost: 8 });
   });
 
   test('a case price, a price that did not move and an old reading are not a rise', async () => {
