@@ -1,0 +1,63 @@
+import { describe, expect, test } from 'vitest';
+import { addOnRowPatch, addOnRowsHold, areaTotal, seedAddOnRows } from './area-addon-report-rows';
+import { reportFlowFields } from './pest-fast-complete';
+
+const governed = { ratePer1000: 3.45, rateUnit: 'lb', productId: 'snap', productName: 'Snapshot 2.5TG', withheld: null };
+const own = { key: 'area_addon_bed_pre_emergent', governed };
+const products = [{ id: 'other', name: 'Other' }, { id: 'snap', name: 'Snapshot (renamed)' }];
+const build = (product) => ({ product, productId: product.id, name: product.name, dimension: 'weight', active: true });
+
+describe('areaTotal', () => {
+  test.each([
+    [3.45, 'lb', 900, { totalAmount: '3.105', amountUnit: 'lb' }],
+    ['0.184', 'fl_oz', '4000', { totalAmount: '0.736', amountUnit: 'fl_oz' }],
+    [2, 'oz/1000sf', 500, { totalAmount: '1', amountUnit: 'oz' }],
+    [43.56, 'lb/acre', 1000, { totalAmount: '1', amountUnit: 'lb' }],
+  ])('%s %s over %s sq ft', (rate, unit, area, total) => expect(areaTotal(rate, unit, area)).toEqual(total));
+  test('a tank mix, a missing area and a missing rate come to nothing', () => {
+    expect(areaTotal(1, 'fl_oz/gal', 900)).toBeNull();
+    expect(areaTotal(2, 'lb', '')).toBeNull();
+    expect(areaTotal('', 'lb', 900)).toBeNull();
+  });
+});
+
+test('the visit opens with its governed product, found by id, at the governed rate', () => {
+  expect(seedAddOnRows(own, products, build)).toEqual([expect.objectContaining({
+    productId: 'snap', methodInput: 'granular_broadcast', rateInput: '3.45', rateUnitOverride: 'lb',
+  })]);
+});
+
+test('a rate the server holds back starts blank; no product, no row; a web sweep and an ordinary visit seed nothing', () => {
+  const [held] = seedAddOnRows({ ...own, governed: { ...governed, withheld: 'The label rate is not verified yet.' } }, products, build);
+  expect(held).toMatchObject({ rateInput: '' });
+  expect(seedAddOnRows({ ...own, governed: { ...governed, productId: null } }, products, build)).toEqual([]);
+  expect(seedAddOnRows({ key: 'area_addon_web_sweep', governed: null }, products, build)).toEqual([]);
+  expect(seedAddOnRows(null, products, build)).toEqual([]);
+});
+
+test('a cleared area clears the total it gave; a tank-mix rate leaves the typed total alone', () => {
+  expect(addOnRowPatch({ areaSqFt: '' }, { rate: 2, rateUnit: 'lb', areaSqFt: '900' })).toEqual({ areaSqFt: '', totalAmount: '' });
+  expect(addOnRowPatch({ areaSqFt: '900' }, { rate: 1, rateUnit: 'fl_oz/gal' })).toEqual({ areaSqFt: '900' });
+  expect(addOnRowPatch({ rate: '3' }, { rate: 2, rateUnit: 'lb', areaSqFt: '1000' })).toMatchObject({ rateInput: '3', rateUnitOverride: 'lb', totalAmount: '3' });
+});
+
+test('the hold names what is missing, on a chemical add-on only', () => {
+  const row = build(products[1]);
+  const rateOf = () => ({ rate: '3.45', rateUnit: 'lb' });
+  expect(addOnRowsHold(own.key, [row], rateOf)).toBe('Enter the treated square feet for Snapshot (renamed): see Area treated.');
+  expect(addOnRowsHold(own.key, [{ ...row, areaSqFt: '900' }], rateOf)).toBe('');
+  // A label that names no usable unit is rated in the product's own measure, so the tech is never asked for a unit.
+  expect(addOnRowsHold(own.key, [{ ...row, areaSqFt: '900' }], () => ({ rate: '1', rateUnit: '' }))).toBe('');
+  expect(addOnRowsHold('area_addon_web_sweep', [row], rateOf)).toBe('');
+  expect(addOnRowsHold('fire_ant', [row], rateOf)).toBe('');
+});
+
+test('the schedule row hands the sheet the add-on only as a lane visit, and an attached add-on stays on the full form', () => {
+  const visit = {
+    laneVoiceFillEnabled: true, fastCompleteReportEnabled: true, status: 'on_site', areaAddOnOwn: own,
+    completionProfile: { serviceKey: own.key, category: 'lawn_care' },
+  };
+  expect(reportFlowFields(visit)).toMatchObject({ reportFlow: true, laneKey: own.key, areaAddOnOwn: own });
+  // The server turns the flag off for a visit with add-on rows attached.
+  expect(reportFlowFields({ ...visit, fastCompleteReportEnabled: false, areaAddOnRowsAttached: true })).toMatchObject({ reportFlow: false, laneKey: null });
+});

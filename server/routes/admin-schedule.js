@@ -140,8 +140,7 @@ const AREA_ADDON_LOOKUP_FAILED = Object.freeze({
 // companion sections are required at completion and the flow has none).
 function fastCompleteReportOffered(completionProfile) {
   return require('../config/feature-gates').fastCompleteReportLive()
-    && !(completionProfile?.companions || []).length && !completionProfile?.findingsType
-    && !isAreaAddOnCatalogKey(completionProfile?.serviceKey);
+    && !(completionProfile?.companions || []).length && !completionProfile?.findingsType;
 }
 const trackTransitions = require('../services/track-transitions');
 const {
