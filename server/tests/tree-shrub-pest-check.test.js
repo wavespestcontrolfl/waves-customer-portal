@@ -62,7 +62,7 @@ describe('treatment evidence', () => {
   });
 
   test('live-finds-only products cannot substitute a preventive reason', () => {
-    for (const name of ['Distance IGR', 'Floramite Miticide 1 qt', 'Bifenamite 2SC']) {
+    for (const name of ['Distance IGR', 'Floramite Miticide 1 qt', 'Bifenamite 2SC', 'Defiance IGR', 'Asenra Insecticide']) {
       const blocks = validatePestTreatmentEvidence(
         { pestCheck: { liveInsectsFound: false, preventiveReason: 'Routine calendar spray.' } },
         { hasInsectProduct: true, productNames: [name] },
@@ -92,6 +92,9 @@ describe('treatment evidence', () => {
       expect(validatePestTreatmentEvidence({ pestCheck: { liveInsectsFound: true, insectTypes, lifeStage: 'crawlers_nymphs' } }, {
         hasInsectProduct: true, productNames: ['Distance IGR'],
       })[0].code).toBe('tree_shrub_distance_scale_hold');
+      expect(validatePestTreatmentEvidence({ pestCheck: { liveInsectsFound: true, insectTypes, lifeStage: 'crawlers_nymphs' } }, {
+        hasInsectProduct: true, productNames: ['Defiance IGR'],
+      })[0]).toMatchObject({ code: 'tree_shrub_distance_scale_hold', message: expect.stringMatching(/^Defiance scale use is on hold\. Remove Defiance or/) });
     }
     expect(validatePestTreatmentEvidence(null, {
       hasInsectProduct: true,

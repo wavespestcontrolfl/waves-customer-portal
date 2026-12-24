@@ -60,9 +60,10 @@ const activeLimitedKeys = (keys) => limitedKeys(keys).filter((key) => gateOn() |
 // in the Service Library keeps its ledger history, and so does a duplicate-named row of it. A limited add-on whose
 // governed product has no catalog row has no readable ledger: that is an unreadable history (the callers answer it with
 // the custom-quote line or the history-unavailable refusal), never an empty one.
-// A generic with the add-on product's active, strength and label limits counts too, by EPA number (Quali-Pro T/I for Snapshot).
+// A generic with the add-on product's active, strength and label limits counts too, by EPA number (Quali-Pro T/I for Snapshot,
+// Asenra for Acelepryn).
 // History only: the product the add-on prescribes does not change.
-const SAME_LABEL_EPA = { bed_pre_emergent: ['53883-435'] };
+const SAME_LABEL_EPA = { bed_pre_emergent: ['53883-435'], lawn_insect_preventive: ['91234-365'] };
 async function limitProductIds(database, keys) {
   const serviceKeys = new Map(keys.map((key) => [configOf(key).serviceKey, key]));
   const resolved = await require('./area-addon-governed-rate').resolveGovernedProducts(database, [...serviceKeys.keys()]);

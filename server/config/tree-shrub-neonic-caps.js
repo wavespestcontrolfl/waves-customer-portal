@@ -63,6 +63,14 @@ const NEONIC_CAPS = Object.freeze([
         source: 'Merit 2F label: imidacloprid 2 lb ai/gal; 1.6 pints (25.6 fl oz) per acre per year',
       },
       {
+        shortName: 'Bandit 2F',
+        namePattern: /^(?:lesco\s+)?bandit\s*2\s*f\b/i,
+        unit: 'fl_oz',
+        // The older Merit 2F registration: the same strength and the same yearly amount.
+        perAcreYear: 25.6,
+        source: 'LESCO Bandit 2F, a listed name on EPA 432-1312 (Merit 2F): imidacloprid 2 lb ai/gal; 1.6 pints (25.6 fl oz) per acre per year',
+      },
+      {
         shortName: 'Dominion 2L',
         namePattern: /^dominion\s+2l\b/i,
         unit: 'fl_oz',

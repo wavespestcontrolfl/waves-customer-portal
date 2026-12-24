@@ -86,11 +86,13 @@ export const DISTANCE_SCALE_BLOCK_MESSAGE = 'Distance IGR scale use is on hold. 
 const LIVE_FINDS_ONLY = [
   { pattern: /\btristar\b/i, label: 'TriStar' },
   { pattern: /\bdistance\b/i, label: 'Distance IGR' },
+  { pattern: /\bdefiance\b/i, label: 'Defiance' },
   { pattern: /\bdipel\b/i, label: 'DiPel PRO DF' },
   { pattern: /\bconserve\b/i, label: 'Conserve' },
   { pattern: /\bmainspring\b/i, label: 'Mainspring' },
   // The plain product only: Acelepryn Xtra is the lawn preventive, another product.
   { pattern: /\bacelepryn\b(?!\s+xtra\b)/i, label: 'Acelepryn' },
+  { pattern: /\basenra\b/i, label: 'Asenra' },
   { pattern: /\bfloramite\b/i, label: 'Floramite' },
   { pattern: /\bbifenamite\b/i, label: 'Bifenamite' },
   // Oil moved to live-find use only (owner 2026-10-09). This stays a note,
@@ -103,7 +105,8 @@ export const MERIT_TRISTAR_BLOCK_MESSAGE = 'Merit and TriStar do not control arm
 
 const MERIT_NAME = /\bmerit\b/i;
 const IMIDACLOPRID = /imidacloprid/i;
-const DISTANCE_NAME = /\bdistance\s+igr\b/i;
+// Defiance is Distance's generic, so the same hold covers it.
+const DISTANCE_NAME = /\bdistance\s+igr\b|\bdefiance\b/i;
 
 // Merit by name, or any imidacloprid product by its active ingredient.
 export function isMeritProduct(row) {
@@ -160,11 +163,15 @@ function distanceScaleRule(types, active) {
   if (!types.has('armored_scale') && !types.has('soft_scale')) return null;
   const blockedRows = active.filter(isDistanceProduct);
   if (!blockedRows.length) return null;
+  // Every held product is named, because the remove button takes them all off.
+  const isDefiance = (row) => /defiance/i.test(String(row?.name ?? row?.product?.name));
+  const held = [blockedRows.some((row) => !isDefiance(row)) && 'Distance', blockedRows.some(isDefiance) && 'Defiance'].filter(Boolean);
+  const name = held.join(' and ');
   return {
-    blockMessage: DISTANCE_SCALE_BLOCK_MESSAGE,
+    blockMessage: name === 'Distance' ? DISTANCE_SCALE_BLOCK_MESSAGE : DISTANCE_SCALE_BLOCK_MESSAGE.replace(/Distance( IGR)?/g, name),
     noteMessages: [],
     blockedRows,
-    blockedLabel: 'Distance',
+    blockedLabel: name,
   };
 }
 

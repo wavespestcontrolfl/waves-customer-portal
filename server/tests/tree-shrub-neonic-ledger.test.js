@@ -37,6 +37,9 @@ describe('config: the label figures', () => {
     // Codex r5 #6204: Dominion 2L is the same strength and limit as Merit 2F; Zylam has a count limit too.
     expect(per('Dominion 2L')).toMatchObject({ unit: 'fl_oz', perAcreYear: 25.6 });
     expect(per('Dominion 2L').namePattern.test('Dominion 2L 27.5 oz')).toBe(true);
+    // LESCO Bandit 2F is Merit 2F under its older EPA number.
+    expect(per('Bandit 2F')).toMatchObject({ unit: 'fl_oz', perAcreYear: 25.6 });
+    for (const name of ['LESCO Bandit 2F', 'Bandit 2F']) expect(per('Bandit 2F').namePattern.test(name)).toBe(true);
     expect(per('Zylam').maxApplicationsPerYear).toBe(3);
     expect(per('Safari').maxApplicationsPerYear).toBeUndefined();
   });

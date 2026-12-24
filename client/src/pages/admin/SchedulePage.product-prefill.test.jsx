@@ -329,6 +329,11 @@ describe("labelTargetLines", () => {
     expect(unclassified).toEqual([]);
   });
 
+  it("reads cutworms as a lawn pest, so Asenra opens on the three caterpillars its opening rate controls", () => {
+    const targets = ["Fall armyworms", "Tropical sod webworms", "Cutworms", "White grubs"];
+    expect(filterLabelTargetsForLine(targets, lines("Lawn Care")).slice(0, 3)).toEqual(targets.slice(0, 3));
+  });
+
   it("fails closed on a target no pattern recognizes", () => {
     // The old behaviour passed these on EVERY line, which is how a pest visit
     // ended up prefilling "Chickweed" after its real weeds were filtered out.
