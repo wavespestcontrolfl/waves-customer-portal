@@ -317,9 +317,10 @@ describe('workflow', () => {
 
   test('a tests run asks for one check when it is requested and one when it ends; a re-run also when it starts', () => {
     const condition = workflow.match(/^ {4}if: >-\n((?: {6,}.+\n)+)/m)[1];
-    const starts = (action, run) => new Function('github', 'startsWith', `return Boolean(${condition})`)(
+    const starts = (action, run, on = '') => new Function('github', 'startsWith', 'vars', `return Boolean(${condition})`)(
       { event_name: 'workflow_run', event: { action, issue: {}, workflow_run: { event: 'pull_request', conclusion: null, run_attempt: 1, ...run } } },
       (text, start) => String(text).startsWith(start),
+      { MERGE_BATCH: on },
     );
     expect(starts('requested')).toBe(true);
     expect(starts('in_progress')).toBe(false);
@@ -328,6 +329,12 @@ describe('workflow', () => {
     expect(starts('completed', { conclusion: 'failure', run_attempt: 2 })).toBe(true);
     expect(starts('completed', { conclusion: 'skipped' })).toBe(false);
     expect(starts('requested', { event: 'push' })).toBe(false);
+    const batch = { event: 'workflow_dispatch', head_branch: 'merge-batch/20261224-101010-1-2' };
+    expect(starts('completed', batch, 'on')).toBe(true);
+    expect(starts('in_progress', { ...batch, run_attempt: 2 }, 'on')).toBe(true);
+    expect(starts('requested', batch, 'on')).toBe(false);
+    expect(starts('completed', batch)).toBe(false);
+    expect(starts('completed', { ...batch, head_branch: 'x' }, 'on')).toBe(false);
   });
 
   test('it follows the tests workflow by its real name', () => {

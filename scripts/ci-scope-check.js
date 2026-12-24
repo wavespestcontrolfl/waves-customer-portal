@@ -288,7 +288,7 @@ function main() {
   const repo = process.env.REPO || '';
   let files = [];
   let mobileFiles = [];
-  if (eventName === 'pull_request') {
+  if (eventName === 'pull_request' || eventName === 'workflow_dispatch') { // the second is a batch of PRs
     files = gitDiffFiles(repoRoot, `origin/${baseRef}...HEAD`);
     mobileFiles = files;
   } else if (eventName === 'push' && repo) {

@@ -25,6 +25,7 @@ function readTests(runs) {
   if (!run) return say('pending', 'TESTS_MISSING', 'Full tests have not run on this commit. Add or remove the run-ci label.');
   if (run.status !== 'completed') return say('pending', 'TESTS_RUNNING', 'Full tests are still running.');
   if (run.conclusion === 'success') return null;
+  if (run.conclusion === 'split') return say('pending', 'TESTS_SPLIT', 'The batch with this PR failed. Next this PR is tested alone.');
   if (run.conclusion === 'cancelled') return say('failure', 'TESTS_CANCELLED', 'Full tests were cancelled. Add or remove the run-ci label to run them again.');
   return say('failure', 'TESTS_RED', 'Full tests failed on this commit. Fix them, then add or remove the run-ci label.');
 }

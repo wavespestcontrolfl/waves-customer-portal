@@ -1,0 +1,50 @@
+# Tests several finished PRs in one full `tests` run. OFF until the repository variable MERGE_BATCH is `on`
+# (Settings, Secrets and variables, Actions, Variables). How it works and how to undo it: docs/merge-lock.md.
+#
+# Runs this file and its script from main, never from a PR. It never merges.
+# Try it while it is off: Actions, merge-batch, Run workflow, and give PR numbers.
+name: merge-batch
+
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      prs:
+        description: 'Trial: PR numbers to test together, for example 123,456. Nothing on the PRs changes.'
+        required: true
+
+permissions:
+  actions: write # start `tests`
+  contents: write # push and later delete merge-batch/ branches
+  issues: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  batch:
+    # A label on a PR starts a `tests` run that skips itself while batches are on: that asks for a place in a batch.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (vars.MERGE_BATCH == 'on' && github.event.workflow_run.event != 'push')
+    # On the job, after `if`, so an event it ignores never pushes a waiting one out of the line.
+    concurrency:
+      group: merge-batch
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          filter: blob:none
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_BATCH: ${{ vars.MERGE_BATCH }}
+          PRS: ${{ inputs.prs }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [ -n "$PRS" ]; then node scripts/merge-batch --trial "$PRS"; else node scripts/merge-batch --tick; fi
