@@ -181,12 +181,55 @@ describe('the order cart', () => {
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/inventory/order-cart/order', { method: 'POST', body: JSON.stringify({ requestIds: ['r-a'], shownCents: 9400 }) }));
   });
 
+  it('shows the store total with Buy instead of Order, and Buy sends exactly that total', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    // With no choice of branch the price still says which branch it is for.
+    orders = { orderStores: ['s1'], pickup: null, sent: [], quotes: { s1: { id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10058, branchId: '238' } } };
+    mount({ at: '/admin/schedule?cart=1' });
+    const buy = await screen.findByRole('button', { name: 'Buy from North Supply for $100.58' });
+    expect(screen.getByText('$100.58 with tax')).toBeTruthy();
+    expect(screen.getByText('1 of 1 in stock')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Order from/ })).toBeNull();
+    fireEvent.click(buy);
+    fireEvent.click(buy);
+    await waitFor(() => expect(adminFetch.mock.calls.filter(([path]) => path.endsWith('/buy'))).toEqual([['/admin/inventory/order-cart/buy', { method: 'POST', body: JSON.stringify({ quoteId: 'q1', totalCents: 10058 }) }]]));
+  });
+
+  it.each([
+    ['asked', {}, 'Checking price. This takes a few minutes.', false],
+    ['stopped', { why: 'Not in stock', name: 'Synthetic spray' }, 'Not in stock: Synthetic spray', true],
+    ['blocked', { totalCents: 40000, count: 1, inStock: 1, why: 'Over the limit for one order' }, 'Over the limit for one order', false],
+  ])('a price that is %s has no Buy, and Order comes back only when it can be asked again', async (state, rest, words, again) => {
+    lines = [line('a', 'Synthetic spray')];
+    orders = { orderStores: ['s1'], sent: [], quotes: { s1: { id: 'q1', state, ...rest } } };
+    mount({ at: '/admin/schedule?cart=1' });
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Buy/ })).toBeNull();
+    expect(Boolean(screen.queryByRole('button', { name: /Order from North Supply/ }))).toBe(again);
+  });
+
+  it('while the Mac works on a price, the cart reads itself again until it is there', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      lines = [line('a', 'Synthetic spray')];
+      orders = { orderStores: ['s1'], sent: [], quotes: { s1: { id: 'q1', state: 'asked' } } };
+      mount({ at: '/admin/schedule?cart=1' });
+      await screen.findByText('Checking price. This takes a few minutes.');
+      orders = { ...orders, quotes: { s1: { id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10058 } } };
+      await vi.advanceTimersByTimeAsync(10500);
+      expect(await screen.findByText('$100.58 with tax')).toBeTruthy();
+      const reads = adminFetch.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(adminFetch.mock.calls.length).toBe(reads);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('shows how each order went, and offers nothing to buy again when the store may have it', async () => {
     const sentLine = (id, state, rest = {}) => line(id, `Synthetic ${id}`, { state, ...rest });
     orders = { orderStores: [], sent: [sentLine('one', 'ordered', { orderNumber: '777', paidCents: 9900 }), sentLine('two', 'check'), sentLine('three', 'stopped', { why: 'The price went up' })] };
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Orders 3' }));
-    expect(screen.getByText(/\$99\.00, order 777/)).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Ordered, North Supply' })).getByText('Ordered #777')).toBeTruthy();
     expect(within(screen.getByRole('region', { name: 'Check with the store, North Supply' })).queryByRole('button')).toBeNull();
     const stopped = within(screen.getByRole('region', { name: 'Not ordered, North Supply' }));
     expect(stopped.getByText('The price went up')).toBeTruthy();
@@ -204,7 +247,7 @@ describe('the order cart', () => {
     lines = [line('a', 'Synthetic spray')];
     orders = { orderStores: ['s1'], sent: [], mac: 'offline' };
     mount({ at: '/admin/schedule?cart=1' });
-    expect(await screen.findByText('The Mac is not running. Orders wait until it is.')).toBeTruthy();
+    expect(await screen.findByText('The Mac is not running. Prices and orders wait until it is.')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Order from North Supply/ })).toBeTruthy();
   });
 

@@ -1032,6 +1032,13 @@ const PINNED_DISPLAY_BUILDERS = {
   change_invoice_amounts: (params, preview) => (preview?.preview === true && preview.tool === 'change_invoice_amounts'
     ? { invoice: preview.invoice_number, customer: preview.customer_name, total_before: preview.total_before, total_after: preview.total_after }
     : null),
+  // send_payout / cancel_payout: the card names the money and the speed; the lines ride the contract.
+  send_payout: (params, preview) => (preview?.preview === true && preview.tool === 'send_payout'
+    ? { amount: preview.amount, speed: preview.speed, fee_estimate: preview.fee_estimate, left_after: preview.left_after }
+    : null),
+  cancel_payout: (params, preview) => (preview?.preview === true && preview.tool === 'cancel_payout'
+    ? { payout: preview.payout_id, amount: preview.amount, arrives: preview.arrives }
+    : null),
   // switch_visit_to_annual_prepay: the card names the customer, the visit, the year's price and the invoice total; the lines ride the contract.
   switch_visit_to_annual_prepay: (params, preview) => (preview?.preview === true && preview.tool === 'switch_visit_to_annual_prepay'
     ? { customer: preview.customer_name || preview.customer_id, visit: `${preview.visit_date || ''} ${preview.service} (${preview.visit_status})`.trim(), billing: `${preview.billing_before} -> annual prepay once paid`, prepay: `${preview.prepay_amount} for ${preview.visits_covered} visits (${preview.cadence}), from ${preview.term_start}`, invoice_total: `${preview.invoice_total} (unpaid)`, voids: (preview.voids || []).map((v) => `${v.invoice_number || 'invoice'} ${v.amount}`).join(', ') || 'nothing', sends_to_customer: 'nothing' }
@@ -1159,6 +1166,9 @@ const VERIFIED_VERSION_PARAMS = {
   apply_account_credit: '_verified_apply_credit_version',
   // change_invoice_amounts binds the invoice version and the exact lines and totals the save must produce.
   change_invoice_amounts: '_verified_invoice_amounts_version',
+  // send_payout / cancel_payout bind the amount, speed, balance, the payout on its way and the one-time key, or the payout to cancel.
+  send_payout: '_verified_payout_version',
+  cancel_payout: '_verified_payout_version',
   // switch_visit_to_annual_prepay binds the visit, the billing type and every figure the card showed (prepay-switch-tools.js _version).
   switch_visit_to_annual_prepay: '_verified_prepay_switch_version',
   // schedule_sms binds the customer, the number, the From number, the text digest and the send time the card showed.
@@ -3324,7 +3334,7 @@ BANKING CAPABILITIES:
 - Payout history with transaction-level detail (which customers paid in each deposit)
 - Cash flow analysis (money in vs out, net, trend)
 - Fee analysis (effective processing rate, card vs ACH comparison)
-- Standard payout planning (no Instant Payout fee) and Instant payout planning (1.5% US fee estimate). Execution must go through the confirmed action endpoint.
+- Standard payout planning (no Instant Payout fee) and Instant payout planning (1.5% US fee estimate). send_payout and cancel_payout (when they are in your tools) do it on a confirmation card; otherwise point the operator to the Banking page.
 - Reconciliation tracking (match Stripe deposits to bank records)
 - CSV/OFX export for Capital One import or CPA handoff
 
@@ -3341,7 +3351,7 @@ RESPONSE STYLE:
 - For cash flow, always show net (in minus out) with a clear positive/negative indicator
 - When discussing fees, show both the dollar amount and the effective percentage rate
 - For standard payouts, say clearly that this avoids the Instant Payout fee but still uses Stripe's standard payout timing.
-- For instant payouts, ALWAYS show the fee calculation and ask for explicit confirmation. Do not execute payouts from the query flow.`,
+- For instant payouts, ALWAYS show the fee calculation. A payout happens only when the owner approves its card.`,
 };
 
 // Guidance for the infra tool modules. These tools load on EVERY admin

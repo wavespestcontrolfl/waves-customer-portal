@@ -11,7 +11,7 @@
  *     adapter says it did not click. Anything else is an order the store may have: every line says check with the store,
  *     and nothing is ever tried again;
  *   - stopped before the click, the lines go back to the cart they came from with `metadata.stop`, and one alert says why
- *     (cart-stop.js).
+ *     (cart-stop.js). When the total went up, the store is asked for the new one at once (cart-quote.js), for a fresh tap.
  */
 const { randomUUID } = require('crypto');
 const db = require('../../models/db');
@@ -20,6 +20,7 @@ const { gateEnvValue } = require('../../config/feature-gates');
 const { restockMeta } = require('../inventory-restock-queue');
 const { isOtherBranch } = require('./siteone-branches');
 const { tellStopped } = require('./cart-stop');
+const { askedQuote } = require('./cart-quote');
 const dispatch = require('./order-dispatch');
 
 const { SOURCE_CART_ORDER, CART_APPROVAL_MS } = dispatch;
@@ -63,13 +64,15 @@ async function returnToCart(conn, orderId, stop, { lines = [], ...claims } = {})
     await releaseClaims(trx, lines, claims);
     const rows = await orderRows(trx, orderId).orderBy('id').forUpdate();
     if (await trx('vendor_orders').whereIn('restock_request_id', rows.map((row) => row.id)).first('id')) return true;
+    const { vendorId, branchStoreId } = restockMeta(rows[0]?.metadata);
+    const again = stop.why === 'over_approved' ? askedQuote(rows, { vendorId, branchStoreId }) : null;
     for (const row of rows) {
       const { cart, ...rest } = restockMeta(row.metadata);
       const { source, cart: was } = cart.before;
       await trx('product_restock_requests').where({ id: row.id })
-        .update({ source, metadata: JSON.stringify({ ...rest, ...(was ? { cart: was } : {}), stop: { ...stop, at: new Date().toISOString() } }), updated_at: new Date() });
+        .update({ source, metadata: JSON.stringify({ ...rest, ...(was ? { cart: was } : {}), ...(again ? { quote: again(row) } : {}), stop: { ...stop, at: new Date().toISOString() } }), updated_at: new Date() });
     }
-    if (rows.length) await tellStopped(trx, { orderId, rows, vendorId: restockMeta(rows[0].metadata).vendorId, stop });
+    if (rows.length) await tellStopped(trx, { orderId, rows, vendorId, stop });
     return false;
   });
   if (left) return { orderId, skipped: 'already_claimed' };
@@ -119,9 +122,12 @@ async function claimOrder(trx, orderId, { registry, env, now, onlyAdapters }) {
   for (const request of requests) {
     const claim = await dispatch.claimRequest(trx, { requestId: request.id, registry, now, onlyAdapters, env, cartOrder: true });
     if (LEAVE.has(claim.skipped)) throw Object.assign(new Error(claim.skipped), { leave: true });
-    if (claim.skipped) throw stopped(claim.skipped, { requestId: request.id });
+    if (claim.skipped) throw stopped(claim.skipped, claim.skipped === 'vendor_gated' ? {} : { requestId: request.id }); // the switch is about the store, not one product
     if (!claim.pricing?.vendor_sku) throw stopped('no_sku', { requestId: request.id });
     if (claim.order.error) throw stopped(claim.order.error, { requestId: request.id });
+    // The total was read for this item number and this many packages (cart-quote.js). Our own price list may say another by now.
+    const { item } = cartOf(request);
+    if (claim.pricing.vendor_sku !== item?.vendorSku || claim.order.quantity !== item.quantity) throw stopped('item_changed', { requestId: request.id });
     lines.push(claim);
   }
   const poNumber = `WAVES-${orderId.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
@@ -139,12 +145,11 @@ async function reserveOrder(conn, order, cents, { env, arm, clock }) {
   const { lines } = order;
   const limits = dispatch.caps(env);
   const approved = lines.reduce((sum, { request }) => sum + (Number(cartOf(request).maxCents) || 0), 0);
-  // siteone-cdp.js checkPriceJump for the whole order, one product or several: with tax, at most 15% over the prices on file.
-  const onFileMicros = lines.reduce((sum, { pricing, order: { quantity } }) => sum + dispatch.priceMicros(pricing.price_amount ?? pricing.price) * quantity, 0);
+  // `approved` is the store's own total, read minutes before and tapped by the office as "Buy for $X": a price on file that is
+  // out of date (siteone-cdp.js checkPriceJump) must not stop what a person approved to the cent.
   const refused = dispatch.capInputError({ ...limits, cents })
     || (cents > limits.perOrder && { ok: false, reason: 'over_per_order_cap', message: 'The total is over the limit for one order' })
-    || (cents > approved && { ok: false, reason: 'over_approved', message: 'The total is more than was approved' })
-    || (cents * 10000 * 100 > onFileMicros * 115 && { ok: false, reason: 'price_jump', message: 'The total is more than 15% over the prices on file' });
+    || (cents > approved && { ok: false, reason: 'over_approved', message: 'The total is more than was approved' });
   if (refused) return refused;
   const ids = lines.map(({ ledger }) => ledger.id);
   return conn.transaction(async (trx) => {

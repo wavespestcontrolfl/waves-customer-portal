@@ -293,7 +293,7 @@ describe('the Mac run', () => {
     withEnv({ SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222' });
     const cdp = require('../services/procurement/adapters/siteone-cdp');
     const spy = jest.spyOn(cdp, 'configured').mockReturnValue(true);
-    await macRun({ runExclusive: async (n, fn) => fn(), dispatch: runDispatch });
+    await macRun({ runExclusive: async (n, fn) => fn(), dispatch: runDispatch, quotes: async () => [] });
     spy.mockRestore();
     const used = runDispatch.mock.calls[0][0].adapters.siteone;
     // The Chrome adapter, wrapped so every cap check re-reads the live Railway switches.
@@ -310,7 +310,7 @@ describe('the Mac run', () => {
     const runDispatch = jest.fn(async () => ({ results: [] }));
     const exclusive = jest.fn(async (name, fn) => fn());
     withEnv({ SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222' });
-    await macRun({ adapters: { siteone: {} }, runExclusive: exclusive, dispatch: runDispatch });
+    await macRun({ adapters: { siteone: {} }, runExclusive: exclusive, dispatch: runDispatch, quotes: async () => [] });
     expect(exclusive.mock.calls[0][0]).toBe('siteone-mac-order');
     // The one env the adapter reads too: process.env itself, never a caller's copy.
     expect(runDispatch).toHaveBeenCalledWith({ adapters: { siteone: {} }, onlyAdapters: ['siteone'], reconcile: false, env: process.env });
@@ -373,6 +373,16 @@ describe('the Mac run', () => {
     } finally {
       for (const key of ['SITEONE_APPROVED_STORE_ID', 'SITEONE_BRANCHES']) if (was[key] === undefined) delete process.env[key]; else process.env[key] = was[key];
     }
+  });
+
+  test('orders go first, then what waits for a price at each branch; a price check follows the live switches too', async () => {
+    withEnv({ SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222' });
+    const order = [];
+    const result = await macRun({ adapters: { siteone: {} }, runExclusive: async (n, fn) => fn(), dispatch: async () => { order.push('orders'); return { results: [] }; }, quotes: async () => { order.push('prices'); return [{}, {}]; } });
+    expect([order, result.priced]).toEqual([['orders', 'prices'], 2]);
+    const quoteOrder = jest.fn(async (args) => args.beforeSubmit(100, 'order'));
+    const off = withLiveSwitches({ quoteOrder }, { readLive: async () => ({ GATE_AUTO_ORDER: 'false' }), launch: {} });
+    await expect(off.quoteOrder({ beforeSubmit: jest.fn() })).rejects.toMatchObject({ runLevel: true });
   });
 
   test("the adapter checks out in the pass's own branch", async () => {

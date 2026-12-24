@@ -1160,6 +1160,8 @@ jest.setTimeout(30000);
       'approved_product_generics.product_id', 'approved_product_generics.generic_product_id',
       // shadow-mode auto-inventory estimator: derived weekly telemetry with its own pack specs, recomputed from stock movements
       'auto_inventory_shadow_runs.product_id', 'auto_inventory_truck_sku_state.product_id',
+      // a technician's ask for something not listed: a count and a name, no unit, rate or stock; a deleted product only clears it
+      'item_asks.product_id',
     ];
     const classified = new Set([...operational, ...notOperational]);
     expect(rows.map((row) => row.ref).filter((ref) => !classified.has(ref)).sort()).toEqual([]);

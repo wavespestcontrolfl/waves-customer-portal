@@ -26,6 +26,8 @@ import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from ".
 import { BrandLogo, BrandName, MakerName } from "../../components/admin/BrandLogo";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
+import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
+import { ItemAskList } from "./InventoryItemAsks";
 import { OrderAddCard } from "./InventoryOrderSection";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
 import { MappingTab, PriceChangeCard, useVendorPriceUpdates, VendorPriceUpdates, VendorsTab } from "./InventoryVendorsSection";
@@ -41,6 +43,7 @@ import {
   ProductForm,
   ProductNameButton,
   ProductStock,
+  formatStockText,
   UnitSelect,
   adminFetch,
   safeExternalHref,
@@ -299,14 +302,11 @@ export default function InventoryPage() {
   const setTab = useCallback(
     (nextTab) => {
       const normalizedTab = allowedTab(nextTab, isAdminRole);
-      if (normalizedTab === tab) return;
+      if (normalizedTab === tab || !confirmLeaveIfGuarded()) return;
       const next = new URLSearchParams(searchParams);
       next.set("tab", normalizedTab);
-      navigate({
-        pathname: location.pathname,
-        search: `?${next.toString()}`,
-        hash: location.hash,
-      });
+      next.delete("ask");
+      navigate({ pathname: location.pathname, search: `?${next.toString()}`, hash: location.hash });
     },
     [isAdminRole, location.hash, location.pathname, navigate, searchParams, tab],
   );
@@ -337,12 +337,11 @@ export default function InventoryPage() {
         setStatsError(e?.message || "Request failed");
       });
   }, []);
+  const askId = searchParams.get("ask"); // an alert opened over this page: its new ask changes the count too
   useEffect(() => {
     loadStats();
-    return () => {
-      statsSequence.current += 1;
-    };
-  }, [loadStats, inventoryRefresh]);
+    return () => { statsSequence.current += 1; };
+  }, [loadStats, inventoryRefresh, askId]);
   const showToast = useCallback((m) => {
     setToast(m);
     setTimeout(() => setToast(""), 3500);
@@ -1904,10 +1903,10 @@ function RestockRequestsTab({
   refreshId,
   requestId,
 }) {
-  const [, setSearchParams] = useSearchParams();
-
+  const [params, setSearchParams] = useSearchParams();
+  const askId = params.get("ask"); // an alert opened over this list: load it again and open that ask
   const [requests, setRequests] = useState(null); // null = this view has not loaded yet
-  const [usual, setUsual] = useState(null);
+  const [extras, setExtras] = useState({}); // usual products, and asks for things that are not in Inventory or Equipment
   const [ordersRefreshId, setOrdersRefreshId] = useState(0);
   const [status, setStatus] = useState("active");
   // Back may restore the pinned URL before React commits the intermediate
@@ -1967,23 +1966,21 @@ function RestockRequestsTab({
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     try {
-      const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}&includeUsual=1`);
+      const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}${askId ? `&ask=${encodeURIComponent(askId)}` : ""}&includeUsual=1`);
       if (sequence !== loadSequence.current) return;
       setRequests(data.requests || []);
-      setUsual(data.usual || null);
+      setExtras({ usual: data.usual, itemAsks: data.itemAsks });
       setLoadError(null);
     } catch (err) {
       if (sequence === loadSequence.current) setLoadError(err.message);
     }
-  }, [queueStatus, requestId]);
+  }, [queueStatus, requestId, askId]);
 
   // Another view starts empty; a refresh of the same view keeps its lines on screen.
   useEffect(() => { setRequests(null); }, [queueStatus, requestId]);
   useEffect(() => {
     void load();
-    return () => {
-      loadSequence.current += 1;
-    };
+    return () => { loadSequence.current += 1; };
   }, [load, refreshId, ordersRefreshId]);
 
   const [askFirst, confirmDialog] = useConfirmDialog();
@@ -2072,7 +2069,8 @@ function RestockRequestsTab({
       )}
       {loadError ? <LoadRetry what="restock requests" error={loadError} onRetry={load} />
         : !requests ? <ActionFeedback>Loading restock requests...</ActionFeedback>
-          : !lines.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
+          : !lines.length && !extras.itemAsks?.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
+      {requests && <ItemAskList asks={extras.itemAsks} askId={askId} canAuthor={canAuthor} askFirst={askFirst} onChanged={onAdded} showToast={showToast} />}
       <ul className="m-0 list-none p-0" aria-label={listTitle}>
         {lines.map((request) => (
           <RestockRequestRow
@@ -2094,7 +2092,7 @@ function RestockRequestsTab({
     </Card>
   );
   const add = !requestId && (
-    <OrderAddCard usual={usual} canAuthor={canAuthor} refreshKey={ordersRefreshId} onAdded={onAdded} showToast={showToast} />
+    <OrderAddCard usual={extras.usual} canAuthor={canAuthor} refreshKey={ordersRefreshId} onAdded={onAdded} showToast={showToast} />
   );
   return (
     <>
@@ -2657,7 +2655,7 @@ function ProductFacts({ product }) {
     ["Formulation", product.formulation],
     ["Size (oz)", product.unitSizeOz],
     ["SKU", product.sku],
-    ["Stock", product.inventoryOnHand != null ? `${product.inventoryOnHand} ${unit}` : "not set"],
+    ["Stock", formatStockText(product)],
     ["Low at", product.lowStockThreshold != null && `${product.lowStockThreshold} ${unit}`],
   ];
   return (

@@ -946,6 +946,19 @@ function siteRowsFrom(hourly, startRow) {
     return Number.isFinite(t) && t >= from && t < from + SITE_HOURS * 3600000;
   });
 }
+// Every hour we have of the visit's day, for a label that names the day's high (Halo). Complete = no hour missing from the
+// start through the 5 pm ET row (the afternoon high), or the visit's own hour when it starts later.
+// Hours before the start are gone from the forecast: an earlier peak is the tech's to know.
+function dayHighRows(hourly, startRow) {
+  if (!startRow) return { rows: [], complete: false };
+  const from = Date.parse(startRow.startTime);
+  const day = etDateString(new Date(from));
+  const rows = hourly.filter((h) => Number.isFinite(Date.parse(h.startTime)) && etDateString(new Date(h.startTime)) === day);
+  const have = new Set(rows.map((h) => Date.parse(h.startTime)));
+  const through = Math.max(parseETDateTime(`${day}T17:00`).getTime(), from);
+  const needed = Math.floor((through - from) / 3600000) + 1;
+  return { rows, complete: Array.from({ length: needed }, (_, i) => from + i * 3600000).every((t) => have.has(t)) };
+}
 // Tech heat line (owner 2026-10-31): today's visits only, the same two hours. A warning beside the spray check; it
 // feeds no verdict, hold, readiness chip or dose.
 function heatSafetyAt({ hourly, now, isToday }) {
@@ -1035,13 +1048,13 @@ function buildSprayCheck({ products = [], hourly = null, now = new Date(), label
     const services = rainRules.services?.[productId] || [];
     const wind = [].concat(rule?.wind || []).find((line) => !line.services || services.some((s) => line.services.test(s))) || null;
     return [
-      ...(heat ? [{ key: 'temperatureF', kind: 'temperature', source: 'label', action: heat.action, value: heat.aboveF, breaks: (v, l) => v > l, text: (v, at) => `${v}°F at ${at} — label: ${heat.text}` }] : []),
+      ...(heat ? [{ ...(heat.dayHigh ? dayHighRows(hourly, startRow) : {}), key: 'temperatureF', kind: 'temperature', source: 'label', action: heat.action, value: heat.aboveF, breaks: (v, l) => v > l, text: (v, at) => `${v}°F at ${at} — label: ${heat.text}` }] : []),
       ...(wind ? [{ key: 'windMph', kind: 'wind', source: 'label', value: wind.mph, breaks: wind.orMore ? (v, l) => v >= l : (v, l) => v > l, text: (v, at, dir) => `wind ${v} mph${windFrom(dir)} at ${at} — label: ${wind.text || `no spraying above ${wind.mph} mph`}` }] : []),
       ...LIMIT_CHECKS.filter((c) => limits[c.limit] != null).map((c) => ({
         ...c, source: 'product limit', value: limits[c.limit], low: c.limit === 'minTempF', text: (v, at, dir) => SITE_TEXT[c.limit](v, at, limits[c.limit], dir),
       })),
     ].map((c) => ({
-      rows: siteRows, complete: siteComplete, key: c.key, label: c.kind, kind: c.kind, source: c.source, action: c.action,
+      rows: siteRows, complete: siteComplete, ...(c.rows ? { rows: c.rows, complete: c.complete } : {}), key: c.key, label: c.kind, kind: c.kind, source: c.source, action: c.action,
       tier: (known) => (known.some((v) => c.breaks(v, c.value)) ? 'hold' : null),
       // Called only once the tier fired, so a reading past the limit is always there to name.
       reason: (known, rows) => {
