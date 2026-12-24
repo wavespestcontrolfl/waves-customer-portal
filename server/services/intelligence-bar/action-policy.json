@@ -2359,6 +2359,14 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "send_contract": {
+    "module": "send-contract-tools.js",
+    "domain": "comms",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "schedule_sms": {
     "module": "schedule-sms-tools.js",
     "domain": "comms",

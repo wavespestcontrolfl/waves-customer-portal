@@ -263,6 +263,13 @@ WORDS.place_call = ({ preview, contract }) => preview.preview === true && {
   lines: contract.effects.filter((e) => ['comms', 'operational'].includes(e.kind) && !CONTACTED.test(e.label)).map((e) => e.label),
   button: 'Call', done: 'The call is starting. Answer the phone and press 1.', not_done: 'Nobody was called.', says: ['contact', 'undo'],
 };
+WORDS.send_contract = ({ preview, contract }) => preview.preview === true && {
+  title: preview.action === 'remind' ? `Remind ${preview.name} about this document?` : `Send ${preview.name} this document?`,
+  rows: [{ label: 'Document', value: preview.title }, { label: preview.channel === 'sms' ? 'Text to' : 'Email to', value: preview.recipient }, { label: 'Subject', value: preview.subject || null }],
+  quote: preview.message,
+  lines: contract.effects.filter((e) => e.kind === 'operational').map((e) => e.label),
+  button: preview.action === 'remind' ? 'Send reminder' : 'Send', done: 'It went to the customer.', not_done: 'Nothing was sent.', says: ['contact', 'undo'],
+};
 WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
   title: `Text ${preview.customer_name} later?`, quote: preview.message,
   lines: [`Goes ${preview.send_time_et} to the number ending ${preview.to_last4}.`, 'You can cancel it before it goes.'],
