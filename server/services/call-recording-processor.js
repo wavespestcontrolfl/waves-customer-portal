@@ -3478,6 +3478,11 @@ function auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }) {
   };
 }
 
+// The renter ruling's facts for the audits: staff on the call, and the transcript it reads.
+function auditRenterOptions(call, transcript = call.transcription) {
+  return staffOnCall(call) ? { staffOnCall: true, transcript } : {};
+}
+
 function isHumanAnsweredCall(call) {
   return Boolean(call && call.answered_by === 'human');
 }
@@ -3532,7 +3537,7 @@ function buildFailOpenRoutingContext({
       failOpen: !!failOpenEnabled,
       callerAni: contactPhone,
       knownCustomer: failOpenKnownCustomer(knownCaller),
-      ...(staffOnCall(call) ? { staffOnCall: true, transcript: transcript !== undefined ? transcript : call.transcription } : {}),
+      ...auditRenterOptions(call, transcript),
       ...auditAgentCommitOptions({ call, gates, transcript, failOpenEnabled }),
       // GATE_CALL_UNCLEAR_SERVICE_ASSESSMENT, effective only with fail-open on
       // (the live pass's own two-gate predicate). Absent when off, so the

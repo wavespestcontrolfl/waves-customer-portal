@@ -43,14 +43,17 @@ function approvalWithheld(transcript) {
 
 // Pure: decides from the extraction and the call's own facts, no clock and no database.
 function renterAgreedTimeWithStaff(extraction, opts = {}) {
-  const { meta = {}, caller = {}, scheduling = {}, property = {} } = extraction || {};
+  const sections = Object.fromEntries(Object.entries({ ...extraction }).filter(([, section]) => section));
+  const { meta, caller, scheduling, property } = { meta: {}, caller: {}, scheduling: {}, property: {}, ...sections };
   return [
-    String(caller?.relationship_to_property || '').trim().toLowerCase() === 'tenant',
-    scheduling?.status === 'confirmed' && Boolean(scheduling.confirmed_start_at),
-    scheduling?.caller_accepted_slot === true,
+    caller.relationship_to_property === 'tenant',
+    scheduling.status === 'confirmed',
+    Boolean(scheduling.confirmed_start_at),
+    scheduling.caller_accepted_slot === true,
     opts.staffOnCall === true,
-    meta?.is_voicemail !== true,
-    property?.property_type !== 'commercial' && property?.hoa_common_area_service !== true,
+    meta.is_voicemail !== true,
+    property.property_type !== 'commercial',
+    property.hoa_common_area_service !== true,
   ].every(Boolean) && !approvalWithheld(opts.transcript);
 }
 
