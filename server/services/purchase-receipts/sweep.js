@@ -379,14 +379,16 @@ function amazonLine(item, orderNumber) {
 // or every invoice of a combined billing email.
 async function siteOneInvoiceLines(email, { now, since }) {
   if (!siteOne.isSiteOneInvoiceEmail(email) || !authenticated(email)) return [];
+  const named = siteOne.emailInvoices(email);
+  // An email that says it holds several invoices but names fewer than two was cut short: the ones it lost can't be
+  // named, so it gets one bell of its own, even when the invoice it does name is already recorded.
+  if (named.length < 2 && siteOne.isCombinedInvoiceEmail(email)) {
+    return [{ invoice: { number: null, shipmentKey: email.gmail_id, problem: 'unreadable' }, lines: unreadableLines(email) }];
+  }
   const found = [];
-  for (const { number } of siteOne.emailInvoices(email)) {
+  for (const { number } of named) {
     const invoice = await oneInvoiceLines(email, number, { now, since });
     if (invoice) found.push(invoice);
-  }
-  // An email that says it holds several invoices but names none still gets one bell, keyed by the email itself.
-  if (!siteOne.emailInvoices(email).length && siteOne.isCombinedInvoiceEmail(email)) {
-    found.push({ invoice: { number: null, shipmentKey: email.gmail_id, problem: 'unreadable' }, lines: unreadableLines(email) });
   }
   return found;
 }

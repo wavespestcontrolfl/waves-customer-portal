@@ -220,6 +220,8 @@ describe('readSiteOneInvoice', () => {
       Object.assign(stored.invoices[1].line_items[0], { quantity: 5, total: 500 });
       expect((await read(stored, SECOND)).problem).toBe('email_amount');
       expect((await read(stored, INVOICE)).problem).toBeNull();
+      Object.assign(stored.invoices[1], second(), { tax: 70.01, total: 1070.01 }); // one cent off is still not the emailed amount
+      expect((await read(stored, SECOND)).problem).toBe('email_amount');
     });
   });
 

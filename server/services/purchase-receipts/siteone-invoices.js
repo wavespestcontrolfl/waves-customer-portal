@@ -286,7 +286,7 @@ function extractedBranchNumber(extracted) {
 
 // When several invoices share the PDF, each total must also be the amount the email prints beside its number.
 function emailAmountProblem(own, extracted) {
-  return own.amount != null && moneyClose(own.amount, extracted.total) ? null : 'email_amount';
+  return own.amount != null && Math.round(own.amount * 100) === Math.round(extracted.total * 100) ? null : 'email_amount';
 }
 
 // SiteOne's item number as printed ("M326", "82100005"), or null.

@@ -598,6 +598,14 @@ jest.setTimeout(30000);
         } finally { process.env.PURCHASE_RECEIPT_SINCE = since; }
       });
 
+      test('a combined email cut short after an invoice the store already sent still rings its own bell', async () => {
+        await storeCopy([taurusLine(1)], 95);
+        await combinedEmail(split());
+        await mockConn('emails').where({ from_address: 'siteoneus@billtrust.com' }).update({ body_html: `<tr><td>${INVOICE}</td><td>$95.00</td></tr>` });
+        await runPurchaseReceiptRestockSweep({ notify });
+        expect([await stock(), (await rows()).map((row) => row.status).sort()]).toEqual([78, ['logged', 'unreadable']]);
+      });
+
       test('a combined email whose body names no invoice rings one bell, once', async () => {
         await combinedEmail(split());
         await mockConn('emails').where({ from_address: 'siteoneus@billtrust.com' }).update({ body_html: '<p>See attached</p>' });
