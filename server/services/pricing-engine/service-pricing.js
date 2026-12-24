@@ -6895,6 +6895,17 @@ function wantsLightSanitation(raw, separateSanitation) {
   throw buildPricingError("deadAnimalRemoval.sanitation must be 'light' or left out", { field: 'deadAnimalRemoval.sanitation' });
 }
 
+// The estimate input, checked before the commercial hand-off too: a manual quote never hides a bad or double cleanup.
+function readDeadAnimalInput({ deadAnimalRemoval: input, sanitation: separateSanitation }) {
+  assertDeadAnimalRemovalEnabled();
+  if (input !== true && Object.prototype.toString.call(input) !== '[object Object]') {
+    throw buildPricingError('deadAnimalRemoval must be an object like { tier }', { field: 'deadAnimalRemoval' });
+  }
+  const { tier, sanitation } = input;
+  wantsLightSanitation(sanitation, separateSanitation);
+  return { tier, sanitation, separateSanitation };
+}
+
 function priceDeadAnimalRemoval(options = {}) {
   assertDeadAnimalRemovalEnabled();
   const cfg = RODENT.deadAnimalRemoval;
@@ -12629,7 +12640,7 @@ module.exports = {
   termiteMonitoringMonthlyForStations,
   priceRodentBait, rodentBaitBracketFor, priceRodentTrapping,
   priceRodentTrappingFollowups, priceSanitation, priceBaitSetup,
-  priceDeadAnimalRemoval, assertDeadAnimalRemovalEnabled,
+  priceDeadAnimalRemoval, readDeadAnimalInput,
   priceRodentInspection, priceTrapOnlyRetainer, priceRodentWireMesh,
   estimateRodentWireMeshLinearFeet, priceRodentBirdBoxes,
   selectRodentBundle, applyRodentBundle,

@@ -114,6 +114,13 @@ describe('price', () => {
     } finally { if (saved === undefined) delete process.env.GATE_COMMERCIAL_ONETIME_SCOPED; else process.env.GATE_COMMERCIAL_ONETIME_SCOPED = saved; }
   });
 
+  test('a business quote refuses a second cleanup and an unknown one too, before it becomes a manual quote', () => {
+    const quote = (deadAnimalRemoval, extra) => () => generateEstimate({ ...HOME, propertyType: 'commercial', isCommercial: true, services: { deadAnimalRemoval, ...extra } });
+    expect(quote({ tier: 'attic', sanitation: 'light' }, { sanitation: { tier: 'light', affectedSqFt: 300 } })).toThrow(/already includes light sanitation/);
+    expect(quote({ tier: 'attic', sanitation: 'heavy' })).toThrow(/must be 'light'/);
+    expect(quote({ tier: 'attic', sanitation: 'light' })).not.toThrow();
+  });
+
   test('the gate covers it', () => {
     process.env.GATE_DEAD_ANIMAL_REMOVAL = 'false';
     expect(() => estimate({ tier: 'attic', sanitation: 'light' })).toThrow(expect.objectContaining({ code: 'DEAD_ANIMAL_REMOVAL_GATED' }));
@@ -175,6 +182,17 @@ describe('the sold line stays this service', () => {
   test('summer attic heat rule applies, as for sanitation', () => {
     const at = (startTime) => evaluateBookingSlotPolicy({ serviceKeys: [KEY], date: '2027-07-06', startTime }).ok;
     expect([at('08:00'), at('13:00')]).toEqual([true, false]);
+  });
+
+  test('its service guide names the light scope and no registered product; a separate sanitation keeps its own words', () => {
+    const { customizeSpecialtyContent, SPECIALTY_DETAILS_COPY } = require('../services/estimate-service-details-specialty');
+    const guide = (...pricedRows) => { const c = customizeSpecialtyContent('rodent', SPECIALTY_DETAILS_COPY.rodent, {}, { pricedRows }); return [...c.included, ...c.process].join(' '); };
+    const row = (service, label) => ({ service, label, price: 594 });
+    expect(guide(row(KEY, NAME))).toMatch(/up to 300 square feet/);
+    expect(guide(row(KEY, NAME))).toMatch(/dead rodents/);
+    expect(guide(row(KEY, NAME))).not.toMatch(/\bEPA\b|antimicrobial/);
+    expect(guide(row('rodent_sanitation', 'Rodent Sanitation'))).toMatch(/antimicrobial/);
+    expect(guide(row('rodent_dead_animal_removal', 'Dead Rodent Removal'))).not.toMatch(/300 square feet|antimicrobial/);
   });
 
   test('it has its own customer copy, with no price or scope beyond what is sold', () => {

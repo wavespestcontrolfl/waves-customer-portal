@@ -320,7 +320,7 @@ const {
   calculateExclusionPrice, calculateRodentGuaranteeCombo,
   resolvePalmCount, resolveGuaranteeHomeSize,
   normalizeRoachType, assertFinitePriceFields,
-  priceDeadAnimalRemoval, assertDeadAnimalRemovalEnabled, buildPricingError,
+  priceDeadAnimalRemoval, readDeadAnimalInput, buildPricingError,
 } = require('./service-pricing');
 const {
   determineWaveGuardTier, getEffectiveDiscount, applyDiscount, applyMarginGuard, lineFlagsBlockPercentDiscount,
@@ -3604,15 +3604,9 @@ function generateEstimate(rawInput, opts) {
   // Commercial property: always a manual quote (no scopedOneTime opt-in, and the
   // key is not in COMMERCIAL_SCOPED_ONETIME_SERVICES).
   if (services.deadAnimalRemoval) {
-    assertDeadAnimalRemovalEnabled();
-    const deadAnimalInput = services.deadAnimalRemoval;
-    if (deadAnimalInput !== true && Object.prototype.toString.call(deadAnimalInput) !== '[object Object]') {
-      throw buildPricingError('deadAnimalRemoval must be an object like { tier }', { field: 'deadAnimalRemoval' });
-    }
-    if (!useCommercialManualQuote(deadAnimalInput, 'pest_control')) {
-      const result = priceDeadAnimalRemoval({
-        tier: deadAnimalInput === true ? undefined : deadAnimalInput.tier, sanitation: deadAnimalInput.sanitation, separateSanitation: services.sanitation,
-      });
+    const deadAnimalInput = readDeadAnimalInput(services);
+    if (!useCommercialManualQuote(services.deadAnimalRemoval, 'pest_control')) {
+      const result = priceDeadAnimalRemoval(deadAnimalInput);
       (result.manualReviewReasons || []).forEach(addManualReviewReason);
       lineItems.push(result);
     }
