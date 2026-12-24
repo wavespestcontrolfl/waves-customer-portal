@@ -174,6 +174,7 @@
  *   GATE_IB_APPLY_CREDIT=true (the Intelligence Bar's apply_account_credit write tool, owner ruling 2026-12-24: the owner login can cover ONE open invoice's whole balance with the customer's account credit on a confirm card (never owner-direct), by running the Invoices Apply account credit handler (POST /admin/invoices/:id/apply-credit) in process. Uses the customer's credit and marks the invoice prepaid; no card charge, no receipt. Needs GATE_IB_PLATFORM. Read at call time via ibApplyCreditLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
  *   GATE_IB_INVOICE_AMOUNTS=true (the Intelligence Bar's change_invoice_amounts write tool, owner ruling 2026-12-24: the owner login can set, add or remove line amounts on ONE unpaid invoice on a confirm card (never owner-direct), by running the Invoices page's save (PUT /admin/invoices/:id) in process. Nothing is sent and no card is charged. Needs GATE_IB_PLATFORM. Read at call time via ibInvoiceAmountsLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
  *   GATE_IB_PAYOUTS=true (the Intelligence Bar's send_payout and cancel_payout write tools, owner ruling 2026-12-24: the owner login can send Stripe money to the linked bank by running the Banking page's payout handlers (POST /admin/banking/payouts/standard and /instant) in process, or cancel a payout still pending, each on a confirm card (never owner-direct). Needs GATE_IB_PLATFORM. Read at call time via ibPayoutsLive(), strict 'true', dark by default; off = the tools are not offered and a forced call refuses, moving nothing.)
+ *   GATE_IB_STAFF_LOGINS=true (the Intelligence Bar's staff_login write tool, owner ruling 2026-12-24: the owner login can add a technician, change the email a staff member signs in with, or turn a login off or back on, by running the Staff page's own handlers (POST, PUT and DELETE /admin/timetracking/technicians) in process, on a confirm card (never owner-direct). An email address must be typed in the message that asks for it, never spoken. Never the owner's own login, office access, pay or a PIN. Needs GATE_IB_PLATFORM. Read at call time — ibStaffLoginsLive())
  *   GATE_IB_EN_ROUTE=true (the Intelligence Bar's mark_en_route write tool, owner ruling 2026-12-24: an admin can mark ONE of today's visits En route by running the Schedule page's status handler (PUT /admin/schedule/:id/status) in process, on a confirm card (never owner-direct). It MESSAGES THE CUSTOMER that their technician is on the way. Needs GATE_IB_PLATFORM. Read at call time via ibEnRouteLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
  *   GATE_IB_SPLIT_VISIT=true (the Intelligence Bar's split_visit write tool, owner ruling 2026-12-24: an admin can separate ONE service from a shared stop by running the day board's split (visit-groups.js splitChild) on a confirm card (never owner-direct). It sends nothing and can't be put back. Needs GATE_IB_PLATFORM. Read at call time via ibSplitVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_COMPLETE_VISIT=true (the Intelligence Bar's complete_visit write tool, owner ruling 2026-12-24: an admin can complete ONE of today's regular pest visits or pest re-services by running the Complete sheet's own completion (complete-scheduled-service.js) on a confirm card (never owner-direct) that lists the products, the report, what the customer is sent and the bill. It asks for anything missing. Needs GATE_IB_PLATFORM. Read at call time via ibCompleteVisitLive(), strict 'true'; unset = kill)
@@ -5197,6 +5198,12 @@ function ibPayoutsLive() {
   return process.env.GATE_IB_PAYOUTS === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
+// GATE_IB_STAFF_LOGINS read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
+// Bar's staff_login tool (services/intelligence-bar/staff-login-tools.js). It decides who can sign in. Kill: unset.
+function ibStaffLoginsLive() {
+  return process.env.GATE_IB_STAFF_LOGINS === 'true' && gateEnvValue('GATE_IB_PLATFORM');
+}
+
 // GATE_IB_EN_ROUTE read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
 // Bar's mark_en_route tool (services/intelligence-bar/en-route-tools.js). It messages a customer. Kill: unset.
 function ibEnRouteLive() {
@@ -8141,6 +8148,7 @@ module.exports.ibChargeSavedCardLive = ibChargeSavedCardLive;
 module.exports.ibApplyCreditLive = ibApplyCreditLive;
 module.exports.ibInvoiceAmountsLive = ibInvoiceAmountsLive;
 module.exports.ibPayoutsLive = ibPayoutsLive;
+module.exports.ibStaffLoginsLive = ibStaffLoginsLive;
 module.exports.ibEnRouteLive = ibEnRouteLive;
 module.exports.ibSplitVisitLive = ibSplitVisitLive;
 module.exports.ibCompleteVisitLive = ibCompleteVisitLive;
