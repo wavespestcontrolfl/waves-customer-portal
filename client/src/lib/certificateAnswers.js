@@ -1,13 +1,14 @@
 // What the slab certificate form can work out by itself (owner 2026-12-24). The licensed applicator checks it and signs.
 import { lookupPretreatProduct } from './termitePretreatRates';
 import { warrantyRenewalDate } from './pretreatWarrantyValues';
+import { pestHomeSize, pickerFeet } from './pest-tanks';
 
 const METHODS = {
   soil_liquid: 'Soil barrier (chemical)',
   wood_treatment: 'Wood treatment (borate)',
   bait: 'Bait system',
 };
-export const TRENCH_KEYS = ['linear_feet', 'foundation_type', 'trench_depth_ft'];
+const TRENCH_KEYS = ['linear_feet', 'foundation_type', 'trench_depth_ft'];
 const FINAL_EXTERIOR = /^final_exterior_/;
 
 export const has = (value) => value != null && String(value).trim() !== '';
@@ -20,16 +21,28 @@ function settlesMethod(findings) {
   return method !== '' && method === findings.treatment_method;
 }
 
-// The method follows the product, when the product settles it.
-export function methodAnswer(key, value) {
+// The feet around a slab of this size, with other sizes to pick from. Null until its square feet are known.
+export function slabFeet(squareFootage) {
+  const homeSqft = Number(String(squareFootage || '').replace(/,/g, '').match(/^\s*\d+(\.\d+)?/)?.[0]);
+  if (!(homeSqft > 0)) return null;
+  const { feet } = pestHomeSize({ homeSqft });
+  return { feet, choices: pickerFeet(feet), note: `About ${feet} ft, worked out from the slab’s ${homeSqft.toLocaleString('en-US')} sq ft. Tap another size or type it if it’s off.` };
+}
+
+const feetGuess = (squareFootage) => String(slabFeet(squareFootage)?.feet ?? '');
+
+// What changes along with an answer: the method follows the product, when the product settles it, and the worked-out
+// feet (`feetGuessed`) follow the slab's size.
+export function followingAnswers(key, value, feetGuessed) {
   const method = key === 'product_name' && certificateMethod(value);
-  return method ? { treatment_method: method } : {};
+  if (method) return { treatment_method: method };
+  return feetGuessed && key === 'square_footage' ? { linear_feet: feetGuess(value) } : {};
 }
 
 // The usual start for a trench around a slab. "No" clears all three: the certificate prints what these boxes hold.
 export function trenchAnswers(findings, answer) {
   if (answer === 'No') return { linear_feet: '', foundation_type: '', trench_depth_ft: '' };
-  return { foundation_type: findings.foundation_type || 'Slab-on-grade', trench_depth_ft: findings.trench_depth_ft || '1' };
+  return { linear_feet: findings.linear_feet || feetGuess(findings.square_footage), foundation_type: findings.foundation_type || 'Slab-on-grade', trench_depth_ft: findings.trench_depth_ft || '1' };
 }
 
 function borateBoxes(findings) {
