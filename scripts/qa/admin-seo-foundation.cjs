@@ -54,9 +54,6 @@ function seoFixture(api, method) {
   };
   if (api === '/admin/seo/advisor') return { recommendations: [], generatedAt: '2026-09-11T12:00:00Z' };
   if (api === '/admin/seo/sync-health') return { providers: [], warnings: [], lastSync: null };
-  if (api.startsWith('/admin/seo/actions?')) return { items: [], actions: [] };
-  if (api.startsWith('/admin/seo/actions/summary')) return { pending: 0, inProgress: 0, completed: 0 };
-  if (api === '/admin/seo/qa') return { items: [], summary: {} };
   if (api === '/admin/seo/refresh-audit?limit=200') return { items: [], pages: [] };
   if (api.startsWith('/admin/seo/rankings-monitor?period=')) return { rows: [], annotations: [], summary: {} };
   if (api === '/admin/seo/geo-grid') return { offices: [{ id: 'bradenton', name: 'Bradenton' }], keywords: ['pest control'], gridSize: 5, scanning: false };
@@ -68,11 +65,6 @@ function seoFixture(api, method) {
   };
   if (api.startsWith('/admin/seo/site-rollup?')) return { sites: [], totals: {} };
   if (api.startsWith('/admin/analytics/')) return { data: [], totals: {}, profiles: [], warnings: [], blended: {}, conversions: {} };
-  if (api.startsWith('/admin/seo/url-intelligence/indexation-gap?')) return {
-    domain: 'wavespestcontrol.com', submitted: 0, indexed: 0, gap: 0, gap_pct: 0, by_coverage_state: [],
-  };
-  if (api.startsWith('/admin/seo/url-intelligence/dashboard?')) return { total_urls: 0, by_status: [], by_diagnosis: [], indexation_gap: {}, top_issues: [], canonical_conflicts: 0 };
-  if (api.startsWith('/admin/seo/url-intelligence/')) return { items: [], rows: [], clusters: [], routes: [], issues: [], summary: {} };
   if (api === '/admin/seo/audit') return { hasData: false };
   if (api.startsWith('/admin/backlink-agent/prospects/stats')) return { total: 1, byStatus: { prospect: 1 }, indexingRate: 0 };
   if (api.startsWith('/admin/backlink-agent/prospects?') || api === '/admin/backlink-agent/prospects') return { items: [prospect] };
@@ -187,18 +179,15 @@ async function main() {
     const primaryNav = desktop.getByRole('navigation', { name: 'SEO section' });
     const workspaces = [
       { label: 'Command', views: ['Dashboard', 'Advisor'] },
-      { label: 'Strategy', views: ['Actions', 'Quality', 'Refresh'] },
-      { label: 'Rankings', views: ['Monitor', 'Geo-Grid'] },
+      { label: 'Strategy', views: ['Refresh'] },
+      { label: 'Rankings', views: ['Monitor', 'Grid'] },
       { label: 'Authority', views: ['Links'] },
-      { label: 'Technical', views: ['URLs', 'Indexation', 'Health'] },
+      { label: 'Technical', views: ['Health'] },
       { label: 'Measurement', views: ['Analytics', 'Sites'] },
     ];
     const childViews = {
       'Command / Dashboard': ['AI Visibility', 'Organic Rankings'],
-      'Strategy / Actions': ['Queue', 'Drafts', 'Progress', 'Experiments'],
       'Authority / Links': ['Overview', 'Citations', 'Gaps', 'Mentions', 'Outreach', 'Agent'],
-      'Technical / URLs': ['Overview', 'Diagnosis', 'Priority', 'Duplicates', 'Intent'],
-      'Technical / Indexation': ['Gap', 'Conflicts', 'Unindexed', 'Sitemap', 'Inspector'],
     };
     for (const workspace of workspaces) {
       const { label } = workspace;

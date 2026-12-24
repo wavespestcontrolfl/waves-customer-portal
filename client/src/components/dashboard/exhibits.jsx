@@ -1,12 +1,12 @@
 // admin-ui-standard: v1
 // Report charts: a short name, the one number that matters, the rest of its sentence, then rounded bars with
-// each number beside its bar. Sentences come from fixed rules: lib/chartHeadlines.js.
+// each number beside its bar. Same type, colors and track as the Dashboard's SliderCard. Sentences come from fixed rules: lib/chartHeadlines.js.
 import { Card, CardBody, UiSurface, cn } from "../ui";
-import { CHART_ALERT, DrawIn } from "./chartPrimitives";
+import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, DrawIn } from "./chartPrimitives";
 
 export const TONE = {
-  main: "var(--waves-sky)",
-  soft: "color-mix(in srgb, var(--waves-sky) 40%, var(--surface-primary))",
+  main: CHART_BAR,
+  soft: CHART_BAR_SOFT,
   bad: CHART_ALERT,
 };
 
@@ -19,8 +19,8 @@ export function Exhibit({ label, headline, card = true, className, children }) {
   const chart = (
     <figure className={cn("m-0", !card && className)}>
       <figcaption className="mb-4">
-        <span className="block text-14 font-medium text-ink-secondary">{label}</span>
-        <strong className={cn("waves-exhibit-figure u-nums block", headline.bad && "is-bad")}>{headline.figure}</strong>
+        <span className="mb-2 block text-16 font-medium text-zinc-900">{label}</span>
+        <strong className={cn("u-nums block text-28 font-semibold leading-tight", headline.bad ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{headline.figure}</strong>
         <span className="block text-14 text-ink-secondary">{headline.line}</span>
       </figcaption>
       <DrawIn>{children}</DrawIn>
@@ -59,11 +59,11 @@ export function BarRows({ rows, max }) {
     <ul className="m-0 list-none space-y-3 p-0">
       {rows.map((row, i) => (
         <li key={row.key}>
-          <div className="waves-heading mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-14 font-medium">
-            <span className="min-w-0 break-words">{row.label}</span>
-            <span className="u-nums ml-auto">{row.value}</span>
+          <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-14">
+            <span className="min-w-0 break-words text-zinc-900">{row.label}</span>
+            <span className="u-nums ml-auto text-ink-secondary">{row.value}</span>
           </div>
-          <div aria-hidden="true" className="h-3.5 overflow-hidden rounded-full bg-[var(--border-subtle)]">
+          <div aria-hidden="true" className="h-3.5 waves-bar-track overflow-hidden rounded-full">
             <div className="waves-chart-mark flex h-full overflow-hidden rounded-full" style={{ width: share(sizeOf(row), most), ...delay(i, rows.length) }}>
               {partsOf(row).filter((part) => part.amount > 0).map((part) => <span key={part.key} style={{ flexGrow: part.amount, background: part.color }} />)}
             </div>
@@ -83,7 +83,7 @@ export function BarColumns({ rows, format }) {
       <ol className="m-0 flex h-44 list-none items-end gap-1.5 p-0">
         {rows.map((row, i) => (
           <li key={row.key} aria-label={`${row.label}: ${format(row.value)}`} className="flex h-full min-w-0 flex-1 flex-col justify-end">
-            <span aria-hidden="true" className="waves-heading u-nums mb-1.5 self-center whitespace-nowrap text-14 font-medium leading-none">{format(row.value)}</span>
+            <span aria-hidden="true" className="u-nums mb-1.5 self-center whitespace-nowrap text-14 font-medium leading-none text-zinc-900">{format(row.value)}</span>
             <span aria-hidden="true" className="waves-chart-rise w-full max-w-14 self-center rounded-[10px]" style={{ height: `${(row.value / most) * 85}%`, background: TONE.main, ...delay(i, rows.length) }} />
           </li>
         ))}

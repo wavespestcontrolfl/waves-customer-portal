@@ -2213,12 +2213,13 @@ async function resolveCallBridgePhone({ relatedCommitmentId, technicianId, admin
     if (!cell) return { errorStatus: 409, error: 'Your staff profile needs a cell number before calls can bridge to you' };
     return { bridgePhone: cell };
   }
-  if (!technicianId) return { bridgePhone: adminPhone };
+  if (!technicianId) return { bridgePhone: adminPhone, own: false };
   const staff = await db('technicians')
     .where({ id: technicianId, employment_status: 'active' })
     .first('id', 'phone')
     .catch(() => null);
-  return { bridgePhone: (staff && require('../services/tech-line').usableCell(staff)) || adminPhone };
+  const cell = staff && require('../services/tech-line').usableCell(staff);
+  return { bridgePhone: cell || adminPhone, own: Boolean(cell) };
 }
 
 async function callHandler(req, res, next) {
@@ -3242,6 +3243,16 @@ async function soonestUpcomingVisit(customerIds, { statuses = ['pending', 'confi
 // account_id = id, and rows created by webhook/call paths can carry NULL
 // until the lazy login-time adoption (backfill 20260721000000) — callers
 // pass the effective key (account_id || id).
+// The visit the appointment page link opens. Also read by message-trail.js.
+const soonestAppointmentPageVisit = (customerIds) => soonestUpcomingVisit(customerIds, {
+  statuses: ['pending', 'confirmed'],
+  // The state the page would render — grouped (a sibling in pending rebook
+  // or underway, or an unreadable membership) or the row's own — so the
+  // pick never inserts a link the send seam then refuses while a later
+  // genuinely upcoming visit goes unconsidered (GH Codex #3844 r14 P2).
+  skip: async (svc) => (await require('./appointment-public').pageStateForVisit(svc)).state !== 'upcoming',
+});
+
 async function customerIdsForAccount(accountKey, dbi = db) {
   const rows = await dbi('customers')
     .whereNull('deleted_at')
@@ -3887,14 +3898,7 @@ function composerLinkBuilders(body = {}, { linkOnly = false } = {}) {
     // Visit-anchored kinds share the reschedule-link pick (one set of
     // exclusions — dispatch-owned pendings, elapsed placeholders); the
     // builder takes the picked row so the pick stays route-owned.
-    appointment: async (ids) => builders.buildAppointmentPageLink(await soonestUpcomingVisit(ids, {
-    statuses: ['pending', 'confirmed'],
-    // The state the page would render — grouped (a sibling in pending rebook
-    // or underway, or an unreadable membership) or the row's own — so the
-    // pick never inserts a link the send seam then refuses while a later
-    // genuinely upcoming visit goes unconsidered (GH Codex #3844 r14 P2).
-    skip: async (svc) => (await require('./appointment-public').pageStateForVisit(svc)).state !== 'upcoming',
-    })),
+    appointment: async (ids) => builders.buildAppointmentPageLink(await soonestAppointmentPageVisit(ids)),
     // The prep page shows its customer's name and address and the /sms
     // send requires the recipient to own it (GH Codex #3844 r3 P2), so
     // the visit pick is the phone owner's row — never an account sibling's
@@ -5263,6 +5267,8 @@ function placeCallFromAlert({ body, technicianId }) {
   });
 }
 module.exports.placeCallFromAlert = placeCallFromAlert;
+// The phone an office login's call rings first, as callHandler picks it, for the Intelligence Bar's card: { bridgePhone, own }.
+module.exports.staffBridgePhone = (technicianId) => resolveCallBridgePhone({ technicianId, adminPhone: process.env.ADAM_PHONE || '+19415993489' });
 // The like's text (POST /messages/:id/like): the same handler with the fields
 // "Text back" posts for the liked text, run in-process like sendSmsFromBar.
 // req.officeLikeTarget adds the like's provider-boundary check. A line we no
@@ -5300,4 +5306,5 @@ router._pickedSender = pickedSender;
 router._officeLikeSendVerdict = officeLikeSendVerdict;
 router._techTextPrivacy = { messagesForTechnician, draftHistory };
 module.exports.soonestUpcomingVisit = soonestUpcomingVisit;
+module.exports.soonestAppointmentPageVisit = soonestAppointmentPageVisit;
 module.exports.customerIdsForAccount = customerIdsForAccount;

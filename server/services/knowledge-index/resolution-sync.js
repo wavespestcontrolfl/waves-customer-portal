@@ -15,7 +15,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { mapCall, mapVisit } = require('./resolution-mapper');
 const { preferredRouteDecisionForFeedback } = require('../call-route-decisions');
-const { applyCustomerVisibleServiceRecordFilter } = require('../pest-pressure/history-filter');
+const { applyCustomerVisibleServiceRecordFilter } = require('../visit-history/history-filter');
 
 const DEFAULT_BATCH = 500;
 const PAGE_SIZE = 200;

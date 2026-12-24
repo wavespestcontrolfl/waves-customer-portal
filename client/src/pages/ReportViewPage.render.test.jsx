@@ -564,8 +564,7 @@ describe('ReportViewPage — Mosquito Report V2 (flag-gated dashboard)', () => {
     expect(screen.queryByText('Where we protected')).toBeNull();
     await screen.findByText('Mosquito outlook for July');
     expect(screen.queryByText('Tip and toss standing water once a week')).toBeNull();
-    // The hero carries the pressure reading (standalone meter suppressed);
-    // the lettered coverage card STAYS for mosquito — it is the
+    // The lettered coverage card STAYS for mosquito — it is the
     // where-we-treated picture now that the habitat diagram is gone.
     expect(container.querySelectorAll('#map')).toHaveLength(1);
   });
@@ -576,42 +575,6 @@ describe('ReportViewPage — Mosquito Report V2 (flag-gated dashboard)', () => {
     await screen.findByText('Visit Summary');
   });
 
-  it('rating submit refreshes the pressure pill from the recalculated response', async () => {
-    // Insufficient reading: no score pill, rating picker only. The POST
-    // returns a recalculated pestPressure the hero must surface (the
-    // standalone PestPressureCard that used to own this is suppressed).
-    const insufficient = JSON.parse(JSON.stringify(mosquitoReportV2));
-    insufficient.mosquitoReportV2.supportingMetric = {
-      kind: 'pressure', score: null, max: 5, label: null, trend: null,
-      caption: 'Mosquito pressure',
-      rating: { question: 'How much mosquito activity have you noticed?' },
-      submittedRating: null,
-    };
-    vi.stubGlobal('fetch', vi.fn(async (url, opts) => {
-      if (opts && opts.method === 'POST' && String(url).includes('pest-pressure/client-rating')) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ pestPressure: { displayScore: '2.4', maxScore: 5, label: 'Moderate', trend: 'stable' }, submittedRating: 2 }),
-        };
-      }
-      return { ok: true, status: 200, json: async () => insufficient };
-    }));
-    render(
-      <MemoryRouter initialEntries={['/report/test-mosquito-v2']}>
-        <Routes>
-          <Route path="/report/:token" element={<ReportViewPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    await screen.findByText('How much mosquito activity have you noticed?');
-    expect(screen.queryByText('2.4')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Rating 2 of 5' }));
-    await screen.findByText('Thanks — your input helps us calibrate your protection plan.');
-    await screen.findByText('2.4');
-    await screen.findByText(/Moderate/); // renders as "· Moderate" beside the score
-  });
 });
 
 describe('ReportViewPage — typed pest reports compose Pest V2 WITH the ActivityCard', () => {
@@ -680,17 +643,6 @@ describe('ReportViewPage — typed pest reports compose Pest V2 WITH the Activit
     await screen.findByText(/Down from 4\/5 at your first visit \(Jun 12\)/);
     expect(screen.getByText('24 Hr Rainfall')).toBeInTheDocument();
     expect(screen.queryByText('Rain last 24 hr')).toBeNull();
-  });
-
-  it('recurring pest with Pest V2 still suppresses the standalone pressure card', async () => {
-    renderReport(typedPestPayload({
-      typedReport: null,
-      activity: null,
-      pestPressure: { displayScore: '1.4', score: 1.4, maxScore: 5, label: 'Low', showOnCustomerReport: true, enabled: true },
-    }));
-    await waitFor(() => expect(document.querySelector('#visit-summary')).not.toBeNull());
-    expect(screen.queryByText('Bed Bug Activity')).toBeNull();
-    expect(document.querySelector('[data-section="activity"]')).toBeNull();
   });
 
   // GATE_TYPED_REPORT_NARRATIVE: with Pest V2 suppressing the legacy Visit

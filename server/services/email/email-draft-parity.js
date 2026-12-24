@@ -185,7 +185,7 @@ async function resolveOpenTimesServiceKey(customerId, inboundText, dbConn) {
 
 async function loadLatestCompletedRecords(customerId, dbConn) {
   if (!customerId || !dbConn) return [];
-  const { NON_PERFORMED_VISIT_OUTCOMES } = require('../pest-pressure/first-visit');
+  const { NON_PERFORMED_VISIT_OUTCOMES } = require('../visit-history/performed-visits');
   const rows = await dbConn('service_records')
     .where({ customer_id: customerId, status: 'completed' })
     .whereRaw(

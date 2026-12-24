@@ -86,6 +86,7 @@ const {
   },
 } = require('../services/estimator-engine/property-facts-shadow');
 const { isStaffTreeShrubTier } = require('../services/pricing-engine/retired-sale-catalog');
+const { NEW_TERMITE_BAIT_OFFER } = require('../services/pricing-engine/new-termite-bait-offer');
 const { normalizePropertyType: normalizePricingPropertyType } = require('../services/pricing-engine/commercial-helpers');
 const { hasStructuredCommercialAiSignal } = require('../services/property-lookup/commercial-ai-signal');
 const { lookupPalmCountIsTrustworthy, structuralFactIsRecordBacked, structuralTrustVerdicts } = require('../services/lookup-confidence');
@@ -5533,15 +5534,22 @@ function roofStyleFields(options) {
 
 function buildTermiteServiceInput(o, measurements) {
   const plan = String(o.termitePlan || '').toLowerCase();
+  // Saved quotes replay through here too: no plan on the form means the older quarterly program.
+  if (plan === NEW_TERMITE_BAIT_OFFER.plan) {
+    return {
+      ...NEW_TERMITE_BAIT_OFFER,
+      ...(o.termiteBaitComplexity ? { complexity: o.termiteBaitComplexity } : {}),
+      ...(o.termiteScope ? { scope: o.termiteScope } : {}),
+      measurements,
+    };
+  }
   return {
     system: o.termiteBaitSystem || 'trelona',
     monitoringTier: o.termiteMonitoringTier || 'basic',
     ...(o.termiteBaitComplexity ? { complexity: o.termiteBaitComplexity } : {}),
-    ...(plan !== 'annual_monitoring' && o.termiteBondTerm && o.termiteBondTerm !== 'none'
-      ? { bondTerm: o.termiteBondTerm }
-      : {}),
+    ...(o.termiteBondTerm && o.termiteBondTerm !== 'none' ? { bondTerm: o.termiteBondTerm } : {}),
     ...(String(o.termiteOwnership || '').toLowerCase() === 'rent' ? { ownership: 'rent' } : {}),
-    ...(plan === 'annual_protection' || plan === 'annual_monitoring' ? { plan } : {}),
+    ...(plan === 'annual_protection' ? { plan } : {}),
     ...(o.termiteScope ? { scope: o.termiteScope } : {}),
     measurements,
   };
