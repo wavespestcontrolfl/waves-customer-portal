@@ -1,6 +1,11 @@
 /**
  * services/tech-line.js — the one reader of registry line ↔ technicians.twilio_number.
  */
+// The one-card-per-customer write is covered on real Postgres (visit-tech-relay-postgres.test.js).
+jest.mock('../services/tech-text-card', () => ({
+  ...jest.requireActual('../services/tech-text-card'),
+  writeTextCard: async (conn, { technicianId, maxBody: _max, payload, ...row }) => conn('tech_notifications').insert({ ...row, technician_id: technicianId, type: 'tech_line_sms', payload: JSON.stringify(payload) }),
+}));
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/technician-eligibility', () => {

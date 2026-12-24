@@ -325,7 +325,7 @@ function StopCard({ focus, ...props }) {
   const rawName = String(stop.customerName || '').trim();
   const types = [...new Set(members.map((s) => String(s.serviceTypeDisplay || s.serviceType || '').trim()))];
   const subtitle = [stopCity(stop), ...types].filter(Boolean).join(' · ');
-  const yearEnds = members.find((s) => s.prepaidYearEnds)?.prepaidYearEnds;
+  const ending = members.find((s) => s.prepaidYearEnds);
   const statusMeta = stopStatusMeta(kind, stop);
   // Today holds the signed-in person's own stops only.
   const ownStop = String(stop.technicianId ?? '') === staffId;
@@ -341,7 +341,7 @@ function StopCard({ focus, ...props }) {
         </div>
         <h2 className="route-focus-address">{streetOf(stop)}</h2>
         {subtitle && <div className="route-focus-sub">{subtitle}</div>}
-        {yearEnds && <div className="route-focus-sub">Prepaid year ends {formatETDateOnly(yearEnds, { month: 'short', day: 'numeric' })}. Ask about next year.</div>}
+        {ending && <div className="route-focus-sub">{ending.prepaidYearPlan} ends {formatETDateOnly(ending.prepaidYearEnds, { month: 'short', day: 'numeric' })}. Ask about next year.</div>}
         {isMobile
           ? <PhoneStopFacts stop={stop} visitsById={visitsById} onLate={lateVisit && (() => props.onMessageLate(lateVisit, stop))} onProtocol={onProtocol} />
           : <FocusAccess stop={stop} />}

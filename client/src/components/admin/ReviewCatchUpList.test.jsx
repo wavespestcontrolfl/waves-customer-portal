@@ -37,9 +37,10 @@ it('one tap opens one text, nothing goes until Send, and a sent customer leaves 
   expect(screen.getByText('Riley Stone')).toBeInTheDocument();
 });
 
-it('there is no way to pick several, and it says some may have reviewed', async () => {
+it('there is no way to pick several, and no sentence explains the list', async () => {
   render(<ReviewCatchUpList />);
-  expect(await screen.findByText(/Some may have reviewed already/)).toBeInTheDocument();
+  expect(await screen.findByText(/Never asked for a review: \d/)).toBeInTheDocument();
+  expect(document.querySelector('p')).toBeNull();
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /all/i })).not.toBeInTheDocument();
 });

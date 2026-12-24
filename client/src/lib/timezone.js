@@ -167,6 +167,11 @@ export function addETDays(date, days) {
 // Sunday falls back into the *prior* Monday, matching Mon→Sun week
 // layout used by the dispatch grid.
 
+/** Picking "custom" fills an empty datetime-local box with tomorrow at 8 AM Eastern. A time already there stays. */
+export function startCustomTime(timing, value, setValue) {
+  if (timing === 'custom' && !value) setValue(`${etDateString(addETDays(new Date(), 1))}T08:00`);
+}
+
 export function etStartOfWeek(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
   // Noon UTC = morning ET regardless of DST, so this anchor lands on

@@ -521,6 +521,15 @@ describe('runWeeklyScan failed-run classification (injected scanMany)', () => {
     expect(r).toMatchObject({ ok: false, reason: 'degraded', draftId: 21, includedCount: 1, fetchFailed: 3 });
   });
 
+  test('keeps the prices the run proved, also when half of it failed', async () => {
+    const results = [opp('A', 60, 'https://d/a'), fetchFail('B'), fetchFail('C'), fetchFail('D')];
+    const keepPrices = jest.fn(async () => 3);
+    const r = await runWeeklyScan({ ...base, specs, scanMany: async () => results, createDraft: async () => ({ id: 21, included_count: 1 }), keepPrices });
+    expect(keepPrices).toHaveBeenCalledTimes(1);
+    expect(keepPrices.mock.calls[0][0]).toBe(results);
+    expect(r).toMatchObject({ reason: 'degraded', pricesKept: 3 });
+  });
+
   test('a rerun does not re-stage a match an active draft already covers', async () => {
     const scanMany = jest.fn(async () => [opp('A', 60, 'https://d/a'), fetchFail('B'), fetchFail('C'), fetchFail('D')]);
     const createDraft = jest.fn();

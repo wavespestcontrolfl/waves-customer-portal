@@ -126,7 +126,7 @@ async function runSunbizAnnualReportReminder(now = new Date()) {
     {
       icon: '\u{1F3DB}️',
       link: '/admin/tax',
-      metadata: { reminder: REMINDER_KEY, year: String(year) },
+      metadata: { reminder: REMINDER_KEY, year: String(year), ownerOnly: true },
     },
   );
 

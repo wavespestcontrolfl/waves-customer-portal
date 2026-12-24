@@ -1789,8 +1789,7 @@ function estimateMatchesTableSearch(estimate, query) {
   return [...fields, estimate.customerPhone].some((value) => String(value || "").toLowerCase().includes(needle));
 }
 
-function estimateTableSortFn(sortKey, enabled = true) {
-  if (!enabled) return estimateTableSortFn("newest");
+function estimateTableSortFn(sortKey) {
   if (sortKey === "oldest") {
     return (a, b) => new Date(a.createdAt) - new Date(b.createdAt);
   }
@@ -1801,6 +1800,11 @@ function estimateTableSortFn(sortKey, enabled = true) {
       (estimateAmountDisplay(a).value - estimateAmountDisplay(b).value);
   }
   return (a, b) => new Date(b.createdAt) - new Date(a.createdAt);
+}
+
+// The Call today list runs oldest open first, whatever order was asked for.
+function orderEstimates(rows, filter, sort) {
+  return filter === "call_today" ? sortOldestEngagementFirst(rows) : [...rows].sort(estimateTableSortFn(sort));
 }
 
 function useEstimateTablePaging(
@@ -1851,7 +1855,6 @@ function useEstimateTablePaging(
 }
 
 function EstimateTableControls({
-  enabled,
   search,
   onSearchChange,
   sort,
@@ -1861,7 +1864,6 @@ function EstimateTableControls({
   canReset,
   children,
 }) {
-  if (!enabled) return null;
   return (
     <div className="mb-3 grid gap-2">
       <TableToolbar
@@ -1893,12 +1895,52 @@ function EstimateTableControls({
   );
 }
 
-function estimateTableControlsChanged(search, filter, dateRange, sort) {
+// The preview toolbar, or the plain search box.
+function EstimateSearchBar({ preview, search, setSearch, sort, setSort, setPage, narrowed, onReset, children }) {
+  const fromPageOne = (set) => (value) => {
+    set(value);
+    setPage(1);
+  };
+  if (!preview) return <EstimateSearchBox search={search} onChange={setSearch} />;
   return (
-    Boolean(search.trim()) ||
-    filter !== "all" ||
-    dateRange !== "all" ||
-    sort !== "newest"
+    <EstimateTableControls
+      search={search}
+      onSearchChange={fromPageOne(setSearch)}
+      sort={sort}
+      onSortChange={fromPageOne(setSort)}
+      sortOptions={MOBILE_SORT_OPTIONS}
+      canReset={Boolean(search.trim()) || narrowed || sort !== "newest"}
+      onReset={() => {
+        setSearch("");
+        onReset();
+        fromPageOne(setSort)("newest");
+      }}
+    >
+      {children}
+    </EstimateTableControls>
+  );
+}
+
+function EstimateSearchBox({ search, onChange }) {
+  return (
+    <div className="mb-3 relative">
+      <SearchInput
+        value={search}
+        onChange={(ev) => onChange(ev.target.value)}
+        aria-label="Search estimates"
+      />
+      {search && (
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => onChange("")}
+          aria-label="Clear search"
+          className="absolute right-2 top-1/2 h-9 w-9 -translate-y-1/2 px-0"
+        >
+          <X size={14} strokeWidth={1.75} aria-hidden />
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -1928,7 +1970,7 @@ function EstimateTablePagination({ enabled, loading = false, error, ...props }) 
 function EstimatePipelineViewV2({
   deepLinkEstimateId = null,
   deepLinkToken = 0,
-  tableControlsEnabled = false,
+  tableControlsEnabled,
 }) {
   const openMessages = useCustomerSms();
   const sendEstimateFromPipeline = useEstimateSend();
@@ -2166,18 +2208,13 @@ function EstimatePipelineViewV2({
     ...e,
     _class: classifyEstimateForPipeline(e),
   }));
-  const sortOptions = MOBILE_SORT_OPTIONS;
-  const sorted = [...classified].sort(
-    estimateTableSortFn(sort, tableControlsEnabled),
+  const filtered = orderEstimates(
+    classified
+      .filter((e) => matchesListFilter(e, filter, callOutcomes, search))
+      .filter((e) => estimateMatchesTableSearch(e, search)),
+    filter,
+    tableControlsEnabled ? sort : "newest",
   );
-  const filteredRows = sorted
-    .filter((e) => matchesListFilter(e, filter, callOutcomes, search))
-    .filter((e) => estimateMatchesTableSearch(e, search));
-  // The Call today list runs oldest open first, whatever the table sort.
-  const filtered =
-    filter === "call_today"
-      ? sortOldestEngagementFirst(filteredRows)
-      : filteredRows;
   const paging = useEstimateTablePaging(
     filtered,
     tableControlsEnabled,
@@ -2195,50 +2232,13 @@ function EstimatePipelineViewV2({
   // Kept on screen while a list loads, so the row someone just tapped never disappears.
   const controls = (
     <>
-      <EstimateTableControls
-        enabled={tableControlsEnabled}
-        search={search}
-        onSearchChange={(value) => {
-          setSearch(value);
-          paging.setPage(1);
-        }}
-        sort={sort}
-        onSortChange={(value) => {
-          setSort(value);
-          paging.setPage(1);
-        }}
-        sortOptions={sortOptions}
-        onReset={() => {
-          setSearch("");
-          setFilter("all");
-          setSort("newest");
-          paging.setPage(1);
-        }}
-        canReset={estimateTableControlsChanged(
-          search,
-          filter,
-          "all",
-          sort,
-        )}
+      <EstimateSearchBar
+        preview={tableControlsEnabled}
+        {...{ search, setSearch, sort, setSort }}
+        setPage={paging.setPage}
+        narrowed={filter !== "all"}
+        onReset={() => setFilter("all")}
       />
-      <div hidden={tableControlsEnabled} className="mb-3 relative">
-        <SearchInput
-          value={search}
-          onChange={(ev) => setSearch(ev.target.value)}
-          aria-label="Search estimates"
-        />
-        {search && (
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => setSearch("")}
-            aria-label="Clear search"
-            className="absolute right-2 top-1/2 h-9 w-9 -translate-y-1/2 px-0"
-          >
-            <X size={14} strokeWidth={1.75} aria-hidden />
-          </Button>
-        )}
-      </div>
       <SectionChips
         label="Estimate list"
         className="mb-3"
@@ -2249,7 +2249,7 @@ function EstimatePipelineViewV2({
           paging.setPage(1);
         }}
       />
-      <QuoteTotals listRows={estimates} filter={filter} setFilter={setFilter} setPage={paging.setPage} />
+      <QuoteTotals listRows={estimates} searching={Boolean(search.trim())} filter={filter} setFilter={setFilter} setPage={paging.setPage} />
     </>
   );
   if (loading) {
@@ -2266,22 +2266,9 @@ function EstimatePipelineViewV2({
   }
   if (error) {
     return (
-      <div className="p-10 text-center">
-        {" "}
-        <div className="text-14 text-alert-fg mb-3">
-          Failed to load estimates
-        </div>{" "}
-        <div className="text-ui-body text-ink-tertiary mb-4">
-          {error.message || String(error)}
-        </div>{" "}
-        <Button variant="primary" onClick={() => refreshEstimates()}>
-          Retry
-        </Button>{" "}
-        {filter !== "all" && (
-          <Button variant="ghost" onClick={() => setFilter("all")}>
-            Show all estimates
-          </Button>
-        )}
+      <div key="list" className="min-w-0">
+        {controls}
+        <EstimatesLoadError error={error} onRetry={() => refreshEstimates()} />
       </div>
     );
   }
@@ -2374,11 +2361,7 @@ function EstimatePipelineViewV2({
           <DraftsTriageBanner filter={filter} rows={filtered} />
           {filtered.length === 0 ? (
             <div className="p-10 text-center text-ui-body text-ink-secondary">
-              No estimates{" "}
-              {filter !== "all"
-                ? `in "${estimateFilterLabel(filter) || filter}"`
-                : "yet"}
-              . Create or send an estimate before it appears here.
+              <EmptyQuoteList hasRows={estimates.length > 0} />
             </div>
           ) : (
             <div className="flex flex-col gap-2">
@@ -3093,23 +3076,6 @@ function mobileMatchesDate(createdAt, dateKey, nowTs, nowYmd = etYearMonthDay(ne
   if (dateKey === "last30") return nowTs - ts <= 30 * MS_DAY;
   return true;
 }
-function mobileSortFn(sortKey, tableControlsEnabled = false) {
-  if (tableControlsEnabled) return estimateTableSortFn(sortKey);
-  switch (sortKey) {
-    case "oldest":
-      return (a, b) => new Date(a.createdAt) - new Date(b.createdAt);
-    case "amount-desc":
-      return (a, b) => (b.monthlyTotal || 0) - (a.monthlyTotal || 0);
-    case "amount-asc":
-      return (a, b) => (a.monthlyTotal || 0) - (b.monthlyTotal || 0);
-    case "newest":
-    default:
-      return (a, b) => new Date(b.createdAt) - new Date(a.createdAt);
-  }
-}
-function mobileMatchesSearch(estimate, search) {
-  return estimateMatchesTableSearch(estimate, search);
-}
 // The row's options, each with its count. The archived count needs the archived rows, which only that list loads.
 function listOptions(rows, archivedShown = false) {
   const classed = rows.map((e) => ({ ...e, _class: classifyEstimateForPipeline(e) }));
@@ -3792,17 +3758,25 @@ function QuoteSummary({ selected, quote }) {
   const details = [quote.serviceInterest, quote.address, quote.createdAt && fmtDate(quote.createdAt)];
   return <p className="mb-4 break-words text-14 text-ink-secondary">{details.filter(Boolean).join(" · ")}</p>;
 }
+function EstimatesLoadError({ error, onRetry }) {
+  if (!error) return null;
+  return (
+    <ActionFeedback error onRetry={onRetry} className="mb-3">
+      Failed to load estimates: {error.message || String(error)}
+    </ActionFeedback>
+  );
+}
 function EmptyQuoteList({ selectedQuote, hasRows }) {
   if (selectedQuote) return <p role="status">Quote unavailable</p>;
   return <>
     <div className="text-14 text-ink-primary mb-1">{hasRows ? "No estimates found" : "No estimates yet"}</div>
-    <div className="text-ui-body text-ink-tertiary">{hasRows ? "Try adjusting your filters" : "Create or send an estimate before it appears here"}</div>
+    {!hasRows && <div className="text-ui-body text-ink-tertiary">Create or send an estimate before it appears here</div>}
   </>;
 }
 
 // The reports, at every width. Closed until tapped, and it loads its own rows then: on Archived the phone list
 // holds only archived quotes. A tile closes it and shows its quotes. `listRows` changes when the list reloads.
-function QuoteTotals({ listRows, filter, setFilter, setDate, setPage }) {
+function QuoteTotals({ listRows, searching, filter, setFilter, setDate, setPage }) {
   const ref = useRef(null);
   const [open, setOpen] = useState(false);
   const [range, setRange] = useState("all");
@@ -3830,7 +3804,7 @@ function QuoteTotals({ listRows, filter, setFilter, setDate, setPage }) {
   const tileLabel = TILE_LIST_LABELS[filter];
   return (
     <section ref={ref} aria-label="Quote totals" className="mb-3 scroll-mt-20 md:scroll-mt-44">
-      <EstimateResultsChart />
+      <EstimateResultsChart hidden={searching} />
       <Button aria-expanded={open} onClick={() => setOpen(!open)} className="w-full justify-between">
         Quote totals
         <ChevronDown size={16} aria-hidden className={cn(open && "rotate-180")} />
@@ -3875,7 +3849,7 @@ function EstimatesMobileListView({
   selectedQuote,
   deepLinkEstimateId = null,
   deepLinkToken = 0,
-  tableControlsEnabled = false,
+  tableControlsEnabled,
 }) {
   const [reasonTarget, setReasonTarget] = useState(null);
   const [declineTarget, setDeclineTarget] = useState(null);
@@ -4049,7 +4023,7 @@ function EstimatesMobileListView({
   const unarchiveEstimateMobile = useUnarchiveEstimate(actionLocks, refreshEstimates, setNotice);
   const deleteDraftMobile = useDeleteDraftEstimate(actionLocks, refreshEstimates, confirm, setNotice);
   const copyEstimateLinkMobile = useCallback((e) => copyEstimateLink(e, setNotice), []);
-  const groups = useMemo(() => {
+  const flat = useMemo(() => {
     const now = Date.now();
     const classified = estimates.map((e) => ({
       ...e,
@@ -4064,33 +4038,9 @@ function EstimatesMobileListView({
       );
     }
     list = list.filter((e) =>
-      mobileMatchesSearch(e, search),
+      estimateMatchesTableSearch(e, search),
     );
-    // The Call today list runs oldest open first, ungrouped.
-    if (filter === "call_today") {
-      return [[0, sortOldestEngagementFirst(list)]];
-    }
-    list = [...list].sort(mobileSortFn(sort, tableControlsEnabled));
-
-    // Preview sorts must remain global before paging,
-    // rather than being regrouped into date buckets that change their order.
-    if (tableControlsEnabled) return [[0, list]];
-
-    // Otherwise group by ET calendar day; sort=oldest reverses group order.
-    const byDay = new Map();
-    for (const e of list) {
-      const d = e.createdAt ? new Date(e.createdAt) : null;
-      const key =
-        d && !Number.isNaN(d.getTime())
-          ? Date.parse(`${etYearMonthDay(d).iso}T12:00:00Z`)
-          : 0;
-      if (!byDay.has(key)) byDay.set(key, []);
-      byDay.get(key).push(e);
-    }
-    const sortedGroups = Array.from(byDay.entries()).sort((a, b) =>
-      sort === "oldest" ? a[0] - b[0] : b[0] - a[0],
-    );
-    return sortedGroups;
+    return orderEstimates(list, filter, sort);
   }, [
     selectedQuote,
     estimates,
@@ -4098,13 +4048,9 @@ function EstimatesMobileListView({
     filter,
     dateFilter,
     sort,
-    tableControlsEnabled,
     callOutcomes,
   ]);
   const filterOptions = useMemo(() => listOptions(estimates, loadedKind === "archived"), [estimates, loadedKind]);
-
-  // Flat list across all days — mirrors CustomersPageV2 directory layout.
-  const flat = useMemo(() => groups.flatMap(([, items]) => items), [groups]);
   const paging = useEstimateTablePaging(
     flat,
     tableControlsEnabled,
@@ -4130,32 +4076,15 @@ function EstimatesMobileListView({
       <QuoteSummary selected={selectedQuote} quote={estimates[0]} />
       <div hidden={Boolean(selectedQuote)}>
       {/* Search + Add/filter row — mirrors Customers mobile block. */}
-      <EstimateTableControls
-        enabled={tableControlsEnabled}
-        search={search}
-        onSearchChange={(value) => {
-          setSearch(value);
-          paging.setPage(1);
-        }}
-        sort={sort}
-        onSortChange={(value) => {
-          setSort(value);
-          paging.setPage(1);
-        }}
-        sortOptions={MOBILE_SORT_OPTIONS}
+      <EstimateSearchBar
+        preview={tableControlsEnabled}
+        {...{ search, setSearch, sort, setSort }}
+        setPage={paging.setPage}
+        narrowed={filter !== "all" || dateFilter !== "all"}
         onReset={() => {
-          setSearch("");
           setFilter("all");
           setDateFilter("all");
-          setSort("newest");
-          paging.setPage(1);
         }}
-        canReset={estimateTableControlsChanged(
-          search,
-          filter,
-          dateFilter,
-          sort,
-        )}
       >
         <MobileChipSheet
           label="Filter"
@@ -4177,17 +4106,10 @@ function EstimatesMobileListView({
           options={MOBILE_DATE_FILTERS}
           title="Filter by date"
         />
-      </EstimateTableControls>
+      </EstimateSearchBar>
       <div hidden={tableControlsEnabled} className="mb-3">
-        {" "}
-        <SearchInput
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          aria-label="Search estimates"
-        />{" "}
         <SectionChips
           label="Estimate list"
-          className="mt-3"
           value={filter}
           options={filterOptions}
           onChange={setFilter}
@@ -4215,27 +4137,19 @@ function EstimatesMobileListView({
         truncated={estimatesTruncated}
       />
       </div>
-      {error && (
-        <div className="mb-3 border-hairline border-alert-fg bg-alert-bg text-alert-fg rounded-xs p-3 text-ui-body">
-          Failed to load estimates: {error.message || String(error)}
-          <Button
-            type="button"
-            onClick={() => {
-              setLoading(true);
-              refreshEstimates();
-            }}
-            className="ml-2 underline"
-          >
-            Retry
-          </Button>{" "}
-        </div>
-      )}
+      <EstimatesLoadError
+        error={error}
+        onRetry={() => {
+          setLoading(true);
+          refreshEstimates();
+        }}
+      />
       {confirmDialog}
       <ActionNotice notice={notice} />
 
       <div hidden={Boolean(selectedQuote)}>
       <QuoteTotals
-        listRows={estimates} filter={filter} setFilter={setFilter} setDate={setDateFilter} setPage={paging.setPage}
+        listRows={estimates} searching={Boolean(search.trim())} filter={filter} setFilter={setFilter} setDate={setDateFilter} setPage={paging.setPage}
       />
       {/* Result count — mirrors Customers */}
       <div className="u-nums text-ui-body text-ink-tertiary text-right mb-3 mt-3">

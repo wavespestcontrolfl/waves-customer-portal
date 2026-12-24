@@ -46,11 +46,18 @@ postgres('alerts and replies on real tables', () => {
     from_phone: direction === 'inbound' ? c.phone : OURS, to_phone: direction === 'inbound' ? OURS : c.phone, created_at: at(hours), updated_at: at(hours),
     metadata: JSON.stringify(direction === 'outbound' && !type ? { human_authored: true } : {}),
   });
+  async function alert(fields) {
+    const id = randomUUID();
+    await trx('notifications').insert({ id, recipient_type: 'admin', category: 'alert', title: 'Synthetic alert', body: 'x', created_at: at(0), ...fields, metadata: JSON.stringify(fields.metadata || {}) });
+    return id;
+  }
   const lines = async () => {
     const checks = await runAlertAuditChecks(trx, NOW, runCheck);
     expect(checks.filter((c) => !c.ok).map((c) => c.error)).toEqual([]);
     return alertAuditLines(checks);
   };
+
+  const score = async () => (await lines()).find((l) => l.startsWith('Yesterday'));
 
   test('a person text answers, an automatic one does not', async () => {
     const [pat, lee] = [await customer('Pat', '+12025550141'), await customer('Lee', '+12025550142')];
@@ -71,16 +78,16 @@ postgres('alerts and replies on real tables', () => {
     for (const c of [pat, lee]) await text(c, 'inbound', 'Can you come Friday?', 0);
     await call(pat, 'admin-click');
     await call(lee, 'collections_voice');
-    expect((await lines())[0]).toContain('1 got one from a person (typical wait 1 hour), 1 did not (Lee Synthetic)');
+    expect(await score()).toContain('1 got one from a person (typical wait 1 hour), 1 did not (Lee Synthetic)');
   });
 
   test('a portal request still inside its 24 hours is neither settled nor waiting', async () => {
     const pat = await customer('Pat', '+12025550141');
     const request = (status) => trx('service_requests').insert({ customer_id: pat.id, category: 'other', subject: 'Synthetic', description: 'x', urgency: 'routine', status, created_at: at(0), updated_at: at(0) });
     await request('new');
-    expect(await lines()).toEqual(['Nobody who wrote or called yesterday needed an answer. Nobody is waiting from the last 7 days.']);
+    expect(await lines()).toContain('Nobody who wrote or called yesterday needed an answer. Nobody is waiting from the last 7 days.');
     await trx('service_requests').where({ customer_id: pat.id }).update({ status: 'resolved' });
-    expect((await lines())[0]).toContain('1 needed no reply in the end');
+    expect(await score()).toContain('1 needed no reply in the end');
   });
 
   test('a waiting text that is only in Messages counts next to an older answered one', async () => {
@@ -89,6 +96,32 @@ postgres('alerts and replies on real tables', () => {
     await text(pat, 'outbound', 'Yes, we can.', 0.5);
     const [conversation] = await trx('conversations').insert({ customer_id: pat.id, channel: 'sms', our_endpoint_id: OURS, contact_phone: pat.phone, created_at: at(0) }).returning('id');
     await trx('messages').insert({ conversation_id: conversation.id, channel: 'sms', direction: 'inbound', author_type: 'customer', body: 'Can you also do the garage?', twilio_sid: `SM${randomUUID()}`, created_at: at(2) });
-    expect((await lines())[1]).toMatch(/^Pat Synthetic texted, waiting since Tue, Mar 4 12:00 PM/);
+    expect(await lines()).toContain('Pat Synthetic texted, waiting since Tue, Mar 4 12:00 PM. Next: answer the text.');
+  });
+
+  test('grades the agent by what happened after: a comeback, a reopened close, and who was contacted', async () => {
+    const [pat, lee] = [await customer('Pat', '+12025550141'), await customer('Lee', '+12025550142')];
+    const said = { done_by: 'claude', done_at: at(-1), created_at: at(-60), resolution: 'Alert agent: it was paid.' };
+    const promise = { dedupeKey: `sms-commitment-customer:${pat.id}`, itemKeys: [randomUUID()] };
+    const closedIds = [
+      await alert({ ...said, title: 'Stays closed' }),
+      await alert({ ...said, title: 'Reopened later', done_at: null, done_by: null, resolution: null, created_at: at(-400) }),
+      await alert({ ...said, title: 'Rang again', metadata: promise }),
+    ];
+    await alert({ title: 'Rang again', metadata: promise, created_at: at(2) });
+    await alert({ created_at: at(-1), metadata: { opsJob: 'alert-agent', level: 'list', run: { closedIds, people: [{ name: 'Pat Synthetic', customerId: pat.id }, { name: 'Lee Synthetic', customerId: lee.id }] } } });
+    await text(pat, 'outbound', 'Checking in with you.', 3);
+    const out = await lines();
+    const agent = out.find((l) => l.startsWith('The alert agent'));
+    expect(agent).toMatch(/^The alert agent ran yesterday and closed 3 alerts\. 2 wrong closes in the last 3 days: /);
+    expect(agent).toContain('Reopened later');
+    expect(agent).toContain('Rang again');
+    expect(agent).toContain('Of 2 people it named, 1 heard from one of us since.');
+    expect(out.find((l) => l.includes('rang yesterday'))).toMatch(/^1 alert rang yesterday, .* 1 came back after being closed/);
+  });
+
+  test('a run with nothing to say is not a missing run', async () => {
+    await alert({ created_at: at(-1), done_at: at(-1), done_by: 'ops-bells', metadata: { opsJob: 'alert-agent', feed: 'activity', run: { closedIds: [], people: [] } } });
+    expect(await lines()).toContain('The alert agent ran yesterday and closed 0 alerts. It named nobody.');
   });
 });
