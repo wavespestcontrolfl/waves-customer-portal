@@ -157,6 +157,31 @@ describe('Autopilot views', () => {
   });
 });
 
+describe('empty values', () => {
+  it('leaves out what a run or link does not have instead of showing a dash', async () => {
+    const original = fetch.getMockImplementation();
+    const bare = { id: 'bare', action_type: 'refresh_existing_blog', status: 'pending', run: null, draft: {}, review_actions: {} };
+    const link = { id: 'link-1', anchor_text: 'ant help', status: 'pr_open', target_http_status: 200, target_indexable: false, failure_reason: 'Could not read ant_help.md', review_actions: {} };
+    fetch.mockImplementation(async (url, opts) => {
+      let data;
+      if (url.includes('/review?')) data = { items: [bare], total: 1 };
+      else if (url.includes('/review/')) data = { item: bare };
+      else if (url.includes('/internal-links?')) data = { items: [link] };
+      else if (url.includes('/internal-links/')) data = { item: link };
+      return data ? { ok: true, json: async () => data } : original(url, opts);
+    });
+    const { container } = render(<Autopilot />);
+    await screen.findByText('Untitled run');
+    expect(screen.getByText('not scored')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/—|Keyword|Score \d/);
+    fireEvent.click(screen.getByRole('button', { name: 'Links' }));
+    expect(await screen.findByText('HTTP 200 · indexable no')).toBeTruthy();
+    expect(screen.getByText('Could not read ant_help.md')).toBeTruthy();
+    expect(screen.getAllByText('pr open')).toHaveLength(2);
+    expect(container.textContent).not.toMatch(/—|canonical|Verified\s*$/);
+  });
+});
+
 describe('review regressions', () => {
   it('clears content notes on selection changes but preserves them on refresh', async () => {
     const original = fetch.getMockImplementation();
@@ -166,13 +191,13 @@ describe('review regressions', () => {
     render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    const note = await screen.findByPlaceholderText('Reviewer note (optional)');
+    const note = await screen.findByLabelText('Reviewer note (optional)');
     fireEvent.change(note, { target: { value: 'First record note' } });
     note.blur();
     revision = 2;
     await resumeRefresh();
     expect(screen.getByText('Full draft revision 2')).toBeTruthy();
-    expect(screen.getByPlaceholderText('Reviewer note (optional)').value).toBe('First record note');
+    expect(screen.getByLabelText('Reviewer note (optional)').value).toBe('First record note');
     fireEvent.click(screen.getByText('Seasonal ants other-2'));
     await waitFor(() => expect(screen.queryByDisplayValue('First record note')).toBeNull());
   });
@@ -185,10 +210,10 @@ describe('review regressions', () => {
       : original(url, opts));
     render(<Autopilot />);
     fireEvent.click(screen.getByRole('button', { name: 'Links' }));
-    const note = await screen.findByPlaceholderText('Reviewer note (optional)');
+    const note = await screen.findByLabelText('Reviewer note (optional)');
     fireEvent.change(note, { target: { value: 'Link one note' } });
     fireEvent.click(screen.getByText('link-2'));
-    await waitFor(() => expect(screen.getByPlaceholderText('Reviewer note (optional)').value).toBe(''));
+    await waitFor(() => expect(screen.getByLabelText('Reviewer note (optional)').value).toBe(''));
   });
 
   it.each([
@@ -334,15 +359,15 @@ describe('slow and failed detail refresh', () => {
     render(<Autopilot />);
     await act(async () => {});
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Review' })); });
-    fireEvent.change(screen.getByPlaceholderText('Reviewer note (optional)'), { target: { value: 'Keep this note' } });
-    screen.getByPlaceholderText('Reviewer note (optional)').blur();
+    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), { target: { value: 'Keep this note' } });
+    screen.getByLabelText('Reviewer note (optional)').blur();
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => url.includes('/review?')
       ? Promise.reject(new Error('Poll failed')) : original(url, opts));
     await resumeRefresh();
     expect(screen.getByText('Poll failed')).toBeTruthy();
     expect(screen.getByText('Full draft revision 1')).toBeTruthy();
-    expect(screen.getByPlaceholderText('Reviewer note (optional)').value).toBe('Keep this note');
+    expect(screen.getByLabelText('Reviewer note (optional)').value).toBe('Keep this note');
   });
 
   it('shows a failed query alongside an earlier decision failure', async () => {
@@ -414,7 +439,7 @@ describe('3916 follow-ups', () => {
     render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByPlaceholderText('Reviewer note (optional)');
+    await screen.findByLabelText('Reviewer note (optional)');
     if (query === 'page') fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     else fireEvent.change(screen.getByRole('combobox', { name: 'Activity status' }), { target: { value: 'all' } });
     await waitFor(() => expect(release).toBeTypeOf('function'));
@@ -444,8 +469,8 @@ describe('3916 follow-ups', () => {
     await screen.findByText('Full draft revision 1');
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Review' })));
     expect(screen.getByText('Full draft revision 1')).toBeTruthy();
-    fireEvent.change(screen.getByPlaceholderText('Reviewer note (optional)'), { target: { value: 'Keep this note' } });
-    screen.getByPlaceholderText('Reviewer note (optional)').blur();
+    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), { target: { value: 'Keep this note' } });
+    screen.getByLabelText('Reviewer note (optional)').blur();
     hold = true;
     await resumeRefresh();
     expect(release).toBeTypeOf('function');
@@ -462,8 +487,8 @@ describe('3916 follow-ups', () => {
     render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByPlaceholderText('Reviewer note (optional)');
-    fireEvent.change(screen.getByPlaceholderText('Reviewer note (optional)'), { target: { value: 'Unsaved review' } });
+    await screen.findByLabelText('Reviewer note (optional)');
+    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), { target: { value: 'Unsaved review' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Activity status' }), { target: { value: 'all' } });
     await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
     await screen.findByText('Full draft revision 1');
@@ -544,7 +569,7 @@ describe('internal-link refresh ownership', () => {
     render(<Autopilot />);
     fireEvent.click(screen.getByRole('button', { name: 'Links' }));
     await screen.findByText('Link detail revision 1');
-    const note = screen.getByPlaceholderText('Reviewer note (optional)');
+    const note = screen.getByLabelText('Reviewer note (optional)');
     fireEvent.change(note, { target: { value: 'Keep this link note' } });
     note.blur();
 
@@ -577,7 +602,7 @@ describe('internal-link refresh ownership', () => {
     act(() => { window.dispatchEvent(new Event('online')); });
     await waitFor(() => expect(finishPoll).toBeTypeOf('function'));
 
-    const note = screen.getByPlaceholderText('Reviewer note (optional)');
+    const note = screen.getByLabelText('Reviewer note (optional)');
     fireEvent.change(note, { target: { value: 'Typed during the poll' } });
     note.blur();
     await act(async () => finishPoll({
@@ -608,7 +633,7 @@ describe('internal-link refresh ownership', () => {
     render(<Autopilot />);
     fireEvent.click(screen.getByRole('button', { name: 'Links' }));
     await screen.findByText('Link detail revision 1');
-    const note = screen.getByPlaceholderText('Reviewer note (optional)');
+    const note = screen.getByLabelText('Reviewer note (optional)');
     fireEvent.change(note, { target: { value: 'Temporary note' } });
     links = [linkItem('link-2', 2)];
     await resumeRefresh();
@@ -708,7 +733,7 @@ describe('internal-link refresh ownership', () => {
 
     fireEvent.click(screen.getByText('link-2'));
     await screen.findByText('Link detail revision 2');
-    fireEvent.change(screen.getByPlaceholderText('Reviewer note (optional)'), {
+    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), {
       target: { value: 'Note for link two' },
     });
 

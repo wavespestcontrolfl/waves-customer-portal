@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import React from "react";
 import { CompactStatItem, CompactStatSummary } from "../../../components/admin/CompactStatSummary";
-import { Badge, Button, Card, CardHeader, CardTitle, cn } from "../../../components/ui";
+import { Badge, Button, Card, CardHeader, CardTitle, Field, Textarea, cn } from "../../../components/ui";
 
 export const ACTIVITY_STATUSES = {
   pending: "Queued",
@@ -13,7 +13,7 @@ export const ACTIVITY_STATUSES = {
 };
 
 export function formatDate(value) {
-  if (!value) return "—";
+  if (!value) return "";
   try {
     return new Date(value).toLocaleString(undefined, {
       timeZone: "America/New_York",
@@ -23,12 +23,12 @@ export function formatDate(value) {
       minute: "2-digit",
     });
   } catch {
-    return "—";
+    return "";
   }
 }
 
 export function gateTag(summary, qualityGate) {
-  if (!summary) return { tone: "neutral", label: "—" };
+  if (!summary) return { tone: "neutral", label: "" };
   // comparison_ok === false means the comparison-table gate failed (named
   // competitors); it previously wasn't checked here, so a failing draft
   // could show "Gate passed".
@@ -122,12 +122,25 @@ export function Tag({ tone = "neutral", className, children }) {
   );
 }
 
-export function Field({ label, value }) {
+// Label and value pairs. A pair with nothing to say is left out.
+export function Facts({ rows }) {
   return (
-    <div className="grid grid-cols-[84px_minmax(0,1fr)] gap-2 text-14">
-      <span className="text-ink-secondary">{label}</span>
-      <span className="text-ink-primary [overflow-wrap:anywhere]">{value}</span>
+    <div className="grid gap-2">
+      {rows.filter(([, value]) => value).map(([label, value]) => (
+        <div key={label} className="grid grid-cols-[84px_minmax(0,1fr)] gap-2 text-14">
+          <span className="text-ink-secondary">{label}</span>
+          <span className="text-ink-primary [overflow-wrap:anywhere]">{value}</span>
+        </div>
+      ))}
     </div>
+  );
+}
+
+export function ReviewNote({ value, onChange }) {
+  return (
+    <Field label="Reviewer note (optional)">
+      <Textarea value={value} onChange={(event) => onChange(event.target.value)} rows={3} />
+    </Field>
   );
 }
 
@@ -186,10 +199,13 @@ export function scorePercent(value) {
 // "patch_candidate" reads "patch candidate".
 export const codeWords = (value) => String(value || "").replace(/_/g, " ");
 
+// A reason is a code or free text. Only a code is reworded; text may name a file.
+export const reasonText = (value) => (/^\w+$/.test(value || "") ? codeWords(value) : value);
+
 export function yesNo(value) {
   if (value === true) return "yes";
   if (value === false) return "no";
-  return "—";
+  return "";
 }
 
 // A set of answers, one of which can publish, so all of them stay in view:
