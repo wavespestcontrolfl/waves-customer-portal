@@ -47,10 +47,10 @@ import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { ActionFeedback, Button, Badge, Card, Checkbox, Field, Input, SearchInput, Select, Textarea, UiSurface, cn } from "../../components/ui";
 import { hasIncludedReentryGuarantee } from "@estimate-purchased-warranty";
 import { buildLinePriceOverridesPayload } from "../../lib/linePriceOverrides";
-import AddressAskContent from "../../components/admin/AddressAskContent";
 import LinePriceOverridesCard from "../../components/admin/LinePriceOverridesCard";
 import "../../styles/estimate-workflow.css";
-import { addressAskQuery } from "../../lib/addressAsks";
+import { addressAskQuery, formatPickedAddress } from "../../lib/addressAsks";
+import AddressAskBox from "../../components/schedule/AddressAskBox";
 import { describeTurfProvenance } from "../../lib/turfProvenance";
 import { TurfProvenanceDetail, TurfProvenanceCallouts } from "../../components/estimates/TurfProvenanceNotice";
 import { useAutoPropertyLookup, useQuoteDraftAutosave } from "../../lib/quoteDraftAutosave";
@@ -4116,6 +4116,7 @@ function EstimateToolViewV2({
   // Read-only context, same fail-open contract as customerSpend.
   // The server judges the address typed on THIS estimate, so ask again when it changes.
   const [openAddressNotice, setOpenAddressNotice] = useState(null);
+  const [addressAskRound, setAddressAskRound] = useState(0);
   const addressNoticeCustomerId = isWalkupScope ? "" : existingCustomerMatch?.id || form.customerId;
   useEffect(() => {
     setOpenAddressNotice(null);
@@ -4135,7 +4136,9 @@ function EstimateToolViewV2({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [addressNoticeCustomerId, form.address]);
+  }, [addressNoticeCustomerId, form.address, addressAskRound]);
+  // Another address is another property: its measurements go, as a replaced address does.
+  const onAddressChanged = (address) => setForm((f) => ({ ...f, ...clearedPropertyFields(), address: formatPickedAddress(address) }));
   const [satelliteStatus, setSatelliteStatus] = useState({ type: "", msg: "" });
   const [satelliteData, setSatelliteData] = useState(null);
   const [lookupMeta, setLookupMeta] = useState(null);
@@ -7102,11 +7105,9 @@ function EstimateToolViewV2({
                   </div>
                 )}
               {openAddressNotice && (
-                <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900">
-                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
-                  <AddressAskContent notice={openAddressNotice} customerId={addressNoticeCustomerId} serviceAddress={form.address}
-                    onAnswer={(next) => setOpenAddressNotice((now) => (now === openAddressNotice ? next : now))} />
-                </div>
+                <AddressAskBox className="mb-2.5" notice={openAddressNotice} customerId={addressNoticeCustomerId} where={{ service_address: form.address }} onChanged={onAddressChanged} onSettled={() => setAddressAskRound((n) => n + 1)}
+                  changeNote="This clears the property measurements. Run Property Lookup again after you save."
+                  homes={customerProperties} onUseHome={selectServiceProperty} />
               )}
               {/* Gated on the DATA, not on existingCustomerMatch — the
                   deep-link entry path links a customer without setting a

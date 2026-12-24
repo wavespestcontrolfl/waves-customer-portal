@@ -53,6 +53,7 @@ import { useFeatureFlag } from '../../hooks/useFeatureFlag';
 import { TECH_ABSENCE_EVENT } from '../../hooks/useDispatchBoard';
 import VisualNotesReviewSection from './VisualNotesReviewSection';
 import { JobOnSiteContactSection } from '../schedule/OnSiteContactRow';
+import { VisitAddressAsk } from '../schedule/AddressAskBox';
 // Pure display helpers shared with the tech Visit Brief (style-free by
 // design) — the drawer renders the same estimate-source lines and brief
 // facts in V2 zinc.
@@ -535,7 +536,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
                 className="text-waves-blue hover:underline"
               >
                 {job.address}
-              </a>
+              </a><VisitAddressAsk visitId={job.id} customerId={job.customer_id} status={job.status} />
             </Field>
             <Field label="Window">
               {formatWindow(job.window_start, job.window_end) || 'Anytime'}

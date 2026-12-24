@@ -33,7 +33,6 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { Fragment, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import AddressAutocomplete from '../AddressAutocomplete';
-import AddressAskContent from '../admin/AddressAskContent';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
 import { TierMark } from '../admin/TierShield';
@@ -56,7 +55,8 @@ import {
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
 import { labelNamesRetiredSale, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
 import { propertyRelationshipChip } from '../../lib/contact-roles';
-import { addressAskQuery } from '../../lib/addressAsks';
+import { addressAskQuery, formatPickedAddress } from '../../lib/addressAsks';
+import AddressAskBox from './AddressAskBox';
 import { NOTICED_AMOUNT_DECLINED, sendWithNoticedAmountConfirm } from '../../lib/noticedRenewalAmount';
 import { cleanSearchInput } from '@search-query';
 import { rankDiscounts } from '../../lib/catalog-search';
@@ -2198,6 +2198,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     propertyId: addressAskPropertyId,
   });
   const addressAskNoticeRef = useRef(null);
+  // A changed address shows on the customer card; the saved homes and the box are then read again (onSettled).
+  const onAddressChanged = (address) => {
+    setSelectedCustomer((c) => ({ ...c, address: formatPickedAddress(address), city: address.city }));
+    resetAddressDerivedState();
+  };
   const selectedBookingProperty = propertyPickerActive
     ? bookingProperties.find((p) => String(p.id) === String(selectedPropertyId)) || null
     : null;
@@ -6356,18 +6361,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               Checking address review status…
             </div>
           )}
-          {selectedCustomer && addressAsk && (
-            <div
-              ref={addressAskNoticeRef}
-              role="alert"
-              tabIndex={-1}
-              style={{
-                marginTop: 10, padding: '8px 10px', borderRadius: 4,
-                border: `1px solid ${D.red}`, fontSize: 14, color: D.red,
-              }}
-            >
-              <AddressAskContent notice={addressAsk} customerId={selectedCustomer.id} propertyId={addressAskPropertyId} onAnswer={setAddressAsk} />
-            </div>
+          {addressAsk && (
+            <AddressAskBox notice={addressAsk} customerId={selectedCustomer.id} where={{ property_id: addressAskPropertyId }} boxRef={addressAskNoticeRef}
+              disabled={saving || partialCommitLocked} onChanged={onAddressChanged} onSettled={() => setPropertyRefresh((n) => n + 1)}
+              homes={bookingProperties} onUseHome={chooseBookingProperty} />
           )}
         </div>
 
