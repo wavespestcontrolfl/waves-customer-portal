@@ -28,7 +28,7 @@ function readingStatus(reading) {
 
 // A listing with several sizes names its size apart from its title. When the two differ both are kept, and nothing is compared.
 function titleOf({ title, sizeText }) {
-  const named = title && (ouncesIn(sizeText) == null || ouncesIn(sizeText) === ouncesIn(title)) ? title : [title, sizeText].filter(Boolean).join(' ');
+  const named = title && (!sizeText || (isSingle(sizeText) && [null, ouncesIn(title)].includes(ouncesIn(sizeText)))) ? title : [title, sizeText].filter(Boolean).join(' ');
   return text(named, 300);
 }
 
@@ -78,14 +78,16 @@ const nameKey = (title) => itemKey(String(title || '').replace(/\((?:QGCY|Agency
 
 const sameUnit = (a, b) => !a || !b || a === b;
 
-// Two names of one thing: they begin alike, neither is a pack or states two sizes, and their sizes do not differ.
-const SAME_START = 12;
+// Whether two names can be one container: the same name, or neither is a pack or states two sizes and their sizes do not
+// differ. The one rule for a listing against an invoice line and against a price sheet.
 const isSingle = (title) => sizesIn(title).length < 2 && isOneContainer({ title, uom: null, ounces: ouncesIn(title) });
-function sameThing(a, b) {
+function sameContainer(a, b) {
+  if (!a || !b || nameKey(a) === nameKey(b)) return true;
   const [size, other] = [ouncesIn(a), ouncesIn(b)];
-  return nameKey(a).slice(0, SAME_START) === nameKey(b).slice(0, SAME_START) && isSingle(a) && isSingle(b)
-    && (size == null || other == null || size === other);
+  return isSingle(a) && isSingle(b) && (size == null || other == null || size === other);
 }
+const SAME_START = 12;
+const sameThing = (a, b) => nameKey(a).slice(0, SAME_START) === nameKey(b).slice(0, SAME_START) && sameContainer(a, b);
 
 // Finds what we bought under a listing: by its name on our invoices, else by the item number saved on our own SiteOne row.
 // That number can be another item's (Certainty's row holds Sertay's) or cover two sizes, so exactly one item must fit.
@@ -93,7 +95,8 @@ function boughtFinder(items, numbers) {
   return (reading) => {
     if (!reading.title) return null;
     const named = items.filter((item) => item.titles.some((title) => nameKey(title) === nameKey(reading.title)));
-    if (named.length) return named.find((item) => sameUnit(item.uom, reading.uom)) || named[0];
+    const sold = named.length > 1 ? named.filter((item) => sameUnit(item.uom, reading.uom)) : named; // a single and a case
+    if (named.length) return sold.length === 1 ? sold[0] : null;
     const fits = items.filter((item) => (numbers.get(item.productId) || []).includes(reading.item_number)
       && item.titles.some((title) => sameThing(title, reading.title)));
     return fits.length === 1 ? fits[0] : null;
@@ -126,7 +129,7 @@ function above(price, readOn, before) {
 
 function quoteOf(row, today) {
   if (!row || row.status !== 'priced') return null;
-  return { price: cents(row.price), on: row.read_on, number: row.quote_number, expiresOn: row.expires_on, ended: Boolean(row.expires_on && row.expires_on < today), uom: row.uom };
+  return { title: row.title, price: cents(row.price), on: row.read_on, number: row.quote_number, expiresOn: row.expires_on, ended: Boolean(row.expires_on && row.expires_on < today), uom: row.uom };
 }
 
 const NOT_BOUGHT = { name: null, productId: null, first: null, latest: null, best: null, boughtInYear: 0 };
@@ -138,7 +141,7 @@ function endsBetween(sheet, today, soon) {
 function watchLine(reading, { item, quote, today, soon }) {
   const price = reading.price > 0 ? cents(reading.price) : null;
   const paid = item && sameUnit(item.uom, reading.uom) ? item : NOT_BOUGHT;
-  const sheet = quote && sameUnit(quote.uom, reading.uom) ? quote : null;
+  const sheet = quote && sameUnit(quote.uom, reading.uom) && sameContainer(quote.title, reading.title) ? quote : null;
   const up = { quote: above(price, reading.read_on, sheet), first: above(price, reading.read_on, paid.first), last: above(price, reading.read_on, paid.latest) };
   const { first, latest: last, best, boughtInYear, productId } = paid;
   return {

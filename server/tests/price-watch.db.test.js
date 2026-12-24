@@ -123,15 +123,31 @@ describeDb('SiteOne price watch through PostgreSQL', () => {
       await read({ 'ZX-1': found(ZORVEX, 64), 'ZX-C': found(ZORVEX, 440, 'Case'), S20: found(small, 33), S30: found(big, 50) });
       const lines = (await watch()).wentUp.map((l) => [l.itemNumber, l.first.price, l.last.price, l.boughtInYear]);
       expect(lines.sort()).toEqual([['S20', 30, 30, 1], ['S30', 45, 45, 1], ['ZX-1', 50, 60, 3], ['ZX-C', 400, 420, 5]]);
+      // The same name without its unit could be the single or the case.
+      await knex('siteone_price_readings').del();
+      await read({ 'ZX-1': { ...found(ZORVEX, 64), uom: null } });
+      expect((await watch()).wentUp).toEqual([]);
     } finally {
       await removeInvoice('200000004-001');
       await removeInvoice('200000005-001');
     }
   });
 
-  test('a listing whose title and chosen size differ is not compared', async () => {
-    await read({ 'ZX-1': { ...found(ZORVEX, 66), sizeText: '20 oz. Bottle' } });
-    expect(await watch()).toMatchObject({ read: 1, wentUp: [] });
+  test('a listing whose title and chosen size or pack differ is not compared', async () => {
+    for (const sizeText of ['20 oz. Bottle', '1 pt. 2-Pack']) {
+      await knex('siteone_price_readings').del();
+      await read({ 'ZX-1': { ...found(ZORVEX, 66), sizeText } });
+      expect(await watch()).toMatchObject({ read: 1, wentUp: [] });
+    }
+  });
+
+  test('a sheet price of another size under the same item number is not compared', async () => {
+    const sheet = (number, title) => saveBid({ number, createdOn: '2026-12-02', expiresOn: '2027-01-02', lines: [line(1, 'ZX-1', title, 55)] }, { conn: knex });
+    await read({ 'ZX-1': found(ZORVEX, 64) });
+    await sheet('9000005', 'Zorvex Pro Insect Growth Regulator 1 qt.');
+    expect((await watch()).wentUp[0]).toMatchObject({ quote: null, up: { quote: null } });
+    await sheet('9000006', 'Zorvex Pro IGR 16 oz.');
+    expect((await watch()).wentUp[0]).toMatchObject({ quote: { number: '9000006' }, up: { quote: 9 } });
   });
 
   test('a price read before we bought, or before the sheet, says nothing about a rise since', async () => {
