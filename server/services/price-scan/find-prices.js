@@ -79,6 +79,7 @@ function withReading(row, reading, lookup) {
   if (reading.status === 'not_sold') return soldOut; // taken down: read without a name
   if (!isSameItem(row, reading, lookup)) return row;
   if (reading.status === 'by_request') return soldOut;
+  if (isUnavailable(row)) return row; // a price says nothing of stock: sold out keeps its own day
   const sticker = { price: Number(reading.price), price_amount: Number(reading.price), price_read_at: readAt };
   return { ...row, ...sticker, normalized_unit_price: null, price_per_oz: null, landed_unit_price: null, landed_cost: null, tax_rate: null };
 }

@@ -205,6 +205,14 @@ describeDb('finding a better price', () => {
     expect((await find({ q: 'Zorvex SC' })).result.offers).toEqual([]);
   });
 
+  test('a price read later does not make an old sold-out newer than a check that found it in stock', async () => {
+    await knex('vendor_pricing').where({ product_id: ids.brand }).update({ availability_status: 'out_of_stock' }); // as of Dec 20
+    await keep(ids.brand, ids.siteone, 97);
+    await knex('price_snapshots').update({ captured_at: new Date('2026-12-24T12:00:00Z') });
+    await saveReadings(new Map([['70001', { status: 'found', title: 'Zorvex SC 78 oz.', price: 98, uom: 'EA' }]]), { conn: knex, now });
+    expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([86, 97]);
+  });
+
   test('a reading from weeks ago still replaces an older price, and takes down every copy of the listing', async () => {
     const url = 'https://www.siteone.com/en/70002-quillmark-sc-78-oz/p/2';
     await knex('vendor_pricing').whereIn('product_id', [ids.brand, ids.generic]).del();

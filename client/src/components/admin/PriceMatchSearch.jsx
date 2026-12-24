@@ -75,9 +75,15 @@ function Matches({ matches, result, onPick }) {
   return (
     <div>
       <Quiet>{result ? "Also in inventory" : "Which one?"}</Quiet>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {matches.map((match) => <Button key={match.id} variant="secondary" className="text-left" onClick={() => onPick(match)}>{match.name}</Button>)}
-      </div>
+      <Card className="mt-2 min-w-0 overflow-hidden">
+        <ul className="m-0 list-none p-0">
+          {matches.map((match) => (
+            <li key={match.id} className="border-b border-hairline border-zinc-200 last:border-b-0">
+              <Button variant="ghost" className="w-full justify-start text-left" onClick={() => onPick(match)}>{match.name}</Button>
+            </li>
+          ))}
+        </ul>
+      </Card>
     </div>
   );
 }
