@@ -112,7 +112,7 @@
 //            recurring): it moves by the same visit rules, technician only. One on a target day off,
 //            or of a weekend customer, stays; it does not make its customer a weekend customer.
 //   DAY TARGET  12 stops (DAY_STOP_TARGET, owner 2026-11-22). A stop is one customer at one service
-//            address (unit and ZIP included). Each day starts from the stops --to already holds, customers join earliest
+//            address (unit and ZIP included). Each day starts from the stops --to already holds (started and finished too), customers join earliest
 //            window first, and a customer who does not fit keeps ALL their visits of THAT DAY with
 //            --from (over_day_target). Their series still moves, so their other visits go to --to.
 //   VISITS   the parent row (when still ahead) plus its children
@@ -572,7 +572,7 @@ const trainingCounts = (rows) => Object.fromEntries(Object.keys(TRAINING_LINES)
  *   visits    [{ id, series_id, scheduled_date, status, track_state, technician_id, visit_id, group_status }]
  *             series_id = the parent's id (a parent row is its own series_id)
  *   oneTime   the same row shape plus customer_id: open visits of --from in no recurring series (ONE-TIME)
- *   toStops   [{ customer_id, scheduled_date, and what stopKey reads }]: open visits --to already holds
+ *   toStops   [{ customer_id, scheduled_date, and what stopKey reads }]: visits --to holds, started and finished ones too
  *   held      [{ id, scheduled_date }]: every open visit --from holds from --start on (accountFor); omitted = not reported
  */
 // --zips: the plan's ZIP fields, and the series rule (a series outside the list stays whole).
@@ -836,8 +836,7 @@ async function loadVisits(db, parentIds, today) {
   return out;
 }
 
-// Every open visit one technician holds from --start on, in a series or not. For --from it is the accounting read and the
-// source of the ONE-TIME visits; for --to it is the stops already on each day.
+// Every open visit one technician holds from --start on, in a series or not: the accounting read, and the source of the ONE-TIME visits.
 async function loadOpenHeld(db, technicianId, start) {
   if (!technicianId) return [];
   const rows = await db('scheduled_services as ss')
@@ -850,6 +849,19 @@ async function loadOpenHeld(db, technicianId, start) {
       'ss.technician_id', 'ss.visit_id', 'sv.status as group_status', 'ss.service_id', 'ss.service_key_snapshot', 'ss.service_type',
       'ss.window_start', ...STOP_COLUMNS);
   return rows.map((r) => ({ ...r, series_id: r.recurring_parent_id || r.id }));
+}
+
+// The stops already on each of --to's days, for the DAY TARGET. Started and finished visits count: a run whose --start is today
+// must not hand a full day to a hire who already worked part of it. Only a visit that did not and will not happen is left out.
+const NOT_WORKED_STATUSES = ['cancelled', 'skipped', 'no_show'];
+async function loadTargetStops(db, technicianId, start) {
+  if (!technicianId) return [];
+  return db('scheduled_services as ss')
+    .where('ss.technician_id', technicianId)
+    .where('ss.scheduled_date', '>=', start)
+    .whereNotIn('ss.status', NOT_WORKED_STATUSES)
+    .where(function notCancelled() { this.whereNull('ss.track_state').orWhereNot('ss.track_state', 'cancelled'); })
+    .select('ss.customer_id', db.raw('ss.scheduled_date::text as scheduled_date'), ...STOP_COLUMNS);
 }
 
 /** What --from holds, and which of it is in no recurring series. The day-60 run is about weekend series only: it plans no one-time visit. */
@@ -1024,7 +1036,7 @@ async function planHandover(db, {
   [...parents, ...rows].forEach((row) => { row.addon_lines = addonLinesOf(row.id); });
   const plan = await planWithWeekend(db, {
     from, to: toRow ? { id: toRow.id, work_days: toRow.work_days } : null, start, today, lines, parents, visits,
-    liveSeriesIds, baitAddonSeriesIds, zips, territory, oneTime, toStops: await loadOpenHeld(db, to, start), held,
+    liveSeriesIds, baitAddonSeriesIds, zips, territory, oneTime, toStops: await loadTargetStops(db, to, start), held,
   }, { weekendMove, now, lockNeighbors });
   // A line the hire is Off for cannot be handed to the hire.
   await assertTargetTakesLines(db, to, plan);

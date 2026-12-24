@@ -401,6 +401,24 @@ describeDb('second-tech-handover readers on PostgreSQL', () => {
     expect(plan.days.map((d) => [d.date, d.stops])).toEqual([['2099-07-06', 2], ['2099-07-07', 2], ['2099-07-08', 2]]);
   });
 
+  test('stops the hire already started or finished that day count toward the day; cancelled, skipped and no-show ones do not', async () => {
+    const [ownerW, hireW] = [randomUUID(), randomUUID()];
+    await knex('technicians').insert([tech(ownerW), tech(hireW, { work_days: [1, 2, 3, 4] })]);
+    extraTechIds.push(ownerW, hireW);
+    const states = [
+      ...Array(9).fill({ status: 'completed', track_state: 'complete' }), { status: 'en_route', track_state: 'en_route' },
+      { status: 'on_site', track_state: 'on_property' }, { status: 'cancelled' }, { status: 'skipped' }, { status: 'no_show' },
+    ];
+    for (const o of states) await knex('scheduled_services').insert(row(await customer(), START, { technician_id: hireW, ...o }));
+    const early = row(await customer(), START, { technician_id: ownerW, window_start: '08:00:00' });
+    const late = row(await customer(), START, { technician_id: ownerW, window_start: '15:00:00' });
+    await knex('scheduled_services').insert([early, late]);
+    // A handover that starts the same day it is planned.
+    const plan = await handover.planHandover(knex, { from: ownerW, to: hireW, start: START, today: START });
+    expect(plan.ids.visits).toEqual([early.id]);
+    expect(plan.days).toEqual([{ date: START, stops: 12, kept_customers: 1, kept_visits: 1 }]);
+  });
+
   test('without --to the plan says the target is not set and assumes Mon-Thu', async () => {
     const plan = await handover.planHandover(knex, { from: ownerId, start: START, today: TODAY });
     expect(plan.target).toBe('not set');
