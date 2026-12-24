@@ -50,6 +50,13 @@ function counterpartServiceName(name) {
   return BY_LOWER.get(String(name || '').trim().toLowerCase()) || null;
 }
 
+const CURRENT_BY_LOWER = new Map(ALL_RENAMES.map(([from, to]) => [from.toLowerCase(), to]));
+
+/** The name a service goes by today: a retired name becomes its new one, any other is returned as given. */
+function currentServiceName(name) {
+  return CURRENT_BY_LOWER.get(String(name || '').trim().toLowerCase()) || name;
+}
+
 /**
  * Pre-convention series labels — the generation of labels stamped BEFORE
  * the ten renamed names existed ("Quarterly Pest Control", "Lawn Care",
@@ -97,5 +104,6 @@ module.exports = {
   SERVICE_RENAMES,
   LEGACY_LABEL_CADENCE_NAMES,
   counterpartServiceName,
+  currentServiceName,
   legacyCatalogName,
 };

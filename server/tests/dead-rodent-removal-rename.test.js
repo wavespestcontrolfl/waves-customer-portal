@@ -10,6 +10,8 @@ const { SERVICE_RENAMES, counterpartServiceName } = require('../config/service-n
 const { serviceNameCandidates } = require('../services/service-completion-profiles');
 const { filterAndRankServices } = require('../../shared/service-search.cjs');
 const TaxCalculator = require('../services/tax-calculator');
+const { serviceNameKey } = require('../services/call-one-time-job');
+const { judgePrice, judgeService } = require('../services/call-booking-check')._private;
 const expectedMinutes = require('../services/scheduling/expected-service-minutes');
 const { requestedServiceLines } = require('../routes/admin-schedule')._test;
 const { resolveCloseoutRequirementsForJobs } = require('../services/service-closeout-requirements');
@@ -134,6 +136,33 @@ describe('both names keep working', () => {
   test('typing the whole old name in the service picker still finds it', () => {
     const rows = [{ name: NEW, service_key: KEY, category: 'rodent' }, { name: 'Rodent Trapping Service', service_key: 'rodent_trapping', category: 'rodent' }];
     expect(filterAndRankServices(rows, OLD).map((r) => r.service_key)).toEqual([KEY]);
+  });
+
+  describe('the check for a phone booking whose call stated a price the visit does not have', () => {
+    const term = { amount_usd: 299, amount_max_usd: null, unit: 'one_time', accepted: true, stated_by: 'agent' };
+    const booked = ({ heard = OLD, label = OLD, row = NEW } = {}) => ({
+      id: 'v1', status: 'confirmed', estimated_price: null, service_type: label, row_name: row, row_service_key: KEY, row_billing_type: 'one_time',
+      v2_extraction_status: 'valid',
+      ai_extraction_enriched: { service_request: { specific_service_name: heard, service_intent: 'active_infestation_treatment', quoted_price_usd: null, price: term, prices: [term] } },
+    });
+    const billing = new Map([[serviceNameKey(NEW), 'one_time']]);
+
+    test.each([
+      ['call and visit from before the rename', {}],
+      ['call and visit from after it', { heard: NEW, label: NEW }],
+      ['old call, visit relabeled since', { label: NEW }],
+    ])('still alerts: %s', (_name, over) => {
+      expect(judgePrice(booked(over), billing)).toEqual({ verdict: 'problem', amount: 299 });
+    });
+
+    test('another service, or a name the catalog holds under two billing types, still says nothing', () => {
+      expect(judgePrice(booked({ heard: 'Rodent Trapping Service' }), billing).verdict).toBe('unknown');
+      expect(judgePrice(booked(), new Map([[serviceNameKey(NEW), null]])).verdict).toBe('unknown');
+    });
+
+    test('a plan visit whose call named the old one-time service is still a problem', () => {
+      expect(judgeService({ ...booked({ row: 'Monthly Pest Control Service' }), row_billing_type: 'recurring' }, billing).verdict).toBe('problem');
+    });
   });
 
   // The tax rule is found by looking for the visit's name inside the rule's label, so the label must keep the long name.
