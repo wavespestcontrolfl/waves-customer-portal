@@ -493,6 +493,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     // while its photo window is on screen. `handledByApp` tells the page which of the two it was.
     func handleCapturePress(_ press: String) {
         var event: [String: Any] = ["event": "captureButton", "press": press]
+        if press == "shortPress" { commands.photoPressed() } // also when the page takes the photo
         if press == "hold", isSessionAuthorized {
             event["handledByApp"] = true
             onHardwareEvent?(event)
@@ -506,7 +507,6 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
         event["handledByApp"] = true
         onHardwareEvent?(event)
-        commands.photoPressed()
         takeStopPhoto()
     }
 
@@ -592,10 +592,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         commands.end()
         stopSpeaking()
         let stopId = activeStopId, home = activeStopLabel, owner = activeStopOwner
-        var away: String?
-        if let stopId {
-            do { try checkStillAtStop(stopId) } catch { away = "You are away from the open visit. Start this visit, then hold the button again." }
-        } else { away = "No visit is started. Start the visit, then hold the button again." }
+        let away = whyNoNote(stopId)
         isTakingNote = true
         inPressOrder { bridge, gen in
             await bridge.takeWords(stopId: stopId, home: home, owner: owner, away: away, gen: gen)
@@ -603,11 +600,18 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
 
+    private func whyNoNote(_ stopId: String?) -> String? {
+        guard let stopId else { return "No visit is started. Start the visit, then hold the button again." }
+        do { try checkStillAtStop(stopId) } catch { return "You are away from the open visit. Start this visit, then hold the button again." }
+        return nil
+    }
+
     private func takeWords(
         stopId: String?, home: String?, owner: (staffId: String?, customerId: String?), away: String?, gen: Int
     ) async {
         let stillCounts: @MainActor () -> Bool = { [unowned self] in gen == generation && commands.mayTalk }
         guard stillCounts() else { return }
+        let away = away ?? whyNoNote(stopId) // a photo before it can take a while: the visit can be over by now
         switch await houseNotes.listen(say: { [unowned self] in await sayForNote($0, stillCounts) }, stillCounts: stillCounts) {
         case nil: return
         case .failure(let failure): sayFailure(HouseNotes.nothingRan(failure), title: "Waves did not hear you")

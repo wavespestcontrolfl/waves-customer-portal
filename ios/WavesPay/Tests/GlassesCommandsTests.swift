@@ -158,6 +158,24 @@ final class GlassesCommandsTests: XCTestCase {
         XCTAssertTrue(away.log.failures.last?.contains("No visit is started") == true)
     }
 
+    // A hold can wait behind a photo. Here the visit changes before its turn comes.
+    func testAVisitThatChangedBeforeTheHoldHadItsTurnGetsNoNoteAndNoCommand() async {
+        let rig = rig(stop: "svc-1")
+        rig.door.answers = ["command": ["say": "Fine."]]
+        for words in ["Note, the dog is out back.", "What is the gate code"] {
+            rig.bridge.setActiveStop(id: "svc-1", label: "Test Home", staffId: "staff-1", customerId: "home-1")
+            rig.ears.words = words
+            rig.bridge.handleCapturePress("hold")
+            rig.bridge.setActiveStop(id: "svc-2", label: "Next Home", staffId: "staff-1", customerId: "home-2")
+            await until { !rig.bridge.isTakingNote }
+            await finished(rig)
+        }
+        XCTAssertTrue(rig.bridge.offlineQueue.list().isEmpty)
+        XCTAssertTrue(rig.log.failures.last?.contains("You are away from the open visit") == true)
+        XCTAssertEqual(rig.door.asked.count, 1)
+        XCTAssertNil(rig.door.asked.first?.body["visitId"])
+    }
+
     func testANoteForSomebodyGoesToWavesAndNeverToTheOpenVisit() async {
         for words in ["House note for Robert Fielding, the dog bites", "Note for Robert Fielding the dog bites", "home note on Robert Fielding's place, the dog bites"] {
             let rig = rig(stop: "svc-1")
@@ -216,7 +234,9 @@ final class GlassesCommandsTests: XCTestCase {
 
     func testAPhotoACallDrivingAHandOffAndANewHoldEndTheYes() async {
         let ends: [(String, (Rig) -> Void)] = [
-            ("photo", { $0.bridge.handleCapturePress("shortPress") }), ("call", { $0.log.onCall = true }), ("driving", { $0.bridge.applySpeed(12) }),
+            ("photo", { $0.bridge.handleCapturePress("shortPress") }),
+            ("photo in the page's window", { $0.bridge.photoWindowOpen = true; $0.bridge.isAppInFront = { true }; $0.bridge.handleCapturePress("shortPress") }),
+            ("call", { $0.log.onCall = true }), ("driving", { $0.bridge.applySpeed(12) }),
             ("hand-off", { $0.bridge.pauseForHandoff() }), ("sign-out", { $0.bridge.signOut() }), ("hold", { $0.bridge.handleCapturePress("hold") }),
         ]
         for (name, end) in ends {
