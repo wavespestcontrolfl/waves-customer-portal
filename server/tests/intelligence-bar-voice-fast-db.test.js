@@ -189,7 +189,7 @@ suite('spoken commands, short path (scripted model)', () => {
     expect(body.response).toContain(`Save for Gus ${name}: gate code 4 5 1 2, pets, in place of any earlier pet note: "two big dogs". The way in: already holds this, left as is.`);
   }, 30000);
 
-  describe('a text, a cancellation, a house note and three questions', () => {
+  describe('a text, a cancellation, a house note and a question', () => {
     const only = (tool, body) => { expect(modelsAsked()).toEqual([MODELS.VOICE_COMMAND]); expect(body.pendingActions.map((card) => card.tool)).toEqual(tool ? [tool] : []); };
     test('a text is a card with his own words; nothing is sent', async () => {
       const id = await customer('Hal', name);
@@ -227,31 +227,15 @@ suite('spoken commands, short path (scripted model)', () => {
       expect((await db('home_notes').where({ customer_id: id }).first('body')).body).toBe('Key under the third pot.\nThe dog is friendly');
       expect(JSON.stringify(await cards(body.taskId))).not.toContain('third pot');
     }, 30000);
-    test('next stop, his schedule and the next visit are answered from the calendar, with no card', async () => {
-      const mine = async (first, date, start, status = 'confirmed') => {
-        const visitId = await visit(await customer(first, name), date);
-        await db('scheduled_services').where({ id: visitId }).update({ technician_id: owner, window_start: start, status });
-      };
-      await mine('Kay', addDays(0), '08:00', 'completed');
-      await mine('Lee', addDays(0), '23:00');
-      await mine('Max', addDays(1), '10:00');
-      const ask = async (words, fields) => { mockModel.mockReset(); mockModel.mockResolvedValueOnce(heard(fields)); const { body } = await say(words); only(null, body); return body.response; };
-      expect(await ask("What's my next stop", { action: 'next_stop' })).toMatch(new RegExp(`^Your next stop is Lee ${name} at 11 PM, \\d+ Example Street, Bradenton\\.`));
-      expect(await ask("What's on my schedule tomorrow", { action: 'my_schedule', day: addDays(1) })).toMatch(new RegExp(`^You have 1 stop on .*: 10 AM Max ${name}, Bradenton\\.$`));
-      expect(await ask(`When is Max ${name} next`, { action: 'next_visit', person: `Max ${name}` })).toContain(`Max ${name}'s next visit is `);
-      expect((await log()).map((row) => row.outcome)).toEqual(['answered', 'answered', 'answered']);
-      // A visit that still waits for its place on the route is no stop.
-      await db('scheduled_services').where({ id: await visit(await customer('Una', name), addDays(1)) }).update({ technician_id: owner, window_start: null, window_end: null, recurring_dispatch_due_date: addDays(1) });
-      expect(await ask("What's on my schedule tomorrow", { action: 'my_schedule', day: addDays(1) })).toMatch(/^You have 1 stop on /);
-      // Two services at one stop are one stop, and he is there when either says so. A visit that was moved away or is over for the tracker is not booked.
-      const lee = made.customers[made.customers.length - 3];
-      const [first] = await db('scheduled_services').where({ customer_id: lee }).select('id');
-      const second = await visit(lee, addDays(0));
-      await db('scheduled_services').where({ id: second }).update({ technician_id: owner, window_start: '23:00', status: 'on_site', service_type: 'Lawn Care' });
-      expect(await ask("What's on my schedule today", { action: 'my_schedule', day: addDays(0) })).toMatch(/^You have 1 stop left today/);
-      expect(await ask("What's my next stop", { action: 'next_stop' })).toBe(`Lee ${name} is your last stop today.`);
-      await db('scheduled_services').whereIn('id', [first.id, second]).update({ status: 'rescheduled' });
-      expect(await ask(`When is Lee ${name} next`, { action: 'next_visit', person: `Lee ${name}` })).toBe(`Lee ${name} has no visit booked.`);
+    test("a customer's next visit is answered from the calendar, with no card", async () => {
+      const id = await customer('Lee', name);
+      const visitId = await visit(id, addDays(1));
+      const when = async () => { mockModel.mockReset(); mockModel.mockResolvedValueOnce(heard({ action: 'next_visit', person: `Lee ${name}` })); const { body } = await say(`When is Lee ${name} next`); only(null, body); return body.response; };
+      expect(await when()).toContain(`Lee ${name}'s next visit is `);
+      expect((await log()).map((row) => row.outcome)).toEqual(['answered']);
+      // A visit that was moved away is not booked.
+      await db('scheduled_services').where({ id: visitId }).update({ status: 'rescheduled' });
+      expect(await when()).toBe(`Lee ${name} has no visit booked.`);
     }, 60000);
   });
 
