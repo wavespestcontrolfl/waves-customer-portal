@@ -19,6 +19,7 @@ import { SolidBell } from './WavesIcons';
 import AdminBellPanel from './admin/AdminBellPanel';
 import useRecentlyDone from '../hooks/useRecentlyDone';
 import useBellSettings from '../hooks/useBellSettings';
+import { isBellTextOpen } from '../lib/adminBellText';
 import {
   ACTIVITY_FEED_LINK_RE, CHANGED_NOTE, actionsFor, areaChipLabel, canMarkDone, customerNameFor, displayTitle,
   draftQuoteLinkFor, fullTextFor, linkFor, parsedMetadata, replyLinkFor, staffRoleFromToken,
@@ -441,7 +442,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     setMoreFailed(false);
     try {
       const d = await requestJson(`${basePath}?limit=${silent ? Math.max(30, notifications.length) : 30}`);
-      if (seq !== loadSeqRef.current) return;
+      if (seq !== loadSeqRef.current || (silent && isBellTextOpen())) return;
       setNotifications(d.notifications || []);
       setServerRanked(d.order === 'needs-you-first');
       setPage(1);

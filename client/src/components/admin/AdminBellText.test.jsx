@@ -186,6 +186,18 @@ describe('the open list', () => {
     expect(screen.getByDisplayValue('Hi Dana')).toBeInTheDocument();
   });
 
+  it('a refresh already on its way does not take away a text opened meanwhile', async () => {
+    await open(row(), { [`/admin/notifications/${ID}/text-draft`]: () => answer({ to: '+15555550100', body: 'Hi Dana' }) });
+    let finish;
+    global.fetch = vi.fn((url) => (String(url).includes('/unread-count') ? Promise.resolve(answer({ count: 0 }))
+      : new Promise((resolve) => { finish = () => resolve(answer({ notifications: [] })); })));
+    fireEvent.focus(window);
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    fireEvent.change(await screen.findByDisplayValue('Hi Dana'), { target: { value: 'Hi Dana, my own words' } });
+    await act(async () => finish());
+    expect(screen.getByDisplayValue('Hi Dana, my own words')).toBeInTheDocument();
+  });
+
   it('keeps its rows when a refresh fails', async () => {
     await open(row(), {});
     global.fetch = vi.fn(async () => answer({}, 500));
