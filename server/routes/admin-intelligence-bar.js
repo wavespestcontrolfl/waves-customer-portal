@@ -204,9 +204,12 @@ const BOUNCIE_OPS_TOOL_NAMES = new Set(BOUNCIE_OPS_TOOLS.map(t => t.name));
 const APIFY_OPS_TOOL_NAMES = new Set(APIFY_OPS_TOOLS.map(t => t.name));
 const SOCIAL_OPS_TOOL_NAMES = new Set(SOCIAL_OPS_TOOLS.map(t => t.name));
 const MANAGED_AGENTS_OPS_TOOL_NAMES = new Set(MANAGED_AGENTS_OPS_TOOLS.map(t => t.name));
-const JOB_HEALTH_TOOL_NAMES = new Set(JOB_HEALTH_TOOLS.map(t => t.name));
-const SWITCH_TOOL_NAMES = new Set(SWITCH_TOOLS.map(t => t.name));
-const NEEDS_ME_TOOL_NAMES = new Set(NEEDS_ME_TOOLS.map(t => t.name));
+// Read-only tools about the portal itself, by name: a new one is a row here, not another branch below.
+const PORTAL_READERS = new Map([
+  ...JOB_HEALTH_TOOLS.map(t => [t.name, executeJobHealthTool]),
+  ...SWITCH_TOOLS.map(t => [t.name, executeSwitchTool]),
+  ...NEEDS_ME_TOOLS.map(t => [t.name, executeNeedsMeTool]),
+]);
 const BILLING_READER_TOOL_NAMES = new Set(BILLING_READER_TOOLS.map(t => t.name));
 const RECEIPT_RESEND_TOOL_NAMES = new Set(RECEIPT_RESEND_TOOLS.map(t => t.name));
 const CUSTOMER_LINK_TOOL_NAMES = new Set(CUSTOMER_LINK_TOOLS.map(t => t.name));
@@ -3648,14 +3651,8 @@ function executeToolByName(toolName, input, techContext, actionContext = {}) {
   if (MANAGED_AGENTS_OPS_TOOL_NAMES.has(toolName)) {
     return executeManagedAgentsOpsTool(toolName, input);
   }
-  if (JOB_HEALTH_TOOL_NAMES.has(toolName)) {
-    return executeJobHealthTool(toolName, input);
-  }
-  if (SWITCH_TOOL_NAMES.has(toolName)) {
-    return executeSwitchTool(toolName, input);
-  }
-  if (NEEDS_ME_TOOL_NAMES.has(toolName)) {
-    return executeNeedsMeTool(toolName, input, actionContext);
+  if (PORTAL_READERS.has(toolName)) {
+    return PORTAL_READERS.get(toolName)(toolName, input, actionContext);
   }
   if (toolName === OFFER_CHOICES_TOOL_NAME) {
     return executeChoiceTool(toolName, input);
