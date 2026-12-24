@@ -45,7 +45,7 @@ const INVOICE_REF = {
 const INVOICE_EDIT_TOOLS = [
   {
     name: 'edit_invoice',
-    description: `Edit the title, notes or due date of ONE existing unpaid invoice: the Invoices page "Edit", for those three fields only. Line items and the tax rate are NOT changed here (they change the total): do those on the Invoices page. The first call returns a PREVIEW and writes nothing: each field before -> after. The operator approves on the confirmation card; the confirmed run re-checks all of it and refuses if the invoice changed.
+    description: `Edit the title, notes or due date of ONE existing unpaid invoice: the Invoices page "Edit", for those three fields only. Line items and the tax rate are NOT changed here (they change the total): line amounts are changed with change_invoice_amounts when it is in your tools, and otherwise on the Invoices page. The first call returns a PREVIEW and writes nothing: each field before -> after. The operator approves on the confirmation card; the confirmed run re-checks all of it and refuses if the invoice changed.
 Pass only what changes. title and notes: text ("" clears it). due_date: YYYY-MM-DD. The total never changes.
 Allowed only where the Invoices page allows Edit: a draft, scheduled, sent, viewed or overdue invoice with no open card-payment session, no payment plan, no annual-plan link. Refused: paid, prepaid, processing, refunded, void and every invoice with money received or in flight.
 Effects: the invoice row changes. If the customer already received the invoice, the bar does NOT resend it; the copy they hold is out of date until it is sent again. Nothing is sent to the customer or anyone (no text, email or call), no card is charged and nothing is refunded. Admin only.
@@ -755,4 +755,10 @@ module.exports = {
   executeInvoiceEditTool,
   invoiceEditsLive,
   cardLines,
+  // Shared with invoice-amounts-tools.js, which saves through the same handler.
+  editRefusal,
+  editEffects,
+  setupFeeAlertTied,
+  actorOf,
+  handlerFailure,
 };
