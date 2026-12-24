@@ -31,7 +31,7 @@ const storeOrder = ({ priced = null, expected }) => ({
 
 // One blog post. The website's repository is a stand-in: the content checks and the commit belong to blog-astro-pipeline.test.js.
 const blogPost = (row, standIn, expected) => ({
-  gates: ['GATE_IB_BLOG_PUBLISH'], env: { ASTRO_REQUIRE_CODEX_REVIEW: 'false', ASTRO_REQUIRE_BRAND_ISOLATION: 'false' },
+  gates: ['GATE_IB_BLOG_PUBLISH'], env: { GITHUB_TOKEN: 'stub', ASTRO_REQUIRE_CODEX_REVIEW: 'false', ASTRO_REQUIRE_BRAND_ISOLATION: 'false' },
   seed: async (cast) => {
     const id = uuid();
     const s = { post: { id, title: `Fixture Post ${id.slice(0, 8)}`, slug: `fixture-${id}`, content: 'Fixture text', status: 'draft', ...row } };
