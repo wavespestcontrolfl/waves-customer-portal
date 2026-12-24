@@ -125,6 +125,7 @@ import {
   isETToday as isETTodayStr,
 } from "../../lib/timezone";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
+import { alsoFinishFields } from "../../lib/finish-with-pest";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
 import { offersInspectionCredit, reportFlowFields, stationMapKnownOff, stationMapKnownOn } from "../../lib/pest-fast-complete";
 import {
@@ -2299,7 +2300,7 @@ export default function DispatchPageV2({
       {pestFastService && (
         <FastCompleteSheet
           key={pestFastService.id}
-          service={pestSheetService(pestFastService)}
+          service={{ ...pestSheetService(pestFastService), ...alsoFinishFields(pestFastService, services, { stationMapOff, stationSheetOn }) }}
           request={adminFetch}
           operatorId={fastCompleteOperatorId}
           voiceFillEnabled={pestFastService.fastCompleteVoiceFillEnabled === true}

@@ -122,4 +122,8 @@ function joinedStationMap(service) {
   return { recordId: joinedReportRecordId || service.id, types: joinedReportRecordId ? [BAIT_TYPE] : [] };
 }
 
-module.exports = { joinPestReport, reportSections, joinedStationMap };
+// The schedule row's `finishWithPestEnabled`: this bait station visit may be finished on the same stop's pest sheet.
+const finishWithPestOffered = (profile) => finishPestAndBaitLive() && profile?.findingsType === BAIT_TYPE
+  && require('./visit-station-facts').stationFastCompleteEnabled(profile);
+
+module.exports = { joinPestReport, reportSections, joinedStationMap, finishWithPestOffered };

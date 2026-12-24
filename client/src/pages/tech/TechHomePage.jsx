@@ -80,6 +80,7 @@ import { lawnSheetService } from './lawnSheetService';
 import { carriesAreaAddOnWork } from '../../lib/areaAddOns';
 import { wrapUpSheetFields } from '../../lib/completion-billing-facts';
 import { accessSheetFields } from '../../lib/schedule-access';
+import { alsoFinishFields } from '../../lib/finish-with-pest';
 import ConsultationOutcomeSheet from '../../components/ConsultationOutcomeSheet';
 import MobilePaymentSheet from '../../components/schedule/MobilePaymentSheet';
 import RouteShiftNotice from '../../components/schedule/RouteShiftNotice';
@@ -1489,7 +1490,7 @@ export default function TechHomePage({ section = 'today' }) {
             ...wrapUpSheetFields(fastCompleteService),
             // The stop's gate and access codes for the sheet header.
             ...accessSheetFields(fastCompleteService),
-            ...drivewayBridge.fieldsFor(fastCompleteService),
+            ...drivewayBridge.fieldsFor(fastCompleteService), ...alsoFinishFields(fastCompleteService, schedule, { stationMapOff, stationSheetOn }),
             id: fastCompleteService.id,
             customerName: fastCompleteService.customer_name || fastCompleteService.customerName,
             serviceType: fastCompleteService.service_type || fastCompleteService.serviceType,
