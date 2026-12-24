@@ -101,6 +101,10 @@ describe('what still holds', () => {
     'My landlord said, \u201cNo.\u201d',
     'My landlord said, \'No.\'',
     'My landlord never gave me permission.',
+    'My landlord told me I can\u2019t schedule service.',
+    'My landlord said it\u2019s not approved.',
+    'They told me I can\u2019t book anything.',
+    'I asked the property manager and he said absolutely not.',
     'They won\u2019t let us do that.',
     'I still need to get the okay from my landlord.',
     'I wasn\u2019t able to get approval.',
@@ -127,27 +131,19 @@ describe('what still holds', () => {
     'My landlord won\u2019t pay for it, so I am.',
     'My landlord told me not to worry about it.',
     'They tried four companies and they said no.',
+    'The property manager said they tried four companies, but I don\u2019t believe them, so they said I could call.',
+    'My landlord doesn\u2019t cover pest control.',
+    'The landlord is not responsible for bugs.',
   ])('ordinary renter talk is not a refusal: %s', (words) => expect(landlordApprovalOpen(`Caller: ${words}`)).toBe(false));
 
   test.each([
-    ['asked, then a yes', ['I need to ask my landlord.', 'I just called my landlord and she said yes.'], false],
-    ['a no, even with a yes after it', ['My landlord said no.', 'The landlord called back and approved it.'], true],
-    ['asked, then permission from the landlord', ['I need to ask my landlord.', 'I got permission from my landlord.'], false],
-    ['asked, then permission for something else', ['I need to ask my landlord.', 'I have permission to park.'], true],
-    ['asked, then an unnamed yes', ['I need to ask my landlord.', 'She said yes.'], true],
-    ['a yes, then a no', ['My landlord said yes.', 'Wait, she said no.'], true],
-    ['a yes that is only hoped for', ['I need to ask my landlord.', 'I hope she said yes.'], true],
-    ['a yes that is a condition', ['I need to ask my landlord.', 'If she said okay we can do it.'], true],
-    ['a no, then a yes from someone else', ['My landlord said no.', 'I asked my husband and he said yes.'], true],
-    ['a no, then permission from someone else', ['My landlord said no.', 'I got permission from my husband.'], true],
-    ['a no, then no permission', ['My landlord said no.', 'I have no permission.'], true],
-    ['a no, then a guess', ['My landlord said no.', 'I think he approved it.'], true],
-    ['a yes on a line staff said', ['I need to ask my landlord.'], true, 'Agent: Great, they approved it.'],
-  ])('the last word on approval counts: %s', (_name, words, open, extra = '') => {
-    const transcript = `${TALK}\n${words.map((w) => `Caller: ${w}`).join('\n')}\n${extra}`;
-    expect(landlordApprovalOpen(transcript)).toBe(open);
-    if (open) expectHeld(route(renter(), { transcript }));
-    else expect(route(renter(), { transcript })).toMatchObject({ allowed: true, renterBooking: true });
+    ['asked, then a yes from the landlord', ['I need to ask my landlord.', 'I just called my landlord and she said yes.']],
+    ['asked, then a yes from someone else', ['I need to ask my landlord.', 'I called my landlord and my wife said yes.']],
+    ['asked, then permission for something else', ['I need to ask my landlord.', 'I have permission to park.']],
+    ['a no, then a yes', ['My landlord said no.', 'The landlord called back and approved it.']],
+    ['a yes, then a no', ['My landlord said yes.', 'Wait, she said no.']],
+  ])('once approval is owed or refused, nothing said later books it: %s', (_name, words) => {
+    expectHeld(route(renter(), { transcript: `${TALK}\n${words.map((w) => `Caller: ${w}`).join('\n')}` }));
   });
 
   describe('the agreement must be in the recording', () => {
@@ -158,36 +154,23 @@ describe('what still holds', () => {
       ['no acceptance quote', renter({ evidence: [slot] }), {}],
       ['no staff quote', renter({ evidence: [accepted] }), {}],
       ['the acceptance is staff words', renter({ evidence: [slot, { ...accepted, quote: 'We will see you around five.' }] }), {}],
-      ['the quotes name another hour', renter({ scheduling: { confirmed_start_at: '2026-12-24T14:00:00-05:00' } }), {}],
       ['a line nobody is named on', renter(), { transcript: `${TALK}\nthanks` }],
     ])('held: %s', (_name, extraction, opts) => expectHeld(route(extraction, opts)));
 
     test.each([
-      'We will see you at 5:30 PM.', 'We will see you at five thirty.', 'We will see you at half past five.', 'We will see you at 5 AM.', 'We will see you at five in the morning.',
       'We cannot see you at five.', 'Can we see you at five?', 'Maybe we will see you at five.', 'We will see you at five if a truck frees up.',
-      'We will see you between four and five.', 'We will see you at four in apartment five.', 'We will see you at four or five.',
     ])('held when what staff said is: %s', (quote) => {
       const evidence = [{ ...slot, quote }, accepted];
       expectHeld(route(renter({ evidence }), { transcript: TALK.replace('We will see you around five.', quote) }));
     });
 
-    test.each([
-      ['the hour is only in a refused time', 'We cannot see you at five. I have you down for four.', ['We cannot see you at five.', 'I have you down for four.']],
-      ['the quote stops before the minutes', 'We will see you at five thirty.', ['We will see you at five']],
-    ])('held when %s', (_name, turn, quotes) => {
-      const evidence = [...quotes.map((quote) => ({ ...slot, quote })), accepted];
-      expectHeld(route(renter({ evidence }), { transcript: TALK.replace('We will see you around five.', turn) }));
-    });
-
-    test.each([
-      ['2026-12-24T12:00:00-05:00', 'See you at noon.'],
-      ['2026-12-24T17:00:00-05:00', 'We will see you between five and six.'],
-      ['2026-12-24T17:00:00-05:00', 'One of our guys will be there December 24 at 5 PM.'],
-      ['2026-12-24T14:00:00-05:00', 'We will be there at 2pm.'],
-      ['2026-12-24T09:00:00-05:00', 'I have you down for 9:00 a.m. tomorrow.'],
-    ])('books %s from "%s"', (start, quote) => {
-      const r = route(renter({ scheduling: { confirmed_start_at: start }, evidence: [{ ...slot, quote }, accepted] }), { transcript: `${TALK}\nAgent: ${quote}` });
-      expect(r).toMatchObject({ allowed: true, renterBooking: true });
+    test('books a time the renter asked for and staff agreed to', () => {
+      const evidence = [
+        { ...slot, speaker: 'caller', quote: 'Can you come today at five?' },
+        { field_path: '/scheduling/status', speaker: 'agent', quote: 'Sure, that works.' }, accepted,
+      ];
+      const transcript = TALK.replace('Agent: We will see you around five.', 'Caller: Can you come today at five?\nAgent: Sure, that works.');
+      expect(route(renter({ evidence }), { transcript })).toMatchObject({ allowed: true, renterBooking: true });
     });
   });
 
@@ -405,6 +388,7 @@ describe('processor wiring', () => {
     expect(count('staffOnCall: staffOnCall(call),')).toBe(2);
     expect(source).toMatch(/\.ignore\(\);\s+await refreshRenterCard\(trx, item\);/);
     expect(count('extraction: renterCardExtraction(f, routingResult, v2Extraction)')).toBe(3);
+    expect(count("if (routingResult.renterBooking && f === 'caller_not_authorized') await demoteOpenTriageCards(db, call.id, [f], procToken, [card]);")).toBe(1);
     expect(source).toMatch(/insert\(triageItem\)[^;]*\.ignore\(\);\s+await restoreRenterHold\(db, triageItem, procToken\);/);
     expect(count('v2RenterBooking = routingResult.renterBooking === true;')).toBe(1);
   });

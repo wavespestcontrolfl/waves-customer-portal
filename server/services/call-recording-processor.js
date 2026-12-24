@@ -15657,9 +15657,10 @@ const CallRecordingProcessor = {
             // dedups against any same-reason row.
             for (const f of (routingResult.failedOpenFlags || []).filter((x) => !unneededCards.has(x)).slice(0, 10)) {
               try {
-                await db('triage_items')
-                  .insert(buildTriageItem({ callLogId: call.id, flag: f, extraction: renterCardExtraction(f, routingResult, v2Extraction), severity: 'advisory', addressValidation, onFileAddress }))
-                  .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
+                const card = buildTriageItem({ callLogId: call.id, flag: f, extraction: renterCardExtraction(f, routingResult, v2Extraction), severity: 'advisory', addressValidation, onFileAddress });
+                // Approval no longer holds this renter: an earlier pass's blocking card says so too.
+                if (routingResult.renterBooking && f === 'caller_not_authorized') await demoteOpenTriageCards(db, call.id, [f], procToken, [card]);
+                else await db('triage_items').insert(card).onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
               } catch (fe) {
                 logger.warn(`[call-proc-v2] blocked-branch fail-open advisory insert failed for ${maskSid(callSid)} (${f}): ${fe.message}`);
               }

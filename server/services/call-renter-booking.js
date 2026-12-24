@@ -20,60 +20,21 @@ function staffOnCall(call) {
   return answeredBy === 'human';
 }
 
-const SPOKEN_HOURS = ['twelve', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven'];
-const HOUR = `(?:1[0-2]|[1-9]|${SPOKEN_HOURS.join('|')}|noon|midnight)`;
-const HALF_OF_DAY = '(?:am|pm|(?:in the|this) (?:morning|afternoon|evening)|tonight)';
-const MONTH = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
-const MINUTES = '(?:0?[1-9]|[1-5]\\d|five|ten|fifteen|twenty|thirty|forty|fifty)';
-
-// The hour one spoken number names, 0-23 beside "am"/"pm" words, else 1-12 with `half` null.
-function spokenHour(word, half) {
-  if (word === 'noon') return { hour: 0, half: 'pm' };
-  if (word === 'midnight') return { hour: 0, half: 'am' };
-  const n = /^\d/.test(word) ? Number(word) : SPOKEN_HOURS.indexOf(word);
-  return { hour: n % 12, half: half ? (/^am$|morning/.test(half) ? 'am' : 'pm') : null };
-}
-
-// The sentence says the start hour and no other: every small number in it must be that hour. So
-// "5", "five", "5:00 pm" and "between five and six" for a 5 PM start, and not "5:30", "half past
-// five", "5 AM", "between four and five" or "at four in apartment five". A number after a month is
-// its day. `text` is lowercase words with "p.m." as "pm".
-function statesHour(text, startAt) {
-  // Lazy: call-triage-flags requires this file.
-  const wall = require('./call-triage-flags').etWallClockOfConfirmedStart(startAt);
-  if (!wall) return false;
-  const start = Number(wall.slice(11, 13));
-  const said = text.replace(new RegExp(`\\b${MONTH} \\d{1,2}(?:st|nd|rd|th)?\\b`, 'g'), ' ').replace(/\bone of\b/g, ' ')
-    // An arrival window starts at its first hour.
-    .replace(new RegExp(`\\b(?:between|from) (${HOUR}(?: 00)?(?: ${HALF_OF_DAY})?) (?:and|to) ${HOUR}(?: 00)?\\b`, 'g'), '$1');
-  if (new RegExp(`\\b(?:past|after|before|to|til|till|until) ${HOUR}\\b|\\b${HOUR} ${MINUTES}\\b`).test(said)) return false;
-  const hours = [...said.matchAll(new RegExp(`\\b(${HOUR})\\b(?: 00)?(?: (${HALF_OF_DAY})\\b)?`, 'g'))].map((m) => spokenHour(m[1], m[2]));
-  return hours.length > 0 && hours.every(({ hour, half }) => hour === start % 12 && (!half || half === (start < 12 ? 'am' : 'pm')));
-}
-
 const BOOKING_FIELDS = ['status', 'confirmed_start_at', 'agent_committed_booking'].map((k) => `/scheduling/${k}`);
 
 // The agreement is in the recording, not only in the reading of it. The booking agreement checker
 // decides (each side quoted from its own turn, plainly said: no "cannot", no hedge, no question).
 // It wants a staff commitment, which this ruling does not (the live miss had none), so staff's own
-// booking quotes stand in for it. Then a plainly said booking quote must say the hour being booked,
-// read from the whole sentence it was cut from ("see you at five" of "see you at five thirty").
+// booking quotes stand in for it. Which time was agreed is the extraction's to judge, as for every
+// phone booking (#6437, groundAcceptedNewBooking): no word list here re-reads the hour.
 function agreementGrounded(extraction, { transcript, callStartedAt }) {
   // Lazy: that module requires call-triage-flags, which requires this file.
-  const { groundNewBookingAgreement, groundingTools } = require('./call-reschedule-agreement');
+  const { groundNewBookingAgreement } = require('./call-reschedule-agreement');
   const evidence = (Array.isArray(extraction.evidence) ? extraction.evidence : []).filter((e) => e && typeof e.quote === 'string');
   const booking = evidence.filter((e) => BOOKING_FIELDS.includes(e.field_path));
   const standIns = booking.filter((e) => e.speaker === 'agent').map((e) => ({ ...e, field_path: '/scheduling/agent_committed_booking' }));
   const v2 = { ...extraction, scheduling: { ...extraction.scheduling, agent_committed_booking: true }, evidence: [...evidence, ...standIns] };
-  if (!groundNewBookingAgreement({ v2, transcript, callStartedAt, acceptedSlot: true }).ok) return false;
-  const { parseTurns, turnsHolding, sentencesAround, isPlain } = groundingTools;
-  const turns = parseTurns(transcript);
-  const start = extraction.scheduling.confirmed_start_at;
-  return [...booking, ...standIns].some(({ quote, speaker, field_path: field }) => {
-    const holding = turnsHolding(turns, quote, speaker);
-    return isPlain(holding, quote, field)
-      && holding.every((turn) => sentencesAround(turn, quote).some((sentence) => statesHour(sentence.ns, start)));
-  });
+  return groundNewBookingAgreement({ v2, transcript, callStartedAt, acceptedSlot: true }).ok;
 }
 
 // Staff agreeing to the time does not overrule a landlord who has not: a renter's hold stays put.
