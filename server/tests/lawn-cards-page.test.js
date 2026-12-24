@@ -26,7 +26,7 @@ const row = ({ cards = {}, sod = SOD, edits = null } = {}) => ({
   report_contract: {
     customer_summary: 'Your sod is mostly green.',
     ...(sod ? { new_sod: sod } : {}),
-    cards: { version: 1, assessed_on: '2026-12-24', grass: 'st_augustine', headline: 'your new sod is mostly green', intro: 'A few tan spots are worth a closer look.', findings: FINDINGS, allowed_action_ids: ALLOWED, tip_ids: ['sod_date', 'skip_weed_killer', 'made_up'], ...cards },
+    cards: { version: 1, assessed_on: '2026-12-24', grass: 'st_augustine', headline: 'your new sod is mostly green', intro: 'A few tan spots are worth a closer look.', findings: FINDINGS, allowed_action_ids: ALLOWED, allowed_tip_ids: ['sod_date', 'skip_weed_killer', 'sharp_blade'], tip_ids: ['sod_date', 'skip_weed_killer', 'made_up'], ...cards },
   },
 });
 const pageOf = (input) => buildPublicLawnReport(row(input)).cards;
@@ -77,6 +77,11 @@ test('stored cards of the wrong shape never read as a healthy lawn or break the 
   expect(pageOf({ cards: { findings: undefined } })).toBeUndefined();
   expect(pageOf({ cards: { headline: { a: 1 }, findings: [{ ...FINDINGS[1], action_ids: [['treat_weeds'], ['feed']] }] } })).toMatchObject({ headline: null, findings: [{ visit: null }] });
   expect(pageOf({ cards: { findings: [{ ...FINDINGS[0], action_ids: 'feed' }, { ...FINDINGS[1], photos: null }, null] } })).toMatchObject({ findings: [], healthy: false });
+});
+
+test('a tip this lawn was not offered is not printed, and a broken sod record drops the sod parts only', () => {
+  expect(pageOf({ cards: { tip_ids: ['mow_high', 'sharp_blade'] } }).tips).toEqual(['Ask whoever mows to keep the blade sharp.']);
+  expect(pageOf({ sod: {} })).toMatchObject({ sod: null, tips: ['Skip store-bought weed killer and weed-and-feed for now.'], findings: [{ id: 'f2' }] });
 });
 
 test('only an assessment our staff created prints cards', () => {

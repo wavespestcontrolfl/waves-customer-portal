@@ -68,7 +68,9 @@ function sodTimeline(sod, cards) {
 }
 
 function tipLines(ids, sod, cards) {
-  return ownIds(ids, TIPS).map((id) => {
+  // Only what allowedFor() offered this lawn (allowed_tip_ids, stored with the cards).
+  const allowed = ownIds(cards.allowed_tip_ids, TIPS);
+  return ownIds(ids, TIPS).filter((id) => allowed.includes(id)).map((id) => {
     if (id !== 'sod_date') return TIPS[id].text;
     return sod ? `Tell us the day the sod went down, if ${dayOf(sod.laid_on, cards.assessed_on)} is not right.` : null;
   }).filter(Boolean);
@@ -78,7 +80,7 @@ function tipLines(ids, sod, cards) {
 function publicCards(contract) {
   const cards = contract?.cards;
   if (!cards || cards.version !== 1 || !validDateOnly(cards.assessed_on) || !Array.isArray(cards.findings)) return null;
-  const sod = contract.new_sod || null;
+  const sod = validDateOnly(contract.new_sod?.laid_on) ? contract.new_sod : null;
   const ctx = { grass: cards.grass, hasSod: Boolean(sod) };
   const lineOr = (field) => (cards[field] && !lineViolations(field, cards[field], ctx).length ? cards[field] : null);
   // What the sod timeline below says is held is never promised above it.

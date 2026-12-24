@@ -17,15 +17,15 @@ const RULES = Object.freeze([
   ['measurement', /\d\s*(?:%|percent\b|sq\b|square\b|acres?\b|inch(?:es)?\b|feet\b|ft\b|oz\b|ounces?\b|lbs?\b|pounds?\b|gal(?:lons?)?\b)|\d+\s*\/\s*100\b/i],
   ['guarantee', /\b(?:warrant(?:y|ies|ed)|guarante\w*|eliminat\w*|eradicat\w*|cure[sd]?\b|free\s+(?:re|call|treat|serv|visit)\w*|promise\w*)\b/i],
   ['score_or_confidence', /\b(?:score[sd]?|certainty|confidence|rating|grade[sd]?)\b/i],
-  // What we do comes from the action list, never from a sentence.
-  ['service_promise', /\b(?:we|our (?:tech\w*|team|crew)|your technician|waves)\b[^.!?]{0,40}\b(?:will|can|['’]ll|treat|apply|spray|fertili[sz]e|feed|inspect|check|test|return|come back|visit|recommend|repair|replace|install)\w*\b|\bwe['’]ll\b/i],
+  // What we do comes from the action list, never from a sentence. "We" may only see, or not be able to tell.
+  ['service_promise', /\bwe\b(?!\s+(?:(?:also|only|still)\s+)?(?:see|saw|noticed|need\s+to\s+see|looked|can(?:no|['’])t\s+(?:tell|see|be\s+sure)|could\s*n(?:o|['’])t\s+(?:tell|see))\b)|\bwe['’]\w+|\b(?:our\s+(?:tech\w*|team|crew)|your\s+technician|waves)\b/i],
   ['treatment', /\b(?:herbicide|fungicide|insecticide|pesticide|pre-?emergent|post-?emergent|fertili[sz]\w*|weed[- ]and[- ]feed|treatments?|re-?sod(?:ding)?|aerat\w+|nitrogen|dethatch\w*)\b/i],
   // Said in any voice: "the weeds will be treated" promises as much as "we will treat them".
   ['promise', /\bwill\b|\bgoing to\b|\btreat(?:s|ed|ing)?\b/i],
   // Advice about watering can conflict with new sod or a county rule, so water and sprinklers are only ever named as something seen or a cause.
-  ['watering_advice', /\b(?:over|under)?-?watering\b|\birrigat\w*|(?<!\b(?:too little|too much|standing|pooled|pooling)\s)\bwater\b(?!\s+(?:stress|damage|spots?|may|can|could|might)\b)|\bsprinklers?\b(?!\s+(?:coverage|heads?|gaps?|may|can|could|might)\b)/i],
+  ['watering_advice', /\bsoak\w*|\b(?:over|under)?-?watering\b|\birrigat\w*|(?<!\b(?:too little|too much|standing|pooled|pooling)\s)\bwater\b(?!\s+(?:stress|damage|spots?|may|can|could|might)\b)|\bsprinklers?\b(?!\s+(?:coverage|heads?|gaps?|may|can|could|might)\b)/i],
   // Advice comes from the tip list, never from a sentence.
-  ['advice', /\byou\s+(?:can|could|should|may|might|must|need|want|have to)\b|\bshould\b|\b(?:is|are|works?)\s+best\b|\bbest\s+(?:to|way|time)\b|\b(?:make sure|be sure to|recommend\w*)\b|(?:^|[.!?;:]\s*|\b(?:and|then|please|must|need to|try to)\s+|(?:^|[.!?;:]\s*)(?:for now|until then|meanwhile|in the meantime|today|first|next|also|if|when|to|at|each|every)\b[^,.!?]{0,60},\s*)(?:soak|sprinkle|turn|run|set|spray|apply|use|put|mow|pull|remove|rake|keep|avoid|stop|start|try|add|feed|call|buy|skip)\b(?!\s+(?:is|was|may|can|could|might|does|from)\b)/i],
+  ['advice', /\byou\s+(?:can|could|should|may|might|must|need|want|have to)\b|\bshould\b|\b(?:is|are|works?)\s+best\b|\bbest\s+(?:to|way|time)\b|\b(?:make sure|be sure to|recommend\w*)\b|(?:^|[.!?;:]\s*|\b(?:and|then|please|must|need to|try to)\s+|(?:^|[.!?;:]\s*)(?:for now|until then|meanwhile|in the meantime|today|first|next|also|if|when|to|at|each|every)\b[^,.!?]{0,60},\s*)(?:soak|sprinkle|turn|run|set|spray|apply|use|put|mow|pull|remove|rake|keep|avoid|stop|start|try|add|feed|give|let|call|buy|skip)\b(?!\s+(?:is|was|may|can|could|might|does|from)\b)/i],
   ['treatment_words', /\bweed[- ]?killers?\b|\bspray(?:s|ed|ing)?\b/i],
   ['blame', /\b(?:your fault|neglect\w*|poorly|badly (?:installed|laid|mowed)|careless\w*|installer)\b/i],
 ]);
@@ -70,7 +70,7 @@ function statesIt(clause, names) {
   if (!hedge) return true;
   const before = clause.slice(0, hedge.index);
   const after = clause.slice(hedge.index + hedge[0].length).replace(/^\s+\w+/, '');
-  return (names(before) && (STATES.test(before) || POINTS.test(before) || JOINS_HEDGE.test(before))) || (names(after) && STATES.test(after))
+  return (names(before) && (STATES.test(before) || POINTS.test(before) || JOINS_HEDGE.test(before))) || (names(after) && (STATES.test(after) || POINTS.test(after)))
     || after.split(/\band\b/i).slice(1).some(names);
 }
 
