@@ -51,8 +51,8 @@ describe('adding a product', () => {
     expect(within(screen.getByLabelText('Stock unit')).getAllByRole('option').map((o) => o.value))
       .toEqual(['', 'fl_oz', 'gal', 'qt', 'pt', 'ml', 'l', 'oz', 'lb', 'g', 'kg', 'each']);
     expect(within(screen.getByLabelText('Default unit')).getByRole('option', { name: 'fl oz' })).toHaveValue('fl_oz');
-    // Untouched, the box says what is saved: the stock unit, not oz.
-    expect(screen.getByLabelText('Default unit')).toHaveDisplayValue('Same as stock unit');
+    // Untouched, the box does not say oz.
+    expect(screen.getByLabelText('Default unit')).toHaveDisplayValue('Match the stock unit');
     type(/Product name/, 'Synthetic bait');
     type('On hand', '4');
     type('Stock unit', 'lb');

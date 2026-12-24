@@ -726,6 +726,10 @@ function catalogEpaNumber(epaRegNumber, leaveEpaBlank) {
   return epaRegNumber || (leaveEpaBlank ? null : 'N/A');
 }
 
+// The job form opens in default_unit. With none given that is the stock unit, not a guessed oz; a visit can't record in these
+// four, so they open in the nearest unit it can.
+const VISIT_UNIT = { qt: 'fl_oz', pt: 'fl_oz', l: 'fl_oz', kg: 'lb' };
+
 async function createCatalogProduct(fields, options = {}) {
   const {
     name, category, subcategory, activeIngredient, epaRegNumber, formulation, moaGroup,
@@ -748,8 +752,7 @@ async function createCatalogProduct(fields, options = {}) {
       epa_reg_number: catalogEpaNumber(epaRegNumber, leaveEpaBlank),
       ...(labelUrl ? { label_url: labelUrl } : {}),
       moa_group: moaGroup || null,
-      // The job form opens in this unit: the stock's own, when a visit can record in it, before a guessed oz.
-      default_unit: defaultUnit || [inventoryUnit, 'oz'].find(isValidRateUnit),
+      default_unit: defaultUnit || [VISIT_UNIT[inventoryUnit], inventoryUnit, 'oz'].find(isValidRateUnit),
       container_size: unitSize || null,
       formulation: formulation || 'unspecified',
       inventory_on_hand: initialStock,

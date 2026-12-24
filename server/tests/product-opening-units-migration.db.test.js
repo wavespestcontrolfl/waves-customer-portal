@@ -41,7 +41,7 @@ const SKIP = !process.env.DATABASE_URL;
 
   test('a new product with no unit given opens in its stock unit, not oz', () => rolledBack(async (trx) => {
     const { createCatalogProduct } = require('../services/inventory-operations');
-    for (const [name, inventoryUnit, unit] of [['Opening unit bag', 'lb', 'lb'], ['Opening unit jug', 'fl_oz', 'fl_oz'], ['Opening unit none', undefined, 'oz'], ['Opening unit pint', 'pt', 'oz']]) {
+    for (const [name, inventoryUnit, unit] of [['Opening unit bag', 'lb', 'lb'], ['Opening unit jug', 'fl_oz', 'fl_oz'], ['Opening unit none', undefined, 'oz'], ['Opening unit pint', 'pt', 'fl_oz'], ['Opening unit quart', 'qt', 'fl_oz'], ['Opening unit liter', 'l', 'fl_oz'], ['Opening unit kilo', 'kg', 'lb']]) {
       await createCatalogProduct({ name, inventoryUnit }, { trx });
       expect((await row(trx, name)).default_unit).toBe(unit);
     }
