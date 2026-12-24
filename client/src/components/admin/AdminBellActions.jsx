@@ -29,21 +29,17 @@ function stopEvent(e) {
 
 // Explain: the Ask box at the top of the page answers, so the bell closes. A box in use keeps the bell open and says so.
 // The Ask bar's alert tool is office only, so a technician's bell has none.
-function ExplainButton({ n, onAsked }) {
+function ExplainButton({ n, onAsked, onInUse }) {
   const { askAlertRef } = useIntelligenceBarActions();
-  const [inUse, setInUse] = useState(false);
   if (!askAlertRef || staffRoleFromToken() !== 'admin') return null;
   return (
-    <>
-      <button
-        type="button"
-        className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring"
-        onClick={() => (askAlertRef.current?.(n.id) ? onAsked?.() : setInUse(true))}
-      >
-        Explain
-      </button>
-      {inUse && <div role="status" className="admin-bell-confirm-prompt">The Ask box is in use. Clear it, then tap Explain again.</div>}
-    </>
+    <button
+      type="button"
+      className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring"
+      onClick={() => (askAlertRef.current?.(n.id) ? onAsked?.() : onInUse())}
+    >
+      Explain
+    </button>
   );
 }
 
@@ -51,6 +47,7 @@ function MoreMenuPanel({
   n, detailOpen, onToggleDetail, reportLink, onOpenReport,
   onClose, onAsked,
 }) {
+  const [askInUse, setAskInUse] = useState(false);
   return (
     <div
       className="admin-bell-more-panel"
@@ -71,7 +68,7 @@ function MoreMenuPanel({
         >
           {detailOpen ? 'Hide full text' : 'Show full text'}
         </button>
-        <ExplainButton n={n} onAsked={onAsked} />
+        <ExplainButton n={n} onAsked={onAsked} onInUse={() => setAskInUse(true)} />
         {reportLink && (
           <button
             type="button"
@@ -82,6 +79,7 @@ function MoreMenuPanel({
           </button>
         )}
       </div>
+      {askInUse && <div role="status" style={{ fontSize: 14, lineHeight: 1.4 }}>The Ask box is in use. Clear it, then tap Explain again.</div>}
     </div>
   );
 }
