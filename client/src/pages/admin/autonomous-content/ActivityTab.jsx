@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { Button, Field, Select, cn, CardBody } from "../../../components/ui";
+import { ActionFeedback, Button, Field, Select, cn, CardBody } from "../../../components/ui";
 import { useMemo } from "react";
 import {
   codeWords,
@@ -64,8 +64,9 @@ export function blogHoldDismissable(selected) {
     && !!selected?.review_actions?.can_dismiss;
 }
 
-function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, actionPending, submitDecision }) {
+function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, actionPending, decisionError, submitDecision }) {
   const reviewActions = selected?.review_actions || {};
+  const refusal = decisionError && <ActionFeedback error>{decisionError}</ActionFeedback>;
   if (blogHoldDismissable(selected)) {
     return (
       <div className="flex flex-col gap-3 border-t border-zinc-200 pt-4">
@@ -82,6 +83,7 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
           disabled={loading}
           onDecision={submitDecision}
         />
+        {refusal}
       </div>
     );
   }
@@ -105,6 +107,7 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
           disabled={loading}
           onDecision={submitDecision}
         />
+        {refusal}
       </div>
     )
   );
@@ -214,6 +217,7 @@ function ContentDetail({
   setReviewNote,
   loading,
   actionPending,
+  decisionError,
   submitDecision,
 }) {
   const run = selected.run || {};
@@ -252,6 +256,7 @@ function ContentDetail({
         setReviewNote={setReviewNote}
         loading={loading}
         actionPending={actionPending}
+        decisionError={decisionError}
         submitDecision={submitDecision}
       />
 
@@ -398,6 +403,7 @@ export default function ContentTab({
   reviewNote,
   setReviewNote,
   actionPending,
+  decisionError,
   submitDecision,
 }) {
   const counts = data?.counts || {};
@@ -442,6 +448,7 @@ export default function ContentTab({
                 setReviewNote={setReviewNote}
                 loading={loading}
                 actionPending={actionPending}
+                decisionError={decisionError}
                 submitDecision={submitDecision}
               />
             )}

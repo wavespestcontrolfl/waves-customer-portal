@@ -37,10 +37,6 @@ const autopilotRun = {
   draft: { title: "Synthetic termite swarm guide", body_preview: "Synthetic draft.", meta_description: "Synthetic meta." },
   review_actions: { can_requeue: true, can_approve_named_competitor: true, can_dismiss: true },
 };
-const autopilotLink = {
-  id: "link-1", anchor_text: "synthetic termite help", anchor_type: "partial", status: "patch_candidate", target_url: "/termite-control/", source_url: "/blog/synthetic/",
-  topical_relevance_score: 0.82, updated_at: "2026-12-01T15:00:00Z", link_context_before: "Synthetic sentence.", review_actions: { can_requeue: true, can_verify_now: true, can_dismiss: true },
-};
 const post = {
   id: "post-17",
   title: "Synthetic termite guide for Sarasota homes",
@@ -125,8 +121,6 @@ function bodyFor(url, method) {
   if (url.pathname === "/api/admin/content/autonomous/review")
     return { items: [autopilotRun, { ...autopilotRun, id: "run-2", target_keyword: "synthetic ant trails", run: {} }], counts: { pending: 2, pending_review: 1, done: 8, skipped: 3 }, total: 2 };
   if (url.pathname.startsWith("/api/admin/content/autonomous/review/")) return { item: autopilotRun };
-  if (url.pathname === "/api/admin/content/internal-links") return { items: [autopilotLink], counts: { patch_candidate: 1, pr_open: 2, merged: 3, verified: 4 } };
-  if (url.pathname.startsWith("/api/admin/content/internal-links/")) return { item: autopilotLink };
   if (url.pathname === "/api/admin/content/autonomous/impact")
     return {
       items: [{
@@ -496,7 +490,7 @@ async function main() {
       await page.getByRole("button", { name: /synthetic ant trails/ }).waitFor();
       await capture("autopilot-content");
       const views = page.getByRole("navigation", { name: "Autopilot view" });
-      for (const [view, row] of [["Review", /synthetic termite swarm/], ["Links", /synthetic termite help/]]) {
+      for (const [view, row] of [["Review", /synthetic termite swarm/]]) {
         await views.getByRole("button", { name: view, exact: true }).click();
         await page.getByRole("button", { name: row }).first().click();
         await page.getByRole("button", { name: "Requeue" }).waitFor();
