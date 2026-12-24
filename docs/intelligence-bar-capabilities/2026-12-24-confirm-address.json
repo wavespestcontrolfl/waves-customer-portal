@@ -1,0 +1,22 @@
+[
+  {
+    "id": "57dfdd41ca0e8ee8e0823e5f",
+    "module": "AddressAskContent.jsx",
+    "ui": {
+      "file": "client/src/components/admin/AddressAskContent.jsx",
+      "line": 19,
+      "handler": "confirm"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/triage/confirm-address",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "pKfgGMXSCBUqNCdYvuTqHK6NsEnRyCdibXwS3lFycGk",
+    "exception": {
+      "review": "2026-12-24 Confirm on the address box: AddressAskContent.test.jsx, address-ask-notice.test.js and address-ask-confirm.db.test.js.",
+      "reason": "New Appointment and the estimate screen: an admin says the selected address was checked with the customer, and the open address cards that a yes answers close. Version-bound and judged again on the server; it sends nothing and changes no address or visit. No Intelligence Bar parity is claimed."
+    }
+  }
+]
