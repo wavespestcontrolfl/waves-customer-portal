@@ -76,10 +76,10 @@ describe("MorePage — the compact phone Menu", () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Field', exact: true }));
     expect(screen.queryByRole('link', { name: 'Time clock and truck check', exact: true })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Assessments', exact: true })).toHaveAttribute('href', '/admin/lawn-assessments?tab=field');
+    expect(screen.getByRole('link', { name: 'Documents', exact: true })).toHaveAttribute('href', '/admin/projects');
 
     fireEvent.click(screen.getByRole('button', { name: 'Company', exact: true }));
-    expect(screen.getByRole('link', { name: 'Contracts', exact: true })).toHaveAttribute('href', '/admin/contracts');
+    expect(screen.queryByRole('link', { name: 'Contracts', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Gate codes', exact: true })).not.toBeInTheDocument();
   });
 
@@ -117,14 +117,14 @@ describe("MorePage — the compact phone Menu", () => {
   });
 
   it("renders saved pins in order inside Pinned pages without a Quick access section or changing stored pins", () => {
-    const pins = ["assessments", "invoices", "referrals"];
+    const pins = ["jobs", "invoices", "referrals"];
     localStorage.setItem("waves_admin_navigation:fixture", JSON.stringify({ version: 2, pins }));
     renderMore();
     expect(screen.queryByRole("region", { name: "Quick access" })).toBeNull();
     const pinned = within(screen.getByRole("group", { name: "Pinned pages" }));
     const links = pinned.getAllByRole("link");
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/admin/lawn-assessments?tab=field", "/admin/invoices", "/admin/referrals",
+      "/admin/projects", "/admin/invoices", "/admin/referrals",
     ]);
     expect(JSON.parse(localStorage.getItem("waves_admin_navigation:fixture")).pins).toEqual(pins);
   });
