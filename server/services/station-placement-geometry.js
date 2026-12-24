@@ -325,11 +325,11 @@ function fillGaps(route, spots, paved) {
   return spots;
 }
 
-/** The widest stretch between two neighbouring stations: { feet, from: where it starts on the line }. */
-function widestGap(route, spots) {
-  return spots.map((d, i) => ({ feet: ((spots[(i + 1) % spots.length] - d + route.total) % route.total) || route.total, from: d }))
-    .reduce((best, gap) => (gap.feet > best.feet ? gap : best), { feet: 0 });
-}
+/** The stretches between neighbouring stations: { feet, mid: the point halfway }. */
+const gapsBetween = (route, spots) => spots.map((d, i) => {
+  const feet = ((spots[(i + 1) % spots.length] - d + route.total) % route.total) || route.total;
+  return { feet, mid: pointAt(route, d + feet / 2) };
+});
 
 // The four outer corners in the house's own direction (its longest wall).
 function outerCorners(route, house) {
@@ -404,9 +404,9 @@ function placeRodent(route, house, count, { outside = route, blocked = [], paved
 }
 
 module.exports = {
-  ROOM_FT,
+  ROOM_FT, WATER_CLEAR_FT,
   TERMITE_SPACING_FT, TERMITE_OFFSET_FT, RODENT_OFFSET_FT,
   polygonArea, isSimplePolygon, pointInPolygon, distanceToPolygonEdge,
   edgeField, alignRings, slide,
-  routeAround, pointAt, placeTermite, placeRodent, widestGap,
+  routeAround, pointAt, placeTermite, placeRodent, gapsBetween,
 };

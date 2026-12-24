@@ -176,24 +176,25 @@ function spotsFor(program, { house, by, door, cover, count }) {
     const route = G.routeAround(house, cages, G.TERMITE_OFFSET_FT, { patios, water });
     const hard = [...paved, ...patios];
     const spots = G.placeTermite(route, house, hard);
-    const { feet, from } = G.widestGap(route, spots);
-    const mid = G.pointAt(route, from + feet / 2);
-    // Stations keep clear of water by rule: only pavement is a place to drill.
-    const drill = feet > DRILL_FT && hard.some((area) => G.pointInPolygon(mid, area));
-    return { points: spots.map((d) => G.pointAt(route, d)), gap: drill ? { feet: Math.round(feet), side: sideOf(mid, house) } : null };
+    // Stations keep clear of water by rule: only pavement away from it is a place to drill.
+    const [gap] = G.gapsBetween(route, spots).filter(({ feet, mid }) => feet > DRILL_FT && hard.some((area) => G.pointInPolygon(mid, area))
+      && !water.some((area) => G.pointInPolygon(mid, area) || G.distanceToPolygonEdge(mid, area) < G.WATER_CLEAR_FT)).sort((a, b) => b.feet - a.feet);
+    return { points: spots.map((d) => G.pointAt(route, d)), gap: gap ? { feet: Math.round(gap.feet), side: sideOf(gap.mid, house) } : null };
   }
   const wall = G.routeAround(house, [], G.RODENT_OFFSET_FT, { water });
   const outside = G.routeAround(house, cages, G.RODENT_OFFSET_FT, { patios, water });
   return { points: G.placeRodent(wall, house, count, { outside, blocked: [...cages, ...patios], paved, cover, door }).map((d) => G.pointAt(wall, d)), gap: null };
 }
 
+// A shape that runs to the photo's edge goes on past it, nobody knows how far.
+const cutOff = (points) => points.some((p) => Math.min(p.x, p.y) < PHOTO_EDGE || Math.max(p.x, p.y) > 1000 - PHOTO_EDGE);
+
 // The booked home's roof in feet, or why there is none to trust: a bad answer, a shared roof, one under trees or another home's.
 function houseIn(answer, frame, feet) {
   if (!validAnswer(answer)) return { blank: 'bad_answer' };
   const unread = answer.hidden_tenths >= HIDDEN_TENTHS ? 'roof_hidden' : { attached: 'shared_roof', hidden: 'roof_hidden' }[answer.home];
   if (unread) return { blank: unread };
-  // A roof that runs to the photo's edge goes on past it.
-  if (answer.roof.some((p) => Math.min(p.x, p.y) < PHOTO_EDGE || Math.max(p.x, p.y) > 1000 - PHOTO_EDGE)) return { blank: 'off_the_map' };
+  if ([answer.roof, ...answer.areas.filter((area) => area.kind === 'cage').map((area) => area.points)].some(cutOff)) return { blank: 'off_the_map' };
   const house = answer.roof.map(feet);
   // Crossed walls or a sliver is not a house: spots around it would be nonsense.
   if (G.polygonArea(house) < MIN_HOUSE_SQFT || !G.isSimplePolygon(house)) return { blank: 'bad_answer' };
