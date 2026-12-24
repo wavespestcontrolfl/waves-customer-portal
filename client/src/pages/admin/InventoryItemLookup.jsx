@@ -63,18 +63,23 @@ export default function ItemLookup({ form, setForm }) {
   // So does a failed one: a name that was never looked up is saved as it always was.
   const current = useRef(name);
   useEffect(() => {
+    if (current.current === name) return; // the form opened: a kept draft keeps what is known about it
     current.current = name;
     setNumber("");
     setError("");
     setForm(({ epaUnknown, ...f }) => f);
   }, [name, setForm]);
-  // Closing the form drops the lookup too: the draft is kept, and would come back with an EPA number nobody can see.
+  // Closing the form drops the lookup too: the draft is kept, and would come back with an EPA number nobody can see. It
+  // still remembers that EPA was asked, so saving it later does not store "it has no EPA number".
   const open = useRef(false);
   const last = useRef(null);
   useEffect(() => { last.current = answer; }, [answer]);
   useEffect(() => {
     open.current = true;
-    return () => { open.current = false; setForm((f) => without(f, last.current?.candidates)); };
+    return () => {
+      open.current = false;
+      setForm((f) => ({ ...without(f, last.current?.candidates), ...((f.lookupId || f.lookingUp || f.epaUnknown) && { epaUnknown: true }) }));
+    };
   }, [setForm]);
 
   const look = async () => {
@@ -105,7 +110,7 @@ export default function ItemLookup({ form, setForm }) {
     <div className="grid gap-2">
       {found && (
         <ul className="m-0 list-none p-0" aria-label="EPA records">
-          {found.candidates.map((record) => (
+          {found.candidates.filter(() => !STORE_NUMBER.test(typed)).map((record) => (
             <EpaRecord key={record.registration} record={record} picked={form.epaRegNumber === record.registration} onPick={() => pick(record)} />
           ))}
         </ul>

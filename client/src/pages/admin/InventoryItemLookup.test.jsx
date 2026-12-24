@@ -86,9 +86,10 @@ it('closing the form drops the lookup, picked or still on its way', async () => 
   await look();
   fireEvent.click(await screen.findByRole('button', { name: 'This is it' }));
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  expect(form).toMatchObject({ name: 'Taurus SC', activeIngredient: '' });
+  expect(form).toMatchObject({ name: 'Taurus SC', activeIngredient: '', epaUnknown: true });
   expect(form).not.toHaveProperty('epaRegNumber');
   fireEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+  expect(form.epaUnknown).toBe(true); // saved now, it is still "not known", not "it has none"
   let arrive;
   fetch.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
   fireEvent.click(screen.getByRole('button', { name: 'Look it up at EPA' }));
@@ -137,9 +138,10 @@ it('a failure that arrives after the name changed says nothing about the new nam
 });
 
 it("a store's own three-part number says why it cannot be looked up", async () => {
-  answer = { candidates: [], reason: 'distributor_product' };
+  answer = { candidates: [record()] };
   await look();
   fireEvent.change(await screen.findByLabelText('EPA number on the bottle'), { target: { value: '53883-279-100' } });
   expect(screen.getByText(/Three parts is a store's own number/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'This is it' })).toBeNull(); // the maker's record is not proof of this bottle
   expect(screen.getByRole('button', { name: 'Look it up at EPA' })).toBeDisabled();
 });
