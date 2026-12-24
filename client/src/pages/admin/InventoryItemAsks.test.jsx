@@ -29,6 +29,7 @@ beforeEach(() => {
     const path = String(url);
     if (init?.method === 'POST') return Promise.resolve(onPost(path));
     if (path.includes('/restock-requests?')) return Promise.resolve(reply({ requests: [], usual: [], itemAsks: asks }));
+    if (path.endsWith('/inventory/stats')) return Promise.resolve(reply({ restockRequests: { open: asks.length } }));
     if (path.includes('/order-catalog?')) return Promise.resolve(reply({ products: [] }));
     return Promise.resolve(reply({}));
   }));
@@ -76,10 +77,10 @@ describe('a technician', () => {
     vi.stubGlobal('confirm', confirm);
     mount('technician');
     fireEvent.click(await screen.findByRole('button', { name: 'Not listed? Ask for it' }));
-    fireEvent.change(screen.getByLabelText('Why (optional)'), { target: { value: 'The old one leaks' } });
+    fireEvent.click(screen.getByLabelText('Equipment'));
     fireEvent.click(screen.getByRole('button', { name: 'Forecast' }));
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText('Why (optional)')).toHaveValue('The old one leaks');
+    expect(screen.getByLabelText('Equipment')).toBeChecked();
   });
 });
 
@@ -107,5 +108,6 @@ describe('the office', () => {
     asks = [officeAsk(), officeAsk({ id: 'second', name: 'Synthetic wand' })];
     act(() => go('/admin/inventory?tab=restock&ask=second'));
     expect(await screen.findByRole('button', { name: /^Synthetic wand/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Order.*2/ })).toBeInTheDocument();
   });
 });

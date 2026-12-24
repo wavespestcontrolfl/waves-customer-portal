@@ -336,12 +336,11 @@ export default function InventoryPage() {
         setStatsError(e?.message || "Request failed");
       });
   }, []);
+  const askId = searchParams.get("ask"); // an alert opened over this page: its new ask changes the count too
   useEffect(() => {
     loadStats();
-    return () => {
-      statsSequence.current += 1;
-    };
-  }, [loadStats, inventoryRefresh]);
+    return () => { statsSequence.current += 1; };
+  }, [loadStats, inventoryRefresh, askId]);
   const showToast = useCallback((m) => {
     setToast(m);
     setTimeout(() => setToast(""), 3500);

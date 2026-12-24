@@ -164,7 +164,8 @@ function AskForm({ typed, onCancel, onSent }) {
   const draft = useDraftPhotos(setError);
   const { sending, send } = useSendAsk(onSent, setError);
   // A slow upload left halfway would lose the photos, and a second try could reach the office twice.
-  useUnsavedLeaveGuard(sending || draft.photos.length > 0 || Boolean(reason), "Leave? This ask has not been sent.");
+  const edited = [name, kind, count, reason].join("\n") !== [typed, "", "1", ""].join("\n");
+  useUnsavedLeaveGuard(edited || sending || draft.preparing || draft.photos.length > 0, "Leave? This ask has not been sent.");
   const ready = name.trim() && kind && Number(count) >= 1 && !draft.preparing;
   return (
     <form className="grid gap-3" aria-label="Ask for something not listed"
