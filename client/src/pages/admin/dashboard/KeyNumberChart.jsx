@@ -4,26 +4,17 @@
 import { useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, XAxis, YAxis } from "recharts";
 import {
-  BarRow, CHART_ALERT, CHART_GRID, CHART_INK, CHART_PRIMARY, CHART_SUCCESS, CHART_TICK_STYLE, EmptyState, fmtMoneyCompact,
+  BarRow, CHART_GRID, CHART_INK, CHART_PRIMARY, CHART_SUCCESS, CHART_TICK_STYLE, EmptyState, fmtMoneyCompact,
 } from "../../../components/dashboard/chartPrimitives";
-import { money, percent, signedMoney } from "./key-numbers";
+import { money, percent } from "./key-numbers";
 
-const compact = (v) => (v < 0 ? `−${fmtMoneyCompact(-v)}` : fmtMoneyCompact(v));
 const bar = { maxBarSize: 24, radius: [4, 4, 0, 0], isAnimationActive: false };
 const customers = (n) => (n === 1 ? "customer" : "customers");
 
 // What each kind of chart says about a mark ([number, words, swatch]), and how its axis reads.
 const KINDS = {
-  gainedLost: {
-    label: "Recurring revenue gained and lost by month", tick: compact,
-    items: (d) => [[signedMoney(d.net), "net"], [money(d.gained), "gained", CHART_SUCCESS], [money(-d.lost), "lost", CHART_ALERT]],
-  },
-  total: {
-    label: "Total monthly recurring revenue", line: "total", tick: compact, domain: ["auto", "auto"],
-    items: (d) => [[money(d.total), "a month"], [signedMoney(d.net), "change"]],
-  },
   days: {
-    label: "Revenue per route day, by day", tick: compact,
+    label: "Revenue per route day, by day", tick: fmtMoneyCompact,
     items: (d) => [[money(d.value), d.techs === 1 ? "revenue" : `per tech, ${d.techs} techs`], [d.stops, d.stops === 1 ? "stop" : "stops"]],
   },
   stayed: {
@@ -55,13 +46,6 @@ function Readout({ title, items }) {
 
 function marks(view, picked) {
   const cells = view.data.map((d, i) => <Cell key={d.label} fillOpacity={i === picked ? 1 : 0.5} />);
-  if (view.kind === "gainedLost") {
-    return [
-      <Bar key="gained" dataKey="gained" stackId="a" fill={CHART_SUCCESS} {...bar}>{cells}</Bar>,
-      <Bar key="lost" dataKey="lost" stackId="a" fill={CHART_ALERT} {...bar}>{cells}</Bar>,
-      <ReferenceLine key="zero" y={0} stroke={CHART_INK} strokeOpacity={0.5} />,
-    ];
-  }
   if (view.kind === "days") {
     return [
       <Bar key="value" dataKey="value" fill={CHART_PRIMARY} {...bar}>{cells}</Bar>,
@@ -102,7 +86,7 @@ export default function KeyNumberChart({ view, height }) {
       <Readout title={data[picked].full} items={spec.items(data[picked])} />
       <div role="img" aria-label={spec.label} style={{ height }} className="cursor-pointer">
         <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 320, height: 200 }}>
-          <Chart data={data} stackOffset="sign" barCategoryGap="22%" margin={{ top: 8, right: 18, bottom: 0, left: 0 }} onClick={choose} onMouseMove={choose}>
+          <Chart data={data} barCategoryGap="22%" margin={{ top: 8, right: 18, bottom: 0, left: 0 }} onClick={choose} onMouseMove={choose}>
             <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
             <XAxis dataKey="label" interval="equidistantPreserveStart" minTickGap={10} tick={CHART_TICK_STYLE} tickLine={false} tickMargin={8} axisLine={{ stroke: CHART_GRID }} />
             <YAxis tick={CHART_TICK_STYLE} tickFormatter={spec.tick} tickLine={false} axisLine={false} width={56} domain={spec.domain} />

@@ -14,8 +14,7 @@ export function clicksHeadline({ first, last, since }) {
   return { figure: count(last), line: `in the last 7 days${change === null ? "" : `, ${moved} since ${since}`}` };
 }
 
-export function aiAnswersHeadline({ named, leftOut, total }) {
-  if (named + leftOut === 0) return { figure: count(total), line: "searches, none with an AI answer" };
+export function aiAnswersHeadline({ named, leftOut }) {
   if (leftOut > named) return { figure: count(leftOut), line: `of ${count(named + leftOut)} AI answers leave us out`, bad: true };
   return { figure: count(named), line: `of ${count(named + leftOut)} AI answers name Waves` };
 }

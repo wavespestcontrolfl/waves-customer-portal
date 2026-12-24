@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../../utils/admin-fetch", () => ({ adminFetch }));
-import { GoogleClicksExhibit, RankingsExhibit, VisitsExhibit, visitWindows } from "./SeoExhibits";
+import { AiAnswersExhibit, GoogleClicksExhibit, RankingsExhibit, VisitsExhibit, visitWindows } from "./SeoExhibits";
 
 afterEach(() => {
   cleanup();
@@ -54,4 +54,11 @@ it("says so when website visits did not load, and stays out of the way when ther
   expect(onRetry).toHaveBeenCalledOnce();
   rerender(<VisitsExhibit windows={null} days={30} onRetry={onRetry} />);
   expect(container).toBeEmptyDOMElement();
+});
+
+it("leaves the AI answers chart out when no answer was read, since that is not a sure none", () => {
+  const { container, rerender } = render(<AiAnswersExhibit total={18} withAIO={0} wavesCited={0} />);
+  expect(container).toBeEmptyDOMElement();
+  rerender(<AiAnswersExhibit total={18} withAIO={6} wavesCited={4} />);
+  expect(screen.getByText("of 6 AI answers name Waves")).toBeInTheDocument();
 });

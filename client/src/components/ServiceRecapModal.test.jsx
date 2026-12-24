@@ -172,6 +172,13 @@ describe('ServiceRecapModal application rates', () => {
     expect(screen.queryByText(/label max/)).toBeNull();
   });
 
+  test('Termidor SC opens at the Taurus amount, not the 4 oz default (owner 2026-12-24)', async () => {
+    const termidor = { id: 8, name: 'Termidor SC', category: 'termiticide', epa_reg_number: '7969-210', default_rate: '0.8', default_unit: 'fl_oz/gal' };
+    render(<ServiceRecapModal service={{ id: 'svc-1' }} request={makeRequest({ products: [termidor] })} onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Termidor SC' }));
+    expect(screen.getByLabelText('Application rate for Termidor SC').value).toBe('0.292');
+  });
+
   test('reopening a recap prefills the RECORDED rate, not the catalog default', async () => {
     const request = makeRequest({
       existingProducts: [

@@ -9,11 +9,10 @@ const { buildPropertyDefenseStatusContext } = require('../services/service-repor
 
 // Pressure 2.4: not low (under 2 reads "strong"), no recommendation, so the
 // overall label is "watch" and the summary is the one under review.
-const pressureTrend = { current: { pressureIndex: 2.4 } };
 const SPRAY = { method: 'perimeter_spray', targets: ['Ants', 'Spiders'], applicationArea: 'Perimeter' };
 const FINDING = { id: 'f1', title: 'Ghost ants', detail: 'Trailing along the kitchen slider', severity: 'low', recommendation: null };
 const summary = (findings, applications) => {
-  const out = buildPropertyDefenseStatusContext({ record: {}, findings, applications, zones: [], pressureTrend });
+  const out = buildPropertyDefenseStatusContext({ record: {}, findings, applications, zones: [] });
   expect(out.overallLabel).toBe('watch');
   return out.summary;
 };
@@ -35,7 +34,7 @@ test('documented findings keep the documented wording', () => {
 // a clean visit, and it counted as documented activity.
 test('a clean visit\'s no-activity finding is no documented activity: summary, front entry and lanai read clear', () => {
   const clean = { id: 'f0', category: 'no_activity', title: 'No activity observed', detail: 'Front entry and lanai checked, nothing found', severity: 'info', recommendation: null };
-  const out = buildPropertyDefenseStatusContext({ record: {}, findings: [clean], applications: [SPRAY], zones: [], pressureTrend });
+  const out = buildPropertyDefenseStatusContext({ record: {}, findings: [clean], applications: [SPRAY], zones: [] });
   expect(out.overallLabel).toBe('watch');
   expect(out.summary).toBe('We treated your property today and are watching activity levels between visits — the breakdown below shows what we’re tracking.');
   expect(out.items.find((item) => item.key === 'front_entry')).toMatchObject({ status: 'clear', detail: 'No active entry finding was documented.' });

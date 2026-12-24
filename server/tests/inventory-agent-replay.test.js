@@ -295,6 +295,15 @@ describe('earlierProposalReach', () => {
     expect(await reach('Chromebook charger', newAlpine())).toBeNull();
     expect(await reach('Alpine WSG 500 g', emptyProposals())).toBeNull();
   });
+
+  test('a line with an item number looks it up on the replay connection', async () => {
+    const query = { select: async () => [] };
+    for (const method of ['join', 'whereRaw', 'where', 'whereIn']) query[method] = () => query;
+    const conn = jest.fn(() => query);
+    const line = { item: { title: 'Chromebook charger', quantity: 1, itemNumber: 'ZX900' } };
+    expect(await earlierProposalReach(saved(), line, { status: 'unmatched', productId: null }, newAlpine(), conn)).toBeNull();
+    expect(conn).toHaveBeenCalledWith('vendor_pricing as vp');
+  });
 });
 
 // Codex round 5: the hand-off rule applies to the lines the replay has

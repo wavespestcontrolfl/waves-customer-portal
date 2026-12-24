@@ -22,19 +22,17 @@ const RODENTS = [
   ['House mouse', /\b(?:mouse|mice)\b(?!\s+(?:snap\s+)?traps?\b)/i],
 ];
 const speciesFrom = (names) => (names.length > 1 ? 'Mixed' : names[0] || 'Unknown');
-// The counts asked for when the map has no traps to count.
-const TRAP_COUNTS = {
-  set: [{ key: 'set', label: 'Traps set' }],
-  check: [{ key: 'checked', label: 'Traps checked' }, { key: 'caught', label: 'Caught' }],
-};
+// The counts a check asks for when the map has no traps to count.
+const CHECK_COUNTS = [{ key: 'checked', label: 'Traps checked' }, { key: 'caught', label: 'Caught' }];
 const CHECK_KEYS = ['rodent_trapping_followup', 'rodent_trap_check_additional'];
 /**
  * Whether traps go out today ('set') or are checked: a check when it is booked as one, when traps
  * are already on the property's map, or when an earlier visit left traps out (`trapsOut`, from the
- * server). An inspection only sets nothing, so it is never a setup, which has to count its traps.
+ * server). An inspection only sets nothing, so it is never a setup, which has to count its traps. Traps
+ * put back in inventory (`trapsUsed` below zero) were out before today, so that is a check too.
  */
-export const trapVisitFor = ({ serviceKey, priorTraps, trapsOut, inspectionOnly }) => (
-  inspectionOnly || trapsOut || priorTraps > 0 || CHECK_KEYS.includes(serviceKey) ? 'check' : 'set');
+export const trapVisitFor = ({ serviceKey, priorTraps, trapsOut, inspectionOnly, trapsUsed = 0 }) => (
+  inspectionOnly || trapsOut || trapsUsed < 0 || priorTraps > 0 || CHECK_KEYS.includes(serviceKey) ? 'check' : 'set');
 
 // ── the note ────────────────────────────────────────────────────────────────
 const EVIDENCE = [
@@ -115,7 +113,7 @@ const marksOf = (visit, traps) => (visit === 'set' ? {} : traps.statuses);
  * inspection only counts just the traps tapped, which is also all the server keeps.
  */
 export function countsWithMap(typed, visit, traps) {
-  if (!traps.pinned.length) return typed;
+  if (!traps.pinned.length) return { ...typed, set: typed.used };
   if (traps.inspectionOnly && !traps.checkedCount) return {};
   const { traps_checked: count } = stationAutoCounts({
     program: 'trapping', activeKeys: traps.pinned.map((trap) => trap.id), statuses: marksOf(visit, traps),
@@ -124,8 +122,18 @@ export function countsWithMap(typed, visit, traps) {
   return { [visit === 'set' ? 'set' : 'checked']: count };
 }
 
-/** The counts to ask for: none once the map has traps, or while it loads. */
-export const countsAsked = (visit, traps) => (traps.pinned.length || traps.state === 'loading' ? [] : TRAP_COUNTS[visit]);
+/** The counts a check asks for: none once the map has traps, or while it loads. */
+export const countsAsked = (visit, traps) => (visit === 'set' || traps.pinned.length || traps.state === 'loading' ? [] : CHECK_COUNTS);
+
+/**
+ * The label of the one box for the Victor traps this visit took from inventory, below zero when it put some back; ''
+ * for no box. A setup counts its traps on the map once they are placed there. An inspection only moves no traps.
+ */
+export function trapsUsedLabel(visit, traps) {
+  if (traps.inspectionOnly || traps.state === 'loading') return '';
+  if (visit === 'check') return 'Victor traps';
+  return traps.pinned.length ? '' : 'Traps set';
+}
 
 /** The completion's `termiteStations` (the one registry holds stations and traps): every trap, or on an inspection only the ones tapped. */
 export function trapEntries(visit, traps) {
@@ -136,6 +144,10 @@ export function trapEntries(visit, traps) {
 // ── the record ──────────────────────────────────────────────────────────────
 /** Digits only, as the server takes a count. */
 export const countText = (value) => String(value || '').replace(/\D/g, '').slice(0, 4);
+
+/** What was typed in the traps box: up to two digits, with a minus for traps put back. */
+export const trapsUsedText = (value) => (/^\s*[-−–]/.test(value) ? '-' : '') + countText(value).slice(0, 2);
+export const trapsUsedOf = (text) => Number(text) || 0;
 
 /** The typed rodent_trapping record. Anything the tech did not say is left out. `heard` is readTrappingNote's. */
 export function trappingFindings({ visit, counts, heard }) {

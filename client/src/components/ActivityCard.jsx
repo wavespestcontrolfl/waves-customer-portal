@@ -7,13 +7,11 @@ import { CUSTOMER_SURFACE } from '../theme-customer';
 
 /**
  * Customer-facing activity gauge for typed specialty reports (rodent,
- * wildlife, bed bug, cockroach, flea, termite). Renders in the slot where
- * recurring pest reports show PestPressureCard, reusing the same meter /
- * history / trend primitives under the service's own label.
+ * wildlife, bed bug, cockroach, flea, termite), under the service's own label.
  *
  * Data comes from the report API's `activity` field (built from the
  * completion-time typedReportSnapshot + service_activity_scores history).
- * Differences from Pest Pressure — by contract:
+ * By contract:
  * - wording, never a bare number, leads ("Moderate activity", not "3.0")
  * - no customer rating picker
  * - first visit shows "Baseline recorded today", never a trend claim

@@ -22,9 +22,8 @@ describe("search headlines follow the numbers", () => {
   });
 
   it("puts being left out before being named, and a drop before a rank", () => {
-    expect(aiAnswersHeadline({ named: 16, leftOut: 23, total: 60 })).toEqual({ figure: "23", line: "of 39 AI answers leave us out", bad: true });
-    expect(aiAnswersHeadline({ named: 23, leftOut: 16, total: 60 })).toEqual({ figure: "23", line: "of 39 AI answers name Waves" });
-    expect(aiAnswersHeadline({ named: 0, leftOut: 0, total: 60 })).toEqual({ figure: "60", line: "searches, none with an AI answer" });
+    expect(aiAnswersHeadline({ named: 16, leftOut: 23 })).toEqual({ figure: "23", line: "of 39 AI answers leave us out", bad: true });
+    expect(aiAnswersHeadline({ named: 23, leftOut: 16 })).toEqual({ figure: "23", line: "of 39 AI answers name Waves" });
     expect(rankingsHeadline({ firstPage: 39, total: 60, up: 18, down: 9 })).toEqual({ figure: "39", line: "of 60 searches are on the first page" });
     expect(rankingsHeadline({ firstPage: 39, total: 60, up: 6, down: 9 })).toEqual({ figure: "9", line: "searches moved down this week, 6 moved up", bad: true });
   });

@@ -36,25 +36,8 @@ function fakeKnex({ rows = [], firstRow = null } = {}) {
 
 const record = { id: 'rec-now', customer_id: 'cust-1', status: 'completed', service_type: 'Pest Control', service_line: 'pest', service_date: '2026-08-30' };
 
-describe('since-last-visit callback exclusion', () => {
-  test('gate on + excludeCallbacks (customer-report path): the prior-visit query excludes callback records', async () => {
-    process.env.GATE_RESERVICE_REPORT_COPY = 'true';
-    const knex = fakeKnex({ firstRow: null });
-    await buildSinceLastVisitContext({ record, knex, excludeCallbacks: true });
-    expect(knex.applied).toEqual(expect.arrayContaining([
-      expect.objectContaining({ method: 'where', args: ['is_callback', false] }),
-      expect.objectContaining({ method: 'orWhereNull', args: ['is_callback'] }),
-    ]));
-  });
-
-  test('gate dark: no callback constraint (legacy behavior byte-identical)', async () => {
-    delete process.env.GATE_RESERVICE_REPORT_COPY;
-    const knex = fakeKnex({ firstRow: null });
-    await buildSinceLastVisitContext({ record, knex, excludeCallbacks: true });
-    expect(knex.applied.find((entry) => JSON.stringify(entry.args).includes('is_callback'))).toBeUndefined();
-  });
-
-  test('tech pre-visit brief path (no flag): callbacks stay the true prior visit even with the gate on', async () => {
+describe('since-last-visit (staff pre-visit brief)', () => {
+  test('callbacks stay the true prior visit even with the gate on', async () => {
     process.env.GATE_RESERVICE_REPORT_COPY = 'true';
     const knex = fakeKnex({ firstRow: null });
     await buildSinceLastVisitContext({ record, knex, strict: true });
@@ -144,55 +127,5 @@ describe('reserviceTrendsPdfSignature (codex #3623 r1 P2)', () => {
   test('gate dark: always empty — existing keys untouched', async () => {
     delete process.env.GATE_RESERVICE_REPORT_COPY;
     expect(await reserviceTrendsPdfSignature(svc, knexWith([{ id: 'cb-1' }]))).toBe('');
-  });
-});
-
-describe('pest-pressure display exclusion is OPT-IN (scoring callers unaffected)', () => {
-  const { loadHistoryForCustomer } = require('../services/pest-pressure/store');
-  function recordingKnex() {
-    const applied = [];
-    const chain = {
-      leftJoin() { return chain; },
-      where(...args) { if (typeof args[0] === 'function') { args[0].call(chain, chain); } else applied.push(args); return chain; },
-      orWhere(...args) { applied.push(['orWhere', ...args]); return chain; },
-      orWhereNull(...args) { applied.push(['orWhereNull', ...args]); return chain; },
-      orderBy() { return chain; }, orderByRaw() { return chain; }, limit() { return chain; },
-      async select() { return []; },
-    };
-    return Object.assign(() => chain, { applied });
-  }
-
-  test('the same-day-overflow FALLBACK query applies the exclusion too', async () => {
-    // Force the fallback: current record absent from the over-fetched window.
-    const applied = [];
-    const row = { id: 'pps-cur', service_record_id: 'rec-now', service_date: '2026-08-30' };
-    const chain = {
-      leftJoin() { return chain; },
-      where(...args) { if (typeof args[0] === 'function') { args[0].call(chain, chain); } else applied.push(args); return chain; },
-      orWhere(...args) { applied.push(['orWhere', ...args]); return chain; },
-      orWhereNull(...args) { applied.push(['orWhereNull', ...args]); return chain; },
-      orderBy() { return chain; }, orderByRaw() { return chain; }, limit() { return chain; },
-      async first() { return row; },
-      select(...args) {
-        const p = Promise.resolve([]);
-        p.first = async () => row;
-        p.catch = (fn) => Promise.resolve([]).catch(fn);
-        return p;
-      },
-    };
-    const knex = () => chain;
-    await loadHistoryForCustomer(knex, 'cust-1', { serviceLine: 'pest', excludeCallbacks: true, currentServiceRecordId: 'rec-now', limit: 2 });
-    // Both the main window and the fallback earlierQuery carry the filter.
-    const flat = JSON.stringify(applied);
-    expect((flat.match(/is_callback/g) || []).length).toBeGreaterThanOrEqual(2);
-  });
-
-  test('excludeCallbacks: true applies the is_callback filter; default does not', async () => {
-    const withFlag = recordingKnex();
-    await loadHistoryForCustomer(withFlag, 'cust-1', { serviceLine: 'pest', excludeCallbacks: true });
-    expect(JSON.stringify(withFlag.applied)).toContain('is_callback');
-    const without = recordingKnex();
-    await loadHistoryForCustomer(without, 'cust-1', { serviceLine: 'pest' });
-    expect(JSON.stringify(without.applied)).not.toContain('is_callback');
   });
 });

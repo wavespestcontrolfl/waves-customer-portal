@@ -97,30 +97,11 @@ const DAYS = [
   "sunday",
 ];
 
-// The GBP sub-tabs are grouped into parent sections with a leaf sub-row.
-// `subTab` state still holds the LEAF key, so every {subTab === "..."} block
-// below is unchanged.
-const GBP_TAB_GROUPS = [
-  {
-    key: "overview",
-    label: "Overview",
-    tabs: ["overview"],
-  },
-  {
-    key: "profile",
-    label: "Profile",
-    tabs: ["info", "hours", "services", "photos"],
-  },
-  {
-    key: "updates",
-    label: "Updates",
-    tabs: ["updates", "history"],
-  },
-];
 // ══════════════════════════════════════════════════════════════
 // MAIN COMPONENT
 // ══════════════════════════════════════════════════════════════
-export default function GBPManagement() {
+// The Reviews page owns the view row and names the open view.
+export default function GBPManagement({ view: subTab = "overview" }) {
   const [locations, setLocations] = useState([]);
   // The selection is an id: the shown location always comes from the latest
   // read, so a save or sync refresh keeps the same location (with its fresh
@@ -131,7 +112,6 @@ export default function GBPManagement() {
   const [locationsError, setLocationsError] = useState("");
   const [degraded, setDegraded] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [subTab, setSubTab] = useState("overview");
   // History rows for the current filter. The Queue keeps its own pending
   // rows (null until read), so a History filter never decides what the
   // Queue shows. A failed read sets its error instead of an empty list.
@@ -309,40 +289,6 @@ export default function GBPManagement() {
   };
   const loc = locations.find((l) => l.id === selectedLocId) || locations[0];
   const gbp = loc?.gbp;
-  const subTabs = [
-    {
-      key: "overview",
-      label: "Overview",
-    },
-    {
-      key: "info",
-      label: "Info",
-    },
-    {
-      key: "hours",
-      label: "Hours",
-    },
-    {
-      key: "services",
-      label: "Services",
-    },
-    {
-      key: "photos",
-      label: "Photos",
-    },
-    {
-      key: "updates",
-      label: "Queue",
-      badge: locations.reduce((s, l) => s + (l.pendingUpdates || 0), 0),
-    },
-    {
-      key: "history",
-      label: "History",
-    },
-  ];
-  const subTabByKey = Object.fromEntries(subTabs.map((t) => [t.key, t]));
-  const activeGroup =
-    GBP_TAB_GROUPS.find((g) => g.tabs.includes(subTab)) || GBP_TAB_GROUPS[0];
   if (loading)
     return (
       <div className="text-ink-secondary p-[60px] text-center">
@@ -356,10 +302,7 @@ export default function GBPManagement() {
         {locations.map((l) => (
           <Button
             key={l.id}
-            onClick={() => {
-              setSelectedLocId(l.id);
-              setSubTab("overview");
-            }} aria-pressed={loc?.id === l.id}
+            onClick={() => setSelectedLocId(l.id)} aria-pressed={loc?.id === l.id}
             className="min-w-[170px] text-left flex-col items-start"
           >
             {" "}
@@ -410,42 +353,6 @@ export default function GBPManagement() {
             Retry
           </Button>
         </Card>
-      )}
-      {/* Sub-tabs: parent groups + leaf sub-row */}
-      <div className="mb-2 u-mobile-slider flex flex-wrap justify-center gap-1">
-        {GBP_TAB_GROUPS.map((g) => {
-          const badge = g.tabs.reduce(
-            (s, k) => s + (subTabByKey[k]?.badge || 0),
-            0,
-          );
-          const isActive = activeGroup.key === g.key;
-          return (
-            <Button
-              key={g.key}
-              onClick={() => setSubTab(g.tabs[0])} aria-pressed={isActive}
-            >
-              {g.label}
-              {badge > 0 && <span>{badge}</span>}
-            </Button>
-          );
-        })}
-      </div>
-      {activeGroup.tabs.length > 1 && (
-        <div className="mb-4 u-mobile-slider flex flex-wrap justify-center gap-1">
-          {activeGroup.tabs.map((k) => {
-            const t = subTabByKey[k];
-            const isActive = subTab === k;
-            return (
-              <Button
-                key={k}
-                onClick={() => setSubTab(k)} aria-pressed={isActive}
-              >
-                {t.label}
-                {t.badge > 0 && <span>{t.badge}</span>}
-              </Button>
-            );
-          })}
-        </div>
       )}
       {!loc ? (
         <Card className="mb-3 text-center p-[40px] text-ink-secondary">
