@@ -98,8 +98,10 @@ describe('the order cart', () => {
   it('opens from the alert link, adds everything low, and one product opens on its own page', async () => {
     low = [lowItem('a', 'Synthetic spray', 2), lowItem('b', 'Synthetic dust')];
     mount({ at: '/admin/schedule?cart=1' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add all' }));
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Also low' })).toBeNull());
+    const names = within(await screen.findByRole('region', { name: 'Low' })).getAllByRole('button').map((button) => button.getAttribute('aria-label') || button.textContent);
+    expect(names).toEqual(['Add Synthetic spray', 'Add Synthetic dust', 'Add all']);
+    fireEvent.click(screen.getByRole('button', { name: 'Add all' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Low' })).toBeNull());
     expect(posts()).toEqual([
       ['', { productId: 'a', count: 2, sizeKey: size.key }],
       ['', { productId: 'b', count: 1, sizeKey: size.key }],
