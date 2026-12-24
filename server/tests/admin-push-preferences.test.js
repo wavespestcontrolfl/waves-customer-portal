@@ -213,6 +213,17 @@ describe('a technician login (owner 2026-11-04)', () => {
     expect(res.json).toHaveBeenCalledWith({ ok: true });
   });
 
+  test('a save here clears a level picked or migrated before, so its switches count', async () => {
+    const merge = jest.fn().mockResolvedValue();
+    const trx = jest.fn(() => ({ insert: () => ({ onConflict: () => ({ merge }) }) }));
+    db.transaction = jest.fn((cb) => cb(trx));
+    const put = router.stack.find((layer) => layer.route?.path === '/preferences' && layer.route.methods.put).route.stack[0].handle;
+    const next = jest.fn();
+    await put({ technicianId: 'admin-1', techRole: 'admin', body: { preferences: [{ key: 'category:alert', bell_enabled: true }] } }, response(), next);
+    expect(next).not.toHaveBeenCalled();
+    expect(merge).toHaveBeenCalledWith(expect.objectContaining({ bell_enabled: true, level: null }));
+  });
+
   test('an admin still saves every alert type', async () => {
     const insert = mockWrites();
     const res = { json: jest.fn(), status: jest.fn(() => res) };

@@ -472,7 +472,8 @@ router.put('/preferences', async (req, res, next) => {
             updated_at: saveAt,
           })
           .onConflict(['admin_user_id', 'trigger_key'])
-          .merge({ ...row, updated_at: saveAt });
+          // This page knows no level: what it saves counts by its switches again (alert-choices.js levelOf).
+          .merge({ ...row, level: null, updated_at: saveAt });
         if (isCategoryKey) touchedCategoryKey = true;
       }
       if (!expectedVersion) return { conflict: false, version: null };
