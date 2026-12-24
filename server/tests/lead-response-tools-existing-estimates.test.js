@@ -107,8 +107,10 @@ jest.mock('../services/estimate-proposal-billing', () => ({
 
 const { executeLeadTool } = require('../services/lead-response-tools');
 
-const FUTURE = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString();
-const PAST = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+// Whole seconds: the tests check that a price of 49.67 never shows, and a clock time can hold it (12:00:49.677Z).
+const daysFromNow = (days) => new Date(Math.floor(Date.now() / 1000) * 1000 + days * 24 * 3600 * 1000).toISOString();
+const FUTURE = daysFromNow(7);
+const PAST = daysFromNow(-1);
 const row = (over = {}) => ({
   id: over.id || 'e1', token: 'tk-' + (over.id || 'e1'), status: 'sent', customer_id: 'c1',
   sent_at: PAST, viewed_at: null, expires_at: FUTURE, monthly_total: 149, total_amount: 149,
