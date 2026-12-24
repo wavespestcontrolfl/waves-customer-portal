@@ -3,6 +3,8 @@
  * its watchdog hands a request the Mac missed to the office exactly once, the Mac never claims a
  * handed-off request, and the Mac's run dispatches only SiteOne requests and skips reconciliation.
  */
+// Cart orders have their own suite, on PostgreSQL (cart-order-dispatch.db.test.js).
+jest.mock('../services/procurement/cart-order-dispatch', () => ({ dispatchCartOrders: async () => [], returnDeadOrders: async () => [] }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/vendor-credentials', () => ({ getVendorLoginCredentials: jest.fn(async () => null) }));
 jest.mock('../services/audit-log', () => ({ auditVendorOrder: jest.fn(async () => 'audit-1') }));
@@ -378,20 +380,5 @@ describe('the Mac run', () => {
     const branch = { SITEONE_APPROVED_STORE_ID: '9' };
     await withLiveSwitches({ place }, { env: branch }).place({ beforeSubmit: jest.fn() });
     expect(place.mock.calls[0][1].env).toBe(branch);
-  });
-});
-
-describe("a technician's cart line (source cart_order)", () => {
-  afterEach(() => { delete process.env.GATE_TECH_CART_ORDERS; });
-  const cartRequest = () => request({ source: 'cart_order', requested_quantity: '1', metadata: { vendorId: 'v-siteone', cart: { state: 'approved', at: NOW.toISOString(), maxCents: 24000 } } });
-  const claim = async (state, env) => {
-    const registry = { siteone: { configured: () => true, quotesAtPlace: true, packagedQuantity: true, place: jest.fn() } };
-    return dispatch.dispatchRestockOrder('r1', { conn: fakeConn(state), adapters: registry, now: NOW, env });
-  };
-  test('switched off, nothing is claimed and the office gets the order manually bell', async () => {
-    const state = baseState({ request: cartRequest() });
-    const out = await claim(state, {});
-    expect(out).toMatchObject({ skipped: 'vendor_gated' });
-    expect(state.inserts.filter((i) => i.table === 'vendor_orders')).toEqual([]);
   });
 });

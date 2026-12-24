@@ -468,6 +468,15 @@ test('a cap check that throws is run-level, not a parked order', async () => {
   expectSafe(w);
 });
 
+test('a switch changed at any check stops the run, and the caller can tell it from a failed check', async () => {
+  for (const at of ['cart total', 'order', 'final claim check']) {
+    const beforeSubmit = async (_cents, what) => { if (what === at) throw Object.assign(new Error('switched'), { runLevel: true, switchChanged: true }); return { ok: true }; };
+    const { w, error } = await run({}, { args: { beforeSubmit } });
+    expect(error).toMatchObject({ runLevel: true, switchChanged: true });
+    expect(w.placed).toBe(0);
+  }
+});
+
 test('dry run never clicks Place order and removes only our row', async () => {
   const { w, result } = await run({}, { env: { ...ENV, SITEONE_BOT_DRY_RUN: 'true' }, args: { poNumber: 'PO-5' } });
   expect(result).toMatchObject({ dryRun: true, amountCents: 11040, externalOrderNumber: null });

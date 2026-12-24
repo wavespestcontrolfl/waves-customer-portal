@@ -17,6 +17,7 @@ jest.mock('../services/procurement/order-dispatch', () => ({
 const { raiseAdminAlert } = require('../services/admin-alert-compose');
 const techCart = require('../services/procurement/tech-cart');
 const { buildOrderCart } = require('../services/procurement/order-cart');
+const { dispatchCartOrders } = require('../services/procurement/cart-order-dispatch');
 
 jest.setTimeout(60000);
 const SKIP = !process.env.DATABASE_URL;
@@ -53,7 +54,7 @@ const SKIP = !process.env.DATABASE_URL;
   test('inside the limit it goes to the order robot, with the store and the most it may cost', async () => {
     const id = await put(100, { containers: 2 });
     expect(await order(id)).toEqual({ state: 'approved', why: null });
-    expect(await row(id)).toMatchObject({ source: 'cart_order', status: 'open', metadata: { vendorId: auto, technicianId: tech, cart: { state: 'approved', cents: 20000, maxCents: 24000, by: tech } } });
+    expect(await row(id)).toMatchObject({ source: 'cart_order', status: 'open', metadata: { vendorId: auto, technicianId: tech, cart: { state: 'approved', cents: 20000, maxCents: 23000, by: tech } } });
     expect(raiseAdminAlert).not.toHaveBeenCalled();
     expect(await techCart.readTechCart({ techId: tech })).toMatchObject({ lines: [{ requestId: id, state: 'approved' }] });
     expect(await spentBy(tech)).toBe(20000);
@@ -74,10 +75,10 @@ const SKIP = !process.env.DATABASE_URL;
     const first = await put(300);
     await order(first);
     expect(await spentBy(tech)).toBe(30000);
-    const second = await put(150);
-    expect((await techCart.readTechCart({ techId: tech })).lines.find((l) => l.requestId === second).why).toBe('over_limit'); // 360 + 150
+    const second = await put(160);
+    expect((await techCart.readTechCart({ techId: tech })).lines.find((l) => l.requestId === second).why).toBe('over_limit'); // 345 + 160
     await mockTrx('vendor_orders').insert({ restock_request_id: first, vendor_id: auto, adapter: 'siteone', status: 'placed', amount_cents: 32100, placed_at: new Date() });
-    expect((await order(second)).state).toBe('approved'); // 321 + 150
+    expect((await order(second)).state).toBe('approved'); // 321 + 160
     expect((await row(second)).metadata.cart.maxCents).toBe(17900);
   });
 
@@ -213,8 +214,8 @@ const SKIP = !process.env.DATABASE_URL;
     const gates = ['GATE_AUTO_ORDER', 'GATE_AUTO_ORDER_SITEONE'];
     beforeEach(() => gates.forEach((gate) => { process.env[gate] = 'true'; }));
     afterEach(() => gates.forEach((gate) => { delete process.env[gate]; }));
-    const checkout = async (totalCents, { before = async () => {}, using = env, adapter = {}, now } = {}) => {
-      const { dispatchRestockOrder, _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
+    const checkout = async (totalCents, { before = async () => {}, using = env, now } = {}) => {
+      const { _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
       const siteOne = (await mockTrx('vendors').select('id', 'name', 'code')).find((vendor) => adapterKeyFor(vendor) === 'siteone');
       mockStores.add(siteOne.id);
       const id = await put(100, { store: siteOne.id, containers: 2 });
@@ -222,13 +223,13 @@ const SKIP = !process.env.DATABASE_URL;
       await order(id);
       await before(id);
       const notify = jest.fn(async () => ({ id: randomUUID() }));
-      const place = jest.fn(async ({ quantity, beforeSubmit }) => {
-        const verdict = await beforeSubmit(totalCents);
-        if (!verdict.ok) throw Object.assign(new Error(verdict.message), { refuse: verdict.reason });
-        return { externalOrderNumber: 'TEST-1', amountCents: totalCents, evidence: { quantity } };
+      const place = jest.fn(async ({ beforeSubmit }) => {
+        const verdict = await beforeSubmit(totalCents, 'final claim check');
+        if (!verdict.ok) throw Object.assign(new Error(verdict.message), { refuse: verdict.reason, clicked: false });
+        return { externalOrderNumber: 'TEST-1', amountCents: totalCents, evidence: {} };
       });
-      const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place, ...adapter } };
-      const result = await dispatchRestockOrder(id, { conn: mockTrx, adapters, env: using, notify, ...(now ? { now } : {}) });
+      const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } };
+      const [result] = await dispatchCartOrders({ conn: mockTrx, registry: adapters, env: using, notify, onlyAdapters: ['siteone'], ...(now ? { clock: () => now } : {}) });
       return { id, place, notify, result, ledger: await mockTrx('vendor_orders').where({ restock_request_id: id }).first() };
     };
 
@@ -236,21 +237,21 @@ const SKIP = !process.env.DATABASE_URL;
       const { id, place, result, ledger } = await checkout(21400);
       expect(result.status).toBe('placed');
       expect(place).toHaveBeenCalledTimes(1);
-      expect(place.mock.calls[0][0]).toMatchObject({ vendorSku: 'SKU1', quantity: 2 });
+      expect(place.mock.calls[0][0]).toMatchObject({ lines: [{ vendorSku: 'SKU1', quantity: 2 }] });
       expect(ledger).toMatchObject({ status: 'placed', external_order_number: 'TEST-1', amount_cents: 21400 });
       expect((await row(id)).status).toBe('ordered');
       expect(await spentBy(tech)).toBe(21400);
     });
 
     test('a store whose total only comes from a past order never gets a cart line', async () => {
-      const { dispatchRestockOrder, _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
+      const { _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
       const siteOne = (await mockTrx('vendors').select('id', 'name', 'code')).find((vendor) => adapterKeyFor(vendor) === 'siteone');
       mockStores.add(siteOne.id);
       const id = await put(100, { store: siteOne.id });
       await order(id);
       const place = jest.fn();
       const adapters = { siteone: { key: 'siteone', configured: () => true, bindingQuote: jest.fn(), place } };
-      await dispatchRestockOrder(id, { conn: mockTrx, adapters, env, notify: jest.fn(async () => ({ id: randomUUID() })) });
+      expect(await dispatchCartOrders({ conn: mockTrx, registry: adapters, env, onlyAdapters: ['siteone'] })).toMatchObject([{ status: 'returned', reason: 'vendor_gated' }]);
       expect(place).not.toHaveBeenCalled();
       expect(adapters.siteone.bindingQuote).not.toHaveBeenCalled();
       expect(await mockTrx('vendor_orders').where({ restock_request_id: id })).toEqual([]);
@@ -270,22 +271,45 @@ const SKIP = !process.env.DATABASE_URL;
       expect(place).toHaveBeenCalledTimes(1);
     });
 
-    test('switched off, or the Mac not running for 30 hours: the office is told to order it', async () => {
+    test('switched off, too late, or above what was approved: nothing is bought, it is back in their cart, and the week is free again', async () => {
       const off = await checkout(21400, { using: { ...env, GATE_TECH_CART_ORDERS: 'false' } });
-      expect(off.result).toMatchObject({ skipped: 'vendor_gated', belled: true });
-      const mac = await checkout(21400, { adapter: { remoteRunner: true }, now: new Date(Date.now() + 31 * 3600 * 1000) });
-      expect(mac.result).toMatchObject({ skipped: 'remote_runner', macHandedOff: true, belled: true });
-      for (const { place, notify } of [off, mac]) {
-        expect(place).not.toHaveBeenCalled();
-        expect(notify).toHaveBeenCalledTimes(1);
+      const late = await checkout(21400, { now: new Date(Date.now() + 3 * 3600 * 1000) });
+      const over = await checkout(24100);
+      expect([off, late, over].map(({ result }) => result.reason)).toEqual(['vendor_gated', 'approval_expired', 'over_approved']);
+      expect([off, late, over].map(({ place }) => place.mock.calls.length)).toEqual([0, 0, 1]);
+      for (const { id, ledger, notify } of [off, late, over]) {
+        expect(ledger).toBeUndefined();
+        expect(notify).not.toHaveBeenCalled();
+        expect(await row(id)).toMatchObject({ source: 'tech_cart', status: 'open' });
       }
+      expect(await spentBy(tech)).toBeUndefined();
     });
 
-    test('checkout above what was approved places nothing and goes to the office', async () => {
-      const { id, ledger } = await checkout(24100);
-      expect(ledger).toMatchObject({ status: 'needs_review', placed_at: null });
-      expect(ledger.error).toContain('over_per_order_cap');
-      expect((await row(id)).status).toBe('open');
+    test('what was asked for at two branches is two store orders, even when it is approved in one tap', async () => {
+      const ids = [await put(300), await put(250)];
+      await order(...ids);
+      for (const [i, branchStoreId] of ['238', '9'].entries()) {
+        await mockTrx('product_restock_requests').where({ id: ids[i] }).update({ metadata: JSON.stringify({ ...(await row(ids[i])).metadata, branchStoreId }) });
+      }
+      expect(await techCart.decideCart({ requestIds: ids, approve: true, adminId: other })).toEqual({ state: 'approved', byPortal: true });
+      const orders = (await Promise.all(ids.map(row))).map((r) => r.metadata.cart.order);
+      expect(orders.map((o) => o.count)).toEqual([1, 1]);
+      expect(orders[0].id).not.toBe(orders[1].id);
+    });
+
+    test('the most products one order can hold is counted per branch, not over the whole approval', async () => {
+      const ids = [];
+      for (const branchStoreId of ['238', '9']) {
+        const own = [];
+        for (let i = 0; i < 11; i += 1) own.push(await put(50));
+        await order(...own);
+        for (const id of own) await mockTrx('product_restock_requests').where({ id }).update({ metadata: JSON.stringify({ ...(await row(id)).metadata, branchStoreId }) });
+        ids.push(...own);
+      }
+      expect(await techCart.decideCart({ requestIds: ids, approve: true, adminId: other })).toEqual({ state: 'approved', byPortal: true });
+      const tooMany = [];
+      for (let i = 0; i < 21; i += 1) tooMany.push(await put(50));
+      await expect(order(...tooMany)).rejects.toMatchObject({ code: 'too_many' }); // told at the Ask, not after the office approved
     });
   });
 });
