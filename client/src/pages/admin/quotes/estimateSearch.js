@@ -6,7 +6,7 @@ import { etDateString } from "../../../lib/timezone";
 // ("oldest") out of what was typed; every other word is matched as text. It replaces the list buttons, Date and Sort
 // (docs/design/decisions/2026-12-24-estimates-lists-are-typed.md).
 
-// [list, the words a link or a Quote totals tile puts in the box, what else finds it]. The first match wins.
+// [list, the words a link or a row of the Open chart puts in the box, what else finds it]. The first match wins.
 const LISTS = [
   ["call_today", "Call today", /\b(calls? today|today s calls|calls? list|to call)\b/],
   ["follow_up_overdue", "Follow-up overdue", /\bfollow ?ups?( overdue)?\b/],

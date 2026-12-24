@@ -27,12 +27,22 @@ function useDraw(active) {
   return [ref, draw];
 }
 
+// A row that opens its list is one button; any other row is just the bar.
+function RowBox({ onPick, children }) {
+  if (!onPick) return children;
+  return <button type="button" onClick={onPick} className="block min-h-11 w-full rounded-md text-left hover:bg-[var(--surface-hover)] u-focus-ring">{children}</button>;
+}
+
 function Rows({ rows, label, whole }) {
   const top = whole ?? Math.max(...rows.map((row) => row.amount));
   return (
     <ul className="m-0 list-none space-y-3 p-0" aria-label={label}>
       {rows.map((row) => (
-        <BarRow as="li" key={row.key} thick label={row.label} value={row.value} color={row.color || CHART_BAR} share={top > 0 ? (row.amount / top) * 100 : 0} />
+        <li key={row.key}>
+          <RowBox onPick={row.onPick}>
+            <BarRow as="span" thick label={row.label} value={row.value} color={row.color || CHART_BAR} share={top > 0 ? (row.amount / top) * 100 : 0} />
+          </RowBox>
+        </li>
       ))}
     </ul>
   );
@@ -97,7 +107,7 @@ export default function SliderCard({ title, slides }) {
       <CardTitle className="px-4 pt-4 !text-16">{title}</CardTitle>
       {slides.length > 1 && (
         <Tabs value={slides[at].name} onValueChange={pick} className="px-4">
-          <TabList aria-label={`${title} charts`}>{slides.map((slide) => <Tab key={slide.name} value={slide.name}>{slide.name}</Tab>)}</TabList>
+          <TabList scrollable={slides.length > 4} aria-label={`${title} charts`}>{slides.map((slide) => <Tab key={slide.name} value={slide.name}>{slide.name}</Tab>)}</TabList>
         </Tabs>
       )}
       <div ref={track} className="waves-slides" onScroll={follow} onPointerDown={release} onWheel={release}>
