@@ -49,7 +49,7 @@
   .c360-directory-page section[aria-label="Customers controls"] > .ui-field .ui-control { width: 100%; }
 }
 
-/* The next visit as a calendar page: a blue binding, the month, then the day. 32px tall, like the score ring and the shield as drawn. */
+/* The next visit as a yellow calendar page with blue writing: a blue binding, the month, then the day. 32px tall, like the score ring and the shield as drawn. */
 .directory-date {
   display: inline-flex;
   flex-direction: column;
@@ -60,11 +60,11 @@
   height: 32px;
   margin-left: 2px;
   padding: 1px 3px 0;
-  border: 1px solid var(--border-default);
-  border-top: 4px solid var(--waves-ocean);
+  border: 1px solid var(--waves-gold-ink);
+  border-top: 4px solid var(--waves-gold-ink);
   border-radius: 6px;
-  background: var(--surface-primary);
-  color: var(--text-primary);
+  background: var(--waves-gold);
+  color: var(--waves-gold-ink);
   font-size: 14px;
   line-height: 12.5px;
 }
