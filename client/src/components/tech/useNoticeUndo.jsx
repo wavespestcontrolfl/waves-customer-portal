@@ -13,13 +13,11 @@ const nameOn = (n) => n.visits?.[0]?.customerName || n.payload?.customer_full_na
  */
 export default function useNoticeUndo({ active, setActive, seenIds, post, refresh }) {
   const [cleared, setCleared] = useState(null); // { id, text }
-  const [failed, setFailed] = useState(false);
   const before = useRef([]);
   const closed = useRef(new Set());
   const closing = useRef(null); // the last X still on its way: Undo waits for it, or the close would land after it
 
   const show = useCallback((n, how = '') => {
-    setFailed(false);
     setCleared({ id: n.id, text: `Cleared${nameOn(n) ? `: ${nameOn(n)}` : ''}${how}` });
   }, []);
 
@@ -50,21 +48,24 @@ export default function useNoticeUndo({ active, setActive, seenIds, post, refres
   }, [show, setActive, seenIds, post]);
 
   const undo = async () => {
+    const { id } = cleared;
+    // Another card may have closed meanwhile: its line stays.
+    const settle = (line) => setCleared((now) => (now?.id === id ? line : now));
     try {
       await closing.current;
-      await post(`/api/tech/notifications/${cleared.id}/restore`);
-      closed.current.delete(cleared.id);
-      seenIds.current.delete(cleared.id);
-      setCleared(null);
+      await post(`/api/tech/notifications/${id}/restore`);
+      closed.current.delete(id);
+      seenIds.current.delete(id);
+      settle(null);
       refresh();
     } catch {
-      setFailed(true);
+      settle({ id, text: 'Couldn\u2019t undo that. Try again.' });
     }
   };
 
   const undoBar = cleared && (
     <div role="status" className="tf-notice-undo">
-      <span>{failed ? 'Couldn\u2019t undo that. Try again.' : cleared.text}</span>
+      <span>{cleared.text}</span>
       <button type="button" onClick={undo}>Undo</button>
     </div>
   );

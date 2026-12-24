@@ -108,6 +108,23 @@ describe('TechNoticeFeed — tech line text card', () => {
     expect(restores()).toHaveLength(1);
   });
 
+  it.each([[true, 'lands'], [false, 'fails']])('a card closed while another one\'s Undo is on its way keeps its own line when that Undo lands: %s (%s)', async (ok) => {
+    const second = { ...TEXT, id: 'n-other', payload: { ...TEXT.payload, customer_name: 'Sam Ortiz', from: '+19415550177' } };
+    stubFeed([TEXT, second]);
+    const served = global.fetch;
+    let answer;
+    vi.stubGlobal('fetch', vi.fn((url, init) => (String(url).endsWith('/restore')
+      ? new Promise((resolve) => { answer = () => resolve({ ok, status: ok ? 200 : 500, json: async () => ({}) }); }) : served(url, init))));
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Dismiss' }))[0]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Undo' })); });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    const line = screen.getByText(/^Cleared: /).textContent;
+    await act(async () => { answer(); });
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+
   // Reply (C17): the server names the visit (reply_visit_id) only for the tech's own visit when
   // the phone on file texted; Reply sends from the tech's own line through POST /tech/line/sms.
   const LINE = { line: { number: '+19413529161', formatted: '(941) 352-9161', label: 'Tech line' } };
