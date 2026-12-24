@@ -6885,8 +6885,9 @@ function priceDeadAnimalRemoval(options = {}) {
   const tier = normalizeDeadAnimalTier(options.tier);
   const withSanitation = wantsLightSanitation(options.sanitation);
   const base = {
-    service: withSanitation ? 'rodent_dead_animal_sanitation' : 'rodent_dead_animal_removal',
-    name: withSanitation ? 'Dead Rodent Removal & Sanitation' : 'Dead Rodent Removal',
+    ...(withSanitation
+      ? { service: 'rodent_dead_animal_sanitation', name: 'Dead Rodent Removal & Sanitation' }
+      : { service: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal' }),
     tier,
     oneTime: true,
   };

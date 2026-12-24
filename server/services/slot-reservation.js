@@ -32,7 +32,7 @@
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const db = require('../models/db');
 const logger = require('./logger');
-const { deadRodentKeyForText } = require('./pricing-engine/dead-rodent-lines');
+const { DEAD_RODENT_NAMES, deadRodentKeyForText } = require('./pricing-engine/dead-rodent-lines');
 const { assertAssignableTechnician, shiftExcluding, NOT_ASSIGNABLE } = require('./technician-eligibility');
 const estimateSlotAvailability = require('./estimate-slot-availability');
 const { addETDays, etDateString } = require('../utils/datetime-et');
@@ -414,8 +414,7 @@ function canonicalServiceTypeForProfile(serviceProfile = {}, fallback = 'Estimat
   if (key === 'rodent_trapping') return 'Rodent Trapping Service';
   if (key === 'rodent_exclusion') return 'Rodent Exclusion Service';
   if (key === 'rodent_sanitation') return 'Rodent Sanitation Service';
-  if (key === 'rodent_dead_animal_removal') return 'Dead Rodent Removal';
-  if (key === 'rodent_dead_animal_sanitation') return 'Dead Rodent Removal & Sanitation';
+  if (DEAD_RODENT_NAMES[key]) return DEAD_RODENT_NAMES[key];
   if (key === 'rodent_bait') return 'Rodent Bait';
   return cappedServiceType(fallback);
 }
