@@ -92,6 +92,42 @@ maybeDescribe('admin bell inbox (live Postgres)', () => {
     expect((await listed()).map((n) => [n.id, n.read_at])).toEqual([[first.id, null]]);
   });
 
+  test('reading the customer\'s thread clears an alert whose Later is over, and never one still put off', async () => {
+    const customerId = randomUUID();
+    const text = (sid) => put({ category: 'inbound_sms', link: `/admin/communications?thread=${customerId}`, metadata: { payload: { twilioSid: sid } } });
+    const over = await text('SM-over');
+    const waiting = await text('SM-waiting');
+    await putOff(over.id);
+    await putOff(waiting.id);
+    await due(over.id);
+    expect(inbox.isUnread(...Object.values(await db('notifications').where({ id: over.id }).first('read_at', 'metadata')))).toBe(true);
+    expect(await service.markInboundSmsReadAdmin({ customerId, role: 'admin' })).toBe(1);
+    expect((await shown(over.id)).read_at).not.toBeNull();
+    expect(await shown(waiting.id)).toBeUndefined();
+  });
+
+  test('a quiet refresh that read the row before Later (or Undo) and writes after keeps both; a ring ends the Later', async () => {
+    const row = await put({ metadata: { area: 'Comms', count: 1 } });
+    const { quietMetadata, KEEP_DB_HOLD_SQL } = service._private;
+    const stale = (await get(row.id)).metadata;
+    let refresh;
+    // The person's write holds the row; the refresh waits on it with what it read before.
+    await db.transaction(async (trx) => {
+      await trx('notifications').where({ id: row.id }).forUpdate().first('id');
+      refresh = db('notifications').where({ id: row.id }).update({ metadata: quietMetadata(db, { ...stale, count: 2 }) }).then((n) => n);
+      await new Promise((resolve) => { setTimeout(resolve, 150); });
+      const at = new Date();
+      await trx('notifications').where({ id: row.id }).update({ read_at: at, metadata: trx.raw('metadata || ?::jsonb', [JSON.stringify({ laterFrom: at.toISOString(), laterUntil: '2099-01-01T00:00:00.000Z', keptOpenAt: 'K' })]) });
+    });
+    expect(await refresh).toBe(1);
+    expect((await get(row.id)).metadata).toMatchObject({ count: 2, laterUntil: '2099-01-01T00:00:00.000Z', keptOpenAt: 'K' });
+    expect(await shown(row.id)).toBeUndefined();
+    await db('notifications').where({ id: row.id }).update({ metadata: db.raw(KEEP_DB_HOLD_SQL, [JSON.stringify(stale), true]) });
+    const { metadata } = await get(row.id);
+    expect(metadata).toMatchObject({ count: 1, keptOpenAt: 'K' });
+    expect(metadata).not.toHaveProperty('laterUntil');
+  });
+
   test('Later refuses a row that changed since it was shown and a closed one; Undo returns it now, once', async () => {
     const row = await put();
     const { version } = await shown(row.id);

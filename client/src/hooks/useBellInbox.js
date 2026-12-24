@@ -36,6 +36,8 @@ function useGroupRows() {
       // A quiet read covers every row on screen, as the bell's own list does; the next page is always 30.
       const page = await send(`?limit=${before ? 30 : Math.max(30, shown.current)}&group=${name}${before ? `&before=${encodeURIComponent(before)}` : ''}`);
       if (seq !== listSeq.current) return;
+      // A text being written on a row holds a quiet read that was already on its way: the rows stay as they are.
+      if (!before && shown.current && isBellTextOpen()) { setFiltered((was) => ({ ...was, state: 'ready' })); return; }
       setFiltered((was) => {
         const kept = before ? was.rows : [];
         const ids = new Set(kept.map((n) => n.id));

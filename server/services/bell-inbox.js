@@ -18,7 +18,12 @@ const { addETDays, etDateString, etParts, parseETDateTime } = require('../utils/
 
 const LATER_READ_SQL = "(read_at = (metadata->>'laterFrom')::timestamptz)";
 const LATER_SQL = `COALESCE(${LATER_READ_SQL} AND (metadata->>'laterUntil')::timestamptz > now(), false)`;
-const UNREAD_SQL = `(read_at IS NULL OR COALESCE(${LATER_READ_SQL} AND (metadata->>'laterUntil')::timestamptz <= now(), false))`;
+// Every reader of "unread" on an admin row uses this, never a bare read_at IS NULL. `t`: the table's name or alias and a dot.
+const unreadSql = (t = '') => `(${t}read_at IS NULL OR COALESCE(${t}read_at = (${t}metadata->>'laterFrom')::timestamptz AND (${t}metadata->>'laterUntil')::timestamptz <= now(), false))`;
+const UNREAD_SQL = unreadSql();
+/** The same for a row already loaded (`meta`: its parsed metadata). */
+const isUnread = (readAt, meta, now = new Date()) => !readAt
+  || (new Date(readAt).getTime() === new Date(meta?.laterFrom || NaN).getTime() && new Date(meta.laterUntil) <= now);
 
 // Estimates sit with Money. Inventory, Content and System alerts are under All only.
 const GROUPS = {
@@ -112,4 +117,4 @@ function contactSinceReopen(contact, meta) {
   };
 }
 
-module.exports = { LATER_READ_SQL, LATER_SQL, UNREAD_SQL, CONTACT_CLOSE_SQL, CALLER_REACHED, inGroup, groupCounts, laterTime, putLater, bringBack, lastCleared, contactSinceReopen };
+module.exports = { LATER_READ_SQL, LATER_SQL, UNREAD_SQL, unreadSql, isUnread, CONTACT_CLOSE_SQL, CALLER_REACHED, inGroup, groupCounts, laterTime, putLater, bringBack, lastCleared, contactSinceReopen };

@@ -349,7 +349,7 @@ async function dismissLiveAlerts(adminUserId, alertIdFilter = null) {
     try {
       await db('notifications')
         .where({ recipient_type: 'admin', category: 'alert' })
-        .whereNull('read_at')
+        .whereRaw(bellInbox.UNREAD_SQL)
         .whereRaw("metadata->>'triggerKey' = ?", ['dashboard_alert'])
         .whereRaw("metadata->'payload'->>'alertId' = ?", [a.id])
         .update({ read_at: new Date() });

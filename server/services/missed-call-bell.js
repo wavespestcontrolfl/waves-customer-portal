@@ -14,7 +14,7 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { CALLER_REACHED } = require('./bell-inbox');
+const { CALLER_REACHED, unreadSql } = require('./bell-inbox');
 const { isSentinelPhone, PHONE_SENTINELS } = require('./external-phone');
 const { whereNotBlockedCall, phoneKeySql } = require('../middleware/spam-block');
 const { whereNotSandboxCall, isInternalCallSource } = require('./voice-agent/relay-protocol');
@@ -1301,7 +1301,7 @@ function openMissedCallBells(since = new Date(Date.now() - RETIRE_WINDOW_MS)) {
  */
 function callsStillMissed({ customerIds, since, until, callLogId = null }) {
   return openMissedCallBells(since)
-    .where('notifications.created_at', '<=', until).whereNull('notifications.read_at')
+    .where('notifications.created_at', '<=', until).whereRaw(unreadSql('notifications.'))
     .whereIn('call_log.customer_id', customerIds)
     .modify((q) => { if (callLogId) q.where('call_log.id', callLogId); })
     .whereRaw(CALLED_BACK_DEFER_SQL).modify(whereNoVisitUnderway)

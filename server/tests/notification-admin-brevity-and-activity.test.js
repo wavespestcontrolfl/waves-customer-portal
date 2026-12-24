@@ -76,7 +76,7 @@ jest.mock('../models/db', () => {
   };
   const fn = jest.fn((table) => builder(table));
   fn.raw = jest.fn((sql) => sql);
-  fn.transaction = async (cb) => { const trx = jest.fn((table) => builder(table)); trx.raw = jest.fn((sql, bindings) => (String(sql).includes('jsonb_exists') ? bindings[0] : undefined)); return cb(trx); };
+  fn.transaction = async (cb) => { const trx = jest.fn((table) => builder(table)); trx.raw = jest.fn((sql, bindings) => (String(sql).includes('jsonb_each') ? bindings[0] : undefined)); return cb(trx); };
   return fn;
 });
 

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 // The bell as an inbox (owner 2026-12-24): filters, Later, and "Cleared" with Undo (hooks/useBellInbox.js).
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import NotificationBell from '../NotificationBell';
+import { holdBellText } from '../../lib/adminBellText';
 
 const answer = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const row = (id, title, over = {}) => ({ id, category: 'billing', title, body: `${title} body`, link: '/admin/invoices', created_at: new Date().toISOString(), read_at: null, version: `v-${id}`, metadata: {}, ...over });
@@ -72,6 +73,24 @@ it('a quiet refresh keeps every page a filter has loaded', async () => {
   // Another filter starts at its first page.
   fireEvent.click(tab(/Visits/));
   await waitFor(() => expect(did('GET', '?limit=30&group=visits')).not.toHaveLength(0));
+});
+
+it('a refresh already on its way waits for a text being written on a filtered row', async () => {
+  inbox.cleared = cleared;
+  await show();
+  await waitFor(() => tab(/Money/));
+  fireEvent.click(tab(/Money/));
+  await waitFor(() => expect(screen.queryByText('Alert one')).toBeNull());
+  await screen.findByText('Alert two');
+  const served = global.fetch;
+  let land;
+  global.fetch = vi.fn((url, init) => (String(url).includes('group=money') ? new Promise((resolve) => { land = () => resolve(answer({ notifications: [], next: null })); }) : served(url, init)));
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+  await waitFor(() => expect(land).toBeDefined());
+  const release = holdBellText();
+  await act(async () => { land(); });
+  release();
+  expect(screen.getByText('Alert two')).toBeInTheDocument();
 });
 
 it('says a filter did not load, and tries again', async () => {

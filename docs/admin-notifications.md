@@ -471,6 +471,9 @@ customer's message by this rule.
   8 AM the next day. The row stays open work. `read_at` is set to `metadata.laterFrom`, and the row is hidden only while the two are
   equal, so any writer that rings it again (a customer's next text on the same row) clears `read_at` and brings it back at once. When
   `metadata.laterUntil` passes it is listed and counted unread again. No push is sent then, and nothing runs on a timer.
+  "Unread" on an admin row is always `UNREAD_SQL` / `unreadSql(alias)` / `isUnread` (bell-inbox.js), never a bare `read_at IS
+  NULL`; a quiet rewrite of a row's whole metadata goes through `quietMetadata` (notification-service.js), which keeps the
+  row's own Later and Undo stamps.
 - **Cleared, with Undo.** One line for the row that closed last in the past 10 minutes: this person's own Done, "Text sent" or
   "Estimate sent", or a close by a person's contact with the customer (`metadata.retired.undo`, and a returned missed call). A
   button's own work and a follow-up promise are never offered. Undo is the reopen; it ends the row's Later, stamps `metadata.keptOpenAt`, and only

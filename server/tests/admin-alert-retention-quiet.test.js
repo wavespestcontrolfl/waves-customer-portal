@@ -203,9 +203,9 @@ describe('the Reopen hold', () => {
     expect(mergeRefreshMetadata(held, { dedupeKey: 'k' }, false).quietHoldFrom).toBe(held.quietHoldFrom);
   });
 
-  test('the refresh write keeps the DATABASE row\'s hold in SQL, with jsonb_exists and never a bare ? operator', () => {
-    expect(KEEP_DB_HOLD_SQL).toContain("jsonb_exists(metadata, 'quietHoldFrom')");
-    expect(KEEP_DB_HOLD_SQL).toContain("metadata -> 'quietHoldFrom'");
+  test('the refresh write keeps the DATABASE row\'s hold in SQL, and never a bare ? operator', () => {
+    // What it keeps, against a real row and a write that waited on it: bell-inbox-postgres.test.js.
+    for (const key of ['quietHoldFrom', 'laterFrom', 'laterUntil', 'keptOpenAt']) expect(KEEP_DB_HOLD_SQL.split(`'${key}'`)).toHaveLength(3);
     // Two bindings only: the merged JSON and whether the refresh rang. A third ? would be a knex binding.
     expect(KEEP_DB_HOLD_SQL.match(/\?/g)).toHaveLength(2);
   });
