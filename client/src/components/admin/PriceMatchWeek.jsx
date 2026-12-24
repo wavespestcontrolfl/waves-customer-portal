@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
 import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader } from "../ui";
+import PriceMatchSearch from "./PriceMatchSearch";
 
 const money = (value) => `$${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const dollars = (value) => `$${Math.round(Number(value)).toLocaleString("en-US")}`;
@@ -195,7 +196,7 @@ function WeekSections({ week, act }) {
   );
 }
 
-/** The top of the Price Match page: what to do this week, what went up, and the owner's list for Mark. */
+/** The top of the Price Match page: the search, what to do this week, what went up, and the owner's list for Mark. */
 export default function PriceMatchWeek() {
   const [week, setWeek] = useState(null);
   const [error, setError] = useState(null);
@@ -215,10 +216,12 @@ export default function PriceMatchWeek() {
   const decide = useCallback(async (choice) => {
     setBusy(true);
     try {
-      await adminFetch("/admin/price-match/list", { method: "POST", body: JSON.stringify(choice) });
+      const { item } = await adminFetch("/admin/price-match/list", { method: "POST", body: JSON.stringify(choice) });
       await load();
+      return item;
     } catch (err) {
       setError(err.message || "Could not save that. Try again.");
+      return null;
     } finally {
       setBusy(false);
     }
@@ -226,6 +229,7 @@ export default function PriceMatchWeek() {
 
   return (
     <div className="mb-6">
+      <PriceMatchSearch list={week && { rows: week.myList, decide, busy }} />
       {error && <ActionFeedback error onRetry={busy ? undefined : load} className="mb-4">{error}</ActionFeedback>}
       {week && <WeekSections week={week} act={{ decide, busy }} />}
       {!week && !error && <p role="status" className="text-ui-body text-ink-secondary">Loading…</p>}

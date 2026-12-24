@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 // "Find a better price" (owner plan 2026-12-23): the prices we hold for one product and its approved generics, per ounce with
-// delivery counted. It asks no store and changes nothing.
+// delivery counted. It asks no store; the one thing it can do is put the item on the owner's list for Mark.
 import { useRef, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
 import { safeExternalHref } from "../../pages/admin/inventoryCompactHelpers";
@@ -31,7 +31,19 @@ function caution({ generic, approvedOn, action, seller }) {
   return seller ? `Sold by ${seller}, not by the store itself. Check it first.` : null;
 }
 
-function Offer({ offer, best }) {
+// The list below is the truth: an item taken off it there can be added again.
+function AskMark({ ask, list }) {
+  const [savedId, setSavedId] = useState(ask.listId);
+  const { offerId, listId, ...choice } = ask;
+  if (list.rows.some((row) => row.id === savedId)) return <Quiet>On your list for Mark</Quiet>;
+  const add = async () => {
+    const saved = await list.decide({ ...choice, status: "open" });
+    if (saved) setSavedId(saved.id);
+  };
+  return <Button variant="primary" className="mt-2" disabled={list.busy} onClick={add}>Add to my list for Mark</Button>;
+}
+
+function Offer({ offer, best, ask, list }) {
   const href = safeExternalHref(offer.url);
   const note = caution(offer);
   const each = offer.rate ? `, ${money(offer.rate)} ${offer.per === "oz" ? "an oz" : "each"}` : "";
@@ -48,11 +60,12 @@ function Offer({ offer, best }) {
       {offer.generic && offer.approvedOn && <Quiet>Generic, same ingredient as {offer.brand}. You approved it {day(offer.approvedOn)}.</Quiet>}
       {note && <Quiet>{note}</Quiet>}
       {href && <a className="inline-flex min-h-11 items-center text-ui-body text-zinc-900 underline underline-offset-2" href={href} target="_blank" rel="noopener noreferrer">Open at {offer.store}</a>}
+      {ask && list && <div><AskMark ask={ask} list={list} /></div>}
     </li>
   );
 }
 
-function Result({ result: { product, offers, best, paid } }) {
+function Result({ result: { product, offers, best, paid, ask }, list }) {
   const onlyGenerics = offers.length > 0 && offers.every((offer) => offer.generic) && !product.genericOf.length;
   return (
     <Card className="min-w-0 overflow-hidden">
@@ -65,7 +78,7 @@ function Result({ result: { product, offers, best, paid } }) {
         {onlyGenerics && <Quiet>No other current price on file for {product.name} itself</Quiet>}
         {offers.length > 0 && !best && <Quiet>No clear best price yet. See the note on each one.</Quiet>}
       </CardBody>
-      {offers.length > 0 && <ul className="m-0 list-none p-0" aria-label="Prices">{offers.map((offer) => <Offer key={offer.id} offer={offer} best={offer.id === best} />)}</ul>}
+      {offers.length > 0 && <ul className="m-0 list-none p-0" aria-label="Prices">{offers.map((offer) => <Offer key={offer.id} offer={offer} best={offer.id === best} ask={ask?.offerId === offer.id ? ask : null} list={list} />)}</ul>}
     </Card>
   );
 }
@@ -88,7 +101,7 @@ function Matches({ matches, result, onPick }) {
   );
 }
 
-export default function PriceMatchSearch() {
+export default function PriceMatchSearch({ list }) {
   const [typed, setTyped] = useState("");
   const [found, setFound] = useState(null);
   const [error, setError] = useState(null);
@@ -127,7 +140,7 @@ export default function PriceMatchSearch() {
         <Button type="submit" variant="primary" disabled={busy || typed.trim().length < 2}>{busy ? "Looking…" : "Find"}</Button>
       </form>
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      {found?.result && <Result result={found.result} />}
+      {found?.result && <Result key={found.result.product.id} result={found.result} list={list} />}
       {found && <Matches matches={found.matches} result={found.result} onPick={pick} />}
     </section>
   );
