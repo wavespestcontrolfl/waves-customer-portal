@@ -53,9 +53,10 @@ function SpokenRow({ alert, busy, onMark }) {
       <div className="text-ink-secondary">{formatETTime(alert.at)} · {OUTCOME[alert.outcome] || alert.outcome}</div>
       {linesOf(alert.items).map((line) => <div key={line} className="[overflow-wrap:anywhere]">{line}</div>)}
       {alert.outcome === "spoken" && (
-        <Button size="sm" variant="secondary" aria-pressed={alert.notUseful} disabled={busy} className="mt-2" onClick={() => onMark(alert)}>
-          {alert.notUseful ? "Marked not useful" : "Not useful"}
-        </Button>
+        <div className="mt-2 flex items-center gap-3">
+          {alert.notUseful && <span>Marked not useful</span>}
+          <Button variant="primary" disabled={busy} onClick={() => onMark(alert)}>{alert.notUseful ? "Undo" : "Not useful"}</Button>
+        </div>
       )}
     </li>
   );

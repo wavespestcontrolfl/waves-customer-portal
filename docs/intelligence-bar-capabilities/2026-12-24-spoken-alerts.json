@@ -4,7 +4,7 @@
     "module": "SpokenAlertsCard.jsx",
     "ui": {
       "file": "client/src/components/admin/SpokenAlertsCard.jsx",
-      "line": 100,
+      "line": 101,
       "handler": "mark"
     },
     "operation": {
@@ -28,7 +28,7 @@
     "module": "SpokenAlertsCard.jsx",
     "ui": {
       "file": "client/src/components/admin/SpokenAlertsCard.jsx",
-      "line": 98,
+      "line": 99,
       "handler": "turn"
     },
     "operation": {
@@ -76,7 +76,7 @@
     "module": "SpokenAlertsCard.jsx",
     "ui": {
       "file": "client/src/components/admin/SpokenAlertsCard.jsx",
-      "line": 69,
+      "line": 70,
       "handler": "SpokenAlertsCard"
     },
     "operation": {

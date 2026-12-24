@@ -51,7 +51,8 @@ it('lists today, and saves the switch and Not useful', async () => {
   expect(adminFetch).toHaveBeenCalledWith('/admin/push/spoken', { method: 'PUT', body: { on: true } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Not useful' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Not useful' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Marked not useful' })).toHaveAttribute('aria-pressed', 'true'));
+  expect(await screen.findByText('Marked not useful')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
   expect(adminFetch).toHaveBeenCalledWith(`/admin/push/spoken/${ALERT.id}/not-useful`, { method: 'PUT', body: { notUseful: true } });
 });
 
@@ -78,7 +79,7 @@ it('saved, but the list does not load again: the switch shows what was saved, an
   fireEvent.click(toggle);
   await waitFor(() => expect(screen.getByRole('switch')).toBeChecked());
   fireEvent.click(await screen.findByRole('button', { name: 'Not useful' }));
-  expect(await screen.findByRole('button', { name: 'Marked not useful' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Undo' })).toBeInTheDocument();
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
