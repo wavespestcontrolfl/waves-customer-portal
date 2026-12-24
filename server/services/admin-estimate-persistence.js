@@ -1923,7 +1923,7 @@ function buildEstimatePersistenceFields(body, context = {}) {
     onetime_total: totals.onetimeTotal,
     waveguard_tier: body.waveguardTier,
     service_interest: serviceInterest,
-    notes: body.notes,
+    notes: require('./estimate-client-note').checkedNotes(body.notes, estimateData),
     satellite_url: body.satelliteUrl,
     show_one_time_option: !!body.showOneTimeOption,
     bill_by_invoice: !!body.billByInvoice,

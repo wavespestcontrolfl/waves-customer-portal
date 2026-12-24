@@ -11766,4 +11766,4 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 Note to the customer (owner 2026-12-24). GET `/api/estimates/:token/data` carries `estimate.customerNote`
 (string) when the estimate's note was written or edited in the estimate tool's customer note box
 (`estimate_data.inputs.clientNoteShown === true`). The page and the PDF show it under "A note for you". It is
-absent otherwise: notes saved before this were never shown on the page, and stay that way. `estimate.notes` is unchanged.
+absent otherwise: notes saved before this were never shown on the page, and stay that way. A note that fails the customer-copy screen is refused on save and absent here. `estimate.notes` is unchanged.

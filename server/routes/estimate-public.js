@@ -32634,13 +32634,6 @@ async function resolveProposalSetupFeeProjection({
   return { setupFeeField: setupFeeDisplay ? { setupFeeDisplay } : {}, displayProposal, totalsProposal };
 }
 
-// `customerNote` is a note written in the estimate tool's "Note to the customer" box, and the page shows it. Older
-// notes were never shown there, so only a save that carries the box's mark sends it.
-function publicNotes(notes, estimateData) {
-  const shown = notes && estimateData?.inputs?.clientNoteShown === true;
-  return { notes: notes || null, ...(shown && { customerNote: String(notes) }) };
-}
-
 async function composeEstimateDataPayload(estimate, {
   adminDraftPreview = false,
   isPdfRenderPass = false,
@@ -33691,7 +33684,7 @@ async function composeEstimateDataPayload(estimate, {
         // only when true so every other response stays byte-identical.
         ...(noGuaranteeClaims ? { noGuaranteeClaims: true } : {}),
         ...(noEstimateWideGuarantee ? { noEstimateWideGuarantee: true } : {}),
-        ...publicNotes(estimate.notes, estimateDataForIntelligence),
+        ...require('../services/estimate-client-note').publicNotes(estimate.notes, estimateDataForIntelligence),
         licenseNumber: process.env.WAVES_FDACS_LICENSE || null,
         showOneTimeOption: !!estimate.show_one_time_option,
         isOneTimeOnly: defaultServiceMode === 'one_time',
