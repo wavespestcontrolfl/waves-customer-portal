@@ -80,6 +80,14 @@ async function loadHomePrefs(conn, customerId, home) {
   return effective.explicitOverrides;
 }
 
+// What is saved for the very home this visit is at, or null when that home cannot be told. For words said aloud there.
+async function readVisitHomePrefs(conn, visit) {
+  const customer = await conn('customers').where({ id: visit.customer_id }).first(...CUSTOMER_COLUMNS);
+  const home = customer && await resolveVisitHome(conn, visit, customer);
+  const prefs = home && await loadHomePrefs(conn, visit.customer_id, home);
+  return prefs ? require('./call-notes-by-house').loadPrefsForVisit(conn, { customer_id: visit.customer_id, ...prefs }) : null;
+}
+
 function sprinklerView(prefs) {
   const days = Store.hydrateJsonFields({ watering_days: prefs?.watering_days }).watering_days;
   return {
@@ -398,4 +406,4 @@ async function saveVisitCustomerInfo(db, req, visitId, body) {
   });
 }
 
-module.exports = { readVisitCustomerInfo, saveVisitCustomerInfo, refuse, scopedVisit, visitRefusal };
+module.exports = { readVisitHomePrefs, readVisitCustomerInfo, saveVisitCustomerInfo, refuse, scopedVisit, visitRefusal };

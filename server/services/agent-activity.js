@@ -510,7 +510,7 @@ async function loadDigestRows(db, since, focusId) {
   const base = () => db('notifications')
     .select(...DIGEST_COLUMNS, db.raw(`${NOTIFICATION_VERSION_SQL} AS version`))
     .where({ recipient_type: 'admin', category: DIGEST_CATEGORY })
-    // A digest the owner sent to Claude from the bell (claudeQueue 'sent-to-claude', admin-alert-send-to-claude.js) is
+    // A digest the owner sent to Claude from the bell (claudeQueue 'sent-to-claude', admin-alert-routing.js) is
     // listed once, under Claude's queue (loadClaudeQueueRows), never here as well.
     .whereRaw("COALESCE(metadata->>'claudeQueue', '') = ''");
   // Admin-alerts-brevity scope (2026-09-28): new rows carry metadata.kind and

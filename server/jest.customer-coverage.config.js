@@ -37,7 +37,7 @@ module.exports = {
     '<rootDir>/tests/notification-admin-dedupe-window.test.js',
     '<rootDir>/tests/notification-admin-dedupe-refresh.test.js',
     '<rootDir>/tests/notification-inbound-sms-read-admin.test.js',
-    // Claude's-queue readers and fenced writers (Send to Claude #7498/#7546, ideas #7548).
+    // Admin row readers and mark-read writers, owner-only rows included (#7548).
     '<rootDir>/tests/notification-admin-claude-queue.test.js',
     // The technician copy of the bell list (techOmit, owner 2026-11-04 D1 A).
     '<rootDir>/tests/notification-admin-technician-copy.test.js',
