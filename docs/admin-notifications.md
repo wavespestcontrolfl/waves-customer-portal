@@ -633,6 +633,14 @@ nothing; a write inside a nested transaction waits for the outermost commit). It
 `pushOnly`, to admin-role phones, with the row's own title, body and link and a tag per row. A new kind of this sort is one
 line in `BELL_BANNER_KINDS`, one registry entry whose `build` takes `alertTitle` / `alertBody` / `alertLink`, and a sound line.
 
+Quiet and off alerts (owner 2026-12-24): `server/services/admin-alert-levels.js` names them, and
+`NotificationService.notifyAdmin` applies it to every admin alert. **Off** writes nothing: forgotten money, quiet overdue
+invoices, unsent drafts, untouched leads, the email digest, the Monday review, the weekly bad-call count, and a time request
+that closed because the customer booked. **List** writes the row already read, so it waits in the bell with no dot, count,
+sound or banner: visits left open or not closed out, truck kit, restock asks, job applications, a report or completion text
+that failed, and any alert with nothing left to do (`doneWhen: 'already_done'`), such as an accepted estimate that is booked
+and paid. An accepted estimate with a next step still rings.
+
 Chargebacks (owner 2026-12-24): the `dispute` category rings by default (Settings can still turn it off). A chargeback that
 opens also sends one phone banner (kind `dispute_opened`, the payment sound, none from 9:00 PM to 7:00 AM Eastern). How a
 dispute ended, with nothing left to do, goes to the Feed without ringing; a won dispute that needs reconciling rings.
