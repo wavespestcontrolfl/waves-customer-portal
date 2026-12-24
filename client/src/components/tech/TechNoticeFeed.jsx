@@ -89,6 +89,7 @@ const WATERING_NOTE_TYPES = new Set(['lawn_watering_tech_note']);
 // behaviour (marked read on the 5-minute clock) so it cannot sit unread
 // and eat the 20-row feed. Only rendered cards wait to be seen.
 const TIMED_RENDERED_TYPES = new Set(['storm_watch_alert', 'weather_safety_advisory']);
+const newestFirst = (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0);
 const timedNoticeKey = (n) => {
   const base = `${n.type}:${n.payload?.job_id || n.id}`;
   if (n.type !== 'weather_safety_advisory') return base;
@@ -273,11 +274,8 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
         stormByJob.set(jobKey, n);
       }
     }
-    const stormAlerts = [...stormByJob.values()].sort(
-      (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0),
-    );
-    trackingCards.sort((a, b) => (b.payload?.stage || 1) - (a.payload?.stage || 1)
-      || new Date(b.created_at || 0) - new Date(a.created_at || 0));
+    const stormAlerts = [...stormByJob.values()].sort(newestFirst);
+    trackingCards.sort((a, b) => (b.payload?.stage || 1) - (a.payload?.stage || 1) || newestFirst(a, b));
     // Away from Today only those render; every other card is counted for the
     // "notices on Today" line and left unread.
     if (elsewhere) {
@@ -289,8 +287,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
     }
     const shownStorms = stormAlerts.slice(0, MAX_STORM_CARDS);
     const winLast = (n) => (WIN_TYPES.has(n.type) ? 1 : 0);
-    const visitsRanked = visitCards.sort((a, b) => winLast(a) - winLast(b)
-      || new Date(b.created_at || 0) - new Date(a.created_at || 0));
+    const visitsRanked = visitCards.sort((a, b) => winLast(a) - winLast(b) || newestFirst(a, b));
     const { shownVisits, replying, hiddenVisitCount } = pickVisitCards(visitsRanked, replyStates, collapsed);
     // Order: storm warnings (on a timer that marks them read), then the
     // persistent visit cards — nothing that can expire unseen ever sits below

@@ -31,7 +31,7 @@ const { OVERDUE_IMPLICIT_DAYS } = commitments;
 // any persisted row whose triggerKey is not classified tech-visible.
 const TRIGGER_KEY = 'call_commitment_overdue';
 const { isInternalTestCustomerId } = require('./internal-test-customers');
-const promiseOwnAlert = require('./promise-own-alert');
+const { withoutOwnAlerts } = require('./promise-own-alert');
 
 const AGGREGATE_THRESHOLD = 5;
 // Page size of the open-commitments read; the scan walks EVERY page (up to
@@ -172,17 +172,15 @@ async function runInner({ now = new Date() } = {}) {
       logger.warn(`[call-commitments-watchdog] follow-up pager ownership check failed — not deferring: ${err.message}`);
     }
   }
-  // A promise with its own open alert is pushed again there instead of getting an overdue row too.
-  const own = await promiseOwnAlert.ownAlertsFor(candidates.filter((r) => !unverifiedCalls.has(r.call_log_id)));
-  await promiseOwnAlert.remindOwnAlerts(own, { now });
-  candidates = candidates.filter((r) => !own.has(String(r.id)));
   const unverified = unverifiedCalls.size;
   // The snapshot is minutes old by now (one refresh per candidate call):
   // a promise the office marked done or dismissed meanwhile must not ring.
+  // One with its own open alert is pushed again there instead (promise-own-alert.js), once the live read says it is owed.
   const liveIds = await commitments.stillOpenIds(db, candidates.map((r) => r.id), { now });
+  candidates = await withoutOwnAlerts(candidates.filter((r) => liveIds.has(r.id)), { now });
   return db.transaction(async (trx) => {
     // Fence the notification version against a concurrent staff action.
-    const live = await trx('call_commitments as cc').whereIn('cc.id', [...liveIds]).where('cc.status', 'open')
+    const live = await trx('call_commitments as cc').whereIn('cc.id', candidates.map((r) => r.id)).where('cc.status', 'open')
       .whereRaw(`NOT ${require('./call-commitments').staleAiRowSql('cc')}`).orderBy('cc.id').forUpdate('cc').select('cc.*');
     // Locked in id order; restored to the candidate order (effective due
     // time, then call age) so "Oldest" in the aggregate is the longest overdue.

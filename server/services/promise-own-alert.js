@@ -75,4 +75,11 @@ async function remindOwnAlerts(own, { now = new Date() } = {}) {
   return pushed;
 }
 
-module.exports = { ownAlertsFor, remindOwnAlerts, STAMP };
+/** Reminds on each promise's own alert and returns the promises that have none, which the caller's list covers. */
+async function withoutOwnAlerts(promises, { now = new Date() } = {}) {
+  const own = await ownAlertsFor(promises);
+  await remindOwnAlerts(own, { now });
+  return promises.filter((p) => !own.has(String(p.id)));
+}
+
+module.exports = { withoutOwnAlerts, ownAlertsFor, remindOwnAlerts, STAMP };
