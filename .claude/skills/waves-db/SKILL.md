@@ -22,7 +22,7 @@ Without `--knexfile`, knex's default discovery picks the wrong config (or
 none) depending on cwd, and has silently mis-targeted prod before. The flag
 is resolved against cwd too — `--knexfile server/knexfile.js` run from
 inside `server/` fails looking for `server/server/knexfile.js`. This
-applies to `migrate:latest`, `migrate:make`, `seed:run` — all of it.
+applies to `migrate:latest` and `migrate:make` alike.
 
 ## 2. The timestamptz window leak
 
