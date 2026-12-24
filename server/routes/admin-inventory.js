@@ -2172,7 +2172,10 @@ router.get('/price-sync/review-queue', async (req, res, next) => {
       .select(
         'pae.*',
         'pc.name as product_name',
+        'pc.category',
         'v.name as vendor_name',
+        'ps.quantity',
+        'ps.source_url',
         'ps.source_type',
         'ps.price_confidence',
         'ps.captured_at',
@@ -2193,6 +2196,10 @@ router.get('/price-sync/review-queue', async (req, res, next) => {
         changePercent: row.change_percent != null ? Number(row.change_percent) : null,
         approvalStatus: row.approval_status,
         approvalReason: row.approval_reason,
+        category: row.category,
+        // Approving applies the snapshot's pack too, so the person deciding sees it.
+        pack: row.quantity,
+        sourceUrl: row.source_url,
         sourceType: row.source_type,
         confidence: row.price_confidence != null ? Number(row.price_confidence) : null,
         capturedAt: row.captured_at,
@@ -2973,6 +2980,11 @@ router.get('/stats', async (req, res, next) => {
       db.raw("COUNT(*) FILTER (WHERE status = 'approved') as approved"),
       db.raw("COUNT(*) FILTER (WHERE status = 'rejected') as rejected"),
     ))[0]);
+    // Vendor price updates wait on the same screen, from their own table. If either read
+    // fails the total is unknown, never the smaller number.
+    const vendorUpdates = await countOrNull('vendor price updates', async () => (
+      (await db('price_approval_events').where({ approval_status: 'pending' }).count('* as count'))[0].count
+    ));
     // The badge counts what the Order tab's active queue lists: admins see the
     // whole active queue; technicians see only their own active asks.
     const restockOpen = await countOrNull('restock', () => (
@@ -3006,7 +3018,7 @@ router.get('/stats', async (req, res, next) => {
         lowStock: parseInt(productStats.low_stock || 0),
         avgPrice: productStats.avg_price,
       },
-      approvals: approvalStats ? { pending: parseInt(approvalStats.pending || 0), approved: parseInt(approvalStats.approved || 0), rejected: parseInt(approvalStats.rejected || 0) } : null,
+      approvals: approvalStats && vendorUpdates != null ? { pending: parseInt(approvalStats.pending || 0) + parseInt(vendorUpdates), approved: parseInt(approvalStats.approved || 0), rejected: parseInt(approvalStats.rejected || 0) } : null,
       restockRequests: { open: restockOpen },
     });
   } catch (err) { next(err); }
