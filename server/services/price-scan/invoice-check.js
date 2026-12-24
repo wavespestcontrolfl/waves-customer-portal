@@ -292,7 +292,9 @@ function summarizeItem(key, lines, { best, product, fromDay }) {
   const bestPrice = bestUnitPrice(latest, best);
   return {
     key, productId: product ? product.id : null, name: product ? product.name : latest.title, title: latest.title,
-    latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest),
+    titles: [...new Set(alike.map((l) => l.title))], uom: latest.uom || null,
+    latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest), first: paid(before[0] || latest),
+    boughtInYear: sumOf(alike, (l) => l.quantity),
     boughtInWindow: sumOf(recent, (l) => l.quantity),
     yearlySpend: cents(sumOf(lines, (l) => l.amount)),
     best: bestPrice == null ? null : {
@@ -337,11 +339,8 @@ async function loadGenerics(conn) {
     .select('product_name', 'product_id', 'generic_name', 'generic_product_id', 'former_name', 'buy_ok', 'active').orderBy('product_name');
 }
 
-/**
- * The check behind the Price Match screen. `days` is the window the dollars are counted over; prices are always
- * compared with today's best price, so a window before a price was found counts it too.
- */
-async function runInvoiceCheck({ conn = dbModule, now = new Date(), days = DEFAULT_WINDOW_DAYS, scoreVendorRows } = {}) {
+/** Every item bought in the last year against the best and the past, with the lines behind it. */
+async function loadItems({ conn = dbModule, now = new Date(), days = DEFAULT_WINDOW_DAYS, scoreVendorRows } = {}) {
   const score = scoreVendorRows || require('../../routes/admin-inventory').scoreVendorRows;
   // The year before the savings started stays loaded: later savings are measured against the last price paid then.
   const since = new Date(Math.min(yearBefore(now), yearBefore(new Date(`${SAVED_FROM}T12:00:00Z`))));
@@ -358,6 +357,16 @@ async function runInvoiceCheck({ conn = dbModule, now = new Date(), days = DEFAU
     const best = group.product ? bestFor(group.product, pricesOf(group.product, prices, generics, catalog), generics, score) : null;
     return summarizeItem(key, group.lines, { best, product: group.product, fromDay });
   });
+  return { items, lines, skipped, saved, fromDay };
+}
+
+/**
+ * The check behind the Price Match screen. `days` is the window the dollars are counted over; prices are always
+ * compared with today's best price, so a window before a price was found counts it too.
+ */
+async function runInvoiceCheck(options = {}) {
+  const { now = new Date() } = options;
+  const { items, lines, skipped, saved, fromDay } = await loadItems(options);
   const spent = cents(sumOf(lines.filter((l) => l.paidOn >= fromDay), (l) => l.amount));
   const overpaid = cents(sumOf(items, (item) => item.overpaidInWindow));
   const worth = items.filter((i) => i.yearlySaving > 0 || i.overpaidInWindow > 0)
@@ -390,4 +399,4 @@ async function invoiceSpendByProduct(conn = dbModule, { now = new Date() } = {})
   }
 }
 
-module.exports = { runInvoiceCheck, invoiceSpendByProduct, loadSiteOneLines, listingKey };
+module.exports = { runInvoiceCheck, loadItems, itemKey, invoiceSpendByProduct, loadSiteOneLines, listingKey };
