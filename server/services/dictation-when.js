@@ -22,6 +22,8 @@ const AROUND = new Set(("hey hi hello ok okay so um uh well please thanks thank 
   + "send sent sending schedule scheduled set make move change switch put start starting do be is it it's its this that these the a an them him her out text texts message messages "
   + "reminder email visit appointment service job call customer customers one for at on in or no yes yeah actually sorry wait how about around exactly sharp eastern time date coming upcoming "
   + "morning afternoon use pick choose enter select say").split(' '));
+// "3 pm in the morning": the shared reader takes the "pm" and drops the rest.
+const HALVES_DISAGREE = /\b(?:am(?: in the| on)?\s+afternoon|pm(?: in the| on)?\s+morning|afternoon(?: at| around| about)?\s+\d[\d: ]*am|morning(?: at| around| about)?\s+\d[\d: ]*pm)\b/;
 const MAX_CHOICES = 4;
 
 const unique = (list) => [...new Set(list)];
@@ -87,7 +89,7 @@ function readClock({ folded, rest }, kind) {
   const said = alone ? `at ${rest.trim()}` : rest;
   const { times, unsupported } = timesIn(said);
   const read = times.map((time) => ({ index: time.index, readings: time.readings.filter((at) => /^\d\d:\d\d$/.test(at)) }));
-  return { times: unsupported || read.some((time) => !time.readings.length) ? [] : read, unread: wordLeft(folded, said, times) };
+  return { times: unsupported || HALVES_DISAGREE.test(said) || read.some((time) => !time.readings.length) ? [] : read, unread: wordLeft(folded, said, times) };
 }
 
 // A clock time with no day keeps the day already in the box, else means today.
