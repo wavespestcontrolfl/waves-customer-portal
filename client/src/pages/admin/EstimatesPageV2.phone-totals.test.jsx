@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import EstimatesPageV2 from "./EstimatesPageV2";
 
 // Its own feed, errors and Retry are tested in quotes/QuoteCharts.test.jsx.
-vi.mock("./quotes/QuoteCharts", () => ({ EstimateResultsChart: () => null, LeadSpeedChart: () => null }));
+vi.mock("./quotes/QuoteCharts", () => ({ EstimateResultsChart: ({ hidden }) => <div hidden={hidden}>Results chart</div>, LeadSpeedChart: () => null }));
 
 vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({
   useCustomerSms: () => vi.fn(),
@@ -117,6 +117,23 @@ it.each([1440, 390])("shows the same eight lists at %ipx, which stay on screen w
   expect(row()[6]).toHaveAttribute("aria-pressed", "true");
   await screen.findByText("Fixture lost-1");
   expect(screen.queryByText("Fixture sent-1")).toBeNull();
+});
+
+it.each([1440, 390])("the chart steps aside at %ipx while a search is typed", async (width) => {
+  await renderList(width);
+  const search = (value) => fireEvent.change(screen.getByRole("searchbox", { name: "Search estimates" }), { target: { value } });
+  expect(screen.getByText("Results chart")).toBeVisible();
+  search("won");
+  expect(screen.getByText("Results chart")).not.toBeVisible();
+  search("");
+  expect(screen.getByText("Results chart")).toBeVisible();
+});
+
+it("(mobile) the highest amount comes first whatever day it was made", async () => {
+  const { container } = await renderList(390);
+  fireEvent.click(screen.getByRole("button", { name: "Sort: Newest" }));
+  fireEvent.click(await screen.findByRole("button", { name: /high → low/ }));
+  expect(container.querySelector("[data-estimate-id]")).toHaveAttribute("data-estimate-id", "won-1");
 });
 
 it.each([1440, 390])("loads the totals only when they are opened at %ipx", async (width) => {
