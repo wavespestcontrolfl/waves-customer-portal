@@ -25,10 +25,12 @@ describe("registryHold", () => {
   it("names what stops the sheet and what fixes it", () => {
     expect(registryHold({ state: "loading", stations: [] })).toBe("Loading the stations…");
     expect(registryHold({ state: "failed", stations: [] })).toMatch(/Load them again/);
-    expect(registryHold({ state: "ready", stations: [] })).toMatch(/No stations on the map yet/);
-    expect(registryHold({ state: "ready", stations: [{ id: "a", number: 5, pinned: false }] })).toBe("Station 5 has no pin on the map. Edit the map to place it.");
-    expect(registryHold({ state: "ready", stations: [{ id: "a", number: 5, pinned: false }, { id: "b", number: 6, pinned: false }] })).toBe("2 stations have no pin on the map. Edit the map to place them.");
+    expect(registryHold({ state: "ready", image: {}, stations: [] })).toMatch(/No stations on the map yet/);
+    expect(registryHold({ state: "ready", image: {}, stations: [{ id: "a", number: 5, pinned: false }] })).toBe("Station 5 has no pin on the map. Edit the map to place it.");
+    expect(registryHold({ state: "ready", image: {}, stations: [{ id: "a", number: 5, pinned: false }, { id: "b", number: 6, pinned: false }] })).toBe("2 stations have no pin on the map. Edit the map to place them.");
     expect(registryHold({ state: "ready", stations: [{ id: "a", number: 5, pinned: true }] })).toBe("");
+    // No image to place one on: the wording that makes the header offer the Full form.
+    expect(registryHold({ state: "ready", image: null, stations: [] })).toMatch(/^Couldn’t load a map.*Full form/);
   });
 });
 
