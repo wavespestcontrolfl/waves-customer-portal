@@ -146,10 +146,13 @@ export default function PushSettingsV2() {
   };
 
   const pick = (row, level) => save(row, level, () => setLanes((current) => withLevel(current, row.id, level)));
-  // Turning on also signs this browser up; Waves Admin (the iPhone app) signs itself up. A browser that says no keeps the rest on.
+  // Turning on also signs this browser up; Waves Admin (the iPhone app) signs itself up. The sign-up starts in the tap itself,
+  // before the save: Safari shows its permission question only then. A browser that says no keeps the rest on.
   const turnAll = async (next) => {
+    const signUp = next && !isWavesAdminApp() ? ensurePushSubscription({ apiBase: API_BASE }).then(() => "", (err) => err.message) : "";
     await save({ id: "all", name: "all alerts" }, next ? "ring" : "off", () => setOn(next));
-    if (next && !isWavesAdminApp()) await ensurePushSubscription({ apiBase: API_BASE }).catch((err) => setError(err.message));
+    const refused = await signUp;
+    if (refused) setError(refused);
   };
 
   return (
