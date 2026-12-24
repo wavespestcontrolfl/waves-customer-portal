@@ -29,6 +29,20 @@ it.each([
   expect(onAnswered).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  ['Termite plan', { price: 249, saves: null }, '$249.00 for the year. It ends Jan 14.', 'yes', 'Office sends the $249.00 invoice.'],
+  ['Termite bond', { price: null, saves: null }, 'Office will quote the price. It ends Jan 14.', 'yes', 'Office sets up the renewal.'],
+  ['Termite bond', { price: null, saves: null }, 'Office will quote the price. It ends Jan 14.', 'no', 'Office closes it out. It ends Jan 14.'],
+])('asks to renew a %s', async (plan, amounts, line, answer, next) => {
+  const ask = { ...open, ...amounts, plan };
+  serve(reply({ ask }), reply({ ask: { ...ask, answer } }));
+  render(<PrepaidYearBox visitId="v1" />);
+  expect(await screen.findByText(`Renew ${plan.toLowerCase()}?`)).toBeInTheDocument();
+  expect(screen.getByText(line)).toBeInTheDocument();
+  await tap(answer === 'yes' ? 'Yes' : 'No');
+  expect(await screen.findByText(next)).toBeInTheDocument();
+});
+
 it('leaves the price to the office when the server has none', async () => {
   serve(reply({ ask: { ...open, price: null, saves: null } }));
   render(<PrepaidYearBox visitId="v1" />);

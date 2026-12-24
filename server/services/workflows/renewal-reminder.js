@@ -82,17 +82,22 @@ async function runPrepayRestampLeg(prepay, failedSteps = []) {
   }
 }
 
-// Office bell before a prepaid year ends. Office only: it texts,
-// emails and charges nobody. Outside checkAndSend for the same complexity reason as the
-// legs above; never throws (a failure is added to failedSteps).
+// Office bells before a prepaid year, termite plan or termite bond ends. Office only: they text,
+// email and charge nobody. Outside checkAndSend for the same complexity reason as the
+// legs above; never throws (a failure is added to failedSteps, and the other bell still runs).
 async function runPrepayYearEndBellLeg(failedSteps = []) {
-  try {
-    const { runPrepayYearEndBell } = require('../prepay-year-end-bell');
-    const { raised, closed } = await runPrepayYearEndBell();
-    if (raised || closed) logger.info(`Prepay year end bell: raised=${raised}, closed=${closed}`);
-  } catch (err) {
-    logger.error(`Prepay year end bell failed: ${err.message}`);
-    failedSteps.push('prepay year end bell');
+  const bells = [
+    ['prepay year end bell', () => require('../prepay-year-end-bell').runPrepayYearEndBell()],
+    ['termite bond bell', () => require('../termite-bond-ask').runTermiteBondBell()],
+  ];
+  for (const [step, runBell] of bells) {
+    try {
+      const { raised, closed } = await runBell();
+      if (raised || closed) logger.info(`${step}: raised=${raised}, closed=${closed}`);
+    } catch (err) {
+      logger.error(`${step} failed: ${err.message}`);
+      failedSteps.push(step);
+    }
   }
 }
 

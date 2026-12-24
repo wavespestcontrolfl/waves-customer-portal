@@ -84,8 +84,14 @@ struct NoteWords {
 @MainActor
 final class HouseNotes {
     // "Note, the dog is in the back yard": the first word only says that it is a note.
+    private static let noteWord = #"^((house|home) )?note\b[\s,.:;-]*"#
+    // With commands on, only a plain "Note, ..." is for the open visit. "House note for Jane Doe" and "note for Jane Doe"
+    // can be another home: Waves finds it and asks him.
+    static func isForTheOpenVisit(_ words: String) -> Bool {
+        words.range(of: #"^note\b(?! (?:for|on|about)\b)"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
     static func noteText(_ words: String) -> String {
-        let text = words.replacingOccurrences(of: #"^((house|home) )?note\b[\s,.:;-]*"#, with: "", options: [.regularExpression, .caseInsensitive])
+        let text = words.replacingOccurrences(of: noteWord, with: "", options: [.regularExpression, .caseInsensitive])
         return text.prefix(1).uppercased() + text.dropFirst()
     }
 
@@ -105,6 +111,15 @@ final class HouseNotes {
         case droveOff = "You drove off, so the note was not kept. Hold the button again at the visit."
         case nothingHeard = "I heard nothing. Hold the button and try again."
         case notSaved = "The note could not be saved on the phone. Open Waves Admin with a signal."
+    }
+
+    // The same failures when he may have said a command (GlassesCommands): there was no note yet.
+    static func nothingRan(_ failure: Failure) -> String {
+        switch failure {
+        case .noSound: return "The glasses had no sound, so nothing was heard."
+        case .brokeOff: return "The glasses stopped listening, so nothing was done. Hold the button and say it again."
+        default: return failure.rawValue
+        }
     }
 
     var makeHearing: () -> any GlassesHearing

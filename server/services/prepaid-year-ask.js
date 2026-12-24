@@ -7,10 +7,12 @@
  * itself once next year is settled.
  *
  * It texts and emails nobody, charges nothing, and changes no coverage, billing mode or renewal
- * decision. Termite annual plans (annual_plan_version set) keep their own notices and are never asked.
+ * decision. Termite annual plans (annual_plan_version set) and termite bonds (termite-bond-ask.js) are
+ * asked about the same way (owner 2026-12-24).
  */
 const db = require('../models/db');
 const YearEndBell = require('./prepay-year-end-bell');
+const BondAsk = require('./termite-bond-ask');
 const { technicianCurrentVisitFilter, TECH_DEAD_ASSIGNMENT_STATUSES } = require('./technician-visit-scope');
 const { ANNUAL_PREPAY_DISCOUNT_PCT } = require('./pricing-engine/constants');
 const { etDateString } = require('../utils/datetime-et');
@@ -34,9 +36,10 @@ function lastVisitTerms(conn, visitIds, today) {
     .whereNotIn('s.status', TECH_DEAD_ASSIGNMENT_STATUSES)
     .whereIn('t.status', ['active', 'renewal_pending'])
     .whereNull('t.renewal_decision')
-    .whereNull('t.annual_plan_version')
+    // A termite plan has no end date until its stations are installed, and bills beside whatever else the customer has.
+    .whereRaw(`case when t.annual_plan_version is null then c.billing_mode = 'annual_prepay'
+      else t.renewed_from_term_id is not null or t.installation_anchored_at is not null end`)
     .whereRaw('t.term_end >= ?::date - ?::int', [today, YearEndBell.LATE_RAISE_DAYS])
-    .where('c.billing_mode', 'annual_prepay')
     .whereNull('c.deleted_at')
     .whereRaw(`not exists (select 1 from scheduled_services n where n.annual_prepay_term_id = t.id
       and n.status not in (${DEAD}) and (n.scheduled_date, n.id) > (s.scheduled_date, s.id))`, TECH_DEAD_ASSIGNMENT_STATUSES)
@@ -45,27 +48,40 @@ function lastVisitTerms(conn, visitIds, today) {
     [today, YearEndBell.TERM_END_LEAD_DAYS, ...TECH_DEAD_ASSIGNMENT_STATUSES])
     .select(
       's.id as visit_id', 't.id', 't.customer_id', 't.coverage_service_type', 't.coverage_visit_count', 't.next_year_answer',
+      't.annual_plan_version', 't.prepay_amount',
       conn.raw('coalesce(s.recurring_parent_id, s.id) as root_id'),
       conn.raw("to_char(t.term_end, 'YYYY-MM-DD') as term_end"), 'c.property_type',
     );
 }
 
 // Drops the years whose next year is already sold, paid or only invoiced: there is nothing left to ask.
-async function openAsks(conn, visitIds, today = etDateString()) {
-  const ids = [...new Set((visitIds || []).filter((id) => UUID_RE.test(String(id))))];
-  const rows = ids.length ? await lastVisitTerms(conn, ids, today) : [];
+async function openTermAsks(conn, ids, today) {
+  const rows = await lastVisitTerms(conn, ids, today);
   if (!rows.length) return [];
   const others = await conn('annual_prepay_terms')
     .whereIn('customer_id', rows.map((row) => row.customer_id))
-    .whereNull('annual_plan_version')
     .whereNot('status', 'cancelled')
-    .select('id', 'customer_id', 'coverage_service_type', conn.raw("to_char(term_start, 'YYYY-MM-DD') as term_start"));
+    .select('id', 'customer_id', 'coverage_service_type', 'annual_plan_version', conn.raw("to_char(term_start, 'YYYY-MM-DD') as term_start"));
   return rows.filter((row) => !others.some((o) => o.customer_id === row.customer_id && YearEndBell.isNextYearOf(o, row)));
+}
+
+// One question per visit: its prepaid year or termite plan, else its termite bond.
+async function openAsks(conn, visitIds, today = etDateString()) {
+  const ids = [...new Set((visitIds || []).filter((id) => UUID_RE.test(String(id))))];
+  if (!ids.length) return [];
+  const terms = (await openTermAsks(conn, ids, today))
+    .map((ask) => ({ ...ask, table: 'annual_prepay_terms', plan: ask.annual_plan_version ? 'Termite plan' : null }));
+  const taken = new Set(terms.map((ask) => ask.visit_id));
+  const bonds = (await BondAsk.lastVisitBonds(conn, ids, today)).filter((ask) => !taken.has(ask.visit_id))
+    .map((ask) => ({ ...ask, table: 'termite_bonds', plan: 'Termite bond' }));
+  return [...terms, ...bonds];
 }
 
 // Next year's prepay = visits x visit price, minus the pay-up-front discount (owner 2026-10-26). Null, and the office
 // quotes it, unless every visit the plan would book next carries one known price and the invoice adds no tax or payer.
+// A termite plan renews at its own annual fee; a bond's price is the office's to quote.
 async function nextYearPrice(conn, ask) {
+  if (ask.plan) return ask.prepay_amount > 0 ? { price: Number(ask.prepay_amount), saves: null } : null;
   const visits = Number(ask.coverage_visit_count);
   if (!(visits > 0) || ['commercial', 'business'].includes(String(ask.property_type || '').toLowerCase())) return null;
   const payer = await require('./payer').resolveForInvoice({ database: conn, customerId: ask.customer_id, throwOnError: true });
@@ -78,10 +94,10 @@ async function nextYearPrice(conn, ask) {
   return { price, saves: cents(full - price) };
 }
 
-/** { visitId -> last day of the prepaid year } for the day feed. No amounts: the visit's own box reads those. */
+/** { visitId -> { yearEnds, plan } } for the day feed; plan names what ends. No amounts: the visit's own box reads those. */
 async function yearEndsByVisit(conn, visitIds) {
   const asks = await openAsks(conn, visitIds);
-  return new Map(asks.filter((ask) => !ask.next_year_answer).map((ask) => [String(ask.visit_id), ask.term_end]));
+  return new Map(asks.filter((ask) => !ask.next_year_answer).map((ask) => [String(ask.visit_id), { yearEnds: ask.term_end, plan: ask.plan || 'Prepaid year' }]));
 }
 
 async function askForVisit(req, visitId, conn) {
@@ -97,7 +113,7 @@ async function readAsk(req, visitId, conn = db) {
   if (!found?.ask) return found;
   const { ask } = found;
   const amounts = await nextYearPrice(conn, ask).catch(() => null);
-  return { ask: { yearEnds: ask.term_end, answer: ask.next_year_answer || null, price: amounts?.price ?? null, saves: amounts?.saves ?? null } };
+  return { ask: { plan: ask.plan, yearEnds: ask.term_end, answer: ask.next_year_answer || null, price: amounts?.price ?? null, saves: amounts?.saves ?? null } };
 }
 
 /** One tap. The answer and the office's bell land together or not at all. */
@@ -106,17 +122,22 @@ async function answerAsk(req, visitId, answer, conn = db) {
   const first = await askForVisit(req, visitId, conn);
   if (!first) return null;
   // Read before the transaction: it walks the plan's calendar, and a failed read must not abort the save.
-  const consequence = first.ask ? await YearEndBell.consequenceOrCheck(conn, first.ask.id) : null;
+  const consequence = first.ask?.table === 'annual_prepay_terms' ? await YearEndBell.consequenceOrCheck(conn, first.ask.id) : null;
   await conn.transaction(async (trx) => {
-    if (first.ask) await trx('annual_prepay_terms').where({ id: first.ask.id }).forUpdate().first('id');
+    if (first.ask) await trx(first.ask.table).where({ id: first.ask.id }).forUpdate().first('id');
     const ask = (await askForVisit(req, visitId, trx))?.ask;
-    if (!ask || ask.id !== first.ask?.id) throw refuse(409, 'not_open', 'Next year is already settled. Refresh the visit.');
+    if (!ask || ask.id !== first.ask?.id || ask.table !== first.ask.table) throw refuse(409, 'not_open', 'Next year is already settled. Refresh the visit.');
     if (ask.next_year_answer === answer) return;
     const answeredAt = new Date();
-    await trx('annual_prepay_terms').where({ id: ask.id }).update({
+    const saved = {
       next_year_answer: answer, next_year_answered_at: answeredAt, next_year_answered_by: req.technicianId || null,
       next_year_answer_visit_id: visitId, updated_at: answeredAt,
-    });
+    };
+    if (ask.table === 'termite_bonds') {
+      await BondAsk.saveAnswer(trx, ask.id, saved);
+      return;
+    }
+    await trx('annual_prepay_terms').where({ id: ask.id }).update(saved);
     await YearEndBell.raiseAnswered(trx, ask.id, consequence);
   });
   return readAsk(req, visitId, conn);

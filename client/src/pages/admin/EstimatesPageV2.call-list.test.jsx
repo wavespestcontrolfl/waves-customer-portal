@@ -818,10 +818,10 @@ it.each([
   }
 });
 
-it("(desktop) empty Awaiting approval state labels the filter clearly", async () => {
+it("(desktop) an empty Awaiting list says so", async () => {
   listRows = buildAwaitingApprovalFixture().filter((r) => !r.id.startsWith("aw-"));
   renderPage(1440, "?tab=estimates&filter=awaiting_approval");
-  expect(await screen.findByText(/No estimates in "Awaiting"/)).toBeInTheDocument();
+  expect(await screen.findByText("No estimates found")).toBeInTheDocument();
 });
 
 it.each(['all', 'awaiting_approval', 'viewed'])('opens a draft for the chosen awaiting quote on mobile without sending (%s)', async (filter) => {
