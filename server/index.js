@@ -2045,10 +2045,8 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
           }
         }, { timezone: 'America/New_York' });
 
-        // Daily lifecycle email sweeps (termite bond renewals) — 10:05 AM
-        // ET so renewal notices land during the day. Self-healing: each
-        // run syncs termite_bonds rows from newly completed bond visits
-        // before checking the 30-day pre-renewal window.
+        // Daily lifecycle email sweeps ) — 10:05 AM ET. Self-healing: each
+        // run syncs termite_bonds rows from newly completed bond visits.
         cron.schedule('5 10 * * *', async () => {
           try {
             await runExclusive('lifecycle-email-sweeps-daily', async () => {
