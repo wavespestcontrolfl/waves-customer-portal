@@ -228,6 +228,7 @@ import {
   specialtyFindingActionConflict,
 } from "../../lib/service-completion-presets";
 import { LAWN_DEFAULT_AREAS, LAWN_FIELD_ACTIONS, isLawnFindingSelection, lawnPlanSelections, reconcileLawnPlanSelections, lawnPlanActionOptions, knownLawnArea, withdrawLawnPlanSuggestions } from "../../lib/lawn-completion";
+import { lawnPhotosOptional } from "../../components/lawn/lawnPhotoRequirement";
 import LawnFindingPicker from "../../components/tech/LawnFindingPicker";
 import { confirmCardHoldFeeChoice } from "../../lib/cardHoldCancel";
 import { useZeroChemPrompt } from "../../lib/closeout-zero-chem-prompt";
@@ -13173,9 +13174,6 @@ export function CompletionPanel({
   // config flag `allowTechnicianClientRatingEntry` is off.
   const [clientPestRating, setClientPestRating] = useState(null);
   // Typed specialty completion (specialty-service-completion-contract.md).
-  // A one-time lawn service asks for no photo (owner 2026-12-24); a re-service, which shares its findings form, keeps its own rule.
-  const lawnPhotosOptional = service.completionProfile?.findingsType === "one_time_lawn_treatment"
-    && service.completionProfile?.serviceKey !== "lawn_re_service";
   // A job is "typed" when its completion profile carries a findingsType AND
   // the dispatch payload embedded the registry schema slice for it.
   const typedFindingsSchema = service.findingsSchema || null;
@@ -20435,7 +20433,7 @@ export function CompletionPanel({
                   disabled={isIncompleteVisit || submitting || generating}
                   onConfirmed={handleLawnAssessmentConfirmed}
                   onReady={setLawnAssessmentReady}
-                  photosOptional={lawnPhotosOptional}
+                  photosOptional={lawnPhotosOptional(service.completionProfile)}
                   showGaugeReading={turfHeightFlag}
                   gaugeHeightIn={turfHeight.heightIn}
                   onGaugeHeight={(v) => setTurfHeight((t) => ({ ...t, heightIn: v }))}
@@ -22773,7 +22771,7 @@ export function CompletionPanel({
                 disabled={isIncompleteVisit || submitting || generating}
                 onConfirmed={handleLawnAssessmentConfirmed}
                 onReady={setLawnAssessmentReady}
-                photosOptional={lawnPhotosOptional}
+                photosOptional={lawnPhotosOptional(service.completionProfile)}
                 showGaugeReading={turfHeightFlag}
                 gaugeHeightIn={turfHeight.heightIn}
                 onGaugeHeight={(v) => setTurfHeight((t) => ({ ...t, heightIn: v }))}

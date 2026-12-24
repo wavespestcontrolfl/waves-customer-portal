@@ -2981,6 +2981,8 @@ async function buildPlanForService(serviceId, options = {}) {
       // The saved whole-property area, untouched by a visit-only override: the
       // denominator every annual per-1,000 nutrient figure shares.
       profileLawnSqft: profile?.lawn_sqft || null,
+      // The whole lawn: that saved area, else the property's own (planLawnArea). 0 when neither is known.
+      propertyLawnSqft,
       // The profile version this plan was built from: the completion
       // transaction re-reads it under the customer lock and aborts when a
       // turf-profile edit committed in between (Codex #4113 P2).

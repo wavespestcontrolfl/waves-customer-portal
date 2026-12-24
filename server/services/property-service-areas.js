@@ -335,22 +335,19 @@ async function snapshotVisitArea(input, service, req, knex = db, { treatmentEvid
   const property = await loadAreaProperty({ serviceId: service.id, propertyId: input.propertyId }, req, knex);
   const lawnSqft = await primaryLawnArea(property, knex);
   if (input.version !== areaVersion(property, lawnSqft)) throw fail('Property areas changed. Reload and review the job coverage.', 409);
-  const measured = reviewedAreas(property)[kind];
-  // A lawn visit treats the whole recorded lawn, reviewed or not (the same
-  // legacy fallback readAreaMeasurements shows), so that is the default an
-  // untreated incomplete visit must not freeze. The snapshot itself stays
+  const { sqft = null, source = null, reviewedAt = null } = reviewedAreas(property)[kind] || {};
+  // A lawn visit treats the whole known lawn, reviewed or not (the same
+  // fallbacks readAreaMeasurements shows; with nothing recorded the client sends
+  // the estimate), so that is the default an untreated incomplete visit must not freeze. The snapshot itself stays
   // honest: an unreviewed default records no property area or source.
-  const defaultSqft = measured?.sqft ?? (kind === 'lawn' ? (lawnSqft !== null ? lawnSqft : areaNumber(property.property_sqft)) : null);
+  const defaultSqft = sqft ?? (kind === 'lawn' ? (lawnSqft ?? areaNumber(property.property_sqft) ?? input.treatedSqft) : null);
   // An untreated (incomplete, no products) visit only records coverage the
   // tech set for this visit (explicitVisitArea, or a value that differs from
   // the reviewed default); it never freezes
   // the default as if it had been treated.
-  // A lawn with nothing recorded is sent at its estimate, which is a default too.
-  const isDefault = defaultSqft === input.treatedSqft || (kind === 'lawn' && defaultSqft === null);
-  if (!treatmentEvidence && input.explicitVisitArea !== true && isDefault) return null;
+  if (!treatmentEvidence && input.explicitVisitArea !== true && defaultSqft === input.treatedSqft) return null;
   return { propertyId: property.id, kind, treatedSqft: input.treatedSqft,
-    propertyAreaSqft: measured?.sqft ?? null, measurementSource: measured?.source ?? null,
-    reviewedAt: measured?.reviewedAt ?? null };
+    propertyAreaSqft: sqft, measurementSource: source, reviewedAt };
 }
 
 module.exports = { resolveVisitPropertyId, AREA_KEYS, AREA_SOURCES, propertyServiceAreasEnabled, areaNumber, areaVersion, reviewedAreas,

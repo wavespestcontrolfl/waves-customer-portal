@@ -31,6 +31,9 @@ export function missingLawnPhotosLabel(missingSlots = []) {
   return `Add ${missingSlots[0].label} photo`;
 }
 
+// A re-service shares the one-time findings form and keeps its own rule.
+export const lawnPhotosOptional = (profile) => profile?.findingsType === 'one_time_lawn_treatment' && profile.serviceKey !== 'lawn_re_service';
+
 export function lawnPhotoReadiness(photos = [], { compact = false, hasResult = false, photosOptional = false } = {}) {
   const slotsNeeded = compact && !photosOptional;
   const missing = slotsNeeded && !hasResult ? missingRequiredLawnSlots(photos) : [];
