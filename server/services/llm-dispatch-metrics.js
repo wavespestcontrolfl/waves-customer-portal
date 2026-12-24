@@ -502,6 +502,7 @@ async function recordCall({
   provider, requestedModel, servedModel = null, ok, errorCode = null, usage = null,
   latencyMs = null, promptVersion = null, providerRef = null, laneId = null, policyLabel: label = null,
 } = {}) {
+  require('./intelligence-bar/spoken-wallet').afterCall({ laneId, provider, requestedModel, servedModel, usage });
   try {
     if (!ledgerEnabled()) return null;
     const ctx = agentContext.current();

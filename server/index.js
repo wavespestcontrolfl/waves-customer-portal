@@ -1230,6 +1230,8 @@ app.use('/api/integrations/commitments-worker', require('./routes/integrations-c
 app.use('/api/mcp', require('./routes/mcp'));
 // Owner MCP admin reads — Intelligence Bar read tools under an mcp_read key, gated.
 app.use('/api/mcp-admin', require('./routes/mcp-admin'));
+// The signed-in page and the glasses pass of its iPhone, gated.
+app.use('/api/admin/glasses', require('./routes/admin-glasses'));
 // External ops-cron findings → ops_digest bell rows — machine auth
 // (OPS_DIGEST_INGEST_TOKEN); 404 until the token is set.
 app.use('/api/ops/digest', require('./routes/ops-digest-ingest'));
