@@ -208,7 +208,7 @@ const MATCH_RULES = [
     programKey: 'rodent',
     visit: 9,
     reason: 'rodent_dead_animal_removal',
-    serviceKeys: ['rodent_dead_animal_removal'],
+    serviceKeys: ['rodent_dead_animal_removal', 'rodent_dead_animal_sanitation'],
     terms: ['dead rodent', 'dead animal', 'odor treatment'],
   },
   {

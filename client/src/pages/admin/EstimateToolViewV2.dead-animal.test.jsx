@@ -155,4 +155,16 @@ describe("what the calculate request carries", () => {
     expect(body.selectedServices).toEqual(expect.arrayContaining(["RODENT_SANITATION", "RODENT_DEAD_ANIMAL"]));
     expect(JSON.stringify(body)).not.toMatch(/riding/i);
   });
+
+  it("sends the light sanitation choice only when it is ticked, and the note says when not to use it", async () => {
+    renderNew();
+    fireEvent.click(await checkbox());
+    await lookUp();
+    fireEvent.change(screen.getByLabelText("Access (required)"), { target: { value: "attic" } });
+    expect(screen.getByTestId("dead-animal-note")).toHaveTextContent("Fixed price.");
+    expect((await generate()).options).not.toHaveProperty("deadAnimalSanitation");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Add light sanitation (up to 300 sq ft)" }));
+    expect(screen.getByTestId("dead-animal-note")).toHaveTextContent(/larger area, untick this and use Rodent Sanitation/);
+    expect((await generate()).options).toMatchObject({ deadAnimalAccess: "attic", deadAnimalSanitation: "light" });
+  });
 });

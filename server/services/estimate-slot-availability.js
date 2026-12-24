@@ -30,6 +30,7 @@ const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const db = require('../models/db');
 const { applyAssignable, absentTechDays, loadTechShifts, shiftBounds } = require('./technician-eligibility');
 const logger = require('./logger');
+const { DEAD_RODENT_LINE_KEYS, isDeadRodentLine } = require('./pricing-engine/dead-rodent-lines');
 const { findAvailableSlots } = require('./scheduling/find-time');
 const {
   isOutdoorHoldGateLive, loadActiveOutdoorHolds, isOutdoorSelfBookingResolved,
@@ -576,7 +577,7 @@ function areaAddOnProfileFields(service, item, amount) {
 // (45 easy reach, 90 attic) are a duration floor for the booking, like an area add-on's minutes.
 // A row without them (an older save) keeps the catalog default.
 function deadAnimalProfileFields(service, item) {
-  if (service !== 'rodent_dead_animal_removal') return {};
+  if (!isDeadRodentLine(service)) return {};
   const minutes = Math.ceil(Number(item.onSiteMinutes));
   return minutes > 0 ? { durationMinutes: minutes } : {};
 }
@@ -883,7 +884,7 @@ function seasonalDateSegments(dateFrom, dateTo, seasonal) {
 // change. The result is not capped at MAX_ESTIMATE_SLOT_DURATION_MINUTES: a floor
 // the cap lowered would not be a floor. With the capacity gate on the catalog pass
 // sums the same minutes per service (resolveCatalogSlotProfile).
-const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'area_addon_fire_ant_yard', 'rodent_dead_animal_removal']);
+const ON_SITE_MINUTE_ENGINE_KEYS = new Set([AREA_ADDON_ENGINE_KEY, 'area_addon_fire_ant_yard', ...DEAD_RODENT_LINE_KEYS]);
 function oneTimeVisitDurationMinutes(base, services, serviceMode, estData = null, pricingAuthority = null, showOneTimeOption = false) {
   if (serviceMode !== 'one_time') return base;
   let duration = base;

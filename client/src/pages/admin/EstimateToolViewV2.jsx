@@ -2735,6 +2735,7 @@ function EstimateToolViewV2({
     // Dead Rodent Removal: no default access tier. An unchosen
     // tier goes to the server as a custom-quote line.
     deadAnimalAccess: "",
+    deadAnimalSanitation: false,
     bedbugRooms: "1",
     bedbugMethod: "CHEMICAL",
     bedbugSeverity: "light",
@@ -5622,7 +5623,8 @@ function EstimateToolViewV2({
         sanitationAccess: form.sanitationAccess || "normal",
         // Only when the service is ticked: with it off the request is byte-for-byte what it was before.
         ...(form.svcRodentDeadAnimal
-          ? { deadAnimalAccess: DEAD_ANIMAL_ACCESS_VALUES.includes(form.deadAnimalAccess) ? form.deadAnimalAccess : "" }
+          ? { deadAnimalAccess: DEAD_ANIMAL_ACCESS_VALUES.includes(form.deadAnimalAccess) ? form.deadAnimalAccess : "",
+            ...(form.deadAnimalSanitation ? { deadAnimalSanitation: "light" } : {}) }
           : {}),
         roachType: form.roachType || "REGULAR",
         standaloneRoachTreatment: !!form.svcRoach && form.roachType === "REGULAR",
@@ -9197,11 +9199,12 @@ function EstimateToolViewV2({
                       <Field label="Access (required)" id="estimate-deadAnimalAccess" className="mb-4">
                         <SelectV2 k="deadAnimalAccess" options={DEAD_ANIMAL_ACCESS_OPTIONS} />
                       </Field>
+                      <CheckboxV2 k="deadAnimalSanitation" label="Add light sanitation (up to 300 sq ft)" />
                       <div className="text-14 text-zinc-600" data-testid="dead-animal-note">
                         {form.deadAnimalAccess === "in_wall"
                           ? "Custom quote: the price is set after we look at the opening."
                           : form.deadAnimalAccess
-                            ? "Fixed price. It drops when this estimate has other rodent work."
+                            ? form.deadAnimalSanitation ? "One fixed price for both. For a larger area, untick this and use Rodent Sanitation." : "Fixed price."
                             : "Pick the access. With no access chosen this line is a custom quote."}
                       </div>
                     </div>

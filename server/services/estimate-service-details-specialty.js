@@ -28,7 +28,7 @@ const SERVICE_GUIDE_KEY_MAP = new Map([
   ['pre_slab_termiticide', 'pre_slab_termiticide'], ['pre_slab_termidor', 'pre_slab_termiticide'], ['termite_slab_pretreat', 'pre_slab_termiticide'],
   ['termite_foam', 'termite_foam'], ['foam_drill', 'termite_foam'], ['rodent', 'rodent'], ['rodent_exclusion', 'rodent'],
   ['exclusion', 'rodent'], ['exclusion_v2', 'rodent'], ['rodent_trapping', 'rodent'], ['trap_only', 'rodent'], ['trap_only_retainer', 'rodent'],
-  ['rodent_sanitation', 'rodent'], ['rodent_inspection', 'rodent'], ['rodent_dead_animal_removal', 'rodent'],
+  ['rodent_sanitation', 'rodent'], ['rodent_inspection', 'rodent'], ['rodent_dead_animal_removal', 'rodent'], ['rodent_dead_animal_sanitation', 'rodent'],
   ['rodent_bait_setup', 'rodent'], ['rodent_bait', 'rodent'], ['rodent_monitoring', 'rodent'], ['rodent_guarantee', 'rodent'], ['rodent_guarantee_combo', 'rodent'], ['rodent_plugging', 'rodent'], ['rodent_wire_mesh', 'rodent'], ['rodent_bird_box', 'rodent'],
   ...CLEANOUT_SERVICE_KEY_MAP,
 ]);

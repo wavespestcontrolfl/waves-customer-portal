@@ -88,7 +88,7 @@ describe('the catalog category table (one table, shared with the service-line ma
     // sanitation, the rodent inspection, dead-rodent removal and the general first visit are the owner's line.
     const keysOf = (line) => Object.keys(CATALOG_KEY_LINES).filter((key) => CATALOG_KEY_LINES[key] === line).sort();
     expect(keysOf('exclusion')).toEqual([
-      'rodent_bird_box', 'rodent_dead_animal_removal', 'rodent_exclusion', 'rodent_exclusion_only', 'rodent_general_one_time',
+      'rodent_bird_box', 'rodent_dead_animal_removal', 'rodent_dead_animal_sanitation', 'rodent_exclusion', 'rodent_exclusion_only', 'rodent_general_one_time',
       'rodent_inspection', 'rodent_sanitation_heavy', 'rodent_sanitation_light', 'rodent_sanitation_standard',
       'rodent_trapping_exclusion', 'rodent_trapping_exclusion_sanitation', 'rodent_trapping_sanitation', 'rodent_wire_mesh',
     ]);

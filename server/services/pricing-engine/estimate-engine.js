@@ -3591,7 +3591,7 @@ function generateEstimate(rawInput, opts) {
 
   // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL, NEW QUOTES
   // ONLY). One price per access tier (owner 2026-10-29): other rodent work on
-  // this estimate does not change it, and only `tier` is read from the request;
+  // this estimate does not change it; only `tier` and `sanitation` are read from the request;
   // staff discount on the estimate itself (manualDiscount). The gate is
   // enforced BEFORE the commercial hand-off so a commercial property cannot
   // swallow the input silently; a malformed envelope throws, never skips.
@@ -3603,9 +3603,14 @@ function generateEstimate(rawInput, opts) {
     if (deadAnimalInput !== true && Object.prototype.toString.call(deadAnimalInput) !== '[object Object]') {
       throw buildPricingError('deadAnimalRemoval must be an object like { tier }', { field: 'deadAnimalRemoval' });
     }
+    // One cleanup, one charge: the combined service already holds the light sanitation.
+    if (deadAnimalInput.sanitation && services.sanitation) {
+      throw buildPricingError('Dead Rodent Removal & Sanitation already includes light sanitation. For a larger area, take it off the removal and price Rodent Sanitation on its own.', { field: 'deadAnimalRemoval.sanitation' });
+    }
     if (!useCommercialManualQuote(deadAnimalInput, 'pest_control')) {
       const result = priceDeadAnimalRemoval({
         tier: deadAnimalInput === true ? undefined : deadAnimalInput.tier,
+        sanitation: deadAnimalInput.sanitation,
       });
       (result.manualReviewReasons || []).forEach(addManualReviewReason);
       lineItems.push(result);

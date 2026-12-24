@@ -3,6 +3,7 @@ const router = express.Router();
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
+const { isDeadRodentLine, deadRodentKeyForText } = require('../services/pricing-engine/dead-rodent-lines');
 const db = require('../models/db');
 const { dayOnlyIds, dayOnlyFields } = require('../services/time-display');
 const { createDefaultCustomerRows } = require('../services/customer-default-rows');
@@ -1085,7 +1086,7 @@ function buildEstimateAskQueryLog({ estimateId, question, result = {} }) {
 // Two-visit auto-paired packages require a verified catalog key so 1-visit add-on labels never mint a $0 follow-up.
 const BOOKING_SERVICE_RULES = Object.freeze([
   [/bora|borate/, { id: 'bora_care', label: 'Bora-Care Wood Treatment Service' }], [/\btick\b/, { id: 'tick_control', label: 'Tick Control Service' }],
-  [/mud\s*dauber/, { id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' }], [/dead\s*(rodent|animal)/, { id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal' }],
+  [/mud\s*dauber/, { id: 'mud_dauber_removal', label: 'Mud Dauber Nest Removal' }], [/dead\s*(rodent|animal).*sanitation/, { id: 'rodent', label: 'Rodent Control' }], [/dead\s*(rodent|animal)/, { id: 'rodent_dead_animal_removal', label: 'Dead Rodent Removal' }],
   [/web\s*sweep/, { id: 'area_addon_web_sweep', label: 'Web Sweep Service' }], [/fire\s*ant/, { id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' }],
   [/\bwdo\b/, { id: 'wdo_inspection', label: 'WDO Inspection Service' }], [/misting.*refill/, { id: 'mosquito_misting_refill', label: 'Mosquito Misting Refill' }],
   [/misting.*(service|plan|maintenance)/, { id: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan' }],
@@ -1482,7 +1483,8 @@ function classifyServiceFamilyText(text) {
   // identity: left to the seeder's generic rodent bucket it would read as
   // rodent_bait, and a sold removal would adopt (and restamp) a bait-station
   // monitoring visit. Same regex as slot-reservation.
-  if (/dead\s*(?:rodent|animal)|rodent\s*dead\s*animal/.test(raw)) return 'rodent_dead_animal_removal';
+  const deadRodentKey = deadRodentKeyForText(raw);
+  if (deadRodentKey) return deadRodentKey;
   if (/rodent.*trap|trap.*rodent/.test(raw)) return 'rodent_trapping';
   // Wire-mesh/seal wording is exclusion work (codex r19: the supported
   // rodent_wire_mesh catalog key carries no "exclusion" token).
@@ -1609,7 +1611,7 @@ function oneTimeItemFamilyKeys(item = {}) {
   const hasSpecificRodent = [...keys].some(
     (k) => k === 'rodent_trapping' || k === 'rodent_exclusion'
       || k === 'rodent_sanitation' || k === 'rodent_inspection'
-      || k === 'rodent_dead_animal_removal',
+      || isDeadRodentLine(k),
   );
   if (hasSpecificRodent) {
     keys.delete('rodent_bait');
@@ -22128,7 +22130,7 @@ function normalizeOneTimeBreakdown(estData) {
           includedCallbacks: item.includedCallbacks ?? null,
           unlimitedCallbacks: typeof item.unlimitedCallbacks === 'boolean' ? item.unlimitedCallbacks : null,
         } : {}),
-        ...(service === 'rodent_dead_animal_removal' ? deadAnimalBreakdownFields(item) : {}),
+        ...(isDeadRodentLine(service) ? deadAnimalBreakdownFields(item) : {}),
         includedScope: item.includedScope || null,
         retainerBilling: item.retainerBilling || item.trapOnlyRetainerBilling || null,
         atticSqFt: Number(item.atticSqFt) > 0 ? Number(item.atticSqFt) : null,

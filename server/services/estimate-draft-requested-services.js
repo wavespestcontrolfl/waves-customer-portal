@@ -33,7 +33,7 @@ const SERVICE_KEY_GROUPS = Object.freeze([
   ['svcExclusion', ['rodentexclusion', 'exclusion', 'exclusionv2', 'rodentwiremesh', 'rodentbirdboxes', 'rodentbirdbox', 'rodentplugging']],
   ['svcRodentGuarantee', ['rodentguarantee', 'rodentguaranteecombo']],
   ['svcRodentSanitation', ['sanitation', 'rodentsanitation']],
-  ['svcRodentDeadAnimal', ['deadanimal', 'deadanimalremoval', 'rodentdeadanimalremoval']],
+  ['svcRodentDeadAnimal', ['deadanimal', 'deadanimalremoval', 'rodentdeadanimalremoval', 'rodentdeadanimalsanitation']],
   ['svcRoach', ['germanroach', 'germanroachinitial']],
   ['svcFlea', ['flea', 'fleapackage', 'fleaelimination']],
   ['svcFleaExterior', ['fleaexterior']],

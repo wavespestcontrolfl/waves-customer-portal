@@ -87,7 +87,7 @@ const RAIN_OK_KEYS = new Set([
   'rodent_trapping_followup', 'rodent_trapping_followup_3pack', 'rodent_trap_check_additional',
   'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_medium', 'rodent_sanitation_heavy',
   // Dead Rodent Removal: attic, garage or crawl-space work (owner 2026-10-30: "THIS JOB IS NOT OUTDOORS").
-  'rodent_dead_animal_removal',
+  'rodent_dead_animal_removal', 'rodent_dead_animal_sanitation',
   // Owner 2026-11-01, after the Nov 1 rain-outs ("wdo, rodent trapping, assesments, all could be done during a
   // rainout"), approving the catalog scan: work that rain does not spoil, so a wet hour can hold it.
   // Rodent and wildlife trapping, trap retainers and bait-station setup (traps in the attic or garage; stations

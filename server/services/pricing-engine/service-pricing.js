@@ -6834,7 +6834,10 @@ function priceSanitation(options = {}) {
 // (the owner's add-on cost formula is documented there and in the pricing
 // engine README; it is NOT evaluated here).
 //
-// Input: { tier: 'reachable' | 'attic' | 'in_wall' }
+// Input: { tier: 'reachable' | 'attic' | 'in_wall', sanitation: 'light' (optional) }
+//   sanitation 'light'  sells Dead Rodent Removal & Sanitation instead (owner 2026-12-24): the tier's price plus the
+//              light sanitation price, no bundle discount. Light scope only (its included square feet); a larger area
+//              is this removal plus a separate sanitation line.
 //   reachable  easy reach (garage, crawl-space opening, under a cabinet, attic floor near the hatch)
 //   attic      attic search (found by smell, insulation moved as needed)
 //   in_wall    inside a wall or ceiling (needs an opening): a CUSTOM QUOTE, never priced here
@@ -6870,13 +6873,20 @@ function normalizeDeadAnimalTier(rawTier) {
   return rawTier;
 }
 
+function wantsLightSanitation(raw) {
+  if (raw === undefined || raw === null) return false;
+  if (raw === 'light') return true;
+  throw buildPricingError("deadAnimalRemoval.sanitation must be 'light' or left out", { field: 'deadAnimalRemoval.sanitation' });
+}
+
 function priceDeadAnimalRemoval(options = {}) {
   assertDeadAnimalRemovalEnabled();
   const cfg = RODENT.deadAnimalRemoval;
   const tier = normalizeDeadAnimalTier(options.tier);
+  const withSanitation = wantsLightSanitation(options.sanitation);
   const base = {
-    service: 'rodent_dead_animal_removal',
-    name: 'Dead Rodent Removal',
+    service: withSanitation ? 'rodent_dead_animal_sanitation' : 'rodent_dead_animal_removal',
+    name: withSanitation ? 'Dead Rodent Removal & Sanitation' : 'Dead Rodent Removal',
     tier,
     oneTime: true,
   };
@@ -6897,6 +6907,21 @@ function priceDeadAnimalRemoval(options = {}) {
   if (tier === 'in_wall') return customQuote('dead_animal_in_wall_custom_quote');
 
   const tierCfg = cfg[tier];
+  if (withSanitation) {
+    const light = RODENT.sanitation.light;
+    const durationMin = tierCfg.durationMin + light.durationMin;
+    // No stated cost: like the sanitation line, its material is not in the price table.
+    return {
+      ...base,
+      price: tierCfg.alone + priceSanitation({ tier: 'light', affectedSqFt: light.includedSqFt }).price,
+      pricingBasis: 'fixed_tier',
+      durationMin,
+      sanitationSqFt: light.includedSqFt,
+      manualReviewReasons: [],
+      warnings: [],
+      detail: `${tierCfg.label} + light sanitation up to ${light.includedSqFt} sq ft - ${durationMin} min on site`,
+    };
+  }
   // `alone` is the tier's one price (the key predates the one-price rule; the stored
   // pricing_config row keeps it).
   const price = tierCfg.alone;

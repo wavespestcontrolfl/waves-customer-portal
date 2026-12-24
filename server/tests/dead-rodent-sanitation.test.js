@@ -1,0 +1,176 @@
+/**
+ * Dead Rodent Removal & Sanitation (owner 2026-12-24): $594 easy reach, $694 attic, custom quote in a wall. One line, one
+ * charge, light sanitation only. Synthetic data only.
+ */
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const { RODENT } = require('../services/pricing-engine/constants');
+const { generateEstimate, priceDeadAnimalRemoval } = require('../services/pricing-engine');
+const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
+const estimatePublic = require('../routes/estimate-public');
+const availability = require('../services/estimate-slot-availability');
+const { evaluateBookingSlotPolicy } = require('../services/scheduling/service-booking-policy');
+const { estimateVisitDurationSummary } = require('../services/pricing-engine/service-duration');
+const { oneTimeCopyKeyFor, resolveOneTimeServiceCopy } = require('../services/estimate-one-time-copy');
+const { classifyCatalogRow } = require('../config/completion-lane-registry');
+const TaxCalculator = require('../services/tax-calculator');
+const migration = require('../models/migrations/20261224230000_dead_rodent_sanitation_catalog');
+
+const KEY = 'rodent_dead_animal_sanitation';
+const NAME = 'Dead Rodent Removal & Sanitation';
+const HOME = { homeSqFt: 2000, lotSqFt: 7500, footprint: 1800, stories: 1 };
+const estimate = (deadAnimalRemoval, extra = {}) => generateEstimate({ ...HOME, ...extra, services: { deadAnimalRemoval, ...extra.services } });
+const deadLines = (result) => result.lineItems.filter((l) => /dead_animal/.test(l.service));
+
+let saved;
+beforeAll(() => { saved = process.env.GATE_DEAD_ANIMAL_REMOVAL; });
+beforeEach(() => { process.env.GATE_DEAD_ANIMAL_REMOVAL = 'true'; });
+afterAll(() => { if (saved === undefined) delete process.env.GATE_DEAD_ANIMAL_REMOVAL; else process.env.GATE_DEAD_ANIMAL_REMOVAL = saved; });
+
+describe('price', () => {
+  test.each([['reachable', 594, 165], ['attic', 694, 210]])('%s: $%i, %i minutes, one line', (tier, price, minutes) => {
+    const lines = deadLines(estimate({ tier, sanitation: 'light' }));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ service: KEY, name: NAME, tier, price, durationMin: minutes });
+    expect(lines[0].quoteRequired).toBeUndefined();
+  });
+
+  test('the total follows the two prices staff edit', () => {
+    const removal = RODENT.deadAnimalRemoval.reachable.alone; const light = { ...RODENT.sanitation.light };
+    try {
+      RODENT.deadAnimalRemoval.reachable.alone = 209;
+      Object.assign(RODENT.sanitation.light, { base: 405, floor: 405 });
+      expect(priceDeadAnimalRemoval({ tier: 'reachable', sanitation: 'light' }).price).toBe(614);
+    } finally {
+      RODENT.deadAnimalRemoval.reachable.alone = removal;
+      Object.assign(RODENT.sanitation.light, light);
+    }
+  });
+
+  test.each(['in_wall', undefined])('access %p is a custom quote under the combined name', (tier) => {
+    expect(priceDeadAnimalRemoval({ tier, sanitation: 'light' })).toMatchObject({ service: KEY, name: NAME, price: null, quoteRequired: true });
+  });
+
+  test('no bundle discount: the estimate total is the full price', () => {
+    const plain = estimate({ tier: 'reachable', sanitation: 'light' });
+    expect(plain.lineItems.some((l) => l.service === 'rodent_bundle_discount')).toBe(false);
+    expect(mapV1ToLegacyShape(plain).oneTime.total).toBe(594);
+  });
+
+  test('the plain removal is priced as before', () => {
+    for (const input of [{ tier: 'reachable' }, { tier: 'reachable', sanitation: undefined }]) {
+      expect(deadLines(estimate(input))).toEqual([expect.objectContaining({ service: 'rodent_dead_animal_removal', price: 199, durationMin: 45 })]);
+    }
+  });
+
+  test.each([true, 'standard', 'heavy', '', 1, false])('sanitation %p is refused: light is the only scope sold this way', (sanitation) => {
+    expect(() => estimate({ tier: 'attic', sanitation })).toThrow(expect.objectContaining({ statusCode: 400 }));
+  });
+
+  test('never beside a separate sanitation line: the customer would pay for it twice', () => {
+    const services = { sanitation: { tier: 'light', affectedSqFt: 200 } };
+    expect(() => estimate({ tier: 'attic', sanitation: 'light' }, { services })).toThrow(/already includes light sanitation/);
+    expect(estimate({ tier: 'attic' }, { services }).lineItems.map((l) => l.service)).toEqual(expect.arrayContaining(['rodent_dead_animal_removal', 'rodent_sanitation']));
+  });
+
+  test('the gate covers it', () => {
+    process.env.GATE_DEAD_ANIMAL_REMOVAL = 'false';
+    expect(() => estimate({ tier: 'attic', sanitation: 'light' })).toThrow(expect.objectContaining({ code: 'DEAD_ANIMAL_REMOVAL_GATED' }));
+  });
+
+  test('the staff estimator request carries the choice, and nothing when it is off', () => {
+    const translate = (options) => translateV2CallToV1Input({ homeSqFt: 2000, lotSqFt: 7500 }, ['RODENT_DEAD_ANIMAL'], options).services.deadAnimalRemoval;
+    expect(translate({ deadAnimalAccess: 'attic', deadAnimalSanitation: 'light' })).toEqual({ tier: 'attic', sanitation: 'light' });
+    expect(translate({ deadAnimalAccess: 'attic' })).toEqual({ tier: 'attic' });
+  });
+});
+
+describe('the sold line stays this service', () => {
+  const mapped = () => mapV1ToLegacyShape(estimate({ tier: 'attic', sanitation: 'light' }));
+
+  test('estimate rows keep the name, the price and the minutes that size the visit', () => {
+    const { items } = estimatePublic.normalizeOneTimeBreakdown({ result: mapped() });
+    expect(items).toEqual([expect.objectContaining({ service: KEY, onSiteMinutes: 210, deadAnimalTier: 'attic' })]);
+    expect(availability._internals.oneTimeProfileServices({ id: 'est-1', pricing_authority: null }, { result: mapped() })).toEqual([expect.objectContaining({ engineKey: KEY, durationMinutes: 210 })]);
+    const [shown] = estimatePublic.sanitizePublicOneTimeBreakdown({ items }).items;
+    expect(shown).toMatchObject({ amount: 694 });
+    expect(shown).not.toHaveProperty('onSiteMinutes');
+  });
+
+  test('a line with only its name is timed as this job, not as plain sanitation or removal', () => {
+    const { onSiteMinutes } = estimateVisitDurationSummary({ lineItems: [{ name: NAME, price: 594 }] }, { serviceMode: 'one_time' });
+    expect(onSiteMinutes).toBe(165);
+  });
+
+  test('a booking link never offers the shorter plain removal for it', () => {
+    expect(estimatePublic.bookingServiceFor(NAME).id).toBe('rodent');
+    expect(estimatePublic.bookingServiceFor('Dead Rodent Removal').id).toBe('rodent_dead_animal_removal');
+  });
+
+  test('summer attic heat rule applies, as for sanitation', () => {
+    const at = (startTime) => evaluateBookingSlotPolicy({ serviceKeys: [KEY], date: '2027-07-06', startTime }).ok;
+    expect([at('08:00'), at('13:00')]).toEqual([true, false]);
+  });
+
+  test('it has its own customer copy, with no price or scope beyond what is sold', () => {
+    expect(oneTimeCopyKeyFor({ service: KEY, name: NAME })).toBe(KEY);
+    const copy = JSON.stringify(resolveOneTimeServiceCopy({ service: KEY, name: NAME }));
+    expect(copy).toMatch(/up to 300 square feet/);
+    expect(copy).not.toMatch(/\$\d/);
+    const { copyAllowedInScope } = require('../../shared/estimate-copy-claims.cjs');
+    const pack = require('../services/estimate-one-time-copy.json')[KEY];
+    for (const line of [pack.outcome, ...pack.includes, pack.assurance, pack.hero.sub]) expect([line, copyAllowedInScope(line, 'satisfaction')]).toEqual([line, true]);
+  });
+});
+
+describe('catalog', () => {
+  function fakeKnex(db) {
+    const knex = (table) => {
+      let where = () => true;
+      const q = {
+        where(cond) { where = (r) => Object.entries(cond).every(([k, v]) => r[k] === v); return q; },
+        first: async () => db[table].find(where),
+        columnInfo: async () => Object.fromEntries(Object.keys(migration.ROWS[table]).map((c) => [c, {}])),
+        insert: async (row) => { db[table].push({ ...row }); },
+        update: async (patch) => { db[table].filter(where).forEach((r) => Object.assign(r, patch)); },
+      };
+      return q;
+    };
+    knex.schema = { hasTable: async (t) => t in db };
+    knex.fn = { now: () => 'now' };
+    return knex;
+  }
+  const empty = () => ({ services: [], service_completion_profiles: [], service_taxability: [] });
+
+  test('adds the service, its report form and its tax rule once; a rollback only switches it off', async () => {
+    const db = empty(); const knex = fakeKnex(db);
+    await migration.up(knex); await migration.up(knex);
+    expect(Object.values(db).map((rows) => rows.length)).toEqual([1, 1, 1]);
+    await migration.down(knex);
+    expect(db.services[0].is_active).toBe(false);
+    expect([db.service_completion_profiles.length, db.service_taxability.length]).toEqual([1, 1]);
+  });
+
+  test('catalog prices equal the engine, and customers cannot book or quote it themselves', () => {
+    const { services } = migration.ROWS;
+    expect([services.price_range_min, services.price_range_max]).toEqual(['reachable', 'attic'].map((tier) => priceDeadAnimalRemoval({ tier, sanitation: 'light' }).price));
+    expect([services.booking_enabled, services.public_quote_selectable]).toEqual([false, false]);
+    expect(classifyCatalogRow({ ...services, project_type: 'rodent_sanitation' })).toBeTruthy();
+  });
+
+  test('tax: a home is not taxed, and a business falls through to the county rate', async () => {
+    const looked = [];
+    const conn = () => {
+      const q = { where(fn) { fn.call(q.any); return q; }, first: async () => migration.ROWS.service_taxability };
+      q.any = { where: (...a) => { looked.push(a); return q.any; }, orWhere: (...a) => { looked.push(a); return q.any; } };
+      return q;
+    };
+    expect(await TaxCalculator.serviceNotTaxable(conn, NAME, false)).toMatchObject({ taxable: false, amount: 0 });
+    expect(await TaxCalculator.serviceNotTaxable(conn, NAME, true)).toBeNull();
+    expect(looked).toContainEqual(['service_label', 'ilike', `%${NAME}%`]);
+    expect(migration.ROWS.service_taxability.service_label).toBe(NAME);
+  });
+});

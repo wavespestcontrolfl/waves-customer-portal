@@ -30360,7 +30360,7 @@ router.get('/services-dropdown', async (req, res, next) => {
           // One-Time
           S('Rodent Control Service'),
           S('Rodent Trapping Service', 60, 'rodent_trapping'),
-          S('Rodent Exclusion Service', 60, 'rodent_exclusion_only'), S('Dead Rodent Removal', 45, 'rodent_dead_animal_removal'),
+          S('Rodent Exclusion Service', 60, 'rodent_exclusion_only'), S('Dead Rodent Removal', 45, 'rodent_dead_animal_removal'), S('Dead Rodent Removal & Sanitation', 165, 'rodent_dead_animal_sanitation'),
           S('Rodent Trapping & Exclusion Service', 60, 'rodent_trapping_exclusion'),
           S('Rodent Trapping & Sanitation Service', 60, 'rodent_trapping_sanitation'),
           S('Rodent Trapping, Exclusion & Sanitation Service', 60, 'rodent_trapping_exclusion_sanitation'),

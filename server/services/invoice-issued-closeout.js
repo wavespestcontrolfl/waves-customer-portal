@@ -425,6 +425,7 @@ const REPORT_AFTER_PAY_SKIP_SERVICE_KEYS = new Set([
   'rodent_wire_mesh',
   'rodent_bird_box',
   'rodent_dead_animal_removal',
+  'rodent_dead_animal_sanitation',
   'rodent_sanitation_light',
   'rodent_sanitation_standard',
   'rodent_sanitation_heavy',

@@ -32,6 +32,7 @@
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const db = require('../models/db');
 const logger = require('./logger');
+const { deadRodentKeyForText } = require('./pricing-engine/dead-rodent-lines');
 const { assertAssignableTechnician, shiftExcluding, NOT_ASSIGNABLE } = require('./technician-eligibility');
 const estimateSlotAvailability = require('./estimate-slot-availability');
 const { addETDays, etDateString } = require('../utils/datetime-et');
@@ -315,7 +316,8 @@ function serviceKeyForLabel(value = '') {
   if (/tree|shrub|ornamental/.test(raw)) return 'tree_shrub';
   if (/palm/.test(raw)) return 'palm_injection';
   // Own identity (see estimate-public classifyServiceFamilyText): never the bait bucket below.
-  if (/dead[\s_-]*(?:rodent|animal)/.test(raw)) return 'rodent_dead_animal_removal';
+  const deadRodentKey = deadRodentKeyForText(raw);
+  if (deadRodentKey) return deadRodentKey;
   if (/rodent.*trap|trap.*rodent/.test(raw)) return 'rodent_trapping';
   if (/rodent.*exclusion|exclusion.*rodent/.test(raw)) return 'rodent_exclusion';
   if (/rodent.*sanitation|sanitation.*rodent/.test(raw)) return 'rodent_sanitation';
@@ -413,6 +415,7 @@ function canonicalServiceTypeForProfile(serviceProfile = {}, fallback = 'Estimat
   if (key === 'rodent_exclusion') return 'Rodent Exclusion Service';
   if (key === 'rodent_sanitation') return 'Rodent Sanitation Service';
   if (key === 'rodent_dead_animal_removal') return 'Dead Rodent Removal';
+  if (key === 'rodent_dead_animal_sanitation') return 'Dead Rodent Removal & Sanitation';
   if (key === 'rodent_bait') return 'Rodent Bait';
   return cappedServiceType(fallback);
 }
