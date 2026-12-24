@@ -39,6 +39,7 @@ it('uses the phone\'s own dialer for a login the call route refuses, and no Call
 it.each([
   [{ status: 'viewed', total: 180, sent_on: `${year}-07-09` }, '$180.00, sent Jul 9'],
   [{ status: 'overdue', total: 180, sent_on: null }, '$180.00'],
+  [{ status: 'prepaid', total: 180, paid_on: `${year}-07-28` }, '$180.00, prepaid'],
   [{ status: 'processing', total: 180, sent_on: `${year}-07-09` }, '$180.00, payment processing'],
   [{ status: 'refunded', total: 180, sent_on: `${year}-07-09` }, '$180.00, refunded'],
   [null, 'None yet'],

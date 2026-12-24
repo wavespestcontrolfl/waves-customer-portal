@@ -68,6 +68,17 @@ test('a failure after words were shown ends the stream with its status; before t
   expect(JSON.stringify(res.lines)).not.toContain('private detail');
 });
 
+test('a tool call cut off part way is dropped, a whole one before it stays, and a finished reply is untouched', async () => {
+  const call = (id, input) => ({ type: 'tool_use', id, name: 'update_customer', input });
+  const answerOf = async (message) => {
+    const anthropic = { messages: { stream: () => ({ on: jest.fn(), finalMessage: async () => message }) } };
+    return (await createStreamed(anthropic, {}, {}, { onText: jest.fn(), turnEnded: jest.fn() })).content.map(block => block.id);
+  };
+  const content = [call('whole', { city: 'Venice' }), call('half', { first_name: 'Alex' })];
+  expect(await answerOf({ stop_reason: 'max_tokens', content })).toEqual(['whole']);
+  expect(await answerOf({ stop_reason: 'tool_use', content })).toEqual(['whole', 'half']);
+});
+
 test('a model call that fails part way rejects with the same error', async () => {
   const failure = new Error('overloaded');
   const anthropic = { messages: { stream: () => ({ on: jest.fn(), finalMessage: () => Promise.reject(failure) }) } };

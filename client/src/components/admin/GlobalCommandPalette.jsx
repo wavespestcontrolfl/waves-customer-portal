@@ -869,7 +869,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       holdThread(data.threadId || null, data.threadSeq, taskLoadReopens(data, held, operation));
       if (!silent) setShowThreads(false);
     } catch (err) {
-      if (!isStale()) setResponse(`Status unavailable: ${err.message}`);
+      if (!isStale()) { live.clear(); setResponse(`Status unavailable: ${err.message}`); }
     } finally {
       if (!silent && threadEpochRef.current === epoch) { submittingRef.current = false; setLoading(false); }
     }

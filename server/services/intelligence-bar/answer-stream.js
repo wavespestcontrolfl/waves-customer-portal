@@ -70,13 +70,19 @@ function streamWhenAsked(req, res, next) {
 const failStream = (res, next) => err => (res.answer && res.headersSent && !res.writableEnded
   ? res.status(500).json({ error: 'Something went wrong. Ask again.' }) : next(err));
 
+// A reply that ran out of room can end inside a tool call, and the SDK then hands back the half it could read ("change the
+// name" without the phone that followed). That call is dropped, so nothing runs on half an instruction; whole calls stay.
+const CUT_OFF = new Set(['max_tokens', 'model_context_window_exceeded']);
+const withoutHalfCall = message => (CUT_OFF.has(message.stop_reason) && message.content.at(-1)?.type === 'tool_use'
+  ? { ...message, content: message.content.slice(0, -1) } : message);
+
 /** One model call, its words passed on as they come. Same message back as messages.create. */
 async function createStreamed(anthropic, params, options, answer) {
   const stream = anthropic.messages.stream(params, options);
   stream.on('text', words => answer.onText(words));
   const message = await stream.finalMessage();
   answer.turnEnded(message);
-  return message;
+  return withoutHalfCall(message);
 }
 
 module.exports = { streamWhenAsked, failStream, createStreamed, HOLD_CHARS };

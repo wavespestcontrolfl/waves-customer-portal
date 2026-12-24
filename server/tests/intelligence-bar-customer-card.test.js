@@ -162,6 +162,10 @@ test('a technician sees only their own visits today; the office sees them all', 
   expect(visits()).not.toContainEqual(mine);
 });
 
+test('a name inside an email address names nobody', async () => {
+  expect(await customerCard({ req: office, prompt: 'text jon.sampel@example.invalid that we are late' })).toEqual({});
+});
+
 test('a different surname is a different person, even when the first name sounds like one of today\'s stops', async () => {
   mockRows.scheduled_services = [jon];
   expect(await customerCard({ req: office, prompt: 'Text John Smith' })).toEqual({});

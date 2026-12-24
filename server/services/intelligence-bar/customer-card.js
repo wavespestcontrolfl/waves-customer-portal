@@ -26,7 +26,8 @@ const fullName = row => [row.first_name, row.last_name].filter(Boolean).join(' '
 // Whom the message is about. Words after a colon or a quote are a message to send, not a person asked about; "tell me
 // about Jane Doe" is one, so it reads as "for". Not in a message: "text Alex about Jane Doe" is to Alex.
 const CONTACTS = /\b(?:text|sms|message|e-?mail|call|send|reply|respond|remind|notify|write|ask|let(?!\s+me))\b/i;
-const clauseOf = prompt => TaskContext.normalizeName(TaskContext.targetClause(CONTACTS.test(prompt) ? prompt : prompt.replace(/\babout\b/gi, 'for')));
+const clauseOf = prompt => TaskContext.normalizeName(TaskContext.withoutContacts( // an email address is not a name
+  TaskContext.targetClause(CONTACTS.test(prompt) ? prompt : prompt.replace(/\babout\b/gi, 'for'))));
 
 /** Every run of two to four words: a full name can stand anywhere in a question. */
 function phrasesOf(clause) {

@@ -1743,4 +1743,4 @@ async function validateComposeRecipient(params, context) {
   return null;
 }
 
-module.exports = { choiceLabels, safeChoiceCity, UUID_RE, pageIds, typedCustomerIds, customerLookupLimit, targetClause, resolve, validateRecordTarget, validateSenderBlock, validateComposeRecipient, prepareReadInput, ownerDirectContext, customerById, customerTarget, namedCustomers, loneNames, normalizeName, normalizedStoredName, namesRequested, bulkLeadSelection };
+module.exports = { withoutContacts, choiceLabels, safeChoiceCity, UUID_RE, pageIds, typedCustomerIds, customerLookupLimit, targetClause, resolve, validateRecordTarget, validateSenderBlock, validateComposeRecipient, prepareReadInput, ownerDirectContext, customerById, customerTarget, namedCustomers, loneNames, normalizeName, normalizedStoredName, namesRequested, bulkLeadSelection };

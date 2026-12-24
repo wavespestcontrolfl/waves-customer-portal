@@ -24,7 +24,8 @@ function clock(time) {
 
 /** An open bill only says what was sent and when: whether it is owed is for the answer, which checks payments. */
 function billLine({ total, status, paid_on: paidOn, sent_on: sentOn }) {
-  if (["paid", "prepaid"].includes(status)) return listed(fmtMoney(total), paidOn ? `paid ${day(paidOn)}` : "paid");
+  if (status === "prepaid") return listed(fmtMoney(total), "prepaid"); // covered by credit, not a payment that day
+  if (status === "paid") return listed(fmtMoney(total), paidOn ? `paid ${day(paidOn)}` : "paid");
   if (status === "refunded") return listed(fmtMoney(total), "refunded");
   if (status === "processing") return listed(fmtMoney(total), "payment processing");
   return listed(fmtMoney(total), sentOn && `sent ${day(sentOn)}`);
