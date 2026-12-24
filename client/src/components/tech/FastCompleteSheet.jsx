@@ -137,7 +137,7 @@ import {
 import {
   AmountEntry, AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, ProductTileButton,
   SavedView, VisitBody, SheetHeader, TipSection, fittingChoices, VisitNote, customerNameOf, isSendableRateUnit, methodLabel, techTipsOf, toggleInSet, useFastCompleteCloseGuard, usePhotoManager,
-  useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock, detailsHandler,
+  useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
 
@@ -745,7 +745,7 @@ function sheetTitle(reportFlow, visit, done) {
 // instead (FastCompleteStationInspection.jsx, owner 2026-12-23).
 function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, typedType = null }) {
   if (!reportFlow || fullFormNeeded || typedType === 'rodent_trapping') return true;
-  return !!(ctx.loadError || ctx.blockedReason);
+  return offersFullForm(ctx);
 }
 
 const inspectionPhotoModalProps = (service) => {

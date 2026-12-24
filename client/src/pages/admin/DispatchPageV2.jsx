@@ -94,8 +94,7 @@ import useDispatchReadiness from "../../components/schedule/useDispatchReadiness
 import OrderCart from "../../components/schedule/OrderCart";
 import { StockOrdersProvider } from "../../components/schedule/StockOrders";
 import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch";
-import { onSiteTimeOf } from "../../lib/on-site-time";
-import { completionBillingFacts, wrapUpSheetFields } from "../../lib/completion-billing-facts";
+import { wrapUpSheetFields } from "../../lib/completion-billing-facts";
 import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
@@ -2181,9 +2180,7 @@ export default function DispatchPageV2({
             address: shortAddress(treeShrubFastService.address) || treeShrubFastService.address || "",
             timeLabel: serviceWindowLabel(treeShrubFastService) || "",
             // The Wrap-up: the customer for the next visit, the Time on-site clock, and the billing keys.
-            customerId: treeShrubFastService.customerId || treeShrubFastService.customer_id || null,
-            onSiteAt: onSiteTimeOf(treeShrubFastService) || null,
-            ...completionBillingFacts(treeShrubFastService),
+            ...wrapUpSheetFields(treeShrubFastService),
             // The stop's gate and access codes for the sheet header.
             ...accessSheetFields(treeShrubFastService), ...holds.sheetFields(treeShrubFastService),
             // The visit the user opened, checked against the live context
@@ -2257,6 +2254,8 @@ export default function DispatchPageV2({
             address: shortAddress(assessmentFastService.address) || assessmentFastService.address || "",
             // The whole address, for the "Create estimate" prefill (the line above is display only).
             fullAddress: assessmentFastService.address || "",
+            // Call and Text in the contact row, and the same prefill.
+            customerPhone: assessmentFastService.customerPhone || "",
             // The stop's gate and access codes for the sheet header.
             ...accessSheetFields(assessmentFastService),
             timeLabel: serviceWindowLabel(assessmentFastService) || "",

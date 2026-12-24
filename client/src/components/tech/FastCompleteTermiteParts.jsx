@@ -11,11 +11,12 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
+import { CustomerContact } from './FastCompleteLawnSheet';
 import VisitPhotoReview from './VisitPhotoReview';
 import { customerMessagesFromContext } from './CustomerMessages';
 import {
   CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, SavedView, SheetHeader, TimeOnSite,
-  TipSection, VisitBody, VisitNote, detailsHandler, refusalWithoutContext, submissionHolds, techTipsOf, toggleInSet, useDictationSources,
+  TipSection, VisitBody, VisitNote, detailsHandler, refusalWithoutContext, offersFullForm, submissionHolds, techTipsOf, toggleInSet, useDictationSources,
   useFastCompleteCloseGuard, useTipLibrary, visitChangedSinceSchedule,
   SEND_LABEL,
 } from './FastCompleteParts';
@@ -90,9 +91,10 @@ function useTermiteContext({ path, request, service, extra }) {
 /**
  * The sheet around one form. `work` names it ("termite treatment"), `contextPath`
  * is its fast-context route segment, `contextExtra` (a module-level function) reads
- * its own context fields, `serviceLine` files a staged completion, `savedAs` tags a saved attempt whose body does not name its sheet, and `form` is the form component.
+ * its own context fields, `serviceLine` files a staged completion, `savedAs` tags a saved attempt whose body does not name its sheet, `fullFormAlways` keeps Full form
+ * in the header (rodent trapping: its trap map is only there), and `form` is the form component.
  */
-export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 'termite', savedAs, form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
+export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 'termite', savedAs, fullFormAlways, form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
   const isMobile = useIsMobile();
   const closeRef = useRef(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -125,7 +127,7 @@ export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 't
 
   return (
     <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps}>
-      <SheetHeader titleId={titleId} title={done ? `${work[0].toUpperCase()}${work.slice(1)} complete` : `Complete ${work}`} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} onClose={close} bodyContact />
+      <SheetHeader titleId={titleId} title={done ? `${work[0].toUpperCase()}${work.slice(1)} complete` : `Complete ${work}`} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx, fullFormAlways)} onClose={close} bodyContact />
       {done ? (
         <SavedView service={service} notice={done.notice} response={done.response} onCompleted={() => onCompleted?.(done.response || null)}>
           <GuidedQueueClearer serviceId={service?.id} response={done.response} />
@@ -253,7 +255,7 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
 
   return (
     <div className="tech-visit-form-area">
-      <VisitBody service={service} ctx={ctx} {...picker?.coverProps}>
+      <VisitBody service={service} ctx={ctx} {...picker?.coverProps} contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
         {wrapUp.enabled && <TimeOnSite since={service?.onSiteAt} />}
         <fieldset className="tech-visit-form" disabled={locked}>
           <HandoffAndMessages enabled={phase1} ctx={ctx} />

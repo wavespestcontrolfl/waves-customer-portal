@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
@@ -7,6 +8,7 @@ import {
   Newspaper,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import PostAudit from "./blog/PostAudit";
 import PostList from "./blog/PostList";
 import PostByline from "./blog/PostByline";
 import PostSuggestions from "./blog/PostSuggestions";
@@ -24,21 +26,8 @@ const AutonomousContentReviewPage = lazyPanel(
 );
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-const D = {
-  bg: "var(--surface-page, #f3f7fa)",
-  card: "var(--surface-primary, #ffffff)",
-  border: "var(--border-default, #d7e4ef)",
-  teal: "var(--waves-ocean, #065a8c)",
-  green: "var(--waves-ring-quality, #047857)",
-  amber: "var(--waves-tint-warn-ink, #92400e)",
-  red: "var(--waves-ring-alert, #c8312f)",
-  orange: "var(--waves-ring-reports, #b45309)",
-  text: "var(--text-primary, #1b2c5b)",
-  muted: "var(--text-secondary, #475569)",
-  heading: "var(--waves-navy, #1b2c5b)",
-};
-const MONO = "'JetBrains Mono', monospace";
 const HUB_BLOG_TARGET_SITES = ["wavespestcontrol.com"];
+
 async function parseAdminResponse(response) {
   const text = await response.text();
   let data = {};
@@ -82,8 +71,6 @@ function adminPut(path, body) {
   }).then(parseAdminResponse);
 }
 
-const isMobile = typeof window !== "undefined" && window.innerWidth < 640;
-
 // Fields only the server changes: lifecycle status, Astro state and the hero
 // URL. Image, status-refresh and merge responses merge just these into the
 // editor, so a title or body the operator has not saved yet survives them.
@@ -97,23 +84,6 @@ function serverOwnedFields(row) {
     Object.entries(row || {}).filter(
       ([key]) => key.startsWith("astro_") || SERVER_OWNED_FIELDS.has(key),
     ),
-  );
-}
-
-function Card({ children, style }) {
-  return (
-    <div
-      style={{
-        background: D.card,
-        border: `1px solid ${D.border}`,
-        borderRadius: 14,
-        boxShadow: "var(--waves-shadow-panel)",
-        padding: isMobile ? 14 : 24,
-        ...style,
-      }}
-    >
-      {children}
-    </div>
   );
 }
 
@@ -368,7 +338,7 @@ function PostEditor({ post, onUpdate }) {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+    <div className="grid gap-4">
       {dialog}
       <PostBasics post={editing} onChange={patch} />
       <PostByline
@@ -401,391 +371,6 @@ function PostEditor({ post, onUpdate }) {
         onSave={() => handleSave()}
         onShare={() => handleShareSocial()}
       />
-    </div>
-  );
-}
-
-// =========================================================================
-// AUDIT TAB
-// =========================================================================
-function AuditTab() {
-  const [audit, setAudit] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    adminFetch("/admin/content/blog/audit")
-      .then((d) => {
-        setAudit(d.audit);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-  }, []);
-
-  if (loading)
-    return (
-      <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-        Running blog audit...
-      </div>
-    );
-  if (!audit)
-    return (
-      <Card style={{ padding: 40, textAlign: "center" }}>
-        <div style={{ color: D.muted }}>Unable to load audit</div>
-      </Card>
-    );
-
-  const barStyle = (count, max, color) => ({
-    height: 14,
-    borderRadius: 3,
-    background: color,
-    width: `${Math.min((count / Math.max(max, 1)) * 100, 100)}%`,
-    minWidth: count > 0 ? 4 : 0,
-  });
-
-  const maxTag = Math.max(
-    ...Object.values(audit.topicDistribution?.counts || { x: 1 }),
-  );
-  const maxCity = Math.max(
-    ...Object.values(audit.cityDistribution?.counts || { x: 1 }),
-  );
-
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      {/* Summary */}
-      <Card>
-        {" "}
-        <div
-          style={{
-            fontSize: 16,
-            fontWeight: 500,
-            color: D.heading,
-            marginBottom: 12,
-          }}
-        >
-          Content Health Scorecard
-        </div>{" "}
-        <div style={{ fontSize: 14, color: D.text, marginBottom: 16 }}>
-          Total posts:{" "}
-          <span style={{ fontFamily: MONO, color: D.teal }}>{audit.total}</span>{" "}
-          ({audit.published} published + {audit.drafts} drafts + {audit.queued}{" "}
-          queued + {audit.ideas} ideas)
-        </div>
-        {/* Recommendations */}
-        {(audit.recommendations || []).map((rec, i) => {
-          const prioColor =
-            rec.priority === "critical"
-              ? D.red
-              : rec.priority === "high"
-                ? D.orange
-                : D.amber;
-          const prioLabel =
-            rec.priority === "critical"
-              ? "CRITICAL"
-              : rec.priority === "high"
-                ? "HIGH"
-                : "MEDIUM";
-          return (
-            <div
-              key={i}
-              style={{
-                padding: "12px 16px",
-                background: D.bg,
-                borderRadius: 8,
-                marginBottom: 8,
-                borderLeft: `3px solid ${prioColor}`,
-              }}
-            >
-              {" "}
-              <div
-                style={{
-                  fontSize: 14,
-                  color: prioColor,
-                  fontWeight: 500,
-                  marginBottom: 2,
-                }}
-              >
-                {prioLabel}
-              </div>{" "}
-              <div style={{ fontSize: 14, fontWeight: 500, color: D.heading }}>
-                {rec.title}
-              </div>{" "}
-              <div style={{ fontSize: 14, color: D.muted }}>
-                {rec.action}
-              </div>{" "}
-            </div>
-          );
-        })}
-      </Card>
-      {/* Topic Distribution */}
-      <Card>
-        {" "}
-        <div
-          style={{
-            fontSize: 15,
-            fontWeight: 500,
-            color: D.heading,
-            marginBottom: 16,
-          }}
-        >
-          By Topic
-        </div>
-        {Object.entries(audit.topicDistribution?.counts || {})
-          .sort((a, b) => b[1] - a[1])
-          .map(([tag, count]) => {
-            const isLow = count < 5;
-            return (
-              <div
-                key={tag}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  marginBottom: 6,
-                }}
-              >
-                {" "}
-                <div
-                  style={{
-                    width: 120,
-                    fontSize: 14,
-                    color: isLow ? D.amber : D.text,
-                    textAlign: "right",
-                  }}
-                >
-                  {tag}
-                </div>{" "}
-                <div
-                  style={{
-                    flex: 1,
-                    height: 14,
-                    background: D.bg,
-                    borderRadius: 3,
-                  }}
-                >
-                  {" "}
-                  <div
-                    style={barStyle(count, maxTag, isLow ? D.amber : D.teal)}
-                  />{" "}
-                </div>{" "}
-                <div
-                  style={{
-                    width: 30,
-                    fontSize: 14,
-                    color: D.muted,
-                    fontFamily: MONO,
-                  }}
-                >
-                  {count}
-                </div>
-                {isLow && (
-                  <span
-                    style={{ fontSize: 14, color: D.amber, fontWeight: 500 }}
-                  >
-                    LOW
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        {(audit.topicDistribution?.gaps || []).length > 0 && (
-          <div
-            style={{
-              marginTop: 12,
-              padding: 12,
-              background: D.bg,
-              borderRadius: 8,
-            }}
-          >
-            {" "}
-            <div
-              style={{
-                fontSize: 14,
-                fontWeight: 500,
-                color: D.amber,
-                marginBottom: 6,
-              }}
-            >
-              Content Gaps
-            </div>
-            {audit.topicDistribution.gaps.map((g, i) => (
-              <div
-                key={i}
-                style={{ fontSize: 14, color: D.text, marginBottom: 2 }}
-              >
-                {"•"} {g}
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
-      {/* City Distribution */}
-      <Card>
-        {" "}
-        <div
-          style={{
-            fontSize: 15,
-            fontWeight: 500,
-            color: D.heading,
-            marginBottom: 16,
-          }}
-        >
-          By City
-        </div>
-        {Object.entries(audit.cityDistribution?.counts || {})
-          .sort((a, b) => b[1] - a[1])
-          .map(([city, count]) => {
-            const isHigh = audit.cityDistribution.overrepresented?.some(
-              (o) => o.city === city,
-            );
-            const isLow = count === 0;
-            return (
-              <div
-                key={city}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  marginBottom: 6,
-                }}
-              >
-                {" "}
-                <div
-                  style={{
-                    width: 130,
-                    fontSize: 14,
-                    color: isHigh ? D.amber : D.text,
-                    textAlign: "right",
-                  }}
-                >
-                  {city}
-                </div>{" "}
-                <div
-                  style={{
-                    flex: 1,
-                    height: 14,
-                    background: D.bg,
-                    borderRadius: 3,
-                  }}
-                >
-                  {" "}
-                  <div
-                    style={barStyle(count, maxCity, isHigh ? D.amber : D.green)}
-                  />{" "}
-                </div>{" "}
-                <div
-                  style={{
-                    width: 30,
-                    fontSize: 14,
-                    color: D.muted,
-                    fontFamily: MONO,
-                  }}
-                >
-                  {count}
-                </div>
-                {isHigh && (
-                  <span
-                    style={{ fontSize: 14, color: D.amber, fontWeight: 500 }}
-                  >
-                    overweight
-                  </span>
-                )}
-                {isLow && (
-                  <span style={{ fontSize: 14, color: D.red, fontWeight: 500 }}>
-                    LOW
-                  </span>
-                )}
-              </div>
-            );
-          })}
-      </Card>
-      {/* Duplicates */}
-      {(audit.duplicates || []).length > 0 && (
-        <Card>
-          {" "}
-          <div
-            style={{
-              fontSize: 15,
-              fontWeight: 500,
-              color: D.red,
-              marginBottom: 12,
-            }}
-          >
-            Duplicates Found ({audit.duplicates.length})
-          </div>
-          {audit.duplicates.map((d, i) => (
-            <div
-              key={i}
-              style={{
-                padding: "8px 12px",
-                background: D.bg,
-                borderRadius: 6,
-                marginBottom: 6,
-                fontSize: 14,
-              }}
-            >
-              {" "}
-              <div style={{ color: D.text }}>
-                1. "{d.post1.title}"{" "}
-                <span style={{ color: D.muted }}>({d.post1.status})</span>
-              </div>{" "}
-              <div style={{ color: D.text }}>
-                2. "{d.post2.title}"{" "}
-                <span style={{ color: D.muted }}>({d.post2.status})</span>
-              </div>{" "}
-              <div style={{ color: D.amber, fontSize: 14 }}>
-                Match: {d.matchType}
-              </div>{" "}
-            </div>
-          ))}
-        </Card>
-      )}
-
-      {/* Top Performers */}
-      {(audit.topPerformers || []).length > 0 && (
-        <Card>
-          {" "}
-          <div
-            style={{
-              fontSize: 15,
-              fontWeight: 500,
-              color: D.green,
-              marginBottom: 12,
-            }}
-          >
-            Top Performing Posts
-          </div>
-          {audit.topPerformers.map((p, i) => (
-            <div
-              key={i}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "6px 0",
-                borderBottom:
-                  i < audit.topPerformers.length - 1
-                    ? `1px solid ${D.border}`
-                    : "none",
-              }}
-            >
-              {" "}
-              <span
-                style={{
-                  fontSize: 14,
-                  fontFamily: MONO,
-                  color: D.green,
-                  width: 50,
-                }}
-              >
-                {p.score}/100
-              </span>{" "}
-              <span style={{ fontSize: 14, color: D.text }}>
-                {p.title}
-              </span>{" "}
-            </div>
-          ))}
-        </Card>
-      )}
     </div>
   );
 }
@@ -1003,7 +588,7 @@ function BlogPage() {
         secondaryNavGridClassName="grid-cols-2"
       />
       {tab === "audit" ? (
-        <AuditTab />
+        <PostAudit />
       ) : tab === "autopilot" ? (
         <Suspense
           fallback={
