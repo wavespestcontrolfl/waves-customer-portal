@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 
@@ -164,7 +164,7 @@ describe("Analytics tab", () => {
       }),
     });
     renderTab("analytics");
-    expect(await screen.findByText("1 skipped")).toBeInTheDocument();
+    expect((await screen.findByText("Skipped")).closest("li")).toHaveTextContent("Skipped 1");
   });
 
   it("keeps a quiet week on the chart as zero", async () => {
@@ -191,11 +191,28 @@ describe("Analytics tab", () => {
       }),
     });
     renderTab("analytics");
-    expect(await screen.findByText("9 posts, 56% published, 0.8 a week")).toBeInTheDocument();
-    expect(screen.getByText("5 of 9 posted")).toBeInTheDocument();
-    expect(screen.getByText("2 failed")).toHaveClass("text-alert-fg");
-    expect(screen.getByText("1 draft, 1 scheduled")).toBeInTheDocument();
+    expect(await screen.findByText("9 posts, 56% published")).toBeInTheDocument();
+    const platform = screen.getByText("Posted").closest("ul");
+    expect(within(platform).getAllByRole("listitem").map((part) => part.textContent)).toEqual(["Posted 5", "Failed 2", "Scheduled 1", "Draft 1"]);
     expect(screen.getByText("1 like, 2 comments")).toBeInTheDocument();
     expect(screen.getByText("New post").closest("li")).not.toHaveTextContent(/like/);
+  });
+
+  it("draws a chart when it scrolls into view, with its numbers readable before that", async () => {
+    let reach;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback) { reach = () => callback([{ isIntersecting: true }]); }
+      observe(node) { if (!node) throw new TypeError("nothing to watch"); }
+      disconnect() {}
+    });
+    routeFetch({
+      "GET /admin/social-media/analytics": async () => response({ byPlatform: { gbp: { total: 5, success: 5 } }, summary: {} }),
+    });
+    renderTab("analytics");
+    const chart = (await screen.findByText("Posted")).closest("[data-chart-draw]");
+    expect(chart).toHaveAttribute("data-chart-draw", "wait");
+    expect(chart).toHaveTextContent("Posted 5");
+    act(() => reach());
+    expect(chart).toHaveAttribute("data-chart-draw", "go");
   });
 });

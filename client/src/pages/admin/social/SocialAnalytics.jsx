@@ -1,7 +1,9 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useState } from "react";
 import { SourceLabel } from "../../../components/admin/brandMarks";
-import { BarRow, ChartCard } from "../../../components/dashboard/chartPrimitives";
+import {
+  BarRow, CHART_ALERT, CHART_PRIMARY, CHART_PRIOR, CHART_WAITING, ChartCard, SplitBar,
+} from "../../../components/dashboard/chartPrimitives";
 import YouTubeShortsCard from "../../../components/social/YouTubeShortsCard";
 import { ActionFeedback, UiSurface } from "../../../components/ui";
 import { formatETDate, formatETDateOnly } from "../../../lib/timezone";
@@ -13,27 +15,29 @@ const WEEKS_SHOWN = 12;
 const counted = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const weekLabel = (week) => formatETDateOnly(week, { month: "short", day: "numeric" });
 
-function PlatformBars({ byPlatform }) {
+// Every platform's posts are split by how they ended, so each bar is one whole.
+function PlatformResults({ byPlatform, summary }) {
   const rows = Object.entries(byPlatform).sort((a, b) => b[1].total - a[1].total);
-  const most = Math.max(1, ...rows.map(([, stats]) => stats.total));
   return (
-    <ChartCard title="Platforms">
+    <ChartCard animate title="Platforms" sub={`${counted(summary.totalPosts || 0, "post")}, ${summary.successRate || 0}% published`}>
       <ul className={LIST}>
-        {rows.map(([platform, { total, success, failed, skipped, draft, scheduled }]) => {
-          const rest = [skipped && `${skipped} skipped`, draft && counted(draft, "draft"), scheduled && `${scheduled} scheduled`].filter(Boolean);
-          return (
-            <BarRow
-              as="li"
-              key={platform}
-              label={<SourceLabel kind={platform}>{platformLabel(platform)}</SourceLabel>}
-              value={`${success} of ${total} posted`}
-              share={(success / most) * 100}
-            >
-              {failed > 0 && <div className="mt-1 text-14 text-alert-fg">{failed} failed</div>}
-              {rest.length > 0 && <div className="mt-1 text-14 text-ink-secondary">{rest.join(", ")}</div>}
-            </BarRow>
-          );
-        })}
+        {rows.map(([platform, { total, success, failed, skipped, draft, scheduled }]) => (
+          <li key={platform}>
+            <div className="mb-1 flex justify-between gap-3 text-14">
+              <SourceLabel kind={platform}>{platformLabel(platform)}</SourceLabel>
+              <span className="u-nums text-ink-secondary">{total}</span>
+            </div>
+            <SplitBar
+              parts={[
+                { label: "Posted", amount: success, color: CHART_PRIMARY },
+                { label: "Failed", amount: failed, color: CHART_ALERT },
+                { label: "Scheduled", amount: scheduled, color: CHART_WAITING },
+                { label: "Draft", amount: draft, color: "var(--border-strong)" },
+                { label: "Skipped", amount: skipped, color: CHART_PRIOR },
+              ].filter(({ amount }) => amount > 0)}
+            />
+          </li>
+        ))}
       </ul>
     </ChartCard>
   );
@@ -54,24 +58,32 @@ function everyWeek(trend) {
   return weeks;
 }
 
-function WeeklyPosts({ trend }) {
+function WeeklyPosts({ trend, perWeek }) {
   const weeks = everyWeek(trend);
   const most = Math.max(1, ...weeks.map(({ total }) => total));
+  // The top fifth of the plot is left for the highest point's number.
+  const height = (total) => (total / most) * 80;
+  const line = weeks.map(({ total }, i) => `${((i + 0.5) / weeks.length) * 100},${100 - height(total)}`).join(" ");
   return (
-    <ChartCard title="Posts each week">
-      <div style={{ maxWidth: weeks.length * 64 }}>
-        <ul className="m-0 flex h-32 list-none items-end gap-1 p-0">
+    <ChartCard animate title="Posts each week" sub={perWeek ? `${perWeek} a week over the last 12 weeks` : undefined}>
+      <div className="relative h-36 border-0 border-b border-solid border-[var(--border-default)]">
+        <svg className="waves-chart-mark absolute inset-0 h-full w-full overflow-visible" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <polyline points={line} fill="none" stroke={CHART_PRIMARY} strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        </svg>
+        <ul className="absolute inset-0 m-0 flex list-none p-0">
           {weeks.map(({ week, total }) => (
-            <li key={week} className="flex h-full min-w-0 flex-1 flex-col justify-end" aria-label={`Week of ${weekLabel(week)}: ${counted(total, "post")}`}>
-              <span className="u-nums text-center text-14 text-ink-secondary" aria-hidden="true">{total}</span>
-              <span className="min-h-px rounded-xs bg-[var(--waves-ocean)]" style={{ height: `${(total / most) * 80}%` }} />
+            <li key={week} className="relative flex-1" aria-label={`Week of ${weekLabel(week)}: ${counted(total, "post")}`}>
+              <span aria-hidden="true" className="u-nums absolute inset-x-0 flex flex-col items-center gap-1 text-14 text-ink-primary" style={{ bottom: `calc(${height(total)}% - 4px)` }}>
+                {total > 0 && total}
+                <span className="h-2 w-2 rounded-full bg-[var(--waves-ocean)]" />
+              </span>
             </li>
           ))}
         </ul>
-        <div className="mt-2 flex justify-between text-14 text-ink-secondary">
-          <span>{weekLabel(weeks[0].week)}</span>
-          {weeks.length > 1 && <span>{weekLabel(weeks.at(-1).week)}</span>}
-        </div>
+      </div>
+      <div className="mt-2 flex justify-between text-14 text-ink-secondary">
+        <span>{weekLabel(weeks[0].week)}</span>
+        {weeks.length > 1 && <span>{weekLabel(weeks.at(-1).week)}</span>}
       </div>
     </ChartCard>
   );
@@ -88,7 +100,7 @@ function reactions({ likes, comments, shares }) {
 function PostRanking({ posts, ranked }) {
   const best = Math.max(1, ...posts.map(({ engagement }) => engagement?.score || 0));
   return (
-    <ChartCard title={ranked ? "Top posts" : "Recent posts"} sub={ranked ? undefined : "No likes or comments collected yet"}>
+    <ChartCard animate title={ranked ? "Top posts" : "Recent posts"} sub={ranked ? "Ranked by likes, comments and shares" : "No likes or comments collected yet"}>
       <ul className={LIST}>
         {posts.map(({ id, title, publishedAt, engagement }) => {
           const label = title || "Untitled";
@@ -116,11 +128,8 @@ function Charts({ data }) {
   const { byPlatform = {}, weeklyTrend = [], summary = {}, topPosts = [] } = data;
   return (
     <>
-      <p className="u-nums m-0 text-14 text-ink-secondary">
-        {counted(summary.totalPosts || 0, "post")}, {summary.successRate || 0}% published, {summary.postsPerWeek || 0} a week
-      </p>
-      {Object.keys(byPlatform).length > 0 && <PlatformBars byPlatform={byPlatform} />}
-      {weeklyTrend.length > 0 && <WeeklyPosts trend={weeklyTrend} />}
+      {Object.keys(byPlatform).length > 0 && <PlatformResults byPlatform={byPlatform} summary={summary} />}
+      {weeklyTrend.length > 0 && <WeeklyPosts trend={weeklyTrend} perWeek={summary.postsPerWeek} />}
       {topPosts.length > 0 && <PostRanking posts={topPosts} ranked={summary.engagementRanked} />}
       <YouTubeShortsCard />
     </>
