@@ -506,6 +506,15 @@ describe('one open list, and how often Mark is asked', () => {
     expect(db._rows).toHaveLength(3);
   });
 
+  test('a send that never finished counts for the month', async () => {
+    const db = makeFakeDb();
+    const [stuck, small] = [await createDraft(db, [worth(60)]), await createDraft(db, [worth(60)])];
+    Object.assign(stuck, { status: 'sending', claimed_at: new Date() });
+    const sendgrid = mailer();
+    expect(await sendDraft(db, small.id, {}, { sendgrid })).toMatchObject({ ok: false, reason: 'too_soon', lastSentAt: stuck.claimed_at });
+    expect(sendgrid.sendOne).not.toHaveBeenCalled();
+  });
+
   test('Mark is not emailed twice in a month, unless one item is worth $100 a year', async () => {
     const db = makeFakeDb();
     const first = await createDraft(db, [worth(60)]);

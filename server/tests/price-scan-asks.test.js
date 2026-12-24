@@ -90,4 +90,13 @@ describe('planAsks', () => {
     expect(plan([], { open: [{ id: 1, matches: [match('Sent', 80)] }], settled })).toMatchObject({ top: [], retire: true });
     expect(names(plan([], { open: [{ id: 1, matches: [match('Sent', 80), match('Other', 80)] }], settled }).top)).toEqual(['Other']);
   });
+
+  test('an open ask from before yearly sums takes this run\'s worth', () => {
+    const { yearlySaving, ...old } = match('Old', 65);
+    expect(yearlySaving).toBe(350);
+    const past = { open: [{ id: 1, matches: [old] }] };
+    const answered = new Set([answerKey('Old', 'DoMyOwn')]);
+    expect(plan([match('Old', 65)], past, answered).top[0].yearlySaving).toBe(350);
+    expect(plan([match('Old', 65, { spend: 100 })], past, answered)).toMatchObject({ top: [], retire: true });
+  });
 });

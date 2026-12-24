@@ -176,7 +176,7 @@ describe('isBrowserUnavailable', () => {
 });
 
 const NO_PAST = { open: [], settled: [] };
-const askedA = (over = {}) => ({ product: 'A', competitor: { vendor: 'DoMyOwn', source_url: 'https://d/a', price: 60, quantity: '78 oz' }, baseline: { price: 95, quantity: '78 oz' }, ...over });
+const askedA = (over = {}) => ({ product: 'A', yearlySaving: 1842.11, competitor: { vendor: 'DoMyOwn', source_url: 'https://d/a', price: 60, quantity: '78 oz' }, baseline: { price: 95, quantity: '78 oz' }, ...over });
 
 describe('runWeeklyScan (injected deps)', () => {
   const siteoneOnly = async (db, name) => (name === 'SiteOne' ? { id: 'so', name } : null);

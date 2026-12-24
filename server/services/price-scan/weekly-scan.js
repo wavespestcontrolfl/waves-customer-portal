@@ -458,16 +458,10 @@ async function runWeeklyScan(opts = {}) {
   }
 }
 
-// The sellers that really answered this run, by product. A fetch that failed, a blocked page, a missing login or a price we could
-// not trust is no answer, so an open ask from that seller stays on the list.
-const NO_ANSWER_REASONS = new Set([...FETCH_CLASS_SKIP_REASONS, 'blocked', 'login_required', 'unverified', 'non_usd', 'no_proof_url']);
+// The sellers that really answered this run, by product: a price we could read and check. Anything else (a failed fetch, a
+// blocked page, no price found) says nothing, so an open ask from that seller stays on the list.
 function answeredSellers(results) {
-  const answered = new Set();
-  for (const r of results) {
-    const entries = [...(r.scan?.verified || []), ...(r.scan?.skipped || []).filter((s) => !NO_ANSWER_REASONS.has(s.reason))];
-    for (const entry of entries) answered.add(answerKey(r.product?.name, entry.vendor));
-  }
-  return answered;
+  return new Set(results.flatMap((r) => (r.scan?.verified || []).map((entry) => answerKey(r.product?.name, entry.vendor))));
 }
 
 // Stage this run's list as THE open draft, replacing the one still waiting. Nothing new worth asking and nothing

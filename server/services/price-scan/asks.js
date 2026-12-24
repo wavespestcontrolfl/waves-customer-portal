@@ -47,7 +47,8 @@ const isWorthAsking = (m) => m.yearlySaving == null || m.yearlySaving >= TOP_MIN
 function stillTrue(ask, matches) {
   const now = matches.find((m) => answerKey(m.product, m.competitor?.vendor) === answerKey(ask.product, ask.competitor?.vendor));
   if (!now || savingsOf(now) <= savingsOf(ask) - MATERIAL_GAIN + ROUNDING) return false;
-  return ask.yearlySaving == null || [TOP_MIN_YEARLY, MARK_ANYTIME_YEARLY].every((limit) => (now.yearlySaving >= limit) === (ask.yearlySaving >= limit));
+  if (ask.yearlySaving == null) return false; // from before the sums: take this run's, with its worth
+  return [TOP_MIN_YEARLY, MARK_ANYTIME_YEARLY].every((limit) => (now.yearlySaving >= limit) === (ask.yearlySaving >= limit));
 }
 
 /**

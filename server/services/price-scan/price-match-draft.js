@@ -207,12 +207,11 @@ async function tooSoonToAskMark(db, id, now = new Date()) {
   const draft = await getDraft(db, id);
   if (!draft || draft.status !== 'pending') return null; // the claim below answers these
   if (parseMatches(draft.matches).some((m) => m.yearlySaving >= MARK_ANYTIME_YEARLY)) return null;
-  const last = await db('price_match_drafts').where({ status: 'sent' }).where('sent_at', '>', addETDaysAtWallClock(now, -MARK_WAIT_DAYS))
-    .orderBy('sent_at', 'desc').first();
-  if (last) return last.sent_at;
-  // A send that never finished may have reached Mark.
-  const unfinished = await db('price_match_drafts').where({ status: 'sending' }).first();
-  return unfinished ? unfinished.claimed_at : null;
+  // One read of both: a send can finish while this one asks. A send that never finished may have reached Mark too.
+  const since = addETDaysAtWallClock(now, -MARK_WAIT_DAYS);
+  const asked = (await db('price_match_drafts').whereIn('status', ['sent', 'sending']))
+    .filter((d) => d.status === 'sending' || new Date(d.sent_at) > since).map((d) => d.sent_at || d.claimed_at);
+  return asked.sort((a, b) => new Date(b) - new Date(a))[0] || null;
 }
 
 // Pre-flight: don't CLAIM a draft we definitely can't send. sendgrid.sendOne
