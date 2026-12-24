@@ -40,8 +40,9 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 async function openAppointmentForm() {
   render(<MemoryRouter initialEntries={['/admin/pipeline']}><LeadsSection /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect', exact: true }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Book' }));
+  // Won on a closed row: the lead never has to be opened.
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Stage for QA Prospect' }), { target: { value: 'won' } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Add appointment' }));
   return screen.getByRole('dialog', { name: 'Add appointment' });
 }
 

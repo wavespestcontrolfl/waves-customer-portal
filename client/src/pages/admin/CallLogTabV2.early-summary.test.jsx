@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -98,6 +98,8 @@ describe("nextStepFor", () => {
   });
 });
 
+const openAll = () => screen.getAllByRole("button", { name: "(941) 555-0123" }).forEach((row) => fireEvent.click(row));
+
 describe("CallLogTabV2 summary block", () => {
   afterEach(() => {
     cleanup();
@@ -131,6 +133,7 @@ describe("CallLogTabV2 summary block", () => {
   it("renders the live-text summary under its label, then the pipeline's summary under 'Summary'", async () => {
     renderWithCalls([call("call-1", withEarly()), call("call-2", withEarly({ call_summary: FINAL }))]);
     expect(await screen.findByText(EARLY)).toBeInTheDocument();
+    openAll();
     expect(screen.getByText("Summary from the live call")).toBeInTheDocument();
     expect(screen.getByText(FINAL)).toBeInTheDocument();
     expect(screen.getByText("Summary")).toBeInTheDocument();
@@ -138,19 +141,22 @@ describe("CallLogTabV2 summary block", () => {
 
   it("shows the next step and the staff promises, and keeps them after the pipeline's summary lands", async () => {
     renderWithCalls([call("call-4", withNext()), call("call-5", withNext({ call_summary: FINAL }))]);
-    expect(await screen.findByText(FINAL)).toBeInTheDocument();
-    expect(screen.getAllByText("Next step · draft")).toHaveLength(2);
+    // Closed, a row says the next step; opened, everything.
+    expect(await screen.findAllByText(NEXT)).toHaveLength(2);
+    expect(screen.queryByText(FINAL)).not.toBeInTheDocument();
+    openAll();
+    expect(screen.getByText(FINAL)).toBeInTheDocument();
+    expect(screen.getAllByText("Next step")).toHaveLength(2);
     expect(screen.getAllByText(NEXT)).toHaveLength(2);
-    expect(screen.getAllByText("What staff promised")).toHaveLength(2);
-    expect(screen.getAllByText(PROMISE)).toHaveLength(2);
-    expect(screen.getAllByText("Virginia:")).toHaveLength(2);
+    expect(screen.getAllByText(`Virginia said: “${PROMISE}”`)).toHaveLength(2);
   });
 
   it("shows no next-step box when the summary carries neither", async () => {
     renderWithCalls([call("call-6", withEarly())]);
     expect(await screen.findByText(EARLY)).toBeInTheDocument();
-    expect(screen.queryByText("Next step · draft")).not.toBeInTheDocument();
-    expect(screen.queryByText("What staff promised")).not.toBeInTheDocument();
+    openAll();
+    expect(screen.queryByText("Next step")).not.toBeInTheDocument();
+    expect(screen.queryByText(/ said: /)).not.toBeInTheDocument();
   });
 
   it("renders no summary block for a call without a live-text summary", async () => {
@@ -222,7 +228,7 @@ describe("CallLogTabV2 reload while a summary is being written", () => {
         <CallLogTabV2 />
       </MemoryRouter>,
     );
-    const callLoads = () => fetchMock.mock.calls.filter(([u]) => /\/ai\/admin\/calls\?/.test(String(u))).length;
+    const callLoads = () => fetchMock.mock.calls.filter(([u]) => /\/ai\/admin\/calls\?(?!waiting)/.test(String(u))).length;
     return { state, callLoads };
   }
 

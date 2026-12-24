@@ -270,13 +270,14 @@ describe('lastCalledAt (one batched read)', () => {
     expect(out.get('b')).toBe('2026-11-01T14:00:00Z');
     expect(out.get('c')).toBeNull();
     expect(out.has('d')).toBe(false);
-    expect(out.has('e')).toBe(false);
+    // A sent quote nobody opened: a call clears its Follow up. Call today still lists viewed rows only.
+    expect(out.get('e')).toBe('2026-11-01T14:00:00Z');
     expect(out.has('f')).toBe(false);
   });
 
-  test('no viewed row with a phone = no query at all', async () => {
+  test('no open row with a phone = no query at all', async () => {
     const { database } = callLogDb([]);
-    const out = await lastCalledAtByEstimateId(database, [{ id: 'a', status: 'sent', customer_phone: '9415550101' }, { id: 'b', status: 'viewed', customer_phone: null }]);
+    const out = await lastCalledAtByEstimateId(database, [{ id: 'a', status: 'accepted', customer_phone: '9415550101' }, { id: 'b', status: 'viewed', customer_phone: null }]);
     expect(database).not.toHaveBeenCalled();
     expect(out.size).toBe(0);
   });
@@ -612,7 +613,7 @@ describe('what would help a still-deciding customer', () => {
     expect(onList(stored(0.2, { status: 'accepted' }), { stillDeciding: told })).toBe(false);
   });
 
-  // The call read goes back 30 days, so an old reason can look unanswered. It must not skip the wait for a new open.
+  // Nobody may have logged how an old reason was answered. It must not skip the wait for a new open.
   test('the skip lasts 48 h from the reason: after that a new open follows the plain rule', () => {
     const old = { reason: 'person', at: ago(60) };
     expect(onList(stored(0.5), { stillDeciding: old })).toBe(false);
@@ -644,7 +645,9 @@ describe('what would help a still-deciding customer', () => {
       const src = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
       expect(src).toContain('stillDecidingByEstimateId(db, ');
       expect(src).toContain('stillDeciding: ');
-      expect(src).toContain('still-deciding read failed (${err?.code || \'no code\'})');
+      // The failure is caught and logged by its code only: err.message carries the SQL's bindings.
+      expect(src).toMatch(/stillDecidingByEstimateId\(db, \w+\)\.catch\(/);
+      expect(src).toMatch(/read failed \(\$\{err\?\.code \|\| 'no code'\}\)/);
     }
   });
 });

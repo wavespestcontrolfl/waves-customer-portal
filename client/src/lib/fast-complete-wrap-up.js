@@ -110,16 +110,18 @@ export const REVIEW_TIME_MISSING_MESSAGE = 'Choose a review request time.';
 
 // Will the completion invoice, and who pays: the schedule row's own facts. A confirmed third-party
 // payer gets the banner and no pay-link row.
-// `notBilled`: an inspection only, for which the server mints no invoice and charges no card.
-export function wrapUpBilling(service, notBilled) {
+// `notBilled`: a bait station inspection only, for which the server mints no invoice and charges no card.
+export function wrapUpBilling(service, notBilled, visitOutcome = 'completed') {
   if (notBilled) return { willInvoice: false, reviewAwaitsPayment: false, payerBanner: null };
-  const { willInvoice, reviewAwaitsPayment } = completionInvoicePrediction({ service: service || {}, visitPrice: service?.estimatedPrice });
-  const payer = service?.billedToPayer;
+  const visit = service || {};
+  const lane = visit.billingLane || {};
+  const { willInvoice, reviewAwaitsPayment } = completionInvoicePrediction({ service: visit, visitPrice: visit.estimatedPrice, visitOutcome });
+  const payer = visit.billedToPayer;
   const payerBanner = payer
     ? `Billed to ${payer.name || 'a third-party payer'} — don't collect payment on site. The invoice goes to the payer, and the customer's completion text gets no pay link.`
     : null;
-  const activeCardHold = service?.billingLane?.activeCardHold === true;
-  const canSkipCardCharge = service?.billingLane?.canSkipCardCharge === true && !activeCardHold && !payer;
+  const activeCardHold = lane.activeCardHold === true;
+  const canSkipCardCharge = lane.canSkipCardCharge === true && !activeCardHold && !payer && isChargeableSkipOutcome(visitOutcome);
   return {
     willInvoice,
     reviewAwaitsPayment,
@@ -318,22 +320,4 @@ export function wrapUpFooterStatus(wrapUp) {
     warnings: footerWarningsOf(wrapUp.view),
     notes: footerNotesOf(wrapUp.view),
   };
-}
-
-// What the closed Extras row must not hide: who pays, the card, and a time on site already filled in.
-function extrasFactsOf({ choice = {}, payerBanner, activeCardHold, canSkipCardCharge }, isAdmin) {
-  const facts = [];
-  if (payerBanner) facts.push('Billed to someone else');
-  else if (activeCardHold) facts.push('Card hold');
-  else if (canSkipCardCharge) facts.push(normalizeSkipCardCharge(choice.skipCardCharge, { isAdmin }) ? 'Saved card not charged' : 'Charges the saved card');
-  if (isAdmin && String(choice.adjusted || '').trim()) facts.push(`${choice.adjusted} min on site`);
-  return facts;
-}
-
-// The Extras row: how many things need an answer, and its one line of words. `openPromises` are the promises not marked yet.
-export function closeoutExtrasStatus(wrapUp, openPromises = 0) {
-  const view = (wrapUp?.enabled && wrapUp.view) || {};
-  const needs = openPromises + (view.notice ? 1 : 0) + (view.visit1TrappingPrompt ? 1 : 0);
-  if (needs) return { needs, line: needs === 1 ? '1 needs an answer' : `${needs} need an answer` };
-  return { needs, line: extrasFactsOf(view, wrapUp?.isAdmin === true).join(' · ') || 'Nothing needs an answer' };
 }

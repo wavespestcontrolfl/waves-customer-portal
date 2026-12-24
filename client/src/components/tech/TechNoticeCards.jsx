@@ -5,10 +5,11 @@ import {
 } from 'lucide-react';
 import { useVisitPrepPhotoState } from '../../hooks/useVisitPrepPhotoUrls';
 import { etDateString, formatETDate, formatETDateOnly, formatETTime } from '../../lib/timezone';
-import { LineTextCompose } from '../../pages/tech/VisitBriefPanel';
 import ActionSlider from '../admin/ActionSlider';
+import arrivalAlertTitle from '../schedule/arrivalAlertTitle';
 import { formatTimeWindow } from '../schedule/timeWindow';
 import { punchClock, timeClockRequest } from './TechTimeTrackingCard';
+import LineTextBox from './LineTextBox';
 import { useVisitDirections } from './useNoticeActions';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -107,7 +108,7 @@ const VIEWS = {
   visit_unassigned: visitCard(CalendarX2, (p, acted) => [dot(p.service_type, p.when), dot(visitNowLine(p), acted)]),
   visit_cancelled: visitCard(CalendarX2, (p, acted) => [dot(p.service_type, p.when), acted], 'warn'),
   follow_through_tracking: (n) => ({
-    icon: AlertTriangle, tone: n.payload.stage === 2 ? 'late' : 'warn', kind: n.payload.stage === 2 ? 'No arrival marked' : 'Window ending soon',
+    icon: AlertTriangle, tone: n.payload.stage === 2 ? 'late' : 'warn', kind: n.payload.stage === 2 ? 'No arrival marked' : arrivalAlertTitle(n.payload),
     title: n.payload.customer_full_name || n.payload.customer_name || 'Customer', lines: [dot(n.payload.service_type, n.payload.when), lateLine(n)], testId: 'tracking-notice',
   }),
   tech_line_sms: ({ payload: p }) => ({
@@ -125,6 +126,7 @@ const VIEWS = {
   tech_clock_notice: (n) => plain(Clock, 'Time clock', n.payload.kind === 'not_clocked_in' ? 'warn' : undefined)(n),
   tech_auto_clock_out: plain(Clock, 'Your shift was closed automatically', 'warn'),
   truck_left_stop: (n) => ({ icon: ClipboardList, tone: 'warn', kind: 'Still on site', title: n.message, lines: [`On site ${n.payload.minutes} min`], testId: 'truck-left-stop' }),
+  onsite_assessment_visit1: (n) => ({ icon: CalendarPlus, kind: 'Treat today approved', title: visitName(n) || n.payload.customer_name, lines: [n.payload.service_type], testId: 'treat-today-notice' }),
   schedule_block_reminder: plain(CalendarDays, 'Block time'),
   series_handover: plain(CalendarDays, 'Visits moved to your schedule'),
 };
@@ -187,10 +189,10 @@ function TextNotice({ n, view, tools, busy, onDismiss }) {
   return (
     <NoticeCard {...view} onDismiss={onDismiss} dismissDisabled={sending}>
       {open && (
-        <LineTextCompose
-          line={techLine.line}
-          heading={onsite ? `Reply to ${n.payload.customer_name || 'on-site contact'} from your line ${techLine.line.formatted}` : undefined}
-          onSend={(body) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: n.payload.reply_visit_id, body, replyToNoticeId: n.id }) })}
+        <LineTextBox
+          heading={onsite ? `Reply to ${n.payload.customer_name || 'on-site contact'} from your line ${techLine.line.formatted}` : `Text from your line ${techLine.line.formatted}`}
+          to={onsite ? { onSiteVisitId: n.payload.reply_visit_id } : { customerId: visit?.customerId, phone: visit?.customerPhone }}
+          onSend={(text) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: n.payload.reply_visit_id, ...text, replyToNoticeId: n.id }) })}
           onClose={() => setReplyOpen(false)}
           onBusyChange={setSending}
         />

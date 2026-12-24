@@ -387,6 +387,20 @@ describe('attachments and fromNumber reach the sender (same shape as /admin/comm
     }));
   });
 
+  test('a photo goes with no words, and the lead history says so; no words and no photo is refused', async () => {
+    const key = 'sms-attachments/123-b.jpg';
+    const attachmentToken = createAttachmentToken({ key, size: 1024, mimeType: 'image/jpeg' });
+    const response = await send({ message: ' ', to: '+19415550103', mediaAttachments: [{ key, fileName: 'b.jpg', mimeType: 'image/jpeg', size: 1024, attachmentToken }] });
+    expect(response.status).toBe(200);
+    expect(sendCustomerMessage).toHaveBeenCalledWith(expect.objectContaining({
+      body: '', metadata: expect.objectContaining({ mediaUrls: [`https://s3.example.com/signed/${encodeURIComponent(key)}`] }),
+    }));
+    expect(activities).toEqual([expect.objectContaining({ description: 'SMS sent: Photo' })]);
+    sendCustomerMessage.mockClear();
+    expect((await send({ message: ' ', to: '+19415550103' })).status).toBe(400);
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
   test('raw mediaUrls without verified mediaAttachments are refused (C2-02)', async () => {
     const response = await send({
       message: 'Synthetic outreach',

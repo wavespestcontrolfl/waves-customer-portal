@@ -25,4 +25,21 @@ const lockPayrollMutationsShared = (trx) => trx.raw(
   [PAYROLL_LOCK_NS, PAYROLL_LOCK_KEY],
 );
 
-module.exports = { PAYROLL_LOCK_NS, PAYROLL_LOCK_KEY, lockPayrollMutations, lockPayrollMutationsShared };
+// The sales ladder's start date (tech_rewards.sales_pilot) decides which sales need a check. Saving it takes this
+// exclusively; whatever records a sale (payroll's addSales, verifyCommissionPlan) takes it shared before reading the
+// start, so no sale can be recorded under a start that has just moved.
+const LADDER_START_LOCK = ['payroll.mutation', 'sales-ladder-start'];
+
+const lockLadderStart = (trx) => trx.raw(
+  'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
+  LADDER_START_LOCK,
+);
+
+const lockLadderStartShared = (trx) => trx.raw(
+  'SELECT pg_advisory_xact_lock_shared(hashtext(?), hashtext(?::text))',
+  LADDER_START_LOCK,
+);
+
+module.exports = {
+  PAYROLL_LOCK_NS, PAYROLL_LOCK_KEY, lockPayrollMutations, lockPayrollMutationsShared, lockLadderStart, lockLadderStartShared,
+};

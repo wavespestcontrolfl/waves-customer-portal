@@ -775,18 +775,24 @@ async function notifyAssignedTechVisit1({ techId, shortName, freshVisit1, assess
   if (!techId) return;
   const svcName = freshVisit1.service_type || 'Visit 1';
   const noteSuffix = closeoutReason ? ' Office was alerted to close the free assessment.' : ' Free assessment closed quietly.';
-  await require('./tech-notify').sendTechNotification(techId, {
+  const { sendTechNotification, pushFieldTechnician } = require('./tech-notify');
+  const written = await sendTechNotification(techId, {
     type: 'onsite_assessment_visit1',
     message: `${shortName} approved Treat today (${svcName}) — refresh your route to complete Visit 1.${noteSuffix}`,
     payload: {
       customerId,
       estimateId: estimate?.id || null,
       assessmentId: assessment.id,
-      visitId: freshVisit1.id,
-      scheduledDate: schedDate,
+      visit_id: freshVisit1.id,
+      scheduled_date: schedDate,
+      service_type: svcName,
+      customer_name: shortName,
       assessmentClosed: !closeoutReason,
     },
   });
+  if (written) {
+    await pushFieldTechnician(techId, { title: `${shortName} approved Treat today`, body: svcName, tag: `treat-today-${freshVisit1.id}` });
+  }
 }
 
 // Post-commit, fail-soft: close the original free Waves Assessment quietly

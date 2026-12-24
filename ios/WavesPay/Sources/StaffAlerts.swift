@@ -91,6 +91,27 @@ final class StaffAlerts {
         UNUserNotificationCenter.current().setBadgeCount(max(0, count)) { _ in }
     }
 
+    // Handled means gone (server shown-alerts.js): each alert carries its own `alertKey`, and an alert handled in the
+    // portal leaves this iPhone's screen. The open page asks for the keys still shown and sends back the handled
+    // ones (PortalCoordinator); a background push brings them when the app is not open (AppDelegate).
+    nonisolated static func shownKeys() async -> [String] {
+        await UNUserNotificationCenter.current().deliveredNotifications()
+            .compactMap { $0.request.content.userInfo["alertKey"] as? String }
+    }
+
+    nonisolated static func takeDown(keys: [String]) async {
+        let handled = Set(keys)
+        guard !handled.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        let identifiers = await center.deliveredNotifications()
+            .filter { handled.contains($0.request.content.userInfo["alertKey"] as? String ?? "") }
+            .map(\.request.identifier)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+        // The removal runs after this call returns. Reading the list again waits for it, so iOS does not suspend a
+        // background launch first.
+        _ = await center.deliveredNotifications()
+    }
+
     // Sign-out: the next person on this iPhone sees none of these alerts. The
     // install stops getting notifications at once, even when the page cannot
     // reach the server to release the token (APNs then answers Unregistered
@@ -184,6 +205,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Task { @MainActor in StaffAlerts.shared.received(deviceToken: deviceToken) }
+    }
+
+    // The server's background push: these alerts are handled. Nothing is shown.
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any]
+    ) async -> UIBackgroundFetchResult {
+        guard let keys = userInfo["clearAlerts"] as? [String] else { return .noData }
+        await StaffAlerts.takeDown(keys: keys)
+        return .newData
     }
 
     // No token, no alerts on this device; nothing else depends on it.

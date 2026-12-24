@@ -326,9 +326,8 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
   // customer_asked: what the customer asked for about this visit (re-service reason and words, the self-booking
   // note, open portal requests). Only the Visit Brief route shows it, so only it asks. Fail-soft; the service never
   // throws and logs error codes only.
-  const customerAsked = opts.customerAsked
-    ? await require('./visit-customer-asked').customerAskedFacts(svc, dbh).catch(() => null)
-    : null;
+  // visit_context: why we are here and what is still open, under the same rules (visit-context.js reads both).
+  const customerWords = opts.customerAsked ? await require('./visit-context').customerWordsFacts(svc, dbh) : {};
   // history_unavailable: the service-history read failed, so a null last_visit
   // means "unknown", never "no earlier visit" (readers must not claim one).
   // past_visits is additive and absent on a read failure (readers fall back to last_visit).
@@ -338,7 +337,7 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
     ...(pastVisits ? { past_visits: pastVisits } : {}),
     ...(history.available ? {} : { history_unavailable: true }),
     ...(customerFlagged ? { customerFlagged } : {}),
-    ...(customerAsked ? { customer_asked: customerAsked } : {}),
+    ...customerWords,
     ...(animalWarnings.length ? { labelAnimalWarnings: animalWarnings } : {}),
     ...(grassWarnings ? { labelGrassWarnings: grassWarnings } : {}),
     ...lawnPreSprayBriefField,

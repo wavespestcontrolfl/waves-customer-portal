@@ -9,6 +9,7 @@ jest.mock('../services/admin-alert-compose', () => ({ raiseAdminAlert: jest.fn(a
 const knex = require('knex');
 const { raiseAdminAlert } = require('../services/admin-alert-compose');
 const { setTechVoicePin, hasTechVoicePin, checkTechVoicePin, MAX_FAILED_TRIES } = require('../services/tech-voice-pin');
+const { withoutIds } = require('./helpers/without-ids');
 
 const describeDb = SKIP ? describe.skip : describe;
 jest.setTimeout(60000);
@@ -64,7 +65,7 @@ describeDb('tech voice PIN (PostgreSQL)', () => {
     const [category, spec, opts] = raiseAdminAlert.mock.calls[0];
     expect(category).toBe('system');
     expect(spec).toMatchObject({ area: 'System', severity: 'needs-you', who: 'person', link: '/admin/timetracking?tab=team' });
-    expect(JSON.stringify([spec, opts])).not.toMatch(/4512|9999|0000/);
+    expect(withoutIds([spec, opts])).not.toMatch(/4512|9999|0000/);
     expect(await check('4512', later(14))).toEqual({ ok: false, reason: 'locked' });
     expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
     // Lapsed: the right PIN works and clears the count.

@@ -131,7 +131,7 @@ describe('Phase 1B-B — Rodent Inspection Blue Hill PDF parity & exact PDF prev
     }
 
     render(<ParentSheet />);
-    fireEvent.click(screen.getByRole('button', { name: /Preview exact PDF/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Preview/i }));
     await screen.findByTestId('doc-rodent-inspection-callout');
     expect(request).toHaveBeenCalledWith(
       '/admin/dispatch/svc-101/standard-wording',

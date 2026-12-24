@@ -15,7 +15,7 @@ const lead = {
   extracted_data: JSON.stringify({ pain_points: 'HOA letters', quote_promised: true, preferred_date_time: '2026-12-28T14:00' }),
 };
 const show = (changes = {}, phone = true) =>
-  render(<LeadDetails lead={{ ...lead, ...changes }} phone={phone} saveHeardAbout={vi.fn()} read={vi.fn()} />).container;
+  render(<LeadDetails lead={{ ...lead, ...changes }} phone={phone} saveHeardAbout={vi.fn()} read={vi.fn()} onWarranty={vi.fn()} />).container;
 afterEach(cleanup);
 
 describe('LeadDetails', () => {
@@ -43,6 +43,12 @@ describe('LeadDetails', () => {
     expect(screen.getByRole('link', { name: '123 Palmetto Rd, Palmetto, 34221' })).toBeVisible();
   });
 
+  it('shows the time received on a phone, where the row leaves it out, and not on a wider row that has it', () => {
+    expect(show().textContent).toContain('Received: Dec 22, 12:59 PM');
+    cleanup();
+    expect(show({}, false).textContent).not.toContain('Received');
+  });
+
   it('names the page or campaign a phone row has no room for', () => {
     const source_evidence = { kind: 'website', label: 'Website', detail: 'Contact form', strength: 'proven', basis };
     expect(show({ source_evidence }).textContent).toContain('Source: Contact form');
@@ -64,7 +70,7 @@ describe('LeadDetails', () => {
   });
 
   it('shows no empty labels for a lead with nothing filled in', () => {
-    const text = show({ phone: null, email: null, address: null, city: null, zip: null, service_display: null, transcript_summary: null, extracted_data: null, source_evidence: null }).textContent;
+    const text = show({ phone: null, email: null, address: null, city: null, zip: null, service_display: null, transcript_summary: null, extracted_data: null, source_evidence: null, first_contact_at: null }).textContent;
     expect(text).toMatch(/^DetailsHow did you find us\?/);
   });
 });

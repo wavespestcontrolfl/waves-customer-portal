@@ -30,6 +30,10 @@ const logger = require('./logger');
 const { isEnabled } = require('../config/feature-gates');
 
 const TRIGGER_BELL_ALLOWLIST = new Set([
+  // The quiet list (admin-alert-levels.js LIST_TRIGGERS): written already read, never pushed.
+  'new_job_application',
+  'completion_sms_failed',
+  'service_report_delivery_failed',
   // Owner ruling 2026-08-28: bell, push banner and app badge are for
   // CUSTOMER COMMUNICATION only — a customer reaching us by any channel.
   // Everything else (money failures, billing proposals, applications,
@@ -50,7 +54,7 @@ const TRIGGER_BELL_ALLOWLIST = new Set([
   // alert list". The morning summary is the one non-customer phone banner the owner asked for. It is pushOnly, so it
   // never writes a bell row, but the policy still gates the push once per event.
   'waiting_summary',
-  // Owner 2026-11-04, "banner": the owner's 7 PM open-visit nudge arrives as a phone banner instead of a text. pushOnly
+  // Owner 2026-11-04, "banner": the owner's evening open-visit nudge arrives as a phone banner instead of a text. pushOnly
   // like the morning banner, so no bell row, but the policy still gates the push once per event.
   'open_visits_nudge',
   // Owner 2026-11-19 (plan page "Lead to Customer Plan", phase 1): the 9 AM "Call today" estimate banner, pushOnly like the
@@ -76,6 +80,8 @@ const TRIGGER_BELL_ALLOWLIST = new Set([
   // the default-off 'billing' category (all swipes stay in Accounting; owner
   // can re-enable in Push Settings).
   'regulatory_email_alert',
+  // Owner 2026-12-24 (alert audit): a paid deposit that was not credited waits for a person to reconcile it.
+  'estimate_deposit_reconcile_needed',
 ]);
 
 // Owner 2026-10-29, "small" E1: a customer's invoice payment that failed at checkout,
@@ -165,7 +171,8 @@ const CATEGORY_BELL_ALLOWLIST = new Set([
 // via Push Settings (category:schedule_conflict).
 // email_digest, email_rescue_review (owner 2026-12-23): the only word on mail the spam agent held or blocked, and on a
 // known sender left in Gmail's Spam folder.
-const DEFAULT_ON_CATEGORIES = new Set(['email_digest', 'email_rescue_review', 'estimate_change_request', 'customer_landline_from_call', 'visit_prep_photos', 'typed_decisions', 'llm_cost', 'review_low_rating', 'truck_kit', 'access_codes', 'payroll', 'estimate_stuck', 'schedule_conflict', 'truck_photo_check']);
+// dispute (owner 2026-12-24): a chargeback carries an evidence deadline and rang nothing under the policy.
+const DEFAULT_ON_CATEGORIES = new Set(['email_digest', 'email_rescue_review', 'estimate_change_request', 'customer_landline_from_call', 'visit_prep_photos', 'typed_decisions', 'llm_cost', 'review_low_rating', 'truck_kit', 'access_codes', 'payroll', 'estimate_stuck', 'schedule_conflict', 'truck_photo_check', 'dispute']);
 
 const OVERRIDABLE_CATEGORIES = [
   // Owner ruling 2026-08-28: customer communication only. These no longer

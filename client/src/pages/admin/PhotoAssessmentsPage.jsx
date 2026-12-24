@@ -42,6 +42,7 @@ import {
   TabList,
   Tab,
 } from "../../components/ui";
+import { BarRow, fmtInt } from "../../components/dashboard/chartPrimitives";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatPhone } from "../../lib/formatPhone";
 import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
@@ -118,38 +119,36 @@ async function fileToResizedBase64(file) {
   return { data: jpeg.split(",")[1], mimeType: "image/jpeg" };
 }
 
+const FUNNEL_STAGES = [
+  ["Analyzed", "analyzed"],
+  ["Unlocked", "claimed"],
+  ["Viewed", "viewed"],
+  ["Leads", "leads"],
+  ["Booked", "booked"],
+];
+
 // Lead-magnet funnels only — tree & shrub has no public funnel, so it has
-// no tile (the server still reports its admin_created count).
+// no tile (the server still reports its admin_created count). Every bar is a
+// share of the photos analyzed, so the drop at each step shows.
 function FunnelTiles({ funnel }) {
   if (!funnel) return null;
-  const tiles = ["lawn", "pest"].map((type) => ({ type, ...funnel[type] }));
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-      {tiles.map((t) => {
-        const rate = t.analyzed ? Math.round((t.claimed / t.analyzed) * 100) : 0;
+      {["lawn", "pest"].map((type) => {
+        const counts = funnel[type] || {};
+        const share = (key) => (counts.analyzed ? Math.round(((counts[key] || 0) / counts.analyzed) * 100) : 0);
         return (
-          <Card key={t.type}>
+          <Card key={type}>
             <CardBody className="py-3">
-              <div className="flex items-baseline justify-between gap-2 flex-wrap">
-                <div className="text-[14px] font-medium text-zinc-500">
-                  {TYPE_LABELS[t.type]} funnel · {funnel.days ? `last ${funnel.days}d` : "all time"}
-                </div>
-                <div className="text-[14px] text-zinc-500 tabular-nums">{rate}% unlock rate</div>
+              <div className="text-[14px] font-medium text-zinc-500">
+                {TYPE_LABELS[type]} funnel · {funnel.days ? `last ${funnel.days} days` : "all time"}
               </div>
-              <div className="mt-2 grid grid-cols-3 sm:grid-cols-5 gap-x-3 gap-y-2">
-                {[
-                  ["Analyzed", t.analyzed],
-                  ["Unlocked", t.claimed],
-                  ["Viewed", t.viewed],
-                  ["Leads", t.leads],
-                  ["Booked", t.booked],
-                ].map(([label, n]) => (
-                  <div key={label}>
-                    <div className="text-[20px] leading-6 font-semibold text-zinc-900 tabular-nums">{n ?? 0}</div>
-                    <div className="text-[14px] text-zinc-500">{label}</div>
-                  </div>
+              <ul className="m-0 mt-2 list-none space-y-2 p-0">
+                {FUNNEL_STAGES.map(([label, key]) => (
+                  <BarRow as="li" key={key} label={label} share={share(key)}
+                    value={key === "analyzed" ? fmtInt(counts[key]) : `${fmtInt(counts[key])} · ${share(key)}%`} />
                 ))}
-              </div>
+              </ul>
             </CardBody>
           </Card>
         );

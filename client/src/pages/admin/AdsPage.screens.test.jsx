@@ -37,7 +37,7 @@ const ROUTE_FILL = {
 const SERVICE_LINES = {
   totalLeads: 14,
   byBucket: [{
-    bucket: "recurring", leads: 14, booked: 10, leadToBookRate: 71.4, bookToCompleteRate: 90,
+    bucket: "recurring", leads: 14, booked: 10, completed: 9, leadToBookRate: 71.4, bookToCompleteRate: 90,
     adSpend: 600, costPerLead: 42.86, costPerBookedJob: 60, completedRevenue: 2400,
     roas: 4, avgTicket: 267, grossMargin: 65, ltvToCAC: 14, verdict: "Strong return",
     services: ["General Pest"],

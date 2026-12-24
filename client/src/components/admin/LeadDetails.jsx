@@ -1,10 +1,11 @@
 // admin-ui-standard: v1
-// The Contact and Details blocks of an open lead. The row above already shows the name, service, stage,
-// source and time received, so none of those repeat here (admin UI contract, rules 15 and 22).
+// The Contact and Details blocks of an open lead. The row above already shows the name, service, stage
+// and source, so none of those repeat here (admin UI contract, rules 15 and 22).
 import { quizAnswerLine } from "../../lib/leadQuizAnswers";
 import { leadAddressUnverifiedNotice } from "../../lib/leadAddressUnverified";
 import { formatPhone } from "../../lib/formatPhone";
-import { formatETDateOnly } from "../../lib/timezone";
+import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
+import { Button } from "../ui";
 import { GmailMark, MapsMark, PhoneMark } from "./brandMarks";
 import LeadHeardAbout from "./LeadHeardAbout";
 import { profileTown } from "./LeadSourceCell";
@@ -121,7 +122,7 @@ function LeadContact({ lead, extracted }) {
   );
 }
 
-function LeadRequest({ lead, extracted }) {
+function LeadRequest({ lead, extracted, phone }) {
   const quiz = quizAnswerLine(extracted.quiz);
   const quote = [
     extracted.quote_requested && "Quote requested on call",
@@ -138,6 +139,10 @@ function LeadRequest({ lead, extracted }) {
       {quiz && <div>{quiz.name}{quiz.answers ? ": " : ""}<span className="text-zinc-900">{quiz.answers}</span></div>}
       <Fact label="Wants service">{TIMELINE_LABELS[extracted.timeline]}</Fact>
       <Fact label="Preferred time">{extracted.preferred_date_time && fmtPreferredDateTime(extracted.preferred_date_time)}</Fact>
+      {/* A phone row has no room for the time received; a wider row shows it. */}
+      <Fact label="Received">
+        {phone && lead.first_contact_at && formatETDateTime(lead.first_contact_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+      </Fact>
       <Fact label="Builder warranty">{warrantyText(lead)}</Fact>
       <Fact label="Monthly value">
         {lead.monthly_value && Number(lead.monthly_value).toLocaleString("en-US", { style: "currency", currency: "USD" })}
@@ -158,19 +163,21 @@ function LeadSourceDetail({ evidence, phone }) {
   );
 }
 
-export default function LeadDetails({ lead, phone, saveHeardAbout, read }) {
+export default function LeadDetails({ lead, phone, saveHeardAbout, read, onWarranty }) {
   const extracted = parseLeadExtractedData(lead.extracted_data);
   return (
     <section className="space-y-4 text-ui-body text-ink-secondary">
       <LeadContact lead={lead} extracted={extracted} />
       <div className="space-y-2">
         <h4 className="m-0 text-zinc-900 text-ui-body">Details</h4>
-        <LeadRequest lead={lead} extracted={extracted} />
+        <LeadRequest lead={lead} extracted={extracted} phone={phone} />
         <div>
           <LeadSourceDetail evidence={lead.source_evidence} phone={phone} />
           <LeadHeardAbout key={`heard-${lead.id}`} lead={lead} save={saveHeardAbout} />
           <LeadVisitDisclosure key={lead.id} id={lead.id} read={read} />
         </div>
+        {/* Quiet, like Delete lead: the only place a lead's warranty is set or changed. */}
+        <Button variant="ghost" className="-ml-4" onClick={onWarranty}>Warranty</Button>
       </div>
     </section>
   );

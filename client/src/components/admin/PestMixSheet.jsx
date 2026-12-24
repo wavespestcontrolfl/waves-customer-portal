@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { Button, UiSurface } from "../ui";
+import { UiSurface } from "../ui";
 import { visitProductRates } from "../../lib/visit-product-rates";
 import { fillAmounts, pestTankPlan } from "../../lib/pest-tank-plan";
 import { gallonsText, pickedFeetByStop, pickerFeet, shownFeetByStop, tankFills } from "../../lib/pest-tanks";
+import ProductName from "./ProductName";
 import { IfSeenRow, Line, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
-// A general pest stop as orders, like the tree & shrub one. The full product cards (`children`) stay one tap below.
+// A general pest stop as orders, like the tree & shrub one. A product's name opens its sheet; `children` are the cards of a stop with no tank plan.
 const SPOT_TANKS = [1, 4];
 
 function fillText(gallons) {
@@ -22,7 +23,7 @@ function TankRow({ row, product, protocol, gallons }) {
   const warnings = product ? [product.amountNote, ...visitProductRates(protocol, product).map((rate) => rate.warning)].filter(Boolean) : [];
   return (
     <Row>
-      <Line big label={row.product} value={first} />
+      <Line big product={product} label={row.product} value={first} />
       <div style={{ ...MUTED, display: "flex", justifyContent: "space-between", gap: 12 }}>
         <span>{row.where}</span>
         {last !== first && <span style={{ whiteSpace: "nowrap" }}>then {last}</span>}
@@ -52,6 +53,7 @@ function TankStep({ title, tank, card, aside, above }) {
       <Row>
         {tank.rinseFirst && <div style={{ fontWeight: 500 }}>Rinse the tank or switch tanks.</div>}
         <div style={{ fontWeight: 500 }}>{fillText(tank.gallons)}</div>
+        {tank.note && <div style={MUTED}>{tank.note}</div>}
       </Row>
       {tank.products.map((row) => (
         <TankRow key={row.product} row={row} product={card.products.find((product) => !product.addOnKey && String(product.id) === String(row.productId))} protocol={card.protocol} gallons={tank.gallons} />
@@ -62,7 +64,6 @@ function TankStep({ title, tank, card, aside, above }) {
 
 export default function PestMixSheet({ card, colors, picked = null, onPick, children }) {
   const [spot, setSpot] = useState(SPOT_TANKS[0]);
-  const [details, setDetails] = useState(false);
   const plan = pestTankPlan(card, picked);
   useEffect(() => { if (plan) shownFeetByStop.set(card.serviceId, plan.feet); });
   if (!plan) return children;
@@ -81,7 +82,7 @@ export default function PestMixSheet({ card, colors, picked = null, onPick, chil
       ))}
       {plan.skip.length > 0 && (
         <Section title="Skip today">
-          {plan.skip.map(({ name, reason }) => <Row key={name}><div style={{ fontWeight: 500 }}>{name}</div><div style={MUTED}>{reason}</div></Row>)}
+          {plan.skip.map(({ name, reason }) => <Row key={name}><ProductName product={card.products.find((product) => product.name === name) || { name }} /><div style={MUTED}>{reason}</div></Row>)}
         </Section>
       )}
       {added.length + sold.length > 0 && (
@@ -95,8 +96,6 @@ export default function PestMixSheet({ card, colors, picked = null, onPick, chil
           {ifSeen.map((product) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={card.protocol} gallons={spot} />)}
         </Section>
       )}
-      <Button variant="ghost" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? "Hide details" : "Limits, labels, stock and other mixes"}</Button>
-      {details && children}
     </UiSurface>
   );
 }

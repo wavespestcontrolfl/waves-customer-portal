@@ -616,13 +616,11 @@ async function loadCompletionPricing(serviceId, { database = db, role = 'technic
   return { view: { ...view, witness }, service, source, patch, addonPatches, proposals };
 }
 
-// What a login may read of a review. Owner 2026-11-04: a technician login sees no visit prices,
-// and the estimate link carries the customer's estimate token. A technician's finish form needs
-// the witness only: completion recomputes the whole review under its own locks. `lines: []` keeps
-// a finish form that was opened before this rule from failing on a missing list.
+// What a login may read of a review. A technician sees the prices (owner 2026-12-23), without the estimate's link, which
+// carries the customer's token, and without applying a discount: changing what the visit bills is the office's.
 function completionPricingAnswer(view, role) {
   if (role === 'admin') return view;
-  return { serviceId: view.serviceId, witness: view.witness, canApply: false, lines: [], pricesHidden: true };
+  return { ...view, estimate: view.estimate && { ...view.estimate, pdfUrl: null }, canApply: false };
 }
 
 async function prepareCompletionPricingReview(serviceId, review, options = {}) {

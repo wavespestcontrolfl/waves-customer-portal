@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitBriefPanel from './VisitBriefPanel';
 
@@ -81,7 +81,7 @@ describe('VisitBriefPanel — Tech-line on-site Call and Text (PR 1c)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Text on-site/i }));
     fireEvent.change(screen.getByLabelText('Message to on-site contact'), { target: { value: 'At the driveway now.' } });
     await act(async () => {
-      fireEvent.click(screen.getByTestId('onsite-line-text-compose').querySelector('button'));
+      fireEvent.click(within(screen.getByTestId('onsite-line-text-compose')).getByRole('button', { name: 'Send' }));
     });
     expect(request).toHaveBeenCalledWith('/tech/line/sms', {
       method: 'POST',
@@ -124,7 +124,7 @@ describe('VisitBriefPanel — Tech-line on-site Call and Text (PR 1c)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Text on-site/i }));
     fireEvent.change(screen.getByLabelText('Message to on-site contact'), { target: { value: 'Here now.' } });
     await act(async () => {
-      fireEvent.click(screen.getByTestId('onsite-line-text-compose').querySelector('button'));
+      fireEvent.click(within(screen.getByTestId('onsite-line-text-compose')).getByRole('button', { name: 'Send' }));
     });
     expect(request).toHaveBeenCalledWith('/tech/line/sms', {
       method: 'POST',

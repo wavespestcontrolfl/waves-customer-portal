@@ -405,6 +405,7 @@ module.exports = {
   runLeadStalenessSweep,
   getThresholdDays,
   staleLeadScope,
+  whereCustomerAskUnanswered,
   buildStaleLeadUpdate,
   buildExpiredEstimateLeadUpdate,
 };

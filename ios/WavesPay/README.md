@@ -214,6 +214,15 @@ navigates itself, so its unsaved-changes prompt and the field visit lock still
 apply. With no such page (a cold start, the sign-in page) the app loads the
 link directly. Only the main view registers; a portal popup shares its sign-in.
 
+Handled alerts leave the screen (1.13 and later). The token event says
+`clearsAlerts: true`, and from then on the server puts an `alertKey` in each
+alert (`server/services/shown-alerts.js`). While a staff page is open it posts
+`{ type: 'shownAlerts' }`; the app answers with a `wavesadmin:shownalerts` event
+(`{ keys }`), and the page posts `{ type: 'clearAlerts', keys }` for the handled
+ones. When the app is not open, a background push (`remote-notification`)
+carries `clearAlerts`. iOS may delay or drop it, above all after the app was
+force-closed; the next open catches up.
+
 ## Sign in with Google
 
 Google refuses OAuth inside a web view (403 `disallowed_useragent`), so the

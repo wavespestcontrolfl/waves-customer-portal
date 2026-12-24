@@ -292,6 +292,8 @@ describe('P1-16: tech-open-visit-nudge zero-spend guard on ordinary stuck carryo
             ignore: jest.fn().mockReturnThis(),
             returning: jest.fn().mockResolvedValue([{ id: 'notif-1' }]),
             where: jest.fn().mockReturnThis(),
+            whereIn: jest.fn().mockReturnThis(),
+            select: jest.fn().mockResolvedValue([]),
             del: jest.fn().mockResolvedValue(1),
           };
         }
@@ -309,6 +311,8 @@ describe('P1-16: tech-open-visit-nudge zero-spend guard on ordinary stuck carryo
       jest.doMock('../services/visit-hold', () => ({ excludeHeld: jest.fn((q) => q) }));
       jest.doMock('../services/street-level-hold', () => ({ heldVisitSubquery: jest.fn() }));
       jest.doMock('../services/internal-test-customers', () => ({ isInternalTestCustomerId: jest.fn(() => false) }));
+
+      jest.doMock('../services/evening-nudge-timing', () => ({ inEveningHours: () => true, eveningTiming: async () => 'send' }));
 
       const { runTechOpenVisitNudge } = require('../services/tech-open-visit-nudge');
       const res = await runTechOpenVisitNudge({ now: new Date('2026-11-27T23:00:00Z') });

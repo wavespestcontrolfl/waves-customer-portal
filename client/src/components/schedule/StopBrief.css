@@ -6,19 +6,29 @@
   background: var(--surface-primary); color: var(--text-primary); font-size: 15px; line-height: 1.35;
 }
 .stop-brief dl { margin: 0; padding: 2px 12px; }
-.stop-brief-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; padding: 6px 0; }
+.stop-brief-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 10px; padding: 6px 0; }
 .stop-brief-row + .stop-brief-row { border-top: 1px solid var(--border-subtle); }
 .stop-brief-row dt { color: var(--text-secondary); overflow-wrap: anywhere; }
 .stop-brief-row dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; white-space: pre-line; }
+.stop-brief-source { display: block; font-size: 14px; font-weight: 400; color: var(--text-secondary); }
+.stop-brief-row--warn .stop-brief-source { color: inherit; }
 .stop-brief-row--warn { background: var(--waves-tint-warn-bg); color: var(--waves-tint-warn-ink); margin-inline: -12px; padding-inline: 12px; }
 .stop-brief-row--warn dt { color: inherit; }
 .stop-brief-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.stop-brief-long {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 0;
+  border: 0; background: transparent; color: inherit; font: inherit; text-align: left; white-space: inherit; cursor: pointer;
+}
+.stop-brief-long > span { min-width: 0; }
+.stop-brief-long svg { flex-shrink: 0; color: var(--text-secondary); }
+.stop-brief-long[aria-expanded='true'] svg { transform: rotate(180deg); }
 .stop-brief-more { padding: 0 12px 12px; border-top: 1px solid var(--border-subtle); overflow-wrap: anywhere; }
 .stop-brief-status { margin: 12px 0 0; font-size: 14px; color: var(--text-secondary); }
 .stop-brief-links { display: flex; gap: 8px; margin-top: 14px; }
 .stop-brief-toggle {
   display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 48px;
-  border: 0; border-top: 1px solid var(--border-subtle); background: transparent; color: var(--waves-ocean);
+  border: 0; background: transparent; color: var(--waves-ocean);
   font: inherit; font-weight: 600; cursor: pointer;
 }
+.stop-brief > * + .stop-brief-toggle { border-top: 1px solid var(--border-subtle); }
 .stop-brief-toggle:active { background: var(--surface-active); }

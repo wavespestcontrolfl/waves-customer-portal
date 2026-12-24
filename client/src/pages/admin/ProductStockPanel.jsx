@@ -110,7 +110,7 @@ function StockAdjustment({ product, showToast, onSaved }) {
         {!stockUnit && <Field label="Unit"><Input value={draft.unit} onChange={set("unit")} /></Field>}
         {after != null && (
           <div className="col-span-full text-ui-body u-nums">
-            On hand {onHand ?? "not set"} → <strong>{after}</strong> {unitText(stockUnit || draft.unit)}
+            On hand {onHand ?? 0} → <strong>{after}</strong> {unitText(stockUnit || draft.unit)}
           </div>
         )}
         <Field label="Lot number"><Input value={draft.lotNumber} onChange={set("lotNumber")} /></Field>

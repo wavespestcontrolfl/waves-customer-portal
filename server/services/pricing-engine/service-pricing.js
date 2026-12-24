@@ -7850,8 +7850,9 @@ function priceTrenching(property = {}, options = {}, replay, renewalReplay) {
   const chartVerdict = chartPairs.length > 0 && TRENCH_CHART_VERDICTS.get(chartPairAt(finalGallonsPer10LFPerFtDepth));
   const containerCost = optionPositiveNumber(options, 'customProductCost', product.containerCost);
   const containerOz = optionPositiveNumber(options, 'customContainerOz', product.containerOz);
-  const defaultTrenchDepthFt = cfg.defaultTrenchDepthFt || 1;
-  const trenchDepthFt = optionPositiveNumber(options, 'trenchDepthFt', defaultTrenchDepthFt);
+  const { defaultTrenchDepthFt } = cfg;
+  // A replayed quote saved without a depth keeps the depth its stored line priced at, not today's default.
+  const trenchDepthFt = optionPositiveNumber(options, 'trenchDepthFt', optionPositiveNumber({ ...renewalReplay }, 'trenchDepthFt', defaultTrenchDepthFt));
   const defaultConcreteVolumePadPct = cfg.defaultConcreteVolumePadPct || 0;
   const concreteVolumePadPct = optionNonNegativeNumber(options, 'concreteVolumePadPct', defaultConcreteVolumePadPct);
   const warrantyResolution = normalizeTrenchingWarrantyTier(options.warrantyTier, product);

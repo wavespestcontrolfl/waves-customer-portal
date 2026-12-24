@@ -55,7 +55,8 @@ const VISIT = {
 };
 const circle = { type: 'circle', cx: 0.4, cy: 0.5, r: 0.03 };
 const station = (n, program = 'termite', extra = {}) => ({ id: `st-${program}-${n}`, number: n, program, label: null, geometryImage: circle, staleMark: false, ...extra });
-const TERMITE_REGISTRY = { available: true, stationsLoaded: true, stations: [station(1), station(2), station(3), station(4)] };
+const IMAGE = { url: 'map.png', width: 640, height: 340, center: { lat: 27.4, lng: -82.5 }, zoom: 20 };
+const TERMITE_REGISTRY = { available: true, image: IMAGE, stationsLoaded: true, stations: [station(1), station(2), station(3), station(4)] };
 const NOTE = 'Station 2 had activity. I replaced the bait in 3.';
 const TERMITE_READ = {
   available: true, status: 'read', type: 'termite_bait_station', heard: {}, unclearFields: [],
@@ -177,7 +178,7 @@ describe('a termite bait station visit with the station map on', () => {
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Station 3: Serviced' }));
     expect(within(stationsCard()).getByRole('button', { name: 'Station 3: No access' })).toBeTruthy();
     // The count fields follow the taps, so the report is out of date.
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     // A second read never writes over what the tech tapped.
     expect(within(stationsCard()).getByRole('button', { name: 'Station 2: Serviced' })).toBeTruthy();
@@ -229,12 +230,12 @@ describe('the map edited after the report is written', () => {
     });
     await openSheet(request);
     await generate('Checked every station.');
-    fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Edit map' }));
+    fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Map' }));
     expect(screen.getByRole('button', { name: 'Back' }).disabled).toBe(true);
     expect(sendButton().disabled).toBe(true);
     fireEvent.click(await screen.findByRole('button', { name: 'tap ground' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save map' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Write it again' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     const body = await send(request);
     expect(body.termiteStations.map((entry) => entry.id)).toContain('st-termite-5');
@@ -245,13 +246,15 @@ describe('the map edited after the report is written', () => {
 
 describe('what holds the report until the stations are put right', () => {
   // Generate is held too, so the first report is never written without the
-  // station read; the footer says why and the header offers the Full form.
-  const heldWith = async (registry, message, request = makeRequest({ registry })) => {
+  // station read; the footer says why. The header offers the Full form only when the
+  // map that would put it right can't be shown.
+  const heldWith = async (registry, message, { fullForm = false } = {}) => {
+    const request = makeRequest({ registry });
     await openSheet(request);
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     await waitFor(() => expect(screen.getAllByText(message).length).toBeGreaterThan(0), { timeout: 10000 });
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
-    expect(screen.getByRole('button', { name: /full form/i })).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: /full form/i })).toHaveLength(fullForm ? 1 : 0);
     expect(request.bodies('/typed-facts')).toEqual([]);
     expect(request.bodies('generate-report')).toEqual([]);
     return request;
@@ -263,15 +266,17 @@ describe('what holds the report until the stations are put right', () => {
   }, 20000);
 
   test('a registry that failed to load, or a map that is not available', async () => {
-    await heldWith(new Error('network'), 'Couldn’t load this property’s stations. Load them again.');
+    await heldWith(new Error('network'), 'Couldn’t load this property’s stations. Load them again.', { fullForm: true });
     cleanup();
-    await heldWith({ available: true, stationsLoaded: false, stations: [] }, 'Couldn’t load this property’s stations. Load them again.');
+    await heldWith({ available: true, stationsLoaded: false, stations: [] }, 'Couldn’t load this property’s stations. Load them again.', { fullForm: true });
     cleanup();
-    await heldWith({ available: false, reason: 'missing_coordinates' }, 'Couldn’t load this property’s stations. Load them again.');
+    await heldWith({ available: false, reason: 'missing_coordinates' }, 'Couldn’t load this property’s stations. Load them again.', { fullForm: true });
   }, 40000);
 
   test('a property with no station on record', async () => {
-    await heldWith({ available: true, stationsLoaded: true, stations: [] }, 'No stations on the map yet. Add them to the map.');
+    await heldWith({ available: true, image: IMAGE, stationsLoaded: true, stations: [] }, 'No stations on the map yet. Add them to the map.');
+    cleanup();
+    await heldWith({ available: true, stationsLoaded: true, stations: [] }, 'Couldn’t load a map to place this property’s stations on. Use the Full form.', { fullForm: true });
   }, 20000);
 
   test('only the visit\'s own program counts: a rodent station beside a termite visit is not on the sheet', async () => {
@@ -375,7 +380,7 @@ describe('the report is written from the tech\'s station statuses', () => {
     expect(within(stationsCard()).getByRole('button', { name: 'Station 2: Serviced' })).toBeTruthy();
     expect(screen.getByText(/You changed the visit after this report was written/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     const second = request.bodies('generate-report')[1];
     expect(second.stationChecks).toEqual([{ number: 2, status: 'serviced' }]);
@@ -391,7 +396,7 @@ describe('the report is written from the tech\'s station statuses', () => {
     await generate('Bait eaten at station 2.');
     for (let i = 0; i < 3; i += 1) fireEvent.click(within(stationsCard()).getByRole('button', { name: /^Station 2:/ }));
     expect(within(stationsCard()).getByText('3 stations, all OK')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('generate-report')[1].stationChecks).toEqual([]);
   }, 30000);
@@ -461,7 +466,7 @@ describe('"all stations OK" is only said when the note\'s station read is known 
     // The edited note is not read for stations: the report is out of date and
     // only writing it again (which reads the note) goes on; no Complete.
     expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: 'Write it again' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('/typed-facts')).toHaveLength(2));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('/typed-facts')[1].note).toContain('gate was locked');
@@ -590,7 +595,7 @@ describe('a visit the tech closes as an inspection only', () => {
     expect(screen.getByText('Tap each station you checked.')).toBeTruthy();
     fireEvent.click(station('All stations checked'));
     expect(within(stationsCard()).getByText('4 of 4 stations checked')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect((await send(request)).structuredFindings.values.stations_checked).toBe('4');
   }, 30000);
@@ -602,7 +607,7 @@ describe('a visit the tech closes as an inspection only', () => {
     await generate();
     fireEvent.click(station('Station 3: Serviced'));
     fireEvent.click(station('Station 3: No access'));
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('generate-report')[1].stationChecks).toEqual([{ number: 2, status: 'activity' }]);
     expect((await send(request)).structuredFindings.values.stations_checked).toBe('1');
@@ -617,7 +622,7 @@ describe('a visit the tech closes as an inspection only', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(outcome('Completed'));
     expect(screen.queryByText(/won’t be billed/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(request.bodies('generate-report')[1]).not.toHaveProperty('stationInspectionOnly');
     await screen.findByText('Report the customer will see');
@@ -627,34 +632,55 @@ describe('a visit the tech closes as an inspection only', () => {
   }, 30000);
 });
 
-describe('the Full form stays reachable on a station visit', () => {
-  const fullFormButton = () => screen.queryByRole('button', { name: /full form/i });
+describe('a visit the customer declined', () => {
+  const decline = () => fireEvent.click(within(screen.getByRole('group', { name: 'Visit' })).getByRole('button', { name: 'Customer declined' }));
 
-  test('it is a link at the bottom of both steps, not in the header', async () => {
-    const request = makeRequest();
+  test('claims no station, asks for no review, and is not called billed or unbilled', async () => {
+    const request = makeRequest({ typedFacts: { ...TERMITE_READ, stationRead: undefined, stationExceptions: undefined } });
     await openSheet(request);
-    expect(fullFormButton().closest('header')).toBeNull();
-    await generate();
-    expect(within(stationsCard()).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
-    expect(fullFormButton().closest('header')).toBeNull();
+    decline();
+    expect(within(stationsCard()).getByText('No stations checked')).toBeTruthy();
+    expect(screen.queryByText(/won’t be billed/)).toBeNull();
+    await generate('Station 2 had activity last time. Customer sent me away today.');
+    expect(request.bodies('/typed-facts')[0]).not.toHaveProperty('stations');
+    expect(request.bodies('generate-report')[0]).not.toHaveProperty('stationChecks');
+    const body = await send(request);
+    expect(body).toMatchObject({ visitOutcome: 'customer_declined', requestReview: false, reviewSuppression: 'customer_declined', sendCompletionSms: true });
+    expect(body).not.toHaveProperty('termiteStations');
+    expect(body).not.toHaveProperty('stationRosterSeen');
+    expect(body.structuredFindings.values).toMatchObject({ total_stations: '4', stations_checked: '0', stations_inaccessible: '0', stations_with_activity: '0' });
   }, 30000);
 
-  test('a typed visit with no stations flow keeps the rule it had: no Full form until the sheet says it is needed', async () => {
-    const request = makeRequest({ typedFacts: { ...TERMITE_READ, stationRead: undefined, stationExceptions: undefined } });
-    await openSheet(request, { ...TERMITE, stationsFlow: false });
-    expect(fullFormButton()).toBeNull();
-  }, 20000);
+  test('stations that did not load do not hold it', async () => {
+    const request = makeRequest({ registry: new Error('network'), typedFacts: { ...TERMITE_READ, stationRead: undefined, stationExceptions: undefined } });
+    await openSheet(request);
+    decline();
+    await generate('Customer declined.');
+    const { values } = (await send(request)).structuredFindings;
+    expect(values.stations_checked).toBe('0');
+    expect(values).not.toHaveProperty('total_stations');
+  }, 30000);
+});
+
+describe('the Full form on a station visit', () => {
+  test('is not offered: the sheet has every way the visit can end', async () => {
+    const request = makeRequest();
+    await openSheet(request);
+    expect(screen.queryByRole('button', { name: /full form/i })).toBeNull();
+    await generate();
+    expect(screen.queryByRole('button', { name: /full form/i })).toBeNull();
+  }, 30000);
 });
 
 describe('a read that is refreshed or whose roster went stale', () => {
-  test('"Write it again" whose station read fails on a note already read stands on that read: the report is written again and the visit completes', async () => {
+  test('"Rewrite" whose station read fails on a note already read stands on that read: the report is written again and the visit completes', async () => {
     let calls = 0;
     const request = makeRequest({ typedFacts: () => { calls += 1; return calls === 1 ? TERMITE_READ : { ...TERMITE_READ, stationRead: 'failed', stationExceptions: [] }; } });
     await openSheet(request);
     await generate();
     // A chip tap makes the report stale; the refresh's station read then fails.
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Station 2: Activity' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     expect(screen.queryByText(/Couldn’t read the stations/)).toBeNull();
     // Written from the known stations: the tech's tap, and what the first read heard.
@@ -680,7 +706,7 @@ describe('a read that is refreshed or whose roster went stale', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Station 2: Activity' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await screen.findByText(/Couldn’t match everything you said about the stations/, {}, { timeout: 10000 });
     expect(request.bodies('generate-report')).toHaveLength(1);
     expect(within(stationsCard()).getByRole('button', { name: 'Stations checked by hand' })).toBeTruthy();
@@ -796,7 +822,7 @@ describe('the completion is bound to the stations the sheet checked', () => {
     await waitFor(() => expect(mapCalls()).toBe(2));
     // What was read against the old roster no longer stands: the report is written again.
     expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
-    fireEvent.click(await screen.findByRole('button', { name: 'Write it again' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     const body = await send(request);
     expect(request.bodies('/complete')).toHaveLength(2);
@@ -855,13 +881,13 @@ describe('a retained read is bound to the marks on the sheet', () => {
     await generate(NOTE);
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     setNote(NOTE_B);
-    fireEvent.click(await screen.findByRole('button', { name: 'Write it again' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
     expect(within(stationsCard()).getByRole('button', { name: 'Station 4: No access' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     setNote(NOTE);
-    fireEvent.click(await screen.findByRole('button', { name: 'Write it again' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Rewrite' }));
     await screen.findByText(/Couldn’t read the stations from your note\. Try again/, {}, { timeout: 10000 });
     // No third report, nothing asserted, no Complete.
     expect(request.bodies('generate-report')).toHaveLength(2);

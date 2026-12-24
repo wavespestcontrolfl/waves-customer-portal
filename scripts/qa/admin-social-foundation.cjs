@@ -15,7 +15,10 @@ RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$=()=>{}; window.
 const React = (await import('/node_modules/.vite/deps/react.js')).default;
 const { createRoot } = (await import('/node_modules/.vite/deps/react-dom_client.js')).default;
 const Page = (await import('/src/pages/admin/SocialMediaPage.jsx')).default;
-createRoot(document.getElementById('root')).render(React.createElement(Page));
+const source = await (await fetch('/src/pages/admin/SocialMediaPage.jsx')).text();
+const routerPath = source.match(/from "([^"]*react-router-dom[^"]*)"/)[1];
+const { BrowserRouter } = await import(routerPath);
+createRoot(document.getElementById('root')).render(React.createElement(BrowserRouter, null, React.createElement(Page)));
 </script></body></html>`;
 
 function visibleTypography() {
@@ -78,7 +81,7 @@ async function main() {
             },
           };
         } else if (requestPath === "/api/admin/social-media/stats") body = { total: 8, published: 7, failed: 1, last7d: 3 };
-        else if (requestPath === "/api/admin/social-media/history?limit=20") body = { posts: [{ id: "post-1", title: "Synthetic social post", status: "published", created_at: "2026-09-11T14:00:00Z", platforms_posted: [{ platform: "facebook", success: true }] }] };
+        else if (requestPath === "/api/admin/social-media/history?limit=20") body = { posts: [{ id: "post-1", title: "Synthetic social post", status: "published", created_at: "2026-09-11T14:00:00Z", platforms_posted: [{ platform: "facebook", success: true }] }, { id: "post-2", title: "Synthetic failed post", status: "failed", source_url: "https://example.invalid/a-long-synthetic-address-for-one-post", created_at: "2026-09-10T14:00:00Z", platforms_posted: [{ platform: "gbp", location: "Venice", success: false, error: "Synthetic token for this location has expired" }] }] };
         else if (requestPath === "/api/admin/social-media/health") body = { checkedAt: "2026-09-11T14:00:00Z", credentials: [{ platform: "facebook", status: "healthy", details: { pageName: "Waves", linkedInstagramUsername: "waves" } }, { platform: "instagram", status: "healthy", details: { username: "waves", quotaUsage: 2 } }] };
         else if (requestPath === "/api/admin/social-media/alerts") body = { active: false };
         else if (requestPath === "/api/admin/social-media/autonomous/status") body = { enabled: true, globalAutomationEnabled: true, channels: ["gbp", "facebook"] };
@@ -89,7 +92,7 @@ async function main() {
         else if (requestPath === "/api/admin/social-media/autonomous/runs/run-1/approve" && request.method() === "POST") body = { published: true };
         else if (requestPath === "/api/admin/social-media/review-graphics?limit=30") body = { candidates: [{ googleReviewId: "review-1", reviewerDisplayName: "Taylor Example", city: "Sarasota", excerpt: "Clear communication and thoughtful service." }], saved: [] };
         else if (requestPath === "/api/admin/social-media/competitor-swipe") body = { profiles: [{ id: "profile-1", company_name: "Synthetic Competitor", city: "Sarasota", state: "FL", growth_pct: 12, strategic_notes: ["Uses useful local education."] }], posts: [], patterns: [{ key: "pattern-1", label: "Local hook", copyablePattern: "Lead with a local observation." }] };
-        else if (requestPath === "/api/admin/social-media/analytics") body = { summary: { totalPosts: 8, published: 7, successRate: 88, postsPerWeek: 3, mostActivePlatform: "facebook" }, byPlatform: { facebook: { success: 5, failed: 1, total: 6 } }, weeklyTrend: [{ week: "2026-09-07", total: 3, published: 3 }], topPosts: [{ id: "post-1", title: "Synthetic social post", publishedAt: "2026-09-11T14:00:00Z", engagement: { likes: 4, comments: 2, shares: 1, score: 7 } }] };
+        else if (requestPath === "/api/admin/social-media/analytics") body = { summary: { totalPosts: 8, published: 7, successRate: 88, postsPerWeek: 3, mostActivePlatform: "facebook", engagementRanked: true, engagementSyncedPosts: 2 }, byPlatform: { facebook: { success: 5, failed: 1, skipped: 0, total: 6 }, gbp: { success: 3, failed: 0, skipped: 1, scheduled: 2, draft: 1, total: 7 } }, weeklyPosts: Array.from({ length: 12 }, (_, i) => ({ week: new Date(Date.UTC(2026, 5, 21 + i * 7)).toISOString().slice(0, 10), posts: [2, 0, 3, 1, 0, 2, 12, 4, 0, 2, 1, 3][i], platforms: [{ gbp: 2 }, {}, { gbp: 1, facebook: 3 }, { linkedin: 1 }, {}, { gbp: 2, twitter: 1 }, { gbp: 12, facebook: 10, instagram: 8 }, { gbp: 4, linkedin: 2 }, {}, { twitter: 2 }, { gbp: 1 }, { gbp: 3, youtube: 1 }][i] })), topPosts: [{ id: "post-1", title: "Synthetic social post", publishedAt: "2026-09-11T14:00:00Z", engagement: { likes: 4, comments: 2, shares: 1, score: 15 } }, { id: "post-2", title: "Synthetic post with a longer title that wraps on a phone", publishedAt: "2026-09-10T14:00:00Z", engagement: { likes: 1, comments: 0, shares: null, score: 1 } }] };
         else if (url.pathname === "/api/admin/content/calendar") body = { items: [] };
         else if (requestPath === "/api/admin/content/blog?status=draft&limit=100&sort=updated_at&order=desc") body = { posts: [] };
         if (body === undefined) {
@@ -124,6 +127,11 @@ async function main() {
       assert.equal(previewWrite.method, "POST");
       assert.equal(previewWrite.body.topic, "rodent pressure");
 
+      await page.getByRole("button", { name: "Posts", exact: true }).click();
+      await page.getByRole("button", { name: "History", exact: true }).click();
+      await page.getByText("Synthetic failed post", { exact: true }).waitFor();
+      await capture("history");
+
       await page.getByRole("button", { name: "Automation", exact: true }).click();
       await page.getByText("Blog RSS Feed", { exact: true }).waitFor();
       await page.getByRole("button", { name: "Audit", exact: true }).click();
@@ -138,7 +146,11 @@ async function main() {
       await page.getByRole("button", { name: "Competitors", exact: true }).click();
       await page.getByText("Synthetic Competitor", { exact: true }).first().waitFor();
       await page.getByRole("button", { name: "Analytics", exact: true }).click();
-      await page.getByText("Performance by Platform", { exact: true }).waitFor();
+      await page.getByText("Platforms", { exact: true }).waitFor();
+      for (const card of await page.locator("[data-chart-draw]").all()) await card.scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => !document.querySelector('[data-chart-draw="wait"]'));
+      assert.equal(await page.locator('[data-chart-draw="go"]').count(), 3, `charts drawn at ${width}`);
+      await page.evaluate(() => scrollTo(0, 0));
       await capture("analytics");
       await context.close();
     }

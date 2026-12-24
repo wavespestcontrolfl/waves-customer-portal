@@ -1312,6 +1312,7 @@ app.use('/api/tech/mix-plan', require('./routes/tech-mix-plan'));
 app.use('/api/tech/services', require('./routes/tech-track'));
 app.use('/api/tech/dictation', require('./routes/tech-dictation'));
 app.use('/api/tech/truck-check', require('./routes/tech-truck-check'));
+app.use('/api/tech/truck-day', require('./routes/tech-truck-day'));
 app.use('/api/tech/sos', require('./routes/tech-sos'));
 app.use('/api/tech/office-chat', require('./routes/tech-office-chat'));
 app.use('/api/tech/spot-mix', require('./routes/tech-spot-mix'));

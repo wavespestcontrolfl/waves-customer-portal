@@ -17,6 +17,7 @@ jest.mock('../services/sendgrid-mail', () => ({ sendOne: jest.fn(), sendBatch: j
 const { etDateString } = require('../utils/datetime-et');
 const migration = require('../models/migrations/20261222120000_customer_contact_requests');
 const Requests = require('../services/customer-contact-requests');
+const { withoutIds } = require('./helpers/without-ids');
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('second-contact requests on PostgreSQL', () => {
@@ -79,9 +80,9 @@ jest.setTimeout(30000);
     const alert = await bell(row.id);
     expect(alert.recipient_type).toBe('admin');
     // The bell names the customer only.
-    expect(JSON.stringify(alert)).not.toMatch(/Robin|0142|robin@/);
+    expect(withoutIds(alert)).not.toMatch(/Robin|0142|robin@/);
     const audits = await trx('audit_log').where({ resource_id: customerId });
-    expect(JSON.stringify(audits)).not.toMatch(/Robin|0142|robin@/);
+    expect(withoutIds(audits)).not.toMatch(/Robin|0142|robin@/);
   });
 
   test("another technician sees who was asked for, never the phone or email, and cannot take it back", async () => {

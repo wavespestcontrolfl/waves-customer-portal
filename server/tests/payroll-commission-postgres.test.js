@@ -182,6 +182,8 @@ postgres('payroll commission ledger', () => {
     delete process.env.GATE_PAYROLL_TIME_OFF;
     nowSpy = jest.spyOn(Date, 'now').mockReturnValue(NOW);
     trx = await database.transaction();
+    // Tests share one database: take the ladder start lock before writing the setting, in the order a real save does.
+    await require('../services/payroll-lock').lockLadderStartShared(trx);
     mockConnection = trx;
     await trx('technicians').insert({ id: ADMIN_ID, name: 'Sample Admin', role: 'admin', employment_type: '1099', employment_status: 'active' });
   });

@@ -1895,6 +1895,20 @@ const REGISTRY = {
     dispatch: (_meta, defaultDispatch) => defaultDispatch(),
   },
 
+  // The refund text (GATE_REFUND_TEXT, services/refund-text.js). Every one is sent from this rail: the recheck drops it
+  // when the gate is off or the bank returned the refund. A failed read holds the row for a bounded retry.
+  refund_issued_deferred: {
+    async recheck(meta) {
+      try {
+        return await require('../refund-text').recheckRefundText(meta);
+      } catch (err) {
+        logger.warn(`[deferred-replay] refund-text recheck failed for payment ${meta.payment_id || 'unknown'} (holding for retry): ${err.code || err.name || 'error'}`);
+        return { eligible: false, reason: 'recheck-failed', retryable: true };
+      }
+    },
+    dispatch: (_meta, defaultDispatch) => defaultDispatch(),
+  },
+
   // The pay link texted to a payer's AP phone (GATE_PAYER_INVOICE_SMS, services/payer-invoice-sms.js), held by the
   // send window on an automatic send (Codex #7357 P2). The row is the payer's phone, frozen; the recheck drops it when the
   // gate is off, the invoice is no longer open with a balance (paid, void, withdrawn, on a statement), the payer is

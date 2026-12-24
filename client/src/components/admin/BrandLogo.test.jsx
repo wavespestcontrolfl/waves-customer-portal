@@ -78,14 +78,21 @@ test.each([
   ['Orbit B-hyve', '/brands/orbit.jpg'],
   ['Quali-Pro Bifen I/T', '/brands/quali-pro.png'],
   ['Hunter Green Dye', null],
-  ['Gowan', null],
+  ['Gowan', '/brands/gowan.jpg'],
+  ['Aquatrols', '/brands/aquatrols.jpg'],
+  ['Espoma', '/brands/espoma.jpg'],
+  ['Hydretain', '/brands/hydretain.jpg'],
+  ['OHP', '/brands/ohp.ico'],
+  ['Valent', '/brands/valent.png'],
+  ['Valentine Supply', null],
+  ['Drexel Chemical', null],
   [undefined, null],
 ])('finds the maker of %s', (text, logo) => expect(makerLogo(text)).toBe(logo));
 
 test('a maker without a logo gets its first letter', () => {
-  const { container, rerender } = render(<MakerName of="Gowan">Gowan 100</MakerName>);
-  expect(container.querySelector('.waves-brand-logo')).toHaveTextContent('G');
-  expect(container).toHaveTextContent('Gowan 100');
+  const { container, rerender } = render(<MakerName of="Drexel Chemical">Drexel 100</MakerName>);
+  expect(container.querySelector('.waves-brand-logo')).toHaveTextContent('D');
+  expect(container).toHaveTextContent('Drexel 100');
   rerender(<MakerName of="Ford">Ford Transit</MakerName>);
   expect(container.querySelector('img')).toHaveAttribute('src', '/brands/ford.svg');
 });

@@ -239,7 +239,7 @@ describe('validateTypedFindings', () => {
       enforceRequired: true,
     });
     expect(liquidBlank.ok).toBe(false);
-    expect(liquidBlank.missing).toEqual(expect.arrayContaining(['epa_registration', 'posted_notice', 'percent_solution']));
+    expect(liquidBlank.missing).toEqual(expect.arrayContaining(['epa_registration', 'posted_notice', 'percent_solution', 'foundation_type', 'treatment_depth_ft']));
 
     // Bait work has no dilution to report — % solution stays optional there.
     const baitVisit = validateTypedFindings({
@@ -260,6 +260,8 @@ describe('validateTypedFindings', () => {
       values: {
         ...base,
         treatment_method: 'Liquid perimeter',
+        foundation_type: 'Slab-on-grade',
+        treatment_depth_ft: '1',
         percent_solution: '0.06%',
         epa_registration: '7969-210',
         posted_notice: 'Yes',

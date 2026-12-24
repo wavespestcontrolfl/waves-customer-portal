@@ -14,6 +14,7 @@
   "server/services/intelligence-bar/authorization-contract.js": { "max": 1, "reason": "Confirm-card text that names the credit; computes no amount due." },
   "server/services/intelligence-bar/billing-mode-change.js": { "max": 1, "reason": "Version pin over open dues (updated_at moves on every invoice write, so a part payment changes it)." },
   "server/services/intelligence-bar/billing-reader-tools.js": { "max": 2, "reason": "Shows credit_applied; the amount due beside it comes from invoiceAmountDue." },
+  "server/services/intelligence-bar/invoice-amounts-tools.js": { "max": 1, "reason": "Version pin for the confirm card (no credit applied, or the save refuses); nothing owed is computed." },
   "server/services/intelligence-bar/invoice-edit-tools.js": { "max": 2, "reason": "Version pins for the confirm card; updated_at moves on every invoice write." },
   "server/services/intelligence-bar/invoice-reminder-tools.js": { "max": 1, "reason": "Version pin for the confirm card; updated_at moves on every invoice write." },
   "server/services/intelligence-bar/payment-plan-tools.js": { "max": 2, "reason": "Effect text naming the credit and a version pin; dueCents beside them comes from invoiceAmountDue." },

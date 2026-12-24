@@ -7,7 +7,7 @@
 import { measureUnit } from './fast-complete-products';
 import { surfactantSpotPlan } from './lawn-tank-warnings';
 
-export const GALLON_CHOICES = [[0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [1.5, '1½'], [2, '2'], [3, '3']];
+export const GALLON_CHOICES = [[0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [1.5, '1½'], [2, '2'], [3, '3'], [4, '4']];
 // The server keeps nothing above this (lawn-weed-mix.js MAX_SPRAYED_GALLONS).
 const MAX_GALLONS = 40;
 
