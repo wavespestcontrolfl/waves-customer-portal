@@ -65,8 +65,7 @@ describe('Referrals dialogs and payout feedback', () => {
     await renderPage();
     fireEvent.click(screen.getByRole('button', { name: /^Queue/ }));
     const opener = await screen.findByRole('button', { name: 'Convert' });
-    opener.focus();
-    fireEvent.click(opener);
+    fireEvent.click(opener); // the opener takes focus itself, so closing hands it back
 
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveAttribute('aria-modal', 'true');
@@ -162,14 +161,14 @@ describe('Referrals dialogs and payout feedback', () => {
     const submit = within(dialog).getByRole('button', { name: 'Submit' });
     expect(dialog).toHaveTextContent('Submitting texts the friend an invite from Waves.');
     fireEvent.change(within(dialog).getByLabelText(/^Friend's name/), { target: { value: 'Pat Friend' } });
-    fireEvent.change(within(dialog).getByLabelText(/^Phone/), { target: { value: '555-0199' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Phone/), { target: { value: '941-555-0199' } });
     expect(submit).toBeDisabled(); // no referrer yet
     await pickAda(dialog);
     expect(document.activeElement).toBe(within(dialog).getByLabelText(/^Friend's name/));
     fireEvent.click(submit);
 
     const ask = await screen.findByRole('dialog', { name: 'Text Pat Friend?' });
-    expect(ask).toHaveTextContent('Waves will text 555-0199 right away. The text says Ada referred them');
+    expect(ask).toHaveTextContent('Waves will text 941-555-0199 right away. The text says Ada referred them');
     fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Text Pat Friend?' })).toBeNull());
     expect(bodies).toHaveLength(0);
@@ -184,14 +183,14 @@ describe('Referrals dialogs and payout feedback', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Submit and text' }));
     expect(await screen.findByText('Referral submitted')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
-    const body = { customerId: 'c1', name: 'Pat Friend', phone: '555-0199', email: '', address: '', notes: '' };
+    const body = { customerId: 'c1', name: 'Pat Friend', phone: '941-555-0199', email: '', address: '' };
     expect(bodies).toEqual([body, body]);
   });
 
   it('Submit referral: Change drops the picked customer, so Submit waits for a new one', async () => {
     const dialog = await openSubmit();
     fireEvent.change(within(dialog).getByLabelText(/^Friend's name/), { target: { value: 'Pat Friend' } });
-    fireEvent.change(within(dialog).getByLabelText(/^Phone/), { target: { value: '555-0199' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Phone/), { target: { value: '941-555-0199' } });
     await pickAda(dialog);
     expect(within(dialog).getByRole('button', { name: 'Submit' })).toBeEnabled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Change' }));
@@ -325,13 +324,13 @@ describe('Referrals dialogs and payout feedback', () => {
     expect(screen.getByRole('checkbox', { name: 'Program active' })).toBeDisabled();
   });
 
-  it('Settings: money reads in dollars and saves whole cents; an untouched amount goes back as it was read', async () => {
+  it('Settings: money reads in dollars and saves whole cents; only the changed amount is sent', async () => {
     const stored = { ...SETTINGS, referrer_reward_cents: 2500, min_payout_cents: 1999, bonus_gold_cents: null };
     routes['GET /admin/referrals/settings'] = () => json(200, { settings: stored });
     const bodies = [];
     routes['PUT /admin/referrals/settings'] = (opts) => {
       bodies.push(JSON.parse(opts.body));
-      return json(200, { settings: bodies.at(-1) });
+      return json(200, { settings: { ...stored, ...bodies.at(-1) } });
     };
     await renderPage();
     fireEvent.click(screen.getByRole('button', { name: /^Settings/ }));
@@ -343,7 +342,7 @@ describe('Referrals dialogs and payout feedback', () => {
     fireEvent.change(reward(), { target: { value: '32.55' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(bodies).toHaveLength(1));
-    expect(bodies[0]).toEqual({ ...stored, referrer_reward_cents: 3255 });
+    expect(bodies[0]).toEqual({ referrer_reward_cents: 3255 });
     await screen.findByRole('button', { name: 'Edit settings' });
 
     // Cancel puts the saved amount back in the box.

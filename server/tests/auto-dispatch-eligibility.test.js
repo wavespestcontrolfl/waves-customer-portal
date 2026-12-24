@@ -422,7 +422,7 @@ describe('isPersonPlacedVisit', () => {
 
   // A snapshot with the intent and stamp columns (the night run selects scheduled_services.*).
   const snapshot = { ...visit, customer_asked_time: null, customer_asked_time_at: null, date_exception: false, date_exception_source: null,
-    service_type: 'General Pest Control', service_id: null };
+    service_type: 'General Pest Control', service_id: null, customer_id: null, technician_id: null };
 
   test('refresh re-reads the lock and stamp the snapshot does not have (edit screen after pass 1)', async () => {
     const locked = fakeDb({ log: [], row: { auto_dispatch_locked: true } });

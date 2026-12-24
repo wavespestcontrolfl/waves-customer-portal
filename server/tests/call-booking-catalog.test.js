@@ -1849,6 +1849,26 @@ describe('shiftCallFollowUpsForParentMove (shared parent-move child shift)', () 
     }
   });
 
+  test('a night tool\'s move leaves a child in an hour the office gave two customers, both its days locked; the office\'s own move takes it along', async () => {
+    const shares = jest.spyOn(require('../services/auto-dispatch/eligibility'), 'sharesOfficeMadeHour').mockResolvedValue(true);
+    const kid = { id: 'kid-1', customer_id: 'c1', technician_id: 't1', day: '2026-07-16', new_day: '2026-07-19', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60 };
+    const run = async (options) => {
+      const report = {};
+      const shifted = await shiftCallFollowUpsForParentMove({ conn: fakeConn({ kids: [kid] }).conn, parentServiceId: 'svc-parent', fromDate: '2026-07-02', toDate: '2026-07-05', report, ...options });
+      return { shifted, skipped: report.skipped };
+    };
+    try {
+      expect(await run({ holdOfficeHour: true })).toEqual({ shifted: 0, skipped: [{ id: 'kid-1', day: '2026-07-16', newDay: '2026-07-19', reason: 'office_hour' }] });
+      expect(shares.mock.calls[0][1]).toMatchObject({ id: 'kid-1', customer_id: 'c1', scheduled_date: '2026-07-16', window_start: '09:00:00', technician_id: 't1' });
+      expect(occupancy.acquireOccupancyLocks.mock.calls[0][1]).toEqual(['2026-07-16', '2026-07-19']);
+      expect((await run({})).shifted).toBe(1);
+      shares.mockResolvedValue(false);
+      expect((await run({ holdOfficeHour: true })).shifted).toBe(1);
+    } finally {
+      shares.mockRestore();
+    }
+  });
+
   test('the card links a follow-up proven to still sit on its day, never a "changed" entry that sorts first', async () => {
     const { notifyAdmin } = require('../services/notification-service');
     notifyAdmin.mockClear();
