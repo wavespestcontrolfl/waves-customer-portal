@@ -11,6 +11,9 @@ export function Ends({ labels, className }) {
   );
 }
 
+// Twelve numbers share a phone's width, so 1,240 is written 1.2K.
+const short = (value) => value.toLocaleString("en-US", { notation: "compact" });
+
 // Columns for each week with the latest one marked, and an arrow from the first to the last when `change` is given.
 export function GrowthColumns({ rows, change, labels }) {
   const most = Math.max(1, ...rows.map((row) => row.value));
@@ -32,9 +35,7 @@ export function GrowthColumns({ rows, change, labels }) {
           {rows.map((row, i) => (
             <li key={row.key} aria-label={`${row.label}: ${row.value}`} className="relative h-full flex-1">
               <span className="waves-chart-rise absolute inset-x-0 bottom-0" style={{ height: `${(row.value / most) * 72}%`, background: i === last ? TONE.main : TONE.rest, ...delay(i, rows.length) }} />
-              {(i === 0 || i === last) && (
-                <span aria-hidden="true" className="u-nums absolute left-1/2 -translate-x-1/2 text-14 font-semibold text-ink-primary" style={{ bottom: `calc(${(row.value / most) * 72}% + 4px)` }}>{row.value.toLocaleString("en-US")}</span>
-              )}
+              <span aria-hidden="true" className={cn("u-nums absolute left-1/2 -translate-x-1/2 text-14 text-ink-primary", (i === 0 || i === last) && "font-semibold")} style={{ bottom: `calc(${(row.value / most) * 72}% + 4px)` }}>{short(row.value)}</span>
             </li>
           ))}
         </ol>
