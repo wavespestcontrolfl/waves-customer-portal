@@ -109,16 +109,33 @@ async function loadSiteOneLines(conn, { now = new Date(), since = yearBefore(now
 
 // ---- products and prices ----------------------------------------------------
 
-// Prices we could buy at today. The price's own read time decides its age: last_checked_at also moves on a stock check,
-// and stays put when only the price was changed.
+// When a row's price was read. Its snapshot says so while it still holds the row's price; last_checked_at also moves on a
+// stock check, and stays put when only the price was changed.
+const READ_AT_SQL = `COALESCE(CASE WHEN price_snapshots.price = vendor_pricing.price THEN price_snapshots.captured_at END,
+  vendor_pricing.last_checked_at)`;
+const amountOf = (row) => Number(row.price_amount ?? row.price);
+const itemOf = (row) => `${row.vendor_id}|${row.vendor_sku}`;
+
+// The newest approved price of each seller's item number. One number can be saved under two products (Certainty's row
+// holds Sertay's number), also on a row that is switched off: an older, different price for it is out of date.
+async function loadNewestByItem(conn) {
+  const rows = await conn('vendor_pricing').leftJoin('price_snapshots', 'price_snapshots.id', 'vendor_pricing.latest_snapshot_id')
+    .whereNotNull('vendor_pricing.vendor_sku').whereIn('vendor_pricing.approval_status', ['approved', 'auto_approved'])
+    .select('vendor_pricing.vendor_id', 'vendor_pricing.vendor_sku', 'vendor_pricing.price', 'vendor_pricing.price_amount')
+    .orderByRaw(`${READ_AT_SQL} ASC NULLS FIRST`);
+  return new Map(rows.map((row) => [itemOf(row), amountOf(row)]));
+}
+
+// Prices we could buy at today.
 async function loadPrices(conn, now) {
+  const newest = await loadNewestByItem(conn);
   const rows = (await eligibleVendorPricing(conn('vendor_pricing'), now)
     .join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
     .leftJoin('price_snapshots', 'price_snapshots.id', 'vendor_pricing.latest_snapshot_id')
-    .whereRaw('COALESCE(price_snapshots.captured_at, vendor_pricing.last_checked_at) >= ?', [addETDays(now, -PRICE_MAX_AGE_DAYS)])
+    .whereRaw(`${READ_AT_SQL} >= ?`, [addETDays(now, -PRICE_MAX_AGE_DAYS)])
     .select('vendor_pricing.*', 'vendors.name as vendor_name')
-    .select(conn.raw('COALESCE(price_snapshots.captured_at, vendor_pricing.last_checked_at) as price_read_at')))
-    .filter((row) => !isUnavailable(row));
+    .select(conn.raw(`${READ_AT_SQL} as price_read_at`)))
+    .filter((row) => !isUnavailable(row) && (!row.vendor_sku || newest.get(itemOf(row)) === amountOf(row)));
   const byProduct = new Map();
   for (const row of rows) byProduct.set(row.product_id, [...(byProduct.get(row.product_id) || []), row]);
   return byProduct;

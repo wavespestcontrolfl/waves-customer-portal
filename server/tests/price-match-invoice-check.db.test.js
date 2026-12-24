@@ -271,5 +271,12 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       const [{ id }] = await knex('products_catalog').where({ name }).select('id');
       expect((await invoiceSpendByProduct(knex, { now })).get(id)).toBe(100);
     });
+
+    test('one item number saved under two products has one price, the newest', async () => {
+      const brand = await product('Zorvex Sierra', 80, { vendor_sku: 'ZX-1' });
+      await product('Zorvex Tango', 95, { vendor_sku: 'ZX-1', is_active: false, last_checked_at: new Date('2026-12-21T12:00:00Z') });
+      await invoice(next(), '2026-12-10', [[`${brand} 16 oz.`, 1, 100]]);
+      expect(await check(brand)).toBeUndefined(); // the $80 is an old price of the $95 item
+    });
   });
 });
