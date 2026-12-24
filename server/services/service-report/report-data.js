@@ -6688,10 +6688,10 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     // 256c1f9), on the snapshots this report already normalised; the own
     // note only on a visit with no typed card. Every other customer render
     // of the note (context-aggregator.js customerSafeVisitNotes) runs the
-    // same rule, so none can show a body this report refuses.
+    // same rule, so none can show a body this report refuses. The joined visit's card (recordId) never judges it.
     const drivesSummary = technicianReport?.body
       && require('./activity-indicators').technicianReportDrivesSummary({
-        serviceData, body: technicianReport.body, staffViewer, typedSnapshot, companionSnapshots, ownNote,
+        serviceData, body: technicianReport.body, staffViewer, typedSnapshot, companionSnapshots: companionSnapshots.filter((snapshot) => !snapshot.recordId), ownNote,
       });
     if (drivesSummary) {
       // Signed with the technician's first name when it is their own words.

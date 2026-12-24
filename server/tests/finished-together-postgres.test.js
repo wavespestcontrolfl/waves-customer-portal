@@ -213,6 +213,20 @@ postgres('a bait station visit finished with the pest visit', () => {
     expect(await names(f.pestId)).toEqual([]);
   }));
 
+  test.each([
+    ['their own note', { reportNote: { v: 1, text: 'I treated the outside of the home and swept the eaves.', source: 'cleaned' } }, null],
+    ['the written report', {}, 'WHAT WE DID:\nTreated the outside of the home.\nWHAT WE FOUND:\nGhost ants by the kitchen window.'],
+  ])('the pest technician’s account stays on the joined report: %s', (_label, notes, written) => withStop({}, async (f) => {
+    await finishPest(f, written ? { technicianNotes: written } : {});
+    await mockPg('service_records').where({ scheduled_service_id: f.pestId }).update({ structured_notes: mockPg.raw('structured_notes::jsonb || ?::jsonb', [JSON.stringify(notes)]) });
+    const alone = await reportOf(f.pestId);
+    expect(JSON.stringify([alone.summary, alone.reportSections])).toContain(notes.reportNote ? 'swept the eaves' : 'Ghost ants by the kitchen window');
+    await finishBait(f);
+    const joined = await reportOf(f.pestId);
+    expect(joined.companionReports).toHaveLength(1);
+    expect([joined.summary, joined.reportSections]).toEqual([alone.summary, alone.reportSections]);
+  }));
+
   test('a bait station report kept from the customer stays out of the pest report', () => withStop({}, async (f) => {
     const { joinPestReport } = require('../services/finished-together');
     await finishPest(f);
