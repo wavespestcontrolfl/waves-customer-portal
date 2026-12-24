@@ -4409,6 +4409,7 @@ const SCHEDULE_TREATMENT_DESCRIPTIONS = {
   ],
   // First match wins, so 'Termite' stays last: an inspection or trenching visit promises no station check or treatment.
   'Termite Bait Station Service': ['Termite station check, bait replaced when needed'],
+  'Termite Active Bait Station': ['Termite station check, bait replaced when needed'],
   'Termite Bait Monitoring': ['Termite station check, bait replaced when needed'],
   'Termite Monitoring': ['Termite station check'],
   'Termite': ['Scheduled termite visit'],
