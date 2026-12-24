@@ -363,6 +363,14 @@ function stuckAnswerFrom(data, { ask, held, taskId, exchange }) {
 
 // ─── MAIN COMPONENT ─────────────────────────────────────────────
 // `askDraft`: the unsent question carried across pages (useAskText). Photos stay with their page.
+const SavedTasks = ({ tasks, onOpen }) => <div style={{ marginBottom: 12 }}>
+  <div style={{ fontSize: 14, marginBottom: 8 }}>Saved requests — clearing a chat does not cancel actions</div>
+  {tasks.map(task => <button key={task.id} type="button" onClick={() => onOpen(task.id)}
+    style={{ display: 'block', width: '100%', minHeight: 44, padding: 8, textAlign: 'left', fontSize: 14 }}>
+    {task.target?.target?.label || 'Platform request'} · {task.state.replaceAll('_', ' ')}
+  </button>)}
+</div>;
+
 function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const isTechnician = user?.role === "technician" || (!user && getAdminUser()?.role === "technician");
   const canFindPages = Boolean(useAdminNavigation());
@@ -966,13 +974,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const taskCard = <IntelligenceTaskCard task={activeTask}
     onSelectTarget={candidate => refreshTask(activeTask?.taskId, 'select-target', candidate)}
     onRefresh={() => refreshTask()} onContinue={() => refreshTask(activeTask?.taskId, 'resume')} onResolved={onActionResolved} variant="light" />;
-  const taskHistory = savedTasks.length > 0 && <div style={{ marginBottom: 12 }}>
-    <div style={{ fontSize: 14, marginBottom: 8 }}>Saved requests — clearing a chat does not cancel actions</div>
-    {savedTasks.map(task => <button key={task.id} type="button" onClick={() => refreshTask(task.id)}
-      style={{ display: 'block', width: '100%', minHeight: 44, padding: 8, textAlign: 'left', fontSize: 14 }}>
-      {task.target?.target?.label || 'Platform request'} · {task.state.replaceAll('_', ' ')}
-    </button>)}
-  </div>;
 
   useEffect(() => {
     if (!open || isTechnician) return;
@@ -1124,7 +1125,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
       {panelShown && (
         <AskBarPanel title={showThreads ? "Previous conversations" : question} loading={loading} onFold={fold}>
           {showThreads ? <>
-            {taskHistory}
+            {savedTasks.length > 0 && <SavedTasks tasks={savedTasks} onOpen={refreshTask} />}
             <ThreadList threads={threads} loading={threadsLoading} failed={historyFailed} openError={threadOpenError}
               onRetry={loadThreads} onOpen={openThread} />
           </> : <>
