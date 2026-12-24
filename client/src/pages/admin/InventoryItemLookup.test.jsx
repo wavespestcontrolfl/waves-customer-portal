@@ -108,7 +108,20 @@ it('a long ingredient list shows whole and is never cut to fit', async () => {
   expect(screen.getByText(/number Three of a mix 1.5%$/)).toBeInTheDocument();
   expect(screen.getByText(/Type the active ingredient below/)).toBeInTheDocument();
   expect(form.activeIngredient).toBe('');
-  expect(screen.getByLabelText('Active ingredient')).toHaveAttribute('maxlength', '100'); // typed by hand, it still fits a visit
+  // typed or pasted by hand, it is not cut short either: Save waits until it fits a visit record
+  fireEvent.change(screen.getByLabelText('Active ingredient'), { target: { value: 'x'.repeat(101) } });
+  expect(screen.getByRole('alert')).toHaveTextContent('At most 100 characters');
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Active ingredient'), { target: { value: 'x'.repeat(100) } });
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+});
+
+it("a list that is not EPA's whole list is not filled in", async () => {
+  answer = { candidates: [record({ partial: true })] };
+  await look();
+  expect(await screen.findByText(/ingredient list incomplete/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'This is it' }));
+  expect(form).toMatchObject({ epaRegNumber: '53883-279', activeIngredient: '' });
 });
 
 it('after an error, another name starts without the old bottle number', async () => {
@@ -135,6 +148,17 @@ it('a failure that arrives after the name changed says nothing about the new nam
   expect(screen.queryByText('EPA did not answer')).toBeNull();
   expect(form).not.toHaveProperty('epaUnknown');
   expect(form).not.toHaveProperty('lookingUp');
+});
+
+it('another number on the bottle hides the records it does not match', async () => {
+  answer = { candidates: [record()] };
+  await look();
+  await screen.findByRole('button', { name: 'This is it' });
+  const type = (value) => fireEvent.change(screen.getByLabelText('EPA number on the bottle'), { target: { value } });
+  type('999-87');
+  expect(screen.queryByRole('button', { name: 'This is it' })).toBeNull();
+  type('53883-279');
+  expect(screen.getByRole('button', { name: 'This is it' })).toBeInTheDocument();
 });
 
 it("a store's own three-part number says why it cannot be looked up", async () => {

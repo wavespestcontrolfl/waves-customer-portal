@@ -115,16 +115,17 @@ async function readEpaRecord(registration, read) {
 const findEpaSource = (registration) => readEpaRecord(registration, (payload) => selectEpaSource(payload, registration));
 
 // What EPA's record says about one product, for a person to read: its name there, who holds it, the label, and each active
-// ingredient with its strength.
+// ingredient with its strength. `partial` says the ingredient list here is not EPA's whole list.
 function epaFacts(registration) {
   return readEpaRecord(registration, (payload) => {
     const source = selectEpaSource(payload, registration);
     const record = payload.items.find((item) => item.eparegno === registration);
-    const ingredients = (record.active_ingredients || []).slice(0, MAX_ACTIVE_INGREDIENTS).filter((row) => typeof row?.active_ing === 'string')
-      .map((row) => ({ name: row.active_ing.trim().slice(0, MAX_BRAND_NAME_CHARS), percent: Number(row.active_ing_percent) || null }));
+    const rows = record.active_ingredients || [];
+    const ingredients = rows.map((row) => ({ name: String(row?.active_ing || '').trim(), percent: Number(row?.active_ing_percent) || null }))
+      .filter(({ name }) => name && name.length <= MAX_BRAND_NAME_CHARS).slice(0, MAX_ACTIVE_INGREDIENTS);
     return {
       registration, productName: source.productName, company: String(record.companyinfo?.[0]?.name || '').slice(0, MAX_BRAND_NAME_CHARS),
-      labelUrl: source.url, acceptedDate: source.acceptedDate, ingredients,
+      labelUrl: source.url, acceptedDate: source.acceptedDate, ingredients, partial: ingredients.length !== rows.length,
     };
   });
 }

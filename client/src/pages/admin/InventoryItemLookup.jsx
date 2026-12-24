@@ -16,8 +16,8 @@ const NOT_FOUND = {
 
 const strength = ({ name, percent }) => (percent ? `${name} ${percent}%` : name);
 const ingredientText = (record) => record.ingredients.map(strength).join(", ");
-// A list too long for the field is never cut short: the person types it.
-const fits = (record) => ingredientText(record).length <= INGREDIENT_MAX;
+// A list too long for the field, or not EPA's whole list, is never filled in: the person types it.
+const fits = (record) => !record.partial && ingredientText(record).length <= INGREDIENT_MAX;
 // The form without a lookup, and without the ingredient its picked record filled in. A retyped ingredient stays.
 const without = ({ lookupId, epaRegNumber, lookingUp, epaUnknown, ...form }, candidates = []) => {
   const picked = candidates.find((record) => record.registration === epaRegNumber);
@@ -29,12 +29,12 @@ function EpaRecord({ record, picked, onPick }) {
   return (
     <li className="grid gap-1 border-0 border-t border-solid border-zinc-200 py-3">
       <div className="font-semibold">{record.productName}{picked && <span className="font-normal text-ink-secondary"> · Picked</span>}</div>
-      <div className="text-ink-secondary">{[record.company, ingredientText(record)].filter(Boolean).join(" \u00b7 ")}</div>
+      <div className="text-ink-secondary">{[record.company, ingredientText(record), record.partial && "ingredient list incomplete"].filter(Boolean).join(" \u00b7 ")}</div>
       <div className="text-ink-secondary u-nums">
         EPA {record.registration}
         {label && <> · <a className="inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-2" href={label} target="_blank" rel="noopener noreferrer">Label{record.acceptedDate ? `, ${record.acceptedDate}` : ""}</a></>}
       </div>
-      {picked && !fits(record) && <ActionFeedback>The ingredient list is too long to fill in. Type the active ingredient below.</ActionFeedback>}
+      {picked && !fits(record) && <ActionFeedback>The ingredient list can't be filled in. Type the active ingredient below.</ActionFeedback>}
       {record.onFile.length > 0 && <ActionFeedback>Already in Inventory: {record.onFile.join(", ")}</ActionFeedback>}
       <div><Button variant={picked ? "ghost" : "primary"} onClick={onPick}>{picked ? "Not this one" : "This is it"}</Button></div>
     </li>
@@ -110,7 +110,7 @@ export default function ItemLookup({ form, setForm }) {
     <div className="grid gap-2">
       {found && (
         <ul className="m-0 list-none p-0" aria-label="EPA records">
-          {found.candidates.filter(() => !STORE_NUMBER.test(typed)).map((record) => (
+          {found.candidates.filter((record) => !typed || record.registration === typed).map((record) => (
             <EpaRecord key={record.registration} record={record} picked={form.epaRegNumber === record.registration} onPick={() => pick(record)} />
           ))}
         </ul>
