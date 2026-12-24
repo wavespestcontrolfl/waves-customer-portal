@@ -52,6 +52,10 @@ describe('alerts that came back', () => {
   ])('not a comeback: %s', (_, first, second) => {
     expect(audit.cameBack([closed(first), promiseAlert(second)], WINDOW)).toEqual([]);
   });
+  test('a standing alert that rings again after its sibling was closed is a comeback', () => {
+    const standing = promiseAlert({ created_at: '2026-12-01T13:00:00Z', meta: { rungAt: '2026-12-27T13:10:00.000Z' } });
+    expect(audit.cameBack([closed(), standing], WINDOW)).toHaveLength(1);
+  });
   test('a new event under the same key is news, not a comeback', () => {
     const meta = { dedupeKey: `customer-quote-form:${CUSTOMER}` };
     expect(audit.cameBack([alert({ done_at: '2026-12-27T13:00:00Z', done_by: 'claude', meta }), alert({ meta })], WINDOW)).toEqual([]);
@@ -86,6 +90,12 @@ describe('the alert agent, graded from outcomes', () => {
   test('a close a person reopened is wrong, although the row no longer says who closed it', () => {
     const c = agentClosed({ done_at: null, done_by: null, resolution: null });
     expect(audit.wrongCloses([c], runs(c))).toEqual(['Billing — charge failed']);
+  });
+  test('another promise of the same customer does not make a close wrong', () => {
+    const subject = { type: 'customer', id: CUSTOMER };
+    const c = promiseAlert({ done_at: '2026-12-27T12:50:00Z', done_by: 'claude', resolution: 'Alert agent: call made', meta: { subject } });
+    expect(audit.wrongCloses([c, promiseAlert({ meta: { subject, itemKeys: [OTHER_PROMISE] } })], runs(c))).toEqual([]);
+    expect(audit.wrongCloses([c, promiseAlert({ meta: { subject } })], runs(c))).toHaveLength(1);
   });
   test('a close is wrong when the same subject rings again within 48 hours', () => {
     const meta = { subject: { type: 'invoice', id: CUSTOMER } };
@@ -194,4 +204,10 @@ test('the section shows on a quiet day too', () => {
   expect(email.isQuiet).toBe(true);
   expect(email.text).toContain('ALERTS AND REPLIES:\n- Nobody who wrote');
   expect(email.html).toContain('ALERTS AND REPLIES');
+});
+
+test('an old alert that rang again yesterday counts as rung yesterday, once', () => {
+  const old = alert({ created_at: '2026-11-01T13:00:00Z', meta: { rungAt: '2026-12-27T15:00:00.000Z' } });
+  const both = alert({ meta: { rungAt: '2026-12-27T18:00:00.000Z' } });
+  expect(audit.alertLine([old, both], WINDOW, new Map())).toMatch(/^2 alerts rang yesterday/);
 });

@@ -90,14 +90,14 @@ const URGENT_BELL_SQL = `(
   OR COALESCE(metadata->>'dedupeKey', '') LIKE 'accepted-schedule:%'
 )`;
 
-// Every bell alert written or closed since `from`. Activity-feed rows never ring him, so they are left out.
+// Every bell alert written, rung again or closed since `from`. Activity-feed rows never ring him, so they are left out.
 async function loadAlerts(conn, from, ids = []) {
   const res = await conn.raw(`
     SELECT id, category, title, link, metadata, created_at, read_at, done_at, done_by, resolution, ${URGENT_BELL_SQL} AS urgent
     FROM notifications
-    WHERE recipient_type = 'admin' AND COALESCE(metadata->>'feed', '') <> 'activity' AND (created_at >= ? OR done_at >= ? OR id::text = ANY(?))
+    WHERE recipient_type = 'admin' AND COALESCE(metadata->>'feed', '') <> 'activity' AND (created_at >= ? OR done_at >= ? OR metadata->>'rungAt' >= ? OR id::text = ANY(?))
     ORDER BY created_at
-  `, [from, from, ids]);
+  `, [from, from, from.toISOString(), ids]);
   return (res?.rows || []).map((r) => ({ ...r, meta: parseMeta(r.metadata) }));
 }
 
@@ -109,6 +109,10 @@ const isNewEvent = (row) => EVENT_PREFIXES.some((p) => keyOf(row).startsWith(p))
 const PLANNED_RETURN = /^(replaced|superseded|on track)\b|\bnewer\b/i;
 // "Rang" is what the alert rules decided. push_shown_alerts has rows only since 2026-12-24, so banners are not compared.
 const rang = (row) => row.meta.level !== 'list' && String(row.meta.quiet || '') !== 'true';
+
+// A standing alert that rings again keeps its created_at and stamps metadata.rungAt (notification-service).
+const ringTimes = (row) => [time(row.created_at), time(row.meta.rungAt)];
+const lastRing = (row) => Math.max(...ringTimes(row));
 
 function promiseIds(row) {
   if (row.meta.promise !== true && !/commitment|promise/.test(`${keyOf(row)} ${row.meta.triggerKey || ''}`)) return [];
@@ -125,9 +129,9 @@ function sameAlert(a, b) {
 
 /** Alerts written again within 48 hours of being closed: [{ row, closed }], once per new row. Pure. */
 function cameBack(rows, { start, end }) {
-  return rows.filter((r) => time(r.created_at) >= start && time(r.created_at) < end && !isNewEvent(r)).flatMap((row) => {
+  return rows.filter((r) => lastRing(r) >= start && lastRing(r) < end && !isNewEvent(r)).flatMap((row) => {
     const closed = rows.find((c) => c.id !== row.id && c.done_at && !PLANNED_RETURN.test(c.resolution || '')
-      && time(c.done_at) <= time(row.created_at) && time(row.created_at) - time(c.done_at) < COMEBACK_MS && sameAlert(c, row));
+      && time(c.done_at) <= lastRing(row) && lastRing(row) - time(c.done_at) < COMEBACK_MS && sameAlert(c, row));
     return closed ? [{ row, closed }] : [];
   });
 }
@@ -160,7 +164,7 @@ function mostWasted(rows, { weekStart, end }) {
 }
 
 function alertLine(rows, window, names) {
-  const inRange = (from, to) => rows.filter((r) => rang(r) && time(r.created_at) >= from && time(r.created_at) < to).length;
+  const inRange = (from, to) => rows.filter((r) => rang(r) && ringTimes(r).some((t) => t >= from && t < to)).length;
   const count = inRange(window.start, window.end);
   const average = Math.round(inRange(window.baselineStart, window.start) / BASELINE_DAYS);
   const back = cameBack(rows, window);
@@ -197,10 +201,11 @@ const runOf = (list) => {
  * "Alert agent:" (a Reopen or a fresh ring clears it), or the same alert or subject rang again within 48 hours.
  */
 function wrongCloses(rows, runs) {
-  const sameSubject = (a, b) => a.category === b.category && a.meta.subject?.id && String(a.meta.subject.id) === String(b.meta.subject?.id);
+  // Two alerts that each name a promise are judged by the promise alone: one customer can have several.
+  const sameSubject = (a, b) => !(promiseIds(a).length && promiseIds(b).length) && a.category === b.category && a.meta.subject?.id && String(a.meta.subject.id) === String(b.meta.subject?.id);
   const ids = new Set(runs.flatMap((run) => run.closedIds.map(String)));
   return rows.filter((c) => ids.has(String(c.id))).filter((c) => !String(c.resolution || '').startsWith(AGENT_RESOLUTION)
-    || rows.some((r) => r.id !== c.id && time(r.created_at) >= time(c.done_at) && time(r.created_at) - time(c.done_at) < COMEBACK_MS
+    || rows.some((r) => r.id !== c.id && lastRing(r) >= time(c.done_at) && lastRing(r) - time(c.done_at) < COMEBACK_MS
       && (sameAlert(c, r) || sameSubject(c, r)))).map((c) => c.title);
 }
 
