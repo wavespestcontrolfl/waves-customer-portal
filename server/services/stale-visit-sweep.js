@@ -226,9 +226,9 @@ async function runStaleVisitSweep({ now = new Date() } = {}) {
     const bell = await NotificationService.notifyAdmin(
       CATEGORY,
       'Stale visits need attention',
-      `${summary}. Each is a past day the schedule still shows as open — complete (backfill), reschedule, or cancel them from the dashboard's Stale visits card.`,
+      `${summary}. Each is a past day the schedule still shows as open — complete (backfill), reschedule, or cancel them from Schedule follow-ups.`,
       {
-        link: '/admin/dashboard',
+        link: '/admin/dispatch?tab=schedule&view=follow-ups',
         metadata: {
           dedupeKey: `${CATEGORY}:${signature}`.slice(0, 200),
           summary_signature: signature,

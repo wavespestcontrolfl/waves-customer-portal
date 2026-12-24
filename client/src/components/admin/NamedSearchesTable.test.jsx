@@ -30,12 +30,16 @@ describe("NamedSearchesTable", () => {
 
   it("shows position, top-3 share and the change since last month", () => {
     render(<NamedSearchesTable data={{ searches: [search()], weeklyScanBlockedBy: [] }} />);
+    // No sentence under the title: the column says what the number is.
+    expect(screen.getByRole("columnheader", { name: "Avg position" })).toBeInTheDocument();
+    expect(screen.queryByText(/Lower is better/)).not.toBeInTheDocument();
     expect(screen.getByText("Pest control in Sarasota")).toBeInTheDocument();
     expect(screen.getByText("3.2")).toBeInTheDocument();
     expect(screen.getByText("60% of 25 points")).toBeInTheDocument();
-    expect(screen.getByText("Up 2.3 since 9/6 (was 5.5)")).toBeInTheDocument();
+    // Each value carries its label, so a phone can show the search as one record.
+    expect(screen.getByText("Up 2.3 since 9/6 (was 5.5)")).toHaveAttribute("data-label", "Change");
     expect(screen.getByText("10/4")).toBeInTheDocument();
-    expect(screen.queryByText(/weekly scan is off/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/weekly scan is switched off/)).not.toBeInTheDocument();
   });
 
   it("says the scan is off when nothing has been scanned and the gate is off", () => {
@@ -44,7 +48,7 @@ describe("NamedSearchesTable", () => {
         data={{ searches: [search({ current: null, baseline: null, positionChange: null })], weeklyScanBlockedBy: ["GATE_GEO_GRID"] }}
       />,
     );
-    expect(screen.getByText(/weekly scan is off \(it needs GATE_GEO_GRID\), so there is nothing to show yet/)).toBeInTheDocument();
+    expect(screen.getByText("The weekly scan is switched off, so these numbers will not update.")).toBeInTheDocument();
     expect(screen.getByText("Not scanned yet")).toBeInTheDocument();
   });
 
@@ -57,7 +61,7 @@ describe("NamedSearchesTable", () => {
         }}
       />,
     );
-    expect(screen.getByText('Not tracked: add "lawn care" under Edit keywords')).toBeInTheDocument();
+    expect(screen.getByText('Not tracked: add "lawn care" under Keywords')).toBeInTheDocument();
   });
 });
 
@@ -90,7 +94,7 @@ describe("stale rows", () => {
 
   it("a keyword removed from the scan keeps its numbers and says they will not update", () => {
     const row = search({ keyword: "lawn care", tracked: false });
-    expect(scannedText(row)).toBe('10/4, no longer tracked: add "lawn care" under Edit keywords');
+    expect(scannedText(row)).toBe('10/4, no longer tracked: add "lawn care" under Keywords');
     render(<NamedSearchesTable data={{ searches: [row], weeklyScanBlockedBy: [] }} />);
     expect(screen.getByText("3.2")).toBeInTheDocument();
     expect(screen.getByText(/no longer tracked/)).toBeInTheDocument();
@@ -102,8 +106,8 @@ describe("stale rows", () => {
         data={{ searches: [search()], weeklyScanBlockedBy: ["GATE_SEO_INTELLIGENCE", "GATE_CRON_JOBS"] }}
       />,
     );
-    expect(
-      screen.getByText(/weekly scan is off \(it needs GATE_SEO_INTELLIGENCE and GATE_CRON_JOBS\), so these numbers will not update/),
-    ).toBeInTheDocument();
+    expect(screen.getByText("The weekly scan is switched off, so these numbers will not update.")).toBeInTheDocument();
+    // The switch names stay off the screen.
+    expect(screen.queryByText(/GATE_/)).not.toBeInTheDocument();
   });
 });

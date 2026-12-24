@@ -105,6 +105,7 @@ import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
 import ForgottenMoneyStrip from "./ForgottenMoneyStrip";
+import { OverdueVisits } from "./dashboard/StaleVisitsCard";
 import DispatchStagedHoldStrip, {
   confirmEnRoute,
   shouldMarkCompletionStatusDone,
@@ -499,6 +500,7 @@ export function ScheduleFollowUps() {
         <Link className="text-14 u-focus-ring" to="/admin/dispatch?tab=schedule">Back to Schedule</Link>
       </div>
       <ForgottenMoneyStrip enabled refreshKey={refreshKey} />
+      <OverdueVisits refreshKey={refreshKey} />
       <OnHoldStrip enabled refreshKey={refreshKey} onReschedule={(row) => setMoving(holdRowToReschedule(row))} />
       {moving && (
         <Suspense fallback={<div role="status">Opening visit…</div>}>

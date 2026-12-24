@@ -392,11 +392,13 @@ function discussedPestVisitReason({ intent, engineInput, lines }) {
   return `pest visit count: ${discussed.name} (${discussed.perYear} a year) was discussed, and this draft prices quarterly (4 a year) — change the visit count before send if the customer wants ${discussed.name}`;
 }
 
-function lookupSiteEngineFields(lookupEnriched, isCommercial) {
+function lookupSiteEngineFields(lookupEnriched, isCommercial, address) {
   if (isCommercial || !lookupEnriched) return {};
-  // County wall lengths for the termite bait count (pricing-engine/termite-bait-length.js).
+  // County wall lengths for the termite bait count (pricing-engine/termite-bait-length.js). Never for one unit: the composer can add
+  // the unit after the home was measured, and a unit alone does not start a second lookup.
   const { vouchForBaitWalls } = require('../pricing-engine/termite-bait-length');
-  const out = { termiteBaitWalls: vouchForBaitWalls(lookupEnriched.termiteBaitWalls) };
+  const { hasSubpremiseSignal } = require('./property-facts-shadow')._private;
+  const out = hasSubpremiseSignal({ address }) ? {} : { termiteBaitWalls: vouchForBaitWalls(lookupEnriched.termiteBaitWalls) };
   const wp = lookupEnriched.waterProximity || lookupEnriched.nearWater;
   if (knownEnrichedValue(wp)) out.waterProximity = wp;
   if (knownEnrichedValue(lookupEnriched.waterDistance)) out.waterDistance = lookupEnriched.waterDistance;
@@ -595,7 +597,7 @@ function buildEngineInput({
     // "mosquito flat 10"): pass yard-touching water / county dock evidence
     // instead of the legacy 1.13x-1.75x multiplier override so phone drafts
     // price identically to Admin, Website, and Portal quotes.
-    ...lookupSiteEngineFields(lookupEnriched, isCommercial),
+    ...lookupSiteEngineFields(lookupEnriched, isCommercial, intent.address),
     stories: positive(propertyFacts?.stories) || 1,
     // Provenance the story-sensitive pricers key their review reasons off —
     // a defaulted count on a 2-story home must carry storiesSource so

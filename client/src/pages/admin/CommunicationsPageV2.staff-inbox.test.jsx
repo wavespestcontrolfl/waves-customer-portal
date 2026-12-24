@@ -73,7 +73,6 @@ it("keeps the empty staff composer closed, with the form mounted, until New text
 
   const toggle = screen.getByRole("button", { name: "Text" });
   expect(toggle).toHaveAttribute("aria-controls", "sms-compose-v2");
-  expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
 
   fireEvent.click(toggle);
   expect(toggle).toHaveTextContent("Close");

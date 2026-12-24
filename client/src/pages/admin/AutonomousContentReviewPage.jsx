@@ -3,7 +3,6 @@ import React, { useState, useRef, useCallback, useEffect } from "react";
 import { ActionFeedback, UiSurface } from "../../components/ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import ContentTab, { blogHoldDismissable } from "./autonomous-content/ActivityTab";
-import LinksTab from "./autonomous-content/LinksTab";
 import ImpactTab from "./autonomous-content/ImpactTab";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -34,34 +33,21 @@ function adminFetch(path, options = {}) {
 
 const initialStatus = (view) => (view === "review" ? "pending_review" : "all");
 
-// `view` is content, review, links or impact. The Blog header owns the choice,
+// `view` is content, review or impact. The Blog header owns the choice,
 // so its sections stay in reach if this page's code fails to load.
 export default function AutonomousContentReviewPage({ view }) {
   const [data, setData] = useState(null);
-  const [linkData, setLinkData] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
-  const [selectedLinkId, setSelectedLinkId] = useState(null);
   const [detail, setDetail] = useState(null);
-  const [linkDetail, setLinkDetail] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [linkLoading, setLinkLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [linkDetailLoading, setLinkDetailLoading] = useState(false);
   const [contentError, setContentError] = useState("");
-  const [decisionError, setDecisionError] = useState("");
-  const [linkError, setLinkError] = useState("");
-  const [linkDecisionError, setLinkDecisionError] = useState("");
+  // A refused decision: { id, text }. It answers beside that run's own buttons.
+  const [decisionError, setDecisionError] = useState(null);
   const [impactError, setImpactError] = useState("");
-  const error = {
-    links: [linkDecisionError, linkError].filter(Boolean).join(" · "),
-    impact: impactError,
-    content: contentError,
-    review: [decisionError, contentError].filter(Boolean).join(" · "),
-  }[view];
+  const error = view === "impact" ? impactError : contentError;
   const [reviewNote, setReviewNote] = useState("");
-  const [linkReviewNote, setLinkReviewNote] = useState("");
   const [actionPending, setActionPending] = useState("");
-  const [linkActionPending, setLinkActionPending] = useState("");
   const [impactData, setImpactData] = useState(null);
   const [impactLoading, setImpactLoading] = useState(true);
   // On phones the list and the detail can't share the screen — tapping a row
@@ -71,26 +57,14 @@ export default function AutonomousContentReviewPage({ view }) {
   const [offset, setOffset] = useState(0);
   const [status, setStatus] = useState(() => initialStatus(view));
   const [detailVersion, setDetailVersion] = useState(0);
-  const [linkDetailVersion, setLinkDetailVersion] = useState(0);
   const listRequest = useRef(0);
-  const linksRequest = useRef(0);
-  const linkDetailRequest = useRef(0);
   const impactRequest = useRef(0);
   const listInFlight = useRef(null);
   const currentLoad = useRef(null);
   const detailInFlight = useRef(null);
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
-  const selectedLinkIdRef = useRef(selectedLinkId);
-  selectedLinkIdRef.current = selectedLinkId;
-  const linkReviewNoteRef = useRef(linkReviewNote);
-  linkReviewNoteRef.current = linkReviewNote;
   const actionType = view === "review" ? "other" : "new_supporting_blog";
-
-  const updateLinkReviewNote = useCallback((value) => {
-    linkReviewNoteRef.current = value;
-    setLinkReviewNote(value);
-  }, []);
 
   const load = useCallback(
     async (background = false) => {
@@ -130,31 +104,6 @@ export default function AutonomousContentReviewPage({ view }) {
   );
   currentLoad.current = load;
 
-  const loadLinks = useCallback(async (background = false) => {
-    const request = ++linksRequest.current;
-    if (!background) setLinkLoading(true);
-    setLinkError("");
-    try {
-      const next = await adminFetch("/admin/content/internal-links?status=all&limit=100");
-      if (request !== linksRequest.current) return;
-      // Check at response time so a poll that started before typing cannot
-      // replace the selected row and clear its unsaved reviewer note.
-      if (linkReviewNoteRef.current !== "") return;
-      setLinkData(next);
-      if (next.items?.some((item) => item.id === selectedLinkIdRef.current)) {
-        setLinkDetailVersion((version) => version + 1);
-      }
-      setSelectedLinkId((current) =>
-        next.items?.some((item) => item.id === current) ? current : next.items?.[0]?.id || null,
-      );
-    } catch (err) {
-      if (request !== linksRequest.current) return;
-      setLinkError(err.message);
-    } finally {
-      if (request === linksRequest.current) setLinkLoading(false);
-    }
-  }, []);
-
   const loadImpact = useCallback(async (background = false) => {
     const request = ++impactRequest.current;
     if (!background) setImpactLoading(true);
@@ -172,7 +121,6 @@ export default function AutonomousContentReviewPage({ view }) {
   }, []);
 
   useEffect(() => {
-    loadLinks();
     loadImpact();
   }, []);
 
@@ -186,9 +134,6 @@ export default function AutonomousContentReviewPage({ view }) {
   useEffect(() => {
     setReviewNote("");
   }, [selectedId]);
-  useEffect(() => {
-    updateLinkReviewNote("");
-  }, [selectedLinkId, updateLinkReviewNote]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -221,42 +166,13 @@ export default function AutonomousContentReviewPage({ view }) {
     };
   }, [selectedId, detailVersion]);
 
-  useEffect(() => {
-    const request = ++linkDetailRequest.current;
-    if (!selectedLinkId) {
-      setLinkDetail(null);
-      setLinkDetailLoading(false);
-      return undefined;
-    }
-    setLinkDetail((current) => (current?.id === selectedLinkId ? current : null));
-    setLinkDetailLoading(true);
-    adminFetch(`/admin/content/internal-links/${selectedLinkId}`)
-      .then((next) => {
-        if (request !== linkDetailRequest.current || selectedLinkIdRef.current !== selectedLinkId) return;
-        setLinkDetail(next.item);
-      })
-      .catch((err) => {
-        if (request === linkDetailRequest.current && selectedLinkIdRef.current === selectedLinkId) {
-          setLinkError(err.message);
-        }
-      })
-      .finally(() => {
-        if (request === linkDetailRequest.current && selectedLinkIdRef.current === selectedLinkId) {
-          setLinkDetailLoading(false);
-        }
-      });
-    return () => {
-      if (linkDetailRequest.current === request) linkDetailRequest.current += 1;
-    };
-  }, [selectedLinkId, linkDetailVersion]);
-
   const submitDecision = async (decision) => {
     const holdDismiss = decision === "dismiss" && blogHoldDismissable(selected);
     if ((!holdDismiss && (view !== "review" || selected?.action_type === "new_supporting_blog")) || !selectedId || actionPending || loading)
       return;
     listRequest.current += 1;
     setActionPending(decision);
-    setDecisionError("");
+    setDecisionError(null);
     try {
       const next = await adminFetch(`/admin/content/autonomous/review/${selectedId}/decision`, {
         method: "POST",
@@ -269,50 +185,21 @@ export default function AutonomousContentReviewPage({ view }) {
       setReviewNote("");
       await load();
     } catch (err) {
-      setDecisionError(err.message);
+      setDecisionError({ id: selectedId, text: err.message });
     } finally {
       setActionPending("");
     }
   };
 
-  const submitLinkDecision = async (decision) => {
-    if (!selectedLinkId || linkActionPending) return;
-    const actionLinkId = selectedLinkId;
-    linksRequest.current += 1;
-    linkDetailRequest.current += 1;
-    setLinkLoading(false);
-    setLinkDetailLoading(false);
-    setLinkActionPending(decision);
-    setLinkDecisionError("");
-    try {
-      const next = await adminFetch(`/admin/content/internal-links/${actionLinkId}/decision`, {
-        method: "POST",
-        body: { decision, note: linkReviewNote },
-      });
-      if (selectedLinkIdRef.current === actionLinkId) {
-        setLinkDetail(next.item);
-        updateLinkReviewNote("");
-      }
-      await loadLinks();
-    } catch (err) {
-      setLinkDecisionError(err.message);
-    } finally {
-      setLinkActionPending("");
-    }
-  };
-
   const items = data?.items || [];
-  const linkItems = linkData?.items || [];
   const selected = detail || items.find((item) => item.id === selectedId);
-  const selectedLink = (linkDetail?.id === selectedLinkId ? linkDetail : null)
-    || linkItems.find((item) => item.id === selectedLinkId);
 
-  const busy = loading || linkLoading || impactLoading;
+  const busy = loading || impactLoading;
 
   useVisiblePageRefresh(
     () => {
-      if (busy || actionPending || linkActionPending) return undefined;
-      return Promise.all([load(true), loadLinks(true), loadImpact(true)]);
+      if (busy || actionPending) return undefined;
+      return Promise.all([load(true), loadImpact(true)]);
     },
     { intervalMs: 120_000 },
   );
@@ -331,13 +218,8 @@ export default function AutonomousContentReviewPage({ view }) {
     setSelectedId(id);
     setMobileDetailOpen(true);
   };
-  const openLink = (id) => {
-    setSelectedLinkId(id);
-    setMobileDetailOpen(true);
-  };
   const retryCurrent = () => {
     if (busy) return undefined;
-    if (view === "links") return loadLinks();
     if (view === "impact") return loadImpact();
     return load();
   };
@@ -366,26 +248,8 @@ export default function AutonomousContentReviewPage({ view }) {
           reviewNote={reviewNote}
           setReviewNote={setReviewNote}
           actionPending={actionPending}
+          decisionError={decisionError?.id === selectedId ? decisionError.text : ""}
           submitDecision={submitDecision}
-        />
-      )}
-
-      {/* ── Internal Links ── */}
-      {view === "links" && (
-        <LinksTab
-          linkData={linkData}
-          mobileDetailOpen={mobileDetailOpen}
-          linkItems={linkItems}
-          linkLoading={linkLoading}
-          selectedLinkId={selectedLinkId}
-          openLink={openLink}
-          setMobileDetailOpen={setMobileDetailOpen}
-          selectedLink={selectedLink}
-          linkDetailLoading={linkDetailLoading}
-          linkReviewNote={linkReviewNote}
-          setLinkReviewNote={updateLinkReviewNote}
-          linkActionPending={linkActionPending}
-          submitLinkDecision={submitLinkDecision}
         />
       )}
 

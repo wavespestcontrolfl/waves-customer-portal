@@ -409,7 +409,6 @@ const VISIBLE_TABS = TABS.filter((t) => !t.hiddenFromNav);
 const AUTOPILOT_VIEWS = [
   { key: "content", label: "Content" },
   { key: "review", label: "Review" },
-  { key: "links", label: "Links" },
   { key: "impact", label: "Impact" },
 ];
 const AUTOPILOT_LOADING = (

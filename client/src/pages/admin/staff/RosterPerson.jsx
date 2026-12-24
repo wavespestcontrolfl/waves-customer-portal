@@ -6,6 +6,7 @@ import { GmailMark, MapsMark, PhoneMark, WavesMark } from "../../../components/a
 import { TECH_LINE_NUMBERS } from "../../../constants/techLines";
 import { formatPhone } from "../../../lib/formatPhone";
 import { DetailSection } from "../inventoryCompactHelpers";
+import { workIdAction } from "./WorkIdDialog";
 import { describeShiftHours, describeWorkDays, hireSteps, licenseOf, payWords, signInProblem, skillWords, statusOf } from "./rosterWords";
 
 const LINK = "u-focus-ring inline-flex min-h-11 items-center gap-2 text-ui-body text-ink-primary underline underline-offset-2 [overflow-wrap:anywhere]";
@@ -77,7 +78,8 @@ function LeftToDo({ t, steps, onPayroll }) {
 
 // One row of buttons (the shared ActionSlider): what a new or returning person waits for comes first,
 // Deactivate last as quiet text.
-export function personActions(t, { isAdmin, ownStaffId, uploadingId }, actions) {
+export function personActions(t, view, actions) {
+  const { isAdmin, ownStaffId, uploadingId } = view;
   const hire = t.hire_action === "hire";
   const activateTitle = t.employment_status === "prospective"
     ? "Marks this hire as started. They sign in with their linked Google account or set a password via Forgot password on the admin login."
@@ -85,6 +87,7 @@ export function personActions(t, { isAdmin, ownStaffId, uploadingId }, actions) 
   return [
     hire && { key: "hire", label: "Hired", onClick: (event) => actions.onHire(t, event) },
     isAdmin && !hire && !t.active && { key: "activate", label: "Activate", title: activateTitle, onClick: () => actions.onActivate(t) },
+    workIdAction(t, view, actions.onWorkId),
     isAdmin && { key: "edit", label: "Edit", onClick: () => actions.onEdit(t) },
     isAdmin && { key: "earnings", label: "Earnings", onClick: () => actions.onEarnings(t) },
     isAdmin && { key: "skills", label: "Skills", onClick: () => actions.onCapabilities(t) },
