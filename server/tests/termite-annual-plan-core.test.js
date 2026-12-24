@@ -126,6 +126,16 @@ describe('sliding station setup (owner 2026-12-24: $30 each for the first 8, $27
     }
   });
 
+  test.each([
+    ['no first-station count', { setupFirstStations: undefined }], ['a garbled count', { setupFirstStations: 'eight' }],
+    ['no second rate', { setupPerStationAfter: undefined }], ['a true second rate', { setupPerStationAfter: true }],
+    ['a text second rate', { setupPerStationAfter: '27' }], ['a blank second rate', { setupPerStationAfter: '' }],
+  ])('a stamp with %s replays flat, never half a slide', (_name, broken) => {
+    const stamp = { ...quoteFor(20).pricingKnobs, setupPerStation: 30, setupFirstStations: 8, setupPerStationAfter: 27 };
+    expect(quoteFor(20, { knobs: stamp }).installation.price).toBe(564);
+    expect(quoteFor(20, { knobs: { ...stamp, ...broken } }).installation.price).toBe(600);
+  });
+
   test('Settings: the two new values sync, reset when removed, and refuse 0 and blanks', async () => {
     await syncConstantsFromDB(planDb({ setup_per_station: 30, setup_first_stations: 8, setup_per_station_after: 27 }));
     expect(TERMITE.annualPlan).toMatchObject({ setupFirstStations: 8, setupPerStationAfter: 27 });

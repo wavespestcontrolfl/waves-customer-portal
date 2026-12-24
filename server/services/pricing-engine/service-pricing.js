@@ -5838,15 +5838,14 @@ function termiteProgramAnnualCostForStations(stations, system = TERMITE.defaultS
 // replay stamp may pin WHICH saved constants price a quote, never invent
 // amounts the config could not hold. A stamped yearly quote missing a key takes
 // the code default, never the live setting: a settings edit cannot move it.
-// setupPerStationAfter has no default of its own: absent = flat at setupPerStation.
+// setupPerStationAfter has no default of its own: absent, or beside an unusable setupFirstStations = flat at setupPerStation.
 const TERMITE_ANNUAL_PLAN_KNOBS = Object.freeze([
   ['setupPerStation', 30], ['setupFirstStations', 8], ['setupPerStationAfter', null],
   ['annualBase', 249], ['annualStep', 50], ['bracketStations', 5], ['bracketFloor', 10],
 ]);
 const TERMITE_ANNUAL_PLAN_MODES = new Set(['annual_protection', 'annual_monitoring']);
 function resolveTermiteAnnualPlanBasis(knobs) {
-  const live = TERMITE.annualPlan || {};
-  const bounds = TERMITE.annualPlanBounds || {};
+  const { annualPlan: live, annualPlanBounds: bounds } = TERMITE;
   // An empty snapshot is a saved quote that kept only its inputs: older than any settings change, like its 15 ft count.
   const snap = TERMITE_ANNUAL_PLAN_MODES.has(knobs?.plan) || (knobs && Object.keys(knobs).length === 0) ? knobs : null;
   const stampedCount = (key, max, fallback) => {
@@ -5860,16 +5859,15 @@ function resolveTermiteAnnualPlanBasis(knobs) {
     label: typeof snap?.label === 'string' && snap.label.trim() && snap.label.length <= 120
       ? snap.label : (live.label || 'Subterranean Termite Protection'),
   };
+  const source = snap || live;
   for (const [key, fallback] of TERMITE_ANNUAL_PLAN_KNOBS) {
     const { min = 0, max = Infinity, integer = false } = bounds[key] || {};
-    const accept = (v) => {
-      const n = v === null || v === '' ? NaN : Number(v); // Number(null) and Number('') are 0
-      return Number.isFinite(n) && n >= min && n <= max && (!integer || Number.isInteger(n));
-    };
-    const source = snap || live;
-    basis[key] = accept(source[key]) ? Number(source[key]) : fallback;
+    // Numbers only: Number(null), Number('') and Number(true) would read as 0 and 1.
+    const accept = (v) => Number.isFinite(v) && v >= min && v <= max && (!integer || Number.isInteger(v));
+    basis[key] = accept(source[key]) ? source[key] : fallback;
   }
-  basis.setupPerStationAfter ??= basis.setupPerStation;
+  const slides = basis.setupFirstStations === source.setupFirstStations && basis.setupPerStationAfter;
+  basis.setupPerStationAfter = slides || basis.setupPerStation;
   return basis;
 }
 
