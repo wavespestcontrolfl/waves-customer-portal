@@ -22,6 +22,12 @@ describe('slab certificate boxes', () => {
     expect([boxes.asksTrench, boxes.shows('linear_feet'), boxes.shows('gallons_applied')]).toEqual([false, true, false]);
   });
 
+  it('keeps asking how it was treated when it does not know the product', () => {
+    const asks = (product_name, treatment_method) => certificateBoxes({ product_name, treatment_method }, fields).asksMethod;
+    expect([asks('New Brand 9', ''), asks('New Brand 9', 'Bait system'), asks('Termidor SC', '')]).toEqual([true, true, true]);
+    expect(asks('Termidor SC', 'Soil barrier (chemical)')).toBe(false);
+  });
+
   it('keeps answers already in the trench boxes', () => {
     expect(trenchAnswers({ trench_depth_ft: '2' }, 'Yes')).toEqual({ foundation_type: 'Slab-on-grade', trench_depth_ft: '2' });
     expect(certificateIssue({ trench_depth_ft: '2' })).toMatch(/feet around the slab/);

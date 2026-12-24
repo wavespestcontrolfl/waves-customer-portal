@@ -38,6 +38,7 @@ function borateBoxes(findings) {
  */
 export function certificateBoxes(findings, fields) {
   const kind = lookupPretreatProduct(findings.product_name)?.kind;
+  const method = certificateMethod(findings.product_name);
   const trenched = TRENCH_KEYS.some((key) => has(findings[key]));
   const shown = new Set([
     ...(kind === 'bait' ? ['linear_feet'] : []),
@@ -49,8 +50,8 @@ export function certificateBoxes(findings, fields) {
   const laterVisit = fields.some(({ key }) => FINAL_EXTERIOR.test(key) && has(findings[key]));
   return {
     trenched,
-    // Asked only when the product does not settle it.
-    asksMethod: has(findings.product_name) && findings.treatment_method !== certificateMethod(findings.product_name),
+    // Asked only when the product does not settle it. A product we do not know never does, even with the answer cleared.
+    asksMethod: has(findings.product_name) && (!method || findings.treatment_method !== method),
     asksTrench: kind !== 'bait' && (kind !== 'wood_treatment' || trenched),
     chemistryMissing: has(findings.product_name) && !(has(findings.epa_registration) && has(findings.active_ingredient)
       && (kind || has(findings.concentration_pct))),

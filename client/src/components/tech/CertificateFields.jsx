@@ -47,6 +47,7 @@ function Attestation({ field, value, onChange }) {
 
 export default function CertificateFields({ fields, findings, chemistry, dateBox, renderBox, onAnswer }) {
   const [editsChemistry, setEditsChemistry] = useState(false);
+  const [addsFinal, setAddsFinal] = useState(false);
   const { trenched, asksMethod, asksTrench, chemistryMissing, shows } = certificateBoxes(findings, fields);
   const byKey = Object.fromEntries(fields.map((field) => [field.key, field]));
   const box = (key, width = FULL, props = {}) => (
@@ -90,7 +91,9 @@ export default function CertificateFields({ fields, findings, chemistry, dateBox
         {box('additional_applications', FULL, { addLabel: 'Add another product' })}
       </Section>
       {BORATE_KEYS.some(shows) && <Section title="Bora-Care">{BORATE_KEYS.map((key) => boxIf(key))}</Section>}
-      {FINAL_KEYS.some(shows) && <Section title="Final exterior treatment">{FINAL_KEYS.map((key) => box(key))}</Section>}
+      {addsFinal || FINAL_KEYS.some(shows)
+        ? <Section title="Final exterior treatment">{FINAL_KEYS.map((key) => box(key))}</Section>
+        : <Button variant="ghost" className={FULL} onClick={() => setAddsFinal(true)}>Add a final exterior treatment</Button>}
       <Section title="Warranty">
         {box('warranty_type')}
         {boxIf('renewal_due', FULL, { type: renewalType })}

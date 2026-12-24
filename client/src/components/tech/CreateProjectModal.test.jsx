@@ -1396,6 +1396,18 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     fireEvent.change(input('product_name'), { target: { value: 'Something new' } });
     await waitFor(() => expect(input('treatment_method')).toBeTruthy());
     expect(input('epa_registration')).toBeTruthy();
+    // Clearing the answer keeps the question: the certificate cannot be sent without it.
+    fireEvent.change(input('treatment_method'), { target: { value: '' } });
+    expect(input('treatment_method')).toBeTruthy();
+  });
+
+  it('records a final exterior treatment when it is asked for', async () => {
+    const { input } = openCertificate();
+    await waitFor(() => expect(input('product_name')?.value).toBe('Termidor SC'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add a final exterior treatment' }));
+    fireEvent.change(input('final_exterior_date'), { target: { value: '2026-12-20' } });
+    expect(input('final_exterior_date').value).toBe('2026-12-20');
+    expect(input('final_exterior_applicator_name')).toBeTruthy();
   });
 
   it('uses the saved applicator attestation, sends the invoice with the certificate, and closes the service', async () => {
