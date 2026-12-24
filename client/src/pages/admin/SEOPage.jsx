@@ -35,7 +35,7 @@ import {
   Textarea,
   UiSurface,
 } from "../../components/ui";
-import { VisitsExhibit, visitWindows } from "./seo/SeoExhibits";
+import { VisitsExhibit, useVisits } from "./seo/SeoExhibits";
 const SEODashboardPage = lazyPanel(() => import("./SEODashboardPage"));
 // Pillar 3 V2 — real Google-map heat map overlay. Lazy so the Maps SDK only
 // loads when a user opens the Geo-Grid tab's Map view (not on every SEO page).
@@ -5959,7 +5959,6 @@ function BySiteTab() {
 function AnalyticsTab() {
   const [overview, setOverview] = useState(null);
   const [traffic, setTraffic] = useState(null);
-  const [visits, setVisits] = useState(null);
   const [pages, setPages] = useState(null);
   const [localPerformance, setLocalPerformance] = useState(null);
   const [dataManager, setDataManager] = useState(null);
@@ -5967,10 +5966,7 @@ function AnalyticsTab() {
   const [dataManagerResult, setDataManagerResult] = useState(null);
   const [loading, setLoading] = useState(true);
   const [days, setDays] = useState(30);
-  const loadVisits = () =>
-    adminFetch(`/admin/analytics/trends?period=${days * 2 + 5}`)
-      .then((v) => setVisits(visitWindows(v?.daily, days)))
-      .catch(() => setVisits({ failed: true }));
+  const [visits, loadVisits] = useVisits(days);
   useEffect(() => {
     setLoading(true);
     Promise.all([

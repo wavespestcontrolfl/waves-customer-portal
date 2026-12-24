@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // The four search and website charts: AI answers, rankings, Google clicks and visits.
-import { useCallback, useEffect, useState } from "react";
-import { BarColumns, BarRows, Exhibit, TONE } from "../../../components/dashboard/exhibits";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BarColumns, BarRows, ChartSlides, Exhibit, TONE } from "../../../components/dashboard/exhibits";
 import { ActionFeedback } from "../../../components/ui";
 import { count } from "../../../lib/chartHeadlines";
 import { aiAnswersHeadline, clicksHeadline, rankingsHeadline, visitsHeadline } from "../../../lib/searchHeadlines";
@@ -39,7 +39,23 @@ export function RankingsExhibit({ positions, up, down }) {
 // Eight numbers share a phone's width, so 1,240 is written 1.2K.
 const compact = (value) => value.toLocaleString("en-US", { notation: "compact" });
 
-export function GoogleClicksExhibit() {
+function GoogleClicksExhibit({ weeks }) {
+  if (!weeks || weeks.length < 3) return null;
+  const first = weeks[0];
+  const last = weeks.at(-1);
+  return (
+    <Exhibit label="Google clicks" headline={clicksHeadline({ first: first.clicks, last: last.clicks, to: shortDay(last.end), since: shortDay(first.end) })}>
+      <BarColumns
+        rows={weeks.map((week) => ({ key: week.end, label: shortDay(week.end), value: week.clicks }))}
+        format={compact}
+      />
+    </Exhibit>
+  );
+}
+
+// Rankings, then clicks. Clicks load later, and a slide added in front would move the row off its first chart. A failed
+// load is said above the slides, never behind a swipe.
+export function GoogleCharts({ positions, up, down }) {
   const [{ weeks, failed }, setState] = useState({});
   const load = useCallback(() => {
     setState({});
@@ -50,17 +66,14 @@ export function GoogleClicksExhibit() {
   useEffect(() => {
     load();
   }, [load]);
-  if (failed) return <ActionFeedback error onRetry={load}>Google clicks could not be loaded.</ActionFeedback>;
-  if (!weeks || weeks.length < 3) return null;
-  const first = weeks[0];
-  const last = weeks.at(-1);
   return (
-    <Exhibit label="Google clicks" headline={clicksHeadline({ first: first.clicks, last: last.clicks, since: shortDay(first.end) })}>
-      <BarColumns
-        rows={weeks.map((week) => ({ key: week.end, label: shortDay(week.end), value: week.clicks }))}
-        format={compact}
-      />
-    </Exhibit>
+    <div className="mb-5 space-y-3">
+      {failed && <ActionFeedback error onRetry={load}>Google clicks could not be loaded.</ActionFeedback>}
+      <ChartSlides label="Google charts">
+        <RankingsExhibit positions={positions} up={up} down={down} />
+        <GoogleClicksExhibit weeks={weeks} />
+      </ChartSlides>
+    </div>
   );
 }
 
@@ -80,6 +93,20 @@ export function visitWindows(daily, days, today = etDateString()) {
     now: sum(values.slice(days)), nowLabel: range(days - 1, 0),
     before: sum(values.slice(0, days)), beforeLabel: range(days * 2 - 1, days),
   };
+}
+
+// The two windows for the period on screen. An answer for a period no longer picked is dropped.
+export function useVisits(days) {
+  const [visits, setVisits] = useState(null);
+  const picked = useRef(days);
+  picked.current = days;
+  const load = () => {
+    const show = (next) => picked.current === days && setVisits(next);
+    return adminFetch(`/admin/analytics/trends?period=${days * 2 + 5}`)
+      .then((data) => show(visitWindows(data?.daily, days)))
+      .catch(() => show({ failed: true }));
+  };
+  return [visits, load];
 }
 
 export function VisitsExhibit({ windows, days, onRetry }) {

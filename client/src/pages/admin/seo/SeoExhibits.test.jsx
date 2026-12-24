@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../../utils/admin-fetch", () => ({ adminFetch }));
-import { AiAnswersExhibit, GoogleClicksExhibit, RankingsExhibit, VisitsExhibit, visitWindows } from "./SeoExhibits";
+import { AiAnswersExhibit, GoogleCharts, RankingsExhibit, VisitsExhibit, useVisits, visitWindows } from "./SeoExhibits";
 
 afterEach(() => {
   cleanup();
@@ -36,14 +36,17 @@ it("counts every keyword once, with an unranked one as not found", () => {
   expect(screen.getAllByRole("listitem").map((part) => part.textContent)).toEqual(["Top 32", "4 to 102", "Below 101", "Not found1"]);
 });
 
-it("offers Retry when Google clicks do not load, then draws them", async () => {
+it("says above the slides when Google clicks do not load, then draws them last", async () => {
   adminFetch.mockRejectedValueOnce(new Error("down")).mockResolvedValueOnce({
     weeks: [212, 250, 304].map((clicks, i) => ({ start: `2026-12-0${1 + i}`, end: `2026-12-0${7 + i}`, clicks })),
   });
-  render(<GoogleClicksExhibit />);
-  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-  expect(await screen.findByText("in the last 7 days, up 43% since Dec 7")).toBeInTheDocument();
-  expect(screen.getAllByRole("listitem").map((week) => week.textContent)).toEqual(["212", "250", "304"]);
+  render(<GoogleCharts positions={[1, null]} up={0} down={0} />);
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  const slides = screen.getByRole("group", { name: "Google charts" });
+  expect(slides).not.toContainElement(retry);
+  fireEvent.click(retry);
+  expect(await within(slides).findByText("in the week to Dec 9, up 43% since Dec 7")).toBeInTheDocument();
+  expect(within(slides).getAllByRole("figure").map((chart) => within(chart).getAllByRole("listitem").length)).toEqual([4, 3]);
 });
 
 it("says so when website visits did not load, and stays out of the way when there is too little to compare", () => {
@@ -61,4 +64,19 @@ it("leaves the AI answers chart out when no answer was read, since that is not a
   expect(container).toBeEmptyDOMElement();
   rerender(<AiAnswersExhibit total={18} withAIO={6} wavesCited={4} />);
   expect(screen.getByText("of 6 AI answers name Waves")).toBeInTheDocument();
+});
+
+it("drops visits that arrive for a period no longer picked", async () => {
+  const answers = [];
+  adminFetch.mockImplementation(() => new Promise((resolve, reject) => { answers.push({ resolve, reject }); }));
+  const recent = Array.from({ length: 16 }, (_, i) => ({ date: new Date(Date.now() - (i + 1) * 86_400_000).toISOString().slice(0, 10), sessions: 5 }));
+  const { result, rerender } = renderHook(({ days }) => useVisits(days), { initialProps: { days: 30 } });
+  const old = result.current[1]();
+  const failing = result.current[1]();
+  rerender({ days: 7 });
+  const latest = result.current[1]();
+  await act(async () => { answers[2].resolve({ daily: recent }); await latest; });
+  expect(result.current[0]).toMatchObject({ now: 35 });
+  await act(async () => { answers[0].resolve({ daily: [] }); answers[1].reject(new Error("late")); await Promise.all([old, failing]); });
+  expect(result.current[0]).toMatchObject({ now: 35 });
 });

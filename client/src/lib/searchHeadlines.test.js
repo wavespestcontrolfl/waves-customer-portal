@@ -14,11 +14,11 @@ describe("search headlines follow the numbers", () => {
   });
 
   it("compares Google clicks with the first week", () => {
-    const say = (first, last) => clicksHeadline({ first, last, since: "Oct 7" }).line;
-    expect(say(212, 304)).toBe("in the last 7 days, up 43% since Oct 7");
-    expect(say(304, 212)).toBe("in the last 7 days, down 30% since Oct 7");
-    expect(say(300, 304)).toBe("in the last 7 days, level since Oct 7");
-    expect(say(3, 9)).toBe("in the last 7 days");
+    const say = (first, last) => clicksHeadline({ first, last, to: "Dec 21", since: "Oct 7" }).line;
+    expect(say(212, 304)).toBe("in the week to Dec 21, up 43% since Oct 7");
+    expect(say(304, 212)).toBe("in the week to Dec 21, down 30% since Oct 7");
+    expect(say(300, 304)).toBe("in the week to Dec 21, level since Oct 7");
+    expect(say(3, 9)).toBe("in the week to Dec 21");
   });
 
   it("puts being left out before being named, and a drop before a rank", () => {

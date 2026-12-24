@@ -1,11 +1,11 @@
 [
   {
-    "id": "35f5828be7a43dcef90a5b66",
+    "id": "1a8deaf53b951e5dd55fe467",
     "module": "seo",
     "ui": {
       "file": "client/src/pages/admin/seo/SeoExhibits.jsx",
-      "line": 45,
-      "handler": "GoogleClicksExhibit"
+      "line": 62,
+      "handler": "GoogleCharts"
     },
     "operation": {
       "method": "GET",
@@ -20,12 +20,12 @@
     }
   },
   {
-    "id": "1748ee93454fc391a8b65719",
-    "module": "SEOPage.jsx",
+    "id": "bceb7c9df4f05c4fbafa6217",
+    "module": "seo",
     "ui": {
-      "file": "client/src/pages/admin/SEOPage.jsx",
-      "line": 6385,
-      "handler": "loadVisits"
+      "file": "client/src/pages/admin/seo/SeoExhibits.jsx",
+      "line": 105,
+      "handler": "load"
     },
     "operation": {
       "method": "GET",

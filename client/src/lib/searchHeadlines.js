@@ -8,10 +8,10 @@ export function visitsHeadline({ now, before, days }) {
   return { figure: count(now), line: `in ${days} days${change === null ? "" : `, ${versus}`}` };
 }
 
-export function clicksHeadline({ first, last, since }) {
+export function clicksHeadline({ first, last, to, since }) {
   const change = changePct(last, first);
   const moved = Math.abs(change) < STEADY_PCT ? "level" : `${change > 0 ? "up" : "down"} ${Math.abs(change)}%`;
-  return { figure: count(last), line: `in the last 7 days${change === null ? "" : `, ${moved} since ${since}`}` };
+  return { figure: count(last), line: `in the week to ${to}${change === null ? "" : `, ${moved} since ${since}`}` };
 }
 
 export function aiAnswersHeadline({ named, leftOut }) {
