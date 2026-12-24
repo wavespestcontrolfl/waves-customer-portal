@@ -144,7 +144,7 @@ const readRow = (id, fullAccess) => {
 
 const NOT_THEIRS = { error: 'That alert is not about this customer.' };
 
-async function explainAlert({ alertId = null, words = '', customerId = null, fullAccess = false, now = new Date() } = {}) {
+async function explainAlert({ alertId, words, customerId, fullAccess, now = new Date() }) {
   const live = LIVE_RE.exec(String(alertId || ''));
   if (live) return customerId ? NOT_THEIRS : explainStanding(live[1], now);
   if (alertId && !UUID_RE.test(alertId)) return { error: 'That is not an alert id.' };
