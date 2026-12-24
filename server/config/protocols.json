@@ -3348,7 +3348,7 @@
   "cockroach": {
     "name": "Cockroach Control Protocol",
     "notes": [
-      "Species-specific. German roach: bait, IGR, sanitation, follow-up. Exterior palmetto bug: perimeter and exclusion.",
+      "Species-specific. German roach: non-repellent, IGR, sanitation, follow-up; gel bait optional. Exterior palmetto bug: perimeter and exclusion.",
       "Do not contaminate bait placements with repellent sprays.",
       "Document sanitation, moisture, harborage and prep issues.",
       "Approved same-active generics on the truck (log under the catalog name): Atticus Antapex WSG (formerly Alpine WSG), Advion Evolution Cockroach Gel Bait (or Atticus Savitri Cockroach Gel Bait)."
@@ -3356,7 +3356,7 @@
     "safety_rules": [
       "Confirm interior re-entry and ventilation instructions when interior products are applied.",
       "Keep bait away from spray contamination and cleaning products.",
-      "Use monitors to verify progress on German roach jobs.",
+      "Verify progress on German roach jobs by live sightings, and glue boards where placed.",
       "Schedule follow-up when live German roach activity is confirmed."
     ],
     "visits": [
@@ -3446,6 +3446,7 @@
           {
             "product": "Advion Evolution Cockroach Gel Bait",
             "generic": "Atticus Savitri Cockroach Gel Bait",
+            "condition": "Optional",
             "where": "Hinges, appliance motors, cabinet corners",
             "dose": "0.5 g per spot; 1 to 3 spots per 10 linear ft, 3 to 5 when heavy",
             "epa": "100-1484"
@@ -3630,6 +3631,7 @@
           {
             "product": "Advion Evolution Cockroach Gel Bait",
             "generic": "Atticus Savitri Cockroach Gel Bait",
+            "condition": "Optional",
             "where": "Vehicle: out of reach of children and pets",
             "dose": "0.5 g per spot",
             "epa": "100-1484"
@@ -3750,6 +3752,7 @@
           {
             "product": "Advion Evolution Cockroach Gel Bait",
             "generic": "Atticus Savitri Cockroach Gel Bait",
+            "condition": "Optional",
             "where": "Vehicle: out of reach of children and pets",
             "dose": "0.5 g per spot",
             "epa": "100-1484"
