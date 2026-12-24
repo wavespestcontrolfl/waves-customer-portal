@@ -60,6 +60,14 @@ test('every existing tool has an explicit valid policy and a concrete executor',
   }
 });
 
+test('explain_alert rides a question that came from the bell, and a typed one finds it by discovery', () => {
+  const scope = { role: 'admin', context: 'estimates' };
+  const names = (extra) => registry.initialTools('estimates', { ...scope, ...extra }).map((t) => t.name);
+  expect(names({ pageData: { alert_id: 'a1' } })).toContain('explain_alert');
+  expect(names({})).not.toContain('explain_alert');
+  expect(registry.discover({ query: 'what is this alert' }, scope).definitions[0].name).toBe('explain_alert');
+});
+
 test('Estimates can discover real inventory executors without preloading every definition', () => {
   const scope = { role: 'admin', context: 'estimates' };
   const initial = registry.initialTools(scope.context, scope);
@@ -402,7 +410,7 @@ const SCOPE_SNAPSHOT = {
   record: [
     // reads: a customer or record selector confines the rows to one customer
     'check_customer_status', 'compute_estimate', 'draft_review_reply', 'list_agent_review_drafts', 'draft_sms', 'draft_sms_reply', 'find_available_slots', 'find_schedule_gaps',
-    'get_call_log', 'get_closeout_bill_preview', 'get_closeout_status', 'get_conversation_thread', 'get_customer_detail', 'get_customer_estimate_context', 'get_customer_text_status', 'get_customer_visit_gps_proof', 'get_estimate_detail',
+    'get_call_log', 'get_closeout_bill_preview', 'get_closeout_status', 'get_conversation_thread', 'get_customer_detail', 'get_customer_estimate_context', 'explain_alert', 'get_customer_text_status', 'get_customer_visit_gps_proof', 'get_estimate_detail',
     'get_open_commitments', 'get_service_history',
     // billing readers (W9): one customer's invoices / one invoice, by customer or invoice selector
     'get_customer_invoices', 'get_invoice_detail',
