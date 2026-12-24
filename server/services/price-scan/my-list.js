@@ -104,7 +104,7 @@ function findingText(finding) {
 }
 
 function watchText(line) {
-  const parts = [`${money(line.price)} now`];
+  const parts = line.price == null ? [] : [`${money(line.price)} now`];
   if (line.last) parts.push(`last paid ${money(line.last.price)}`);
   if (line.up.first) parts.push(`first paid ${money(line.first.price)}`);
   if (line.quote) parts.push(`Mark's sheet ${money(line.quote.price)}${line.quote.expiresOn ? `, ${line.quote.ended ? 'ended' : 'ends'} ${line.quote.expiresOn}` : ''}`);
