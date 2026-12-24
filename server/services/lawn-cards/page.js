@@ -10,7 +10,7 @@
  * a page is served, so a copy frozen on an estimate never carries a dead link.
  */
 
-const { ACTIONS, TIPS, holdsFor } = require('./facts');
+const { ACTIONS, TIPS, holdsFor, heldBySod } = require('./facts');
 const { lineViolations, findingViolations } = require('./checks');
 const { formatETDate, formatETDay, parseETDateTime } = require('../../utils/datetime-et');
 
@@ -69,14 +69,17 @@ function publicCards(contract) {
   const sod = contract.new_sod || null;
   const ctx = { grass: cards.grass, hasSod: Boolean(sod) };
   const lineOr = (field) => (cards[field] && !lineViolations(field, cards[field], ctx).length ? cards[field] : null);
-  const findings = (Array.isArray(cards.findings) ? cards.findings : [])
+  // What the sod timeline below says is held is never promised above it.
+  const held = new Set(heldBySod(holdsFor(sod, cards.assessed_on, cards.grass)));
+  const stored = Array.isArray(cards.findings) ? cards.findings : [];
+  const findings = stored
     .filter((finding) => finding && !Object.keys(findingViolations(finding, ctx)).length)
     .map((finding) => ({
       id: String(finding.id),
       title: finding.title,
       see: finding.see,
       could_be: finding.could_be,
-      visit: visitLine(finding.action_ids),
+      visit: visitLine((finding.action_ids || []).filter((id) => !held.has(id))),
       photos: (finding.photos || []).filter((index) => Number.isInteger(index) && index >= 0).slice(0, 2),
     }));
   return {
@@ -84,6 +87,8 @@ function publicCards(contract) {
     intro: lineOr('intro'),
     dated: `Assessed ${formatETDay(noon(cards.assessed_on))}, ${formatETDate(noon(cards.assessed_on))}, ${cards.assessed_on.slice(0, 4)}`,
     findings,
+    // A finding the checks left off is not a healthy lawn.
+    healthy: !stored.length,
     sod: sodTimeline(sod, cards),
     tips: tipLines(cards.tip_ids, sod, cards),
   };

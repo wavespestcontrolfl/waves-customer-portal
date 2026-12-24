@@ -6159,7 +6159,8 @@ a cause (its `confidence` is still `null`). Optional `cards` (owner 2026-12-24
 "ok go"): present only on a staff-created report whose stored contract holds
 photo cards (written while `GATE_LAWN_ASSESSMENT_CARDS` is on; a stored card
 report keeps rendering with the gate off). `{ headline, intro, dated, findings:
-[{ id, title, see, could_be, visit, photos }], sod, tips, photo_urls }`: `visit`,
+[{ id, title, see, could_be, visit, photos }], healthy,
+sod, tips, photo_urls }` (`healthy` is true only when the assessment had no finding): `visit`,
 `sod` and `tips` are fixed copy in `server/services/lawn-cards/` picked by stored
 ids; the written lines are screened again at egress and one that fails is left
 off; `photo_urls` are signed links to this diagnostic's own customer-visible

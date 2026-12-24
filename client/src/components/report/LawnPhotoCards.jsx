@@ -97,7 +97,7 @@ export default function LawnPhotoCards({ cards }) {
           <div style={{ display: 'grid', gap: 14 }}>
             {cards.findings.map((finding, i) => <FindingCard key={finding.id} finding={finding} number={i + 1} urls={urls} />)}
           </div>
-        ) : <p style={LINE}>Nothing in these photos needs attention right now.</p>}
+        ) : <p style={LINE}>{cards.healthy ? 'Nothing in these photos needs attention right now.' : 'Ask us what we saw in these photos.'}</p>}
       </SectionCard>
       {cards.sod ? <SodCard sod={cards.sod} /> : null}
       {cards.tips.length ? (

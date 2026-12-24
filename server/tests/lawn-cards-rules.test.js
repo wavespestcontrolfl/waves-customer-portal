@@ -36,6 +36,9 @@ describe('what we may promise', () => {
     expect(feeds('2026-04-10', RULES_ON_FILE)).toBe(true);
     expect(feeds('2026-04-10', [])).toBe(false);
     expect(feeds('2026-04-10', [{ ...RULES_ON_FILE[0], restricted_start_month: 4 }])).toBe(false);
+    // A window that opens late in the month, and a rule with a date missing.
+    expect(feeds('2026-04-10', [{ ...RULES_ON_FILE[0], restricted_start_month: 4, restricted_start_day: 28 }])).toBe(false);
+    expect(feeds('2026-04-10', [{ ...RULES_ON_FILE[0], restricted_end_day: null }])).toBe(false);
   });
 
   test('the program being off holds every treatment', () => {
@@ -51,7 +54,10 @@ describe('the fixed checks', () => {
     ['see', 'We will spray the weeds.'],
     ['see', 'Chinch bugs are in the front yard.'],
     ['title', 'Bermudagrass in the lawn'],
+    ['title', 'Gray leaf spots in the shade'],
     ['could_be', 'This is large patch.'],
+    ['could_be', 'It could be dry soil. This is large patch.'],
+    ['intro', 'The lawn will recover in two weeks.'],
     ['could_be', 'It could be dry soil, so water it every day.'],
     ['could_be', 'It could be weeds that Celsius clears up.'],
     ['could_be', 'It could be pests, and our products are safe.'],

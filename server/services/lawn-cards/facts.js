@@ -62,19 +62,24 @@ function stepsFor(grass, visits) {
   return visits.map(own);
 }
 
-// Feeding needs a county rule we have on file and are outside of, in each month the program feeds nitrogen.
+// Every day the first visit can fall on, noon Eastern: today through the end of next month.
+function visitDays(today) {
+  const [year, month, day] = today.split('-').map(Number);
+  const days = Math.round((Date.UTC(year, month + 1, 0) - Date.UTC(year, month - 1, day)) / 86_400_000) + 1;
+  return Array.from({ length: days }, (_, i) => new Date(Date.UTC(year, month - 1, day + i, 17)));
+}
+
+const wholeWindow = (rule) => ['start_month', 'start_day', 'end_month', 'end_day'].every((part) => Number(rule[`restricted_${part}`]) > 0);
+
+// Feeding needs a county rule we have on file, whole, and are outside of on every day the program could feed nitrogen.
 function feedingAllowed(visits, ordinances, today) {
   if (!inProgram(visits, STEP.feed)) return false;
+  const nitrogenMonths = new Set(visits.filter((visit) => STEP.nitrogen.test(visit.primary)).map((visit) => MONTHS.indexOf(visit.month)));
+  if (!nitrogenMonths.size) return true;
   const { isDateInWindow } = require('../waveguard-plan-engine');
-  const year = Number(today.slice(0, 4));
-  return visits.every((visit) => {
-    if (!STEP.nitrogen.test(visit.primary)) return true;
-    const month = MONTHS.indexOf(visit.month) + 1;
-    // Noon Eastern in the middle of that month.
-    const day = new Date(Date.UTC(month < Number(today.slice(5, 7)) ? year + 1 : year, month - 1, 15, 17));
-    const rules = ordinances.filter((rule) => rule.restricted_nitrogen && rule.restricted_start_month);
-    return rules.length > 0 && !rules.some((rule) => isDateInWindow(day, rule));
-  });
+  const rules = ordinances.filter((rule) => rule.restricted_nitrogen);
+  if (!rules.length || !rules.every(wholeWindow)) return false;
+  return !visitDays(today).some((day) => nitrogenMonths.has(day.getUTCMonth()) && rules.some((rule) => isDateInWindow(day, rule)));
 }
 
 /**
@@ -161,4 +166,4 @@ function allowedFor({ grass, staff = {}, sod, ordinances = [], today }) {
   };
 }
 
-module.exports = { ACTIONS, TIPS, GRASS_NAMES, STAFF_CHOICES, readStaffFacts, allowedFor, holdsFor };
+module.exports = { ACTIONS, TIPS, GRASS_NAMES, STAFF_CHOICES, readStaffFacts, allowedFor, holdsFor, heldBySod };

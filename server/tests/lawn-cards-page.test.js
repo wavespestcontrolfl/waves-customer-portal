@@ -52,6 +52,18 @@ test('the page checks stored lines again: a finding that fails is left off', () 
   expect(page.findings.map(({ id }) => id)).toEqual(['f2']);
 });
 
+test('a stored action the sod holds stop is not printed, whatever the report says', () => {
+  const findings = [{ ...FINDINGS[0], action_ids: ['check_roots', 'treat_weeds', 'feed'] }];
+  const visit = (laidOn) => pageOf({ sod: { ...SOD, laid_on: laidOn }, cards: { findings } }).findings[0].visit;
+  expect(visit('2026-12-14')).toBe('We check whether the sod has rooted.');
+  expect(pageOf({ sod: null, cards: { findings } }).findings[0].visit).toContain('We spot treat the weeds.');
+});
+
+test('only a report with no finding says the lawn is healthy', () => {
+  expect(pageOf({ cards: { findings: [] } }).healthy).toBe(true);
+  expect(pageOf({ cards: { findings: [{ ...FINDINGS[0], see: 'We guarantee it.' }] } })).toMatchObject({ findings: [], healthy: false });
+});
+
 test('the season line goes, and nothing internal is on the page', () => {
   const report = buildPublicLawnReport(row());
   expect(report.seasonal_context).toBeNull();

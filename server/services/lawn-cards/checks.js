@@ -8,7 +8,8 @@
  */
 
 const { findDisallowedWalkthroughReason } = require('../estimate-walkthrough-sanitizer');
-const { scrubCustomerText } = require('../lawn-diagnostic-report');
+const { SUMMARY_CAUSE_RE, scrubCustomerText } = require('../lawn-diagnostic-report');
+const { lawnResultTimingViolation } = require('../service-report/report-writer-rules');
 
 const LIMITS = Object.freeze({ headline: 80, intro: 260, title: 70, see: 320, could_be: 320 });
 
@@ -25,6 +26,7 @@ const RULES = Object.freeze([
 ]);
 
 const CAUSES = /\b(?:chinch|sod webworms?|armyworms?|webworms?|caterpillars?|grubs?|mole crickets?|mealybugs?|nematodes?|insects?|pests?|fung(?:us|al|i)|disease[sd]?|large patch|brown patch|gr[ae]y leaf spot|take-?all|root rot|pythium|rhizoctonia|dollar spot|fairy ring|rust|virus|mosaic|chlorosis|deficien\w*|drought|dormant|dormancy)\b/i;
+const namesCause = (line) => CAUSES.test(line) || SUMMARY_CAUSE_RE.test(line);
 const NAMED_PLANTS = /\b(?:bermuda(?:grass)?|zoysia|bahia(?:grass)?|centipede(?:grass)?|torpedo ?grass|crab ?grass|goose ?grass|nut ?sedge|sedges?|kyllinga|dollarweed|pennywort|clover|spurge|doveweed|chamberbitter|oxalis)\b/gi;
 const HEDGE = /\b(?:could|may|might|can|possibl\w*|perhaps|sometimes|often|not sure|hard to tell)\b/i;
 const MENTIONS_SOD = /\b(?:re)?sod(?:ded)?\b(?!\s*webworm)/i;
@@ -42,15 +44,20 @@ function lineViolations(field, value, ctx = {}) {
   // The scrubber rewrites product names, contact details, addresses and "confirmed" claims: a line it would change fails.
   if (scrubCustomerText(line) !== line.replace(/\s{2,}/g, ' ')) found.push('scrubbed');
   RULES.forEach(([code, rule]) => { if (rule.test(line)) found.push(code); });
+  if (lawnResultTimingViolation(line, { carePlanExempt: false })) found.push('result_timing');
   if (!ctx.hasSod && MENTIONS_SOD.test(line)) found.push('sod_not_on_file');
   return [...found, ...causeViolations(field, line, ctx)];
 }
 
-// A cause, and a plant only a close look can name, belong in "What it could be", hedged. The lawn's own grass is a fact.
+// A cause, and a plant only a close look can name, belong in "What it could be", each in a sentence that hedges it.
+// The lawn's own grass is a fact.
 function causeViolations(field, line, { grass }) {
-  if (field === 'could_be') return HEDGE.test(line) ? [] : ['not_hedged'];
-  const others = (line.match(NAMED_PLANTS) || []).filter((name) => plantKey(name) !== grass);
-  return [...(CAUSES.test(line) ? ['named_cause'] : []), ...(others.length ? ['named_plant'] : [])];
+  const plants = (text) => (text.match(NAMED_PLANTS) || []).some((name) => plantKey(name) !== grass);
+  if (field === 'could_be') {
+    const flat = line.split(/(?<=[.!?;])\s+/).some((sentence) => !HEDGE.test(sentence) && (namesCause(sentence) || plants(sentence)));
+    return HEDGE.test(line) && !flat ? [] : ['not_hedged'];
+  }
+  return [...(namesCause(line) ? ['named_cause'] : []), ...(plants(line) ? ['named_plant'] : [])];
 }
 
 /** { field: [codes] } for a finding's three lines; {} when it is clean. */
