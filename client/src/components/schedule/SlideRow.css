@@ -1,27 +1,30 @@
-/* The row runs to the card's edges (16px), so a tile is cut off there and not before it. */
+/* One slide fills the row, and a swipe always stops on a whole one. */
 .slide-row {
   display: flex;
-  gap: 12px;
-  margin: 12px -16px 0;
-  padding: 0 16px;
+  gap: 16px;
+  margin: 12px 0 0;
+  padding: 0;
   list-style: none;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scroll-padding-inline: 16px;
-  scroll-snap-type: x proximity;
+  scroll-snap-type: x mandatory;
   scrollbar-width: none;
 }
 .slide-row::-webkit-scrollbar { display: none; }
-.slide-tile { display: flex; flex: 0 0 136px; flex-direction: column; gap: 6px; min-width: 0; font-size: 14px; line-height: 1.4; scroll-snap-align: start; }
-.slide-picture { display: flex; align-items: center; justify-content: center; height: 104px; background: #fff; border: 1px solid var(--border-subtle, #e6eff6); border-radius: 14px; }
+.slide { display: flex; flex: 0 0 100%; align-items: center; gap: 16px; min-width: 0; font-size: 14px; line-height: 1.4; scroll-snap-align: start; scroll-snap-stop: always; }
+.slide-picture { display: flex; flex: 0 0 112px; align-items: center; justify-content: center; height: 112px; background: #fff; border: 1px solid var(--border-subtle, #e6eff6); border-radius: 14px; }
 /* The tile stays white in dark mode, for the product photos, so its icon keeps the light mode's blue. */
 .slide-picture > svg { color: #065a8c; }
-.slide-name { font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
-.slide-name.text-warn-fg { color: var(--warn-fg, #854d0e); }
+.slide-words { display: grid; flex: 1; gap: 6px; min-width: 0; }
+.slide-name { font-size: 16px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.slide-name:not(.text-warn-fg) { color: var(--text-primary); }
 .slide-link { position: relative; display: inline-block; color: var(--waves-ocean); text-decoration: none; }
-/* The picture opens the product too. */
-.slide-link::after { content: ''; position: absolute; inset: -110px 0 0; }
-.slide-action { margin-top: auto; padding-top: 4px; }
+.slide-link::after { content: ''; position: absolute; inset: -12px 0; }
 .slide-action > * { width: 100%; }
 .slide-action > div { justify-content: space-between; }
-@media (min-width: 1024px) { .slide-row { flex-wrap: wrap; row-gap: 20px; overflow: visible; } }
+@media (min-width: 1024px) {
+  .slide-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); overflow: visible; }
+  .slide-picture { flex-basis: 72px; height: 72px; }
+  .slide-picture > * { max-width: 60px; max-height: 60px; }
+  .slide-count { display: none; }
+}

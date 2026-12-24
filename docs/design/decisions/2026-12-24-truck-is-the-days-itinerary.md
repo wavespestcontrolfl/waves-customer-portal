@@ -41,3 +41,6 @@ their own visits are low on; the office's is the whole list. This replaces the s
 The owner: "everything should be on a slider ... It's much easier, much cleaner." Each section is one row of picture tiles that
 swipes sideways (`SlideRow`), the next tile showing at the edge. From 1024px, where nothing swipes, the tiles wrap. On this page a
 product to buy says only how much; the cart keeps the full lines. This replaces the picture rows above.
+
+Then: "it should be one at a time ... The gas and the SiteOne should be in the top. Then it should be the products order." A slide fills
+the row, with "2 of 12" beside the title. On the way leads the page, then the products to order, Missing, Bring and Load.

@@ -4,7 +4,7 @@ import ProductPhoto from '../../../components/ProductPhoto';
 import { BatteryCharging, Check, Flashlight, Fuel, Hand, KeyRound, Package, SprayCan, Wrench } from 'lucide-react';
 import { BrandLogo } from '../../../components/admin/BrandLogo';
 import { Badge, Button, Card, CardBody, buttonStyles, cn, useUiDensity } from '../../../components/ui';
-import SlideRow, { SlideTile } from '../../../components/schedule/SlideRow';
+import SlideRow, { Slide } from '../../../components/schedule/SlideRow';
 import SegmentBar from '../../../components/schedule/SegmentBar';
 import { OrderControl, segmentsLeft } from '../../../components/schedule/StockOrderRow';
 import { useStockOrders } from '../../../components/schedule/StockOrders';
@@ -21,17 +21,8 @@ export function StateTag({ state, short, long = false }) {
   return <span className="flex shrink-0 items-center gap-1 text-zinc-700"><Check size={16} aria-hidden="true" />Ready</span>;
 }
 
-// Every block reads alike: its title, then one row of pictures that swipes.
-function Section({ title, children }) {
-  return (
-    <Card>
-      <CardBody>
-        <h3 className="order-cart-title">{title}</h3>
-        <SlideRow label={title}>{children}</SlideRow>
-      </CardBody>
-    </Card>
-  );
-}
+// Every block reads alike: its title, then one thing at a time.
+const Section = ({ title, children }) => <Card><CardBody><SlideRow title={title}>{children}</SlideRow></CardBody></Card>;
 
 // The page says names, not sentences (owner 2026-12-24): an amount goes in parentheses after its name.
 const withAmount = (product) => [product.name, amountText(product) && `(${amountText(product)})`].filter(Boolean).join(' ');
@@ -40,10 +31,10 @@ const withAmount = (product) => [product.name, amountText(product) && `(${amount
 function LowTile({ item, stockOrders }) {
   const state = stockOrders.stateOf(item);
   return (
-    <SlideTile picture={<ProductPicture productId={item.productId} />} name={item.name} error={state.error}
+    <Slide picture={<ProductPicture productId={item.productId} />} name={item.name} error={state.error}
       bar={<SegmentBar filled={segmentsLeft(item.share)} />} note={state.order?.request ? null : state.order?.onList}>
       <OrderControl item={item} state={state} stockOrders={stockOrders} />
-    </SlideTile>
+    </Slide>
   );
 }
 
@@ -60,9 +51,9 @@ function GateTile({ stop, isAdmin }) {
   const density = useUiDensity();
   const href = isAdmin && customerText(stop.customer);
   return (
-    <SlideTile picture={<Icon of={KeyRound} />} name={`Gate code (${stop.customer.customerName || `stop ${stop.number}`})`}>
+    <Slide picture={<Icon of={KeyRound} />} name={`Gate code (${stop.customer.customerName || `stop ${stop.number}`})`}>
       {href && <a href={href} aria-label={`Text ${stop.customer.customerName || 'customer'}`} className={buttonStyles({ variant: 'primary', density, className: 'box-border justify-center no-underline' })}>Text</a>}
-    </SlideTile>
+    </Slide>
   );
 }
 
@@ -71,42 +62,46 @@ const noStops = (dayName) => (dayName ? `No stops ${dayName}.` : 'No stops left 
 // What stands in for a picture we do not have yet.
 const GEAR_ICONS = { flashlight: Flashlight, headlamp: Flashlight, gloves: Hand, milwaukee_batteries: BatteryCharging, backpack_sprayer: SprayCan, mist_blower: SprayCan, bg_sprayer: SprayCan, lawn_spray_gun: SprayCan };
 
-const Icon = ({ of: Shape }) => <Shape size={36} aria-hidden="true" />;
+const Icon = ({ of: Shape }) => <Shape size={44} aria-hidden="true" />;
 
 function ProductPicture({ productId }) {
   const url = useProductPhoto(productId);
-  return url ? <ProductPhoto url={url} size={88} /> : <Icon of={Package} />;
+  return url ? <ProductPhoto url={url} size={96} /> : <Icon of={Package} />;
 }
 
 function ErrandTile({ errand }) {
-  if (errand.gas) return <SlideTile picture={<Icon of={Fuel} />} name={`Get gas (${errand.gas}% left)`} />;
-  return <SlideTile picture={<BrandLogo name={errand.store.name} website={errand.store.website} size="lg" />} name={`Stop at ${errand.store.name}`} />;
+  if (errand.gas) return <Slide picture={<Icon of={Fuel} />} name={`Get gas (${errand.gas}% left)`} />;
+  return <Slide picture={<BrandLogo name={errand.store.name} website={errand.store.website} size="lg" />} name={`Stop at ${errand.store.name}`} />;
 }
 
 const gearPicture = ({ key, photo }) => {
   const url = photo || (key === 'flowzone_battery' ? '/brands/flowzone.jpg' : null);
-  return url ? <ProductPhoto url={url} size={88} /> : <Icon of={GEAR_ICONS[key] || Wrench} />;
+  return url ? <ProductPhoto url={url} size={96} /> : <Icon of={GEAR_ICONS[key] || Wrench} />;
 };
 // The evening before, a battery is something to charge.
 const gearName = ({ key, name }, dayName) => (dayName && CHARGED.has(key) ? `Charge the ${name}` : name);
 
-// One truck on one page (owner 2026-12-24): what is running low is above this, then the way there, what to bring and what to load.
+// First on the page (owner 2026-12-24): gas when it is low, and a store with an order waiting.
+export function OnTheWay({ row }) {
+  return row.errands.length > 0 && <Section title="On the way">{row.errands.map((errand) => <ErrandTile key={errand.key} errand={errand} />)}</Section>;
+}
+
+// Under On the way and what is running low: what is missing, what to bring and what to load.
 export function TruckNeeds({ row, isAdmin, dayName }) {
   const short = new Set(row.stock.filter((item) => item.status === 'hold').map((item) => item.productId));
   return (
     <div className="space-y-4">
       {!row.stops.length && <div className="text-ink-secondary">{noStops(dayName)}</div>}
-      {row.errands.length > 0 && <Section title="On the way">{row.errands.map((errand) => <ErrandTile key={errand.key} errand={errand} />)}</Section>}
       {row.tools.length + row.gates.length > 0 && (
         <Section title="Missing">
-          {row.tools.map((tool) => <SlideTile key={tool} picture={<Icon of={Wrench} />} name={tool} />)}
+          {row.tools.map((tool) => <Slide key={tool} picture={<Icon of={Wrench} />} name={tool} />)}
           {row.gates.map((stop) => <GateTile key={stop.key} stop={stop} isAdmin={isAdmin} />)}
         </Section>
       )}
-      {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <SlideTile key={item.key} picture={gearPicture(item)} name={gearName(item, dayName)} />)}</Section>}
+      {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={gearName(item, dayName)} />)}</Section>}
       {row.products.length > 0 && (
         <Section title="Load">
-          {row.products.map((product) => <SlideTile key={product.productId} picture={<ProductPicture productId={product.productId} />} name={withAmount(product)} short={short.has(product.productId)} />)}
+          {row.products.map((product) => <Slide key={product.productId} picture={<ProductPicture productId={product.productId} />} name={withAmount(product)} short={short.has(product.productId)} />)}
         </Section>
       )}
     </div>

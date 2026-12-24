@@ -53,7 +53,9 @@ describe('TruckPage', () => {
     expect(screen.getByText('Product A (0.6 oz)')).toBeTruthy();
     expect(screen.getByText('Get gas (22% left)')).toBeTruthy();
     expect(screen.getByText('Stop at SiteOne')).toBeTruthy();
-    expect(screen.queryByRole('navigation', { name: 'Truck view' })).toBeNull();
+    // One at a time, gas and the store first.
+    expect(screen.getAllByRole('list')[0].getAttribute('aria-label')).toBe('On the way');
+    expect(screen.getByText('1 of 2')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByRole('button', { name: /Alex, Truck B.*Ready/ })).toBeTruthy();
     expect(adminFetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
@@ -82,7 +84,7 @@ describe('TruckPage', () => {
     expect(adminFetch.mock.calls.map(([path]) => path).sort()).toEqual(['/admin/inventory/tech-cart', `/admin/schedule?date=${etDateString()}`, '/tech/truck-day']);
   });
 
-  it('one truck out is open already, on the next day with visits, with what is running low first', async () => {
+  it('one truck out is open already, on the next day with visits, with what is running low above its load', async () => {
     const date = '2099-01-02';
     answers = { ...answers, [`/admin/schedule?date=${date}`]: { services: [visit('1', 't1', 'Sam')] }, '/tech/truck-day': { date, trucks: [], gas: {}, missingGateCodes: [] } };
     answers['/admin/inventory/order-cart/low'].low = [{ productId: 'p9', name: 'Lawn bag', note: 'Out of stock', forVisits: false, count: 1, order }];

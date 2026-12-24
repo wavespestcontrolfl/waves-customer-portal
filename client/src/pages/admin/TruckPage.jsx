@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
-// What each truck needs for the day (owner 2026-12-23), as the Truck tab of Schedule: running low first, then the way there, what to bring and what
-// to load. A technician sees their own truck; the office sees every one and opens one. With one truck out there is nothing to pick, so it is open.
+// What each truck needs for the day (owner 2026-12-23), as the Truck tab of Schedule: the way there first, then what is running low, what to bring
+// and what to load. A technician sees their own truck; the office sees every one and opens one. With one truck out there is nothing to pick, so it is open.
 import { useEffect } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';
 import { useStaffChatRead } from '../../components/admin/StaffChat';
@@ -9,7 +9,7 @@ import { StockOrdersProvider, useStockOrders } from '../../components/schedule/S
 import { ActionFeedback, Button, Card, CardBody, UiSurface, buttonStyles } from '../../components/ui';
 import useIsMobile from '../../hooks/useIsMobile';
 import { getAdminUser } from '../../lib/adminAuth';
-import { TechnicianLow, TruckList, TruckNeeds, truckName } from './truck/TruckViews';
+import { OnTheWay, TechnicianLow, TruckList, TruckNeeds, truckName } from './truck/TruckViews';
 import useTruckDay from './truck/useTruckDay';
 
 function withParams(params, changes) {
@@ -36,14 +36,14 @@ function TruckTitle({ row, dayName, brief, messageHref, onBack }) {
   const day = !brief && row.stops.length > 0 && dayName;
   if (!name && !day) return null;
   return (
-    <Card><CardBody className="flex items-center gap-3">
+    <div className="flex items-center gap-3">
       {onBack && <Button variant="ghost" onClick={onBack}>Back</Button>}
-      <div className="min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
         {name && <h2 className="m-0 break-words text-18 font-medium text-zinc-900">{name}</h2>}
-        {day && <div className="text-ink-secondary">{day}</div>}
+        {day && <span className="text-ink-secondary">{day}</span>}
       </div>
       {messageHref && <a href={messageHref} className={buttonStyles({ variant: 'primary', density: 'comfortable', className: 'no-underline' })} aria-label={`Message ${row.name}`}>Message</a>}
-    </CardBody></Card>
+    </div>
   );
 }
 
@@ -54,17 +54,14 @@ function OfficeTrucks({ rows, openId, onOpen, wide, dayName }) {
   const messageLink = useMessageLink(true);
   const row = officeRow(rows, openId, wide);
   const list = rows.length ? <TruckList rows={rows} selectedId={row?.technicianId} onSelect={onOpen} dayName={dayName} /> : <div className="text-ink-secondary">No trucks out today.</div>;
-  const truck = row && (
-    <>
-      <TruckTitle row={row} dayName={dayName} brief={wide} messageHref={messageLink(row.technicianId)} onBack={wide || rows.length === 1 ? null : () => onOpen(null)} />
-      <TruckNeeds row={row} isAdmin dayName={dayName} />
-    </>
-  );
-  if (!wide) return <div className="space-y-4"><OfficeLow />{truck || list}</div>;
+  const title = row && <TruckTitle row={row} dayName={dayName} brief={wide} messageHref={messageLink(row.technicianId)} onBack={wide || rows.length === 1 ? null : () => onOpen(null)} />;
+  const way = row && <OnTheWay row={row} />;
+  const needs = row && <TruckNeeds row={row} isAdmin dayName={dayName} />;
+  if (!wide) return <div className="space-y-4">{title}{way}<OfficeLow />{needs || list}</div>;
   return (
     <div className="grid grid-cols-2 items-start gap-6">
-      <div className="space-y-4"><OfficeLow />{list}</div>
-      <div className="space-y-4">{truck}</div>
+      <div className="space-y-4">{way}<OfficeLow />{list}</div>
+      <div className="space-y-4">{title}{needs}</div>
     </div>
   );
 }
@@ -73,8 +70,9 @@ function TechnicianTruck({ row, dayName }) {
   if (!row) return <div className="text-ink-secondary">No stops today.</div>;
   return (
     <div className="space-y-4">
-      <TechnicianLow row={row} />
       <TruckTitle row={{ ...row, name: null }} dayName={dayName} />
+      <OnTheWay row={row} />
+      <TechnicianLow row={row} />
       <TruckNeeds row={row} isAdmin={false} dayName={dayName} />
     </div>
   );
