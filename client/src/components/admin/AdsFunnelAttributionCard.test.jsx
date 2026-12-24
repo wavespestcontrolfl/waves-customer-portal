@@ -32,7 +32,7 @@ describe("AdsFunnelAttributionCard", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Show funnel & sources" }));
 
-    expect(await screen.findByText("Acquisition funnel (30d)")).toBeInTheDocument();
+    expect(await screen.findByText("Acquisition funnel")).toBeInTheDocument();
     expect(screen.getAllByText("40")).toHaveLength(2);
     expect(screen.getByText("$7,200.00")).toBeInTheDocument();
     expect(screen.getByText("3.6x")).toBeInTheDocument();
@@ -55,15 +55,15 @@ describe("AdsFunnelAttributionCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show funnel & sources" }));
     expect(await screen.findByText(/Couldn't load funnel/)).toBeInTheDocument();
     // The half that failed shows the error only, never "no data yet".
-    expect(screen.queryByText("No funnel data yet.")).not.toBeInTheDocument();
-    expect(screen.queryByText("Acquisition funnel (30d)")).not.toBeInTheDocument();
+    expect(screen.queryByText("No leads in the last 30 days.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Acquisition funnel")).not.toBeInTheDocument();
     expect(screen.getByText("Google Ads")).toBeInTheDocument();
     expect(screen.getByText("Google Ads").parentElement.querySelector("img")).not.toBeNull();
     expect(screen.getByText("Unattributed (web)").parentElement.querySelector("img")).toBeNull();
 
     failFunnel = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Acquisition funnel (30d)")).toBeInTheDocument();
+    expect(await screen.findByText("Acquisition funnel")).toBeInTheDocument();
     expect(screen.queryByText(/Couldn't load funnel/)).not.toBeInTheDocument();
   });
 });

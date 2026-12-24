@@ -79,7 +79,7 @@ it("deep-links the 4 PPC tabs and call-bridge sub-view while preserving query an
   expect(screen.getByTestId("location")).toHaveTextContent(
     "?source=audit&tab=call-bridge#evidence",
   );
-  expect(await screen.findByText("Bridge Queue")).toBeInTheDocument();
+  expect(await screen.findByText("Bridge queue")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Dashboard" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -91,7 +91,7 @@ it("deep-links the 4 PPC tabs and call-bridge sub-view while preserving query an
   );
   fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
   await waitFor(() =>
-    expect(screen.getByText("Bridge Queue")).toBeInTheDocument(),
+    expect(screen.getByText("Bridge queue")).toBeInTheDocument(),
   );
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(await screen.findByText("Existing PPC dashboard")).toBeInTheDocument();
@@ -165,7 +165,7 @@ it("renders exactly 4 top PPC tabs and loads each workflow read-only without sta
       expect(screen.queryByText(/^Loading /)).not.toBeInTheDocument(),
     );
   }
-  expect(screen.getByText("Funnel & sources (30d)")).toBeInTheDocument();
+  expect(screen.getByText("Funnel & sources (30 days)")).toBeInTheDocument();
   expect(
     fetch.mock.calls.some(([url]) => url.endsWith("/admin/ads/advisor/history")),
   ).toBe(true);
