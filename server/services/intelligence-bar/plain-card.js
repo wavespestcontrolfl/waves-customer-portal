@@ -66,7 +66,7 @@ const COVERED = {
   reschedule_appointment: /^(Move |Visit \d{4}|No customer text|Recurring plan:|Ends the active)/,
   move_stops_to_day: /^Ends the active/,
   quick_move: /^Visit \d{4}|^Technician: .*\(unchanged\)|: .+ → /,
-  create_appointment: /^(When:|Sets reminders|Booked for:|Service:)/,
+  create_appointment: /^(When:|Booked for:|Service:)/,
   update_customer: /^Customer:/,
   cancel_appointment: /^(Cancel .* on |Runs the Dispatch cancel|Also cancels the linked)/,
   create_invoice: /^It is not linked/,
@@ -134,9 +134,9 @@ const WORDS = {
     const notice = params.time_window ? `${first(name)} gets a booking confirmation by text or email, if they take them.` : silent;
     return {
       title: `Book ${name ? `a visit for ${name}` : 'this visit'}?`,
-      place: preview.pinned_property?.address || null,
+      place: preview.pinned_property?.address,
       rows: [{ label: 'When', value: slot(params.scheduled_date, params.time_window) }, { label: 'Service', value: params.service_type }],
-      lines: [price && sentence(price.label), notice, contract.effects.some((e) => /^Sets reminders/.test(e.label)) && 'Reminders are set for 3 days and 1 day before.'],
+      lines: [price && sentence(price.label), notice],
       warnings: [busy && (other ? `${[other.customer, other.service, other.window].filter(Boolean).join(', ')} is already booked at this time. Both stay on the calendar.` : 'Another visit is already booked at this time. Both stay on the calendar.')],
       button: busy ? 'Book anyway' : 'Book visit',
       done: 'The visit is booked.', not_done: 'Not booked.', says: ['undo', busy && 'overlap', notice && 'contact', price && 'price'],
