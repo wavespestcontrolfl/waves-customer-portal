@@ -80,10 +80,11 @@ describe('20261126130000 cockroach growth regulator: Gentrol Complete EC3 to Tek
   beforeEach(() => { mockRecordAuditEvent.mockClear(); log = jest.spyOn(console, 'log').mockImplementation(() => {}); });
   afterEach(() => { log.mockRestore(); });
 
-  test('the list it writes is the home cockroach card\'s own products, its optional gel included, and the amount is the card\'s rate', () => {
+  test('the list it writes is the vehicle card\'s own products, its optional gel included, and the amount is the home card\'s Tekko Pro rate', () => {
     const cleanout = protocols.cockroach.visits.find((visit) => visit.visit === 1);
-    expect([...migration.LIST_AFTER].sort()).toEqual([...cleanout.completionDefaultProducts, 'Advion Evolution Cockroach Gel Bait'].sort());
-    expect(JSON.stringify(cleanout)).not.toContain('Gentrol');
+    // The home card itself went back to Gentrol first on 2026-12-24 (protocol-backup-product.test.js).
+    const vehicle = protocols.cockroach.visits.find((visit) => visit.visit === 4);
+    expect([...migration.LIST_AFTER].sort()).toEqual([...vehicle.completionDefaultProducts, 'Advion Evolution Cockroach Gel Bait'].sort());
     const line = Object.values(cleanout.lineMeta).find((meta) => meta.catalogProductHints.includes('Tekko Pro IGR'));
     expect(line.labelRatePerGallon).toMatchObject({ amount: 2, unit: 'fl_oz', epa: '53883-335' });
     // 2 fl oz per gallon at 1 gallon per 1,000 sq ft: 2 fl oz per 1,000 sq ft, in the catalog row's cost unit; 2 fl oz with no area.

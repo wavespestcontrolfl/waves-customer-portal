@@ -148,6 +148,8 @@ async function gearForVisit({ facts, products, conn = db }) {
       const { lines, promote, restrict } = truckKit.requirementsFor(name, { serviceKey, serviceCategory: category });
       required.push(await truckKit.requiredToolsForLines(lines, conn, promote, restrict));
     }
+    // A re-service booked for a named pest brings that card's gear (reservice-pest-card.js); its checklist stays the service's.
+    services[0].serviceKey = facts.cardKey || facts.serviceKey;
     return gearFor({ services, required, products, isLawn: facts.isLawn === true });
   } catch (err) {
     logger.warn(`[visit-gear] not read for ${facts.serviceId}: ${err.message}`);

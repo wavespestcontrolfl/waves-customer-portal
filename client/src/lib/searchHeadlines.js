@@ -1,28 +1,39 @@
 // Headlines for the search and website charts. How they work: chartHeadlines.js.
 import { STEADY_PCT, changePct, count } from "./chartHeadlines";
 
+const movedWords = (what, change) => (Math.abs(change) < STEADY_PCT ? `${what} held steady` : `${what} are ${change > 0 ? "up" : "down"} ${Math.abs(change)}%`);
+
 export function visitsHeadline({ now, before, days }) {
   const change = changePct(now, before);
-  const than = `the ${days} days before`;
-  const versus = Math.abs(change) < STEADY_PCT ? `level with ${than}` : `${Math.abs(change)}% ${change > 0 ? "more" : "fewer"} than ${than}`;
-  return { figure: count(now), line: `in ${days} days${change === null ? "" : `, ${versus}`}` };
+  if (change === null) return { say: `${count(now)} website ${now === 1 ? "visit" : "visits"}`, sub: `Last ${days} days and the ${days} days before` };
+  return { say: movedWords("Website visits", change), sub: `${count(now)} in ${days} days vs the ${days} days before` };
 }
 
-export function clicksHeadline({ first, last, to, since }) {
+export function clicksHeadline({ first, last, since }) {
   const change = changePct(last, first);
-  const moved = Math.abs(change) < STEADY_PCT ? "level" : `${change > 0 ? "up" : "down"} ${Math.abs(change)}%`;
-  return { figure: count(last), line: `in the week to ${to}${change === null ? "" : `, ${moved} since ${since}`}` };
+  const sub = `Clicks by week since ${since}`;
+  if (change === null) return { say: `${count(last)} Google ${last === 1 ? "click" : "clicks"} in the latest week`, sub };
+  return { say: movedWords("Google clicks", change), sub: `${sub}, latest ${count(last)}` };
 }
+
+// Fewer answers than this is too few to say "most".
+const FEW_ANSWERS = 5;
 
 // `named` and `leftOut` count the answers whose sources were read. With none read, the one fact known is
 // how many of the searches that were checked show an answer at all.
 export function aiAnswersHeadline({ named, leftOut, shown = 0, checked = 0 }) {
-  if (named + leftOut === 0) return { figure: count(shown), line: `of ${count(checked)} searches show an AI answer` };
-  if (leftOut > named) return { figure: count(leftOut), line: `of ${count(named + leftOut)} AI answers leave us out`, bad: true };
-  return { figure: count(named), line: `of ${count(named + leftOut)} AI answers name Waves` };
+  const about = "AI answers in Google";
+  const read = named + leftOut;
+  if (read === 0) return { say: `${count(shown)} of ${count(checked)} searches show an AI answer`, sub: about };
+  if (read < FEW_ANSWERS) {
+    const bad = leftOut > named;
+    return { say: `${bad ? leftOut : named} of ${read} AI answers ${bad ? "leave us out" : "name Waves"}`, sub: about, bad };
+  }
+  if (leftOut > named) return { say: "Most AI answers leave us out", sub: `${about}, ${count(leftOut)} of the ${count(read)} we read`, bad: true };
+  return { say: named === leftOut ? "Half of AI answers name Waves" : "Most AI answers name Waves", sub: `${about}, ${count(named)} of the ${count(read)} we read` };
 }
 
 export function rankingsHeadline({ firstPage, total, up, down }) {
-  if (down >= 5 && down >= up * 1.5) return { figure: count(down), line: `searches moved down this week, ${up} moved up`, bad: true };
-  return { figure: count(firstPage), line: `of ${count(total)} searches are on the first page` };
+  if (down >= 5 && down >= up * 1.5) return { say: "More searches fell than rose", sub: `Google rankings, ${count(down)} down and ${count(up)} up this week`, bad: true };
+  return { say: `${count(firstPage)} of ${count(total)} searches are on page one`, sub: "Google rankings by search" };
 }

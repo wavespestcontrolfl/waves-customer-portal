@@ -30,7 +30,8 @@ import {
   Checkbox,
   UiSurface,
 } from "../../components/ui";
-import { BarColumns, Exhibit } from "../../components/dashboard/exhibits";
+import SmoothLine from "../../components/dashboard/SmoothLine";
+import { Exhibit } from "../../components/dashboard/exhibits";
 import { MIN_BASE } from "../../lib/chartHeadlines";
 import { newsletterHeadline } from "../../lib/salesHeadlines";
 import { formatETDate } from "../../lib/timezone";
@@ -132,8 +133,8 @@ function OpenRates({ sends }) {
     .map((s) => ({ key: s.id, value: s.rates.openRate, label: formatETDate(s.sent_at, { month: "short", day: "numeric" }) }));
   if (rows.length < 3) return null;
   return (
-    <Exhibit card={false} className="border-b border-hairline border-zinc-200 p-4" label="Open rate" headline={newsletterHeadline(rows.map((row) => row.value))}>
-      <BarColumns rows={rows} format={(rate) => `${Math.round(rate * 100)}%`} />
+    <Exhibit card={false} className="border-b border-hairline border-zinc-200 p-4" headline={newsletterHeadline(rows.map((row) => row.value))}>
+      <SmoothLine points={rows.map((row) => ({ ...row, name: row.label, text: `${Math.round(row.value * 100)}%` }))} />
     </Exhibit>
   );
 }

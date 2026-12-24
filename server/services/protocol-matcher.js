@@ -1,3 +1,4 @@
+const { CARD_KEYS } = require('./reservice-pest-card');
 const { isMistingDesignConsultation, isMistingSystemServiceUnconfigured } = require('../utils/mosquito-misting-system');
 
 // A rule's `serviceKeys` are the catalog service keys it claims: a booking
@@ -418,6 +419,10 @@ const MATCH_RULES = [
     serviceKeys: ['tick_control'],
     terms: ['tick', 'ticks'],
   },
+  // A pest re-service whose booking names the pest (reservice-pest-card.js): by card key only, never by name.
+  { programKey: 'cockroach', visit: 1, reason: 'reservice_german_roach', serviceKeys: [CARD_KEYS.german_roach], terms: [] },
+  { programKey: 'pest', visit: 7, reason: 'reservice_spiders', serviceKeys: [CARD_KEYS.spiders], terms: [] },
+  { programKey: 'pest', visit: 8, reason: 'reservice_ants', serviceKeys: [CARD_KEYS.ants], terms: [] },
   {
     programKey: 'pest',
     visit: 1,
@@ -745,7 +750,8 @@ function matchServiceProtocol(protocols, serviceType, { serviceKey = null, month
 // its match. A follow-up rule with `followupOf` replaces only the cards it lists (the first treatment): a visit
 // whose own name already says its stage (a clearance check, a third treatment, a scope review) keeps that card.
 function followupVisitMatch(match, isFollowup) {
-  if (!isFollowup || !match?.program) return match;
+  // A re-service's card is the pest it was booked for (reservice-pest-card.js), whatever visit it was booked from.
+  if (!isFollowup || !match?.program || match.reason.startsWith('reservice_')) return match;
   // The rule that lists this card in followupOf, else the program's catch-all *_followup rule (one with no followupOf).
   const rules = MATCH_RULES.filter((entry) => entry.programKey === match.programKey && (entry.followupOf || /_followup$/.test(entry.reason || '')));
   const rule = rules.find((entry) => entry.followupOf?.includes(match.reason)) || rules.find((entry) => !entry.followupOf);

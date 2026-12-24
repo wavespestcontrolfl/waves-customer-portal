@@ -48,6 +48,15 @@ export function warrantyPlanYears(warrantyType) {
   return PLAN_YEARS[text(warrantyType)] || null;
 }
 
+// The first renewal is due when the plan's term ends, the only date the warranty accepts. '' without a plan.
+export function warrantyRenewalDate(startDate, warrantyType) {
+  const start = parseDateOnly(startDate);
+  const years = warrantyPlanYears(warrantyType);
+  if (!start || !years) return '';
+  const { y, m, d } = addYears(start, years);
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
 function additionalApplications(value) {
   let rows = value;
   if (typeof rows === 'string') {

@@ -34,6 +34,7 @@ const { completionInvoiceAmount, hasAuthoritativeZeroPrice } = require('./billin
 const { isAlwaysFreeServiceType } = require('./no-cost-visit-types');
 const { isRecurringLineageVisit } = require('../utils/recurring-lineage');
 const { billByInvoiceVisit } = require('./bill-by-invoice');
+const { ridersTotal } = require('./linked-day-jobs');
 const { ACCEPT_MINT_NOTE_RE } = require('./invoice-notes');
 // GATE_STAMPED_ZERO_FREE (owner ruling 2026-09-28): read at call time through
 // billing-lane's one resolver (lazy, so no require cycle).
@@ -195,7 +196,7 @@ async function resolveExtendedLane({
     extendedLaneAnchor = anchor;
     const preCreditSubtotal = invoice.subtotal != null ? Number(invoice.subtotal) : Number(invoice.total || 0);
     const preCreditNet = Math.round((preCreditSubtotal - Math.max(0, Number(invoice.discount_amount) || 0)) * 100) / 100;
-    extendedLaneOverCap = extendedLaneAnchor == null || preCreditNet > extendedLaneAnchor + 0.005;
+    extendedLaneOverCap = extendedLaneAnchor == null || preCreditNet > extendedLaneAnchor + await ridersTotal(conn, invoice, { noCardRequest: true }) + 0.005;
   }
   return { extendedAutopayCharge, extendedHoldExcluded, extendedChargeCandidate, extendedLaneAnchor, extendedLaneOverCap };
 }
@@ -383,7 +384,7 @@ async function resolveCompletionChargeCap({
     /* unparseable lines -> no allowance (fail toward review) */
   }
   const capCeiling = acceptedPerVisit != null
-    ? acceptedPerVisit + setupFeeAllowance
+    ? acceptedPerVisit + setupFeeAllowance + await ridersTotal(conn, invoice, { oneCardOneJob: apptCardOneTimeCharge })
     : null;
   const verdict = acceptedPerVisit == null
     ? 'no_accepted_amount'

@@ -12,6 +12,14 @@ are excluded. The payload contains the service date and each visible service's
 record id, type, outcome, and existing report link; no technician notes,
 access codes, customer contact details, prices, invoice tokens, or payments.
 
+The same route also serves a customer's linked jobs of one day
+(`GATE_LINKED_JOBS_ONE_INVOICE`, owner 2026-12-24; `linked-day-messages.js`
+`readList`): the token's hash is on `linked_day_groups`, and only a day whose
+one invoice was made resolves. That link goes only to the account holder, never
+to a home's own contact, so its payload (`linkedJobs: true`) adds each job's
+street address and, while the invoice is owed or paid, its total, amount due and
+existing `/pay/:token` link. The gate controls new holds, not issued links.
+
 The API and shell share the existing public report limiter (20 requests/minute
 per IP). Privacy headers (`no-store`, `noindex`, and `no-referrer`) precede the
 limiter; the API also stamps them before the global API limiter. Tokens are
@@ -11747,7 +11755,7 @@ Email signature preview (owner 2026-12-22, live with no gate, `$0/mo`, no migrat
 - `GET /api/admin/email/signature` (admin only, `requireAdmin`): read-only, answers `{ signature }`, the saved Gmail signature HTML every email send appends, or `""` when none is saved, which is also when a send is refused. `?fresh=1` skips the 60-minute cache. A Gmail failure answers `502` with a fixed message and no provider detail. The Email page shows the HTML only inside a sandboxed frame.
 - `GET /api/admin/email/oauth/status` (admin only) adds `address`, the mailbox every email is sent from, so Reply all can leave it out. `POST /api/admin/email/send` and `/schedule` (admin only) take optional `cc` and `bcc` text; an entry that is not an address answers `400` and sends nothing.
 - `POST /api/admin/email/files` (admin only, migration `20261222182000_email_files.js`): stores one attachment (multipart `file`, 18 MB at most) in private storage and answers `201 { file: { id, name, size } }`. `/send` and `/schedule` take optional `fileIds`; a file that is gone or a total over 18 MB answers `400` and sends nothing. Scheduled emails add `files`. No link to a stored file is ever made. With `GATE_EMAIL_FILE_CLEANUP` on, a stored copy is deleted 30 days after upload unless a scheduled email still needs it.
-- `GET /api/admin/schedule/:visitId/same-day-jobs` (staff; a technician only for a visit assigned to them) and `POST` with `{ jobId, linked, seen }` (admin only; `seen` = the linked ids the box showed, 409 when they changed since), dark behind `GATE_LINKED_JOBS_ONE_INVOICE`: `{ box }` lists the customer's live jobs that day (a technician's own only, with `total: null` when another technician's job is linked) and which ones share one invoice, or `box: null` with the gate off, one job that day, or a past day. No public route reads the gate or changes; nothing is sent or charged.
+- `GET /api/admin/schedule/:visitId/same-day-jobs` (staff; a technician only for a visit assigned to them) and `POST` with `{ jobId, linked, stamp }` (admin only; `stamp` = the `box.stamp` the list came with, 409 when it changed since or the jobs were already sent), dark behind `GATE_LINKED_JOBS_ONE_INVOICE`: `{ box }` lists the customer's live jobs that day (a technician's own only, with `total: null` when another technician's job is linked) and which ones share one invoice, or `box: null` with the gate off, one job that day, or a past day. No public route reads the gate or changes; nothing is sent or charged.
 - `POST /api/admin/email/message/:id/ai-draft` (admin only, migration `20261223150000_emails_draft_message_id.js`): takes an optional `useReady: true`, which answers with the reply draft the email agent already saved in Gmail for that email when one waits, and otherwise writes a new one. The answer adds `files_in_gmail`, the names of files added to that draft in Gmail (the reply does not carry them). `GET /api/admin/email/inbox` rows and `GET /api/admin/email/message/:id` add `draft_ready` (boolean). With `GATE_EMAIL_DRAFT_CLEANUP` on, the nightly run deletes answered or 30-day-old agent drafts nobody edited from Gmail. No public route changes.
 - `POST /api/admin/email/files/video` (admin only): `{ parts, name, room }`, where `parts` are the ids of up to 20 files stored by the route above that together make one MP4 or MOV video. Joins them, makes the video fit `room` bytes (18 MB at most), deletes the parts, and answers `200` with `{ file: { id, name, size } }` or `{ error }`; the answer is kept open with spaces while it works. Ids or a room that are not valid answer `400`.
 
@@ -11808,3 +11816,5 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar staff logins (`GATE_IB_STAFF_LOGINS`, owner 2026-12-24): no public route changes.** `POST`, `PUT` and `DELETE /api/admin/timetracking/technicians` keep their guards, bodies, responses and status codes; the Intelligence Bar runs the same handlers in process for the owner login. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar store orders (`GATE_IB_STORE_ORDERS`, owner 2026-12-24): no public route changes.** `POST /api/admin/inventory/order-cart/order` and `/order-cart/buy` keep their guards, bodies, responses and status codes; the Intelligence Bar calls the same functions in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar social posts (`GATE_IB_SOCIAL_POST`, owner 2026-12-24): no public route changes.** `POST /api/admin/social-media/publish` keeps its guards, body, response and status codes; the Intelligence Bar calls the same function in process for the owner login. The new gate is read only by the Intelligence Bar.

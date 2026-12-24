@@ -2156,6 +2156,122 @@
             "epa": "432-1217"
           }
         ]
+      },
+      {
+        "visit": 7,
+        "month": "Any",
+        "visit_type": "Spider Re-Service",
+        "reserviceCard": true,
+        "primary": "Spider Re-Service\nFind where the spiders are: webs, eaves, corners, garage, lanai, window and door frames\nKnock down webs and egg sacs before applying\nTreat webbing sites, cracks and crevices with Onslaught FastCap",
+        "secondary": "Point out what feeds them: outdoor lights and the insects they draw, clutter, gaps",
+        "lineMeta": {
+          "Treat webbing sites, cracks and crevices with Onslaught FastCap": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Onslaught Fastcap"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "completionDefaultProducts": [
+          "Onslaught Fastcap"
+        ],
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "tiers": {
+          "bronze": true,
+          "silver": true,
+          "enhanced": true,
+          "premium": true
+        },
+        "notes": "The customer reported spiders. Onslaught FastCap: 0.5 fl oz per gallon for light activity, 1 fl oz for heavy. Dampen the surface, never to runoff.",
+        "mixRates": [
+          {
+            "product": "Onslaught FastCap",
+            "where": "Webbing sites, cracks and crevices, inside or outside",
+            "perGallon": {
+              "amount": 0.5,
+              "amountMax": 1,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "Label: dilute only with water",
+            "epa": "1021-2574"
+          }
+        ]
+      },
+      {
+        "visit": 8,
+        "month": "Any",
+        "visit_type": "Ant Re-Service",
+        "reserviceCard": true,
+        "primary": "Ant Re-Service\nIdentify the ant and follow the trail before applying\nInside activity: treat trails, cracks and crevices with Atticus Antapex WSG\nOutside activity: treat the foundation band with Taurus SC",
+        "secondary": "Treat only the side with activity, inside, outside or both\nNever spray a repellent on an active trail",
+        "lineMeta": {
+          "Inside activity: treat trails, cracks and crevices with Atticus Antapex WSG": {
+            "scope": "interior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Atticus Antapex WSG"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Outside activity: treat the foundation band with Taurus SC": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Taurus SC"
+            ]
+          }
+        },
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "tiers": {
+          "bronze": true,
+          "silver": true,
+          "enhanced": true,
+          "premium": true
+        },
+        "notes": "The customer reported ants. Inside: Antapex. Outside: Taurus SC, only while the home is under its yearly limit. Tell the customer: it works slowly, and please do not spray over the trails.",
+        "mixRates": [
+          {
+            "product": "Atticus Antapex WSG",
+            "generic": "formerly Alpine WSG",
+            "where": "Inside: ant trails and entry points",
+            "perGallon": {
+              "amount": 10,
+              "unit": "g"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "Not for Pharaoh ants, inside or outside",
+            "epa": "91234-401"
+          },
+          {
+            "product": "Taurus SC",
+            "generic": "Navigator SC",
+            "where": "Outside: foundation band, 1 ft up and 1 ft out; 1-in pin stream at openings",
+            "perGallon": {
+              "amount": 0.4,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "2 qt per 160 linear ft",
+            "limit": "Per calendar year: 4 applications at this strength; or 2 at this strength and 1 at 0.8 fl oz per gal; or 2 at 0.8",
+            "epa": "53883-279"
+          }
+        ]
       }
     ]
   },
@@ -3384,7 +3500,7 @@
         "visit": 1,
         "month": "Any",
         "primary": "German Roach Cleanout\nInspect kitchen, baths, hinges, appliance motors, plumbing voids, cabinet seams, food storage\nUse non-repellent crack-and-crevice treatment where label allows\nApply growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft",
-        "secondary": "Vacuum visible clusters before applying, when practical\nOptional: apply cockroach gel bait in targeted placements, away from the spray\nOptional: place glue boards and record count/location\nExplain sanitation and follow-up requirements",
+        "secondary": "Vacuum visible clusters before applying, when practical\nBackup growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft\nOptional: apply cockroach gel bait in targeted placements, away from the spray\nOptional: place glue boards and record count/location\nExplain sanitation and follow-up requirements",
         "lineMeta": {
           "Optional: apply cockroach gel bait in targeted placements, away from the spray": {
             "scope": "interior",
@@ -3404,6 +3520,22 @@
           },
           "Apply growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft": {
             "scope": "interior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Gentrol Complete EC3"
+            ],
+            "completionApplicationMethod": "spot_treatment",
+            "labelRatePerGallon": {
+              "amount": 2.6,
+              "unit": "fl_oz",
+              "use": "German cockroaches, clean-out",
+              "epa": "89459-119",
+              "carrierGalPer1000": 1
+            }
+          },
+          "Backup growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft": {
+            "scope": "interior",
+            "backupFor": "Gentrol Complete EC3",
             "treatmentApplied": true,
             "catalogProductHints": [
               "Tekko Pro IGR"
@@ -3426,10 +3558,10 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Antapex WSG and Tekko Pro on every cleanout; gel bait and glue boards are optional. Never bait a sprayed surface. Growth regulator once: up to 6 months on roach nymphs (label), none at follow-up. Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not spray household sprays over treated cracks or wipe any gel bait placed; keep food sealed and confirm the 10-to-14-day follow-up.",
+        "notes": "Antapex WSG and Gentrol on every cleanout; no Gentrol, use Tekko Pro. Never both. Gel bait and glue boards are optional. Never bait a sprayed surface: Gentrol also carries a pyrethroid. Growth regulator once, none at follow-up: Gentrol lasts 3 to 4 months, Tekko Pro up to 6 (labels). Gentrol goes down again only after 21 days. Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not spray household sprays over treated cracks or wipe any gel bait placed; keep food sealed and confirm the 10-to-14-day follow-up.",
         "completionDefaultProducts": [
           "Atticus Antapex WSG",
-          "Tekko Pro IGR"
+          "Gentrol Complete EC3"
         ],
         "mixRates": [
           {
@@ -3450,7 +3582,23 @@
             "epa": "91234-401"
           },
           {
+            "product": "Gentrol Complete EC3",
+            "where": "Inside: cracks, crevices and spots",
+            "perGallon": {
+              "amount": 2.6,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "21 days between applications. Indoors only; add it to the tank last",
+            "epa": "89459-119"
+          },
+          {
             "product": "Tekko Pro IGR",
+            "condition": "Backup, when there is no Gentrol",
             "where": "Inside: cracks, crevices and spots",
             "perGallon": {
               "amount": 2,
