@@ -18,6 +18,7 @@ const MODELS = require('../../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('../llm/anthropic-wire');
 const inventory = require('../inventory-operations');
 const { ledgerCall, ledgerCallRejected } = require('../llm-dispatch-metrics');
+const { createIbMessage } = require('./fast-mode');
 const { analysesIn } = require('../../utils/fertilizer-analysis');
 const { isToolFailure } = require('./outcomes');
 const { shippingLabel } = require('../price-scan/shipping-rules');
@@ -578,7 +579,7 @@ VENDORS: ${vendorList}
 Search vendor websites for exact prices. Return JSON only:
 {"product":"${product.name}","results":[{"vendor":"Name","price":99.99,"quantity":"32 oz","url":"https://...","pricePerOz":3.12}],"cheapest":"Vendor","summary":"Brief findings"}`;
 
-    const msg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => anthropic.messages.create({
+    const msg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => createIbMessage(anthropic, {
       model: MODELS.FLAGSHIP,
       ...anthropicEffortConfig(MODELS.FLAGSHIP),
       max_tokens: anthropicMaxTokens(MODELS.FLAGSHIP, 2000),
@@ -604,7 +605,7 @@ Search vendor websites for exact prices. Return JSON only:
         type: 'tool_result', tool_use_id: tb.id,
         content: 'Search completed. Provide final JSON response.',
       }));
-      currentMsg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => anthropic.messages.create({
+      currentMsg = await ledgerCall('anthropic', MODELS.FLAGSHIP, () => createIbMessage(anthropic, {
         model: MODELS.FLAGSHIP,
         ...anthropicEffortConfig(MODELS.FLAGSHIP),
         max_tokens: anthropicMaxTokens(MODELS.FLAGSHIP, 2000),

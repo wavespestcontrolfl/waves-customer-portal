@@ -12,10 +12,34 @@ const inbound = require('../services/referral-inbound');
 const thankYouNotes = require('../services/referral-thank-you-notes');
 const { form1099ThresholdCents } = require('../services/form-1099-threshold');
 const { applyListSearch } = require('../services/list-search-sql');
+const { isPromoterPhoneCollision, PHONE_COLLISION_CODE } = require('../services/referral-errors');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 router.use(adminAuthenticate, requireAdmin);
+
+// The engine's refusals the office can act on, answered with their own status and words instead of a bare 500.
+// Two were written for the customer's own screen and are put in staff words here. Each pattern is one whole
+// engine message, so a database error never reaches the screen as a "refusal".
+const REFERRAL_REFUSALS = [
+  [/^(Customer|Promoter) not found$/, 404],
+  [/^You have already referred this phone number$/, 400, 'This customer already referred this phone number.'],
+  [/^Cannot refer yourself$/, 400, "That phone or email is the referring customer's own."],
+  [/^(Name and phone are required|Name is required|Enter a valid phone number|Monthly referral limit reached \(\d+\)|This person is already a Waves customer)$/, 400],
+];
+function sendReferralRefusal(err, res, next) {
+  // Another account's enrollment holds this customer's phone (referral-errors.js). The answer never quotes the number.
+  if (isPromoterPhoneCollision(err)) {
+    logger.warn('[admin-referrals-v2] promoter enroll blocked, phone already enrolled on another account (23505)');
+    return res.status(409).json({
+      error: "This customer's phone is already enrolled under another account. Correct the phone on one of the two customers, then try again.",
+      code: PHONE_COLLISION_CODE,
+    });
+  }
+  const refusal = REFERRAL_REFUSALS.find(([pattern]) => pattern.test(String(err?.message || '')));
+  if (!refusal) return next(err);
+  return res.status(refusal[1]).json({ error: refusal[2] || err.message });
+}
 
 // =========================================================================
 // GET /stats — program KPIs
@@ -132,10 +156,7 @@ router.post('/enroll', async (req, res, next) => {
 
     const result = await engine.resolvePromoter(customerId);
     res.json(result);
-  } catch (err) {
-    if (err.message === 'Customer not found') return res.status(404).json({ error: err.message });
-    next(err);
-  }
+  } catch (err) { sendReferralRefusal(err, res, next); }
 });
 
 // =========================================================================
@@ -264,8 +285,12 @@ router.patch('/:id/status', requireAdmin, async (req, res, next) => {
 // =========================================================================
 router.post('/:id/convert', async (req, res, next) => {
   try {
+    // A box left blank is "not given". Handed on as "", it would clear the customer link, tier and monthly
+    // value already stored on the friend's lead.
     const { customerId, tier, monthlyValue } = req.body;
-    const result = await engine.convertReferral(req.params.id, { customerId, tier, monthlyValue });
+    const result = await engine.convertReferral(req.params.id, {
+      customerId: customerId || undefined, tier: tier || undefined, monthlyValue: monthlyValue || undefined,
+    });
     res.json(result);
   } catch (err) {
     if (err.message === 'Referral not found') return res.status(404).json({ error: err.message });
@@ -279,7 +304,7 @@ router.post('/:id/convert', async (req, res, next) => {
 // =========================================================================
 router.post('/submit', async (req, res, next) => {
   try {
-    const { promoterId, customerId, name, phone, email, address, notes } = req.body;
+    const { promoterId, customerId, name, phone, email, address } = req.body;
     if (!name || !phone) return res.status(400).json({ error: 'Name and phone required' });
 
     let pid = promoterId;
@@ -297,14 +322,9 @@ router.post('/submit', async (req, res, next) => {
 
     if (!pid) return res.status(400).json({ error: 'promoterId or customerId required' });
 
-    const referral = await engine.submitReferral(pid, { name, phone, email, address, notes, source: 'admin', referrerName });
+    const referral = await engine.submitReferral(pid, { name, phone, email, address, source: 'admin', referrerName });
     res.json({ referral });
-  } catch (err) {
-    if (err.message.includes('limit') || err.message.includes('already') || err.message.includes('Cannot') || err.message.includes('already a Waves')) {
-      return res.status(400).json({ error: err.message });
-    }
-    next(err);
-  }
+  } catch (err) { sendReferralRefusal(err, res, next); }
 });
 
 // =========================================================================

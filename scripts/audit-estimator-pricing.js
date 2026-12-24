@@ -507,7 +507,7 @@ function expectTermiteBait({ homeSqFt, stories = 1, complexity = 'standard', sys
   const perimeter = Math.round(4 * Math.sqrt(fp) * perimMult);
   const sys = T.systems[system] || T.systems[T.defaultSystem];
   const spacingFt = Number(sys.spacingFt) > 0 ? Number(sys.spacingFt) : T.stationSpacing;
-  const stations = Math.max(T.minStations, Math.ceil(perimeter / spacingFt));
+  const stations = Math.max(T.minStations, Math.ceil((perimeter + (sys.lineAllowanceFt || 0)) / spacingFt));
   const installMaterial = stations * (sys.stationCost + sys.laborMaterial + sys.misc);
   const installLabor = stations * 0.083 * constants.GLOBAL.LABOR_RATE;
   const installPrice = Math.round(installMaterial * T.installMultiplier * constructionMult + foundationAdj);
@@ -1864,8 +1864,8 @@ function termitePlanRow(stations) {
   const T = constants.TERMITE;
   const sys = T.systems[T.defaultSystem];
   // Reverse the station count into a perimeter the pricer resolves to exactly
-  // `stations` (ceil(perimeter / spacing) with the min-station floor).
-  const perimeter = Math.max(1, (stations - 1) * sys.spacingFt + 1);
+  // `stations` (ceil((perimeter + line allowance) / spacing) with the min-station floor).
+  const perimeter = Math.max(1, (stations - 1) * sys.spacingFt + 1 - (sys.lineAllowanceFt || 0));
   const { priceTermiteBait } = require(path.join(ENGINE_DIR, 'service-pricing'));
   const li = priceTermiteBait({ footprint: 2000, features: { complexity: 'standard' }, measurements: { perimeterLF: perimeter } }, { system: T.defaultSystem, perimeterLF: perimeter });
   if (!li || li.stations !== stations || !li.costs) {

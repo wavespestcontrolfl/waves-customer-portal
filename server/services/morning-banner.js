@@ -261,6 +261,7 @@ async function claimAndSend(day, { count, total, areas, shared }) {
 
 // Never throws. { skipped } | { count, sent: false, skipped | error } | { count, sent: true, result }.
 async function runMorningBanner({ now = new Date() } = {}) {
+  await require('./bell-banners').sendOvernightBanners(now);
   const day = etDateString(now);
   let summary;
   try {

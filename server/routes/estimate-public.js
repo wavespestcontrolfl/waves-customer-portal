@@ -17266,7 +17266,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         subject: { type: 'estimate', id: estimate.id },
         doneWhen: notificationPayload.adminDoneWhen || 'already_done',
         who: 'person',
-      }, { icon: '\u2705', bell: true, fyiRow: true, detail: notificationPayload.adminBody, metadata: { estimateId: estimate.id, customerId, invoiceId } });
+      }, { icon: '\u2705', bell: true, fyiRow: true, detail: notificationPayload.adminBody, metadata: { triggerKey: 'estimate_accepted', estimateId: estimate.id, customerId, invoiceId } });
       if (customerId) {
         await NotificationService.notifyCustomer(customerId, 'account', notificationPayload.customerTitle, notificationPayload.customerBody, {
           icon: '\u2705',
@@ -33694,7 +33694,7 @@ async function composeEstimateDataPayload(estimate, {
         // only when true so every other response stays byte-identical.
         ...(noGuaranteeClaims ? { noGuaranteeClaims: true } : {}),
         ...(noEstimateWideGuarantee ? { noEstimateWideGuarantee: true } : {}),
-        notes: estimate.notes || null,
+        ...require('../services/estimate-client-note').publicNotes(estimate.notes, estimateDataForIntelligence),
         licenseNumber: process.env.WAVES_FDACS_LICENSE || null,
         showOneTimeOption: !!estimate.show_one_time_option,
         isOneTimeOnly: defaultServiceMode === 'one_time',

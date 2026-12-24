@@ -8,7 +8,6 @@ import {
   bannerNextChangeMs,
   bannerShowsAnything,
   gaugePrintsRange,
-  LAYOUT_DECLINES,
   layoutDeclines,
   pageCarriesInstruction,
   INSTRUCTION_SOURCES,
@@ -373,7 +372,7 @@ describe('planShowsNextVisit with the upcoming card on and GATE_LAWN_REPORT_CLAR
 
 describe('layoutDeclines', () => {
   it('a plain lawn payload declines nothing', () => {
-    expect(layoutDeclines({ serviceLine: 'lawn', reportV2: {}, pestPressure: null, companionReports: [], dynamicContext: { reentry: {} } })).toEqual([]);
+    expect(layoutDeclines({ serviceLine: 'lawn', reportV2: {}, companionReports: [], dynamicContext: { reentry: {} } })).toEqual([]);
     expect(layoutDeclines(undefined)).toEqual([]);
   });
 
@@ -381,22 +380,15 @@ describe('layoutDeclines', () => {
     const carried = {
       pestReportV2: { x: 1 }, mosquitoReportV2: { x: 1 }, termiteReportV2: { x: 1 }, cockroachReportV2: { x: 1 },
       customerConcernCard: { x: 1 }, typedReport: { x: 1 }, typedVisitTimeline: { x: 1 }, activity: { x: 1 },
-      pestPressure: { enabled: true }, companionReports: [{ type: 'x' }], stationMap: { stations: [{ id: 1 }] },
+      companionReports: [{ type: 'x' }], stationMap: { stations: [{ id: 1 }] },
     };
     Object.entries(carried).forEach(([key, value]) => {
       const data = { serviceLine: 'lawn', lawnLayout: { mowingRange: null }, reportV2: { lead: {} }, [key]: value };
       expect(layoutDeclines(data)).toEqual([key]);
       expect(lawnLayoutActive(data, 'live')).toBe(false);
     });
-    const pressure = { serviceLine: 'lawn', lawnLayout: {}, reportV2: { lead: {} }, dynamicContext: { pressureTrend: { x: 1 } } };
-    expect(layoutDeclines(pressure)).toEqual(['pressureTrend']);
-    expect(Object.keys(LAYOUT_DECLINES)).toContain('pressureTrend');
   });
 
-  it('a pest-pressure card the standard page would not print does not decline', () => {
-    expect(layoutDeclines({ pestPressure: { enabled: false } })).toEqual([]);
-    expect(layoutDeclines({ pestPressure: { showOnCustomerReport: false } })).toEqual([]);
-  });
 });
 
 describe('pageCarriesInstruction', () => {

@@ -90,8 +90,8 @@ const { lockTechDays } = require('./scheduling/tech-day-lock');
 
 // Single-move occupancy lock: acquires the destination date lock on every timed
 // move (unless REBOOKER_NULL_END_OCCUPANCY=off skips a null-end gate) and on
-// every untimed date change; when options.lockSourceDate is set (rain-term
-// same-house guard), acquires both source and destination locks in sorted order.
+// every untimed date change; when options.lockSourceDate is set (every
+// auto-dispatch move), acquires both source and destination locks in sorted order.
 async function acquireMoveOccupancyLocks(trx, options, originalDate, newDateStr, windowStart, occupancyGateEnd) {
   if (!newDateStr) return;
   const srcDate = dateOnly(originalDate);
@@ -412,7 +412,7 @@ async function resolveSharedArrivalRebookerClash(opts) {
   const deferWholeDay = canDeferWholeDaySharedCheck(opts);
   if (!hasClash) return resolveNonOverlappingReturnClash(opts, parseHHMM(occupancyGateEnd), deferWholeDay);
   const {
-    MAX_CONSECUTIVE_SHARED_HOURS, isHardConflictRow, canShareHour, verifyTechDaySharedHours,
+    MAX_CONSECUTIVE_SHARED_HOURS, isHardConflictRow, allSameCustomer, canShareHour, verifyTechDaySharedHours,
   } = require('./scheduling/shared-arrival-windows');
   if (occupancyClash.some((c) => isHardConflictRow(c, keptTechId))) return NOOP;
   const { coords, candidateStop } = await loadSharedCandidateStop(trx, {
@@ -425,7 +425,8 @@ async function resolveSharedArrivalRebookerClash(opts) {
     });
     if (clearedCoVisit) return clearedCoVisit;
   }
-  if (!sharedHourAllowed || !canShareHour(candidateStop)) return NOOP;
+  // One customer per hour (owner 2026-12-24): another customer's stop in the hour is a taken slot.
+  if (!sharedHourAllowed || !allSameCustomer(occupancyClash, service.customer_id) || !canShareHour(candidateStop)) return NOOP;
   // Atomic full-day repack shifts neighbors before calling reschedule() inside one trx
   // and immediately enforces assertNoClash() under the new planned route_order. Deferring
   // the redundant whole-day simulation avoids reading stale pre-repack route_order values.
@@ -3315,6 +3316,7 @@ class SmartRebooker {
         suppressTechNotice: options.suppressTechNotice === true,
         report: followUpReport,
         shiftLive: automaticShiftLive(initiatedBy),
+        holdOfficeHour: isNightWriter(initiatedBy),
       });
       if (shifted > 0) {
         logger.info(`[rebooker] shifted ${shifted} call-created follow-up visit(s) with parent ${serviceId} (-> ${newDateStr})`);

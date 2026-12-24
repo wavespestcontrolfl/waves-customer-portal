@@ -162,4 +162,16 @@ describe('sprayer-mismatch, SedgeHammer+, Bahia, and estimateSizing fallback ale
       spy.mockRestore();
     }
   });
+
+  test('Vendra II is for landscape beds only: a lawn rig says so with or without Recognition, and never asks for Recognition', () => {
+    const rigId = require('../services/tech-mix-plan').ACTIVE_CHEMICAL_RIGS.find((r) => r.role === 'lawn').id;
+    const vendra = { name: 'Vendra II Herbicide', category: 'herbicide', active_ingredient: 'Fluazifop-P-butyl 24.5%' };
+    const recognition = { name: 'Recognition Post Emergent Herbicide', category: 'herbicide', active_ingredient: 'Trifloxysulfuron-sodium' };
+    const codes = (products) => require('../services/tech-mix-plan').checkSprayerCompatibility(rigId, products).warnings.map((w) => w.code);
+    expect(codes([vendra])).toEqual(['vendra_beds_only']);
+    expect(codes([vendra, recognition])).toEqual(['vendra_beds_only']);
+    const fusilade = { ...vendra, name: 'Fusilade II Post Emergent Liquid Herbicide' };
+    expect(codes([fusilade])).toEqual(['fusilade_without_recognition']);
+    expect(codes([fusilade, recognition])).toEqual([]);
+  });
 });

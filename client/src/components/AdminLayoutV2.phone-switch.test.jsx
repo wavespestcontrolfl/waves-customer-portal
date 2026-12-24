@@ -20,6 +20,8 @@ vi.mock("./admin/GlobalCommandPalette", () => ({ default: React.forwardRef(() =>
 let pageMounts = 0;
 function Inbox() {
   React.useEffect(() => { pageMounts += 1; }, []);
+  // A phone list returns to its own place as it is drawn.
+  React.useLayoutEffect(() => document.getElementById("admin-main").scrollTo({ top: 300 }), []);
   return <div>Inbox content</div>;
 }
 function Broken() { throw new Error("Fixture page error"); }
@@ -163,6 +165,13 @@ describe("Phone navigation during staff checks", () => {
     await act(async () => refuse(403));
     expect(screen.getByRole("alert")).toHaveTextContent("Unable to verify staff access");
     expect(screen.queryByText("Inbox content")).toBeNull();
+  });
+
+  it("starts a new page at the top before its list returns to its own place", async () => {
+    await switchTabs(admin);
+    expect(screen.getByText("Inbox content")).toBeVisible();
+    const tops = HTMLElement.prototype.scrollTo.mock.calls.map(([to]) => to.top);
+    expect(tops.slice(-2)).toEqual([0, 300]);
   });
 
   it("a failed first check runs again on the next page", async () => {

@@ -129,7 +129,7 @@ export function markUsageSource(source) {
 const ROUTE_WORD_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const KNOWN_SUBPAGE_WORDS = new Set([
   'new', 'import', 'map', 'directory', 'kanban', 'search', 'settings',
-  'duplicates', 'pest-pressure', 'proposal', 'flags',
+  'duplicates', 'proposal', 'flags',
   // /admin/today field workspace subpages (Codex #5573 r11).
   'tools', 'more', 'estimate', 'protocols', 'reference', 'documents', 'pay-growth', 'lawn-diagnostic', 'social-post',
 ]);

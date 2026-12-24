@@ -293,11 +293,10 @@ function captureServiceOptOutProvenance(parsedData = {}, sectionKey) {
   }
   if (sectionKey === 'termite_bait') {
     const program = pricedTermiteProgram(parsedData);
-    if (['quarterly', 'annual_protection', 'annual_monitoring'].includes(program)) {
-      provenance.termiteProgram = program;
-      const knobs = require('./estimate-tree-shrub-knob-replay').termiteKnobSignalForReplay(parsedData);
-      if (knobs) provenance.termitePricingKnobs = knobs;
-    }
+    if (['quarterly', 'annual_protection', 'annual_monitoring'].includes(program)) provenance.termiteProgram = program;
+    // Kept for a line with no program too: without them the restore counts stations by the live rule.
+    const knobs = require('./estimate-tree-shrub-knob-replay').termiteKnobSignalForReplay(parsedData);
+    if (knobs) provenance.termitePricingKnobs = knobs;
   }
   try {
     const signals = require('./estimate-floor-signal-replay').savedFloorReplaySignals(parsedData);
@@ -311,7 +310,7 @@ function captureServiceOptOutProvenance(parsedData = {}, sectionKey) {
 // the request alone is not evidence because gate-off annual requests price
 // quarterly. A missing or malformed baseline leaves the conservative guard.
 function termiteRestoreProvenance(parsedData, provenance) {
-  if (['quarterly', 'annual_protection', 'annual_monitoring'].includes(String(provenance?.termiteProgram || '').toLowerCase())) {
+  if (provenance?.termitePricingKnobs || ['quarterly', 'annual_protection', 'annual_monitoring'].includes(String(provenance?.termiteProgram || '').toLowerCase())) {
     return provenance;
   }
   const rawBaseline = parsedData?.serviceOptOut?.baseline;
@@ -323,7 +322,7 @@ function termiteRestoreProvenance(parsedData, provenance) {
   }
   if (!isPlainObject(baseline)) return provenance;
   const recovered = captureServiceOptOutProvenance(baseline, 'termite_bait');
-  return recovered.termiteProgram ? { ...(provenance || {}), ...recovered } : provenance;
+  return recovered.termitePricingKnobs || recovered.termiteProgram ? { ...(provenance || {}), ...recovered } : provenance;
 }
 
 // Keep removedKeys in /data to suppress the mirror add-service offer, but

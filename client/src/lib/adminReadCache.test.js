@@ -8,8 +8,12 @@ import {
   clearAdminReadCache,
   deleteAdminCacheEntry,
   endAdminWrite,
+  forgetLastLists,
   getAdminReadCacheContext,
+  keepLastList,
   readAdminCache,
+  readLastList,
+  warmLastList,
   writeAdminCache,
 } from './adminReadCache';
 
@@ -132,5 +136,66 @@ describe('adminReadCache', () => {
     expect(readAdminCache('/admin/feed/124', { now: 2000 })).toBeNull();
     clearAdminReadCache();
     expect(readAdminCache('/admin/feed/123', { now: 2000 })).toBeNull();
+  });
+});
+
+describe('last lists for the phone tabs', () => {
+  const signIn = (token, role) => {
+    localStorage.setItem('waves_admin_token', token);
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role }));
+  };
+  beforeEach(() => {
+    vi.stubGlobal('innerWidth', 390);
+    signIn('token-a', 'admin');
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('keeps a list for one login and role, on a phone, for an hour', () => {
+    vi.useFakeTimers();
+    keepLastList('day', ['a']);
+    expect(readLastList('day')).toEqual(['a']);
+    vi.stubGlobal('innerWidth', 1440);
+    expect(readLastList('day')).toBeNull();
+    vi.stubGlobal('innerWidth', 390);
+    signIn('token-a', 'technician');
+    expect(readLastList('day')).toBeNull();
+    keepLastList('day', ['b']);
+    signIn('token-b', 'technician');
+    expect(readLastList('day')).toBeNull();
+    keepLastList('day', ['c']);
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(readLastList('day')).toBeNull();
+    keepLastList('day', ['d']);
+    forgetLastLists();
+    expect(readLastList('day')).toBeNull();
+  });
+
+  it('drops the oldest list past twenty', () => {
+    for (let i = 0; i <= 20; i++) keepLastList(`day-${i}`, [i]);
+    expect(readLastList('day-0')).toBeNull();
+    expect(readLastList('day-20')).toEqual([20]);
+  });
+
+  it('loads ahead once, and never over a newer list or into another login', async () => {
+    const load = vi.fn(async () => ['ahead']);
+    await warmLastList('day', load);
+    await warmLastList('day', load);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(readLastList('day')).toEqual(['ahead']);
+
+    let answer;
+    const slow = () => new Promise((resolve) => { answer = resolve; });
+    let pending = warmLastList('week', slow);
+    keepLastList('week', ['newer']);
+    answer(['ahead']);
+    await pending;
+    expect(readLastList('week')).toEqual(['newer']);
+
+    pending = warmLastList('leads', slow);
+    signIn('token-b', 'technician');
+    answer(['private']);
+    await pending;
+    expect(readLastList('leads')).toBeNull();
+    await expect(warmLastList('leads', async () => { throw new Error('offline'); })).resolves.toBeUndefined();
   });
 });

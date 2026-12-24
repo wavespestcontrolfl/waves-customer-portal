@@ -39,7 +39,7 @@ describe('annual plan — gate', () => {
     delete process.env.GATE_TERMITE_ANNUAL_PLAN;
     const li = termiteLine(generateEstimate(HOME(2000, { services: { termite: { system: 'trelona', plan: 'annual_protection' } } })));
     expect(li.plan).toBe('quarterly');
-    expect(li.installation).toMatchObject({ kind: 'install', price: 653 });
+    expect(li.installation).toMatchObject({ kind: 'install', price: 522 });
     expect(li.visitsPerYear).toBe(4);
     expect(li.annual).toBe(288);
     expect(li.setup).toBeUndefined();
@@ -69,7 +69,7 @@ describe('annual plan — pricing (ruling A-1 = P1)', () => {
       const r = generateEstimate(HOME(2000, { services: { termite: { system: 'trelona', plan: 'annual_protection', ownership: 'rent', bondTerm: '5yr' } } }));
       expect(r.lineItems.map((l) => l.service)).toEqual(['termite_bait']);
       const li = termiteLine(r);
-      expect(li.installation.price).toBe(450);
+      expect(li.installation.price).toBe(360);
       expect(li.stationRental).toBeUndefined();
       expect(li.bondOptions).toBeUndefined();
     } finally {
@@ -78,11 +78,11 @@ describe('annual plan — pricing (ruling A-1 = P1)', () => {
     }
   });
 
-  test('the plan is Trelona-only: a legacy Advance request is priced as Trelona at 15-ft spacing', () => {
+  test('the plan is Trelona-only: a legacy Advance request is priced as Trelona at 20-ft spacing', () => {
     const li = termiteLine(generateEstimate(HOME(2000, { services: { termite: { system: 'advance', plan: 'annual_protection' } } })));
     expect(li.system).toBe('trelona');
-    expect(li.stations).toBe(15); // 224 LF / 15 ft, not 23 at Advance's 10 ft
-    expect(li.installation.price).toBe(450);
+    expect(li.stations).toBe(12); // (224 LF + 12) / 20 ft, not 23 at Advance's 10 ft
+    expect(li.installation.price).toBe(360);
     expect(li.annual).toBe(299);
   });
 
@@ -90,7 +90,7 @@ describe('annual plan — pricing (ruling A-1 = P1)', () => {
     const li = termiteLine(generateEstimate(HOME(2000, { services: { termite: { system: 'trelona', plan: 'annual_protection' } } })));
     expect(li.costs.serviceVisitsPerYear).toBe(1);
     expect(li.costs.serviceLaborAnnual).toBe(li.costs.serviceLaborPerVisit);
-    expect(li.costs.cartridgeReplacementAnnual).toBe(67.62);
+    expect(li.costs.cartridgeReplacementAnnual).toBe(54.09);
   });
 
   test('termite_bait counts toward the WaveGuard tier on new quotes while receiving 0% itself (legacy replays keep the tier %)', () => {
@@ -101,11 +101,11 @@ describe('annual plan — pricing (ruling A-1 = P1)', () => {
     const pest = r.lineItems.find((i) => i.service === 'pest_control');
     expect(r.waveGuard.tier).toBe('silver'); // pest + termite = two qualifying services
     expect(pest.annualAfterDiscount).toBeCloseTo(pest.annual * 0.9, 2); // pest still receives Silver 10%
-    expect(li.installation.price).toBe(450); // setup untouched by the tier
+    expect(li.installation.price).toBe(360); // setup untouched by the tier
     expect(li.annual).toBe(299);
     expect(li.annualAfterDiscount).toBe(299); // owner 2026-11-28: termite_bait excluded from % discounts on new quotes
     const m = mapV1ToLegacyShape(r);
-    expect(m.oneTime.items.find((i) => i.service === 'termite_bait_installation').price).toBe(450);
+    expect(m.oneTime.items.find((i) => i.service === 'termite_bait_installation').price).toBe(360);
 
     // Pre-change legacy replay preserves the sold Silver 10% on termite_bait.
     const legacy = generateEstimate(HOME(2000, {
@@ -116,7 +116,7 @@ describe('annual plan — pricing (ruling A-1 = P1)', () => {
   });
 
   test('the mapped admin envelope carries the plan; the one-time item is the Station Setup', () => {
-    const m = mapV1ToLegacyShape(generateEstimate(HOME(2117, { services: { termite: { system: 'trelona', plan: 'annual_protection' } } })));
+    const m = mapV1ToLegacyShape(generateEstimate(HOME(3500, { services: { termite: { system: 'trelona', plan: 'annual_protection' } } })));
     expect(m.results.tmBait).toMatchObject({ plan: 'annual_protection', setupFee: 480, setupPerStation: 30, annualFee: 349, visitsPerYear: 1 });
     expect(m.oneTime.items).toEqual([expect.objectContaining({ service: 'termite_bait_installation', name: 'Station Setup', price: 480, kind: 'setup', tierDiscountable: false })]);
     expect(m.recurring.services.find((s) => s.service === 'termite_bait')).toMatchObject({ perTreatment: 349, visitsPerYear: 1 });
@@ -136,12 +136,12 @@ describe('annual plan — pricing (ruling A-1 = P1)', () => {
     constants.TERMITE.annualPlan.setupPerStation = 35;
     constants.TERMITE.annualPlan.annualBase = 279;
     const live = termiteLine(generateEstimate(HOME(2000, { services: { termite: { system: 'trelona', plan: 'annual_protection' } } })));
-    expect(live.installation.price).toBe(525);
+    expect(live.installation.price).toBe(420);
     expect(live.annual).toBe(329);
     const signal = replay.termiteKnobSignalForReplay({ result: { lineItems: [sent] } });
     expect(signal).toMatchObject({ plan: 'annual_protection', setupPerStation: 30, annualBase: 249 });
     const replayed = termiteLine(generateEstimate(HOME(2000, { services: { termite: { system: 'trelona', plan: 'annual_protection' } }, termitePricingKnobs: signal })));
-    expect(replayed.installation.price).toBe(450);
+    expect(replayed.installation.price).toBe(360);
     expect(replayed.annual).toBe(299);
   });
 });
@@ -154,7 +154,7 @@ describe('annual plan — an issued plan survives the gate being unset (codex r2
     const signal = replay.termiteKnobSignalForReplay({ result: { lineItems: [sent] } });
     const replayed = termiteLine(generateEstimate(HOME(2000, { services: { termite: { system: 'trelona', plan: 'annual_protection' } }, termitePricingKnobs: signal })));
     expect(replayed.plan).toBe('annual_protection');
-    expect(replayed.installation).toMatchObject({ kind: 'setup', price: 450 });
+    expect(replayed.installation).toMatchObject({ kind: 'setup', price: 360 });
     expect(replayed).toMatchObject({ visitsPerYear: 1, annual: 299 });
     // …while a FRESH selection with the gate off is still ignored.
     const fresh = termiteLine(generateEstimate(HOME(2000, { services: { termite: { system: 'trelona', plan: 'annual_protection' } } })));
@@ -271,7 +271,7 @@ describe('replay-stamp provenance (pre-push audit #4424)', () => {
     delete process.env.GATE_TERMITE_ANNUAL_PLAN;
     const issued = termiteLine(generateEstimate(inputs));
     expect(issued).toMatchObject({ plan: 'quarterly', visitsPerYear: 4, annual: 288 });
-    expect(issued.installation).toMatchObject({ kind: 'install', price: 653 });
+    expect(issued.installation).toMatchObject({ kind: 'install', price: 522 });
     expect(issued.pricingKnobs.plan).toBe('quarterly');
 
     // Admin V2 persists the mapped envelope, so exercise the production
@@ -291,7 +291,7 @@ describe('replay-stamp provenance (pre-push audit #4424)', () => {
       expect(replayInput.termitePricingKnobs.plan).toBe('quarterly');
       const replayed = termiteLine(generateEstimate(replayInput));
       expect(replayed).toMatchObject({ plan: 'quarterly', visitsPerYear: 4, annual: 288 });
-      expect(replayed.installation).toMatchObject({ kind: 'install', price: 653 });
+      expect(replayed.installation).toMatchObject({ kind: 'install', price: 522 });
     } finally {
       delete process.env.GATE_TERMITE_ANNUAL_PLAN;
     }

@@ -1,6 +1,7 @@
 'use strict';
 
-// Moves the `live` branch (what Railway deploys) up to `main`. Run by .github/workflows/release-live.yml.
+// Moves the `live` branch (what Railway deploys) up to the newest commit on `main` whose full `tests` run passed.
+// Urgent: up to `main` itself, tested or not. Run by .github/workflows/release-live.yml.
 // Forward only: it never forces, so it fails rather than drop a commit that is on `live` but not on `main`.
 
 const MINUTES = (h, m) => h * 60 + m;
@@ -16,14 +17,9 @@ function quietWindow(now = new Date()) {
   return null;
 }
 
-async function release({ repo, token, urgent, now = new Date(), fetchImpl = fetch, log = console.log }) {
-  const reason = urgent ? null : quietWindow(now);
-  if (reason) {
-    log(`Waiting: ${reason}. The next hourly run releases it.`);
-    return 'waiting';
-  }
-  const api = async (method, path, body) => {
-    const res = await fetchImpl(`https://api.github.com/repos/${repo}/git/${path}`, {
+function githubApi({ repo, token, fetchImpl }) {
+  return async (method, path, body) => {
+    const res = await fetchImpl(`https://api.github.com/repos/${repo}/${path}`, {
       method,
       headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json' },
       body: body && JSON.stringify(body),
@@ -32,16 +28,60 @@ async function release({ repo, token, urgent, now = new Date(), fetchImpl = fetc
     if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
     return res.json();
   };
-  const main = (await api('GET', 'ref/heads/main'))?.object.sha;
+}
+
+// Exists only once every other job in the run has ended, and is skipped if any failed (.github/workflows/tests.yml).
+const LAST_JOB = 'space-main-runs';
+
+/** Did every test job in this `tests` run pass? A green run then waits 20 minutes in LAST_JOB; don't wait with it. */
+async function testsPassed(run, api) {
+  if (run.status === 'completed') return run.conclusion === 'success';
+  const { jobs } = await api('GET', `actions/runs/${run.id}/jobs?per_page=100`);
+  const last = jobs.find((job) => job.name === LAST_JOB);
+  if (!last || last.status === 'completed') return false;
+  return jobs.every((job) => job === last || (job.status === 'completed' && ['success', 'skipped'].includes(job.conclusion)));
+}
+
+/** The newest commit on `main` whose full tests passed, or null. A run covers everything since the last green one. */
+async function newestTested(api) {
+  const { workflow_runs: runs } = await api('GET', 'actions/workflows/tests.yml/runs?branch=main&event=push&per_page=100');
+  for (const run of runs) {
+    if (await testsPassed(run, api)) return run.head_sha;
+  }
+  return null;
+}
+
+/** The tested commit to release, or null. After an urgent release `live` can be past it: never move back. */
+async function nextTested(api, live) {
+  const sha = await newestTested(api);
+  if (!sha || !live) return sha;
+  return (await api('GET', `compare/${live}...${sha}`))?.status === 'ahead' ? sha : null;
+}
+
+const branchSha = async (api, branch) => (await api('GET', `git/ref/heads/${branch}`))?.object.sha;
+
+async function release({ repo, token, urgent, now = new Date(), fetchImpl = fetch, log = console.log }) {
+  const reason = urgent ? null : quietWindow(now);
+  if (reason) {
+    log(`Waiting: ${reason}. The next hourly run releases it.`);
+    return 'waiting';
+  }
+  const api = githubApi({ repo, token, fetchImpl });
+  const main = await branchSha(api, 'main');
   if (!main) throw new Error('could not read main');
-  const live = (await api('GET', 'ref/heads/live'))?.object.sha;
+  const live = await branchSha(api, 'live');
   if (live === main) {
     log('Nothing new to release.');
     return 'current';
   }
-  if (live) await api('PATCH', 'refs/heads/live', { sha: main, force: false });
-  else await api('POST', 'refs', { ref: 'refs/heads/live', sha: main });
-  log(`Released ${main} (was ${live || 'no live branch'}).`);
+  const target = urgent ? main : await nextTested(api, live);
+  if (!target) {
+    log(`::warning::Not released: no commit on main newer than live (${live || 'none'}) has passed the full tests yet.`);
+    return 'untested';
+  }
+  if (live) await api('PATCH', 'git/refs/heads/live', { sha: target, force: false });
+  else await api('POST', 'git/refs', { ref: 'refs/heads/live', sha: target });
+  log(`Released ${target} (was ${live || 'no live branch'}; main is ${main}).`);
   return 'released';
 }
 

@@ -1,6 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { getStaffDeviceDataEpoch } from "../lib/adminAuth";
-import { etDateString, formatETDateOnly } from "../lib/timezone";
+import { forgetLastLists, keepLastList } from "../lib/adminReadCache";
+import { etDateString } from "../lib/timezone";
 
 // Every pathname mounts a new page (App.jsx). Keep only
 // short-lived list positions here, never in history or device storage.
@@ -14,6 +16,7 @@ export function forgetPhoneLists() {
   capture = null;
   timers.clear();
   places.clear();
+  forgetLastLists();
 }
 
 export function switchPhoneTab(active) {
@@ -32,8 +35,7 @@ function visibleRows(main) {
     if (bottom <= 64 || bottom === top) continue;
     // A calendar or the current visit can fill the entire first screen.
     if (top > window.innerHeight - 56 && (main.scrollTop || rows.length >= 3)) break;
-    const { placeId, placeName, placeDetail } = row.dataset;
-    rows.push({ id: placeId, name: placeName, detail: placeDetail, top });
+    rows.push({ id: row.dataset.placeId, top });
     if (rows.length === 6) break;
   }
   return rows;
@@ -43,14 +45,14 @@ function saveList(scope, tab, options) {
   const main = document.getElementById("admin-main");
   if (!main) return;
   const rows = visibleRows(main);
-  // Store list labels and filters only. No thread contents, drafts or visit payloads.
+  // Row ids and filters only. The rows themselves are the last list (lib/adminReadCache.js).
   places.set(tab, { key: Symbol(tab), scope, options, rows, scroll: main.scrollTop, until: Date.now() + lifetime });
   clearTimeout(timers.get(tab));
   timers.set(tab, setTimeout(() => places.delete(tab), lifetime));
 }
 
 export function usePhoneListReturn(outlet, tab, enabled = true) {
-  // Pin only the entry key to this mount. Expired labels and search strings
+  // Pin only the entry key to this mount. Expired search strings
   // must not live in React state after the map drops the entry.
   const [key] = useState(() => enabled && outlet?.returnTab === tab ? places.get(tab)?.key : null);
   const place = places.get(tab);
@@ -96,23 +98,31 @@ export function usePhoneListPosition(outlet, tab, place, ready, options) {
   return save;
 }
 
-// A separate, non-interactive preview. A previous response never enters
-// the live list, composer, booking form or any other action handler.
-export function PhoneListPreview({ place, children, status, fallbackName = "Conversation" }) {
-  if (!place) return children;
-  const { date } = place.options;
+// Remembers a list that came from the server, for the next time its tab opens.
+export function useKeepLastList(key, list, fresh) {
+  useEffect(() => { if (fresh) keepLastList(key, list); }, [key, list, fresh]);
+}
+
+const stopTap = (event) => { event.preventDefault(); event.stopPropagation(); };
+// A long press or a key opens a menu without a click. The page still scrolls and Tab still moves.
+const stopPress = (event) => event.stopPropagation();
+const LOCKED = {
+  onClickCapture: stopTap, onContextMenuCapture: stopTap,
+  onPointerDownCapture: stopPress, onTouchStartCapture: stopPress, onKeyDownCapture: stopPress,
+};
+
+// The last list, readable at once. Nothing in it can be tapped until the server
+// has answered: an old row must never move a visit, text a customer or open a record.
+// The wrapper is always there, so the rows stay in place when the fresh ones arrive.
+// The word sits beside the page title, so no row moves. `noted`: the list says it itself.
+export function HoldUntilFresh({ held, noted = false, children }) {
+  const title = held && !noted && document.getElementById("admin-mobile-title-status");
   return (
-    <section aria-busy="true" className="rounded-md border border-hairline border-zinc-200 bg-white px-4 py-3">
-      <div role="status" className="mb-1 text-14 font-medium text-ink-secondary">
-        {status || (date ? `Updating schedule for ${formatETDateOnly(date, { weekday: "short", month: "short", day: "numeric" })}…` : "Updating conversations…")}
-      </div>
-      {place.rows.map(({ id, name, detail }) => (
-        <div key={id} className="flex items-center justify-between gap-2 border-t border-zinc-200 py-4">
-          <div className="truncate text-16 font-medium text-ink-primary">{name || fallbackName}</div>
-          <div className="max-w-[55%] text-right text-14 text-ink-secondary">{detail}</div>
-        </div>
-      ))}
-    </section>
+    <fieldset disabled={held} aria-busy={held || undefined} data-held={held || undefined}
+      {...(held ? LOCKED : null)} className="phone-list-hold m-0 min-w-0 border-0 p-0">
+      {title && createPortal("Updating…", title)}
+      {children}
+    </fieldset>
   );
 }
 
@@ -133,24 +143,4 @@ export function PhoneListLoading({ children }) {
       </div>
     </div>
   );
-}
-
-// Keep a few label-only previews while the phone day board is mounted.
-// The day feed remains the sole source for editing or contacting a stop.
-export function useRecentDays({ outlet, date, ready, getRows, offlineSnapshotAt, services }) {
-  const days = useRef(new Map());
-  const scope = outlet?.phoneLists ? currentScope(outlet.user) : null;
-  useLayoutEffect(() => {
-    if (!scope) {
-      days.current.clear();
-      return;
-    }
-    if (!ready || offlineSnapshotAt) return;
-    const recent = days.current;
-    recent.delete(date);
-    recent.set(date, { scope, until: Date.now() + lifetime, options: { date }, rows: getRows(services) });
-    if (recent.size > 4) recent.delete(recent.keys().next().value);
-  }, [scope, date, ready, getRows, offlineSnapshotAt, services]);
-  const day = days.current.get(date);
-  return scope && day?.scope === scope && Date.now() < day.until ? day : null;
 }

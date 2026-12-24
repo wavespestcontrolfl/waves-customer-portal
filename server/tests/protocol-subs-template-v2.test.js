@@ -247,7 +247,8 @@ describe('approved generic names on protocol cards (brand names unchanged)', () 
   test('lawn-protocol-v13.json keeps exact catalog names before em-dash and shows approved generics identically across all 3 tracks', () => {
     for (const track of ['st_augustine', 'bermuda', 'zoysia']) {
       expect(lawnV13[track].notes.join(' ')).toMatch(/Atticus Sertay/);
-      expect(lawnV13[track].notes.join(' ')).toMatch(/Atticus Vendra II/);
+      // Vendra II's label has no St. Augustine use (owner 2026-12-24): beds only.
+      expect(lawnV13[track].notes.join(' ')).toMatch(/Fusilade II \(no generic: Vendra II is for landscape beds only\)/);
       expect(lawnV13[track].notes.join(' ')).toMatch(/Myclobutanil 20EW T&O/);
       expect(lawnV13[track].notes.join(' ')).toMatch(/Quali-Pro Prodiamine 4L/);
       for (const visit of lawnV13[track].visits) {

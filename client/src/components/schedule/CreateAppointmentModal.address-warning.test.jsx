@@ -317,7 +317,28 @@ function expectBackgroundRefresh({ onCreated, onChange, scheduledDate, id }) {
   expect(onChange).toHaveBeenCalledWith(appointment, { background: true });
 }
 
+// What the server answers for the selected address (address_notice).
+const notice = (message, cardId = 'card-a', callId = 'call-a') => ({
+  kind: 'differs', heading: 'Two different addresses', message, cardId, callId,
+});
+
 describe('useAddressAskLookup', () => {
+  it('asks again when another saved home is picked, and drops the first answer', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce({ address_notice: notice('first home') })
+      .mockResolvedValueOnce({ address_notice: null });
+    const { result, rerender } = renderHook(
+      ({ propertyId }) => useAddressAskLookup({ customerId: 'customer-a', propertyId }, fetcher),
+      { initialProps: { propertyId: 'home-1' } },
+    );
+    await waitFor(() => expect(result.current.addressAsk?.message).toBe('first home'));
+    rerender({ propertyId: 'home-2' });
+    expect(result.current).toMatchObject({ addressAsk: null, addressAskPending: true });
+    await waitFor(() => expect(result.current.addressAskPending).toBe(false));
+    expect(result.current.addressAsk).toBeNull();
+    expect(fetcher.mock.calls.map(([path]) => new URLSearchParams(path.split('?')[1]).get('property_id'))).toEqual(['home-1', 'home-2']);
+  });
+
   it('stays pending across a customer switch and ignores the first customer response', async () => {
     const first = deferred();
     const second = deferred();
@@ -325,7 +346,7 @@ describe('useAddressAskLookup', () => {
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise);
     const { result, rerender } = renderHook(
-      ({ customerId }) => useAddressAskLookup(customerId, fetcher),
+      ({ customerId }) => useAddressAskLookup({ customerId }, fetcher),
       { initialProps: { customerId: 'customer-a' } },
     );
 
@@ -339,23 +360,23 @@ describe('useAddressAskLookup', () => {
     expect(fetcher).toHaveBeenCalledWith(expect.stringContaining('customer-b'), { signal: expect.any(AbortSignal) });
 
     await act(async () => {
-      first.resolve({ items: [{ reason_code: 'address_unverified', payload: { address_as_heard: 'old address' } }] });
+      first.resolve({ address_notice: notice('old address') });
       await first.promise;
     });
     expect(result.current).toMatchObject({ addressAsk: null, addressAskPending: true });
 
     await act(async () => {
-      second.resolve({ items: [{ reason_code: 'on_file_proof_customer_mismatch' }] });
+      second.resolve({ address_notice: notice('second customer') });
       await second.promise;
     });
     await waitFor(() => expect(result.current.addressAskPending).toBe(false));
-    expect(result.current.addressAsk?.reason).toContain('different customer');
+    expect(result.current.addressAsk?.message).toBe('second customer');
   });
 
   it('settles fail-open when the lookup fails', async () => {
     const request = deferred();
     const fetcher = vi.fn(() => request.promise);
-    const { result } = renderHook(() => useAddressAskLookup('customer-a', fetcher));
+    const { result } = renderHook(() => useAddressAskLookup({ customerId: 'customer-a' }, fetcher));
 
     expect(result.current.addressAskPending).toBe(true);
     await act(async () => {
@@ -371,7 +392,7 @@ describe('useAddressAskLookup', () => {
     vi.useFakeTimers();
     const request = deferred();
     const fetcher = vi.fn(() => request.promise);
-    const { result } = renderHook(() => useAddressAskLookup('customer-a', fetcher));
+    const { result } = renderHook(() => useAddressAskLookup({ customerId: 'customer-a' }, fetcher));
     const signal = fetcher.mock.calls[0][1].signal;
 
     expect(result.current.addressAskPending).toBe(true);
@@ -386,7 +407,7 @@ describe('useAddressAskLookup', () => {
     });
 
     await act(async () => {
-      request.resolve({ items: [{ reason_code: 'address_unverified' }] });
+      request.resolve({ address_notice: notice('late') });
       await request.promise;
     });
     expect(result.current).toMatchObject({
@@ -401,7 +422,7 @@ describe('useAddressAskLookup', () => {
     const timeoutMs = 100;
     const fetcher = vi.fn(() => new Promise(() => {}));
     const { result, rerender } = renderHook(
-      ({ customerId }) => useAddressAskLookup(customerId, fetcher, timeoutMs),
+      ({ customerId }) => useAddressAskLookup({ customerId }, fetcher, timeoutMs),
       { initialProps: { customerId: 'customer-a' } },
     );
     const firstSignal = fetcher.mock.calls[0][1].signal;
@@ -422,7 +443,7 @@ describe('useAddressAskLookup', () => {
 
   it('aborts an in-flight lookup when the component unmounts', () => {
     const fetcher = vi.fn(() => new Promise(() => {}));
-    const { unmount } = renderHook(() => useAddressAskLookup('customer-a', fetcher));
+    const { unmount } = renderHook(() => useAddressAskLookup({ customerId: 'customer-a' }, fetcher));
     const signal = fetcher.mock.calls[0][1].signal;
 
     expect(signal.aborted).toBe(false);
@@ -432,17 +453,6 @@ describe('useAddressAskLookup', () => {
 });
 
 describe('submission-time address review', () => {
-  const notice = (heard, cardId = 'card-a', callId = 'call-a') => ({
-    cardId,
-    callId,
-    unitOnly: false,
-    readbackOnly: false,
-    reason: 'the address from the call did not validate',
-    heard,
-    building: null,
-    candidates: [],
-  });
-
   it('holds when a card is filed after the initial lookup', async () => {
     const request = deferred();
     const check = recheckAddressAskAtSubmit({
@@ -452,13 +462,11 @@ describe('submission-time address review', () => {
       timeoutMs: 100,
     });
 
-    request.resolve({
-      items: [{ reason_code: 'address_unverified', payload: { address_as_heard: 'new evidence' } }],
-    });
+    request.resolve({ address_notice: notice('new evidence') });
     await expect(check).resolves.toMatchObject({
       status: 'ready',
       changed: true,
-      notice: { heard: 'new evidence' },
+      notice: { message: 'new evidence' },
     });
   });
 
@@ -466,16 +474,12 @@ describe('submission-time address review', () => {
     const changed = await recheckAddressAskAtSubmit({
       customerId: 'customer-a',
       seenNotice: notice('old evidence'),
-      fetcher: async () => ({
-        items: [{ reason_code: 'address_unverified', payload: { address_as_heard: 'new evidence' } }],
-      }),
+      fetcher: async () => ({ address_notice: notice('new evidence') }),
     });
     const same = await recheckAddressAskAtSubmit({
       customerId: 'customer-a',
       seenNotice: changed.notice,
-      fetcher: async () => ({
-        items: [{ reason_code: 'address_unverified', payload: { address_as_heard: 'new evidence' } }],
-      }),
+      fetcher: async () => ({ address_notice: notice('new evidence') }),
     });
 
     expect(changed.changed).toBe(true);
@@ -493,20 +497,13 @@ describe('submission-time address review', () => {
     const result = await recheckAddressAskAtSubmit({
       customerId: 'customer-a',
       seenNotice: notice('same evidence', seenCardId, seenCallId),
-      fetcher: async () => ({
-        items: [{
-          id: freshCardId,
-          call_log_id: freshCallId,
-          reason_code: 'address_unverified',
-          payload: { address_as_heard: 'same evidence' },
-        }],
-      }),
+      fetcher: async () => ({ address_notice: notice('same evidence', freshCardId, freshCallId) }),
     });
 
     expect(result).toMatchObject({
       status: 'ready',
       changed,
-      notice: { cardId: freshCardId, callId: freshCallId, heard: 'same evidence' },
+      notice: { cardId: freshCardId, callId: freshCallId, message: 'same evidence' },
     });
   });
 
@@ -514,7 +511,7 @@ describe('submission-time address review', () => {
     await expect(recheckAddressAskAtSubmit({
       customerId: 'customer-a',
       seenNotice: notice('previous evidence'),
-      fetcher: async () => ({ items: [] }),
+      fetcher: async () => ({ items: [], address_notice: null }),
     })).resolves.toMatchObject({ status: 'ready', changed: true, notice: null });
   });
 
@@ -549,7 +546,7 @@ describe('submission-time address review', () => {
 
     controller.abort();
     await expect(check).resolves.toMatchObject({ status: 'cancelled', changed: false, notice: null });
-    request.resolve({ items: [{ reason_code: 'address_unverified' }] });
+    request.resolve({ address_notice: notice('late') });
     await request.promise;
   });
 });

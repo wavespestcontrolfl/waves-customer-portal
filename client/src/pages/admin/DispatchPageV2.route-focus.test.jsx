@@ -207,14 +207,15 @@ describe('DispatchPageV2 RouteFocus integration', () => {
 
 
 describe('Today on an office phone', () => {
-  it.each(['admin', 'technician'])('shows the first scheduled visit once for %s, its safety warning showing and its other notes one tap away', async (role) => {
+  it.each(['admin', 'technician'])('shows the first scheduled visit once for %s, its warning and notes one tap away', async (role) => {
     appointments = [LATER, NEXT];
     renderPage({ role });
     const hero = within(await screen.findByTestId('route-focus'));
     expect(hero.getByText('Jordan Brooks')).toBeVisible();
-    expect(hero.getByText('No spray near the pond.')).toBeVisible();
-    expect(hero.queryByText('Dog in backyard. Use the front door.')).toBeNull();
+    const notes = ['No spray near the pond.', 'Dog in backyard. Use the front door.'];
+    notes.forEach((text) => expect(hero.queryByText(text)).toBeNull());
     fireEvent.click(hero.getByRole('button', { name: 'Show more' }));
+    expect(hero.getByText('No spray near the pond.')).toBeVisible();
     expect(hero.getByText('Dog in backyard. Use the front door.')).toBeVisible();
     expect(Array.from(document.querySelectorAll('[data-place-id]'), (el) => el.dataset.placeId)).toEqual(['visit-2']);
     expect(statusWrites()).toEqual([]);

@@ -5068,14 +5068,13 @@ postgres('visit completion packet records on PostgreSQL', () => {
     }
   });
 
-  test.each(['profile', 'Auto Pay', 'turf profile', 'Pest Pressure table', 'Pest Pressure config', 'customer snapshot'])
+  test.each(['profile', 'Auto Pay', 'turf profile', 'activity rating settings', 'customer snapshot'])
   ('a packet records every member after a recoverable %s read failure', async (helper) => {
     const matches = {
       profile: (query) => query.sql.includes('information_schema.tables') && query.bindings.includes('service_completion_profiles'),
       'Auto Pay': (query) => query.sql.includes('from "payment_methods"'),
       'turf profile': (query) => query.sql.includes('from "customer_turf_profiles"'),
-      'Pest Pressure table': (query) => query.sql.includes('information_schema.tables') && query.bindings.includes('pest_pressure_configs'),
-      'Pest Pressure config': (query) => query.sql.includes('from "pest_pressure_configs"'),
+      'activity rating settings': (query) => query.sql.includes('from "pest_pressure_configs"'),
       'customer snapshot': (query) => query.sql.startsWith('select "waveguard_tier", "monthly_rate"'),
     };
     await withReadFailure(matches[helper], async (database) => {

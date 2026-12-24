@@ -2428,10 +2428,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "aPRKBdt4chOcu_3Uzd-O8d4RyGXC-TzhKadTAmGhuS8",
+      "reviewedFingerprint": "Ms8sarLFBzfKphifRn1fyrYoQa-vGGX9ihGR74_sNtY",
       "exception": {
         "review": "PR #4469 round3, 2026-09-12; focused initial/submit lookup tests and synthetic desktop/mobile submit-recheck checks",
-        "reason": "Read-only selected-customer address-confirmation triage GET shared by initial warning load and a fresh pre-submit check. The server-side filter limits the response to address-confirmation reasons before ordering/limit; failures and a ten-second timeout remain fail-open. A changed notice stops the current submit for operator review and performs no write. No Intelligence Bar parity is claimed."
+        "reason": "Read-only selected-customer address-confirmation triage GET shared by initial warning load and a fresh pre-submit check. The server-side filter limits the response to address-confirmation reasons before ordering/limit; failures and a ten-second timeout remain fail-open. A changed notice stops the current submit for operator review and performs no write. The server now also answers address_notice for the selected saved home (services/address-ask-notice.js, 2026-12-24). No Intelligence Bar parity is claimed."
       }
     },
     {
@@ -14096,10 +14096,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "1YMGp_OL42zDeoywXv0ZRQKifA9NiZBeDG0oGWPmkJQ",
+      "reviewedFingerprint": "f04a8DG4sGvUW8JEpUPPAiOROX08fFId68RgWQ059dM",
       "exception": {
         "review": "PR #4469 round3, 2026-09-12; address-notice ranking tests and synthetic warning checks",
-        "reason": "Existing read-only estimate address-warning GET adds the server-side address_confirmation filter so unrelated triage volume cannot push relevant cards past the response limit. The endpoint, customer input, admin permission and advisory rendering are unchanged; the request has no write or side effect. No Intelligence Bar parity is claimed."
+        "reason": "Existing read-only estimate address-warning GET adds the server-side address_confirmation filter so unrelated triage volume cannot push relevant cards past the response limit. The request sends the address typed on the estimate and shows the server's address_notice (services/address-ask-notice.js, 2026-12-24); it has no write or side effect. No Intelligence Bar parity is claimed."
       }
     },
     {
@@ -26340,12 +26340,29 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "wZaTFfOjC26n6EnQeQKUm4ch-duF1ag_aEa8rbkiGIU",
-      "status": "reviewed_unmapped",
+      "status": "partially_verified",
       "reviewedFingerprint": "1m8KPB272XgDDb4FiV0a2A3jIrY4IB20A6EgYTvuoHU",
-      "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#finance; PR #4324 focused tests and synthetic browser workflow evidence",
-        "reason": "The request/export call has an identical normalized AST to main 82c09751c; only source formatting changed during the shared-control migration. Endpoints, methods and payloads are unchanged. Intelligence Bar parity remains unverified."
-      }
+      "tools": [
+        "enter_expense"
+      ],
+      "domainOperation": "POST /admin/tax/expenses handler in routes/admin-tax.js, run in process through createExpenseFromBar",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_ENTER_EXPENSE, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. Every field, the category, the deductible amount and look-alike expenses are pinned and derived again at Confirm.",
+      "inputsAndEffects": "description, amount and expense_date; optional vendor, category and paid_by. Saves one expense row. Sends nothing.",
+      "review": "Owner 2026-12-24. The saved request and its handler are unchanged; the category the server would pick while saving is picked for the card instead.",
+      "verifiedScopes": [
+        "administrator: record one paid expense"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "future-dated expenses and the payroll, depreciation and home office categories",
+          "reason": "Refused: an expense is entered once paid, and the books work those categories out themselves."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-enter-expense.test.js",
+        "server/tests/intelligence-bar-enter-expense-postgres.test.js"
+      ]
     },
     {
       "id": "9e2af2d33e9cbbe3f32b991a",
@@ -39395,12 +39412,29 @@
       },
       "baselineFingerprint": "TeujYYiQEWbE3Jg45R0o2JmP8_2pR8eRhhRFwmkJhk0",
       "baselineSource": "481ad658f88d4cf53d1c9d6c16b0a0f44bb99989",
-      "status": "reviewed_exception",
+      "status": "partially_verified",
       "reviewedFingerprint": "OpGvUGFhERvt0uqLr01E1wbx5rUt18pLYLv4qk5HtI4",
-      "exception": {
-        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js.",
-        "reason": "Staff click-to-call through the existing /admin/communications/call bridge; the only change is that the request now carries a soft customerIdHint so the call links to that customer, when the number is theirs, and presents their home line under GATE_HOME_LINE. Existing reviewed staff workflow; not a new calling capability."
-      }
+      "tools": [
+        "place_call"
+      ],
+      "domainOperation": "routes/admin-communications.js callHandler, the function behind POST /admin/communications/call, through placeCallFromAlert",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_PLACE_CALL, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The person, the number, the staff phone that rings and any live call are pinned and derived again at Confirm.",
+      "inputsAndEffects": "customer_id or lead_id, and phone for another number saved on the customer. Rings the staff phone; the customer is dialed on press 1. If voicemail answers, the existing voicemail text can go out.",
+      "review": "Owner 2026-12-24. Replaces the PR #5614 exception for this button: the request still carries the soft customerIdHint and the handler picks the caller ID.",
+      "verifiedScopes": [
+        "administrator: call one customer or lead at a number saved on their record"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "numbers not saved on a record, and calling back a voicemail or a promised callback",
+          "reason": "Refused, or not offered; those are called from the Calls page, which closes the callback."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-place-call.test.js",
+        "server/tests/admin-communications-call.test.js"
+      ]
     },
     {
       "id": "ea9a76e2b3f400a959de2800",

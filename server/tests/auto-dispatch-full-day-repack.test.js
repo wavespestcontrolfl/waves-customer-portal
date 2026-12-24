@@ -1359,7 +1359,7 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
       updates: { window_start: '08:00' },
       occupancyGateEnd: '09:00',
       excludeServiceIds: ['svc-repack-1'],
-      occupancyClash: [{ id: 'other-1', technician_id: 't1', visit_id: null }],
+      occupancyClash: [{ id: 'other-1', technician_id: 't1', customer_id: 'cust-1', visit_id: null }],
       sharedHourAllowed: true,
       coVisitSameHourAllowed: false,
       initiatedBy: 'auto_dispatch',
@@ -1367,6 +1367,13 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
     });
     expect(deferred).toEqual({ blocked: false, cleared: true, routeOrder: null });
     expect(verifySpy).not.toHaveBeenCalled();
+
+    // Another customer's hour is taken, deferred check or not (owner 2026-12-24)
+    expect(await SmartRebooker.resolveSharedArrivalRebookerClash({
+      trx: fakeTrx, service: baseService, serviceId: 'svc-repack-1', keptTechId: 't1', newDateStr: '2026-12-26', updates: { window_start: '08:00' },
+      occupancyGateEnd: '09:00', excludeServiceIds: ['svc-repack-1'], occupancyClash: [{ id: 'other-1', technician_id: 't1', customer_id: 'cust-2', visit_id: null }],
+      sharedHourAllowed: true, coVisitSameHourAllowed: false, initiatedBy: 'auto_dispatch', deferSharedArrivalCheckToCaller: true,
+    })).toEqual({ blocked: false, cleared: false, routeOrder: null });
 
     // Hard conflict (other technician / interview) is NEVER deferred
     const hardConflict = await SmartRebooker.resolveSharedArrivalRebookerClash({
@@ -1416,7 +1423,7 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
       updates: { window_start: '08:00' },
       occupancyGateEnd: '09:00',
       excludeServiceIds: ['svc-repack-1'],
-      occupancyClash: [{ id: 'other-1', technician_id: 't1', visit_id: null }],
+      occupancyClash: [{ id: 'other-1', technician_id: 't1', customer_id: 'cust-1', visit_id: null }],
       sharedHourAllowed: true,
       coVisitSameHourAllowed: false,
       initiatedBy: 'customer_self_serve',
@@ -1503,7 +1510,7 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
         created_at: '2026-12-01T00:00:00Z', lat: 27.495, lng: -82.574,
       };
       const stopB = {
-        id: 'b-south', technician_id: 't1', customer_id: 'c2', scheduled_date: '2026-12-26',
+        id: 'b-south', technician_id: 't1', customer_id: 'c1', scheduled_date: '2026-12-26',
         window_start: '16:00:00', window_end: '17:00:00', status: 'confirmed',
         service_type: 'Quarterly Pest Control Service', estimated_duration_minutes: 60,
         created_at: '2026-12-01T01:00:00Z', lat: 27.450, lng: -82.574,
@@ -1517,13 +1524,13 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
 
       const deps = {
         occupancyExcludeStatuses: ['cancelled', 'completed'],
-        findConflicts: jest.fn(async () => [{ id: 'b-south', technician_id: 't1', visit_id: null }]),
+        findConflicts: jest.fn(async () => [{ id: 'b-south', technician_id: 't1', customer_id: 'c1', visit_id: null }]),
         loadDayRows: jest.fn(async () => [stopA, stopB]),
       };
       const baseArgs = {
         dateStr: '2026-12-26',
         techId: 't1',
-        written: [{ id: 'a-near', start: '16:00', end: '17:00' }],
+        written: [{ id: 'a-near', customer_id: 'c1', start: '16:00', end: '17:00' }],
         route: { order: ['b-south', 'a-near'] },
         fresh: { origin, blocks: [], returnByMin: tightCutoff },
         env: { departureMin: 480 },

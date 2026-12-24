@@ -141,6 +141,17 @@ describeDb('SiteOne price watch through PostgreSQL', () => {
     }
   });
 
+  test('the reader names a single listing twice: a pack we buy by that name is still found, 1.6 oz is not 16 oz', async () => {
+    const pack = 'Quillmark Gel 16 oz. 2-Pack';
+    await invoice('200000006-001', '2026-12-16', [[pack, 1, 70], ['Quillmark Paste 1.6 oz. Tube', 1, 20]]);
+    try {
+      await read({ 'QG-2': { ...found(pack, 77), sizeText: pack }, 'QP-16': found('Quillmark Paste 16 oz. Tube', 25) });
+      expect((await watch()).wentUp.map((l) => [l.itemNumber, l.up.last])).toEqual([['QG-2', 7]]);
+    } finally {
+      await removeInvoice('200000006-001');
+    }
+  });
+
   test('a sheet price of another size under the same item number is not compared', async () => {
     const sheet = (number, title) => saveBid({ number, createdOn: '2026-12-02', expiresOn: '2027-01-02', lines: [line(1, 'ZX-1', title, 55)] }, { conn: knex });
     await read({ 'ZX-1': found(ZORVEX, 64) });
@@ -171,7 +182,7 @@ describeDb('SiteOne price watch through PostgreSQL', () => {
 
   test('an item without a catalog product is matched by the name on the invoice', async () => {
     await read({ 'QM-9': found(`${QUILL} (QGCY)`, 22) });
-    expect((await watch()).wentUp[0]).toMatchObject({ itemNumber: 'QM-9', last: { price: 20, on: '2026-12-10' }, up: { last: 2 }, yearlyCost: 8 });
+    expect((await watch()).wentUp[0]).toMatchObject({ itemNumber: 'QM-9', key: expect.stringMatching(/^title:/), last: { price: 20, on: '2026-12-10' }, up: { last: 2 }, yearlyCost: 8 });
   });
 
   test('a case price, a price that did not move and an old reading are not a rise', async () => {

@@ -2,11 +2,10 @@
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
+import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
+import { BarList } from "../../components/dashboard/chartPrimitives";
 import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
 import {
-  Award,
-  CalendarDays,
   CheckCircle2,
   Download,
   RefreshCw,
@@ -148,23 +147,6 @@ function Stars({ count, size = 16 }) {
 }
 
 // --- Stat Card ---
-function StatCard({ label, value, sub, color }) {
-  return (
-    <Card className="min-w-[150px] flex-1 p-5">
-      {" "}
-      <div className="text-ink-secondary text-ui-body mb-[8px]">
-        {label}
-      </div>{" "}
-      <div className={`text-[28px] font-medium${color ? ` ${color}` : ""}`}>
-        {value}
-      </div>
-      {sub && (
-        <div className="text-ink-secondary text-ui-body mt-[4px]">{sub}</div>
-      )}
-    </Card>
-  );
-}
-
 // --- Star Breakdown Bar ---
 function BreakdownBar({ star, count, max }) {
   const pct = max > 0 ? (count / max) * 100 : 0;
@@ -224,7 +206,7 @@ function LocationCard({ loc, breakdown, onRequestReview }) {
           variant="primary"
           className="flex-[1]"
         >
-          Request Review
+          Copy
         </Button>
         {loc.reviewUrl && (
           <a
@@ -250,7 +232,7 @@ function autoReplyLabel(a) {
     case "queued":
       return "Auto-reply queued";
     case "drafted":
-      return "Shadow draft";
+      return "Draft ready";
     case "posted":
       return "Auto-replied";
     case "parked":
@@ -259,13 +241,13 @@ function autoReplyLabel(a) {
         : a.reason === "unrated"
           ? "Needs you (unrated)"
           : a.reason === "low_rating_requested"
-            ? "Needs you (low rating — draft you asked for)"
+            ? "Needs you (low rating, draft you asked for)"
             : a.reason === "unrated_requested"
-              ? "Needs you (unrated — draft you asked for)"
+              ? "Needs you (unrated, draft you asked for)"
               : a.reason === "below_threshold"
                 ? "Needs you (below auto-post threshold)"
                 : a.reason === "agent_ops_draft"
-                  ? "Needs you (Agent Ops draft — Post now re-checks it)"
+                  ? "Needs you (Agent Ops draft: Post now re-checks it)"
                   : "Needs you";
     case "failed":
       return "Auto-reply retrying";
@@ -362,8 +344,8 @@ function autoReplyStatusNote(autoReply) {
     : "";
   if (autoReply.status === "parked") {
     return autoReply.reason === "persist_failed"
-      ? "This reply is LIVE on Google but was not recorded here — confirm it after the next sync, or post / rewrite it."
-      : "Google did not answer in time — this reply MAY be live. Check the review after the next sync, or post / rewrite it.";
+      ? "This reply is LIVE on Google but was not recorded here. Confirm it after the next sync, or post / rewrite it."
+      : "Google did not answer in time: this reply MAY be live. Check the review after the next sync, or post / rewrite it.";
   }
   if (autoReply.status === "failed") {
     const reasonBit = autoReply.reason
@@ -404,7 +386,7 @@ function ReviewAutoReplyPanel({
   const postNowLabel = autoBusy ? "Working..." : "Post now";
   const postNowTitle = hasVisibleDraft
     ? "Post to Google now (skips the delay and shadow mode)"
-    : "No draft text is ready to preview — wait for a draft or write a reply below";
+    : "No draft text is ready to preview: wait for a draft or write a reply below";
   const postNow = { key: "post", label: postNowLabel, title: postNowTitle, onClick: onRequestPostNow, disabled: postNowDisabled };
   // The server refuses Skip until the next sync settles such a park, so it is not offered.
   const skipAuto = !isReconcilePark(autoReply) && {
@@ -426,7 +408,7 @@ function ReviewAutoReplyPanel({
         </div>{" "}
         {review.draftStale && (
           <div className="mt-[6px] text-ui-body">
-            This draft was written before the reviewer changed the review — read
+            This draft was written before the reviewer changed the review: read
             the current review and edit it before posting.
           </div>
         )}
@@ -672,7 +654,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
   };
   const handleCopyReply = () => {
     if (!navigator.clipboard?.writeText) {
-      setCardError("Clipboard unavailable — copy the text manually.");
+      setCardError("Clipboard unavailable: copy the text manually.");
       return;
     }
     navigator.clipboard
@@ -683,7 +665,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
         copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
       })
       .catch(() => {
-        setCardError("Could not copy to clipboard — copy the text manually.");
+        setCardError("Could not copy to clipboard: copy the text manually.");
       });
   };
   const canRetract = Boolean(
@@ -698,24 +680,24 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
       {/* Header */}
       <div className="flex justify-between items-start mb-[8px] flex-wrap gap-[8px]">
         {" "}
-        <div className="flex items-center gap-[10px]">
+        <div className="flex min-w-0 flex-1 items-center gap-[10px]">
           {review.reviewerPhoto ? (
             <img
               src={review.reviewerPhoto}
               alt=""
-              className="w-[36px] h-[36px] rounded-sm"
+              className="w-[36px] h-[36px] shrink-0 rounded-sm"
             />
           ) : (
-            <div className="w-[36px] h-[36px] rounded-sm flex items-center justify-center text-ui-body font-medium text-ink-secondary">
+            <div className="w-[36px] h-[36px] shrink-0 rounded-sm flex items-center justify-center text-ui-body font-medium text-ink-secondary">
               {(review.reviewerName || "?")[0]}
             </div>
           )}
-          <div>
+          <div className="min-w-0 break-words">
             {" "}
             <div className="text-ui-body font-medium text-zinc-900">
               {review.reviewerName}
             </div>{" "}
-            <div className="flex items-center gap-[8px] mt-[2px]">
+            <div className="flex flex-wrap items-center gap-x-[8px] gap-y-[4px] mt-[2px]">
               {" "}
               <Stars count={review.starRating} size={14} />{" "}
               <Badge tone="neutral">
@@ -728,7 +710,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                     review.missingSince,
                   ).toLocaleDateString("en-US", {
                     timeZone: "America/New_York",
-                  })}. The full text is retained here as evidence for a missing-reviews support case.`}
+                  })}`}
                 >
                   Removed from Google
                 </Badge>
@@ -744,19 +726,19 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
             </div>{" "}
           </div>{" "}
         </div>{" "}
-        <div className="text-ui-body text-ink-secondary">
+        <div className="text-ui-body text-ink-secondary shrink-0">
           {timeAgo(review.reviewCreatedAt)}
         </div>{" "}
       </div>
       {/* Review text */}
       {review.reviewText && (
-        <div className="text-ui-body text-zinc-900">{review.reviewText}</div>
+        <div className="text-ui-body text-zinc-900 break-words">{review.reviewText}</div>
       )}
 
       {/* Matched customer */}
       {review.matchedCustomer && (
         <div className="text-ui-body text-zinc-900 mb-[12px]">
-          Matched: {review.matchedCustomer.name} — {review.matchedCustomer.tier}
+          Matched: {[review.matchedCustomer.name, review.matchedCustomer.tier].filter(Boolean).join(", ")}
         </div>
       )}
 
@@ -768,12 +750,6 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
             className="text-alert-fg text-ui-body mb-[8px] rounded-md border-hairline border-zinc-200 p-[10px]"
           >
             {cardError}
-          </div>
-        )}
-        {review.missingSince && (
-          <div className="text-ui-body text-ink-secondary mb-[8px]">
-            Removed from Google — replying is disabled. The review is retained
-            here as evidence for a missing-reviews support case.
           </div>
         )}
         <ReviewAutoReplyPanel
@@ -1084,25 +1060,8 @@ function applyCapPolicy(dashboard, setCapPolicy, setCapReadFailed) {
 }
 function payoutStatusLabel(p) {
   if (p.status === "paid") return "Paid";
-  return p.overMonthlyCap ? "Over monthly cap — not paid" : "Pending";
+  return p.overMonthlyCap ? "Over monthly cap: not paid" : "Pending";
 }
-function PolicyInfoCard({ Icon, label, value, sub, color }) {
-  return (
-    <Card className="p-[14px] grid grid-cols-[20px_minmax(0,1fr)] items-start gap-[10px]">
-      <Icon size={18} className={`mt-[1px]${color ? ` ${color}` : ""}`} />
-      <div className="min-w-[0px]">
-        <div className="text-ui-body font-medium text-ink-secondary mb-[4px]">
-          {label}
-        </div>
-        <div className="text-ui-body font-medium text-zinc-900">{value}</div>
-        {sub && (
-          <div className="text-ui-body text-ink-secondary mt-[5px]">{sub}</div>
-        )}
-      </div>
-    </Card>
-  );
-}
-
 // One customer row in the attribution repair panel — used by both the
 // click-correlated "likely reviewers" list (with a badge) and the plain
 // name/phone/address search results.
@@ -1127,6 +1086,13 @@ const NO_VISIT_CONFIRM_REASONS = new Set([
   "name_match_pause",
   "name_match_household",
 ]);
+
+// What an unmatched review still needs, in plain words.
+const QUEUE_REASON_WORDS = {
+  missing_customer: "No customer matched",
+  missing_technician: "No technician matched",
+  click_auto_confirm: "Matched by a review link tap",
+};
 
 function nameMatchReasonText(review) {
   const name = review.suggestedCustomerName || "a customer";
@@ -1270,6 +1236,7 @@ function RepairCandidateCard({
   );
 }
 const PAYOUT_LEDGER_INITIAL_LIMIT = 50;
+const countOf = (n, one, many = `${one}s`) => `${n || 0} ${Number(n) === 1 ? one : many}`;
 
 function PayoutLedgerCard({
   payouts,
@@ -1280,7 +1247,6 @@ function PayoutLedgerCard({
   onToggleShowAll,
   onRequestMarkPaid,
 }) {
-  const hasMoreRows = payouts.length > PAYOUT_LEDGER_INITIAL_LIMIT;
   const visiblePayouts = showAllPayouts
     ? payouts
     : payouts.slice(0, PAYOUT_LEDGER_INITIAL_LIMIT);
@@ -1289,7 +1255,7 @@ function PayoutLedgerCard({
     <Card className="p-[16px]">
       <div className="flex justify-between items-center gap-[10px] mb-[12px] flex-wrap">
         <div className="text-ui-body font-medium text-zinc-900">
-          Payout Ledger
+          Payouts
         </div>
         <Button
           onClick={onRequestMarkPaid}
@@ -1301,32 +1267,24 @@ function PayoutLedgerCard({
         </Button>
       </div>
 
-      {hasMoreRows && (
+      {hiddenCount > 0 && (
         <div className="flex justify-between items-center gap-[8px] flex-wrap rounded-md border-hairline border-zinc-200 p-[10px] mb-[10px] text-ui-body text-ink-secondary">
           <span>
             Showing {visiblePayouts.length} of {payouts.length} payouts.
-            {hiddenCount > 0 && pendingCount > 0
+            {pendingCount > 0
               ? ` Mark Pending Paid includes all ${pendingCount} pending (${money(pendingTotalCents)}).`
               : ""}
           </span>
-          <Button onClick={onToggleShowAll} variant="ghost">
-            {showAllPayouts
-              ? `Show first ${PAYOUT_LEDGER_INITIAL_LIMIT}`
-              : `Show all ${payouts.length}`}
-          </Button>
+          <Button onClick={onToggleShowAll}>Load</Button>
         </div>
       )}
 
-      {payouts.length === 0 ? (
-        <div className="text-ink-secondary text-ui-body">
-          No payout rows in this period.
-        </div>
-      ) : (
+      {payouts.length > 0 && (
         <div className="grid gap-[8px]">
           {visiblePayouts.map((p) => (
             <Card
               key={p.id}
-              className="grid grid-cols-1 md:grid-cols-[1fr_auto_auto] gap-1.5 md:gap-3 items-center px-3 py-2.5"
+              className="grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[1fr_auto_auto] gap-1.5 md:gap-3 items-center px-3 py-2.5"
             >
               <div>
                 <div className="text-ui-body font-medium text-zinc-900">
@@ -1335,15 +1293,14 @@ function PayoutLedgerCard({
                 <div className="text-ui-body text-ink-secondary mt-[2px]">
                   {[
                     p.customerName,
-                    p.source?.replace("_", " "),
                     fmtShortDate(p.earnedAt),
                   ]
                     .filter(Boolean)
                     .join(" | ")}
                 </div>
               </div>
-              <div className="text-ui-body font-medium">
-                {/* The summary calls unpaid bonuses "Pending Payroll";
+              <div className="order-last col-span-2 text-ui-body font-medium md:order-none md:col-span-1">
+                {/* The summary calls unpaid bonuses "Pending";
                     keep the ledger vocab aligned (status is 'earned'). */}
                 {payoutStatusLabel(p)}
               </div>
@@ -1627,24 +1584,10 @@ function ReviewIncentivesPanel() {
   const confirmedGoogleReviews = Number(summary.confirmedGoogleReviews || 0);
   const programStartsAt = policy.programStartsAt || data?.period?.programStartsAt;
   const programStartLabel = fmtDateTime(programStartsAt) || "Not configured";
-  const policyEnabled = policy.enabled !== false;
-  const noEligiblePostLaunchReviews =
-    policyEnabled &&
-    confirmedGoogleReviews === 0 &&
-    payouts.length === 0 &&
-    queue.length === 0;
   return (
     <div>
       <div className="flex justify-between items-center gap-[12px] mb-[16px] flex-wrap">
-        <div>
-          <div className="text-[18px] font-medium text-zinc-900">
-            Technician Review Incentives
-          </div>
-          <div className="text-ui-body text-ink-secondary mt-[2px]">
-            {data && `Flat ${money(policy.amountCents)} bonus per confirmed Google review.`}
-          </div>
-        </div>
-        <div className="flex gap-[8px] items-center flex-wrap">
+        <div className="flex w-full gap-[8px] items-center flex-wrap">
           {/* A run answers for the window it started with, so the window waits for it. */}
           <ReviewSelect
             label="Time window" value={days} disabled={running}
@@ -1671,7 +1614,7 @@ function ReviewIncentivesPanel() {
             className="inline-flex items-center gap-[6px]"
           >
             <RefreshCw size={15} />
-            {running ? "Running..." : "Run Attribution"}
+            {running ? "Refreshing..." : "Refresh"}
           </Button>
           <Button
             onClick={downloadCsv}
@@ -1705,105 +1648,24 @@ function ReviewIncentivesPanel() {
         </div>
       ) : data && (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-[10px] mb-[14px]">
-            <PolicyInfoCard
-              Icon={Award}
-              label="Program active since"
-              value={programStartLabel}
-              sub="Reviews before this cutoff stay excluded from payouts and attribution repair."
-            />
-            <PolicyInfoCard
-              Icon={CheckCircle2}
-              label="Payout trigger"
-              value="Confirmed public Google reviews after activation"
-              sub="A bonus row is created only after the review is synced from Google and matched to a technician."
-              color="text-green-700"
-            />
-            <PolicyInfoCard
-              Icon={CalendarDays}
-              label="Monthly cap"
-              value={monthlyCapLabel(capPolicy, capReadFailed)}
-              sub="Per technician, by Eastern calendar month. Reviews past the cap are not paid."
-            />
-            <PolicyInfoCard
-              Icon={Search}
-              label="Attribution context"
-              value="Rate page and review requests are not payout triggers"
-              sub="They only help connect a confirmed Google review to the right customer and technician."
-              color="text-warn-fg"
-            />
-          </div>
-
-          {noEligiblePostLaunchReviews && (
-            <Card className="grid grid-cols-[22px_minmax(0,1fr)] items-start gap-[10px] p-[14px] mb-[14px]">
-              <CheckCircle2 size={18} className="mt-[1px]" />
-              <div>
-                <div className="text-ui-body font-medium text-zinc-900">
-                  No eligible post-launch Google reviews yet.
-                </div>
-                <div className="text-ui-body text-zinc-900 mt-[4px]">
-                  Old reviews are intentionally ignored. The first public Google
-                  review after activation will either create an earned payout or
-                  appear in the attribution queue.
-                </div>
-              </div>
-            </Card>
-          )}
-
-          <div className="flex gap-[12px] mb-[18px] flex-wrap">
-            <StatCard
-              label="Post-Launch Reviews"
-              value={confirmedGoogleReviews}
-              sub="public Google reviews since activation"
-            />
-            <StatCard
-              label="Earned"
-              value={money(summary.earnedCents)}
-              sub={`${summary.payoutCount || 0} technician bonuses`}
-            />
-            <StatCard
-              label="Pending Payroll"
-              value={money(summary.pendingCents)}
-              sub={`${summary.pendingCount || 0} unpaid bonuses`}
-              color={
-                summary.pendingCents > 0 ? "text-warn-fg" : "text-green-700"
-              }
-            />
-            <StatCard
-              label="Paid"
-              value={money(summary.paidCents)}
-              sub={`${summary.paidCount || 0} closed bonuses`}
-              color="text-green-700"
-            />
-            <StatCard
-              label="Needs Attribution"
-              value={needsAttributionCount}
-              sub="post-launch reviews missing a customer or technician match"
-              color="text-alert-fg"
-            />
+          <div className="mb-[18px]">
+            <CompactStatSummary columns={4} items={[
+              { label: "Pending", value: money(summary.pendingCents), tone: summary.pendingCents > 0 ? "warn" : "success", sub: `${summary.pendingCount || 0} unpaid` },
+              { label: "Unmatched", value: needsAttributionCount, tone: needsAttributionCount > 0 ? "alert" : undefined },
+              { label: "Earned", value: money(summary.earnedCents), sub: `${countOf(summary.payoutCount, "bonus", "bonuses")}, ${countOf(confirmedGoogleReviews, "review")}` },
+              { label: "Paid", value: money(summary.paidCents), sub: countOf(summary.paidCount, "bonus", "bonuses") },
+              { label: "Bonus per review", value: money(policy.amountCents) },
+              { label: "Active since", value: programStartLabel },
+              { label: "Cap per technician", value: monthlyCapLabel(capPolicy, capReadFailed) },
+            ]} />
           </div>
 
           <Card className="p-[16px] mb-[14px]">
-            <div className="flex justify-between items-center gap-[10px] mb-[12px] flex-wrap">
-              <div>
-                <div className="text-ui-body font-medium text-zinc-900">
-                  Attribution Queue
-                </div>
-                <div className="text-ui-body text-ink-secondary mt-[2px]">
-                  Confirmed Google reviews without a technician bonus row.
-                </div>
-              </div>
-            </div>
+            <div className="text-ui-body font-medium text-zinc-900 mb-[12px]">Unmatched</div>
 
             {queueLoading && !queue.length ? (
               <div className="text-ink-secondary text-ui-body">
                 Loading attribution queue...
-              </div>
-            ) : queue.length === 0 ? (
-              <div className="text-ink-secondary text-ui-body">
-                {confirmedGoogleReviews === 0
-                  ? "No eligible post-launch Google reviews in this period."
-                  : "No unmatched post-launch Google reviews in this period."}
               </div>
             ) : (
               <div className="grid gap-[10px]">
@@ -1837,10 +1699,10 @@ function ReviewIncentivesPanel() {
                                 count={Number(review.starRating) || 0}
                                 size={13}
                               />
-                              <span className="text-ui-body text-ink-secondary">
+                              <span className="w-full text-ui-body text-ink-secondary">
                                 {[
                                   fmtShortDate(review.reviewCreatedAt),
-                                  review.locationId,
+                                  LOCATION_LABELS[review.locationId] || review.locationId,
                                 ]
                                   .filter(Boolean)
                                   .join(" | ")}
@@ -1849,10 +1711,10 @@ function ReviewIncentivesPanel() {
                             <div className="text-ui-body text-ink-secondary mt-[4px]">
                               {nameMatchReasonText(review) ||
                                 review.customerName ||
-                                review.reason?.replace("_", " ")}
+                                QUEUE_REASON_WORDS[review.reason]}
                             </div>
                             {review.reviewText && (
-                              <div className="text-zinc-900 text-ui-body mt-[6px] max-w-[760px]">
+                              <div className="text-zinc-900 text-ui-body mt-[6px] max-w-[760px] break-words">
                                 {review.reviewText.length > 220
                                   ? `${review.reviewText.slice(0, 220)}...`
                                   : review.reviewText}
@@ -1915,7 +1777,7 @@ function ReviewIncentivesPanel() {
                                       Likely reviewers
                                       <span className="text-ink-secondary">
                                         {
-                                          " — tapped their review link near this review's timestamp"
+                                          ", tapped their review link near this review's timestamp"
                                         }
                                       </span>
                                     </div>
@@ -1979,36 +1841,11 @@ function ReviewIncentivesPanel() {
               <div className="text-ui-body font-medium text-zinc-900 mb-[12px]">
                 Leaderboard
               </div>
-              {(data?.leaderboard || []).length === 0 ? (
-                <div className="text-ink-secondary text-ui-body">
-                  No attributed review bonuses yet.
-                </div>
-              ) : (
-                <div className="grid gap-[8px]">
-                  {data.leaderboard.map((row, index) => (
-                    <div
-                      key={row.technicianId || index}
-                      className="grid grid-cols-[24px_1fr_auto] gap-[10px] items-center py-[10px] border-b border-hairline border-zinc-200"
-                    >
-                      <div className="font-medium text-ink-secondary">
-                        {index + 1}
-                      </div>
-                      <div>
-                        <div className="text-ui-body font-medium text-zinc-900">
-                          {row.technicianName}
-                        </div>
-                        <div className="text-ui-body text-ink-secondary">
-                          {row.reviewCount} review
-                          {row.reviewCount === 1 ? "" : "s"}
-                        </div>
-                      </div>
-                      <div className="font-medium">
-                        {money(row.earnedCents)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <BarList label="Leaderboard" rows={(data.leaderboard || []).map((row, index) => ({
+                key: row.technicianId || index, label: row.technicianName,
+                value: money(row.earnedCents), amount: row.earnedCents,
+                note: `${row.reviewCount} review${row.reviewCount === 1 ? "" : "s"}`,
+              }))} />
             </Card>
 
             <PayoutLedgerCard
@@ -2349,7 +2186,7 @@ export default function ReviewsPage() {
           inform(`Review link for ${loc.name} copied to clipboard!`);
         })
         .catch(() => {
-          window.open(loc.reviewUrl, "_blank");
+          inform(`Could not copy. The link for ${loc.name}: ${loc.reviewUrl}`);
         });
     }
   };
@@ -2374,8 +2211,6 @@ export default function ReviewsPage() {
   // replies.
   const ratedTotal = responded + unresponded;
   const respondedCount = responded;
-  const responseRate =
-    ratedTotal > 0 ? Math.round((respondedCount / ratedTotal) * 100) : 0;
 
   // --- Filtering ---
   const trimmedSearch = search.trim().toLowerCase();
@@ -2521,18 +2356,17 @@ export default function ReviewsPage() {
                 </div>
               )}
               {fallbackLocations.length > 0 && (
-                <div className="border-hairline border-zinc-200 text-zinc-900 rounded-md mb-[14px] text-ui-body">
+                <div className="border-hairline border-zinc-200 text-zinc-900 rounded-md mb-[14px] p-[12px] text-ui-body">
                   {fallbackLocations.map((l) => l.name).join(", ")} currently
                   use Places review fallback until GBP Reviews API access is
                   available.
                 </div>
               )}
               {offlineLocations.length > 0 && (
-                <div className="border-hairline border-zinc-200 text-alert-fg rounded-md mb-[14px] text-ui-body">
+                <div className="border-hairline border-zinc-200 text-alert-fg rounded-md mb-[14px] p-[12px] text-ui-body">
                   Review tracking is offline for{" "}
-                  {offlineLocations.map((l) => l.name).join(", ")} — no GBP
-                  Reviews API access and no Places API key, so new reviews and
-                  removals are not being detected.
+                  {offlineLocations.map((l) => l.name).join(", ")}: new reviews
+                  and removals are not being detected.
                 </div>
               )}
               {/* Page header + Sync Reviews button removed: the page tab
@@ -2542,17 +2376,57 @@ export default function ReviewsPage() {
 
               {/* Stats bar */}
               <div className="mb-6">
-                <CompactStatSummary columns={2} items={[
+                <CompactStatSummary items={[
                   { label: "Total Reviews", value: totalReviews, sub: <span><span>{Number(avgRating).toFixed(1)}</span> <Stars count={Math.round(avgRating)} size={13} /></span> },
-                  { label: "No Portal Reply", value: unresponded, tone: unresponded > 0 ? "warn" : "success", sub: unresponded > 0 ? "reply via AI Reply below" : "all replied" },
-                ]} />
-                <CompactStatDisclosure label="Review totals" columns={2} items={[
+                  { label: "No reply", value: unresponded, tone: unresponded > 0 ? "warn" : "success", sub: ratedTotal > 0 ? `${respondedCount} of ${ratedTotal} replied` : undefined },
                   { label: "New This Month", value: newThisMonth },
-                  { label: "Response Rate", value: `${responseRate}%`, tone: responseRate >= 90 ? "success" : responseRate >= 70 ? "warn" : "alert", sub: `${respondedCount} of ${ratedTotal} replied` },
                 ]} />
               </div>
-              {/* Per-location cards */}
-              <div className="flex gap-[12px] mb-[24px] flex-wrap">
+              {/* Filter bar */}
+              <Card className="mb-5 flex flex-wrap items-center gap-3 rounded-md border border-hairline border-zinc-200 bg-white p-3">
+                {" "}
+                <ReviewFilters
+                  search={search} onSearch={setSearch} onUnpin={unpinReview}
+                  filters={[
+                    { label: "Location", value: filterLocation, set: setFilterLocation, options: locationOptions },
+                    { label: "Rating", value: filterRating, set: setFilterRating, options: ratingOptions },
+                  ]}
+                />
+                <span className="text-ui-body text-ink-secondary" role="status">
+                  {loading
+                    ? "Updating..."
+                    : `${filtered.length} review${filtered.length !== 1 ? "s" : ""}`}
+                </span>{" "}
+              </Card>
+              {/* Reviews feed */}
+              {filtered.map((r) => (
+                <ReviewCard
+                  key={r.id}
+                  review={r}
+                  onReplySubmit={handleReply}
+                  onDismiss={handleDismiss}
+                  onAutoReplyAction={handleAutoReplyAction}
+                />
+              ))}
+              {hasMore && (
+                <div className="text-center mt-[12px]">
+                  {loadMoreError && (
+                    <div className="text-alert-fg text-ui-body mb-[8px]">
+                      Couldn&apos;t load more reviews: {loadMoreError}
+                    </div>
+                  )}
+                  <Button
+                    onClick={loadMore}
+                    disabled={loadingMore}
+                    variant="primary"
+                    className="min-h-[44px]"
+                  >
+                    {loadingMore ? "Loading..." : "Load"}
+                  </Button>
+                </div>
+              )}
+              {/* Per-location cards, after the list they are not part of */}
+              <div className="flex gap-[12px] mt-[24px] flex-wrap">
                 {Object.values(locLookup).map((loc) => (
                   <LocationCard
                     key={loc.id}
@@ -2574,62 +2448,6 @@ export default function ReviewsPage() {
                   />
                 ))}
               </div>
-              {/* Filter bar */}
-              <Card className="mb-5 flex flex-wrap items-center gap-3 rounded-md border border-hairline border-zinc-200 bg-white p-3">
-                {" "}
-                <ReviewFilters
-                  search={search} onSearch={setSearch} onUnpin={unpinReview}
-                  filters={[
-                    { label: "Location", value: filterLocation, set: setFilterLocation, options: locationOptions },
-                    { label: "Rating", value: filterRating, set: setFilterRating, options: ratingOptions },
-                  ]}
-                />
-                <span className="text-ui-body text-ink-secondary" role="status">
-                  {loading
-                    ? "Updating..."
-                    : `${filtered.length} review${filtered.length !== 1 ? "s" : ""}`}
-                </span>{" "}
-              </Card>
-              {/* Reviews feed */}
-              {filtered.length === 0 ? (
-                <Card className="p-[48px] text-center text-ink-secondary">
-                  {" "}
-                  <Star size={32} className="mb-[12px]" />{" "}
-                  <div className="text-ui-body">
-                    No reviews match your filters
-                  </div>{" "}
-                  <div className="text-ui-body mt-[4px]">
-                    Try adjusting your search or filter criteria
-                  </div>{" "}
-                </Card>
-              ) : (
-                filtered.map((r) => (
-                  <ReviewCard
-                    key={r.id}
-                    review={r}
-                    onReplySubmit={handleReply}
-                    onDismiss={handleDismiss}
-                    onAutoReplyAction={handleAutoReplyAction}
-                  />
-                ))
-              )}
-              {hasMore && (
-                <div className="text-center mt-[12px]">
-                  {loadMoreError && (
-                    <div className="text-alert-fg text-ui-body mb-[8px]">
-                      Couldn&apos;t load more reviews ({loadMoreError}) — the
-                      reviews above are still loaded; retry below.
-                    </div>
-                  )}
-                  <Button
-                    onClick={loadMore}
-                    disabled={loadingMore}
-                    className="min-h-[44px]"
-                  >
-                    {loadingMore ? "Loading..." : "Load more reviews"}
-                  </Button>
-                </div>
-              )}
             </>
           )}
         </div>

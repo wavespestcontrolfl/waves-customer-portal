@@ -9,6 +9,7 @@ const { runInvoiceCheck, invoiceSpendByProduct } = require('../services/price-sc
 const migration = require('../models/migrations/20261224070000_approved_product_generics');
 const buyOk = require('../models/migrations/20261224090000_approved_generics_buy_ok');
 const ownProduct = require('../models/migrations/20261224093000_approved_generics_own_product');
+const navigatorOk = require('../models/migrations/20261224131000_navigator_buy_ok');
 
 const TABLES = ['emails', 'email_attachments', 'products_catalog', 'product_aliases', 'vendors', 'vendor_pricing', 'price_snapshots'];
 const TAURUS_LINE = 'CSI-Pest Taurus SC Broad Spectrum Liquid Concentrate Termiticide/Insecticide 78 fl oz. Bottle (QGCY)';
@@ -98,9 +99,9 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
     const taurus = item(result, 'Taurus SC');
     expect(taurus.best).toMatchObject({ price: 88, vendor: 'SiteOne', generic: 'Navigator SC', action: 'ask_match' });
     // Only once Navigator is a product of its own and counts toward the yearly Taurus limit may it say "buy".
-    await knex('approved_product_generics').where({ generic_name: 'Navigator SC' }).update({ buy_ok: true });
+    await navigatorOk.up(knex);
     expect(item(await runInvoiceCheck({ conn: knex, now }), 'Taurus SC').best.action).toBe('buy');
-    await knex('approved_product_generics').where({ generic_name: 'Navigator SC' }).update({ buy_ok: false });
+    await navigatorOk.down(knex);
     expect(taurus.boughtInWindow).toBe(3); // 2 + 1, not 5
     expect(taurus.overpaidInWindow).toBe(36); // 3 x (100 - 88); the pending $70 is not a price
     expect(taurus.previous).toEqual({ price: 100, on: '2026-12-03' });
@@ -150,7 +151,8 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       const name = await product('Zorvex Alpha', 88);
       await invoice(next(), '2026-12-10', [[`${name} 16 oz.`, 1, 100]]);
       await invoice(next(), '2026-12-15', [[`${name} 8 oz.`, 1, 44]]);
-      expect(await check(name)).toMatchObject({ overpaidInWindow: 12, overpaidPerUnit: 0, previous: null });
+      expect(await check(`${name} 16 oz.`)).toMatchObject({ overpaidInWindow: 12, overpaidPerUnit: 12, yearlySaving: 12, previous: null, size: 'null|16' });
+      expect(await check(`${name} 8 oz.`)).toBeUndefined();
     });
 
     test('a case is not compared with a bottle: not with the best price, not with the last bottle', async () => {
@@ -387,6 +389,21 @@ describeDb('SiteOne invoice check through PostgreSQL', () => {
       await invoice(next(), '2026-12-10', [[`${brand} 16 oz.`, 1, 100]]);
       await invoice(next(), '2026-12-26', [[`${generic} 16 oz.`, 2, 80]]);
       expect((await savedAt(now)) - start).toBeCloseTo(40, 2);
+    });
+
+    test('after a switch to the generic the brand has nothing left to save, in that size only', async () => {
+      const brand = await product('Zorvex Maple', 80);
+      const generic = await product('Quillmark Maple', 80);
+      const [{ id }] = await knex('products_catalog').where({ name: brand }).select('id');
+      await knex('approved_product_generics').insert({ product_name: brand, product_id: id, generic_name: generic, buy_ok: true, approved_on: '2026-12-02' });
+      await invoice(next(), '2026-12-10', [[`${brand} 16 oz.`, 10, 100], [`${brand} 32 oz.`, 10, 200]]);
+      const yearly = async () => {
+        const { top, rest } = await runInvoiceCheck({ conn: knex, now });
+        return Object.fromEntries([...top, ...rest].filter((i) => i.name.startsWith(brand)).map((i) => [i.name, i.yearlySaving]));
+      };
+      expect(await yearly()).toEqual({ [`${brand} 16 oz.`]: 200, [`${brand} 32 oz.`]: 400 });
+      await invoice(next(), '2026-12-22', [[`${generic} 16 oz.`, 1, 80]]);
+      expect(await yearly()).toEqual({ [`${brand} 16 oz.`]: 0, [`${brand} 32 oz.`]: 400 });
     });
 
     test('a price too low to be the same thing is to be checked, not bought; the shipping is shown with its basis', async () => {

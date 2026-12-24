@@ -211,7 +211,7 @@ function SideColumn({ handoffCards, scheduleChanges, truckCheck, timeClock, hide
 function MoreSection({ hideTimeClock, timecardSignoff, timekeeping }) {
   return (
     <div className="tf-page">
-      <h1>More</h1><p className="tf-muted">Your shift and field resources</p>
+      <h1>More</h1>
       {!hideTimeClock && timecardSignoff}
       {timekeeping}
     </div>

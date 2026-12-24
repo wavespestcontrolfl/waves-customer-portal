@@ -981,7 +981,7 @@ describe('grouped member guard (codex #3609 r13 P1)', () => {
     const trx = fakeTrx();
     await expect(makeMoveGuard({ service: SERVICE, best: BEST, config: {} })({ trx, technicianId: 't1', service: SERVICE }))
       .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining('is held') });
-    expect(isPersonPlacedVisit).toHaveBeenCalledWith(expect.objectContaining({ id: SERVICE.id }), trx, { refresh: true });
+    expect(isPersonPlacedVisit).toHaveBeenCalledWith(expect.objectContaining({ id: SERVICE.id }), trx, { refresh: true, excludeIds: [] });
   });
 
   test('a conflict-forced move re-reads the conflict on the move transaction (Codex #6207 r1 P2)', async () => {
