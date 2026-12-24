@@ -18,15 +18,13 @@ import { SHOTS as LAWN_SHOTS, addPhotos as addLawnPhotos, assignShotZone, descri
 import { extractPhotoExif } from "../../lib/photo-exif";
 import { formatTroubleSpotLabel } from "../tech/LawnTroubleAnchorStrip";
 import LawnSideBySideSlots from "./LawnSideBySideSlots";
-import { LAWN_QUICK_SLOTS, assignMissingRequiredZones, hasRequiredLawnPhotos, lawnPhotoReadiness } from "./lawnPhotoRequirement";
+import { assignMissingRequiredZones, hasRequiredLawnPhotos, lawnPhotoReadiness } from "./lawnPhotoRequirement";
 import useAutoLawnComparison from "./useAutoLawnComparison";
 import { adminFetch } from "../../utils/admin-fetch";
 
 // Owner ruling 2026-12-18: Lawn closeout requires 2 photos (Front + Close-up),
 // with Problem spot kept optional (3-photo cap).
 const QUICK_PHOTO_CAP = 3;
-const QUICK_SLOTS = LAWN_QUICK_SLOTS;
-const OPTIONAL_SLOTS = LAWN_QUICK_SLOTS.map((slot) => ({ ...slot, required: false }));
 
 function mergeConfirmedResult(base, savedAssessment, visitAssessment) {
   return {
@@ -302,7 +300,7 @@ function LawnAssessmentCompletionBlock({
   // completion form passes neither and is unchanged.
   compact = false,
   // A one-time lawn service: no photo slot is required (owner 2026-12-24).
-  photosOptional = false,
+  photosOptional,
   onProgress,
   // The lawn sheet's treatment guide (GATE_LAWN_TREATMENT_GUIDE): one soft prompt for a close-up of
   // the blades and crown when the photos include a problem area. Off everywhere else.
@@ -568,10 +566,10 @@ function LawnAssessmentCompletionBlock({
 
   const hasResult = !!result?.assessment?.id;
   const confirmed = !!confirmedId;
-  const { photosReady, missingPhotoLabel } = lawnPhotoReadiness(photos, { compact, hasResult, photosOptional });
+  const { photosReady, missingPhotoLabel, slots } = lawnPhotoReadiness(photos, { compact, hasResult, photosOptional });
   const autoCompare = useAutoLawnComparison({
     // It starts by itself only once Front and Close-up are both in, so one optional photo never cuts the second short.
-    active: { compact, hasResult, confirmed, photosReady: photosReady && hasRequiredLawnPhotos(photos), confirming, disabled },
+    active: { compact, hasResult, confirmed, photosReady: hasRequiredLawnPhotos(photos), confirming, disabled },
     service, photos,
     postAssess: (captured) => ensureTechAssessment(captured, true),
     onResolved: (response, captured) => applyAssessmentResponse(response, captured),
@@ -653,7 +651,7 @@ function LawnAssessmentCompletionBlock({
           {/* Required Front + Close-up side-by-side slots and optional Problem spot (owner 2026-12-18). */}
           {showQuickSlots && (
             <LawnSideBySideSlots
-              slots={photosOptional ? OPTIONAL_SLOTS : QUICK_SLOTS} photos={photos} photoCap={photoCap}
+              slots={slots} photos={photos} photoCap={photoCap}
               lastVisitPhotos={lastVisitPhotos} baselineFrontPhoto={baselineFrontPhoto}
               troubleAnchor={troubleAnchor} readingShots={readingShots}
               disabled={disabled} confirming={confirming}

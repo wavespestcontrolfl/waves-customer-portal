@@ -588,8 +588,10 @@ function usePrepareRecommendations({ base, request, ctx, missingReason, locked, 
 }
 
 // The guide's cards and the tech's checks on them; a new assessment starts with nothing checked.
-function useTreatmentGuideState({ base, request, enabled, assessmentId, unusable, refreshKey, planKey, idsRef, weeds }) {
-  const { guide, status } = useTreatmentGuide({ base, request, enabled, assessmentId: unusable ? null : assessmentId, refreshKey, planKey, idsRef, weeds });
+function useTreatmentGuideState({ base, request, enabled, assessmentId, photosSkipped, unusable, refreshKey, planKey, idsRef, weeds }) {
+  const { guide, status: read } = useTreatmentGuide({ base, request, enabled, assessmentId: unusable ? null : assessmentId, refreshKey, planKey, idsRef, weeds });
+  // With no photos there is no guide to wait for: the context's own decisions stand, as when its read fails.
+  const status = photosSkipped ? 'failed' : read;
   const [checkedState, setCheckedState] = useState({ for: null, map: {} });
   const forId = guide?.assessmentId ?? null;
   const onGuideCheck = useCallback((kind, value) => setCheckedState((prev) => ({
@@ -1799,7 +1801,7 @@ function useConfirmedAssessment(ctxAssessment) {
   }, []);
   const contextId = ctxAssessment?.confirmed === true && ctxAssessment.id && !ctxAssessment.unusableReason ? ctxAssessment.id : null;
   const assessmentId = blockId || (!retaking && ready === 'failed' ? contextId : null);
-  return { assessmentId, assessmentReady: ready, settles, onConfirmed, onReady };
+  return { assessmentId, confirmedLabel: assessmentId ? 'Lawn assessment confirmed' : '', assessmentReady: ready, settles, onConfirmed, onReady };
 }
 
 // Zero stock holds Complete unless the server is known to let it through:
@@ -2119,11 +2121,11 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const { tick: placeTick, placeCtx, refused, refusedCard, moved, pruneRefused } = usePlaceRefresh({ base, request, ctx: sheetCtx, planKey: sodRereads, slot: refreshPlaces, idsRef: searchedIds, dosesRef });
   // The photo step reports back: the confirmed assessment's id (null until
   // there is one), whether a lookup, analysis or confirm is in flight.
-  const { assessmentId, assessmentReady, settles, onConfirmed, onReady } = useConfirmedAssessment(ctx.assessment);
+  const { assessmentId, confirmedLabel, assessmentReady, settles, onConfirmed, onReady } = useConfirmedAssessment(ctx.assessment);
   // And how many photos are held (or being read), and whether an analysis result is on screen.
   const [progress, setProgress] = useState({ photos: 0, photosReady: false, missingPhotoLabel: '', assessed: false, canConfirm: false });
   // Photos are optional on a one-time lawn service (owner 2026-12-24); one that is added is still confirmed.
-  const photosSkipped = typed && !assessmentId && !progress.assessed && !progress.photos;
+  const photosSkipped = typed && ![assessmentId, progress.assessed, progress.photos].some(Boolean);
   // An assessment lookup, analysis or confirm in flight (the photo step reports ready = false meanwhile).
   // A confirmed assessment the report would reject (made for the visit's
   // former property) does not count until the tech analyzes again.
@@ -2138,9 +2140,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const [clearedAreas, setClearedAreas] = useState([]);
   const [clearedPlaces, setClearedPlaces] = useState([]);
   const [form, setForm] = useState(() => ({ ...defaultForm, ...initialDraft?.form }));
-  const { guide: rawGuide, status: guideRead, guideChecks, onGuideCheck } = useTreatmentGuideState({ base, request, enabled: ctx.treatmentGuide, assessmentId, unusable, refreshKey: placeTick + sodRereads, planKey: sodRereads, idsRef: searchedIds, weeds: lawnNamedWeeds.namedWeedKeys(form.note).join(',') });
-  // With no photos there is no guide to wait for: the context's own decisions stand, as when its read fails.
-  const guideStatus = photosSkipped ? 'failed' : guideRead;
+  const { guide: rawGuide, status: guideStatus, guideChecks, onGuideCheck } = useTreatmentGuideState({ base, request, enabled: ctx.treatmentGuide, assessmentId, photosSkipped, unusable, refreshKey: placeTick + sodRereads, planKey: sodRereads, idsRef: searchedIds, weeds: lawnNamedWeeds.namedWeedKeys(form.note).join(',') });
   const guide = useMemo(() => withClearedTakeAll(rawGuide, { known: placeCtx.troubleAreas?.known, clearedIds: clearedAreas, clearedPlaces }), [rawGuide, placeCtx, clearedAreas, clearedPlaces]);
   // What the latest decision offers and holds (it only warns: owner 2026-11-26).
   const { gov } = useGuideGovernance({ ctx: placeCtx, guide, status: guideStatus, checks: guideChecks });
@@ -2259,7 +2259,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
     // The Wrap-up's review checks (the full form's); a stored attempt replays its body unchanged, so they skip it.
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     const names = rows.map((row) => row.name).join(', ');
-    submission.submit(buildBody, [names, assessmentId && 'Lawn assessment confirmed'].filter(Boolean).join(' · '));
+    submission.submit(buildBody, [names, confirmedLabel].filter(Boolean).join(' · '));
   };
   const submit = useFlushClearsBeforeSubmit({ clearFlushRef, onLock: onWrapChecking, onReady: submitAfterClears });
   // The tracer opens over the sheet, as the pest sheet's does.
@@ -2338,8 +2338,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           </CloseoutExtras>
         </fieldset>
         {/* Sprinklers and mowing day are for a lawn we keep coming back to: a one-time service asks neither (owner 2026-12-24). */}
-        {!typed && <CustomerInfoCard key={service.id} serviceId={service.id} customerId={visitCustomerId(ctx.visit, service)} request={request} sections={['sprinklers']} locked={locked} style={{ margin: '12px 0 0' }} />}
-        <TechMowingDayCard service={service} request={request} eligible={!typed && ctx.mowDayCapture === true} locked={locked} />
+        {!typed && (<><CustomerInfoCard key={service.id} serviceId={service.id} customerId={visitCustomerId(ctx.visit, service)} request={request} sections={['sprinklers']} locked={locked} style={{ margin: '12px 0 0' }} /><TechMowingDayCard service={service} request={request} eligible={ctx.mowDayCapture === true} locked={locked} /></>)}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
       </VisitBody>

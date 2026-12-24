@@ -10,6 +10,8 @@ export const LAWN_QUICK_SLOTS = [
   { key: 'trouble', keys: ['trouble'], label: 'Problem spot', required: false, instruction: 'Only when something looks wrong.' },
 ];
 
+const OPTIONAL_LAWN_SLOTS = LAWN_QUICK_SLOTS.map((slot) => ({ ...slot, required: false }));
+
 export const REQUIRED_LAWN_SLOTS = LAWN_QUICK_SLOTS.filter((slot) => slot.required);
 
 export function slotSatisfied(photos, slot) {
@@ -40,6 +42,7 @@ export function lawnPhotoReadiness(photos = [], { compact = false, hasResult = f
   return {
     photosReady: slotsNeeded ? missing.length === 0 : (Array.isArray(photos) && photos.length > 0),
     missingPhotoLabel: missingLawnPhotosLabel(missing),
+    slots: photosOptional ? OPTIONAL_LAWN_SLOTS : LAWN_QUICK_SLOTS,
   };
 }
 
