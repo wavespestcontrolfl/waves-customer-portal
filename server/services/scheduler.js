@@ -8091,9 +8091,8 @@ function initScheduledJobs() {
       Promise.resolve().then(() => require('./missed-call-text-back').sweepMissedCallTextBacks()),
       // The promise-chaser bell's ONE path: a stateless, idempotent sweep
       // (see that file's docstring). Wrapped in the cross-instance cron lock ON ITS
-      // OWN — a Railway deploy overlap or a slow prior tick could otherwise
-      // have two instances paging the same window at once (Codex #5019 r16
-      // P2); the other sweeps here are already fleet-safe through
+      // OWN — a Railway deploy overlap or a slow prior tick could otherwise have
+      // two instances paging the same window at once (Codex #5019 r16 P2); the other sweeps here are already fleet-safe through
       // their own atomic claims and stay unwrapped and uncoupled from this
       // one — a held lease elsewhere is a quiet skip (runExclusive resolves,
       // never rejects, on a skip), so it needs no special handling in the
