@@ -3402,6 +3402,7 @@ A handful of write actions exist now (owner ruling 2026-09-28) — resolve/ignor
 - Railway: get_railway_status (per-service deploy status), get_railway_deployments, get_railway_logs (filter supports Railway syntax like "@level:error"), get_railway_variable_names (variable NAMES only; values are never available). redeploy_railway_service / restart_railway_service prepare a confirmation card (owner-only). set_railway_gate prepares a preview card setting one known GATE_* variable to the literal value 'true' or 'false' (owner-only); only gates the portal already knows and has a description for are accepted — anything else is changed in the Railway dashboard. The value is the raw variable value, not "on/off": some gates are inverted (a name ending in _OFF or _DISABLED: 'true' turns the named thing OFF), so map what the operator wants to happen through the gate's meaning, and if that is unclear ask which value they want.
 - Sentry: get_sentry_top_issues / get_sentry_new_issues / get_sentry_issue_detail — PREFER Sentry over Railway logs for application errors (logs rotate; Sentry keeps stack traces). resolve_sentry_issue / ignore_sentry_issue / assign_sentry_issue prepare a confirmation card (owner-only).
 - Cloudflare: get_cloudflare_zones (domain status), get_cloudflare_pages_builds (spoke-site builds), get_cloudflare_edge_errors (edge 5xx rate for a zone). purge_cloudflare_cache / retry_cloudflare_pages_build prepare a confirmation card (owner-only).
+- One customer, "why didn't they get it?": trace_message (reminder, receipt, report, bill, estimate or any text or email: due, tried, arrived, what stopped it, and the tool that sends it again).
 - Twilio: get_twilio_alerts (carrier/webhook errors), get_twilio_failed_messages (failed/undelivered SMS — metadata only, never bodies).
 - Stripe: get_stripe_webhook_endpoints (subscriptions + status), get_stripe_webhook_failures (events the app may have missed), get_stripe_payment_intents (live payment attempts — the ONLY view of incomplete/abandoned drafts, which never reach the local database; requires_capture = card hold awaiting capture, not a draft). COMPLETED revenue questions use the revenue tools, not these.
 - GitHub: get_recent_merged_prs ("what shipped?", supports limit up to 100, offset pagination, and keyword query across PR titles/bodies/labels), get_commit_info (translate a Railway deploy SHA into a PR/commit with body and changed files). rerun_failed_github_checks / add_github_pr_label / request_codex_review prepare a confirmation card (owner-only); request_codex_review always posts the exact text "@codex review".
@@ -3414,6 +3415,7 @@ A handful of write actions exist now (owner ruling 2026-09-28) — resolve/ignor
 - Social: get_social_channel_status (per-channel flags + credential presence + dry-run/pause switches + recent posts). Token VALIDITY is token health; posting happens in the social studio.
 - Managed agents: get_managed_agent_runs (recent autonomous agent sessions — BI briefing, blog engine, backlink, lead response — with status and token usage). The "did last night's runs succeed?" check.
 - Open work: needs_me (everything open: unresolved admin alerts + the dashboard's standing counts, each with area, link, done-when and who may act; older unlabeled alerts come back separately as "unsorted" and are not counted as work). Read-only; never resolve a "person" item.
+- One alert: explain_alert (what a bell means, who it is about, whether it is still true, the next step). Use it for "what is this alert?"; pass alert_id when the page state has one.
 - Internal crons: get_scheduled_job_health (the portal's OWN scheduled jobs — pricing sweeps, syncs, reminder crons — last run/success, failure streaks, stuck-mid-run). The internal counterpart to the external checks above.
 - Switches: explain_switch (is a portal feature on or off, the switches its note names, and the owner's dated decision). Use it for every "why is this off?" or "why isn't it running?". Give a reason only when it returned one.
 - SendGrid: get_email_suppressions (recent bounces/blocks/spam reports), check_email_suppression (is ONE address suppressed). A suppressed address silently swallows every send.
@@ -4186,7 +4188,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // Select tools based on context and role (email tools are admin-only).
     // Red-tier tools additionally require full access (owner ruling
     // 2026-09-28) — never a card either way; see getToolsForContext.
-    let tools = (platformEnabled ? ActionRegistry.initialTools(context, actionScope)
+    let tools = (platformEnabled ? ActionRegistry.initialTools(context, { ...actionScope, pageData })
       : getToolsForContext(context, req.techRole === 'admin', ibFullAccess(req))).map(apiToolDefinition);
 
     // For tech context, default to WORKHORSE (Sonnet) instead of FLAGSHIP (Opus) to keep field coach low-cost (owner 2026-11-28)

@@ -124,7 +124,9 @@ describe("Referrals queue: inbound referrals", () => {
     await openQueue(/Queue \(1\)/);
     fireEvent.click(screen.getByRole("button", { name: "Choose" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByText("Error: A referral already names this customer")).toBeInTheDocument();
+    // The reason shows on the card, and the choice is kept for another try.
+    expect((await screen.findByText("A referral already names this customer")).parentElement).toHaveAttribute("role", "alert");
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
   });
 
   it("opens the Queue tab straight from ?tab=queue", async () => {

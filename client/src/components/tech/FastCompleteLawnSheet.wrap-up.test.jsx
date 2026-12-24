@@ -154,23 +154,33 @@ describe('wrapUp key in the context', () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'op-1', role: 'admin' }));
     await openSheet({ request: makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Lawn Care' } }) });
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '35' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Decrease Interior re-entry by 15 minutes' }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Include payment link in the text/ }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'tomorrow_8' } });
     await confirmAssessment();
     const body = await complete();
     expect(body).toMatchObject({
       sendCompletionSms: true, requestReview: true, includePayLink: false, reviewTiming: 'tomorrow_8', reviewDelayMinutes: 0,
-      timeOnSite: 35, reentryInteriorMinutes: 105,
+      timeOnSite: 35,
     });
     expect(body.reviewScheduledFor).toMatch(/^\d{4}-\d{2}-\d{2}T08:00$/);
     expect(body).not.toHaveProperty('reentryExteriorMinutes');
   });
 
-  test('the plan\'s spray row asks for the re-entry seeds with applicationsRecorded=1', async () => {
+  test('re-entry is one line from the labels, with nothing to set and nothing posted', async () => {
+    await openSheet({ request: makeRequest({ seeds: { exteriorMinutes: 30, interiorMinutes: 120, labelTime: 'Once watered in and dry' } }) });
+    expect(await screen.findByText('Once watered in and dry')).toBeTruthy();
+    expect(screen.queryByText('Re-entry countdown')).toBeNull();
+    expect(screen.queryByRole('button', { name: /re-entry|Exterior/i })).toBeNull();
+    await confirmAssessment();
+    const body = await complete();
+    expect(body).not.toHaveProperty('reentryExteriorMinutes');
+    expect(body).not.toHaveProperty('reentryInteriorMinutes');
+  });
+
+  test('the plan\'s spray row asks for the re-entry seeds with its products and applicationsRecorded=1', async () => {
     await openSheet();
     await screen.findByRole('heading', { name: 'Wrap-up' });
-    await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual(['applicationsRecorded=1']));
+    await waitFor(() => expect(reads(/reentry-defaults/).map((r) => r.path.split('?')[1])).toEqual([expect.stringMatching(/^applicationsRecorded=1&products=[^&]+%3A[a-z_]+/)]));
   });
 
   test('Phase 1 on (fastCompletePhase1: true): renders inline Send an estimate chips above always-open Wrap-up with zero reveal clicks', async () => {

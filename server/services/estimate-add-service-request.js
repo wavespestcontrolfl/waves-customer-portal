@@ -182,12 +182,10 @@ function addRequestedServiceToInputs(engineInputs, estData, serviceKey, requeste
     if (updatedInputs.services.termite || updatedInputs.services.termiteBait || updatedInputs.services.termite_bait) {
       return { added: false, updatedInputs, reason: 'already_included' };
     }
-    // Engine defaults (system/monitoring) match estimate-engine's own
-    // fallbacks; footprint/perimeter come from the saved property inputs,
-    // and missing measurements surface as quoteRequired on the draft.
-    // Trelona-only menu (owner 2026-07-28): new quotes sell Trelona at its
-    // label 15-ft spacing; 'advance' is replay-only.
-    updatedInputs.services.termite_bait = { system: 'trelona', monitoringTier: 'basic' };
+    // A new sale on a saved quote, so today's plan. Footprint/perimeter come
+    // from the saved property inputs, and missing measurements surface as
+    // quoteRequired on the draft.
+    updatedInputs.services.termite_bait = { ...require('./pricing-engine/new-termite-bait-offer').NEW_TERMITE_BAIT_OFFER };
     return { added: true, updatedInputs };
   }
 

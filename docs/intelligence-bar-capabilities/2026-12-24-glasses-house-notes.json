@@ -1,0 +1,48 @@
+[
+  {
+    "id": "3a40323027f7f195eac8efc6",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/lib/glasses-house-notes.js",
+      "line": 42,
+      "handler": "addToHomeNote"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Dx8XwKfRzEL87ou8j-BvD74LuFlNtVEy0stPaJ-mTcA",
+    "evidence": [
+      "client/src/components/admin/GlassesHouseNotes.test.jsx"
+    ],
+    "exception": {
+      "review": "House notes by voice from the glasses: source review plus GlassesHouseNotes.test.jsx (own home only, never over a newer note, never twice, stays on the phone when refused, undo).",
+      "reason": "The same staff write as \"Speak note\" on the visit (PUT /admin/schedule/:id/home-note) with its stale check, for words the signed-in person spoke into their glasses at that visit. Staff-only note; nothing goes to a customer. Parity remains unsupported and unverified."
+    }
+  },
+  {
+    "id": "7472d5e23eaf53695daafc69",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/lib/glasses-house-notes.js",
+      "line": 32,
+      "handler": "put"
+    },
+    "operation": {
+      "method": "PUT",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "IqnRm4UqGHSAkZ61DbdW8W1alFopYVN1tdZXugDMgdY",
+    "evidence": [
+      "client/src/components/admin/GlassesHouseNotes.test.jsx"
+    ],
+    "exception": {
+      "review": "House notes by voice from the glasses: source review plus GlassesHouseNotes.test.jsx (own home only, never over a newer note, never twice, stays on the phone when refused, undo).",
+      "reason": "The same staff write as \"Speak note\" on the visit (PUT /admin/schedule/:id/home-note) with its stale check, for words the signed-in person spoke into their glasses at that visit. Staff-only note; nothing goes to a customer. Parity remains unsupported and unverified."
+    }
+  }
+]

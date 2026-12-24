@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Gift } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
@@ -15,7 +15,9 @@ import { PromotersTab } from "./referrals/PromotersTab";
 import { QueueSection, SubmitAction, SubmitDialog, payoutQuestion, rejectQuestion, submitQuestion } from "./referrals/ReferralQueue";
 import { SettingsTab } from "./referrals/SettingsTab";
 import { useCustomerSearch } from "./referrals/useCustomerSearch";
+import { useNotice } from "./referrals/useNotice";
 import { useReferralDraft } from "./referrals/useReferralDraft";
+import { useReferralsData } from "./referrals/useReferralsData";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -67,6 +69,9 @@ const REFERRALS_TAB_GROUPS = [
 const REFERRALS_LEAF_BY_KEY = Object.fromEntries(
   REFERRALS_TAB_LEAVES.map((l) => [l.key, l]),
 );
+// `?tab=queue` (the new-referral bell row's link) opens that tab. An old `?tab=analytics` link, or a tab that
+// does not exist, opens Overview, which now holds those figures.
+const tabFromUrl = (wanted) => (wanted && Object.hasOwn(REFERRALS_LEAF_BY_KEY, wanted) ? wanted : "dashboard");
 
 // Inbound referral actions answer with the server's own reason (a 409 says
 // which guard refused), so the card can show it instead of "HTTP 409".
@@ -139,12 +144,14 @@ const SUGGESTION_HEADINGS = { link: "Owner of the link code", code: "Owner of th
 // One plan customer who came in through a
 // referral link or named a referrer. The office picks the referrer (a
 // suggestion or a search result), then confirms; or marks "not a referral".
-function InboundReferralCard({ item, step2, onDone, flash }) {
+function InboundReferralCard({ item, step2, onDone, onResult }) {
   const [chosen, setChosen] = useState(null);
   const [search, setSearch] = useState(item.evidence.spokenName || "");
   const [results, setResults] = useState([]);
   const [busy, setBusy] = useState(false);
   const [dismissing, setDismissing] = useState(false);
+  const [error, setError] = useState(""); // why the last search, confirm or removal failed
+  const running = useRef(false);
 
   const searchSeq = useRef(0); // only the newest text's answer shows, never older rows under new text
   const runSearch = async (q) => {
@@ -159,38 +166,34 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
       if (seq !== searchSeq.current) return;
       setResults((r.customers || []).filter((c) => c.id !== item.customerId));
     } catch (e) {
-      if (seq === searchSeq.current) flash("Error: " + e.message);
+      if (seq === searchSeq.current) setError(e.message);
     }
   };
 
-  const confirm = async () => {
-    if (!chosen || busy) return;
+  // One request at a time. The card stays busy until the lists are read again, so a confirmed customer cannot be
+  // confirmed twice; a refusal shows on the card, with the choice kept for another try.
+  const run = async (task) => {
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
+    setError("");
     try {
-      const result = await adminPost(
-        `/admin/referrals/inbound/${item.customerId}/confirm`,
-        { referrerCustomerId: chosen.customerId },
-      );
-      flash(inboundConfirmedMessage(result));
-      onDone();
+      await task();
+      await onDone();
     } catch (e) {
-      flash("Error: " + e.message);
-      setBusy(false);
+      setError(e.message);
     }
+    running.current = false;
+    setBusy(false);
   };
-
-  const dismiss = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await adminPost(`/admin/referrals/inbound/${item.customerId}/dismiss`);
-      flash("Removed from the list");
-      onDone();
-    } catch (e) {
-      flash("Error: " + e.message);
-      setBusy(false);
-    }
-  };
+  const confirm = () => chosen && run(async () => {
+    const result = await adminPost(
+      `/admin/referrals/inbound/${item.customerId}/confirm`,
+      { referrerCustomerId: chosen.customerId },
+    );
+    onResult({ text: inboundConfirmedMessage(result), error: Boolean(result.error) });
+  });
+  const dismiss = () => run(() => adminPost(`/admin/referrals/inbound/${item.customerId}/dismiss`));
 
   const firstName = item.name.split(" ")[0] || "the customer";
   const pickRow = (c, note) => (
@@ -275,6 +278,7 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
           )}
         </>
       )}
+      {error && <ActionFeedback error>{error}</ActionFeedback>}
     </div>
   );
 }
@@ -286,7 +290,7 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
 // One page of the list (200 notes, oldest first). `after` is the nextCursor of the page before; "": the first.
 const thankYouNotesPage = (after) => af(`/admin/referrals/thank-you-notes?after=${encodeURIComponent(after)}`);
 
-function ThankYouNotes({ flash }) {
+function ThankYouNotes({ refreshKey, flash }) {
   // The card shows exactly one page, as the server last answered it: the rows, the count of every note owed and
   // the position of the next page come from one statement. Nothing is kept from an earlier read and nothing is
   // counted on this side, so two logins working the list cannot leave a written note or an old count on the card
@@ -326,7 +330,7 @@ function ThankYouNotes({ flash }) {
     return () => {
       current = false;
     };
-  }, [after, reloadKey]);
+  }, [after, reloadKey, refreshKey]);
 
   const goTo = (position) => {
     if (!idle) return;
@@ -339,9 +343,9 @@ function ThankYouNotes({ flash }) {
     setBusyId(note.referralId);
     try {
       await adminPost(`/admin/referrals/thank-you-notes/${note.referralId}/written`);
-      flash(`Thank-you note for ${note.memberName || "the member"} marked written`);
+      flash(null);
     } catch (e) {
-      flash("Error: " + e.message);
+      flash(e.message, true);
     }
     // Read this page again after every answer. A note that is no longer owed (written, or the referral was
     // rejected, or the member archived) leaves the card; one that only failed to save stays for another try; the
@@ -398,43 +402,36 @@ function ThankYouNotes({ flash }) {
   );
 }
 
-function QueueTab({ inbound, queue, errors, isAdmin, onRetry, flash, onStatus, onReject, onConvert }) {
+function QueueTab({ inbound, queue, errors, isAdmin, version, rows, onRetry, flash, onStatus, onReject, onConvert }) {
+  // What the last inbound confirm did, shown where its card was until the next confirm or another tab.
+  const [result, setResult] = useState(null);
   return <div className="space-y-4">
+    {result && <ActionFeedback error={result.error}>{result.text}</ActionFeedback>}
     {errors.inbound && <ErrorRow what="inbound referrals needing confirmation" onRetry={onRetry} />}
     {inbound.items.length > 0 && (
       <Section title={`Needs confirmation (${inbound.items.length})`}>
         <p className="m-0 px-4 pt-3 text-ink-secondary">{inboundIntro(inbound.step2)}</p>
         {inbound.items.map((item) => (
-          <InboundReferralCard key={item.customerId} item={item} step2={inbound.step2} onDone={onRetry} flash={flash} />
+          <InboundReferralCard key={item.customerId} item={item} step2={inbound.step2} onDone={onRetry} onResult={setResult} />
         ))}
       </Section>
     )}
-    <ThankYouNotes flash={flash} />
-    <QueueSection queue={queue} failed={errors.queue} isAdmin={isAdmin} onRetry={onRetry} onStatus={onStatus} onReject={onReject} onConvert={onConvert} />
+    <ThankYouNotes refreshKey={version} flash={flash} />
+    <QueueSection queue={queue} failed={errors.queue} isAdmin={isAdmin} rows={rows} onRetry={onRetry} onStatus={onStatus} onReject={onReject} onConvert={onConvert} />
   </div>;
 }
 
 const PROMOTERS_PAGE_SIZE = 50;
 
 export default function ReferralsPageV2() {
-  // `?tab=queue` (the new-referral bell row's link) opens that tab on first render. An old `?tab=analytics` link opens
-  // Overview, which now holds those figures.
-  const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState(() => {
-    const wanted = searchParams.get("tab");
-    return wanted && Object.hasOwn(REFERRALS_LEAF_BY_KEY, wanted) ? wanted : "dashboard";
-  });
-  const [stats, setStats] = useState(null);
-  const [promoters, setPromoters] = useState([]);
-  const [queue, setQueue] = useState([]);
-  const [inbound, setInbound] = useState({ items: [] });
-  const [payouts, setPayouts] = useState([]);
+  // The tab lives in the URL, so a link, a reload and the bell row all land on it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = tabFromUrl(searchParams.get("tab"));
+  const data = useReferralsData(af);
+  const { stats, promoters, queue, inbound, payouts, loading, load } = data;
+  const loadErrors = data.errors;
   const [settings, setSettings] = useState(null);
-  const [analytics, setAnalytics] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  // A failed read is tracked apart from an empty result, per section.
-  const [loadErrors, setLoadErrors] = useState({});
   // Promoters tab rows. `promoters` stays the unsearched first page (the
   // Overview's Top promoters reads it); `promoterRows` follows the search box
   // and "Load more".
@@ -443,10 +440,11 @@ export default function ReferralsPageV2() {
   const [promoterHasMore, setPromoterHasMore] = useState(false);
   const [promoterBusy, setPromoterBusy] = useState(false);
   const [promoterError, setPromoterError] = useState(false);
+  const [firstPageFailed, setFirstPageFailed] = useState(false);
   const promoterReq = useRef(0);
   const promoterLast = useRef(["", 1]);
   const searchSeen = useRef("");
-  const [msg, setMsg] = useState(null);
+  const [notice, flash] = useNotice();
 
   // Modals
   const [convertModal, setConvertModal] = useState(null);
@@ -462,8 +460,8 @@ export default function ReferralsPageV2() {
   const [convertError, setConvertError] = useState("");
   const [enrollPending, setEnrollPending] = useState(false);
   const [enrollError, setEnrollError] = useState("");
-  const [approvingId, setApprovingId] = useState(null);
-  const [payoutError, setPayoutError] = useState(null); // { id, message }
+  const [rowBusy, setRowBusy] = useState(null); // "<row id>:<action>" while a queue or payout row saves
+  const [rowError, setRowError] = useState(null); // { id, message }
   const tierSelectRef = useRef(null);
 
   const closeConvert = () => {
@@ -478,57 +476,6 @@ export default function ReferralsPageV2() {
     setEnrollError("");
     resetCustSearch();
   };
-  const [analyticsError, setAnalyticsError] = useState(false);
-  const loadAnalytics = useCallback(() => {
-    setAnalyticsError(false);
-    af("/admin/referrals/analytics")
-      .then((r) => setAnalytics(r))
-      .catch(() => setAnalyticsError(true));
-  }, []);
-  const load = useCallback(() => {
-    loadAnalytics();
-    setLoading(true);
-    const FAILED = Symbol("failed");
-    const read = (path) => af(path).catch(() => FAILED);
-    Promise.all([
-      read("/admin/referrals/stats"),
-      read("/admin/referrals/promoters?status=all"),
-      read("/admin/referrals/queue"),
-      read("/admin/referrals/payouts"),
-      read("/admin/referrals/inbound"),
-    ]).then(([s, p, q, pay, inb]) => {
-      setLoadErrors({
-        stats: s === FAILED,
-        promoters: p === FAILED,
-        // The Promoters tab's copy of the first-page failure; a later
-        // successful search or page clears it (Overview keeps its own).
-        promotersTab: p === FAILED,
-        queue: q === FAILED,
-        payouts: pay === FAILED,
-        inbound: inb === FAILED,
-      });
-      setStats(s === FAILED ? null : s);
-      const firstPage = p === FAILED ? [] : p.promoters || [];
-      setPromoters(firstPage);
-      promoterReq.current += 1;
-      setPromoterRows(firstPage);
-      setPromoterPage(1);
-      setPromoterHasMore(p === FAILED ? false : Boolean(p.hasMore));
-      setPromoterError(false);
-      setPromoterBusy(false);
-      setSearch("");
-      searchSeen.current = "";
-      setQueue(q === FAILED ? [] : q.referrals || []);
-      setPayouts(pay === FAILED ? [] : pay.payouts || []);
-      setInbound({ items: inb === FAILED ? [] : inb.items || [], step2: inb.step2 === true });
-      setLoading(false);
-    });
-  }, [loadAnalytics]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
   // Promoters tab: ask the server (search + paging) so rows past the first
   // page can be found. page 1 replaces the rows, later pages append.
   const fetchPromoters = useCallback((term, page) => {
@@ -550,7 +497,7 @@ export default function ReferralsPageV2() {
         setPromoterPage(page);
         setPromoterHasMore(Boolean(r.hasMore));
         setPromoterBusy(false);
-        setLoadErrors((e) => (e.promotersTab ? { ...e, promotersTab: false } : e));
+        setFirstPageFailed(false);
       })
       .catch(() => {
         if (req !== promoterReq.current) return;
@@ -558,6 +505,23 @@ export default function ReferralsPageV2() {
         setPromoterBusy(false);
       });
   }, []);
+
+  // A page read landed. With an empty box the rows are its first page; with text in it the box keeps the text
+  // and its first page is asked for again. Before paint, so the tab never shows "No promoters yet" for a frame.
+  useLayoutEffect(() => {
+    if (!data.version) return;
+    if (searchSeen.current) {
+      fetchPromoters(searchSeen.current, 1);
+      return;
+    }
+    promoterReq.current += 1;
+    setPromoterRows(data.promoters);
+    setPromoterPage(1);
+    setPromoterHasMore(data.promotersMore);
+    setFirstPageFailed(Boolean(data.errors.promoters));
+    setPromoterError(false);
+    setPromoterBusy(false);
+  }, [data.version]);
 
   useEffect(() => {
     const term = search.trim();
@@ -607,9 +571,14 @@ export default function ReferralsPageV2() {
 
   const [confirm, confirmDialog] = useConfirmDialog();
 
-  const flash = (m) => {
-    setMsg(m);
-    setTimeout(() => setMsg(null), 3000);
+  const openTab = (next) => {
+    if (next === tab) return;
+    const params = new URLSearchParams(searchParams);
+    params.set("tab", next);
+    setSearchParams(params, { replace: true });
+    flash(null);
+    setRowError(null);
+    document.getElementById("admin-main")?.scrollTo({ top: 0, behavior: "instant" });
   };
 
   const handleEnroll = async (customerId) => {
@@ -640,17 +609,32 @@ export default function ReferralsPageV2() {
   // catch keeps any refusal (403/409 guard) visible instead of an
   // unhandled rejection.
   const isAdmin = getAdminUser()?.role === "admin";
-  const handleStatusChange = async (id, status) => {
+  // One row request at a time. The row's controls stay off until the lists are read again, so a finished row
+  // cannot be acted on twice; a refusal (a 403 or 409 guard, a short balance) shows in the row.
+  const rowAction = async (id, what, fallback, task) => {
+    if (inFlight.current.has("row")) return;
+    inFlight.current.add("row");
+    setRowBusy(`${id}:${what}`);
+    setRowError(null);
     try {
-      await af(`/admin/referrals/${id}/status`, {
-        method: "PATCH",
-        body: JSON.stringify({ status }),
-      });
-      load();
+      await task();
+      await load();
     } catch (e) {
-      flash("Error: " + e.message);
+      setRowError({ id, message: e.message || fallback });
     }
+    inFlight.current.delete("row");
+    setRowBusy(null);
   };
+  const handleStatusChange = (id, status) => rowAction(id, status, "Could not save this change.", () =>
+    af(`/admin/referrals/${id}/status`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }));
+  const handleApprovePayout = (id) => rowAction(id, "approve", "Could not approve this payout.", () =>
+    af(`/admin/referrals/payouts/${id}/approve`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }));
 
   const handleConvert = async () => {
     if (!convertModal || inFlight.current.has("convert")) return;
@@ -687,27 +671,6 @@ export default function ReferralsPageV2() {
     }
   };
 
-  const handleApprovePayout = async (id) => {
-    if (inFlight.current.has(`payout:${id}`)) return;
-    inFlight.current.add(`payout:${id}`);
-    setApprovingId(id);
-    setPayoutError(null);
-    try {
-      await af(`/admin/referrals/payouts/${id}/approve`, {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
-      flash("Payout approved");
-      load();
-    } catch (e) {
-      // e.g. 400 "Insufficient promoter balance for this payout"
-      setPayoutError({ id, message: e.message || "Could not approve this payout." });
-    } finally {
-      inFlight.current.delete(`payout:${id}`);
-      setApprovingId(null);
-    }
-  };
-
   const handleSaveSettings = async () => {
     if (!settingsEditing) return;
     try {
@@ -719,7 +682,7 @@ export default function ReferralsPageV2() {
       setSettingsEditing(null);
       flash("Settings saved");
     } catch (e) {
-      flash("Error: " + e.message);
+      flash(e.message, true);
     }
   };
 
@@ -780,6 +743,8 @@ export default function ReferralsPageV2() {
   const activeGroup =
     REFERRALS_TAB_GROUPS.find((g) => g.tabs.includes(tab)) ||
     REFERRALS_TAB_GROUPS[0];
+  // Row controls are off while a row saves and while the lists are being read again.
+  const rowState = { busy: rowBusy, locked: rowBusy !== null || data.refreshing, error: rowError };
   const queueLabel = loadErrors.queue || loadErrors.inbound ? "Queue" : `Queue (${queue.length + inbound.items.length})`;
 
   return (
@@ -791,35 +756,34 @@ export default function ReferralsPageV2() {
         activeKey={activeGroup.key}
         onSectionChange={(key) => {
           const g = REFERRALS_TAB_GROUPS.find((x) => x.key === key);
-          if (g) setTab(g.tabs[0]);
+          if (g) openTab(g.tabs[0]);
         }}
         ariaLabel="Referrals section"
-        navGridClassName="grid-cols-2 md:grid-cols-4 xl:grid-cols-4"
         secondarySections={
           activeGroup.tabs.length > 1
             ? activeGroup.tabs.map((key) => REFERRALS_LEAF_BY_KEY[key])
             : []
         }
         secondaryActiveKey={tab}
-        onSecondaryChange={setTab}
+        onSecondaryChange={openTab}
         secondaryAriaLabel="Referrals sub-section"
       />
       <div className="space-y-4">
-        {msg && <ActionFeedback error={msg.includes("Error")}>{msg}</ActionFeedback>}
+        {notice && <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>}
         {tab === "queue" && <SubmitAction onClick={() => setSubmitOpen(true)} />}
         {{
-          dashboard: () => <DashboardTab stats={stats} month={analytics} monthFailed={analyticsError} onRetryMonth={loadAnalytics}
+          dashboard: () => <DashboardTab stats={stats} month={data.month} monthFailed={data.monthFailed} onRetryMonth={data.loadMonth}
             queue={queue} promoters={promoters} errors={loadErrors} onRetry={load} />,
-          queue: () => <QueueTab inbound={inbound} queue={queue} errors={loadErrors} isAdmin={isAdmin} onRetry={load} flash={flash}
+          queue: () => <QueueTab inbound={inbound} queue={queue} errors={loadErrors} isAdmin={isAdmin} version={data.version} rows={rowState} onRetry={load} flash={flash}
             onStatus={handleStatusChange} onReject={async (r) => { if (await confirm(...rejectQuestion(r))) handleStatusChange(r.id, "rejected"); }}
             onConvert={(r) => setConvertModal({ id: r.id, name: r.referee_name || r.referral_first_name, customerId: "", tier: "", monthlyValue: "" })} />,
           promoters: () => <PromotersTab rows={promoterRows} search={search} onSearch={setSearch} busy={promoterBusy} error={promoterError}
-            firstPageError={loadErrors.promotersTab} hasMore={promoterHasMore} onReload={load} onCopy={copyLink}
+            firstPageError={firstPageFailed} hasMore={promoterHasMore} onReload={load} onCopy={copyLink}
           onEnroll={() => setEnrollModal(true)}
             onRetry={() => fetchPromoters(...promoterLast.current)}
-            onMore={() => fetchPromoters(search.trim(), promoterPage + 1)} />,
-          payouts: () => <PayoutsTab payouts={payouts} failed={loadErrors.payouts} onRetry={load} approvingId={approvingId}
-            error={payoutError} onApprove={async (p) => { if (await confirm(...payoutQuestion(p))) handleApprovePayout(p.id); }} />,
+            onMore={() => fetchPromoters(searchSeen.current, promoterPage + 1)} />,
+          payouts: () => <PayoutsTab payouts={payouts} failed={loadErrors.payouts} onRetry={load} rows={rowState}
+            onApprove={async (p) => { if (await confirm(...payoutQuestion(p))) handleApprovePayout(p.id); }} />,
           settings: () => <SettingsTab settings={settings} step2={settingsStep2} draft={settingsEditing} onDraft={setSettingsEditing}
             onSave={handleSaveSettings} failed={settingsError} onRetry={loadSettings} />,
         }[tab]()}

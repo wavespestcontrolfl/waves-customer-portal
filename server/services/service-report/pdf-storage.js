@@ -9,6 +9,7 @@ const config = require('../../config');
 const db = require('../../models/db');
 const logger = require('../logger');
 const { minutesFromElapsed } = require('../../utils/duration-minutes');
+const { parseJsonObject } = require('../job-costing');
 const { detectServiceLine } = require('./service-line-configs');
 const { techFindingsCopyLive } = require('./tree-shrub-tech-findings');
 const { resolveApplicatorFdacsId } = require('./report-data');
@@ -190,6 +191,13 @@ function reentryAdjustedPdfSignature(service) {
   }
 }
 
+// Same stale-render fence for a bait station section that joined this report after its first render
+// (services/finished-together.js). Empty on every other record.
+function joinedReportPdfSignature(service) {
+  const { joinedReportRecordId } = parseJsonObject(service?.structured_notes);
+  return joinedReportRecordId ? `-jr${String(joinedReportRecordId).slice(0, 8)}` : '';
+}
+
 // Applicator key component (Poison Control lane, codex r2+r3 on #5032).
 // The document prints "Applicator: <technicianName> · FDACS ID card #<id>"
 // (applicatorIdLine), so the key signs that exact pair — a corrected name
@@ -352,6 +360,7 @@ module.exports = {
   storedReportPdfLooksBroken,
   timeOnSiteAdjustedPdfSignature,
   reentryAdjustedPdfSignature,
+  joinedReportPdfSignature,
   treeShrubReviewPdfSignature,
   applicatorIdentityPdfSignature,
   applicatorRenderedPdfSignature,

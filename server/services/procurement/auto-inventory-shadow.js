@@ -226,7 +226,7 @@ async function loadEmailMaps(conn, ids) {
   const [hasEmails, hasAtts] = await Promise.all([conn.schema.hasTable('emails'), conn.schema.hasTable('email_attachments')]);
   await inChunks(ids, async (chunk) => {
     if (hasEmails) for (const e of await conn('emails').whereIn('id', chunk).select('id', 'received_at')) emailMap.set(String(e.id), e);
-    if (hasAtts) for (const a of await conn('email_attachments').whereIn('email_id', chunk).where({ is_invoice: true }).whereNotNull('extracted_data').select('email_id', 'extracted_data')) { const k = String(a.email_id); invoiceMap.set(k, [...(invoiceMap.get(k) || []), asObj(a.extracted_data)]); }
+    if (hasAtts) for (const a of await conn('email_attachments').whereIn('email_id', chunk).where({ is_invoice: true }).whereNotNull('extracted_data').select('email_id', 'extracted_data')) { const k = String(a.email_id); const data = asObj(a.extracted_data); invoiceMap.set(k, [...(invoiceMap.get(k) || []), ...(Array.isArray(data.invoices) ? data.invoices : [data])]); } // one PDF can hold several invoices
   });
   return { emailMap, invoiceMap };
 }

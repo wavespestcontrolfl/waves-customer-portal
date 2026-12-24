@@ -59,6 +59,7 @@ import useLockedConfirm from '../../hooks/useLockedConfirm';
 import VisitTextsSection from './VisitTextsSection';
 import { detectServiceCategory } from '../../lib/service-colors';
 import HomeNoteSection, { GOLD_FILL } from './HomeNoteSection';
+import { HOME_NOTE_SAVED_EVENT } from '../../lib/home-note';
 import PastVisitsSection from './PastVisitsSection';
 import LawnPreSprayPhotoCard from '../../components/tech/LawnPreSprayPhotoCard';
 import CustomerInfoCard from '../../components/visit/CustomerInfoCard';
@@ -1426,6 +1427,14 @@ function HomeSections({ stop, byService, request, onSaved, onInfoChanged }) {
     if (!homes[key] || (TERMINAL_STATUSES.has(homes[key].status) && !TERMINAL_STATUSES.has(member.status))) homes[key] = member;
   }
   const members = Object.values(homes);
+  // A note from the glasses was saved, or undone, while this visit is open.
+  const isHere = useRef(null);
+  isHere.current = (id) => stop.services.some((m) => String(m.id) === String(id));
+  useEffect(() => {
+    const onNote = (event) => { if (isHere.current(event.detail?.serviceId)) onSaved?.(); };
+    window.addEventListener(HOME_NOTE_SAVED_EVENT, onNote);
+    return () => window.removeEventListener(HOME_NOTE_SAVED_EVENT, onNote);
+  }, [onSaved]);
   return (
     <>
       <HomeNoteSection request={request} stopKey={stop.key} services={stop.services} byService={byService} onSaved={onSaved} />

@@ -393,7 +393,7 @@ const READ_ONLY = [
   'check_customer_status', 'search_knowledge_base', 'get_weather_conditions',
   'get_review_stats', 'get_unresponded_reviews', 'draft_review_reply', 'get_outreach_candidates',
   'search_reviews', 'get_review_trends', 'get_velocity_pipeline',
-  'get_unanswered_threads', 'get_conversation_thread', 'get_customer_text_status', 'search_messages', 'get_sms_stats',
+  'get_unanswered_threads', 'get_conversation_thread', 'get_customer_text_status', 'trace_message', 'search_messages', 'get_sms_stats',
   'get_call_log', 'draft_sms_reply', 'get_csr_overview', 'get_todays_activity',
   'list_call_partners', 'get_partner_call_history', 'get_open_commitments', 'list_queued_messages', 'list_agent_review_drafts',
   'get_tax_dashboard', 'get_expenses', 'get_equipment_depreciation', 'get_filing_deadlines',
@@ -430,7 +430,7 @@ const READ_ONLY = [
   // written server-side by agent-gap-reports.js, never by a model tool).
   'list_gap_reports',
   // needs-me-tools.js: read-only list over open admin alerts and standing conditions.
-  'needs_me',
+  'needs_me', 'explain_alert',
   // choice-tools.js: tap-to-answer buttons for a "which value?" question.
   // Display only: reads no rows, writes nothing, creates no pending action.
   'offer_choices',
