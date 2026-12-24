@@ -500,6 +500,56 @@ postgres('visit on hold on PostgreSQL', () => {
       expect(await bells()).toHaveLength(1);
     });
 
+    describe('day-14 bells of a customer with several held visits', () => {
+      const bells = () => trx('notifications').where({ recipient_type: 'admin' })
+        .whereRaw("starts_with(metadata->>'dedupeKey', 'visit-hold-day14:')").whereRaw("metadata->'subject'->>'id' = ANY(?)", [ids]);
+      const openIds = async () => (await bells().whereNull('done_at')).map((b) => b.metadata.subject.id);
+      const heldFor = (days) => new Date(Date.now() - days * 86400000);
+      let ids;
+      beforeEach(async () => {
+        ids = [await visit({ held_at: heldFor(17) }), await visit({ held_at: heldFor(16) }), await visit({ held_at: heldFor(15) })];
+      });
+
+      test('one bell rings for all of them, and marking it done keeps the rest quiet', async () => {
+        expect((await hold.runVisitHoldSweep({ conn: trx })).rang).toBe(1);
+        expect(await openIds()).toEqual([ids[0]]);
+        await bells().update({ done_at: new Date(), done_by: 'person' });
+        expect((await hold.runVisitHoldSweep({ conn: trx })).rang).toBe(0);
+        expect(await bells()).toHaveLength(1);
+      });
+
+      test('a visit whose own bell is spent does not silence another held visit', async () => {
+        await hold.runVisitHoldSweep({ conn: trx });
+        await hold.releaseVisitHold({ visitId: ids[0], conn: trx });
+        await trx('scheduled_services').whereIn('id', [ids[1], ids[2]]).update({ held_at: null });
+        await trx('scheduled_services').whereIn('id', [ids[0], ids[1]]).update({ held_at: heldFor(20) });
+        await trx('scheduled_services').where({ id: ids[0] }).update({ held_at: heldFor(25) });
+        expect((await hold.runVisitHoldSweep({ conn: trx })).rang).toBe(1);
+        expect(await openIds()).toEqual([ids[1]]);
+      });
+
+      test('bells already repeated close down to one, and a cleared one rings again when that hold ends', async () => {
+        const { raiseAdminAlert } = require('../services/admin-alert-compose');
+        for (const id of ids) {
+          await raiseAdminAlert('schedule', {
+            area: 'Schedule', action: 'call Synthetic Hold to rebook', why: 'Synthetic Hold is still on hold.', severity: 'needs-you',
+            link: '/admin/schedule?view=on-hold', subject: { type: 'visit', id }, doneWhen: 'hold_ended', who: 'person',
+          }, { dedupeKey: `visit-hold-day14:${id}`, bellDefault: true, trx });
+        }
+        expect(await openIds()).toHaveLength(3);
+        const swept = await hold.runVisitHoldSweep({ conn: trx });
+        expect([swept.bellsClosed, swept.rang]).toEqual([2, 0]);
+        const [kept, ...more] = await openIds();
+        expect(more).toEqual([]);
+
+        await hold.releaseVisitHold({ visitId: kept, conn: trx });
+        expect((await hold.runVisitHoldSweep({ conn: trx })).rang).toBe(1);
+        expect(await openIds()).toEqual([ids.find((id) => id !== kept)]);
+        expect((await hold.runVisitHoldSweep({ conn: trx })).rang).toBe(0);
+        expect(await bells()).toHaveLength(3);
+      });
+    });
+
     test('gate off: the sweep does nothing', async () => {
       const { held } = await seriesOf(ymdOffset(-20), ymdOffset(0));
       await trx('scheduled_services').where({ id: held }).update({ held_at: new Date(Date.now() - 20 * 86400000) });
@@ -785,6 +835,69 @@ postgres('visit on hold on PostgreSQL', () => {
       await hold.releaseVisitHold({ visitId: day7, conn: trx });
       const retired = await trx('message_drafts').where({ id: drafts[0].id }).first();
       expect(retired.status).toBe('rejected');
+    });
+
+    const daysAgo = (days) => new Date(Date.now() - days * 86400000);
+    const checkins = (where = {}) => trx('message_drafts').where({ intent: hold.DRAFT_INTENT, customer_id: customerId, ...where });
+    const waitingFor = (visitId, over = {}) => trx('message_drafts').insert({
+      customer_id: customerId, draft_response: 'Hi Synthetic, checking in on your visit.', intent: hold.DRAFT_INTENT,
+      status: 'pending', source_ref: `${hold.DRAFT_REF_PREFIX}${visitId}`, ...over,
+    });
+
+    test('a customer with several held visits gets one check-in, and none after a person sent or turned it down', async () => {
+      await trx('customers').where({ id: customerId }).update({ phone: '+19415550114' });
+      await visit({ held_at: daysAgo(9), scheduled_date: ymdOffset(5) });
+      await visit({ held_at: daysAgo(9), scheduled_date: ymdOffset(95) });
+      await visit({ held_at: daysAgo(6), scheduled_date: ymdOffset(185) });
+      expect((await hold.runVisitHoldSweep({ conn: trx })).draftsCreated).toBe(1);
+      expect((await hold.runVisitHoldSweep({ conn: trx, now: new Date(Date.now() + 3 * 86400000) })).draftsCreated).toBe(0);
+      for (const status of ['approved', 'rejected']) {
+        await checkins().update({ status, approved_at: new Date() });
+        expect((await hold.runVisitHoldSweep({ conn: trx })).draftsCreated).toBe(0);
+      }
+      expect(await checkins()).toHaveLength(1);
+    });
+
+    test('when the visit behind the check-in is released unanswered, a visit still held gets its own', async () => {
+      await trx('customers').where({ id: customerId }).update({ phone: '+19415550115' });
+      const first = await visit({ held_at: daysAgo(9), scheduled_date: ymdOffset(5) });
+      const second = await visit({ held_at: daysAgo(8), scheduled_date: ymdOffset(95) });
+      await hold.runVisitHoldSweep({ conn: trx });
+      await hold.releaseVisitHold({ visitId: first, conn: trx });
+      await hold.runVisitHoldSweep({ conn: trx });
+      const waiting = await checkins({ status: 'pending' });
+      expect(waiting.map((d) => d.source_ref)).toEqual([`${hold.DRAFT_REF_PREFIX}${second}`]);
+    });
+
+    test('a hold that starts after an answered check-in ended gets a new one', async () => {
+      await trx('customers').where({ id: customerId }).update({ phone: '+19415550116' });
+      const old = await visit({ status: 'completed' });
+      await waitingFor(old);
+      await checkins().update({ status: 'approved', approved_at: daysAgo(30), sent_at: daysAgo(30) });
+      await visit({ held_at: daysAgo(8) });
+      expect((await hold.runVisitHoldSweep({ conn: trx })).draftsCreated).toBe(1);
+    });
+
+    test('the sweep clears waiting duplicates down to the oldest, or to none once one was sent', async () => {
+      await trx('customers').where({ id: customerId }).update({ phone: '+19415550117' });
+      const visits = [];
+      for (let i = 0; i < 3; i += 1) {
+        visits.push(await visit({ held_at: daysAgo(10), scheduled_date: ymdOffset(5 + 90 * i) }));
+        await waitingFor(visits[i], { created_at: new Date(daysAgo(3).getTime() + i * 1000) });
+      }
+      const swept = await hold.runVisitHoldSweep({ conn: trx });
+      expect([swept.draftsRetired, swept.draftsCreated]).toEqual([2, 0]);
+      expect((await checkins({ status: 'pending' })).map((d) => d.source_ref)).toEqual([`${hold.DRAFT_REF_PREFIX}${visits[0]}`]);
+
+      // The kept one's hold ends unanswered: a visit still held asks again, on the draft that was cleared.
+      await hold.releaseVisitHold({ visitId: visits[0], conn: trx });
+      expect((await hold.runVisitHoldSweep({ conn: trx })).draftsCreated).toBe(1);
+      expect((await checkins({ status: 'pending' })).map((d) => d.source_ref)).toEqual([`${hold.DRAFT_REF_PREFIX}${visits[1]}`]);
+
+      await checkins({ source_ref: `${hold.DRAFT_REF_PREFIX}${visits[2]}` }).update({ status: 'pending' });
+      await checkins({ source_ref: `${hold.DRAFT_REF_PREFIX}${visits[1]}` }).update({ status: 'approved', approved_at: new Date(), sent_at: new Date() });
+      expect((await hold.runVisitHoldSweep({ conn: trx })).draftsRetired).toBe(1);
+      expect(await checkins({ status: 'pending' })).toHaveLength(0);
     });
 
     test('approving a visit_hold_checkin draft after the hold ended retires it with 409 VISIT_HOLD_ENDED', async () => {
