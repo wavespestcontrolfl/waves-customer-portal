@@ -25,11 +25,10 @@ async function customerDuplicatePairs(conn = db, { hideUndone = false } = {}) {
   for (const { kind, find, live } of LISTS) {
     if (!live()) continue;
     const groups = await dedupe[find](conn, { failClosedOnDismissals: true, respectUndoMergeSuppression: hideUndone });
-    for (const { winner, candidates } of groups) {
-      for (const { loser, evidence } of candidates) {
-        const id = [String(winner.id), String(loser.id)].sort().join(':');
-        if (!pairs.has(id)) pairs.set(id, { id, kind, winner, loser, evidence });
-      }
+    const found = groups.flatMap(({ winner, candidates }) => candidates.map(({ loser, evidence }) => ({ kind, winner, loser, evidence })));
+    for (const pair of found) {
+      const id = [String(pair.winner.id), String(pair.loser.id)].sort().join(':');
+      if (!pairs.has(id)) pairs.set(id, { id, ...pair });
     }
   }
   return [...pairs.values()];

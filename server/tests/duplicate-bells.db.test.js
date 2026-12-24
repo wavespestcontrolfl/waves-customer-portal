@@ -18,18 +18,20 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
   let serial = 0;
   const savedGates = {};
   const made = [];
+  let mine = [];
 
   const insert = async (table, row) => {
     const [saved] = await db(table).insert(row).returning('*');
     made.unshift([table, saved.id]);
+    mine.push(saved.id);
     return saved;
   };
   const change = (table, row, patch) => db(table).where({ id: row.id }).update(patch);
   const kindOf = (prefix) => DUPLICATE_KINDS.find((entry) => entry.prefix === prefix);
-  // The real kind over this suite's records only.
+  // The real kind over the records this test made (`mine` starts empty before each one).
   const ours = (kind) => ({
     ...kind,
-    load: async () => (await kind.load()).filter(({ id }) => id.split(':').every((part) => made.some(([, madeId]) => madeId === part))),
+    load: async () => (await kind.load()).filter(({ id }) => id.split(':').every((part) => mine.includes(part))),
   });
   const run = (...prefixes) => runAttentionBells({ kinds: prefixes.map((prefix) => ours(kindOf(prefix))) });
   const keyFor = (prefix, a, b) => `${prefix}${a.id}:${b.id}`;
@@ -59,7 +61,7 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
     await db('notifications').whereRaw("starts_with(metadata->>'dedupeKey', 'attention-group:')").del();
   };
   // Every kind already had its first run, with nothing waiting.
-  beforeEach(async () => { await clearBells(); await setBacklog(Object.fromEntries(DUPLICATE_KINDS.map(({ prefix }) => [prefix, []]))); });
+  beforeEach(async () => { mine = []; await clearBells(); await setBacklog(Object.fromEntries(DUPLICATE_KINDS.map(({ prefix }) => [prefix, []]))); });
   afterAll(async () => {
     await clearBells();
     for (const [table, id] of made) await db(table).where({ id }).del();
@@ -101,7 +103,7 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
     test('two records with a Stripe profile each: the alert says they cannot be merged yet', async () => {
       const [a, b] = [await customer('Paid', 'Twicefixture', { ...home(9121), stripe_customer_id: 'cus_fixture_a' }), await customer('Paid', 'Twicefixture', { ...home(9121), stripe_customer_id: 'cus_fixture_b' })];
       await run('customer-duplicate:');
-      expect((await bell(pairKey(a, b))).body).toBe('Both have a Stripe profile, so they cannot be merged until one is removed in Stripe.');
+      expect((await bell(pairKey(a, b))).body).toBe('Both have a Stripe profile: two different ones cannot be merged until one is removed.');
     });
 
     test('a merge a person undid stays on the page and does not ring', async () => {
@@ -122,10 +124,10 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
     });
 
     test.each([
-      ['the "not a duplicate" answers', 'customer_duplicate_dismissals'],
-      ['the saved addresses', 'customer_properties'],
-    ])('a failed read of %s closes nothing and rings nothing', async (_name, table) => {
-      const [a, b] = [await customer('Failed', 'Readfixture', home(9151)), await customer('Failed', 'Readfixture', home(9151))];
+      ['the "not a duplicate" answers', 'customer_duplicate_dismissals', 9151],
+      ['the saved addresses', 'customer_properties', 9153],
+    ])('a failed read of %s closes nothing and rings nothing', async (_name, table, number) => {
+      const [a, b] = [await customer('Failed', `Read${number}`, home(number)), await customer('Failed', `Read${number}`, home(number))];
       await run('customer-duplicate:');
       await change('customers', b, { active: false });
       await db.raw('ALTER TABLE ?? RENAME TO ??', [table, `${table}_away`]);
@@ -148,7 +150,7 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
   });
 
   test('two spellings of one neighborhood ring once and close on "not the same"', async () => {
-    const place = (name) => insert('neighborhoods', { name, county: 'manatee', active: true });
+    const place = (name) => insert('neighborhoods', { name, county: 'manatee', active: true, match_key: `manatee|${name.toLowerCase()}`, source: 'staff' });
     const [one, two] = [await place('Quokka Fixture Phase 1'), await place('Quokka Fixture Phase 2')];
     const key = `neighborhood-duplicate:${[one.id, two.id].sort().join(':')}`;
     await run('neighborhood-duplicate:');

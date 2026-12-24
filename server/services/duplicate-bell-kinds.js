@@ -42,7 +42,7 @@ const WHY = {
 
 // The merge refuses two payment profiles, even an empty one, so the alert says it before anyone taps Merge.
 const whyOf = (pair) => (pair.winner.has_stripe && pair.loser.has_stripe
-  ? 'Both have a Stripe profile, so they cannot be merged until one is removed in Stripe.' : WHY[pair.kind](pair));
+  ? 'Both have a Stripe profile: two different ones cannot be merged until one is removed.' : WHY[pair.kind](pair));
 
 function customerItem(pair) {
   const names = [pair.winner, pair.loser].map((row) => fullName(row) || 'a customer with no name');
