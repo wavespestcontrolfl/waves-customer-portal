@@ -157,6 +157,47 @@ describeOrSkip('the Same-day jobs box', () => {
     expect((await call('otherTech', `/${ids.a}/same-day-jobs`)).status).toBe(404);
   });
 
+  test("another technician's job is counted but never shown, and hides the total", async () => {
+    await link('office', ids.c, true);
+    await db('scheduled_services').where({ id: ids.b }).update({ technician_id: staff.otherTech.id });
+    const seen = await box('tech');
+    expect(seen.jobs.map((j) => names[j.id])).toEqual(['a', 'c']);
+    expect(seen).toMatchObject({ count: 3, total: null });
+    expect(JSON.stringify(seen)).not.toContain('48 Test Shell St');
+    expect(await box('otherTech', ids.b)).toBeNull();
+    expect((await box()).total).toBe(190.5);
+  });
+
+  test('a Link left over from a set that ended does not rejoin the next one', async () => {
+    await link('office', ids.b, false);
+    await link('office', ids.c, true);
+    expect((await link('office', ids.a, false)).body.box.count).toBe(0);
+    expect(onInvoice((await link('office', ids.b, true, ids.a)).body.box)).toBe('ab');
+  });
+
+  test('a part prepayment counts once, a free callback counts nothing, and the visit address wins', async () => {
+    await db('scheduled_services').where({ id: ids.a }).update({ prepaid_amount: 20, prepaid_method: 'cash', service_address_line1: '9 Stamped Ct', service_address_line2: 'Unit 4' });
+    await db('scheduled_services').where({ id: ids.b }).update({ prepaid_amount: 50.5, prepaid_method: 'cash' });
+    const found = await box();
+    expect(found.jobs.map((j) => j.price)).toEqual([80, 0, 40]);
+    expect(found.jobs[0].title).toBe('9 Stamped Ct Unit 4');
+    await db('scheduled_services').where({ id: ids.c }).update({ is_callback: true, estimated_price: null });
+    expect((await box()).jobs[2].price).toBe(0);
+  });
+
+  test('an invoice linked only through the service record, or that covers the job, keeps it on its own', async () => {
+    const invoice = { customer_id: ids.customer, invoice_number: `R-${ids.b.slice(0, 8)}`, token: ids.c, status: 'sent', subtotal: 50.5, total: 50.5, line_items: '[]' };
+    const [record] = await db('service_records').insert({ customer_id: ids.customer, scheduled_service_id: ids.b, technician_id: staff.tech.id, service_date: today, service_type: 'Quarterly Pest Control', status: 'completed' }).returning('id');
+    const [bill] = await db('invoices').insert({ ...invoice, service_record_id: record.id }).returning('id');
+    await db('visit_billing_dispositions').insert({ scheduled_service_id: ids.c, disposition: 'billed_elsewhere', invoice_id: bill.id });
+    expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, 'Invoiced', 'Invoiced']);
+    await db('invoices').where({ id: bill.id }).update({ status: 'void' });
+    expect((await box()).jobs.map((j) => j.ownInvoice)).toEqual([null, null, null]);
+    await db('visit_billing_dispositions').where({ invoice_id: bill.id }).del();
+    await db('invoices').where({ id: bill.id }).del();
+    await db('service_records').where({ id: record.id }).del();
+  });
+
   test('annual prepay, blank billing, another payer and an invoiced job stay on their own', async () => {
     for (const [mode, says] of [['annual_prepay', 'Annual prepay'], [null, 'Own invoice']]) {
       await db('customers').where({ id: ids.customer }).update({ billing_mode: mode });

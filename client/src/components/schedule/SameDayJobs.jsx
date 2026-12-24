@@ -77,7 +77,7 @@ function Box({ visitId, onChanged }) {
       {box.count > 1 && (
         <div className="pt-3 flex items-center justify-between gap-3 text-zinc-900 font-bold" style={{ fontSize: 16 }}>
           <span>One invoice, {box.count} jobs</span>
-          <span className="u-nums">{usd(box.total)}</span>
+          {box.total != null && <span className="u-nums">{usd(box.total)}</span>}
         </div>
       )}
       {error && <div role="alert" className="text-alert-fg" style={{ fontSize: 14, marginTop: 8 }}>{error}</div>}
