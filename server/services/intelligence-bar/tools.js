@@ -24,6 +24,7 @@ const {
   buildNameIndex, prefilterNameIndex, cachedNameIndex, resetNameIndexCache, MAX_SURVIVORS: MAX_NAME_SURVIVORS,
 } = require('./name-match');
 const { excludeUnresolvedSendReservations } = require('../messaging/review-ask-reservation');
+const { countSegments } = require('../messaging/segment-counter');
 const { whereCompletedCall } = require('../missed-call-text-back');
 const { whereNotSandboxCall } = require('../voice-agent/relay-protocol');
 const { resolveCloseCatalogService } = require('./booking-service-match');
@@ -5495,7 +5496,8 @@ async function cancelAppointment(input, actionContext = {}) {
 
 
 async function draftSms(input) {
-  const { customer_id, message, purpose } = input;
+  const { customer_id, purpose } = input;
+  const message = require('./safety-guards').sanitizeSmsDraft(input.message);
 
   const customer = await db('customers').where('id', customer_id).first();
   if (!customer) return { error: 'Customer not found' };
@@ -5509,7 +5511,7 @@ async function draftSms(input) {
     message,
     purpose,
     char_count: message.length,
-    segments: Math.ceil(message.length / 160),
+    segments: countSegments(message).segmentCount,
     note: 'This is a DRAFT. The operator must approve before sending.',
   };
 }
