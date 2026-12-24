@@ -233,7 +233,12 @@ function isTimeoutError(err) {
 // `<provider>_<status>` from the SDK / message, `<provider>_timeout` for the
 // adapter's own deadline (so the failure classifier files it as timeout, not
 // as broken plumbing — Codex on PR #3793), else 'error'.
+// A call refused here before it went out (spoken-wallet.js) is no provider call: failedLeg writes no row for it.
+const NOT_SENT = 'not_sent';
+const failureReason = (provider, err) => (err?.notSent ? NOT_SENT : isTimeoutError(err) ? `${provider}_timeout` : 'error');
+
 function providerErrorReason(provider, err) {
+  if (err?.notSent) return NOT_SENT;
   const directStatus = Number(err?.status || err?.statusCode);
   if (Number.isInteger(directStatus) && directStatus >= 100 && directStatus <= 599) {
     return `${provider}_${directStatus}`;
@@ -333,7 +338,7 @@ function usageOf(provider, data) {
 const billedUsage = (usage) => (usage && (Number.isFinite(usage.input_tokens) || Number.isFinite(usage.output_tokens)) ? usage : null);
 const incompleteTextOf = new WeakMap();
 function failedLeg(base, served, code, partialText) {
-  recordLedgerCall(base, { ...served, ok: false, errorCode: code });
+  if (code !== NOT_SENT) recordLedgerCall(base, { ...served, ok: false, errorCode: code });
   const usage = billedUsage(served.usage);
   const res = { ok: false, reason: code, ...(usage ? { usage } : {}) };
   if (partialText) incompleteTextOf.set(res, partialText);
@@ -460,7 +465,7 @@ async function callOpenAI({ model, system, text, images = [], documents = [], js
   } catch (err) {
     // fetch / body-read failures carry no HTTP status; only the adapter's own
     // timeout is distinguished (a stray number in a parse error is not one).
-    const reason = isTimeoutError(err) ? 'openai_timeout' : 'error';
+    const reason = failureReason('openai', err);
     logger.error(`[llm] callOpenAI failed (${reason}): ${err.message}`);
     return failedLeg(base, { latencyMs: elapsedMs(t0) }, reason);
   }
@@ -517,7 +522,7 @@ async function callTypeSafe({ model, state, questions, timeoutMs = 15000, laneId
     ledgerIdOf.set(result, recordLedgerCall(base, { ...served, ok: true }));
     return result;
   } catch (err) {
-    const reason = isTimeoutError(err) ? 'typesafe_timeout' : 'error';
+    const reason = failureReason('typesafe', err);
     logger.error(`[llm] callTypeSafe failed (${reason}): ${err.message}`);
     return failedLeg(base, { latencyMs: elapsedMs(t0) }, reason);
   }
@@ -618,7 +623,7 @@ async function callWorkersAIDecision({ model, state, questions, images, timeoutM
     ledgerIdOf.set(result, recordLedgerCall(base, { ...served, ok: true }));
     return result;
   } catch (err) {
-    const reason = isTimeoutError(err) ? 'cloudflare_timeout' : 'error';
+    const reason = failureReason('cloudflare', err);
     logger.error(`[llm] callWorkersAIDecision failed (${reason}): ${err.message}`);
     return failedLeg(base, { latencyMs: elapsedMs(t0) }, reason);
   }
@@ -626,7 +631,7 @@ async function callWorkersAIDecision({ model, state, questions, images, timeoutM
 
 async function callGeminiDecision(args = {}) {
   return runGeminiDecision(args, {
-    failedLeg, usageOf, recordLedgerCall, ledgerIdOf, abortAfter, isTimeoutError, nowMs, elapsedMs,
+    failedLeg, usageOf, recordLedgerCall, ledgerIdOf, abortAfter, failureReason, nowMs, elapsedMs,
     observeLlmDispatch: spendWriteGuard.observeLlmDispatch,
   });
 }
@@ -721,7 +726,7 @@ async function callGemini({ model, system, text, images = [], audio = [], jsonMo
     const out = geminiText(data);
     return settleLeg(base, served, out, jsonMode, { model, usage: served.usage });
   } catch (err) {
-    const reason = isTimeoutError(err) ? 'gemini_timeout' : 'error';
+    const reason = failureReason('gemini', err);
     logger.error(`[llm] callGemini failed (${reason}): ${err.message}`);
     return failedLeg(base, { latencyMs: elapsedMs(t0) }, reason);
   }

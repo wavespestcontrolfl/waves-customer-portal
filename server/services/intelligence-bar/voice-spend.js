@@ -84,7 +84,7 @@ async function payForCall(params, call) {
   const claim = await reserve({ lane: wallet.lane, model: params.model, maxInputTokens: mostTokens(params), maxOutputTokens: params.max_tokens, cached: true, keepUsd: wallet.keepUsd, taskId: wallet.taskId });
   if (claim.refused) {
     refuse(wallet, claim);
-    throw Object.assign(new Error('The monthly limit for spoken commands is reached'), { code: 'SPOKEN_LIMIT' });
+    throw Wallet.unpaid('The monthly limit for spoken commands is reached', 'SPOKEN_LIMIT');
   }
   if (wallet.state !== 'open') { // it ended while the reserve was being made
     await giveBack(claim);

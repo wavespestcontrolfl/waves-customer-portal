@@ -43,7 +43,7 @@ function prepareGeminiDecisionCall(args) {
 
 async function runGeminiDecision(
   args = {},
-  { failedLeg, usageOf, recordLedgerCall, ledgerIdOf, abortAfter, isTimeoutError, nowMs, elapsedMs, observeLlmDispatch },
+  { failedLeg, usageOf, recordLedgerCall, ledgerIdOf, abortAfter, failureReason, nowMs, elapsedMs, observeLlmDispatch },
 ) {
   const { model, timeoutMs = 2500, laneId, promptVersion, policyLabel } = args;
   const base = { provider: 'gemini', requestedModel: model, laneId, promptVersion, policyLabel };
@@ -70,7 +70,7 @@ async function runGeminiDecision(
     ledgerIdOf.set(result, recordLedgerCall(base, { ...served, ok: true }));
     return result;
   } catch (err) {
-    const reason = isTimeoutError(err) ? 'gemini_timeout' : 'error';
+    const reason = failureReason('gemini', err);
     // Never log raw err.message: JSON parse errors can embed response excerpts containing email PII.
     logger.warn(`[llm] callGeminiDecision failed (${reason}, ${err?.code || err?.name || 'error'})`);
     return failedLeg(base, { latencyMs: elapsedMs(t0) }, reason);

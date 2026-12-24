@@ -320,9 +320,45 @@ suite('the glasses pass and the money of a long answer', () => {
       try {
         const ask = { state: { text: 'x' }, input: 'x', questions: { a: { question: 'x' } }, laneId: 'someone_elses' };
         const answers = await inWallet(async () => [await callWorkersAIDecision({ ...ask, model: decider('cloudflare') }), await callGeminiDecision({ ...ask, model: decider('gemini') })]);
-        expect(answers.map(({ ok, reason }) => [ok, reason])).toEqual([[false, 'error'], [false, 'error']]);
+        expect(answers.map(({ ok, reason }) => [ok, reason])).toEqual([[false, 'not_sent'], [false, 'not_sent']]);
         expect(global.fetch).not.toHaveBeenCalled();
       } finally { global.fetch = realFetch; for (const [key, value] of Object.entries(before)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }
+    });
+
+    test('a command that ended before the money was set aside pays for nothing', async () => {
+      const call = jest.fn(async () => message());
+      await Spend.closeWallet(wallet);
+      await Wallet.within(wallet, async () => {
+        expect(() => Wallet.beforeCall({ provider: 'openai', model: 'x' }, { request: 'x', maxTokens: 1 })).toThrow('no money');
+        expect(() => Wallet.beforeCall('a lane by name', null)).toThrow('no money');
+        await expect(Spend.payForCall(params, call)).rejects.toMatchObject(unpaid);
+      });
+      expect(call).not.toHaveBeenCalled();
+      expect(() => Wallet.beforeCall('a lane by name', null)).not.toThrow(); // and outside a command nothing is asked
+    });
+
+    test('a call that was refused here is no cost row: one without usage would blind its lane for a week', async () => {
+      const { ledgerCall } = require('../services/llm-dispatch-metrics');
+      const { callWorkersAIDecision } = require('../services/llm/call');
+      const rows = () => db('llm_dispatch_log').where({ lane_id: 'glasses_refused' }).select('ok');
+      const before = Object.fromEntries(['GATE_LLM_CALL_LEDGER', 'CF_WORKERS_AI_TOKEN', 'CF_ACCOUNT_ID'].map((key) => [key, process.env[key]]));
+      Object.assign(process.env, { GATE_LLM_CALL_LEDGER: 'true', CF_WORKERS_AI_TOKEN: 'made-up', CF_ACCOUNT_ID: 'made-up' });
+      const model = Object.entries(require('../config/models').MODEL_CATALOG).find(([, m]) => m.provider === 'cloudflare' && m.caps?.includes('decision'))[0];
+      const laneId = 'glasses_refused';
+      try {
+        await spent(24);
+        await Wallet.within({ ...wallet, state: 'open', left: 0, mostFor: () => 1 }, async () => {
+          await expect(ledgerCall('anthropic', MODEL, () => Spend.payForCall(params, async () => message()), { laneId: 'ib_tools' })).rejects.toMatchObject({ code: 'SPOKEN_LIMIT' });
+          expect((await callWorkersAIDecision({ state: { text: 'x' }, questions: { a: { question: 'x' } }, laneId, model })).reason).toBe('not_sent');
+        });
+        await ledgerCall('anthropic', MODEL, async () => message(), { laneId }); // a call that did go out is written, after the refused ones would have been
+        for (let i = 0; i < 40 && !(await rows()).length; i += 1) await new Promise((resolve) => { setTimeout(resolve, 25); });
+        expect(await rows()).toEqual([{ ok: true }]);
+        expect(await db('llm_dispatch_log').where({ lane_id: 'ib_tools', ok: false }).where('created_at', '>', db.raw("now() - interval '1 minute'"))).toEqual([]);
+      } finally {
+        await db('llm_dispatch_log').where({ lane_id: laneId }).del();
+        for (const [key, value] of Object.entries(before)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+      }
     });
 
     test('the knowledge search uses words only: an embedding call has no reserve', async () => {

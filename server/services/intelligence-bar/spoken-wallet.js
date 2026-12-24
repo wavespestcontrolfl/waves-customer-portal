@@ -17,20 +17,23 @@ const store = new AsyncLocalStorage();
 const within = (wallet, work) => store.run(wallet, work);
 // Its state is 'opening', 'open', then 'closed'; only 'open' pays. Before that the short path runs, which reserves for itself.
 const current = () => { const wallet = store.getStore(); return wallet?.state ? wallet : null; };
-const unpaid = (why) => Object.assign(new Error(why), { code: 'SPOKEN_CALL_UNPAID' });
+// Nothing was sent, so no cost row is written either (`notSent`): one with no usage would switch off its lane's spike check for a week.
+const unpaid = (why, code = 'SPOKEN_CALL_UNPAID') => Object.assign(new Error(why), { code, notSent: true });
 
 /** What a web search reads is billed too, and nobody knows it before: such a call is for the phone. */
 const searchesWeb = (request) => Boolean(request.tools?.some((tool) => /^web_/.test(tool.type || '')));
 
-/** Before any provider call (spend-write-guard.js). `request` = everything that is sent. */
-function beforeCall({ provider, model }, { laneId, request, maxTokens } = {}) {
+/** Before any provider call (spend-write-guard.js), whose callers may give a lane's name and nothing else. `request` = everything that is sent. */
+function beforeCall(route, payload) {
   const wallet = current();
+  const { laneId, request, maxTokens } = payload || {};
   if (!wallet || PAY_FOR_THEMSELVES.has(laneId)) return;
+  const { provider, model } = route || {};
   const sized = wallet.state === 'open' && request && maxTokens && !searchesWeb(request);
   const most = sized ? wallet.mostFor({ provider, model, request, maxTokens }) : null;
   const cost = most == null ? Infinity : most * (ATTEMPTS[provider] || 1);
-  if (cost > wallet.left) throw unpaid('This spoken command has no money for that call');
-  wallet.left -= cost;
+  if (!(cost <= wallet.left)) throw unpaid('This spoken command has no money for that call');
+  wallet.left -= cost; // a wallet that ended before it opened has no `left`, and pays for nothing
 }
 
 module.exports = { PAID_AHEAD_USD, within, current, beforeCall, searchesWeb, unpaid };
