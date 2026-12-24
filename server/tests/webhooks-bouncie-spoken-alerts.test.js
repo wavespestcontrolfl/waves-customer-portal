@@ -33,13 +33,19 @@ beforeEach(() => {
 });
 
 test.each([
-  ['with its own position', END],
-  ['with no usable position', { timestamp: END.timestamp }],
-])('a trip-end %s is noted once, after the arrival work', async (_name, end) => {
+  ['with its own position', END, expect.objectContaining({ lat: 27.3, lng: -82.5 })],
+  ['with no usable position', { timestamp: END.timestamp }, null],
+])('a trip-end %s is noted once, after the arrival work', async (_name, end, point) => {
   const payload = tripEnd(end);
   await processTrackingEvent({ logId: 7, eventType: 'tripEnd', payload });
   await settle();
-  expect(noteEngineOff.mock.calls).toEqual([[{ tech: TECH, payload }]]);
+  expect(noteEngineOff.mock.calls).toEqual([[{ tech: TECH, payload, point, verified: false }]]);
+});
+
+test('whether the event was proved to come from the truck is passed on', async () => {
+  await processTrackingEvent({ logId: 7, eventType: 'tripEnd', payload: tripEnd(END), verified: true });
+  await settle();
+  expect(noteEngineOff.mock.calls[0][0]).toMatchObject({ verified: true });
 });
 
 test('a truck position reaches the left-stop check with the stored status, and is not waited for', async () => {

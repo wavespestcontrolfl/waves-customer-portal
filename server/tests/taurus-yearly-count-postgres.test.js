@@ -224,6 +224,33 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
     expect((await count(cust, propA)).count).toBe(3);
   });
 
+  it('counts Taurus, Navigator and Termidor SC as one allowance, whichever is on the visit, and no other fipronil', async () => {
+    const cust = randomUUID();
+    const add = async (name, epa) => (await db('products_catalog').insert({ name, epa_reg_number: epa }).returning('id'))[0].id;
+    const navigator = await add('Navigator SC', '93182-23');
+    const termidor = await add('Termidor SC', '7969-210');
+    const others = [await add('Termidor Foam', '499-563'), await add('Termidor HE', '7969-329')];
+    await application({ cust, property: propA });
+    await application({ cust, property: propA });
+    await application({ cust, property: propA, product: navigator });
+    for (const product of others) await application({ cust, property: propA, product });
+    expect(await count(cust, propA)).toMatchObject({ low: 3, high: 0, eligible: true });
+    await application({ cust, property: propA, product: termidor });
+    expect(await count(cust, propA)).toMatchObject({ low: 4, high: 0, eligible: false });
+    // The other way round: a home sprayed with Navigator alone has no room for Taurus.
+    const only = randomUUID();
+    const home = randomUUID();
+    for (const date of [NEW, '2026-12-02']) await application({ cust: only, property: home, product: navigator, date, rate: 0.8, unit: 'fl_oz/gal' });
+    expect(await count(only, home)).toMatchObject({ low: 0, high: 2, eligible: false });
+    // The buying forecast reads the same count.
+    const visit = { id: randomUUID(), customer_id: cust, property_id: propA, scheduled_date: '2026-12-11' };
+    expect((await projectTaurusEligibility([visit], { knex: db, now: NOW })).fits.get(visit.id)).toBe(false);
+    // Trenching with Termidor is termite work, never a perimeter application.
+    const trench = randomUUID();
+    await application({ cust: trench, property: randomUUID(), product: termidor, serviceId: termiteServiceId, rate: 0.8, unit: 'fl_oz/gal' });
+    expect((await count(trench, null)).count).toBe(0);
+  });
+
   it('excludes subterranean termite trenching and pre-slab applications while preserving combined pest + termite bait perimeter sprays', async () => {
     const cust = randomUUID();
     // Subterranean termite trenching via service catalog key/name -> excluded
@@ -233,6 +260,19 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
     // Standalone ledger rows marked trench_rod / sub_slab_injection -> excluded
     await application({ cust, property: propA, withVisit: false, applicationMethod: 'trench_rod', rate: 0.8, unit: 'fl_oz/gal' });
     await application({ cust, property: propA, withVisit: false, applicationMethod: 'sub_slab_injection', rate: 0.8, unit: 'fl_oz/gal' });
+    // Termite spot treatment, by key and by name alone -> excluded
+    await application({ cust, property: propA, serviceType: 'Termite Spot Treatment Service', serviceKeySnapshot: 'termite_spot_treatment', applicationMethod: 'spot_treatment', rate: 0.8, unit: 'fl_oz/gal' });
+    await application({ cust, property: propA, serviceType: 'Termite Spot Treatment Service', rate: 0.8, unit: 'fl_oz/gal' });
+    await application({ cust, property: propA, serviceType: 'Liquid Termite Perimeter', applicationMethod: 'soil_drench', rate: 0.8, unit: 'fl_oz/gal' });
+    await application({ cust, property: propA, serviceType: 'Termite Pretreatment Service', rate: 0.8, unit: 'fl_oz/gal' });
+    await application({ cust, property: propA, serviceType: 'Slab Pre-Treat Termite Service', rate: 0.8, unit: 'fl_oz/gal' });
+    // A treatment sold with a bond, by its key -> excluded
+    await application({ cust, property: propA, serviceType: 'Termite Liquid Treatment + 1-Year Bond', serviceKeySnapshot: 'termite_liquid', rate: 0.8, unit: 'fl_oz/gal' });
+    // The two foam services, by key and by name alone -> excluded
+    await application({ cust, property: propA, serviceKeySnapshot: 'foam_drill', rate: 0.8, unit: 'fl_oz/gal' });
+    await application({ cust, property: propA, serviceType: 'Drill-and-Foam Termite', rate: 0.8, unit: 'fl_oz/gal' });
+    await application({ cust, property: propA, serviceType: 'Recurring Foam Treatment', rate: 0.8, unit: 'fl_oz/gal' });
+    await application({ cust, property: propA, serviceType: 'Recurring Termite Foam Service', rate: 0.8, unit: 'fl_oz/gal' });
     // Combined quarterly pest + termite bait monitoring (legacy pest_termite_bait_quarterly) DOES count!
     await application({
       cust, property: propA, serviceId: combinedPestTermiteBaitId,
