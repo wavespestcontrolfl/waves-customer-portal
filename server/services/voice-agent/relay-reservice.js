@@ -21,7 +21,7 @@
  * THE SURFACES THIS LANDS ON are the existing ones, unchanged:
  *   - Customer 360 → Services tab → CustomerRequestsPanel
  *     (GET /api/admin/requests, routes/admin-requests.js)
- *   - the end-of-day unworked-comms digest, Lane 4 `loadOpenServiceRequests`
+ *   - the owner's daily waiting list, lane 4 `loadOpenServiceRequests`
  *     (services/unworked-comms-watcher.js) — note its age floor: `urgent`
  *     rows surface after 2h, `routine` after 24h
  *   - the admin notification feed, via the SAME NotificationService.notifyAdmin

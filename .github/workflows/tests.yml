@@ -659,6 +659,8 @@ jobs:
             tests/intelligence-bar-manual-sms-reservation-postgres.test.js \
             tests/intelligence-bar-multi-card-db.test.js \
             tests/intelligence-bar-payouts-postgres.test.js \
+            tests/intelligence-bar-staff-login-postgres.test.js \
+            tests/intelligence-bar-store-order-postgres.test.js \
             tests/intelligence-bar-en-route-postgres.test.js \
             tests/intelligence-bar-shelf-counts-postgres.test.js \
             tests/intelligence-bar-split-visit-postgres.test.js \

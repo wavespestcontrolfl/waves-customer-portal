@@ -27,6 +27,7 @@ vi.mock('./CredentialsPage', () => ({
 }));
 
 import CompliancePage from './CompliancePage';
+import { etDateString } from '../../lib/timezone';
 
 function LocationProbe() {
   const location = useLocation();
@@ -390,6 +391,7 @@ describe('CompliancePage Staff authentication', () => {
       await screen.findByText('Label reading');
       expect(screen.getByText(/1 day, 8 of 40 hours/)).toBeInTheDocument();
 
+      expect(screen.getByLabelText(/^Date/)).toHaveValue(etDateString());
       fireEvent.change(screen.getByLabelText(/^Date/), { target: { value: '2026-10-03' } });
       fireEvent.change(screen.getByLabelText(/^Topics covered/), { target: { value: 'Termite biology' } });
       fireEvent.change(screen.getByLabelText(/^Trainer/), { target: { value: 'Fixture operator' } });
@@ -564,7 +566,8 @@ describe('certificates and course hours', () => {
   it('adds course hours with a proof file, and asks before removing a certificate', async () => {
     const fetchMock = open();
     fireEvent.click(await screen.findByRole('button', { name: 'Course hours' }));
-    fireEvent.change(await screen.findByLabelText(/^Date/), { target: { value: '2027-03-04' } });
+    expect(await screen.findByLabelText(/^Date/)).toHaveValue(etDateString());
+    fireEvent.change(screen.getByLabelText(/^Date/), { target: { value: '2027-03-04' } });
     fireEvent.change(screen.getByLabelText(/^Provider/), { target: { value: 'Test provider' } });
     fireEvent.change(screen.getByLabelText(/^Subject/), { target: { value: 'Label law' } });
     fireEvent.change(screen.getByLabelText('Proof file'), { target: { value: 'd1' } });

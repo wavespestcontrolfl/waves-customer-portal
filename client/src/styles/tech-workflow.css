@@ -1078,3 +1078,12 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 /* The small way to the full form at the bottom of a bait station visit. */
 .tech-station-actions { margin-bottom: 8px; }
 .tech-station-map-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* The WDO and slab certificate boxes: the box holds its name and its answer, so the control inside draws no edge. */
+.report-box { position: relative; display: grid; gap: 0; padding: 8px 12px 6px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-primary); }
+.report-box:focus-within { border-color: var(--waves-ocean); box-shadow: 0 0 0 1px var(--waves-ocean); }
+.report-box :is(input, select, textarea).ui-control.ui-control-touch,
+.report-box button[id] { min-height: 48px; padding: 2px 0; border: 0; background-color: transparent; box-shadow: none; outline: none; }
+.report-box select.ui-control.ui-control-touch { padding-right: 28px; background-position: right 4px center; }
+.report-box textarea.ui-control { resize: none; field-sizing: content; }
+.report-box .ui-action.report-answer { border: 1px solid var(--border-strong); background: var(--surface-primary); color: var(--text-primary); font-weight: 500; }
+.report-box .ui-action.report-answer[aria-pressed='true'] { border-color: var(--waves-ocean); background: var(--surface-active); font-weight: 700; }

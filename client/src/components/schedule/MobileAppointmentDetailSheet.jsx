@@ -500,11 +500,6 @@ export default function MobileAppointmentDetailSheet({
   }, [openCancelPanel, confirmingCancel]);
 
   useEffect(() => {
-    setNote(service?.notes || '');
-    setNoteSavedAt(null);
-  }, [serviceId, service?.notes]);
-
-  useEffect(() => {
     setEstimateSource(null);
     if (!service?.sourceEstimateId) return;
     let cancelled = false;

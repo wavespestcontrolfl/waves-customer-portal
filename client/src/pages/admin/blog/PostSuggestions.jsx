@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
-import React from "react";
-import { Button, Card, CardBody, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
+import React, { useState } from "react";
+import { ActionFeedback, Button, Card, CardBody, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
 
 function Suggestion({ label, children }) {
   return (
@@ -14,6 +14,7 @@ function Suggestion({ label, children }) {
 // Stored on the post by the server's SEO review. Apply fills in the draft's
 // description and keyword; staff make the other changes by hand.
 export default function PostSuggestions({ suggestions, onApply }) {
+  const [applied, setApplied] = useState(false);
   if (!suggestions || suggestions.parse_error) return null;
   const improvements = suggestions.seo_improvements || [];
   const links = suggestions.missing_internal_links || [];
@@ -43,7 +44,16 @@ export default function PostSuggestions({ suggestions, onApply }) {
           <p className="m-0 text-14 text-ink-secondary">
             Apply copies the description and keyword into this draft. Save to keep them.
           </p>
-          <Button className="justify-self-start" onClick={onApply}>Apply</Button>
+          <Button
+            className="justify-self-start"
+            onClick={() => {
+              onApply();
+              setApplied(true);
+            }}
+          >
+            Apply
+          </Button>
+          {applied && <ActionFeedback>Applied</ActionFeedback>}
         </CardBody>
       </Card>
     </UiSurface>

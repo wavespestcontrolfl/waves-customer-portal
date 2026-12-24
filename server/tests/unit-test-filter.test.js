@@ -41,9 +41,9 @@ test('the filter keeps every other file, in order', async () => {
   fs.writeFileSync(plain, "test('a', () => {});");
   fs.writeFileSync(gated, `${GATE}pg('a', () => {});`);
   const log = jest.spyOn(console, 'log').mockImplementation(() => {});
-  const url = process.env.DATABASE_URL;
-  delete process.env.DATABASE_URL;
+  // Not this run's settings: UNIT_TESTS shortens the list on a PR that changes only screens.
+  const env = jest.replaceProperty(process, 'env', NO_DB);
   await expect(filter([plain, gated, __filename])).resolves.toEqual({ filtered: [plain, __filename] });
-  if (url !== undefined) process.env.DATABASE_URL = url;
+  env.restore();
   log.mockRestore();
 });

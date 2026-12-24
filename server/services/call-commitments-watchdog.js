@@ -31,6 +31,7 @@ const { OVERDUE_IMPLICIT_DAYS } = commitments;
 // any persisted row whose triggerKey is not classified tech-visible.
 const TRIGGER_KEY = 'call_commitment_overdue';
 const { isInternalTestCustomerId } = require('./internal-test-customers');
+const { withoutOwnAlerts } = require('./promise-own-alert');
 
 const AGGREGATE_THRESHOLD = 5;
 // Page size of the open-commitments read; the scan walks EVERY page (up to
@@ -108,6 +109,14 @@ async function runCallCommitmentsWatchdog({ now = new Date() } = {}) {
   });
 }
 
+// The snapshot is minutes old by the time it is listed (one refresh per candidate call): a promise the office marked
+// done or dismissed meanwhile must not ring. One with its own open alert is pushed again there instead.
+async function idsToList(candidates, now) {
+  const openIds = await commitments.stillOpenIds(db, candidates.map((r) => r.id), { now });
+  const listed = await withoutOwnAlerts(candidates.filter((r) => openIds.has(r.id)), { now });
+  return new Set(listed.map((r) => r.id));
+}
+
 async function runInner({ now = new Date() } = {}) {
   const today = require('../utils/datetime-et').etDateString(now);
   let rows = await listAllOpenWaves(now);
@@ -172,9 +181,7 @@ async function runInner({ now = new Date() } = {}) {
     }
   }
   const unverified = unverifiedCalls.size;
-  // The snapshot is minutes old by now (one refresh per candidate call):
-  // a promise the office marked done or dismissed meanwhile must not ring.
-  const liveIds = await commitments.stillOpenIds(db, candidates.map((r) => r.id), { now });
+  const liveIds = await idsToList(candidates, now);
   return db.transaction(async (trx) => {
     // Fence the notification version against a concurrent staff action.
     const live = await trx('call_commitments as cc').whereIn('cc.id', [...liveIds]).where('cc.status', 'open')

@@ -59,6 +59,7 @@ import TechNoticeFeed from '../../components/tech/TechNoticeFeed';
 import TimecardSignoffCard from '../../components/tech/TimecardSignoffCard';
 import { useTechBasePath } from '../../components/tech/techBasePath';
 import CreateProjectModal, { wdoFeeSeedFromVisit } from '../../components/tech/CreateProjectModal';
+import { editorReportId, resumableReportId } from '../../lib/officialForms';
 import ServiceRecapModal from '../../components/ServiceRecapModal';
 import FastCompleteSheet from '../../components/tech/FastCompleteSheet';
 import FastCompleteTreeShrubSheet from '../../components/tech/FastCompleteTreeShrubSheet';
@@ -1128,13 +1129,12 @@ export default function TechHomePage({ section = 'today' }) {
       // DispatchPageV2 path) — the explicit allowedProjectTypes override also
       // keeps project_required keys creatable after their project type became
       // appointment-managed for OTHER (cut-over) services.
-      projectType: service.completionProfile?.projectType || '',
+      projectType: service.completionProfile?.projectType || '', resumeProjectId: resumableReportId(service),
     } : {});
     setShowCreateProject(true);
   }, []);
   // A visit whose report already exists (linkedProject rides the schedule
-  // payload) CONTINUES that report in place — re-opening the create form
-  // would mint a duplicate project for the same visit.
+  // payload) CONTINUES that report: a second blank form would mint a duplicate.
   // Mirrors ProjectDetail's dirty state so editor and browser navigation
   // cannot silently discard report edits.
   const closeProjectEditor = useCallback(async () => {
@@ -1152,9 +1152,10 @@ export default function TechHomePage({ section = 'today' }) {
     // corrections go through the Jobs page / dispatch.
     const linkedStatus = service?.linkedProject?.status;
     if (linkedStatus === 'closed' || linkedStatus === 'sent' || service?.status === 'completed') return;
-    if (service?.linkedProject?.id) {
+    const reportId = editorReportId(service);
+    if (reportId) {
       setProjectEditorDirty(false);
-      setContinueProjectId(service.linkedProject.id);
+      setContinueProjectId(reportId);
       return;
     }
     openProjectForService(service);
@@ -1390,18 +1391,17 @@ export default function TechHomePage({ section = 'today' }) {
           defaultCustomerId={projectDefaults?.customerId || ''}
           defaultCustomerLabel={projectDefaults?.customerLabel || ''}
           defaultScheduledServiceId={projectDefaults?.scheduledServiceId || ''}
-          defaultProjectDate={projectDefaults?.projectDate || ''}
+          resumeProjectId={projectDefaults?.resumeProjectId}
+          defaultProjectDate={projectDefaults?.projectDate}
           defaultInspectionFee={projectDefaults?.visitPrice ?? ''}
           defaultProjectType={projectDefaults?.projectType || ''}
           allowedProjectTypes={projectDefaults?.projectType ? [projectDefaults.projectType] : null}
           onPendingPhotosChange={setCreateProjectHasPendingPhotos}
           onClose={() => { setCreateProjectHasPendingPhotos(false); setShowCreateProject(false); setProjectDefaults(null); }}
           onCreated={(project, outcome) => {
-            setCreateProjectHasPendingPhotos(false);
-            setShowCreateProject(false);
-            setProjectDefaults(null);
-            setProjectEditorDirty(false);
-            if (project?.id && !outcome?.completed) setContinueProjectId(project.id);
+            setCreateProjectHasPendingPhotos(false); setProjectEditorDirty(false);
+            setShowCreateProject(false); setProjectDefaults(null);
+            if (project?.id && !outcome?.completed && !outcome?.savedForLater) setContinueProjectId(project.id);
             fetchSchedule();
           }}
         />

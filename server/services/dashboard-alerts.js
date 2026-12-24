@@ -77,7 +77,7 @@ function heldCloseoutAlert({ count, label }) {
 const AUTOPAY_COVERAGE_TARGET_PCT = 50;
 
 // Standing health / hygiene alerts separated from urgent today's-fires items
-// in ActionInbox so permanent background counts (e.g. churn risk, autopay
+// in the dashboard alerts so permanent background counts (e.g. churn risk, autopay
 // coverage, unit review, duplicate review) never bury overdue AR or waiting
 // leads.
 const STANDING_ALERT_IDS = new Set([
@@ -358,13 +358,14 @@ async function collectUnmappedCallsAlert(alerts, failures) {
       // ET midnight as an instant: a bare date compares at UTC midnight and counts last evening's calls.
       .where('c.created_at', '>=', parseETDateTime(`${etDateString()}T00:00`))
       .whereNull('s.id')
-      .countDistinct('c.to_phone as count').first();
-    const count = parseInt(unmapped?.count || 0);
+      .whereNotNull('c.to_phone').distinct('c.to_phone');
+    const count = unmapped?.length || 0;
     if (count > 0) {
       alerts.push({
         id: 'calls_unmapped_today',
         severity: 'critical',
         count,
+        members: queueMembers(unmapped.map((r) => r.to_phone)),
         label: `${count} unmapped phone number${count === 1 ? '' : 's'} rang today`,
         href: '/admin/communications#tab=calls',
       });
@@ -392,6 +393,34 @@ async function loadCardExpiryExemptions(horizon) {
   return { coveredIds, partiallyCoveredIds, chargeMethodIds };
 }
 
+// Auto Pay cards that expire within `days`: the unrun query (wrapped, or awaiting this would run it). Shared by the
+// count below and the bells of attention-bell-kinds.js, which also ask for the ones already expired (`expiredToo`).
+async function expiringCardsQuery(days, { expiredToo = false } = {}) {
+  const horizon = etDateString(addETDays(new Date(), days));
+  const { coveredIds, partiallyCoveredIds, chargeMethodIds } = await loadCardExpiryExemptions(horizon);
+  let expiringQuery = db('payment_methods')
+    .join('customers', 'customers.id', 'payment_methods.customer_id')
+    .where('customers.active', true)
+    .whereNull('customers.deleted_at')
+    .where('customers.autopay_enabled', true)
+    .where('payment_methods.autopay_enabled', true);
+  if (coveredIds.length) expiringQuery = expiringQuery.whereNotIn('customers.id', coveredIds);
+  if (partiallyCoveredIds.length) {
+    expiringQuery = expiringQuery.where(function partiallyCoveredOnlyChargedMethods() {
+      this.whereNotIn('customers.id', partiallyCoveredIds);
+      if (chargeMethodIds.length) this.orWhereIn('payment_methods.id', chargeMethodIds);
+    });
+  }
+  const query = expiringQuery
+    .whereRaw(
+      "(make_date(payment_methods.exp_year::int, payment_methods.exp_month::int, 1) + INTERVAL '1 month - 1 day')::date "
+        + `BETWEEN ${expiredToo ? "'-infinity'::date" : "(NOW() AT TIME ZONE 'America/New_York')::date"} `
+        + "AND ((NOW() AT TIME ZONE 'America/New_York')::date + (? * INTERVAL '1 day'))",
+      [days],
+    );
+  return { query };
+}
+
 async function collectCardsExpiringAlert(alerts, failures) {
   // 4. Cards expiring in next 7 days. Tighter than billing-health's
   //    60-day window — this is "act this week or autopay breaks."
@@ -417,30 +446,10 @@ async function collectCardsExpiringAlert(alerts, failures) {
   //    hold's frozen card, not the Auto Pay card it leaves untouched. A
   //    charge whose method could not be resolved counts every card.
   try {
-    const horizon = etDateString(addETDays(new Date(), 7));
-    const { coveredIds, partiallyCoveredIds, chargeMethodIds } = await loadCardExpiryExemptions(horizon);
-    let expiringQuery = db('payment_methods')
-      .join('customers', 'customers.id', 'payment_methods.customer_id')
-      .where('customers.active', true)
-      .whereNull('customers.deleted_at')
-      .where('customers.autopay_enabled', true)
-      .where('payment_methods.autopay_enabled', true);
-    if (coveredIds.length) expiringQuery = expiringQuery.whereNotIn('customers.id', coveredIds);
-    if (partiallyCoveredIds.length) {
-      expiringQuery = expiringQuery.where(function partiallyCoveredOnlyChargedMethods() {
-        this.whereNotIn('customers.id', partiallyCoveredIds);
-        if (chargeMethodIds.length) this.orWhereIn('payment_methods.id', chargeMethodIds);
-      });
-    }
-    const expiring = await expiringQuery
-      .whereRaw(
-        "(make_date(payment_methods.exp_year::int, payment_methods.exp_month::int, 1) + INTERVAL '1 month - 1 day')::date "
-          + "BETWEEN (NOW() AT TIME ZONE 'America/New_York')::date "
-          + "AND ((NOW() AT TIME ZONE 'America/New_York')::date + INTERVAL '7 days')",
-      )
-      // No inner catch: a failed expiry query must reach the outer catch and
-      // land in `failures`, never read as an empty queue.
-      .count('* as count').first();
+    const { query } = await expiringCardsQuery(7);
+    // No inner catch: a failed expiry query must reach the outer catch and
+    // land in `failures`, never read as an empty queue.
+    const expiring = await query.count('* as count').first();
     const count = parseInt(expiring?.count || 0);
     if (count > 0) {
       alerts.push({
@@ -724,6 +733,7 @@ function pushPersistedLawnSweepAlert(alerts, lawnSweep) {
   const count = Number(lawnSweep.metadata?.violationCount || 0) || 1;
   alerts.push({
     id: 'admin_lawn_pricing_invariant_sweep',
+    members: ['lawn-prices'],
     severity: lawnSweep.severity === 'critical' ? 'critical' : 'warn',
     count,
     label: lawnSweep.title || `${count} lawn pricing invariant violation${plural(count)}`,
@@ -1013,16 +1023,15 @@ async function collectLeadsUnattributedAlert(alerts, failures) {
         // non-engaged row or a second win is not a gap to nag about.
         .modify(scopeToProspects)
         .whereRaw("(first_contact_at AT TIME ZONE 'America/New_York') >= ((NOW() AT TIME ZONE 'America/New_York')::date - INTERVAL '6 days')"),
-    )
-      .count('* as count')
-      .first();
-    const count = parseInt(unattributed?.count || 0);
+    ).select('leads.id');
+    const count = unattributed?.length || 0;
     if (count > 0) {
       alerts.push({
         id: 'leads_unattributed_7d',
         kind: 'action',
         severity: 'warn',
         count,
+        members: queueMembers(unattributed.map((r) => r.id)),
         label: `${count} lead${count === 1 ? '' : 's'} this week missing a source`,
         href: '/admin/leads',
       });
@@ -1195,6 +1204,7 @@ module.exports = {
   computeDashboardAlerts,
   computeDashboardAlertsUncached,
   unsentEstimateDraftIds,
+  expiringCardsQuery,
   toNotifications,
   __private: { resetCloseoutCarry: () => { closeoutGapCarry = { date: null, issueCounts: new Map() }; } },
   // Shared with routes/admin-leads.js so the bell's builder-warranty count

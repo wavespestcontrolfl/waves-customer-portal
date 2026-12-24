@@ -81,8 +81,8 @@ afterEach(() => {
 
 describe("SEO read views", () => {
   it.each([
-    ["Health", "?workspace=technical&view=site-audit", "/admin/seo/audit", "Site audit unavailable", /No Audit Data Yet/],
-    ["Advisor", "?workspace=command&view=advisor", "/admin/seo/advisor", "SEO advisor unavailable", /No SEO reports yet/],
+    ["Health", "?workspace=technical&view=site-audit", "/admin/seo/audit", "Site audit unavailable", "Site audit"],
+    ["Advisor", "?workspace=command&view=advisor", "/admin/seo/advisor", "SEO advisor unavailable", "Runs only when you press the button."],
     ["Links", "?workspace=authority&view=backlinks", "/admin/seo/backlinks", "Backlinks unavailable", null],
   ])("%s shows a failed read as unavailable, then the normal view after Try again (SEO-05)", async (_view, search, path, failure, empty) => {
     let failing = true;
@@ -111,7 +111,7 @@ describe("SEO read views", () => {
       })],
     ]);
     renderPage("?workspace=command&view=advisor");
-    fireEvent.click(await screen.findByRole("button", { name: "Sync GSC & Generate Report" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Regenerate" }));
     expect(
       await screen.findByText(
         "GSC sync failed: quota exceeded. The report uses data stored before this sync.",
@@ -121,6 +121,14 @@ describe("SEO read views", () => {
     expect(screen.getByText("Last run December 22, 2026.")).toBeInTheDocument();
   });
 
+  it("Advisor with no report shows its button and the press note, and no line saying there is none", async () => {
+    route([["/admin/seo/advisor", () => respond({ report: null })]]);
+    renderPage("?workspace=command&view=advisor");
+    expect(await screen.findByRole("button", { name: "Regenerate" })).toBeEnabled();
+    expect(screen.getByText("Runs only when you press the button.")).toBeInTheDocument();
+    expect(screen.queryByText(/No SEO reports yet|Last run/)).not.toBeInTheDocument();
+  });
+
   it("Advisor keeps its button beside a saved report, with the last run date", async () => {
     route([["/admin/seo/advisor", () => respond({
       report: { date: "2026-12-21T00:00:00.000Z", report_data: { grade: "C", overall_assessment: "Saved assessment" } },
@@ -128,7 +136,7 @@ describe("SEO read views", () => {
     renderPage("?workspace=command&view=advisor");
     expect(await screen.findByText("Last run December 21, 2026.")).toBeInTheDocument();
     expect(screen.getByText("Runs only when you press the button.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sync GSC & Generate Report" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Regenerate" })).toBeEnabled();
     expect(screen.getByText("Saved assessment")).toBeInTheDocument();
   });
 });
@@ -196,14 +204,14 @@ describe("Monitor", () => {
     renderPage("?workspace=performance&view=rankings-monitor");
     expect(await screen.findByText(/2026-09-21 → 2026-12-20/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "7 Days" }));
-    expect(await screen.findByText(/No page data in this window yet/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "7d" }));
+    expect(await screen.findByText("No page data in this window.")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "28 Days" }));
+    fireEvent.click(screen.getByRole("button", { name: "28d" }));
     expect(await screen.findByText("Monitor unavailable: Synthetic outage")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "3 Months" }));
+    fireEvent.click(screen.getByRole("button", { name: "90d" }));
     expect(await screen.findByText(/2026-09-21 → 2026-12-20/)).toBeInTheDocument();
   });
 
@@ -217,13 +225,307 @@ describe("Monitor", () => {
     renderPage("?workspace=performance&view=rankings-monitor");
     await screen.findByText(/2026-09-21 → 2026-12-20/);
 
-    fireEvent.click(screen.getByRole("button", { name: "7 Days" }));
-    fireEvent.click(await screen.findByRole("button", { name: "28 Days" }));
+    fireEvent.click(screen.getByRole("button", { name: "7d" }));
+    fireEvent.click(await screen.findByRole("button", { name: "28d" }));
     expect(await screen.findByText(/2026-11-22 → 2026-12-20/)).toBeInTheDocument();
 
     await act(async () => week.resolve(reply(windowOf("2026-12-13"))));
     expect(screen.getByText(/2026-11-22 → 2026-12-20/)).toBeInTheDocument();
     expect(screen.queryByText(/2026-12-13 → 2026-12-20/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Links", () => {
+  it.each([
+    [409, {}, "A link scan is already running."],
+    [502, { scanComplete: false }, "The scan came back incomplete, so lost links were not checked."],
+    [503, { error: "Synthetic outage" }, "Synthetic outage"],
+  ])("says why a link scan answered %i", async (status, body, words) => {
+    route([[posts("/admin/seo/backlinks/scan"), () => respond(body, status)]]);
+    renderPage("?view=backlinks");
+    fireEvent.click(await screen.findByRole("button", { name: "Scan" }));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Scan" })).toBeEnabled();
+  });
+
+  it("says nothing was scanned when the AI scan is switched off", async () => {
+    route([
+      ["/admin/seo/llm-mentions", () => respond({
+        summary: { queriesTracked: 3, platforms: ["one"] }, benchmark: {}, entity: {},
+      })],
+      [posts("/admin/seo/llm-mentions/scan"), () => respond({ success: true, result: { skipped: true } })],
+    ]);
+    renderPage("?view=backlinks&linksTab=llm");
+    fireEvent.click(await screen.findByRole("button", { name: "Scan" }));
+    expect(await screen.findByText("Nothing was scanned: AI scans are switched off.")).toBeInTheDocument();
+  });
+
+  it("keeps a second listing's unsaved edit when the first listing's save finishes", async () => {
+    const save = deferred();
+    route([
+      ["/admin/seo/backlinks", () => respond({
+        citations: [
+          { id: 1, directory_name: "Synthetic Directory One", status: "unverified" },
+          { id: 2, directory_name: "Synthetic Directory Two", status: "unverified" },
+        ],
+      })],
+      [(path) => path === "/admin/seo/citations/1", () => save.promise],
+    ]);
+    renderPage("?view=backlinks&linksTab=citations");
+    const [editFirst, editSecond] = await screen.findAllByRole("button", { name: "Edit" });
+    fireEvent.click(editFirst);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    fireEvent.click(editSecond);
+    const url = screen.getByLabelText("Listing URL");
+    fireEvent.change(url, { target: { value: "https://example.org/listing-two" } });
+    await act(async () => save.resolve(reply({})));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+
+    expect(screen.getByLabelText("Listing URL")).toHaveValue("https://example.org/listing-two");
+    expect(screen.getByRole("button", { name: "Missing" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Unverified" })).toBeDisabled();
+  });
+
+  it("treats an answer with nothing in it as a failed read, with a Retry", async () => {
+    route([["/admin/seo/backlinks", () => respond(null)]]);
+    renderPage("?view=backlinks");
+    expect(await screen.findByText("Backlinks unavailable: nothing came back.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("Mentions shows its history tables open, twenty rows at a time, and writes no line for an empty list", async () => {
+    const day = (n) => ({ key: `2026-12-${String(n).padStart(2, "0")} · one · model-a`, citationRate: 0.5, mentionRate: 0.5, measured: 2, total: 2 });
+    route([
+      ["/admin/seo/llm-mentions", () => respond({
+        summary: { queriesTracked: 3, platforms: ["one"] }, benchmark: {}, entity: {},
+        byPlatform: [{ key: "one · model-a", citationRate: 0.5, mentionRate: 0.5, measured: 2, total: 2 }],
+        trend: Array.from({ length: 23 }, (_, i) => day(i + 1)),
+      })],
+    ]);
+    renderPage("?view=backlinks&linksTab=llm");
+    const history = await screen.findByRole("table", { name: "Daily benchmark observations by engine and model" });
+    expect(history).toBeVisible();
+    expect(screen.getByRole("table", { name: "All managed queries by engine" })).toBeVisible();
+    expect(within(history).getAllByRole("row")).toHaveLength(21);
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
+    expect(within(history).getAllByRole("row")).toHaveLength(24);
+    // Empty lists keep their titles and say nothing else.
+    expect(screen.getByRole("heading", { name: "Competitors mentioned" })).toBeInTheDocument();
+    expect(screen.queryByText(/yet\.$|^None detected/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Links outreach board", () => {
+  const board = (rows) => ["/admin/backlink-agent/prospects", (url) => rows(url.searchParams.get("status"))];
+  const row = (id, domain) => ({ id, target_domain: domain, status: "placed", link_type: "editorial", priority: "medium" });
+
+  it("says a failed load failed, not that the view has no prospects", async () => {
+    let failing = true;
+    route([board(() => (failing ? outage() : respond({ items: [row(1, "one.example.org")] })))]);
+    renderPage("?view=backlinks&linksTab=prospects");
+    expect(await screen.findByText("Link prospects unavailable: Synthetic outage")).toBeInTheDocument();
+    expect(screen.queryByText("No prospects in this view.")).not.toBeInTheDocument();
+
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("one.example.org")).toBeInTheDocument();
+  });
+
+  it("keeps the view buttons when one view fails to load, so the other views can still be opened", async () => {
+    route([
+      board((status) => (status === "lost" ? outage() : respond({ items: [row(1, "one.example.org")] }))),
+      ["/admin/backlink-agent/prospects/outreach/pending", () => respond({ gateOn: true, items: [] })],
+    ]);
+    renderPage("?view=backlinks&linksTab=prospects");
+    await screen.findByText("one.example.org");
+
+    fireEvent.click(screen.getByRole("button", { name: "Lost" }));
+    expect(await screen.findByText("Link prospects unavailable: Synthetic outage")).toBeInTheDocument();
+    expect(screen.queryByText("one.example.org")).not.toBeInTheDocument();
+
+    // Approvals read their own address, so the failed view does not hold them back.
+    fireEvent.click(screen.getByRole("button", { name: "Approval" }));
+    expect(await screen.findByText("Drafts awaiting approval (0)")).toBeInTheDocument();
+    expect(screen.queryByText(/No drafts to approve/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Link prospects unavailable/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    expect(await screen.findByText("one.example.org")).toBeInTheDocument();
+  });
+
+  it("shows the view picked last when an earlier view answers late", async () => {
+    const all = deferred();
+    let asked = 0;
+    route([board((status) => {
+      if (status === "placed") return respond({ items: [row(2, "placed.example.org")] });
+      asked += 1;
+      return asked === 1 ? respond({ items: [row(1, "first.example.org")] }) : all.promise;
+    })]);
+    renderPage("?view=backlinks&linksTab=prospects");
+    await screen.findByText("first.example.org");
+
+    fireEvent.click(screen.getByRole("button", { name: "Lost" }));
+    fireEvent.click(screen.getByRole("button", { name: "Progress" }));
+    expect(await screen.findByText("placed.example.org")).toBeInTheDocument();
+    await act(async () => all.resolve(reply({ items: [row(3, "late.example.org")] })));
+    expect(screen.getByText("placed.example.org")).toBeInTheDocument();
+    expect(screen.queryByText("late.example.org")).not.toBeInTheDocument();
+  });
+
+  it("says why Verify failed and frees the button", async () => {
+    route([
+      board(() => respond({ items: [row(1, "one.example.org")] })),
+      [posts("/admin/backlink-agent/prospects/verify"), outage],
+    ]);
+    renderPage("?view=backlinks&linksTab=prospects");
+    fireEvent.click(await screen.findByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
+  });
+
+  it("keeps the rows and says so when the read after Recheck fails", async () => {
+    let failing = false;
+    const placed = { ...row(1, "one.example.org"), live_url: "https://one.example.org/links" };
+    route([
+      [posts("/admin/backlink-agent/prospects/1/recheck"), () => respond({ ok: true })],
+      board(() => (failing ? outage() : respond({ items: [placed] }))),
+    ]);
+    renderPage("?view=backlinks&linksTab=prospects");
+    const recheck = await screen.findByRole("button", { name: "Recheck" });
+    failing = true;
+    fireEvent.click(recheck);
+    expect(await screen.findByText("Link prospects not refreshed: Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByText("one.example.org")).toBeInTheDocument();
+
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText(/not refreshed/)).not.toBeInTheDocument());
+    expect(screen.getByText("one.example.org")).toBeInTheDocument();
+  });
+
+  it("keeps the drafts and says so when the read after a press fails", async () => {
+    let failing = false;
+    const draft = {
+      id: 5, target_domain: "publisher.example", link_type: "editorial", outreach_to_email: "editor@publisher.example",
+      outreach_subject: "Synthetic subject", outreach_body: "Synthetic body",
+    };
+    route([
+      board(() => respond({ items: [] })),
+      [posts("/admin/backlink-agent/prospects/5/outreach/send"), () => respond({ ok: true })],
+      ["/admin/backlink-agent/prospects/outreach/pending", () => (failing ? outage() : respond({ gateOn: true, items: [draft] }))],
+    ]);
+    renderPage("?view=backlinks&linksTab=prospects");
+    fireEvent.click(await screen.findByRole("button", { name: "Approval" }));
+    const send = await screen.findByRole("button", { name: "Approve & send" });
+    failing = true;
+    fireEvent.click(send);
+    expect(await screen.findByText("Approvals not refreshed: Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByText("Synthetic subject")).toBeInTheDocument();
+    expect(screen.queryByText(/Approvals unavailable/)).not.toBeInTheDocument();
+  });
+
+  it("shows a failed approvals read as unavailable, never as the lane being off", async () => {
+    route([
+      board(() => respond({ items: [] })),
+      ["/admin/backlink-agent/prospects/outreach/pending", outage],
+    ]);
+    renderPage("?view=backlinks&linksTab=prospects");
+    fireEvent.click(await screen.findByRole("button", { name: "Approval" }));
+    expect(await screen.findByText("Approvals unavailable: Synthetic outage")).toBeInTheDocument();
+    expect(screen.queryByText(/Outreach is off/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Links agent", () => {
+  it("says why a press failed, on the line the load uses, and reads the lists again", async () => {
+    route([[posts("/admin/backlink-agent/verify-emails"), outage]]);
+    renderPage("?view=backlinks&linksTab=agent");
+    const press = await screen.findByRole("button", { name: "Verify Emails" });
+    const reads = requested("/admin/backlink-agent/queue").length;
+
+    fireEvent.click(press);
+    expect(await screen.findByText("Synthetic outage")).toBeInTheDocument();
+    expect(requested("/admin/backlink-agent/queue").length).toBe(reads + 1);
+  });
+
+  it("empties the box and reads the lists again when a target is added", async () => {
+    route([[posts("/admin/backlink-agent/targets"), () => respond({ ok: true })]]);
+    renderPage("?view=backlinks&linksTab=agent");
+    const box = await screen.findByPlaceholderText("@username");
+    const reads = requested("/admin/backlink-agent/targets").length;
+
+    fireEvent.change(box, { target: { value: "synthetic_handle" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Target" }));
+    await waitFor(() => expect(box).toHaveValue(""));
+    await waitFor(() => expect(requested("/admin/backlink-agent/targets").length).toBe(reads + 2));
+  });
+
+  it("shows an opened registry row's Paths title alone when it has none", async () => {
+    route([
+      ["/admin/backlink-agent/registry", () => respond({ items: [{ id: 7, domain: "registry.example.org", agent_state: "discovered", source: "gap" }] })],
+      ["/admin/backlink-agent/registry/7", () => respond({ paths: [], touches: [{ source: "gap" }] })],
+    ]);
+    renderPage("?view=backlinks&linksTab=agent");
+    fireEvent.click(await screen.findByText("registry.example.org"));
+
+    expect(await screen.findByText("Paths")).toBeInTheDocument();
+    expect(screen.getByText("Seen by: gap")).toBeInTheDocument();
+    expect(screen.queryByText(/None yet/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Refresh", () => {
+  const audit = () => respond({
+    summary: { totalPublished: 1 },
+    candidates: [{ blogPostId: "post-1", title: "Synthetic page", url: "/synthetic-page", reasons: ["old"] }],
+  });
+
+  it("shows a failed load with its reason and a Retry", async () => {
+    let failing = true;
+    route([["/admin/seo/refresh-audit", () => (failing ? outage() : audit())]]);
+    renderPage("?view=refresh-audit");
+    expect(await screen.findByText("Refresh audit unavailable: Synthetic outage")).toBeInTheDocument();
+
+    failing = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Queue" })).toBeInTheDocument();
+  });
+
+  it("writes why a page was not queued under its button", async () => {
+    route([
+      ["/admin/seo/refresh-audit", audit],
+      [posts("/admin/seo/refresh-audit/enqueue"), () => respond({ error: "This page has no Search Console signal yet." }, 422)],
+    ]);
+    renderPage("?view=refresh-audit");
+    fireEvent.click(await screen.findByRole("button", { name: "Queue" }));
+    expect(await screen.findByRole("button", { name: "No GSC data" })).toBeDisabled();
+    expect(screen.getByText("This page has no Search Console signal yet.")).toBeInTheDocument();
+  });
+
+  it("keeps the ranking and says so when the read after a QA batch fails", async () => {
+    let failing = false;
+    route([
+      ["/admin/seo/refresh-audit", () => (failing ? outage() : audit())],
+      [posts("/admin/seo/qa/batch"), () => respond({ scored: 1 })],
+    ]);
+    renderPage("?view=refresh-audit");
+    const batch = await screen.findByRole("button", { name: "Score" });
+    failing = true;
+    fireEvent.click(batch);
+    expect(await screen.findByText("Refresh audit not refreshed: Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Queue" })).toBeInTheDocument();
+  });
+
+  it("says why the QA batch failed", async () => {
+    route([
+      ["/admin/seo/refresh-audit", audit],
+      [posts("/admin/seo/qa/batch"), outage],
+    ]);
+    renderPage("?view=refresh-audit");
+    fireEvent.click(await screen.findByRole("button", { name: "Score" }));
+    expect(await screen.findByText("Synthetic outage")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Score" })).toBeEnabled();
   });
 });
 
@@ -244,6 +546,23 @@ describe("Grid", () => {
   });
   const named = ["/admin/seo/geo-grid/named-searches", () => respond({ searches: [] })];
 
+  it("keeps its three actions in one row that scrolls and never wraps", async () => {
+    route([named, ["/admin/seo/geo-grid/heatmap", heat], ["/admin/seo/geo-grid", () => config()]]);
+    renderPage("?workspace=performance&view=geo-grid");
+    const row = (await screen.findByRole("button", { name: "Scan" })).parentElement;
+    expect(within(row).getByRole("button", { name: "Keywords" })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Export" })).toBeInTheDocument();
+    expect(row).toHaveClass("u-scroll-strip");
+    expect(row).not.toHaveClass("flex-wrap");
+  });
+
+  it("names the keyword box and shows no list of examples in it", async () => {
+    route([named, ["/admin/seo/geo-grid/heatmap", heat], ["/admin/seo/geo-grid", () => config()]]);
+    renderPage("?workspace=performance&view=geo-grid");
+    fireEvent.click(await screen.findByRole("button", { name: "Keywords" }));
+    expect(screen.getByRole("textbox", { name: "Tracked keywords" })).not.toHaveAttribute("placeholder");
+  });
+
   it("says why the offices and keywords could not be read, and reads them again on Retry", async () => {
     let failing = true;
     route([named, ["/admin/seo/geo-grid/heatmap", heat], ["/admin/seo/geo-grid", () => (failing ? outage() : config())]]);
@@ -252,7 +571,7 @@ describe("Grid", () => {
 
     failing = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: "Run scan" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Scan" })).toBeEnabled();
     expect(await screen.findByText("Avg rank")).toBeInTheDocument();
   });
 
@@ -272,7 +591,7 @@ describe("Grid", () => {
     const slow = deferred();
     route([named, ["/admin/seo/geo-grid/heatmap", () => slow.promise], ["/admin/seo/geo-grid", () => config()]]);
     renderPage("?workspace=performance&view=geo-grid");
-    await screen.findByRole("button", { name: "Run scan" });
+    await screen.findByRole("button", { name: "Scan" });
     expect(screen.getByText("Loading.")).toBeInTheDocument();
     expect(screen.queryByText(/No scan yet/)).not.toBeInTheDocument();
 
@@ -288,9 +607,9 @@ describe("Grid", () => {
       ["/admin/seo/geo-grid", () => config()],
     ]);
     renderPage("?workspace=performance&view=geo-grid");
-    fireEvent.click(await screen.findByRole("button", { name: "Run scan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Scan" }));
     expect(await screen.findByText("A scan is already running.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Run scan" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Scan" })).toBeEnabled();
   });
 
   it("waits through a failed status read, ends on a finished scan, and stops asking once the view is left", async () => {
@@ -303,7 +622,7 @@ describe("Grid", () => {
     ]);
     status = () => config();
     const view = renderPage("?workspace=performance&view=geo-grid");
-    const run = await screen.findByRole("button", { name: "Run scan" });
+    const run = await screen.findByRole("button", { name: "Scan" });
     await screen.findByText("Avg rank");
 
     vi.useFakeTimers();
@@ -315,11 +634,11 @@ describe("Grid", () => {
     status = () => config(false);
     const heatReads = requested("/geo-grid/heatmap").length;
     await act(async () => vi.advanceTimersByTimeAsync(20000));
-    expect(screen.getByRole("button", { name: "Run scan" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Scan" })).toBeEnabled();
     expect(requested("/geo-grid/heatmap").length).toBe(heatReads + 1);
 
     status = () => config(true);
-    fireEvent.click(screen.getByRole("button", { name: "Run scan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Scan" }));
     await act(async () => vi.advanceTimersByTimeAsync(20000));
     const asked = fetch.mock.calls.length;
     view.unmount();
@@ -336,7 +655,7 @@ describe("Grid", () => {
       ["/admin/seo/geo-grid", () => config()],
     ]);
     renderPage("?workspace=performance&view=geo-grid");
-    const run = await screen.findByRole("button", { name: "Run scan" });
+    const run = await screen.findByRole("button", { name: "Scan" });
     await screen.findByText("Avg rank");
 
     vi.useFakeTimers();
@@ -368,7 +687,7 @@ describe("Health", () => {
     route([["/admin/seo/audit", audit]]);
     renderPage("?workspace=technical&view=site-audit");
     expect(await screen.findByText("Add an H1 heading")).toBeInTheDocument();
-    expect(screen.getByText(/Last audit:/)).toHaveTextContent("5:00:00 AM");
+    expect(screen.getByText(/Last audit:/)).toHaveTextContent("Last audit: Dec 20, 5:00 AM");
 
     fireEvent.click(screen.getByText("/synthetic-page"));
     expect(screen.getByText("Add a meta description")).toBeInTheDocument();
@@ -377,17 +696,17 @@ describe("Health", () => {
   it("keeps the last audit on screen and says why a new run failed", async () => {
     route([["/admin/seo/audit", audit], [posts("/admin/seo/audit/run"), outage]]);
     renderPage("?workspace=technical&view=site-audit");
-    fireEvent.click(await screen.findByRole("button", { name: "Re-run Audit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Audit" }));
     expect(await screen.findByText("Synthetic outage")).toBeInTheDocument();
     expect(screen.getByText("Add an H1 heading")).toBeInTheDocument();
-    expect(within(screen.getByText(/Last audit:/).parentElement).getByRole("button", { name: "Re-run Audit" })).toBeEnabled();
+    expect(within(screen.getByText(/Last audit:/).parentElement).getByRole("button", { name: "Audit" })).toBeEnabled();
   });
 
   it("keeps the last audit on screen when the read after a new run fails, and reads again on Retry", async () => {
     let reads = 0;
     route([["/admin/seo/audit", () => (++reads === 2 ? outage() : audit())], [posts("/admin/seo/audit/run"), () => respond({ ok: true })]]);
     renderPage("?workspace=technical&view=site-audit");
-    fireEvent.click(await screen.findByRole("button", { name: "Re-run Audit" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Audit" }));
     expect(await screen.findByText("Site audit not refreshed: Synthetic outage")).toBeInTheDocument();
     expect(screen.getByText("Add an H1 heading")).toBeInTheDocument();
 

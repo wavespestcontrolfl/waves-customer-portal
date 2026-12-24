@@ -775,6 +775,7 @@ Please search for current FL and federal tax changes, then provide your analysis
         subject: { type: 'check', id: 'tax-weekly-report' },
         text: msg.substring(0, 1500),
         dedupeKey: `owner-alert:tax-weekly-report:${report.report_date}`,
+        metadata: { ownerOnly: true },
       });
     } catch (err) {
       logger.error(`[TaxAdvisor] owner summary failed: ${err.message}`);

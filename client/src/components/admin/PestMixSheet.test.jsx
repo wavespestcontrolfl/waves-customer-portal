@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import protocols from "../../../../server/config/protocols.json";
 import { pestTankPatches } from "../../lib/fast-complete-dosage";
 import { fillAmounts } from "../../lib/pest-tank-plan";
@@ -21,9 +21,9 @@ const cardWith = ({ mixRates = HOUSE, addons = [], products = [], ...extra } = {
   pestSizing: { homeSqft: 2350, linearFtPerimeter: 220, taurusYearly: { eligible: true, count: 1 } },
   ...extra,
 });
-function Panel({ card }) {
-  const { picked, onPick } = usePickedHomeFeet({ id: card.serviceId });
-  return <><PestMixSheet colors={{}} card={card} picked={picked} onPick={onPick}><p>Full cards</p></PestMixSheet><output>{JSON.stringify(visitProtocolForAsk(card, false, picked).outside_tanks)}</output></>;
+function Panel({ card, save = async () => ({}) }) {
+  const { picked, onPick, kept } = usePickedHomeFeet({ id: card.serviceId }, save);
+  return <><PestMixSheet colors={{}} card={card} picked={picked} onPick={onPick} kept={kept}><p>Full cards</p></PestMixSheet><output>{JSON.stringify(visitProtocolForAsk(card, false, picked).outside_tanks)}</output></>;
 }
 const show = (card) => render(<Panel card={card} />);
 const section = (title) => within(screen.getByRole("heading", { name: title }).closest("section"));
@@ -63,6 +63,56 @@ describe("the pest mix sheet", () => {
     expect(screen.getByText(/"sprayer":"Crosscheck is mixed weaker."/)).toBeInTheDocument();
     const row = { productId: "x", name: "LESCO Crosscheck Plus" };
     expect(pestTankPatches([row], 220, pestBand).x).toMatchObject({ totalAmount: "1.25", rateInput: "0.5", plannedGallons: 2.5 });
+  });
+
+  describe("a tapped size is kept for the home", () => {
+    const tap = (feet) => fireEvent.click(section(TAURUS).getByRole("button", { name: `${feet} ft` }));
+
+    it("saves a size that corrects the one on file, and the first size back after it, never the one already on file", async () => {
+      const save = vi.fn(async () => ({}));
+      render(<Panel card={cardWith()} save={save} />);
+      tap(220);
+      expect(save).not.toHaveBeenCalled();
+      expect(screen.queryByText("Size saved for this home.")).toBeNull();
+      cleanup(); pickedFeetByStop.clear();
+      render(<Panel card={cardWith()} save={save} />);
+      tap(300);
+      expect(await screen.findByText("Size saved for this home.")).toBeInTheDocument();
+      tap(220);
+      await vi.waitFor(() => expect(save.mock.calls).toEqual([["visit-1", 300], ["visit-1", 220]]));
+    });
+
+    it("saves any size when none is on file, the typical one too", async () => {
+      const save = vi.fn(async () => ({}));
+      render(<Panel card={cardWith({ pestSizing: { taurusYearly: { eligible: true } } })} save={save} />);
+      tap(240);
+      await vi.waitFor(() => expect(save.mock.calls).toEqual([["visit-1", 240]]));
+    });
+
+    it("keeps the order when the tab is closed and opened again before the first save is done", async () => {
+      const waiting = [];
+      const save = vi.fn(() => new Promise((resolve) => { waiting.push(resolve); }));
+      render(<Panel card={cardWith()} save={save} />);
+      tap(300);
+      await vi.waitFor(() => expect(save.mock.calls).toEqual([["visit-1", 300]]));
+      cleanup();
+      render(<Panel card={cardWith()} save={save} />);
+      tap(400);
+      await Promise.resolve();
+      expect(save).toHaveBeenCalledTimes(1);
+      waiting[0]({});
+      await vi.waitFor(() => expect(save.mock.calls).toEqual([["visit-1", 300], ["visit-1", 400]]));
+      expect(screen.queryByText("Size saved for this home.")).toBeNull();
+      waiting[1]({});
+      expect(await screen.findByText("Size saved for this home.")).toBeInTheDocument();
+    });
+
+    it("still sizes this visit when the save fails, and says so", async () => {
+      render(<Panel card={cardWith()} save={async () => { throw new Error("offline"); }} />);
+      tap(300);
+      expect(await screen.findByText("Size used for this visit. It was not saved for next time.")).toBeInTheDocument();
+      expect(section(CROSSCHECK).getByText("Fill 2½ gal once.")).toBeInTheDocument();
+    });
   });
 
   it("splits a bigger home into fills, never a double dose in one tank", () => {

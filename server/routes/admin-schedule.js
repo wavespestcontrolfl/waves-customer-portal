@@ -1876,7 +1876,7 @@ async function attachOfficeToldFields(req, rows) {
 async function attachPrepaidYearEnds(rows) {
   try {
     const ends = await require('../services/prepaid-year-ask').yearEndsByVisit(db, rows.map((row) => row.id));
-    for (const row of rows) if (ends.has(String(row.id))) row.prepaidYearEnds = ends.get(String(row.id));
+    for (const row of rows) Object.assign(row, ends.has(String(row.id)) && { prepaidYearEnds: ends.get(String(row.id)).yearEnds, prepaidYearPlan: ends.get(String(row.id)).plan });
   } catch (err) { logger.warn(`[admin-schedule] prepaid year read failed (${err.code || err.name || 'error'})`); }
 }
 
@@ -30714,33 +30714,6 @@ router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
         })));
       currentAlerts.push(...batch.filter(Boolean));
     }
-
-    // 3. Annual prepay terms: surface renewal/cancel/switch-plan touchpoints
-    // when either the term end or the last scheduled service is close.
-    try {
-      const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
-      const annualAlerts = await AnnualPrepayRenewals.getOpenRenewalAlerts({ daysAhead: 30 });
-      currentAlerts.push(...annualAlerts.map((a) => ({
-        id: `annual-${a.id}`,
-        source: 'annual_prepay',
-        parentId: null,
-        termId: a.id,
-        customerId: a.customerId,
-        customerName: a.customerName,
-        phone: a.phone,
-        email: a.email,
-        serviceType: a.planLabel || 'Annual Prepay',
-        alertType: 'annual_prepay_renewal',
-        lastVisitDate: a.lastScheduledServiceDate || a.termEnd,
-        pattern: 'annual prepay',
-        remainingVisits: null,
-        termStart: a.termStart,
-        termEnd: a.termEnd,
-        daysUntilTermEnd: a.daysUntilTermEnd,
-        daysUntilLastService: a.daysUntilLastService,
-        createdAt: a.createdAt,
-      })));
-    } catch (e) { logger.warn(`[recurring-alerts] annual prepay scan failed: ${e.message}`); }
 
     res.json({ alerts: currentAlerts, total: currentAlerts.length });
   } catch (err) { next(err); }

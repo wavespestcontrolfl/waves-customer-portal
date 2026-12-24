@@ -78,18 +78,17 @@ function useSpokenPile(piles, onPile) {
   return barRef;
 }
 
-export function SmsListControls({ view, filter, onPile, search, refreshing, onRefresh, loadError, markAllRead, messageTechnician }) {
+export function SmsListControls({ view, filter, onPile, search, onRetry, loadError, markAllRead, messageTechnician }) {
   const phone = useIsMobile();
   const piles = phone ? SMS_PILES.slice(0, -1) : SMS_PILES;
   const barRef = useSpokenPile(view === "conversation" ? [] : piles, onPile);
   // The Log is a desktop view: a window that narrows to a phone while it is open goes back to All.
   useEffect(() => { if (phone && view === "log") onPile("all"); }, [phone, view, onPile]);
-  const error = loadError && <ActionFeedback error onRetry={onRefresh} className="mb-3">{loadError}</ActionFeedback>;
-  const bar = <div ref={barRef} className="mb-2 flex items-center gap-2">
-    <SearchInput className="flex-1" {...search} aria-label="Search texts by name, phone, or message" />
-    <Button className="shrink-0" disabled={refreshing} onClick={onRefresh}>{refreshing ? "Refreshing…" : "Refresh"}</Button>
+  const error = loadError && <ActionFeedback error onRetry={onRetry} className="mb-3">{loadError}</ActionFeedback>;
+  const bar = <div ref={barRef} className="mb-2">
+    <SearchInput {...search} restHint="Search texts" aria-label="Search texts by name, phone, or message" />
   </div>;
-  // An open chat keeps both, as before: the search still filters what Refresh and the poll load.
+  // An open chat keeps the search: it still filters what the 30-second poll loads.
   if (view === "conversation") return <>{bar}{error}</>;
   return <>
     {bar}

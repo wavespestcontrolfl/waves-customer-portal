@@ -71,6 +71,7 @@ const IRREVERSIBLE_TOOL_NAMES = new Set([
   'run_seo_pipeline',
   'send_payout',
   'cancel_payout',
+  'buy_store_order',
   // A charged late-cancel fee, a voided invoice, and a reversed inspection
   // credit are all real money movement no portal path undoes (Codex
   // round-1 P2) — the status flip alone is editable, but this tool's money
@@ -199,6 +200,11 @@ CURATED_PREVIEW_TOOL_NAMES.add('change_invoice_amounts');
 // send_payout / cancel_payout: their card lines come from their own preview (payout-tools.js cardLines). No customer is contacted.
 CURATED_PREVIEW_TOOL_NAMES.add('send_payout');
 CURATED_PREVIEW_TOOL_NAMES.add('cancel_payout');
+// staff_login: its card lines come from its own preview (staff-login-tools.js cardLines). It sends nothing.
+CURATED_PREVIEW_TOOL_NAMES.add('staff_login');
+// price_store_order / buy_store_order: their card lines come from their own preview (store-order-tools.js cardLines). No customer is contacted.
+CURATED_PREVIEW_TOOL_NAMES.add('price_store_order');
+CURATED_PREVIEW_TOOL_NAMES.add('buy_store_order');
 // switch_visit_to_annual_prepay: its card lines come from its own preview (prepay-switch-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 // schedule_sms: its card lines come from its own preview (schedule-sms-tools.js cardLines): the exact text, who and when.
@@ -280,6 +286,7 @@ const BILLING_TOOL_NAMES = new Set([
   'change_invoice_amounts',
   'send_payout',
   'cancel_payout',
+  'buy_store_order',
 ]);
 
 const ACTION_LABELS = {
@@ -323,6 +330,9 @@ const ACTION_LABELS = {
   change_invoice_amounts: 'Change the amounts on an invoice (sends nothing)',
   send_payout: 'Send Stripe money to the bank',
   cancel_payout: 'Cancel a pending payout',
+  staff_login: 'Change a staff login',
+  price_store_order: 'Ask a store for its total',
+  buy_store_order: 'Buy the cart from a store',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
   mark_en_route: 'Mark a visit En route (messages the customer)',
@@ -421,6 +431,11 @@ const OWN_CARD_LINES = {
   // The amount, speed, fee, what stays, and any payout already on its way.
   send_payout: (p) => require('./payout-tools').cardLines(p),
   cancel_payout: (p) => require('./payout-tools').cardLines(p),
+  // Who, the full address, and what else changes with it.
+  staff_login: (p) => require('./staff-login-tools').cardLines(p),
+  // The store, every product and the total; the money lines are billing.
+  price_store_order: (p) => require('./store-order-tools').cardLines(p),
+  buy_store_order: (p) => require('./store-order-tools').cardLines(p),
   // Who is told, the visit, the technician, and the other visits that move with it.
   mark_en_route: (p) => require('./en-route-tools').cardLines(p),
   // Every product, the count before and after, the words it came from, and every count not saved yet.

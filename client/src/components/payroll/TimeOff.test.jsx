@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PayrollSettings from './PayrollSettings';
 import { adminFetch } from '../../lib/adminFetch';
+import { etDateString } from '../../lib/timezone';
 
 vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn() }));
 
@@ -157,6 +158,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
     const form = view.getByRole('form', { name: 'Add time off' });
     expect(within(form).getByRole('button', { name: 'Add time off' })).toBeDisabled();
     fireEvent.change(within(form).getByLabelText(/Employee/), { target: { value: 'tech-a' } });
+    expect(within(form).getByLabelText(/Date/)).toHaveValue(etDateString());
     fireEvent.change(within(form).getByLabelText(/Date/), { target: { value: '2026-10-15' } });
     fireEvent.change(within(form).getByLabelText(/Kind/), { target: { value: 'holiday' } });
     fireEvent.change(within(form).getByLabelText(/Hours/), { target: { value: ' 7.5 ' } });

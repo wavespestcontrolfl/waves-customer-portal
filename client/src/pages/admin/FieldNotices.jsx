@@ -77,12 +77,11 @@ function ScoreLine() {
 }
 
 // One line for the alerts and unfinished visits, so the route shows under it (owner 2026-12-23).
-function NoticeLine({ total, late, open, onToggle }) {
+function NoticeLine({ total, open, onToggle }) {
   if (!total) return null;
   return (
     <button type="button" className="tf-notice-line" aria-expanded={open} onClick={onToggle}>
       <span>{total} {total === 1 ? "notice" : "notices"}</span>
-      {late > 0 && <span className="tf-notice-late">{late} no arrival</span>}
       <ChevronDown aria-hidden="true" />
     </button>
   );
@@ -102,13 +101,13 @@ export default function FieldNotices({ hasScoreboard, onVisitMoved, today, onTod
   const techLine = useTechLine();
   const documentsAvailable = useStaffDocumentsAvailable(true);
   const [open, setOpen, top] = useOpenFromAlert();
-  const [notices, setNotices] = useState({ total: 0, late: 0 });
+  const [notices, setNotices] = useState({ total: 0 });
   const [unfinished, setUnfinished] = useState(0);
   return (
     <div className="tech-field tf-page tf-landing-notices" ref={top} onClickCapture={holdLinks}>
       <ClockLine services={mine} />
       {hasScoreboard && <ScoreLine />}
-      <NoticeLine total={notices.total + unfinished} late={notices.late} open={open} onToggle={() => setOpen(!open)} />
+      <NoticeLine total={notices.total + unfinished} open={open} onToggle={() => setOpen(!open)} />
       <TechNoticeFeed collapsed={!open} onCount={setNotices} techLine={techLine} onReplySending={lock?.setNavigationBusy} navigationBusy={busy} onVisitMoved={onVisitMoved} />
       <UnfinishedVisits collapsed={!open} onCount={setUnfinished} onDay={onToday} busy={busy} />
       <OnboardingCard available={documentsAvailable === true} base={BASE} />

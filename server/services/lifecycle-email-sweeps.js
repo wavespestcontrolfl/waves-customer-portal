@@ -2,14 +2,10 @@
  * Daily lifecycle email sweeps (owner directives 2026-07-06). Runs from
  * the index.js cron fleet (GATE_CRON_JOBS + runExclusive), 10:05 AM ET.
  *
- * Bond renewal (termite.bond_renewal template):
- *   1. Sync: every COMPLETED visit whose service_type matches
- *      "Termite Bond Service" gets a termite_bonds row (term parsed
- *      from "(N-Year Term)", default 1; renews_at = completion + term).
- *      Self-healing — no completion-path hooks required.
- *   2. Notify: active bonds entering the 30-day pre-renewal window get
- *      ONE email (renewal_notified_at stamps the send; the send itself
- *      is also idempotent per bond + renewal date).
+ * Termite bonds: every COMPLETED visit whose service_type matches "Termite Bond Service" gets a
+ * termite_bonds row (term parsed from "(N-Year Term)", default 1; renews_at = completion + term).
+ * Self-healing: no completion-path hooks required. No renewal email goes out: the technician asks
+ * in person (owner 2026-12-24).
  *
  * The referral invite deliberately does NOT live here — it fires on
  * positive review submission (review-request.js submitRating), the
@@ -27,18 +23,6 @@ const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 // "(N-Year" fragment; names without one default to 1 year.
 const BOND_MATCH = '%Termite Bond%';
 const BOND_KEYS = ['termite_bond_1yr', 'termite_bond_5yr', 'termite_bond_10yr'];
-const RENEWAL_WINDOW_DAYS = 30;
-const GRACE_DAYS = 7; // still notify up to a week past renews_at (missed runs)
-
-const FALLBACK_PORTAL_HOME_URL = 'https://portal.wavespestcontrol.com';
-
-// Same gate + same shared parser as GET /api/property/termite-bond
-// (routes/property.js): the renewal CTA deep-links to the My Plan bond
-// card only once that card is live. While the gate is dark the email
-// keeps the legacy login landing, so a customer never gets steered to a
-// tab with no bond on it (codex #3362 P2). Read at send time, so a
-// Railway gate flip takes effect on the next sweep without a deploy.
-const { gateEnvValue } = require('../config/feature-gates');
 
 function termYearsFrom(serviceType) {
   const m = String(serviceType || '').match(/(\d+)\s*-\s*Year/i);
@@ -94,17 +78,6 @@ function termYearsForVisit(v) {
   return /termite\s*bond/i.test(String(v.service_type || ''))
     ? termYearsFrom(v.service_type)
     : null;
-}
-
-function displayDate(d) {
-  // DATE columns arrive as 'YYYY-MM-DD' (or Date at UTC midnight); parsing
-  // those through a TZ-aware formatter shifts them back a day in ET — the
-  // classic date-only trap. Format from the parts instead.
-  const s = d instanceof Date ? d.toISOString().slice(0, 10) : String(d || '').slice(0, 10);
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return '';
-  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  return `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${Number(m[1])}`;
 }
 
 // Insert termite_bonds rows for completed bond visits that don't have one.
@@ -236,115 +209,6 @@ async function syncTermiteBonds() {
   }
   if (inserted) logger.info(`[lifecycle-sweeps] synced ${inserted} new termite bond(s)`);
   return { inserted };
-}
-
-async function runBondRenewalSweep() {
-  if (!(await db.schema.hasTable('termite_bonds'))) return { sent: 0 };
-  await syncTermiteBonds();
-
-  const today = new Date();
-  const windowEnd = new Date(today.getTime() + RENEWAL_WINDOW_DAYS * 86400000);
-  const graceStart = new Date(today.getTime() - GRACE_DAYS * 86400000);
-
-  const due = await db('termite_bonds')
-    .where('termite_bonds.status', 'active')
-    .whereNull('termite_bonds.renewal_notified_at')
-    .where('termite_bonds.renews_at', '<=', windowEnd.toISOString().slice(0, 10))
-    .where('termite_bonds.renews_at', '>=', graceStart.toISOString().slice(0, 10))
-    .join('customers', 'customers.id', 'termite_bonds.customer_id')
-    // Soft-deleted customers keep their FK-backed bond rows and email —
-    // same guard the renewal-reminder workflow applies.
-    .whereNull('customers.deleted_at')
-    .select(
-      'termite_bonds.*',
-      'customers.first_name',
-      'customers.email',
-    );
-
-  let sent = 0;
-  const EmailTemplateLibrary = require('./email-template-library');
-  for (const bond of due) {
-    const email = String(bond.email || '').trim();
-    if (!email || !email.includes('@')) {
-      logger.info(`[lifecycle-sweeps] bond ${bond.id}: no usable email; skipping`);
-      continue;
-    }
-    try {
-      const sendArgs = (idempotencyKey) => ({
-        templateKey: 'termite.bond_renewal',
-        to: email,
-        payload: {
-          first_name: String(bond.first_name || '').trim() || 'there',
-          bond_term: bond.service_type,
-          renewal_date: displayDate(bond.renews_at),
-          // Gate on: land on the My Plan tab, where the bond card lives.
-          // Unauthenticated clicks survive the round-trip: ProtectedRoute
-          // redirects to /login?next=<this path> and LoginPage navigates
-          // back after the SMS code.
-          renewal_url: gateEnvValue('GATE_PORTAL_TERMITE_BOND')
-            ? `${FALLBACK_PORTAL_HOME_URL}/?tab=documents`
-            : `${FALLBACK_PORTAL_HOME_URL}/login`,
-          customer_portal_url: `${FALLBACK_PORTAL_HOME_URL}/login`,
-          company_phone: WAVES_SUPPORT_PHONE_DISPLAY,
-        },
-        recipientType: 'customer',
-        recipientId: bond.customer_id,
-        idempotencyKey,
-        triggerEventId: `termite.bond_renewal:${bond.id}`,
-        categories: ['termite_bond_renewal'],
-        // This loop iterates real recipient addresses — SendGrid 4xx bodies
-        // can echo the offending address, so keep provider errors out of the
-        // logs and log a redacted reason ourselves below.
-        suppressProviderErrorLog: true,
-      });
-      // Stable key first: a sent-but-unstamped row (stamp write failed
-      // after the send) dedupes here as sent:true, so the stamp below gets
-      // retried WITHOUT emailing the customer twice.
-      const baseKey = `termite.bond_renewal:${bond.id}:${String(bond.renews_at).slice(0, 10)}`;
-      let sendResult = await EmailTemplateLibrary.sendTemplate(sendArgs(baseKey));
-      if (!sendResult?.sent && sendResult?.blocked && sendResult?.deduped) {
-        // The stable key hit a PRIOR attempt's blocked row — 'blocked' is
-        // in DEDUPE_STATUSES, so under the fixed key that row dedupes
-        // forever and the once-ever notice could never send even after the
-        // suppression cleared. Before retrying under a day-scoped key,
-        // check whether an EARLIER day's retry already sent and only the
-        // bond stamp failed — re-sending would email the customer twice;
-        // a sent-ish retry row settles it as sent so the stamp is retried
-        // instead. (A stable ':retry' key can't do this: still-suppressed
-        // retries would park a second blocked row under it and re-wedge.)
-        const priorRetrySent = await db('email_messages')
-          .where('idempotency_key', 'like', `${baseKey}:%`)
-          .whereIn('status', ['sent', 'delivered', 'opened', 'clicked'])
-          .first();
-        sendResult = priorRetrySent
-          ? { sent: true, deduped: true, message: priorRetrySent }
-          // Still nothing delivered: day-scoped retry — still blocked → a
-          // fresh blocked row for today; cleared → the notice finally
-          // goes out and gets stamped.
-          : await EmailTemplateLibrary.sendTemplate(sendArgs(`${baseKey}:${etDateString()}`));
-      }
-      if (!sendResult?.sent) {
-        // Suppression blocks (and inactive templates) return {sent:false}
-        // WITHOUT throwing. Stamping here would permanently record the
-        // once-ever notice as delivered when nothing went out — leave the
-        // bond due so tomorrow's sweep retries (bounded by GRACE_DAYS).
-        logger.warn(`[lifecycle-sweeps] bond ${bond.id} (customer ${bond.customer_id}): renewal notice NOT sent (${sendResult?.blocked ? 'suppression-blocked' : (sendResult?.reason || 'unsent')}); left un-notified for retry`);
-        continue;
-      }
-      await db('termite_bonds').where({ id: bond.id }).update({
-        renewal_notified_at: new Date(),
-        updated_at: new Date(),
-      });
-      sent += 1;
-    } catch (err) {
-      const reason = err.status
-        ? `SendGrid ${err.status}`
-        : EmailTemplateLibrary.redactEmailAddresses(err.message);
-      logger.error(`[lifecycle-sweeps] bond renewal email failed for bond ${bond.id} (customer ${bond.customer_id}): ${reason}`);
-    }
-  }
-  if (sent) logger.info(`[lifecycle-sweeps] sent ${sent} bond renewal notice(s)`);
-  return { sent };
 }
 
 // Acceptance copy catch-up (GATE_ESTIMATE_ACCEPTANCE_TERMS; pre-push Codex
@@ -583,7 +447,7 @@ async function runDailySweeps() {
       return empty;
     }
   };
-  const bond = await attempt('bond renewal', runBondRenewalSweep, { sent: 0 });
+  const bond = await attempt('bond sync', syncTermiteBonds, { inserted: 0 });
   const ownership = await attempt('acceptance ownership', runAcceptanceOwnershipSweep, { attached: 0, checked: 0 });
   const acceptanceCopies = await attempt('acceptance copies', runAcceptanceCopySweep, { sent: 0, checked: 0, escalated: 0 });
   // GATE_CARD_ON_FILE_REMINDER (off = no query): the "add a card" reminder, 3 days after a card was removed or expired.
@@ -594,7 +458,7 @@ async function runDailySweeps() {
     throw new Error(`lifecycle-email-sweeps: ${failed.length} of 4 sweep(s) failed (${failed.join(', ')})`);
   }
   return {
-    bondRenewalsSent: bond.sent,
+    bondsSynced: bond.inserted,
     acceptanceOwnershipAttached: ownership.attached,
     acceptanceCopiesSent: acceptanceCopies.sent,
     cardRemindersSent: cardReminders.sent,
@@ -602,4 +466,4 @@ async function runDailySweeps() {
   };
 }
 
-module.exports = { runDailySweeps, runBondRenewalSweep, runAcceptanceCopySweep, runAcceptanceOwnershipSweep, syncTermiteBonds, _private: { termYearsFrom, termYearsForVisit, displayDate } };
+module.exports = { runDailySweeps, runAcceptanceCopySweep, runAcceptanceOwnershipSweep, syncTermiteBonds, _private: { termYearsFrom, termYearsForVisit } };

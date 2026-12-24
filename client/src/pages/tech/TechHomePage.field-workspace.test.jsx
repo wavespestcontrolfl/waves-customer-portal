@@ -14,10 +14,12 @@ vi.mock('../../components/tech/TechNoticeFeed', () => ({ default: ({ inlineSched
   <button onClick={() => onReplySending(false)}>Card reply settled</button>
 </div> }));
 vi.mock('../../components/tech/CreateProjectModal', () => ({
-  default: ({ onPendingPhotosChange, onCreated }) => <div role="dialog" aria-label="Create project fixture">
+  default: ({ onPendingPhotosChange, onCreated, resumeProjectId }) => <div role="dialog" aria-label="Create project fixture" data-resume={resumeProjectId || ''}>
     <button onClick={() => onPendingPhotosChange(true)}>Queue report photo</button>
     <button onClick={() => onPendingPhotosChange(false)}>Clear report photos</button>
     <button onClick={() => onCreated({ id: 'created-report', status: 'draft' })}>Finish partial report</button>
+    <button onClick={() => onCreated({ id: 'created-report', status: 'draft' }, { savedForLater: true })}>Save form for later</button>
+    <button onClick={() => onCreated({ id: resumeProjectId, status: 'sent' })}>Already sent</button>
   </div>,
   wdoFeeSeedFromVisit: () => null,
 }));
@@ -391,6 +393,24 @@ describe('Tech field workspace uses the existing route workflow', () => {
     fireEvent.click(screen.getByRole('button', { name: /Project Report/ }));
     expect(await screen.findByTestId('project-detail')).toHaveAttribute('data-project-id', 'created-report');
     expect(screen.queryByRole('dialog', { name: 'Create project fixture' })).not.toBeInTheDocument();
+  });
+
+  it('opens a WDO saved for later on its own form again, and in the report editor once it was sent', async () => {
+    const wdoVisit = { ...PROJECT_VISIT, completionProfile: { ...PROJECT_VISIT.completionProfile, projectType: 'wdo_inspection' } };
+    rows = [row('one', wdoVisit)];
+    mount('/admin/today/tools');
+    fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
+    rows = [row('one', { ...wdoVisit, linkedProject: { id: 'created-report', status: 'draft' } })];
+    fireEvent.click(await screen.findByRole('button', { name: 'Save form for later' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create project fixture' })).not.toBeInTheDocument());
+    expect(screen.queryByTestId('project-detail')).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      fireEvent.click(screen.getByRole('button', { name: /Project Report/ }));
+      expect(screen.getByRole('dialog', { name: 'Create project fixture' })).toHaveAttribute('data-resume', 'created-report');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Already sent' }));
+    expect(await screen.findByTestId('project-detail')).toHaveAttribute('data-project-id', 'created-report');
   });
 
   it('keeps Project Report disabled when the selected visit is missing despite another live service', async () => {

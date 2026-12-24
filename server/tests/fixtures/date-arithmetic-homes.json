@@ -90,8 +90,7 @@
     "services/sms-shadow-drafter.js": 1,
     "services/stale-rule-check.js": 1,
     "services/tax-worksheets.js": 2,
-    "services/tech-open-visit-nudge.js": 1,
-    "services/workflows/renewal-reminder.js": 1
+    "services/tech-open-visit-nudge.js": 1
   },
   "day-ms-math": {
     "routes/admin-cost-cards.js": 1,
@@ -220,7 +219,6 @@
     "services/lawn-area-days.js": 1,
     "services/lawn-last-visit-scores.js": 1,
     "services/lawn-sod-report-card.js": 1,
-    "services/lifecycle-email-sweeps.js": 1,
     "services/live-eta-destination.js": 1,
     "services/mail/clerk-deed-list.js": 1,
     "services/mail/home-book.js": 1,

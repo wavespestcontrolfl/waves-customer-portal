@@ -216,6 +216,8 @@ const SCOPE_NONE_PII_TOOL_NAMES = new Set([
   'save_field_dev_note',
   // A refusal repeats the operator's words, which can hold a customer's name or address.
   'save_shelf_counts',
+  // A staff member's name and sign-in email.
+  'staff_login',
 ]);
 
 const { READ_SCOPES, WRITE_SCOPES, toolsWithScope } = require('./scope-policy');

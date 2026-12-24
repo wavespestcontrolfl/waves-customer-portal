@@ -211,6 +211,12 @@ export class PageErrorBoundary extends Component {
   }
 }
 
+// The Alerts page was retired 2026-12-24: its work is in Notifications, and the board's cards stay on the Schedule board.
+function AlertsRedirect() {
+  const board = new URLSearchParams(useLocation().search).get('tab') === 'dispatch';
+  return <Navigate to={board ? '/admin/dispatch?tab=board' : '/admin/dashboard?bell=open'} replace />;
+}
+
 function ScheduleRedirect() {
   const location = useLocation();
   const params = new URLSearchParams(location.search);
@@ -511,7 +517,6 @@ const AdminCommunicationsPage = lazyWithRetry(() => import('./pages/admin/Commun
 const AdminCustomersPage = lazyWithRetry(() => import('./pages/admin/CustomersPageV2'));
 const AdminReferralsPage = lazyWithRetry(() => import('./pages/admin/ReferralsPageV2'));
 const AdminDashboardPage = lazyWithRetry(() => import('./pages/admin/DashboardPageV2'));
-const AdminAlertsPage = lazyWithRetry(() => import('./pages/admin/AdminAlertsPage'));
 const AdminPipelinePage = lazyWithRetry(() => import('./pages/admin/EstimatesPageV2'));
 const AdminAgentEstimatePage = lazyWithRetry(() => import('./pages/admin/AgentEstimatePage'));
 const AdminCommercialProposalPage = lazyWithRetry(() => import('./pages/admin/CommercialProposalPage'));
@@ -854,7 +859,7 @@ export default function App() {
             <Route index element={<AdminIndexRedirect />} />
             <Route path="dashboard" element={<Suspense fallback={<RouteFallback label="Loading dashboard..." />}><AdminDashboardPage /></Suspense>} />
             <Route path="truck" element={<AdminTabRedirect to="/admin/dispatch" tab="truck" /* a Schedule tab now; an old ?tab= must not replace it */ remapQuery={{ from: 'tab', to: 'view', preserveValues: ['stops'] }} />} />
-            <Route path="alerts" element={<Suspense fallback={<RouteFallback label="Loading alerts..." />}><AdminAlertsPage /></Suspense>} />
+            <Route path="alerts" element={<AlertsRedirect />} />
             <Route path="customers" element={<Suspense fallback={<RouteFallback label="Loading customers..." />}><AdminCustomersPage /></Suspense>} />
             <Route path="customers/new" element={<Suspense fallback={<RouteFallback label="Loading customer form..." />}><AdminCustomersPage /></Suspense>} />
             <Route path="customers/duplicates" element={<Suspense fallback={<RouteFallback label="Loading duplicates..." />}><AdminDuplicateCustomersPage /></Suspense>} />
