@@ -95,7 +95,7 @@ describe('protocol matcher specialty routing', () => {
       visit: 4,
       reason: 'rodent_followup',
     });
-    // The traps came out at exclusion (D15a): an exclusion follow-up re-inspects, never resets traps.
+    // An exclusion follow-up re-inspects the seals and pulls any traps left in after the sealing (owner 2026-12-24).
     expect(match('Rodent Exclusion Follow Up')).toEqual({
       programKey: 'rodent',
       visit: 7,

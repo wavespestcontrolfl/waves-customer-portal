@@ -1,0 +1,22 @@
+[
+  {
+    "id": "5432937d6ccb634bebda6aaa",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/hooks/useStationMapEdits.js",
+      "line": 93,
+      "handler": "save"
+    },
+    "operation": {
+      "method": "PUT",
+      "endpoint": "/admin/dispatch/:param/station-plan",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "5gQhbs0RIoG9MaaLPjGiXpXzUt3gwJmKhqLxmuXj0AI",
+    "exception": {
+      "review": "Save map on the Complete service sheet of an install visit: the planned bait stations as the technician arranged them. They are installed only when the visit is completed.",
+      "reason": "A person places each pin by tapping the satellite picture where the station is. The Intelligence Bar cannot see or tap that picture, and has no tool for it."
+    }
+  }
+]

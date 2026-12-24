@@ -16,12 +16,12 @@ const { extractUsage } = require('./llm-dispatch-metrics');
 const { geminiEnvelopeError } = require('./llm/call');
 const { geminiBatchKey, submitGeminiBatch, readGeminiBatch } = require('./llm/gemini-batch');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
-const { stationSheetProgramFor } = require('./visit-station-facts');
+const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
+const { ARRANGED, HOME_LAT, HOME_LNG, NEVER_INSTALLS, homeKey } = require('./station-plan');
+const { stationSheetProgramFor, stationFastCompleteEnabled } = require('./visit-station-facts');
 const { stationProgramForProfile } = require('./termite-stations');
-const { stampedDivergesSql } = require('./stamped-address');
 const { excludeHeld, rowIsHeld } = require('./visit-hold');
 const { storedEstimateContainer } = require('./estimate-result-container');
-const { roundCentre } = require('./roof-imagery-geometry');
 const { resolveRestrictionCounty } = require('../config/irrigation-restrictions');
 const { raiseAdminAlert } = require('./admin-alert-compose');
 const NotificationService = require('./notification-service');
@@ -39,7 +39,8 @@ const GIVE_UP_HOURS = 24;
 const OPEN_HOURS = [7, 20];
 
 const ONE_PER_VISIT = () => db.raw("(scheduled_service_id, program) WHERE status <> 'unused'");
-const settle = (id, patch) => db(TABLE).where({ id }).update({ ...patch, updated_at: db.fn.now() });
+// Judged as it writes: a plan a technician arranged or finished a moment ago is never written over.
+const settle = (id, patch) => db(TABLE).where({ id }).whereNot('status', 'recorded').whereRaw('reason IS DISTINCT FROM ?', [ARRANGED]).update({ ...patch, updated_at: db.fn.now() });
 
 // Rounded up to what the column holds, so many small calls never add up to more than the month shows.
 const centsOf = (usage, rates) => Math.ceil((llmCost.costUsd('gemini', usage, rates) || 0) * 100 * 1000 - 1e-6) / 1000;
@@ -78,23 +79,18 @@ const openVisits = () => excludeHeld(db('scheduled_services as ss')
     .whereNull('c.deleted_at')
     .modify(stationWork)
     .select('ss.*', 'c.first_name', db.raw('COALESCE(ss.service_address_zip, c.zip) as zip'),
-      // The booked home, by the visit map's own rule (admin-dispatch.js property-map).
-      db.raw(`COALESCE(ss.lat, CASE WHEN NOT ${stampedDivergesSql('ss', 'c')} THEN c.latitude END) as home_lat`),
-      db.raw(`COALESCE(ss.lng, CASE WHEN NOT ${stampedDivergesSql('ss', 'c')} THEN c.longitude END) as home_lng`)), 'ss');
+      db.raw(`${HOME_LAT} as home_lat`), db.raw(`${HOME_LNG} as home_lng`)), 'ss');
 const upcomingVisits = (now) => openVisits()
   .whereBetween('ss.scheduled_date', [etDateString(now), etDateString(addETDays(now, DAYS_AHEAD))])
   .orderBy(['ss.scheduled_date', 'ss.created_at']);
 
 /** The booked home as its map's centre, or null when it is not on the map. */
-const homeOf = (visit) => (visit.home_lat == null || visit.home_lng == null ? null
-  : [visit.home_lat, visit.home_lng].map((degrees) => roundCentre(Number(degrees)).toFixed(5)).join(','));
+const homeOf = (visit) => homeKey(visit.home_lat, visit.home_lng);
 
-const profileOf = (visit) => resolveCompletionProfileForScheduledService(visit, db);
+// Strict: a failed read throws and the visit waits for the next run, never guessed at from its label.
+const profileOf = (visit) => resolveCompletionProfileForScheduledService(visit, db, { strict: true });
 
 const orderOf = (visit) => `${dateOnlyString(visit.scheduled_date)} ${visit.window_start || '99'} ${new Date(visit.created_at).toISOString()} ${visit.id}`;
-// They use the bait station form at a home whose stations are already in the ground (services catalog). A termite install is
-// booked as termite_bait or termite_installation_setup.
-const NEVER_INSTALLS = ['termite_monitoring', 'termite_cartridge_replacement', 'termite_active_annual', 'termite_active_bait_quarterly'];
 const DONE_OR_UNDERWAY = ['completed', 'on_site', 'en_route'];
 
 // A visit with a second form on it (pest and stations in one) keeps the full form, which has no plan to show: it is not asked
@@ -107,6 +103,8 @@ async function isInstall(visit, program, now) {
     .whereNot('ss.id', visit.id)
     .where((q) => q.whereIn('ss.status', DONE_OR_UNDERWAY)
       .orWhere((ahead) => ahead.whereIn('ss.status', ['pending', 'confirmed']).where('ss.scheduled_date', '>=', etDateString(now))))
+    // A visit closed without the work put nothing in.
+    .whereNotExists(db('service_records as r').whereRaw("r.scheduled_service_id = ss.id AND r.structured_notes->>'visitOutcome' = ANY(?)", [[...NON_CHARGEABLE_CLOSEOUT_OUTCOMES]]))
     .modify(stationWork)
     .select('ss.*');
   for (const other of others.filter((row) => !rowIsHeld(row) || DONE_OR_UNDERWAY.includes(row.status))) {
@@ -137,8 +135,11 @@ function countIn(node, program) {
   return null;
 }
 async function quotedCount(visit, program) {
-  if (!visit.source_estimate_id) return null;
-  const row = await db('estimates').where({ id: visit.source_estimate_id }).first('estimate_data', 'pricing_authority');
+  // A later visit of a series can have its estimate only on the first one.
+  const estimateId = visit.source_estimate_id || (visit.recurring_parent_id
+    && (await db('scheduled_services').where({ id: visit.recurring_parent_id, customer_id: visit.customer_id }).first('source_estimate_id'))?.source_estimate_id);
+  if (!estimateId) return null;
+  const row = await db('estimates').where({ id: estimateId }).first('estimate_data', 'pricing_authority');
   // A repriced estimate keeps the old result beside the one that counts.
   const result = storedEstimateContainer(row?.estimate_data, { pricingAuthority: row?.pricing_authority }) || row?.estimate_data;
   return [result?.results, result].map((shape) => Number(MAPPED[program](shape))).find((n) => n > 0) || countIn(result, program);
@@ -151,6 +152,7 @@ const REASONS = {
   other_roof: 'The photo reading landed on another roof',
   too_many: 'The home needs more stations than a map holds',
   no_photo: 'There is no county photo of the home', no_room: 'There was no room for every station', month_cap: 'The $1 monthly limit is used up', not_ready: 'The AI service is not set up',
+  no_time: 'The visit was booked too close to its start',
 };
 const noticeKey = (visitId, program) => `station-placement:${visitId}:${program}`;
 async function raiseNotice(visit, program, { action, why, doneWhen }) {
@@ -166,7 +168,7 @@ async function raiseNotice(visit, program, { action, why, doneWhen }) {
 async function sendNotices() {
   await each(await db(TABLE).whereNotNull('notice').select('*'), async (row) => {
     const visit = await openVisits().where('ss.id', row.scheduled_service_id).first();
-    if (!visit || await raiseNotice(visit, row.program, row.notice)) await settle(row.id, { notice: null });
+    if (!visit || await raiseNotice(visit, row.program, row.notice)) await db(TABLE).where({ id: row.id }).update({ notice: null });
   });
 }
 
@@ -175,9 +177,14 @@ const closeNotice = (row) => NotificationService._private.openToCloser(db('notif
   .whereRaw("metadata->>'dedupeKey' = ?", [noticeKey(row.scheduled_service_id, row.program)])
   .update(NotificationService._private.doneColumns({ by: 'station-placement', resolution: 'The station plan changed', at: new Date(), keepExisting: true, conn: db }));
 
+// Never a finished plan once the technician is on the way or the visit is done, whatever this run read a moment ago: the sheet
+// has it then.
 async function setAside(row) {
-  await settle(row.id, { status: 'unused', notice: null });
-  await closeNotice(row);
+  const done = await db(TABLE).where({ id: row.id }).whereNot('status', 'recorded')
+    .where((q) => q.whereNot('status', 'planned')
+      .orWhereNotExists(db('scheduled_services as v').where('v.id', row.scheduled_service_id).whereIn('v.status', DONE_OR_UNDERWAY)))
+    .update({ status: 'unused', notice: null, updated_at: db.fn.now() });
+  if (done) await closeNotice(row);
 }
 
 const leftBlank = (row, reason, patch = {}) => settle(row.id, {
@@ -196,6 +203,9 @@ async function monthCents(now) {
   return Number(cents) || 0;
 }
 
+// The last half hour before the visit, or later: no answer would be back in time.
+const startsSoon = (visit, now) => !!visit?.window_start && parseETDateTime(`${dateOnlyString(visit.scheduled_date)}T${visit.window_start.slice(0, 5)}`) - now <= 30 * 60 * 1000;
+
 const daysOff = (visit, now) => dateOnlyString(visit.scheduled_date) > etDateString(addETDays(now, 1));
 
 // The next run tries again while the visit is still days off; nothing was paid, and the run's next home gets the turn.
@@ -211,22 +221,25 @@ async function askAbout(visit, program, now) {
   const terms = await termsOfCall();
   if (!terms && daysOff(visit, now)) return false;
   const { most, rates } = terms || { most: 0, rates: null };
-  const capped = (await monthCents(now)) + most > MONTH_CAP_CENTS;
+  const stops = { no_time: startsSoon(visit, now), month_cap: (await monthCents(now)) + most > MONTH_CAP_CENTS };
+  const stop = Object.keys(stops).find((reason) => stops[reason]);
   const [row] = await db(TABLE).insert({
     scheduled_service_id: visit.id, program, home: homeOf(visit), status: 'claimed', cost_cents: most, rates: JSON.stringify(rates), quoted_count: await quotedCount(visit, program),
   }).onConflict(ONE_PER_VISIT()).ignore().returning('*');
   if (!row) return false;
   if (!terms) { await leftBlank(row, 'not_ready'); return false; }
-  if (capped) { await leftBlank(row, 'month_cap', { cost_cents: 0 }); return false; }
+  if (stop) { await leftBlank(row, stop, { cost_cents: 0 }); return false; }
   const county = resolveRestrictionCounty({ zip: visit.zip, city: visit.service_address_city });
   let read;
+  let stands;
   try {
     read = !row.home ? null : await buildRead({ lat: Number(visit.home_lat), lng: Number(visit.home_lng), county });
     if (read) await saveStationPhoto(read.frame.photo, read.mapPhoto);
+    // The photo can take a while: nothing is paid for a visit that was called off, moved or fitted meanwhile.
+    stands = await installOf(row, now);
   } catch (err) { await tryLater(row, visit, now, err); return false; }
   if (!read) { await leftBlank(row, 'no_photo', { cost_cents: 0 }); return false; }
-  // The photo can take a while: nothing is paid for a visit that was called off, moved or fitted meanwhile.
-  if (!(await installOf(row, now))) { await settle(row.id, { status: 'unused', cost_cents: 0 }); return false; }
+  if (!stands) { await settle(row.id, { status: 'unused', cost_cents: 0 }); return false; }
   try {
     const batchName = await submitGeminiBatch(rates.model, read.request, { name: 'station-placement', key: row.id });
     await settle(row.id, { status: 'submitted', batch_name: batchName, photo: JSON.stringify(read.frame) });
@@ -262,7 +275,7 @@ async function answerOf(row) {
 async function waitedEnough(row, now) {
   if (now - new Date(row.created_at) >= GIVE_UP_HOURS * 3600 * 1000) return true;
   const visit = await db('scheduled_services').where({ id: row.scheduled_service_id }).first('scheduled_date', 'window_start');
-  return !!visit?.window_start && parseETDateTime(`${dateOnlyString(visit.scheduled_date)}T${visit.window_start.slice(0, 5)}`) - now < 30 * 60 * 1000;
+  return startsSoon(visit, now);
 }
 
 async function collect(row, now) {
@@ -312,24 +325,25 @@ async function setAsideWrong(now) {
   await each(rows, async (row) => { if (!(await installOf(row, now))) await setAside(row); });
 }
 
-/** Whether the visit has its row already. A new quoted number places the stations again; one left blank by the month's limit or a missing key or price is asked about once it can be. */
+/** Whether the visit has its row already. A new quoted number places the stations again, unless the technician arranged them; one left blank by the month's limit, a missing key or price, or a start too near is asked about once it can be. */
 async function hasRow(visit, program, now) {
   const own = await db(TABLE).where({ scheduled_service_id: visit.id, program }).whereNot('status', 'unused').first();
-  if (['month_cap', 'not_ready'].includes(own?.reason) && await canAsk(now)) {
+  const canNow = own?.reason === 'no_time' ? !startsSoon(visit, now) : ['month_cap', 'not_ready'].includes(own?.reason) && await canAsk(now);
+  if (canNow) {
     await setAside(own);
     return false;
   }
-  if (own?.answer && ['planned', 'blank'].includes(own.status) && own.quoted_count !== await quotedCount(visit, program)) await publish(own, visit);
+  if (own?.answer && own.reason !== ARRANGED && ['planned', 'blank'].includes(own.status) && own.quoted_count !== await quotedCount(visit, program)) await publish(own, visit);
   return !!own;
 }
 
 /** Uses the answer already paid for at this home, whichever visit or program it was asked for. False when none was. */
-async function usePaidAnswer(visit, program) {
+async function usePaidAnswer(visit, program, now) {
   const home = homeOf(visit);
   const paid = home && await db(TABLE).where({ home }).where('cost_cents', '>', 0).orderBy('created_at', 'desc').first();
   if (!paid) return false;
-  // Still out: this visit gets its copy once it is back.
-  if (['claimed', 'submitted'].includes(paid.status)) return true;
+  // Still out: this visit gets its copy once it is back, unless it is about to start (askAbout then leaves it blank, unpaid).
+  if (['claimed', 'submitted'].includes(paid.status)) return !startsSoon(visit, now);
   const [copy] = await db(TABLE).insert({
     scheduled_service_id: visit.id, program, home, status: 'submitted', photo: JSON.stringify(paid.photo), answer: paid.answer && JSON.stringify(paid.answer), quoted_count: null,
   }).onConflict(ONE_PER_VISIT()).ignore().returning('*');
@@ -349,11 +363,15 @@ async function runStationPlacement(now = new Date()) {
   if (hour < OPEN_HOURS[0] || hour >= OPEN_HOURS[1]) return { skipped: true };
   await each(await db(TABLE).whereIn('status', ['claimed', 'submitted']).select('*'), (row) => collect(row, now));
   await setAsideWrong(now);
+  // The sheet shows its map only to staff who have it on: with nobody, a plan would be paid for and never seen.
+  const mapIsOn = await db('user_feature_flags').where({ flag_key: 'station-map-v1', enabled: true }).first('user_id');
   let asked = 0;
-  await each(await upcomingVisits(now), async (visit) => {
+  await each(mapIsOn ? await upcomingVisits(now) : [], async (visit) => {
     if (asked >= PER_RUN) return;
-    const program = stationSheetProgramFor(await profileOf(visit));
-    if (!LINES[program] || await hasRow(visit, program, now) || !(await isInstall(visit, program, now)) || await usePaidAnswer(visit, program)) return;
+    const profile = await profileOf(visit);
+    // Nothing is paid for while the sheet that shows a plan is off.
+    const program = stationFastCompleteEnabled(profile) && stationSheetProgramFor(profile);
+    if (!LINES[program] || await hasRow(visit, program, now) || !(await isInstall(visit, program, now)) || await usePaidAnswer(visit, program, now)) return;
     if (await askAbout(visit, program, now)) asked += 1;
   });
   await sendNotices();

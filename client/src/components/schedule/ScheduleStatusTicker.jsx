@@ -94,14 +94,14 @@ function routeStatusItems(totals) {
   return items;
 }
 
-// The rest of the desktop totals row. Revenue shows to the office only.
-function planStatusItems({ range, finishTime, showRevenue } = {}) {
+// The rest of the desktop totals row.
+function planStatusItems({ range, finishTime } = {}) {
   if (!range?.totalCount) return [];
   const items = [
     { id: 'visits', Icon: ClipboardList, label: `${range.totalCount} ${range.totalCount === 1 ? 'service' : 'services'}` },
     { id: 'planned', Icon: Timer, label: workLabel(range.totalMin) },
     finishTime && { id: 'eta', Icon: Flag, label: `ETA ${finishTime}` },
-    showRevenue && { id: 'revenue', Icon: DollarSign, label: `$${range.revenue.toLocaleString()} revenue` },
+    { id: 'revenue', Icon: DollarSign, label: `$${range.revenue.toLocaleString()} revenue` },
   ];
   return items.filter(Boolean).map((item) => ({ ...item, tone: 'default' }));
 }

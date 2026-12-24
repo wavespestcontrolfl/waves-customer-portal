@@ -918,6 +918,8 @@ async function revalidateLockedRow(trx, ctx, estimate) {
   const locked = freshLinkRow ? { ...estimate, ...freshLinkRow } : estimate;
   await assertAddOnsAcceptable(trx, locked, { billingTerm: ctx.billingTerm, bookedAppointmentIds: ctx.bookedAppointmentIds });
   await assertNotQuarantined(trx, freshLinkRow, lockedEstimateData(freshLinkRow));
+  await require('./pricing-engine/termite-operator-terms').assertQuarterlyPestAtHome(trx, locked, lockedEstimateData(locked),
+    'The termite price on this estimate counts on quarterly pest control at this home, and none is scheduled there now. Make a new estimate before accepting.');
   return require('./pricing-engine/exclusion-pricing-v2').reconcileExpiredSameDayCreditOnManualRow(locked, trx);
 }
 

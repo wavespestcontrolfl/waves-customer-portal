@@ -21,6 +21,8 @@ jest.mock('../models/db', () => {
   return fn;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+// The automatic check record is proven on real Postgres (check-deposit-auto-postgres.test.js).
+jest.mock('../services/check-deposit-auto', () => ({ recordAutomaticCheck: jest.fn(async () => null) }));
 jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn(async () => 'audit-1') }));
 jest.mock('../services/stripe', () => ({
   retrievePaymentIntent: jest.fn(),

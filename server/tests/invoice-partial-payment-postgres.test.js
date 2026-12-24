@@ -206,7 +206,7 @@ postgres('Partial payments against migrated PostgreSQL', () => {
     expect(payments).toHaveLength(1);
     expect(payments[0]).toMatchObject({ status: 'paid', processor: null });
     expect(Number(payments[0].amount)).toBe(40);
-    expect(payments[0].metadata).toEqual({ invoice_id: invoice.id, partial_payment: true });
+    expect(payments[0].metadata).toEqual({ invoice_id: invoice.id, partial_payment: true, check_deposit_id: expect.any(String) });
     const markers = await database('audit_log').where({ resource_id: invoice.id }).whereIn('action', ['invoice.manual_payment_recorded', 'invoice.manual_payment_effects_done']);
     expect(markers.map((m) => m.action).sort()).toEqual(['invoice.manual_payment_effects_done', 'invoice.manual_payment_recorded']);
     expect(markers.find((m) => m.action === 'invoice.manual_payment_recorded').metadata).toMatchObject({ partial: true, amount: 40, paymentId: payments[0].id });

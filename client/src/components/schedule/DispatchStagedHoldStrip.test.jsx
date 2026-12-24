@@ -14,7 +14,6 @@ import DispatchStagedHoldStrip, {
   useScheduleHolds,
 } from "./DispatchStagedHoldStrip";
 import ForgottenMoneyStrip from "../../pages/admin/ForgottenMoneyStrip";
-import RouteFocus from "./RouteFocus";
 
 afterEach(() => {
   cleanup();
@@ -121,34 +120,6 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
     expect(shouldMarkCompletionStatusDone({ staged: true })).toBe(false);
     expect(shouldMarkCompletionStatusDone({ status: "completed", staged: true })).toBe(true);
     expect(shouldMarkCompletionStatusDone({ ok: true })).toBe(true);
-  });
-
-  it("renders clickable active-visit chips in RouteFocus when multiple stops are active", () => {
-    const onViewStop = vi.fn();
-    const stops = [
-      { id: "a1", status: "on_site", customerName: "Alice Active", windowStart: "09:00" },
-      { id: "a2", status: "en_route", customerName: "Bob EnRoute", windowStart: "10:30" },
-    ];
-    render(
-      <RouteFocus
-        focus={{
-          kind: "multi_active",
-          stops,
-          onSiteCount: 1,
-          enRouteCount: 1,
-          doneCount: 0,
-          totalCount: 2,
-          leftCount: 2,
-        }}
-        verifiedRole="admin"
-        isMobile={false}
-        services={stops}
-        onViewStop={onViewStop}
-      />,
-    );
-    const chip = screen.getByRole("button", { name: /Alice Active · On site/i });
-    fireEvent.click(chip);
-    expect(onViewStop).toHaveBeenCalledWith(stops[0]);
   });
 
   it("navigates in-app via React Router Link when clicking Open visit in ForgottenMoneyStrip", async () => {

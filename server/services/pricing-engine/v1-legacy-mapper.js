@@ -683,6 +683,7 @@ function termiteLegacyExtras(tbLI) {
       setupFee: tbLI.setup?.price ?? null,
       setupPerStation: tbLI.setup?.perStation ?? null,
       annualFee: tbLI.annualFee ?? null,
+      ...(tbLI.termiteTermsApplied ? { termiteTermsApplied: tbLI.termiteTermsApplied } : {}),
       visitsPerYear: tbLI.visitsPerYear,
     } : {}),
   };
@@ -749,6 +750,9 @@ function waivedLineFields(row) {
   if (!row || row.waived !== true) return {};
   return { waived: true, ...(row.waiveReason ? { waiveReason: row.waiveReason } : {}) };
 }
+
+// A free station setup still prints as a row; a rented station's $0 install does not.
+const hasTermiteInstallRow = (tbLI) => (tbLI?.installation?.price || 0) > 0 || tbLI?.setup?.waived === true;
 
 function isDisplayableSpecItem(s) {
   return !s.onProg && (s.quoteRequired || s.price > 0 || s.serviceSpecificDiscountApplied || s.memberFreeTier1WaspApplied || s.waived === true);
@@ -1626,7 +1630,7 @@ function mapV1ToLegacyShape(v1Result) {
 
   // Termite installation → one-time items
   let tmInstall = 0;
-  if (tbLI && (tbLI.installation?.price || 0) > 0) {
+  if (hasTermiteInstallRow(tbLI)) {
     tmInstall = tbLI.installation.price;
     const isSetup = tbLI.installation?.kind === 'setup';
     const inst = tbLI.installation || {};
@@ -1637,7 +1641,7 @@ function mapV1ToLegacyShape(v1Result) {
       name: isSetup ? 'Station Setup' : `${CAP(tbLI.system)} Installation`,
       price: tmInstall,
       detail: require('./line-price-raises').termiteInstallDetailText(tbLI, isSetup),
-      ...(isSetup ? { kind: 'setup', tierDiscountable: false } : {}),
+      ...(isSetup ? { kind: 'setup', tierDiscountable: false } : {}), ...waivedLineFields(tbLI.setup),
       ...(Number(tbLI.stations) > 0 ? { stations: Number(tbLI.stations) } : {}),
       ...(Number(tbLI.installEstimatedOnSiteMinutes) > 60 ? { estimatedOnSiteMinutes: Math.round(Number(tbLI.installEstimatedOnSiteMinutes)) } : {}),
       ...(tbLI.installMultiDay === true ? { multiDay: true } : {}),

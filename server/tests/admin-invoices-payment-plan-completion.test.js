@@ -13,6 +13,8 @@
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
+// The automatic check record is proven on real Postgres (check-deposit-auto-postgres.test.js).
+jest.mock('../services/check-deposit-auto', () => ({ recordAutomaticCheck: jest.fn(async () => undefined) }));
 jest.mock('../models/db', () => {
   const fn = jest.fn();
   fn.transaction = jest.fn();

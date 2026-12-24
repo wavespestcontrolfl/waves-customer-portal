@@ -316,3 +316,18 @@ describe('StationMapCard — phone-tappable station & trap pins', () => {
     expect(queryByTestId('station-pin-detail')).toBeNull();
   });
 });
+
+describe('StationMapCard on the visit that installed the bait stations', () => {
+  const map = {
+    ...STATION_MAP, program: 'termite', summary: { total: 2, checked: 2, activity: 0, serviced: 0, inaccessible: 0, installed: true },
+    stations: STATION_MAP.stations.map((station) => ({ ...station, status: 'ok' })),
+  };
+  it('says installed, never inspected or checked; My Plan keeps its own words', () => {
+    const { container, unmount } = render(<StationMapCard stationMap={map} />);
+    expect(container.textContent).toContain('2 stations installed this visit');
+    expect(container.textContent).toContain('Installed this visit');
+    expect(container.textContent).not.toMatch(/inspected|checked/i);
+    unmount();
+    expect(render(<StationMapCard stationMap={map} variant="plan" />).container.textContent).not.toContain('installed this visit');
+  });
+});

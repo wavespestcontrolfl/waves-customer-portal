@@ -35,8 +35,8 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
 
 const mockLock = vi.hoisted(() => ({ navigationBusy: false }));
 vi.mock("../../components/tech/TechNavigationLock", () => ({ useTechNavigationLock: () => mockLock }));
-vi.mock("./FieldNotices", () => ({ default: ({ hasScoreboard, today, onToday }) => (
-  <div data-scoreboard={hasScoreboard}>Field notices
+vi.mock("./FieldNotices", () => ({ default: ({ today, onToday }) => (
+  <div>Field notices
     <span data-testid="clock-stops">{today ? today.map(({ id }) => id).join(" ") || "none" : "not read"}</span>
     <button onClick={() => onToday(null)}>Read failed</button>
     <button onClick={() => onToday([{ id: "old-copy" }], 0)}>Older read lands</button></div>) }));
@@ -273,7 +273,7 @@ describe("AdminDispatchPage", () => {
     } finally { mockLock.navigationBusy = false; }
   });
 
-  it("opens a technician's Schedule on the stops, under their score and notices", async () => {
+  it("opens a technician's Schedule on the stops, under their clock and notices", async () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     vi.stubGlobal("fetch", vi.fn(async (url) => ({
       ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }),
@@ -281,7 +281,7 @@ describe("AdminDispatchPage", () => {
     })));
     try {
       renderSchedule("/admin/dispatch?tab=schedule");
-      expect(await screen.findByText("Field notices")).toHaveAttribute("data-scoreboard", "true");
+      expect(await screen.findByText("Field notices")).toBeInTheDocument();
       expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Scoreboard" }));
       await waitFor(() => expect(screen.queryByText("Field notices")).toBeNull());

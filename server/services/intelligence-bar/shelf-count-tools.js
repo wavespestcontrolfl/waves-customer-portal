@@ -17,6 +17,8 @@ const { packageMeasureClash, parsePackSize } = require('../product-costing');
 const { describeInventoryConversion, normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
 const { AMOUNT_RE, ANALYSIS_RE, SMALL_WORDS, aroundCounts, readAmount, strengthsIn, unknownIn } = require('../shelf-count-words');
 
+const { GENERIC_PRODUCT_WORDS } = require('./procurement-tools');
+
 const MAX_COUNTS = 40;
 
 const SHELF_COUNT_TOOLS = [
@@ -64,7 +66,8 @@ function productsSaid(said, catalog) {
   const heard = new Set([...identityOf(String(said).replace(AMOUNT_RE, ' '))].filter((word) => word.length > 1 && !SMALL_WORDS.has(word)));
   const score = (names) => Math.max(...names.map((name) => [...identityOf(name)].filter((word) => heard.has(word)).length));
   const scored = catalog.map((product) => ({ product, score: score(product.names) }));
-  const best = Math.max(0, ...scored.map((row) => row.score));
+  // "Gel, two tubes" names no product, even when only one gel is on file.
+  const best = [...heard].every((word) => GENERIC_PRODUCT_WORDS.has(word)) ? 0 : Math.max(0, ...scored.map((row) => row.score));
   return best ? scored.filter((row) => row.score === best).map((row) => row.product) : [];
 }
 
@@ -96,12 +99,18 @@ function chooseProduct(count, catalog) {
   const named = productsSaid(count.said, catalog);
   const matches = named.filter((product) => strengthFits(count, product) && !namesAnother(count, product, catalog));
   if (matches.length === 1) return { product: matches[0] };
-  if (matches.length) return { problem: question(count, 'Which one?', { choices: matches.slice(0, 6).map((p) => ({ name: p.name, size: p.container_size || null, now: onHandText(p) })) }) };
-  if (named.length) return { problem: question(count, 'Those words do not match one product on file. Which one is it?', { choices: named.slice(0, 5).map((p) => p.name) }) };
+  const maybe = (matches.length ? matches : named).map((product) => product.id);
+  if (matches.length) return { maybe, problem: question(count, 'Which one?', { choices: matches.slice(0, 6).map((p) => ({ name: p.name, size: p.container_size || null, now: onHandText(p) })) }) };
+  if (named.length) return { maybe, problem: question(count, 'Those words do not match one product on file. Which one is it?', { choices: named.slice(0, 5).map((p) => p.name) }) };
   return { problem: question(count, 'No product on file fits those words. Which product is it?') };
 }
 
-const unitOnFile = (product) => normalizeInventoryUnit(product.inventory_unit) || parsePackSize(product.container_size)?.unit;
+// A package unit the stock record cannot hold ("25 gm") is no unit here, so he is asked for ounces, pounds or pieces.
+function unitOnFile(product) {
+  if (product.inventory_unit) return normalizeInventoryUnit(product.inventory_unit);
+  const unit = parsePackSize(product.container_size)?.unit;
+  return unitDefinition(unit) ? unit : null;
+}
 
 // Weight for a product kept by volume, or the other way round, on file or on the package.
 const unitFits = (product, unit) => !packageMeasureClash(product, unit) && (!unitOnFile(product) || describeInventoryConversion(1, unit, unitOnFile(product)).convertible);
@@ -111,6 +120,9 @@ function unclearOunces(product, said) {
   const unit = said === 'container' ? unitOnFile(product) : said;
   return Boolean(unit) && !product.inventory_unit && unitDefinition(unit).dimension === 'ambiguous';
 }
+
+// Rounded only to be read: the stock writer rounds once, after it converts, so a third of a gallon is 42.6667 fl oz.
+const plain = (amount) => Number(amount.toPrecision(5));
 
 function containerAmount(count, product, { amount, size }) {
   const unit = unitOnFile(product);
@@ -122,7 +134,7 @@ function containerAmount(count, product, { amount, size }) {
   const pack = unit === 'each' && read?.amount !== 1 ? null : read;
   if (!pack) return { problem: question(count, `How much is that in ${unit ? unitLabel(unit) : 'ounces, pounds or pieces'}? The size of one ${product.name} container isn't clear on file.`) };
   if (size && (!unitFits(product, size.unit) || parsePackIntoUnit(`${size.amount} ${size.unit}`, unit)?.amount !== pack.amount)) return { problem: question(count, `The container on file is ${pack.label}. How much is there in total?`) };
-  return { setTotal: Number((amount * pack.amount).toFixed(4)), unit, entered: `${amount} × ${pack.label}` };
+  return { setTotal: amount * pack.amount, unit, entered: `${plain(amount)} × ${pack.label}` };
 }
 
 const UNCLEAR = {
@@ -148,16 +160,15 @@ function countedAmount(count, product) {
   if (unit === 'container') return containerAmount(count, product, said);
   const ask = unitQuestion(count, product, unit, counted);
   if (ask) return { problem: question(count, ask) };
-  const setTotal = Number(said.amount.toFixed(4));
-  return { setTotal, unit, entered: `${setTotal} ${unitLabel(unit)}` };
+  return { setTotal: said.amount, unit, entered: `${plain(said.amount)} ${unitLabel(unit)}` };
 }
 
 const fieldsFor = (line) => ({ movementType: 'correction', setTotal: line.setTotal, unit: line.unit, reason: 'Shelf count', note: `Shelf walk: ${line.entered}` });
 
 // One line of the card, or why it cannot be saved yet. `product` is set once the words chose one.
 async function readCount(count, catalog) {
-  const { product, problem } = chooseProduct(count, catalog);
-  if (problem) return { problem };
+  const { product, problem, maybe } = chooseProduct(count, catalog);
+  if (problem) return { problem, maybe };
   const amount = countedAmount(count, product);
   if (amount.problem) return { product, ...amount };
   const line = { product_id: product.id, product: product.name, said: count.said, ...amount };
@@ -174,9 +185,10 @@ async function readCount(count, catalog) {
 // The same product counted twice (shelf and truck) could mean add them or replace the first, whatever each count came to.
 function withoutRepeats(read, counts) {
   const times = new Map();
-  for (const { product } of read) if (product) times.set(product.id, (times.get(product.id) || 0) + 1);
+  // A count that may be this product ("Quillrite, 1 bag" after "Quillrite WDG, 2 bags") makes its total unclear as well.
+  for (const id of read.flatMap(({ product, maybe }) => (product ? [product.id] : maybe || []))) times.set(id, (times.get(id) || 0) + 1);
   return read.map((row, i) => (row.product && times.get(row.product.id) > 1
-    ? { problem: question(counts[i], `${row.product.name} was counted more than once. What is the total?`) } : row));
+    ? { problem: question(counts[i], `${row.product.name} may be counted more than once. What is the total?`) } : row));
 }
 
 // "We bought ..." may cover the counts after it, and "no, one jug" or "plus half a jug" changes the one before. So one count

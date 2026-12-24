@@ -189,12 +189,12 @@
     "termsReentry": "Pay on service day. Renew the guarantee yearly for ${renewal}."
   },
   "rodent_trapping": {
-    "outcome": "The fastest way to drop an active interior population — we set attic snap traps along active travel routes, return when you report activity, then hand off to exclusion.",
+    "outcome": "The fastest way to drop an active interior population — we set attic snap traps along active travel routes, and return when you report activity. Sealing the entry points is what keeps new ones out.",
     "includes": [
       "Up to 8 attic snap traps placed along active travel routes and mapped — real interior trapping, not just exterior bait",
       "Setup visit plus {Checks} when you report a catch, sound, or odor — additional checks are billed separately if the job needs them",
       "Documentation of what we catch and where",
-      "Handoff to exclusion to keep the next ones out"
+      "The option to add sealing, which keeps the next ones out"
     ],
     "assurance": null,
     "terms": "Pay on service day. No contract.",
@@ -223,7 +223,7 @@
       "Setup and inspection visit — trap lines placed in the active areas",
       "Scheduled trap-check visits on the plan's cadence",
       "Documentation of what we catch and where",
-      "Handoff to exclusion to keep the next ones out"
+      "The option to add sealing, which keeps the next ones out"
     ],
     "assurance": null,
     "terms": "Setup is billed once; the monitoring plan bills on its scheduled cadence.",

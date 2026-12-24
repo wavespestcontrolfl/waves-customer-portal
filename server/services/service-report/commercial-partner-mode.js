@@ -432,13 +432,14 @@ function stationSummaryCopy({
   setupCount,
   setupCountVerified,
   stationCount,
+  setupWords = 'trap',
 }) {
   const plural = networkTotal === 1 ? '' : 's';
   if (exceptionCount > 0) {
     return `${exceptionCount} facility station${exceptionCount === 1 ? '' : 's'} flagged first out of ${networkTotal} on site`;
   }
   if (setupCount > 0) {
-    return setupCountVerified ? `${stationCount} trap${stationCount === 1 ? '' : 's'} placed this visit` : 'Traps placed this visit.';
+    return setupCountVerified ? `${stationCount} ${setupWords}${stationCount === 1 ? '' : 's'} placed this visit` : 'Traps placed this visit.';
   }
   if (uncheckedCount > 0) {
     return checkedCount > 0
@@ -461,7 +462,7 @@ function sanitizeStationLabel(station) {
  */
 function buildFacilityStationOverview(stationMap) {
   if (!stationMap || !Array.isArray(stationMap.stations) || !stationMap.stations.length) return null;
-  const isInitialSetup = stationMap.initialSetup === true && stationMap.program === 'trapping';
+  const isInitialSetup = stationMap.summary?.installed || (stationMap.initialSetup === true && stationMap.program === 'trapping');
   const setupCountVerified = stationMap.setupCountVerified !== false;
   const stations = stationMap.stations
     .map((s) => {
@@ -491,7 +492,7 @@ function buildFacilityStationOverview(stationMap) {
 
   return {
     program: stationMap.program || 'rodent',
-    initialSetup: isInitialSetup,
+    initialSetup: !!isInitialSetup,
     setupCountVerified,
     total: networkTotal,
     checkedCount,
@@ -506,6 +507,7 @@ function buildFacilityStationOverview(stationMap) {
       setupCount,
       setupCountVerified,
       stationCount: stations.length,
+      setupWords: { termite: 'bait station', rodent: 'bait station' }[stationMap.program],
     }),
     stations,
   };

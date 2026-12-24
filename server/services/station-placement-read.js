@@ -25,7 +25,7 @@ const PHOTO_EDGE = 5;
 const EDGE = 0.02;
 const MIN_HOUSE_SQFT = 300;
 // The roof-read's Sarasota source covers only the city; the county's own covers all of it.
-const SARASOTA_COUNTY = Object.freeze({ source: 'sarasota_county_2025_3in', resolutionM: 0.0762, exportUrl: 'https://ags3.scgov.net/agsimg/rest/services/Imagery2020s/SC2025/ImageServer/exportImage' });
+const SARASOTA_COUNTY = Object.freeze({ source: 'sarasota_county_2025_3in', label: 'Sarasota County 2025 (3-inch)', resolutionM: 0.0762, exportUrl: 'https://ags3.scgov.net/agsimg/rest/services/Imagery2020s/SC2025/ImageServer/exportImage' });
 const OUTLINES = Object.freeze({
   sarasota: ['https://ags3.scgov.net/server/rest/services/Hosted/BuildingFootprint/FeatureServer/0/query', 'objectid'],
   other: ['https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/USA_Structures_View/FeatureServer/0/query', 'BUILD_ID'],
@@ -220,4 +220,6 @@ function readSpots(answer, { frame, program, quoted = null }) {
   return { spots, gap };
 }
 
-module.exports = { buildRead, readSpots, MAX_OUTPUT_TOKENS };
+const sourceById = (id) => (id === SARASOTA_COUNTY.source ? SARASOTA_COUNTY : R.findSourceById(id));
+
+module.exports = { sourceById, buildRead, readSpots, MAX_OUTPUT_TOKENS };

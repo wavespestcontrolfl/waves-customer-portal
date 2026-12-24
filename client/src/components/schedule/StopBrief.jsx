@@ -1,10 +1,9 @@
 // admin-ui-standard: v1
-// The visit's brief on the phone's current stop: what to be careful of, why we are here, what we promised, how to get in, the
-// home's notes, what to collect, the customer's photos and requests, and past visits. Closed, it is Show more
-// and nothing else, warnings included (owner 2026-12-24). It is the whole brief: one button, Details (owner 2026-12-24).
+// The stop's brief, opened from any open row of the phone's Schedule (owner 2026-12-24): what to be careful of,
+// why we are here, what we promised, how to get in, the home's notes, what to collect, the customer's photos and requests, and past visits. One button, Details.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { Button } from '../ui';
+import { Button, Sheet, SheetBody, SheetHeader, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { accessLinesOf } from '../../lib/schedule-access';
@@ -16,13 +15,15 @@ import { fmtMoney, stopCollectSummary, visitMoneySummary } from '../../pages/tec
 import { lineTag } from './ScheduleAccess';
 import { homeNoteFor } from '../../pages/tech/HomeNoteSection';
 import { visitNoteRows } from './VisitNotes';
+import { NOT_OCCUPYING } from './openHours';
+import { groupServicesIntoStops } from '../../pages/tech/routeStops';
 import StopBriefPhotos from './StopBriefPhotos';
 import { carefulRows } from './stopBriefWarnings';
 import './StopBrief.css';
 
-const EMPTY = { key: '', byService: {}, failed: false };
+const EMPTY = { key: '', byService: {}, failed: false, loaded: false };
 
-// `peek` reads the brief without marking the customer's photos as seen: the card opens by itself.
+// `peek` reads the brief without marking the customer's photos as seen: StopBriefPhotos does that once they show.
 function useStopBriefs(services) {
   // A visit moved to another of the customer's homes is asked about again.
   const key = JSON.stringify(services.map((s) => [s.id, s.customerId, s.propertyId, s.address]));
@@ -38,7 +39,7 @@ function useStopBriefs(services) {
         // A later read that fails leaves what is already shown.
         const byService = prev.key === key ? { ...prev.byService } : {};
         results.forEach((r, i) => { if (r.status === 'fulfilled' && r.value) byService[ids[i]] = { brief: r.value }; });
-        return { key, byService, failed: results.some((r, i) => r.status === 'rejected' && !byService[ids[i]]) };
+        return { key, byService, loaded: true, failed: results.some((r, i) => r.status === 'rejected' && !byService[ids[i]]) };
       });
     });
   };
@@ -76,8 +77,8 @@ function serviceRows(memberBits, rowsOf) {
     types.length === memberBits.length ? row : { ...row, source: [types.filter(Boolean).join(' + '), row.source].filter(Boolean).join(', ') }));
 }
 
-// Why we are here, what we promised, what the customer still waits for and what they emailed lately. Each service has its own
-// reason (the call that booked it); promises and requests are the customer's, so each shows once. Where and when it was said is
+// Why we are here, what the customer still waits for and what they emailed lately. Each service has its own
+// reason (the call that booked it); requests and emails are the customer's, so each shows once. Where and when it was said is
 // left out (owner 2026-12-24); that it may be about another home is not.
 function contextRows(memberBits) {
   const from = (context) => (context.account_wide ? 'May be about another home' : '');
@@ -88,7 +89,7 @@ function contextRows(memberBits) {
     return [{ key: `Why: ${text}`, label: 'Why', text, source: from(context) }];
   });
   const open = new Map();
-  for (const [label, list] of [['We owe', 'we_owe'], ['Waiting', 'waiting'], ['Emailed', 'emails']]) {
+  for (const [label, list] of [['Waiting', 'waiting'], ['Emailed', 'emails']]) {
     for (const context of memberBits.map((m) => m.facts?.visit_context).filter(Boolean)) {
       for (const { text } of context[list] || []) {
         open.set(`${label}: ${text}`, { key: `${label}: ${text}`, label, text, source: from(context) });
@@ -156,6 +157,12 @@ function moneyRow(services) {
   return text ? { key: 'money', label: 'Collect', text } : null;
 }
 
+function prepaidYearRow(services) {
+  const ending = services.find((s) => s.prepaidYearEnds);
+  if (!ending) return null;
+  return { key: 'year', label: 'Prepaid', text: `${ending.prepaidYearPlan} ends ${shortDay(ending.prepaidYearEnds)}. Ask about next year.` };
+}
+
 function briefRows(services, memberBits, byService) {
   const primary = services[0];
   const notes = visitNoteRows(primary);
@@ -170,6 +177,7 @@ function briefRows(services, memberBits, byService) {
     ...visitRows(memberBits),
     lastVisitRow(primary, memberBits),
     moneyRow(services),
+    prepaidYearRow(services),
   ].filter(Boolean);
 }
 
@@ -198,9 +206,10 @@ function LongText({ text }) {
   );
 }
 
-function MoreBrief({ services, memberBits, byService, failed, onOpenDetails }) {
+function MoreBrief({ services, memberBits, byService, loaded, failed, onOpenDetails }) {
   return (
     <div className="stop-brief-more">
+      {!loaded && <p role="status" className="stop-brief-status">Loading the rest…</p>}
       {failed && <p role="status" className="stop-brief-status">Some of this visit could not load.</p>}
       <CustomerAskedSection memberBits={memberBits} />
       <StopBriefPhotos memberBits={memberBits} />
@@ -211,11 +220,10 @@ function MoreBrief({ services, memberBits, byService, failed, onOpenDetails }) {
   );
 }
 
-export default function StopBrief({ services, fullBriefHref, onOpenDetails, children }) {
-  const [open, setOpen] = useState(false);
-  const { byService, failed } = useStopBriefs(services);
+export function StopBrief({ services, onOpenDetails }) {
+  const { byService, loaded, failed } = useStopBriefs(services);
   const memberBits = services.map((service) => ({ service, facts: byService[service.id]?.brief?.facts, accessFlags: byService[service.id]?.brief?.accessFlags }));
-  const rows = open ? briefRows(services, memberBits, byService) : [];
+  const rows = briefRows(services, memberBits, byService);
   return (
     <div className="stop-brief" data-testid="stop-brief">
       {rows.length > 0 && <dl>
@@ -230,14 +238,35 @@ export default function StopBrief({ services, fullBriefHref, onOpenDetails, chil
           </div>
         ))}
       </dl>}
-      {open && (
-        <MoreBrief services={services} memberBits={memberBits} byService={byService} failed={failed} onOpenDetails={onOpenDetails} />
-      )}
-      {open && children}
-      <button type="button" className="stop-brief-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'Show less' : 'Show more'}
-        <ChevronDown size={18} aria-hidden="true" style={open ? { transform: 'rotate(180deg)' } : undefined} />
-      </button>
+      <MoreBrief services={services} memberBits={memberBits} byService={byService} loaded={loaded} failed={failed} onOpenDetails={onOpenDetails} />
     </div>
+  );
+}
+
+// The visits at the same door that are still open, the tapped one first.
+function membersOf(visit, dayServices) {
+  const stop = dayServices.find((s) => s.id === visit.id) || visit;
+  const group = groupServicesIntoStops(dayServices).find((g) => g.services.includes(stop));
+  return [stop, ...(group?.services || []).filter((s) => s !== stop && !NOT_OCCUPYING.has(s.status))];
+}
+
+export default function StopBriefSheet({ visit, dayServices, onOpenDetails, onClose }) {
+  if (!visit) return null;
+  const services = membersOf(visit, dayServices);
+  return (
+    <Sheet open onClose={onClose} swipeToClose ariaLabel={`Brief for ${visit.customerName || 'visit'}`}>
+      <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col">
+        <SheetHeader>
+          <div className="min-w-0">
+            <h2 className="m-0 text-18 font-semibold text-ink-primary [overflow-wrap:anywhere]">{visit.customerName || 'Visit'}</h2>
+            <div className="text-14 text-ink-secondary">Brief</div>
+          </div>
+          <Button variant="ghost" onClick={onClose}>Close</Button>
+        </SheetHeader>
+        <SheetBody className="bg-[var(--surface-page)]">
+          <StopBrief services={services} onOpenDetails={(service) => { onClose(); onOpenDetails(service); }} />
+        </SheetBody>
+      </UiSurface>
+    </Sheet>
   );
 }

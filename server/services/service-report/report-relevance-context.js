@@ -227,10 +227,13 @@ function buildPestContinuity({ priorDateLabel, priorRawFindings, priorProvenFind
 }
 
 const intOrNull = (v) => (v === null || v === undefined || v === '' ? null : (Number.isInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null));
-function readStationVisit(values) {
+function readStationVisit(snapshot) {
+  const values = snapshot?.values;
   const checked = intOrNull(values?.stations_checked);
   const label = RODENT_CONSUMPTION_LABEL[String(values?.bait_consumption || '').trim().toLowerCase()];
-  return checked > 0 && label ? { checked, label } : null;
+  if (!(checked > 0 && label)) return null;
+  // The visit that put them in from a plan checked none (services/station-plan.js).
+  return snapshot.installed ? `${checked} exterior stations installed` : `${checked} exterior stations checked, ${label}`;
 }
 function readTrappingVisit(values) {
   const checked = intOrNull(values?.traps_checked);
@@ -243,11 +246,11 @@ function readTrappingVisit(values) {
 
 function buildRodentContinuity({ priorDateLabel, priorSnapshot, currentSnapshot }) {
   const [pv, cv] = [priorSnapshot?.values || {}, currentSnapshot?.values || {}];
-  const [pSt, cSt] = [readStationVisit(pv), readStationVisit(cv)];
+  const [pSt, cSt] = [readStationVisit(priorSnapshot), readStationVisit(currentSnapshot)];
   if (pSt && cSt) {
     const lines = [
-      `Last visit (${priorDateLabel}): ${pSt.checked} exterior stations checked, ${pSt.label}.`,
-      `Today: ${cSt.checked} exterior stations checked, ${cSt.label}.`,
+      `Last visit (${priorDateLabel}): ${pSt}.`,
+      `Today: ${cSt}.`,
     ].filter(isSafeCustomerLine);
     if (lines.length) return { title: 'Visit-to-Visit Progress', priorDateLabel, lines };
   }

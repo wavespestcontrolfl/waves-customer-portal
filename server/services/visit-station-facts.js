@@ -355,14 +355,34 @@ function stationChecksWriterLines(structuredFindings, checks, { total = null } =
   };
 }
 
+// An install finished from its plan: the stations went in on this visit, so nothing about them was "checked and OK".
+const installedCount = (db, { scheduledServiceId, program }) => require('./station-plan').plannedCount(db, { visitId: scheduledServiceId, program }).catch(() => null);
+function installWriterLines(program, count) {
+  const text = `${count} ${program} bait station${count === 1 ? '' : 's'} installed on this visit`;
+  return {
+    completed: `\nTechnician station work done ${AUTHORITY}: ${text}. They are new: never say they were checked, inspected or found OK.`,
+    installs: true, observed: '', fallbackActions: [text[0].toUpperCase() + text.slice(1)], fallbackObservations: [],
+  };
+}
+
+// What the form recorded, as the report writer may read it beside those lines.
+/** The form's activity score for the report writer: an install's zero is the form's default, not a reading. */
+const writerScore = (lines, score) => (lines.installs && score === 0 ? null : score);
+const writerValues = (lines, values) => (lines.installs ? require('./service-report/activity-indicators').installValues(values) : values);
+
 // The same lines for a visit, with the roster total read by the server (the
 // active stations of the visit's customer and program), never a client number.
 // A roster that cannot be read leaves the total unknown.
 async function stationChecksWriterLinesForVisit(db, { scheduledServiceId, structuredFindings, stationChecks, inspectionOnly = false }) {
   if (inspectionOnly) return inspectionChecksWriterLines(structuredFindings, stationChecks);
   const program = STATION_SHEET_PROGRAMS[structuredFindings?.type];
+  const readable = program && scheduledServiceId && Array.isArray(stationChecks);
+  const installed = readable ? await installedCount(db, { scheduledServiceId, program }) : 0;
+  // Not known: nothing is said of the stations, rather than that they were checked.
+  if (installed === null) return { completed: '', observed: '', fallbackActions: [], fallbackObservations: [] };
+  if (installed) return installWriterLines(program, installed);
   let total = null;
-  if (program && scheduledServiceId && Array.isArray(stationChecks) && stationChecks.length) {
+  if (readable && stationChecks.length) {
     try {
       const svc = await db('scheduled_services').where({ id: scheduledServiceId }).first('customer_id');
       const rows = svc?.customer_id
@@ -391,17 +411,21 @@ function stationRosterMatches(registryIds, sheetIds) {
 // checked), as it sends `traceSeen` and `photoCaptionsSeen`. Undefined (the full
 // form, every other caller) checks nothing: there the tech edits the roster on
 // the map. Read under the visit row lock, on the transaction's own connection.
-async function assertStationRosterUnderLock(trx, { customerId, profile, stationRosterSeen, termiteStations }) {
+async function assertStationRosterUnderLock(trx, { customerId, visitId, visitOutcome, profile, stationRosterSeen, termiteStations }) {
   if (stationRosterSeen === undefined) return;
   // The checks submitted must be exactly the roster the sheet says it checked: one
   // entry per station, none missing, none extra, none twice. Otherwise the sync
   // would write some rows while the frozen counts and report claim the roster.
   const entries = Array.isArray(termiteStations) ? termiteStations : [];
   const entryIds = entries.map((entry) => entry?.id);
-  if (new Set(entryIds.map(String)).size !== entryIds.length || !stationRosterMatches(entryIds, stationRosterSeen)) {
+  const program = stationSheetProgramFor(profile);
+  // An install finished from its plan has no stations on record yet: its entries are the planned ones, all new, and only a
+  // visit closed as Completed installs them. The registry must still be empty, which the roster check below holds.
+  const StationPlan = require('./station-plan');
+  const installs = program && StationPlan.isPlanCompletion({ visitOutcome, entries, stationRosterSeen });
+  if (!installs && (new Set(entryIds.map(String)).size !== entryIds.length || !stationRosterMatches(entryIds, stationRosterSeen))) {
     throw Object.assign(new Error('station checks do not cover the roster'), { code: 'station_checks_incomplete' });
   }
-  const program = stationSheetProgramFor(profile);
   let rows = null;
   if (program && customerId && Array.isArray(stationRosterSeen)) {
     // The roster lock (termite-stations.js lockStationRoster), taken on the
@@ -414,7 +438,8 @@ async function assertStationRosterUnderLock(trx, { customerId, profile, stationR
   }
   const ids = (rows || []).filter((row) => (row.program || 'termite') === program).map((row) => row.id);
   // A marker that cannot be judged (not a list, not a station-sheet visit) fails closed.
-  if (rows && stationRosterMatches(ids, stationRosterSeen)) return;
+  const covered = !installs || await StationPlan.planCovers(trx, { visitId, program, entries });
+  if (rows && covered && stationRosterMatches(ids, stationRosterSeen)) return;
   throw Object.assign(new Error('station roster changed during completion'), { code: 'station_roster_changed' });
 }
 
@@ -429,18 +454,23 @@ async function assertStationRosterUnderLock(trx, { customerId, profile, stationR
 // guarantee rests on, so a failure, or a write that did not cover every entry,
 // ABORTS the completion (nothing commits; the sheet retries): the post-commit
 // sync is best-effort and could leave a completed visit with no check rows.
-async function writeSheetStationChecksInCompletion(trx, { customerId, profile, serviceRecordId, visitOutcome, stationRosterSeen, termiteStations }) {
+async function writeSheetStationChecksInCompletion(trx, { customerId, visitId, profile, serviceRecordId, visitOutcome, stationRosterSeen, termiteStations }) {
   const checksWritten = ['completed', 'inspection_only'].includes(visitOutcome);
   const program = stationRosterSeen === undefined || !checksWritten ? null : stationSheetProgramFor(profile);
   const sent = Array.isArray(termiteStations) ? termiteStations : [];
   const entries = visitOutcome === 'inspection_only' ? sent.filter((entry) => entry?.touched === true) : sent;
   const plain = entries.length > 0 && entries.every((entry) => entry && entry.id != null && entry.shape == null && entry.retire !== true);
-  if (!program || !plain || !serviceRecordId) return null;
+  // The planned stations of an install (assertStationRosterUnderLock let them through) are created here, with their check.
+  const installs = require('./station-plan').isPlanCompletion({ visitOutcome, entries, stationRosterSeen });
+  if (!program || !(plain || installs) || !serviceRecordId) return null;
   let written = null;
   try {
     written = await require('./termite-stations').syncStationsForCompletion(trx, { customerId, serviceRecordId, entries, program });
   } catch { written = null; }
-  if (written?.checksApplied === entries.length) return written;
+  if (written?.checksApplied === entries.length) {
+    if (installs) await require('./station-plan').markRecorded(trx, { visitId, program });
+    return written;
+  }
   throw Object.assign(new Error('station checks could not be saved'), { code: 'station_checks_write_failed' });
 }
 
@@ -479,6 +509,8 @@ module.exports = {
   stationReadVerdict,
   stationChecksWriterLines,
   stationChecksWriterLinesForVisit,
+  writerValues,
+  writerScore,
   readStationExceptions,
   verifyStationExceptions,
   namableStations,

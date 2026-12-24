@@ -577,6 +577,7 @@ router.get('/station-map', requireContactPrimaryPropertyScope, async (req, res, 
     const checkRows = await db('termite_station_checks as c')
       .join('service_records as sr', 'sr.id', 'c.service_record_id')
       .whereIn('c.station_id', stationRows.map((row) => row.id))
+      .whereNotExists(db('station_placement_plans as p').whereRaw("p.scheduled_service_id = sr.scheduled_service_id AND p.status = 'recorded'")) // that visit installed them from their plan: nothing was checked
       .select('c.station_id', 'c.status', 'sr.service_date', 'sr.created_at', 'c.updated_at')
       .orderBy([
         { column: 'sr.service_date', order: 'asc' },
@@ -605,14 +606,13 @@ router.get('/station-map', requireContactPrimaryPropertyScope, async (req, res, 
       height: liveConfig.height || 340,
     };
 
+    const photos = await require('../services/station-map-photo').photosByProgram(stationRows);
     const programs = {};
     for (const program of PORTAL_STATION_MAP_PROGRAMS) {
       const context = TermiteStations.buildStationMapCurrentContext({
         stationRows,
         latestStatusByStationId,
-        satelliteMap,
-        imageContext,
-        program,
+        satelliteMap, photos, imageContext, program,
       });
       if (context.available) programs[program] = context;
     }

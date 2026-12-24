@@ -19,7 +19,7 @@ const { classifyCatalogRow } = require('../config/completion-lane-registry');
 const { matchServiceProtocol } = require('../services/protocol-matcher');
 const protocols = require('../config/protocols.json');
 const TaxCalculator = require('../services/tax-calculator');
-const migration = require('../models/migrations/20261224230000_dead_rodent_sanitation_catalog');
+const migration = require('../models/migrations/20261225000000_dead_rodent_sanitation_catalog');
 
 const KEY = 'rodent_dead_animal_sanitation';
 const NAME = 'Dead Rodent Removal & Sanitation';

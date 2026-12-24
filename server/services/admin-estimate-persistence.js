@@ -1160,6 +1160,7 @@ function compareClientToServer(clientTotals, serverTotals, now = () => new Date(
 // One list, shared with every posted-input door (admin pricing sandbox,
 // Intelligence Bar tools) — see estimate-client-identity-fields.js.
 const { sanitizeClientIdentityFields } = require('./estimate-client-identity-fields');
+const { operatorTermiteTermsReplay, sanitizeClientOperatorTermiteTerms, stampQuarterlyPestAtHome } = require('./pricing-engine/termite-operator-terms');
 
 // A linked draft that must never be reused by the generic create: one that
 // carries ANY stored proposal object — enabled, disabled or scaffold alike.
@@ -1286,7 +1287,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // recurring and one-time services do not silently drop on save). Legacy
   // already-sent quotes replayed with replaySavedPricingKnobs keep their
   // grandfathered cart-derived status when result.isRecurringCustomer was true.
-  v1Input = sanitizeClientIdentityFields({ ...v1Input });
+  v1Input = { ...sanitizeClientIdentityFields({ ...v1Input }), ...operatorTermiteTermsReplay(estimateData) };
   applyStoredYear1PrepaySignal(v1Input, deps.storedEstimateData, deps.replaySavedPricingKnobs, deps.storedEstimateRow);
   require('./commercial-floor-replay').applyStoredCommercialAutoPriceSignal(v1Input, deps.storedEstimateData);
   // The replay exemption of the lawn pricer's v13 bahia review and saved new-services V1 keys is
@@ -2881,6 +2882,17 @@ function sanitizeClientSetupFeeWaivers(
   else delete trustedEstimateData.operatorPriceAdjustment;
 }
 
+// The staff termite terms of this save, with the server's own answer on quarterly pest at the home.
+async function applyOperatorTermiteTerms(trustedEstimateData, { database, body, ...rights }) {
+  sanitizeClientOperatorTermiteTerms(trustedEstimateData, rights);
+  try {
+    await stampQuarterlyPestAtHome(trustedEstimateData, database, { customerId: body.customerId, address: body.address });
+  } catch (err) {
+    logger.warn(`[admin-estimate] quarterly pest lookup failed — refusing save: ${err.message}`);
+    throw errorWithStatus('Could not confirm this customer\'s existing services. Retry the save.', 503);
+  }
+}
+
 async function resolveEstimateWritePayload({
   database = db,
   body,
@@ -2936,8 +2948,7 @@ async function resolveEstimateWritePayload({
     storedEstimateData, storedEstimateRow, body, technician, moveAllowed, waiveSetupFeeAllowed,
   });
   require('./estimate-first-visit-discount').sanitizeClientFirstVisitDiscount(trustedEstimateData, {
-    storedEstimateData, technician, allowFirstVisitDiscount: waiveSetupFeeAllowed,
-  });
+    storedEstimateData, technician, allowFirstVisitDiscount: waiveSetupFeeAllowed });
   // Moving PR B1 (GATE_MOVING_ESTIMATE): estimate_data.move and its setup-fee
   // waiver are server-owned. A create naming a move (body.moveId) takes them
   // from the verified move; a revise carries the stored row's; a browser copy
@@ -2990,6 +3001,7 @@ async function resolveEstimateWritePayload({
   if (requireLivePricing && !liveConfigVerified) {
     throw errorWithStatus('Live pricing configuration is unavailable. Retry when pricing is available; no estimate was saved.', 503);
   }
+  await applyOperatorTermiteTerms(trustedEstimateData, { database, body, storedEstimateData, allowed: waiveSetupFeeAllowed, liveConfigVerified });
   normalizeClientPestFloorMetadata(trustedEstimateData, { liveConfigVerified });
   assertLivePestBaseForClientPayload(trustedEstimateData, { liveConfigVerified, storedEstimateData });
   assertNoDarkTermiteBondPayload(trustedEstimateData);

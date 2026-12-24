@@ -196,7 +196,7 @@ export function withBaitVisit(state, { ctx, active, service, request, factsOf, h
     inputs: (filled, facts) => {
       const { stationChecks, stationInspectionOnly } = state.inputs(filled, null).writerExtras;
       const total = stationInspectionOnly ? (stationChecks || []).length : state.stationTotal;
-      return { heard: facts, writerExtras: { observations: stationObservations(stationChecks, total) }, completionExtras: {} };
+      return { heard: facts, writerExtras: { observations: stationObservations(stationChecks, total, state.stationsNew) }, completionExtras: {} };
     },
     textFields: {
       alsoFinish: {

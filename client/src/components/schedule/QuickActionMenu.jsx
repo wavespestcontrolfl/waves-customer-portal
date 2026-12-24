@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { CalendarDays, ClipboardList, Link2, MessageSquare, Navigation, Phone, UserRound, XCircle } from 'lucide-react';
+import { CalendarDays, Link2, MessageSquare, Navigation, Phone, UserRound, XCircle } from 'lucide-react';
 import { Button, UiSurface } from '../ui';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -88,7 +88,8 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
   const [panel, setPanel] = useState(null);
   const revealedAt = useRef(0);
   if (!actions) return null;
-  const { visit, technicians, onEnRoute, onProtocol, onRefresh, tools = [] } = actions;
+  const { visit, technicians, onEnRoute, onRefresh, tools = [] } = actions;
+  if (!tools.length && !technicians.length && !onEnRoute) return null;
   const toggle = (key) => (event) => {
     if (!settled(event)) return;
     revealedAt.current = Date.now();
@@ -102,9 +103,6 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
   };
   return (
     <div role="group" aria-label="Visit tools" className="rounded-[14px] bg-[var(--surface-primary)] p-1" onClickCapture={panel ? guardChoice : undefined}>
-      <button type="button" className={rowClass} onClick={rowAction(() => onProtocol(visit))}>
-        <ClipboardList {...iconProps} /> Protocol
-      </button>
       {tools.map(({ label, Icon, onOpen }) => (
         <button key={label} type="button" className={rowClass} onClick={rowAction(onOpen)}>
           <Icon {...iconProps} /> {label}
@@ -155,7 +153,8 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
   const name = String(service.customerName || '').trim();
   const phone = stopPhone(service);
   const subtitle = stopSubtitle(service);
-  const showMessage = Boolean(customerMessageHref(service, { requireCustomerId: !office }));
+  // The phone's day rows have Message on them, so the menu leaves it out there.
+  const showMessage = !dayActions && Boolean(customerMessageHref(service, { requireCustomerId: !office }));
   const allLinksHref = customerMessageHref(service, { requireCustomerId: true });
   const showReschedule = Boolean(office && canRescheduleVisit(service));
   const { canCancelVisit } = cancelPermissionsFor(service, office);
@@ -205,16 +204,12 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
               <MessageSquare {...iconProps} /> Message
             </Button>
           )}
-          {phone && (office ? (
-            // The bridge still asks for confirmation before placing a call.
-            <Button onClick={rowAction(() => setTimeout(() => callViaBridge(phone, name, undefined, service.customerId), 0))}>
+          {phone && (
+            // The office's bridge still asks for confirmation before placing a call.
+            <Button onClick={rowAction(() => setTimeout(() => (office ? callViaBridge(phone, name, undefined, service.customerId) : callFromTechLine(service, phone, name)), 0))}>
               <Phone {...iconProps} /> Call
             </Button>
-          ) : (
-            <Button onClick={rowAction(() => setTimeout(() => callFromTechLine(service, phone, name), 0))}>
-              <Phone {...iconProps} /> Call
-            </Button>
-          ))}
+          )}
         </div>
         <DayStopActions key={dayActions?.visit.id} actions={dayActions} onClose={onClose}
           rowAction={rowAction} settled={settled} settledSince={settledSince} />
