@@ -153,9 +153,14 @@ describeDb('asks for something not listed', () => {
     const queue = (isAdmin) => executeProcurementTool('get_restock_queue', {}, { isAdmin });
     expect((await queue(true)).asks_not_listed).toContainEqual(expect.objectContaining({ name: `Fixture wand ${tag}`, asked_by: 'Sam Fixture' }));
     expect((await queue(false)).asks_not_listed).toEqual([]);
+    await ask('matt');
+    const cut = await executeProcurementTool('get_restock_queue', { limit: 1 }, { isAdmin: true });
+    expect(cut.asks_not_listed).toHaveLength(1);
+    expect(cut.asks_not_listed_total).toBeGreaterThan(1);
     expect((await answer('office', id, 'toString')).status).toBe(400);
     expect((await answer('office', id, 'decline')).status).toBe(200);
-    expect((await answer('office', id, 'decline')).status).toBe(200);
+    await db('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`item-ask:${id}`]).update({ read_at: null, metadata: db.raw("metadata - 'autoCleared' - 'autoClearedReason'") }); // as if its close had failed
+    expect((await answer('office', id.toUpperCase(), 'decline')).status).toBe(200);
     expect((await answer('office', id, 'bought')).status).toBe(409);
     expect([await mine('office', id, 'open'), await mine('office', id, 'ordered')]).toEqual([undefined, undefined]);
     expect(await mine('office', id, 'all')).toMatchObject({ status: 'declined' });

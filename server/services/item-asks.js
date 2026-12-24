@@ -176,8 +176,9 @@ async function closeAsk({ id, action, adminId }) {
     if (ask.status !== 'open' && ask.status !== status) throw refuse(409, 'This ask was already answered. Reload the list.');
     if (ask.status === 'open') {
       await trx('item_asks').where({ id }).update({ status, closed_by: adminId, closed_at: trx.fn.now() });
-      await closeBell(trx, id, status === 'bought' ? 'Bought' : 'Not buying');
     }
+    // On a repeated answer too, so an alert that failed to close the first time gets another try.
+    await closeBell(trx, ask.id, status === 'bought' ? 'Bought' : 'Not buying');
     return { id, status };
   });
 }
