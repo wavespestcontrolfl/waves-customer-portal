@@ -60,9 +60,9 @@ it('renders no Compose, Calendar, New Campaign, Draft, Edit or Correct copy cont
  expect(view.container).not.toHaveTextContent(/Open composer|Compose manually/i);
  expect(removedRequests()).toEqual([]);
 });
-it('tells the operator the weekly issue comes from the autopilot when no campaign exists',async()=>{
+it('says there are no campaigns yet, without naming the retired Wednesday autopilot',async()=>{
  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=history']}><NewsletterPage/></MemoryRouter>);
- expect(await screen.findByText('No campaigns yet. The weekly issue appears here after the Wednesday autopilot drafts it.')).toBeInTheDocument();
+ expect(await screen.findByText('No campaigns yet.')).toBeInTheDocument();
 });
 it('clears stale summary badges when an automatic summary refresh fails',async()=>{
  render(<MemoryRouter><NewsletterPage/></MemoryRouter>);
