@@ -7,6 +7,7 @@ const { loadProgramHistory } = require('../procurement/siteone-programs-check');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
 
 const TABLE = 'price_match_list';
+const LISTING = "(item_key, COALESCE(item_number, ''), COALESCE(size, ''))"; // one row each
 const STATUSES = ['open', 'asked', 'bought', 'skipped', 'cleared'];
 const LIVE = ['open', 'asked'];
 const TOP_LINES = 5;
@@ -18,29 +19,29 @@ const money = (value) => `$${Number(value).toFixed(2)}`;
 
 function toRow(row) {
   return {
-    key: row.item_key, name: row.name, itemNumber: row.item_number, status: row.status, seenPrice: number(row.seen_price),
+    id: row.id, key: row.item_key, name: row.name, itemNumber: row.item_number, size: row.size, status: row.status, seenPrice: number(row.seen_price),
     wantedPrice: number(row.wanted_price), wantedFrom: row.wanted_from, note: row.note, decidedAt: row.decided_at, actedAt: row.acted_at,
   };
 }
 
 // A decision keeps its finding off the week: a live one because it is on the list, a bought or skipped one for
-// SKIP_DAYS, unless we now pay more than we did then. A cleared one is back at the wanted price: it stays off the same
-// way, until a later price is above that. `seen` is the price of today: { price, on }.
+// SKIP_DAYS, unless a later price is above the one of then. A cleared one is back at the wanted price: it stays off the
+// same way, until a later price is above that. `seen` is the price of today: { price, on }.
 function isSettled(seen, decision, since) {
   if (!decision) return false;
   if (LIVE.includes(decision.status)) return true;
   const cleared = decision.status === 'cleared';
   if (cleared && decision.wantedPrice == null) return false;
-  const later = !cleared || seen.on > etDateString(new Date(decision.decidedAt));
+  const later = seen.on > etDateString(new Date(decision.decidedAt));
   const limit = cleared ? decision.wantedPrice : decision.seenPrice;
   return new Date(decision.decidedAt) >= since && !(later && limit != null && seen.price > limit);
 }
 
-// The decision about an item: by its key or by SiteOne's item number, never one about another size of it.
-function decisionFinder(rows) {
-  return (key, itemNumber) => rows.find((row) => (key && row.key === key && (!row.itemNumber || !itemNumber || row.itemNumber === itemNumber))
-    || (itemNumber && row.itemNumber === itemNumber));
-}
+// Whether two rows (a finding, a listing at SiteOne, a decision) are the same item: by SiteOne's number when both have it,
+// else by product and size. One product has several sizes, each with its own price.
+const sameItem = (a, b) => (a.itemNumber && b.itemNumber ? a.itemNumber === b.itemNumber
+  : Boolean(a.key) && a.key === b.key && (a.size ?? null) === (b.size ?? null));
+const findItem = (rows, item) => rows.find((row) => row.itemNumber && row.itemNumber === item.itemNumber) || rows.find((row) => sameItem(row, item));
 
 const only = (list) => (list.length === 1 ? list[0] : null);
 
@@ -68,24 +69,18 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   ]);
   const { top, rest, checkItems, savedByItem, familyOf, ...totals } = check;
   const decisions = rows.map(toRow);
-  const decisionOf = decisionFinder(decisions);
   const since = addETDays(now, -SKIP_DAYS);
   // SiteOne's item number of a finding: the one listing whose last purchase is the finding's.
-  const numberOf = ({ key, latest }) => only(watch.lines.filter((line) => line.key === key && line.last?.on === latest.on && line.last.price === latest.price))?.itemNumber ?? null;
-  const all = [...top, ...rest].map((finding) => ({ ...finding, itemNumber: numberOf(finding) }));
-  const findings = all.filter((finding) => !isSettled(finding.latest, decisionOf(finding.key, finding.itemNumber), since));
+  const numberOf = ({ key, size, latest }) => only(watch.lines.filter((line) => line.key === key && line.size === size && line.last?.on === latest.on && line.last.price === latest.price))?.itemNumber ?? null;
+  const findings = [...top, ...rest].map((finding) => ({ ...finding, itemNumber: numberOf(finding) })).filter((finding) => !isSettled(finding.latest, findItem(decisions, finding), since));
   const week = findings.filter((finding) => finding.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
-  // SiteOne's price of today for a decision. One saved without an item number takes it from the same finding, so another
-  // size of the product never clears it.
-  const lineOf = (row) => {
-    const number = row.itemNumber ?? all.find((finding) => finding.key === row.key && finding.latest.price === row.seenPrice)?.itemNumber;
-    return number ? watch.lines.find((line) => line.itemNumber === number && !line.byRequest) : null;
-  };
+  // SiteOne's price of today for a decision: never one of another size, sold another way, or only on request.
+  const lineOf = (row) => only(watch.lines.filter((line) => !line.byRequest && sameItem(row, line) && (!row.size || row.size === line.size)));
   const myList = decisions.filter((row) => LIVE.includes(row.status))
     .map((row) => ({ ...row, priceNow: lineOf(row)?.price ?? null, readOn: lineOf(row)?.readOn ?? null }));
   // What went up and is not said already: neither one of this week's items nor one he decided about.
-  const said = (line) => week.some((finding) => finding.key === line.key && (!finding.itemNumber || finding.itemNumber === line.itemNumber));
-  const isNews = (line) => !said(line) && !isSettled({ price: line.price, on: line.readOn }, decisionOf(line.key, line.itemNumber), since);
+  const said = (line) => week.some((finding) => sameItem(finding, line));
+  const isNews = (line) => !said(line) && !isSettled({ price: line.price, on: line.readOn }, findItem(decisions, line), since);
   return {
     ...totals, savedFromList: savedByList(decisions, { savedByItem, familyOf, lineOf }), week, rest: findings.filter((finding) => !week.includes(finding)), checkItems, myList,
     points: pointsOf(history[0]),
@@ -96,19 +91,28 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
   };
 }
 
+const text = (value, max) => (value ? String(value).slice(0, max) : null);
+const positive = (value) => (Number(value) > 0 ? Number(value) : null);
+
 /** Saves what the owner decided about one item. Returns the saved row, or null when the request names no item or status. */
-async function decide({ key, name, itemNumber, status, seenPrice, wantedPrice, wantedFrom, note }, { conn = dbModule, by = null, now = new Date() } = {}) {
+async function decide({ key, name, itemNumber, size, status, seenPrice, wantedPrice, wantedFrom, note }, { conn = dbModule, by = null, now = new Date() } = {}) {
   if (!key || !name || !STATUSES.includes(status)) return null;
-  const price = (value) => (Number(value) > 0 ? Number(value) : null);
   const row = {
-    item_key: String(key).slice(0, 300), name: String(name).slice(0, 300), item_number: itemNumber ? String(itemNumber).slice(0, 60) : null, status,
-    seen_price: price(seenPrice), wanted_price: price(wantedPrice), wanted_from: wantedFrom ? String(wantedFrom).slice(0, 200) : null,
-    note: note ? String(note).slice(0, 1000) : null, decided_by: by, decided_at: now, updated_at: now,
-    acted_at: ['asked', 'bought'].includes(status) ? now : null,
+    item_key: text(key, 300), name: text(name, 300), item_number: text(itemNumber, 60), size: text(size, 300), status,
+    seen_price: positive(seenPrice), wanted_price: positive(wantedPrice), wanted_from: text(wantedFrom, 200),
+    note: text(note, 1000), decided_by: by, decided_at: now, updated_at: now, acted_at: ['asked', 'bought'].includes(status) ? now : null,
   };
-  const [saved] = await conn(TABLE).insert(row).onConflict('item_key')
-    .merge({ ...row, acted_at: conn.raw('COALESCE(??, EXCLUDED.acted_at)', [`${TABLE}.acted_at`]) }).returning('*'); // the first time he acted
+  const before = findItem((await conn(TABLE).orderBy('decided_at', 'desc').select('*')).map(toRow), toRow(row));
+  const [saved] = before ? await replace(conn, before, row)
+    : await conn(TABLE).insert(row).onConflict(conn.raw(LISTING)).merge().returning('*'); // two taps at once are one row
   return toRow(saved);
+}
+
+// The new decision takes the old one's place, and keeps what it knew of the listing and the first time he acted.
+function replace(conn, before, row) {
+  return conn(TABLE).where({ id: before.id }).update({
+    ...row, item_number: row.item_number ?? before.itemNumber, size: row.size ?? before.size, acted_at: before.actedAt ?? row.acted_at,
+  }).returning('*');
 }
 
 /** Clears what is on the list for a price SiteOne shows again. Returns the names cleared. */
@@ -117,7 +121,7 @@ async function clearMatched(week, { conn = dbModule, now = new Date() } = {}) {
     && row.readOn >= etDateString(new Date(row.decidedAt)));
   const cleared = [];
   for (const row of matched) { // only the decision that was read: he may have changed it since
-    const [name] = await conn(TABLE).where({ item_key: row.key, status: row.status, wanted_price: row.wantedPrice, decided_at: row.decidedAt })
+    const [name] = await conn(TABLE).where({ id: row.id, status: row.status, wanted_price: row.wantedPrice, decided_at: row.decidedAt })
       .update({ status: 'cleared', decided_at: now, updated_at: now }).returning('name');
     if (name) cleared.push(row.name);
   }

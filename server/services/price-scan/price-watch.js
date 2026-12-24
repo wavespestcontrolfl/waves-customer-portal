@@ -135,7 +135,7 @@ function quoteOf(row, today) {
   return { title: row.title, price: cents(row.price), on: row.read_on, number: row.quote_number, expiresOn: row.expires_on, ended: Boolean(row.expires_on && row.expires_on < today), uom: row.uom };
 }
 
-const NOT_BOUGHT = { key: null, name: null, productId: null, first: null, latest: null, best: null, boughtInYear: 0 };
+const NOT_BOUGHT = { key: null, size: null, name: null, productId: null, first: null, latest: null, best: null, boughtInYear: 0 };
 
 function endsBetween(sheet, today, soon) {
   return Boolean(sheet?.expiresOn) && sheet.expiresOn >= today && sheet.expiresOn <= soon;
@@ -148,7 +148,7 @@ function watchLine(reading, { item, quote, today, soon }) {
   const up = { quote: above(price, reading.read_on, sheet), first: above(price, reading.read_on, paid.first), last: above(price, reading.read_on, paid.latest) };
   const { first, latest: last, best, boughtInYear, productId } = paid;
   return {
-    itemNumber: reading.item_number, key: paid.key, name: item?.name || reading.title, productId, first, last, best, boughtInYear,
+    itemNumber: reading.item_number, key: paid.key, size: paid.size, name: item?.name || reading.title, productId, first, last, best, boughtInYear,
     price, uom: reading.uom, readOn: reading.read_on, byRequest: reading.status === 'by_request', quote: sheet, up,
     yearlyCost: cents(Math.max(...Object.values(up)) * boughtInYear),
     quoteEndsSoon: boughtInYear > 0 && endsBetween(sheet, today, soon),

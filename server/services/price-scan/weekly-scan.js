@@ -46,12 +46,13 @@ function mondayRun(now = new Date()) {
   return [1, 2].includes(day) ? addETDays(now, 1 - day) : undefined;
 }
 
-// The Monday run checks the ten products we spend most on, and a quarter of the others: over four Mondays, all of them.
-// `ranked` is biggest first. Never more than DEFAULT_LIMIT in one run.
+// The Monday run checks the ten products we spend most on, and a share of the others: over four Mondays, all of them, or
+// over more when they do not fit in DEFAULT_LIMIT a run. `ranked` is biggest first.
 function mondayShare(ranked, now = new Date()) {
-  const monday = Math.ceil(Number(etDateString(now).slice(8)) / 7) - 1; // 0 is the month's first
-  const others = ranked.slice(WEEKLY_LIMIT).filter((_, i) => i % 4 === monday % 4);
-  return [...ranked.slice(0, WEEKLY_LIMIT), ...others].slice(0, DEFAULT_LIMIT);
+  const others = ranked.slice(WEEKLY_LIMIT);
+  const turns = Math.max(4, Math.ceil(others.length / Math.max(1, DEFAULT_LIMIT - WEEKLY_LIMIT)));
+  const turn = Math.floor(Date.parse(etDateString(now)) / (7 * 86400000)) % turns;
+  return [...ranked.slice(0, WEEKLY_LIMIT), ...others.filter((_, i) => i % turns === turn)].slice(0, DEFAULT_LIMIT);
 }
 
 // The spend a product ranks on: the material cost job costing booked for it over the last

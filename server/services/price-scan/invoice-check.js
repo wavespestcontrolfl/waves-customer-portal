@@ -313,7 +313,7 @@ function summarizeItem(key, lines, { best, product, fromDay, history }) {
   const bestPrice = bestUnitPrice(latest, best);
   return {
     key, productId: product ? product.id : null, name: product ? product.name : latest.title, title: latest.title,
-    titles: [...new Set(alike.map((l) => l.title))], uom: latest.uom || null,
+    titles: [...new Set(alike.map((l) => l.title))], uom: latest.uom || null, size: sizeKey(latest),
     latest: paid(latest), previous: paid(before[before.length - 1]), lowest: paid(lowest), first: paid(history.find(isAlike)),
     boughtInYear: sumOf(alike, (l) => l.quantity),
     boughtInWindow: sumOf(recent, (l) => l.quantity),
@@ -357,11 +357,13 @@ function groupLines(lines, lookup) {
   return groups;
 }
 
-// A product's lines apart by size and by the brand's or a generic's listing; a case or a pack only goes with its own name.
+// Tells a product's listings apart: by size and by the brand's or a generic's. A case or a pack only goes with its own name.
+const sizeKey = (line) => `${line.generic}|${isOneContainer(line) && line.ounces != null ? line.ounces : `${itemKey(line.title)} ${line.uom}`}`;
+
 function bySizes(lines) {
   const sizes = new Map();
   for (const line of lines) {
-    const key = `${line.generic}|${isOneContainer(line) && line.ounces != null ? line.ounces : `${itemKey(line.title)} ${line.uom}`}`;
+    const key = sizeKey(line);
     sizes.set(key, [...(sizes.get(key) || []), line]);
   }
   return [...sizes.values()];

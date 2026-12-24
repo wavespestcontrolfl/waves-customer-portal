@@ -349,14 +349,17 @@ test('every Monday checks the ten biggest products; four Mondays check all of th
   const ranked = Array.from({ length: 47 }, (_, i) => i + 1);
   const mondays = ['2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25'].map((day) => mondayShare(ranked, new Date(`${day}T11:00:00Z`)));
   for (const run of mondays) expect(run.slice(0, 10)).toEqual(ranked.slice(0, 10));
-  expect(mondays.map((run) => run.length)).toEqual([20, 19, 19, 19]);
+  expect(mondays.map((run) => run.length).sort()).toEqual([19, 19, 19, 20]);
   expect(new Set(mondays.flat()).size).toBe(47);
-  expect(mondayShare(Array.from({ length: 200 }, (_, i) => i), new Date('2027-01-04T11:00:00Z'))).toHaveLength(25);
+  // More than fit in four Mondays: none is left out, it takes more Mondays.
+  const many = Array.from({ length: 13 }, (_, week) => mondayShare(Array.from({ length: 200 }, (_x, i) => i), new Date(Date.parse('2027-01-04T17:00:00Z') + week * 7 * 86400000)));
+  expect(Math.max(...many.map((run) => run.length))).toBe(25);
+  expect(new Set(many.flat()).size).toBe(200);
   expect(mondayShare([1, 2, 3])).toEqual([1, 2, 3]);
   // The scheduled run picks this way; a check by hand takes the top of the list.
   const rows = Array.from({ length: 47 }, (_, i) => baselineRow({ id: `p${i}`, name: `P${i}` }));
   const spendByProduct = new Map(rows.map((row, i) => [row.id, 1000 - i]));
-  expect(assembleScanSpecs(rows, new Map(), { vendors: VENDORS, spendByProduct, monday: new Date('2027-01-11T11:00:00Z') })).toHaveLength(19);
+  expect(assembleScanSpecs(rows, new Map(), { vendors: VENDORS, spendByProduct, monday: new Date('2027-01-11T11:00:00Z') })).toHaveLength(mondays[1].length);
   expect(assembleScanSpecs(rows, new Map(), { vendors: VENDORS, spendByProduct })).toHaveLength(25);
 });
 
@@ -366,7 +369,7 @@ test('the Monday run and its rerun on Tuesday check the same products; a rerun o
   const share = (iso) => mondayShare(ranked, mondayRun(new Date(iso)));
   expect(share('2027-03-08T14:00:00Z')).not.toEqual(share('2027-03-01T14:00:00Z'));
   expect(share('2027-02-02T14:00:00Z')).toEqual(share('2027-02-01T14:00:00Z'));
-  expect(share('2026-12-08T14:00:00Z')).toEqual(share('2026-12-07T14:00:00Z')); // the 8th is the month's second week
+  expect(share('2026-12-08T14:00:00Z')).toEqual(share('2026-12-07T14:00:00Z'));
   expect(['2027-01-06T04:00:00Z', '2027-01-06T11:00:00Z', '2027-01-04T03:00:00Z'].map((iso) => Boolean(mondayRun(new Date(iso))))).toEqual([true, false, false]); // Eastern time
 });
 
