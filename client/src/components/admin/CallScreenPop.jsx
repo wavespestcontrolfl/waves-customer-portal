@@ -222,6 +222,11 @@ function ScreenPopDrawer({ isMobile, activeCall, detail, loadingDetail, callerNa
           </div>
           <h2 style={{ margin: '2px 0 0', fontSize: 20, fontWeight: 700, color: 'var(--text-primary, #18181B)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{callerName}</h2>
           {address && <div style={{ fontSize: 14, color: 'var(--text-secondary, #52525B)', marginTop: 2 }}>{address}</div>}
+          {(detail?.home_people || []).map((p) => (
+            <div key={`${p.name}-${p.role}`} data-testid="screen-pop-home-person" style={{ fontSize: 14, color: 'var(--text-secondary)', marginTop: 2 }}>
+              {p.is_home ? `${p.role}: ${p.name}` : `${p.role} at the home of ${p.name}`}
+            </div>
+          ))}
         </div>
         <button type="button" aria-label="Minimize call screen-pop" onClick={onClose} style={{ ...S.btnSec, width: 44, height: 44, fontSize: 20, fontWeight: 400, padding: 0, flexShrink: 0 }}>×</button>
       </div>

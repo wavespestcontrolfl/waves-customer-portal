@@ -28,6 +28,7 @@ const { QUARANTINE_WHERE_SQL } = require('./live-call-transcription');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isCollectibleOwnInvoice, invoiceAmountDue } = require('./invoice-helpers');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+const { listHomePeople } = require('./home-people');
 const { staleAiRowSql } = require('./call-commitments');
 const { outboundIsAnswer, DRAFT_REPLY_TYPES, NON_ACTIONABLE_INBOUND_TYPES, inboundNeedsResponse } = require('./sms-response-policy');
 
@@ -79,7 +80,7 @@ async function resolveCallerIdentity(call, conn) {
         .where({ customer_id: customer.id, active: true })
         .orderBy('is_primary', 'desc')
         .limit(10)
-        .select('id', 'label', 'address_line1', 'city', 'zip', 'latitude', 'longitude'), []);
+        .select('id', 'label', 'address_line1', 'city', 'zip', 'latitude', 'longitude', 'address_key'), []);
       const name = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || 'Customer';
       return {
         caller_type: properties.length > 1 ? 'multi_property' : 'existing',
@@ -241,7 +242,7 @@ async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn }) {
 
 async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, now, findSlotsFn, guardSlotsFn }) {
   const today = etDateString(now);
-  const [openVisits, smsRows, openCommitments, recentCalls, openEstimates, invoiceRows, lastVisit, prefs, bestSlots] = await Promise.all([
+  const [openVisits, smsRows, openCommitments, recentCalls, openEstimates, invoiceRows, lastVisit, prefs, bestSlots, homePeople] = await Promise.all([
     safeRead('open_visits', () => excludeHeld(conn('scheduled_services as ss')
       .leftJoin('technicians as t', 'ss.technician_id', 't.id')
       .where('ss.customer_id', customer.id)
@@ -293,6 +294,7 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       .where({ customer_id: customer.id })
       .first('pets_secured_plan', 'chemical_sensitivities', 'chemical_sensitivity_details', 'special_instructions'), null),
     findFreeBestSlots(selectedProp || customer, { now, findSlotsFn, guardSlotsFn }),
+    safeRead('home_people', () => listHomePeople(customer.id, conn), []),
   ]);
 
   const draftById = await loadSmsDraftMap(smsRows, conn);
@@ -320,6 +322,8 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       address: cleanText([v.service_address_line1, v.service_address_city].filter(Boolean).join(', '), 100),
     })),
     best_slots: bestSlots,
+    // Who else is at this home: a name and a role, nothing of theirs. A tie to another of this customer's homes is left off.
+    home_people: homePeople.filter((p) => !selectedProp || !p.addressKey || p.addressKey === selectedProp.address_key).map(({ name, roleLabel, isHome }) => ({ name, role: roleLabel, is_home: isHome })),
     open_questions: openQuestions,
     previous_context: {
       recent_calls: recentCalls.map((c) => ({ summary: cleanText(c.call_summary, 200), at: c.created_at || null })).filter((c) => c.summary),
@@ -355,13 +359,14 @@ function buildLeadPriorityData(lead) {
   };
 }
 
-function buildCallerSummary(identity, callRow) {
+// The card's address is the picked home's: the people named under it live there.
+function buildCallerSummary(identity, callRow, selectedProp) {
   const customer = identity.customer ? {
     id: identity.customer.id,
     name: identity.customer.display_name,
     stage: identity.customer.pipeline_stage || null,
     tier: identity.customer.waveguard_tier || null,
-    address: identity.customer.address,
+    address: selectedProp ? formatAddress(selectedProp) : identity.customer.address,
     lawn_sqft: Number(identity.customer.property_sqft) > 0 ? Math.round(Number(identity.customer.property_sqft)) : null,
   } : null;
   const lead = identity.lead ? {
@@ -397,7 +402,7 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
   } else if (identity.lead) {
     priorityData = buildLeadPriorityData(identity.lead);
   }
-  const { customer, lead, callerName } = buildCallerSummary(identity, callRow);
+  const { customer, lead, callerName } = buildCallerSummary(identity, callRow, selectedProp);
   return {
     call_id: callRow.id,
     state: callStateOf(callRow, now.getTime()),

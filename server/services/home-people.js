@@ -116,11 +116,11 @@ async function listHomePeople(customerId, conn = db) {
     .join('customers as c', (j) => j.on('c.id', '=', conn.raw('CASE WHEN h.customer_id = ? THEN h.person_customer_id ELSE h.customer_id END', [customerId])))
     .where((q) => q.where('h.customer_id', customerId).orWhere('h.person_customer_id', customerId))
     .whereNull('h.removed_at').whereNull('c.deleted_at').orderBy('h.created_at').orderBy('h.id')
-    .select('c.id', 'c.first_name', 'c.last_name', 'c.phone', 'c.pipeline_stage', 'h.customer_id as home_id', 'h.role', 'h.source', conn.raw(`(SELECT concat_ws(', ', p.address_line1, NULLIF(p.address_line2, '')) FROM customer_properties p
+    .select('c.id', 'c.first_name', 'c.last_name', 'c.phone', 'c.pipeline_stage', 'h.customer_id as home_id', 'h.role', 'h.source', 'h.address_key', conn.raw(`(SELECT concat_ws(', ', p.address_line1, NULLIF(p.address_line2, '')) FROM customer_properties p
       WHERE p.customer_id = h.customer_id AND p.address_key = h.address_key ORDER BY p.active DESC, p.id LIMIT 1) AS address`));
   return rows.map((row) => ({
     ...customerCard(row), isHome: row.home_id === customerId, role: row.role, roleLabel: ROLES[row.role],
-    setByAgent: row.source === 'agent', address: row.address || null,
+    setByAgent: row.source === 'agent', address: row.address || null, addressKey: row.address_key || null,
   }));
 }
 

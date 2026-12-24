@@ -65,7 +65,7 @@ maybeDescribe('people at a home (live Postgres)', () => {
     expect(await Home.listHomePeople(ids.homeId)).toEqual([expect.objectContaining({ customerId: ids.personId, name: 'Marlon Otherfixture', role: 'tenant', roleLabel: 'Tenant', isHome: true, setByAgent: false })]);
     const [seen] = await Home.listHomePeople(ids.personId);
     expect(seen).toMatchObject({ customerId: ids.homeId, isHome: false, address: '1 Example Tie Way' });
-    expect(Object.keys(seen).sort()).toEqual(['address', 'customerId', 'isHome', 'name', 'phone', 'role', 'roleLabel', 'setByAgent', 'stage']);
+    expect(Object.keys(seen).sort()).toEqual(['address', 'addressKey', 'customerId', 'isHome', 'name', 'phone', 'role', 'roleLabel', 'setByAgent', 'stage']);
   });
 
   test('changes no customer, message setting, contact, login, payer, visit or bill', async () => {
