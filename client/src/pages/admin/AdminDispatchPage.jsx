@@ -35,7 +35,6 @@ import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailabi
 import { getAdminUser } from "../../lib/adminAuth";
 import { useTechNavigationLock } from "../../components/tech/TechNavigationLock";
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
-import FillOpenHoursPanel from "../../components/admin/FillOpenHoursPanel";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
@@ -140,7 +139,6 @@ function adminDestination(params) {
   return null;
 }
 
-// Above Schedule: an admin fills open hours, and a technician sees their time clock, their score and what waits on them, one line each.
 // Loaded only when a tapped phone alert asks for the cards.
 function AdminAlertCards({ onVisitMoved }) {
   const [params] = useSearchParams();
@@ -150,9 +148,10 @@ function AdminAlertCards({ onVisitMoved }) {
   return shown && <Suspense fallback={null}><AlertCards onVisitMoved={onVisitMoved} /></Suspense>;
 }
 
+// Above Schedule: an admin sees the cards a phone alert opened, and a technician sees their time clock, their score and what waits on them, one line each.
 function AboveTab({ role, tab, ...field }) {
   if (tab !== TABS.SCHEDULE) return null;
-  if (role === "admin") return <><AdminAlertCards onVisitMoved={field.onVisitMoved} /><FillOpenHoursPanel /></>;
+  if (role === "admin") return <AdminAlertCards onVisitMoved={field.onVisitMoved} />;
   if (role !== "technician") return null;
   return <Suspense fallback={null}><FieldNotices {...field} /></Suspense>;
 }

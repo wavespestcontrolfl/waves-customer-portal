@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // products_catalog.service_lines in Inventory: an admin tags which service lines
 // apply a product (the tech lawn sheet lists lawn-tagged products only) and
-// saves it on its own PUT; a technician's read-only view has no such control.
+// Save sends that change alone; a technician's read-only view has no such control.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -41,7 +41,7 @@ function mount(role) {
     <Route element={<Host role={role} />}><Route path="/admin/inventory" element={<InventoryPage />} /></Route>
   </Routes></MemoryRouter>);
 }
-const editor = () => screen.getByText('Service lines').parentElement;
+const editor = () => screen.getByText('Show techs this product for').parentElement;
 
 beforeEach(() => { vi.stubGlobal('localStorage', { getItem: () => 'synthetic-test' }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -50,13 +50,13 @@ describe('inventory service lines', () => {
   it('an untagged product reads Not tagged; one tap on Lawn and one on Pest saves exactly those lines', async () => {
     installFetch();
     mount('admin');
-    await screen.findByText('Service lines');
+    await screen.findByText('Show techs this product for');
     const box = within(editor());
     expect(box.getByLabelText('Not tagged')).toBeChecked();
     fireEvent.click(box.getByLabelText('Lawn'));
     expect(box.getByLabelText('Not tagged')).not.toBeChecked();
     fireEvent.click(box.getByLabelText('Pest'));
-    fireEvent.click(box.getByRole('button', { name: 'Save service lines' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
     const [url, init] = fetch.mock.calls.find(([, i]) => i?.method === 'PUT');
     expect(String(url)).toContain(`/admin/inventory/${productId}`);
@@ -66,22 +66,22 @@ describe('inventory service lines', () => {
   it('a tagged product starts on its lines, and Not tagged clears them to null', async () => {
     installFetch({ ...PRODUCT, serviceLines: ['lawn'] });
     mount('admin');
-    await screen.findByText('Service lines');
+    await screen.findByText('Show techs this product for');
     const box = within(editor());
     expect(box.getByLabelText('Not tagged')).not.toBeChecked();
     expect(box.getByLabelText('Lawn')).toBeChecked();
     expect(box.getByLabelText('Pest')).not.toBeChecked();
     fireEvent.click(box.getByLabelText('Not tagged'));
-    fireEvent.click(box.getByRole('button', { name: 'Save service lines' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(fetch.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true));
     const [, init] = fetch.mock.calls.find(([, i]) => i?.method === 'PUT');
     expect(JSON.parse(init.body)).toEqual({ serviceLines: null });
   });
 
-  it('a technician sees no Service lines control', async () => {
+  it('a technician sees no tech-list control', async () => {
     installFetch();
     mount('technician');
     await screen.findByText(/Stock:/);
-    expect(screen.queryByText('Service lines')).not.toBeInTheDocument();
+    expect(screen.queryByText('Show techs this product for')).not.toBeInTheDocument();
   });
 });

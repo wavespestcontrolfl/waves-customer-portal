@@ -10,6 +10,8 @@
 // the grandfathering for jobs sold before 2026-09-27, or sets a price.
 
 const { etDateString } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
+const { serviceKeys: SHORT_FORM_KEYS } = require('../../shared/rodent-trapping-short-form.json');
 
 // Every catalog row that is a visit of a trapping job: the setup visit
 // (plain, packaged with exclusion and/or sanitation, or the "Rodent
@@ -73,8 +75,10 @@ async function soleActivePropertyIdReadOnly(db, customerId) {
  * booking route would anchor (the customer's only active property, or the
  * primary address), using the same rules as the trapping review series
  * (review-request trappingPremiseMatcher).
+ *
+ * `keys` widens the catalog rows counted; `completedOnly` leaves out visits not finished.
  */
-async function recentTrappingVisits(db, customerId, { date = null, propertyId = null, premiseMatcher } = {}) {
+async function recentTrappingVisits(db, customerId, { date = null, propertyId = null, premiseMatcher, keys = TRAPPING_VISIT_KEYS, completedOnly = false } = {}) {
   const through = date || etDateString();
   const since = shiftDay(through, -WINDOW_DAYS);
   const inPremise = premiseMatcher
@@ -85,14 +89,15 @@ async function recentTrappingVisits(db, customerId, { date = null, propertyId = 
   const dayCol = db.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as scheduled_day");
   const activeInWindow = (q) => q
     .where('ss.customer_id', customerId)
+    .where(completedOnly ? { 'ss.status': 'completed' } : {})
     .where((s) => s.whereNotIn('ss.status', INACTIVE_STATUSES).orWhereNull('ss.status'))
     .where('ss.scheduled_date', '>=', since)
     .where('ss.scheduled_date', '<=', through);
   // The line's catalog key, or its booking-time snapshot once the catalog
   // row is gone.
   const trappingLine = (snapshotCol) => (q) => q
-    .whereIn('sv.service_key', TRAPPING_VISIT_KEYS)
-    .orWhere((s) => s.whereNull('sv.id').whereIn(snapshotCol, TRAPPING_VISIT_KEYS));
+    .whereIn('sv.service_key', keys)
+    .orWhere((s) => s.whereNull('sv.id').whereIn(snapshotCol, keys));
 
   const primaries = await activeInWindow(
     db('scheduled_services as ss').leftJoin('services as sv', 'ss.service_id', 'sv.id'),
@@ -122,4 +127,22 @@ async function recentTrappingVisits(db, customerId, { date = null, propertyId = 
   return { windowDays: WINDOW_DAYS, since, through, count: visits.length, visits };
 }
 
-module.exports = { TRAPPING_VISIT_KEYS, WINDOW_DAYS, INACTIVE_STATUSES, recentTrappingVisits };
+/**
+ * Whether the customer's last finished trapping visit left traps out at this premise, so the visit
+ * `svc` checks traps rather than sets them (the rodent trapping form no longer asks, owner
+ * 2026-12-24). An inspection only that found none, and a visit that took them all out, left none.
+ * The trap map answers first; this covers a property whose traps were never put on it.
+ */
+async function trapsLeftOut(db, svc, { premiseMatcher } = {}) {
+  const { visits } = await recentTrappingVisits(db, svc.customer_id, {
+    date: dateOnlyString(svc.scheduled_date), propertyId: svc.property_id, premiseMatcher, completedOnly: true, keys: [...new Set([...TRAPPING_VISIT_KEYS, ...SHORT_FORM_KEYS])],
+  });
+  const last = visits.filter((visit) => visit.id !== svc.id).at(-1);
+  if (!last) return false;
+  const record = await db('service_records').where({ scheduled_service_id: last.id }).orderBy('created_at', 'desc').first('service_data');
+  const data = typeof record?.service_data === 'string' ? JSON.parse(record.service_data) : record?.service_data;
+  const values = [data?.typedReportSnapshot, ...(data?.companionReportSnapshots || [])].map((snapshot) => snapshot?.values).find((entry) => entry?.trap_visit_type);
+  return Number(values?.traps_checked) > 0 && !String(values.trap_actions || '').includes('All traps removed');
+}
+
+module.exports = { trapsLeftOut, TRAPPING_VISIT_KEYS, WINDOW_DAYS, INACTIVE_STATUSES, recentTrappingVisits };

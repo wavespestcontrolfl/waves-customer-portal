@@ -7,7 +7,7 @@ const db = require('../../models/db');
 const { addDateOnlyDays, dateOnlyString } = require('../../utils/date-only');
 
 const SITE = 'wavespestcontrol.com';
-const WEEKS = 12;
+const WEEKS = 8;
 
 function groupWeeks(rows, latest) {
   const byDay = new Map(rows.map((row) => [dateOnlyString(row.date), Number(row.clicks) || 0]));

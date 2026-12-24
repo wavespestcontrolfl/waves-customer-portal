@@ -66,7 +66,7 @@ it("shows a retryable error instead of zero metrics when a dashboard read fails"
   expect(screen.queryByText("Names Waves")).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(await screen.findByText("Google’s AI names Waves in 1 of 2 answers")).toBeInTheDocument();
+  expect((await screen.findByText("of 2 AI answers name Waves")).previousSibling).toHaveTextContent("1");
   expect(fetch).toHaveBeenCalledTimes(6);
 });
 
@@ -93,12 +93,12 @@ it("prevents an older retry from replacing a newer dashboard response", async ()
     </React.StrictMode>,
   );
 
-  expect(await screen.findByText("Google’s AI names Waves in 3 of 4 answers")).toBeInTheDocument();
+  expect((await screen.findByText("of 4 AI answers name Waves")).previousSibling).toHaveTextContent("3");
   await act(async () => {
     older[0].resolve(reply({ total: 1, withAIO: 1, wavesCited: 0 }));
     older[1].resolve(reply({ summary: {}, rankings: [] }));
     older[2].resolve(reply({ llmStats: {} }));
   });
-  await waitFor(() => expect(screen.getByText("Google’s AI names Waves in 3 of 4 answers")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("of 4 AI answers name Waves").previousSibling).toHaveTextContent("3"));
   expect(screen.queryByText(/leaves us out of/)).not.toBeInTheDocument();
 });

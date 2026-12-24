@@ -9,7 +9,7 @@ const days = (latest, count, skip = []) => Array.from({ length: count }, (_, i) 
 describe('weekly Google clicks', () => {
   test('counts 7-day blocks back from the newest day, oldest first', () => {
     const weeks = groupWeeks(days('2026-12-21', 90), '2026-12-21');
-    expect(weeks).toHaveLength(12);
+    expect(weeks).toHaveLength(8);
     expect(weeks.at(-1)).toEqual({ start: '2026-12-15', end: '2026-12-21', clicks: 70 });
     expect(weeks[0].clicks).toBe(35);
   });

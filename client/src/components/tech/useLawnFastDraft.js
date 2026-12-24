@@ -126,7 +126,6 @@ function hasFormChanges(form, defaults) {
   return Boolean(
     form.note !== defaults.note
     || (form.officeNote || '') !== (defaults.officeNote || '')
-    || form.condition !== defaults.condition
     || form.tipId !== defaults.tipId
     || form.customTip !== defaults.customTip
     || (form.blogPost?.id || null) !== (defaults.blogPost?.id || null)
@@ -145,11 +144,10 @@ export function useClearLawnDraftOnSave(service, submission) {
   return savedRef;
 }
 
-function isLawnDraftDirty({ form, defaults, gaugeHeightIn, visitArea, productEdits }) {
+function isLawnDraftDirty({ form, defaults, gaugeHeightIn, productEdits }) {
   return Boolean(
     hasFormChanges(form, defaults)
     || gaugeHeightIn != null
-    || visitArea != null
     || productEdits,
   );
 }
@@ -163,20 +161,17 @@ function resolveDraftControl({ service, serviceId, skip, submission, saved }) {
 }
 
 export default function useLawnFastDraft(opts) {
-  const { defaults, form, gaugeHeightIn, visitArea, productEdits, savedRef, initialDraft, setVisitArea } = opts;
+  const { defaults, form, gaugeHeightIn, productEdits, savedRef, initialDraft } = opts;
   const { serviceId, skip, saved } = resolveDraftControl(opts);
-  useEffect(() => {
-    if (initialDraft?.visitArea != null && typeof setVisitArea === 'function') setVisitArea(initialDraft.visitArea);
-  }, [initialDraft, setVisitArea]);
   const payloadRef = useRef(null);
   const timerRef = useRef(null);
   const hadDraftRef = useRef(Boolean(initialDraft));
 
-  const dirty = !skip && !saved && isLawnDraftDirty({ form, defaults, gaugeHeightIn, visitArea, productEdits });
+  const dirty = !skip && !saved && isLawnDraftDirty({ form, defaults, gaugeHeightIn, productEdits });
   if (dirty) hadDraftRef.current = true;
 
   payloadRef.current = dirty
-    ? { form, gaugeHeightIn, visitArea, productEdits }
+    ? { form, gaugeHeightIn, productEdits }
     : null;
 
   const flush = useCallback(() => {
@@ -222,7 +217,7 @@ export default function useLawnFastDraft(opts) {
     return () => {
       if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
     };
-  }, [serviceId, skip, saved, dirty, form, gaugeHeightIn, visitArea, productEdits]);
+  }, [serviceId, skip, saved, dirty, form, gaugeHeightIn, productEdits]);
 
   useEffect(() => {
     const onHide = () => {

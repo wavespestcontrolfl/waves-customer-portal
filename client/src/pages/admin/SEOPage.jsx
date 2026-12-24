@@ -6794,7 +6794,7 @@ function AnalyticsTab() {
               ? Number(data.pageviewsPerSession).toFixed(1)
               : "—",
           },
-        ].filter((k) => !visits?.now || k.label !== "Sessions").map((k) => (
+        ].filter((k) => visits?.now == null || k.label !== "Sessions").map((k) => (
           <KpiCard
             key={k.label}
             label={k.label}

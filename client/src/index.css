@@ -258,11 +258,6 @@ html.admin-app *:not(.tech-field):not(.tech-field *):not(.tech-field-portal):not
 .admin-shell-v2 *:not(.tech-field):not(.tech-field *) {
   font-family: "Roboto", system-ui, sans-serif !important;
 }
-/* The sentence over a report chart (exhibits.jsx) is the one serif line in the admin (owner 2026-12-24).
-   In a layer because a layered !important beats the unlayered one above. */
-@layer waves-exhibit {
-  .waves-exhibit-title { font-family: "Source Serif 4", Georgia, serif !important; }
-}
 /* The field workspace (/admin/today, TechFieldShell) keeps its own type:
    tech-field.css sets the admin face itself (no !important to fight), and the legacy
    field tools' inline font choices (Codex #5573 r6). Field dialogs portaled

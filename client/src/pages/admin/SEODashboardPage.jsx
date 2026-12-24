@@ -12,6 +12,7 @@ import {
   UiSurface,
 } from "../../components/ui";
 import { SourceLabel } from "../../components/admin/brandMarks";
+import { ChartSlides } from "../../components/dashboard/exhibits";
 import { AiAnswersExhibit, GoogleClicksExhibit, RankingsExhibit } from "./seo/SeoExhibits";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
@@ -745,8 +746,11 @@ export default function WavesSEODashboard() {
       {/* ============= ORGANIC RANKINGS TAB ============= */}
       {activeTab === "organic" && rankSummary && (
         <div>
-          <GoogleClicksExhibit />
-          <RankingsExhibit positions={keywords.map((k) => k.organic)} up={rankSummary.improvingCount} down={rankSummary.decliningCount} />
+          <ChartSlides label="Google charts" className="mb-5">
+            <RankingsExhibit positions={keywords.map((k) => k.organic)} up={rankSummary.improvingCount} down={rankSummary.decliningCount} />
+            {/* Last, because it loads later: a slide added in front would move the row off its first chart. */}
+            <GoogleClicksExhibit />
+          </ChartSlides>
           <div className="mb-5 grid grid-cols-2 gap-3">
             <MetricCard value={rankSummary.avgPosition} label="Avg Position" />
             <MetricCard value={rankSummary.mapPackCount} label="Map Pack" sublabel="in local 3-pack" />
