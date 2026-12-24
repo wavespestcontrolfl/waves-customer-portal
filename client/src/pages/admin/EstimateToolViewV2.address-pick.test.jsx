@@ -41,3 +41,23 @@ it('changing the address drops the finished price and its measurements, as typin
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Regenerate' })).toBeNull());
   expect(screen.getByRole('button', { name: 'Generate Estimate' })).toBeInTheDocument();
 });
+
+it('a change saved to the customer shows in the saved homes, so picking that home keeps the new address', async () => {
+  let street = '418 Oak St';
+  const base = fetch.getMockImplementation();
+  fetch.mockImplementation((url, options) => {
+    const path = String(url);
+    if (path.endsWith('/address-change')) return response({ from: HOME, visits: [], under_way: [] });
+    if (path.endsWith('/address-pick')) { street = '412 Oak St'; return response({ ok: true, closed: 1, moved: [], left: [] }); }
+    if (path.endsWith('/customers/cust-1/properties')) return response({ properties: [{ id: 'home-1', is_primary: true, address_line1: street, city: 'Bradenton', state: 'FL', zip: '34205' }] });
+    if (path.includes('/admin/triage?')) return response({ items: [], address_notice: path.includes('418+Oak') ? { ...notice, edit: 'file' } : null });
+    return base(url, options);
+  });
+  render(<MemoryRouter><EstimateToolViewV2 editEstimateId="est-pick" /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Change to 412 Oak St' }, { timeout: 4000 }));
+  await screen.findByText('No booked visits to move.');
+  fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+  await screen.findByDisplayValue('412 Oak St, Bradenton, FL 34205');
+  expect(await screen.findByRole('option', { name: /412 Oak St/ })).toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: /418 Oak St/ })).toBeNull();
+});

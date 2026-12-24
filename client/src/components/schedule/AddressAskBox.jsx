@@ -112,7 +112,7 @@ function ChangeAddressCard({ notice, start, send, changeNote, onCancel, onSaved 
 }
 
 /** What the box says. Two different addresses get a line each. */
-function AskText({ notice }) {
+function AskText({ notice, picksHome }) {
   const { choices } = notice;
   return (
     <>
@@ -120,7 +120,7 @@ function AskText({ notice }) {
       <div className="mt-1" style={{ whiteSpace: 'pre-line' }}>{notice.message}</div>
       {notice.kind === 'unit' && notice.edit === 'estimate' && <div className="mt-1">A lookup here may be the whole building, not the unit.</div>}
       {notice.confirm && <div className="mt-1">Tap Confirm only after you check it with the customer.</div>}
-      {choices?.homeId && <div className="mt-1">Changing picks that saved home. Nothing on file changes.</div>}
+      {choices?.homeId && <div className="mt-1">{picksHome ? 'Changing picks that saved home. Nothing on file changes.' : 'That is another saved home. To use it, edit the visit and pick it under Service address.'}</div>}
     </>
   );
 }
@@ -165,12 +165,13 @@ export default function AddressAskBox({ notice, customerId, where, changeNote, o
     confirm: () => settle(confirm), keep: () => settle(() => send('keep')), use_home: () => onUseHome(notice.choices.homeId),
     change: () => setState((s) => ({ ...s, changing: start })), unit: () => setState((s) => ({ ...s, changing: { ...start, line2: unit.trim() } })),
   };
-  const actions = [notice.confirm && 'confirm', ...notice.actions].filter((action) => action && (action !== 'use_home' || homes.some((home) => home.id === notice.choices.homeId)));
+  const picksHome = homes.some((home) => home.id === notice.choices?.homeId);
+  const actions = [notice.confirm && 'confirm', ...notice.actions].filter((action) => action && (action !== 'use_home' || picksHome));
 
   return (
     <div ref={boxRef} role="alert" tabIndex={-1} data-testid="address-ask-box" className={`border-alert-fg bg-white text-zinc-900 ${className || ''}`}
       style={{ marginTop: 10, padding: 12, borderRadius: 8, borderWidth: 1, borderStyle: 'solid', fontSize: 14, lineHeight: 1.45, overflowWrap: 'anywhere' }}>
-      <AskText notice={notice} />
+      <AskText notice={notice} picksHome={picksHome} />
       {actions.includes('unit') && (
         <Field label="Unit number" className="mt-2">
           <Input value={unit} density="comfortable" autoComplete="off" onChange={(e) => setUnit(e.target.value)} />
@@ -196,8 +197,9 @@ export default function AddressAskBox({ notice, customerId, where, changeNote, o
   );
 }
 
-/** On a visit already booked: only a real mismatch, only while the visit is still ahead, only for the office. onChanged: the visit's own address on the screen is old now. */
-export function VisitAddressAsk({ visitId, customerId, status, onChanged, className }) {
+/** On a visit already booked: only a real mismatch, only while the visit is still ahead, only for the office.
+ * onChanged: the address on the screen is old now. homes and onUseHome: only where the visit's own home can be picked. */
+export function VisitAddressAsk({ visitId, customerId, status, ...box }) {
   const office = !useIsTechnicianLogin();
   const [round, setRound] = useState(0);
   const [found, setFound] = useState(null);
@@ -214,5 +216,5 @@ export function VisitAddressAsk({ visitId, customerId, status, onChanged, classN
   }, [asks, visitId, customerId, key]);
   const notice = asks && found?.key === key ? found.notice : null;
   if (notice?.kind !== 'differs') return null;
-  return <AddressAskBox className={className} notice={notice} customerId={customerId} where={{ service_id: visitId }} onChanged={onChanged} onSettled={() => setRound((n) => n + 1)} />;
+  return <AddressAskBox {...box} notice={notice} customerId={customerId} where={{ service_id: visitId }} onSettled={() => setRound((n) => n + 1)} />;
 }

@@ -133,3 +133,17 @@ it('names a stop already under way, and tells the visit screen its address chang
   tap('Done');
   expect(changed).toHaveBeenCalledTimes(1);
 });
+
+it('a booked visit heard at another saved home: picked where the homes are listed, said plainly where they are not', async () => {
+  const other = differs({ actions: ['keep', 'use_home'], choices: { ...differs().choices, change: '9 Pine Ct', homeId: 'home-2' } });
+  adminFetch.mockResolvedValue({ address_notice: other });
+  const { unmount } = render(<VisitAddressAsk visitId="v1" customerId="c1" status="confirmed" />);
+  await screen.findByText('That is another saved home. To use it, edit the visit and pick it under Service address.');
+  expect(screen.queryByRole('button', { name: 'Change to 9 Pine Ct' })).toBeNull();
+  unmount();
+  const pick = vi.fn();
+  render(<VisitAddressAsk visitId="v1" customerId="c1" status="confirmed" homes={[{ id: 'home-2' }]} onUseHome={pick} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Change to 9 Pine Ct' }));
+  expect(pick).toHaveBeenCalledWith('home-2');
+  expect(bodies()).toEqual([]);
+});

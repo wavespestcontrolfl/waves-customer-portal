@@ -4083,6 +4083,7 @@ function EstimateToolViewV2({
     };
   }, [existingCustomerMatch?.id, form.customerId]);
   const [customerProperties, setCustomerProperties] = useState([]);
+  const [addressAskRound, setAddressAskRound] = useState(0);
   const [propertiesError, setPropertiesError] = useState("");
   useEffect(() => {
     setCustomerProperties([]);
@@ -4096,7 +4097,7 @@ function EstimateToolViewV2({
         if (!controller.signal.aborted) setCustomerProperties(data.properties || []);
       }).catch((error) => { if (!controller.signal.aborted) setPropertiesError(error.message); });
     return () => controller.abort();
-  }, [form.customerId]);
+  }, [form.customerId, addressAskRound]);
 
   function selectServiceProperty(propertyId) {
     const property = customerProperties.find((item) => item.id === propertyId);
@@ -4116,7 +4117,6 @@ function EstimateToolViewV2({
   // Read-only context, same fail-open contract as customerSpend.
   // The server judges the address typed on THIS estimate, so ask again when it changes.
   const [openAddressNotice, setOpenAddressNotice] = useState(null);
-  const [addressAskRound, setAddressAskRound] = useState(0);
   const addressNoticeCustomerId = isWalkupScope ? "" : existingCustomerMatch?.id || form.customerId;
   useEffect(() => {
     setOpenAddressNotice(null);

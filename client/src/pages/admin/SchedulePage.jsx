@@ -2623,7 +2623,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       })
       .catch(() => { if (!cancelled) setAddressState("error"); });
     return () => { cancelled = true; };
-  }, [service.customerId, service.customer_id, service.id, service.address]);
+  }, [service.customerId, service.customer_id, service.id, service.homesReadAt]);
   const [customerData, setCustomerData] = useState(null);
   const [customerLoading, setCustomerLoading] = useState(false);
   const [payers, setPayers] = useState([]);
@@ -5491,7 +5491,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             {" "}
             <section style={{ ...sectionStyle, order: 2 }}>
               {" "}
-              <h2 data-editor-section="location" tabIndex={-1} style={sectionTitleStyle}>Location</h2><VisitAddressAsk className="mb-3" visitId={service.id} customerId={service.customerId} status={service.status} onChanged={onAddressChanged} />{" "}
+              <h2 data-editor-section="location" tabIndex={-1} style={sectionTitleStyle}>Location</h2><VisitAddressAsk className="mb-3" visitId={service.id} customerId={service.customerId} status={service.status} onChanged={onAddressChanged} homes={addressOptions} onUseHome={setSelectedPropertyId} disabled={saving} />{" "}
               <label style={labelStyle}>Appointment location</label>{" "}
               <div
                 style={{

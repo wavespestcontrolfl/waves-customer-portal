@@ -312,7 +312,8 @@ async function showChangedAddress(visit, { date, fetchSchedule, setScheduleRefre
   const day = visit.scheduledDate === date ? page : await fetchSchedule(visit.scheduledDate, { silent: true, updateState: false });
   const row = (day?.services || []).find((service) => service.id === visit.id) || null;
   setDetailService((open) => (open?.id === visit.id ? row : open));
-  if (row) setEditingService((open) => (open?.id === visit.id ? { ...open, address: row.address, city: row.city } : open));
+  // homesReadAt: the editor's list of saved homes is read again too.
+  setEditingService((open) => (open?.id === visit.id ? { ...open, ...(row && { address: row.address, city: row.city }), homesReadAt: Date.now() } : open));
 }
 
 function openMobileRouteStop(service, handleComplete, setDetailService) {
