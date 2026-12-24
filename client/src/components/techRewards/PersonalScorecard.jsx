@@ -3,6 +3,7 @@ import { ChevronRight, Lock, Star, TrendingUp, Trophy, Wallet } from 'lucide-rea
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { Select } from '../ui/Select';
+import { etDateString, formatETDate, formatETTime, isETToday } from '../../lib/timezone';
 import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
 import { DailyRingsStrip, FridayPayCard, WeeklyPaceCard } from './TechLeanScoreboardCards';
 import { GameCards, PerkPopup } from './ScoreboardGame';
@@ -268,13 +269,33 @@ export function scoreboardGreeting(name, now = new Date()) {
   return first && !first.includes('@') ? `${words}, ${first}` : words;
 }
 
+const TIMER_COPY = {
+  job: ['a job timer has been open', 'End it when the job is done.'],
+  drive: ['a drive timer has been open', 'It clears when the drive ends.'],
+  break: ['a break has been open', 'End it when your break is over.'],
+};
+const PAUSE_COPY = {
+  stop: 'Scoreboard paused: one of your stops is marked en route or on site. Check back when it is closed.',
+  driving: 'Scoreboard paused: your status shows you driving. Check back when parked.',
+  truck: 'Scoreboard paused: your truck was moving in the last 10 minutes. Check back when parked.',
+};
+
+// An older server sends no reason, so the general line stays as the fallback.
+function pauseLine(reason) {
+  const timer = TIMER_COPY[reason?.kind];
+  if (!timer) return PAUSE_COPY[reason?.kind] || 'Scoreboard paused. Check back when parked and between visits or after your shift.';
+  const since = new Date(reason.since);
+  const day = isETToday(etDateString(since)) ? '' : `${formatETDate(since, { month: 'short', day: 'numeric' })}, `;
+  return `Scoreboard paused: ${timer[0]} since ${day}${formatETTime(since)}. ${timer[1]}`;
+}
+
 export default function PersonalScorecard({ board, onMonthChange, onRefresh, parts, notice, history, privateDetails }) {
   const [section, setSection] = useState('Overview');
   const { monthly, streak, leanV3 } = board;
   if (leanV3?.fieldPaused !== false) {
     return <section aria-label={`Scoreboard for ${board.technician.name}`}>
       <p className="mb-3 mt-0 text-ui-title font-semibold waves-heading">{scoreboardGreeting(board.technician.name)}</p>
-      <Card className="p-4" role="status">Scoreboard paused. Check back when parked and between visits or after your shift.</Card>
+      <Card className="p-4" role="status">{pauseLine(leanV3?.pauseReason)}</Card>
       <Button type="button" onClick={onRefresh} className="mt-3 w-full">Retry</Button>
     </section>;
   }

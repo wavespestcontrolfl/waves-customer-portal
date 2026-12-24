@@ -49,3 +49,9 @@ it('a product with a photo offers Replace; a technician sees the photo and no bu
   await waitFor(() => expect(document.querySelector('img[src="https://signed.example/a"]')).toBeTruthy());
   expect(screen.queryByRole('button', { name: /photo/ })).toBeNull();
 });
+
+it.each(['admin', 'technician'])('the product list shows the picture beside the name (%s)', async (role) => {
+  mount(role, 'https://signed.example/a');
+  const row = (await screen.findByRole('button', { name: 'Termidor SC' })).closest('tr');
+  expect(row.querySelector('img[src="https://signed.example/a"]')).toBeTruthy();
+});

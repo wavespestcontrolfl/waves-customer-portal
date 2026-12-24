@@ -142,7 +142,7 @@ describe('what a pass judges', () => {
     // Unanswered customer texts, emails, and unworked new leads stay open past 72h
     // (owner rulings 2026-12-04 "fast path" + Dec 4 audit "ok go") while remaining
     // separate from KEEP_UNTIL_SETTLED_CATEGORIES so the 30-day age30 safety ceiling still applies.
-    expect(retention.KEEP_OPEN_CONTACT_CATEGORIES).toEqual(['inbound_sms', 'inbound_email', 'new_lead']);
+    expect(retention.KEEP_OPEN_CONTACT_CATEGORIES).toEqual(['inbound_sms', 'inbound_email', 'new_lead', 'voicemail_callback']);
     expect(retention.KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES).toEqual(['unpriced-series:']);
     expect(retention.KEEP_OPEN_QUOTE_LEAD_SQL).toContain("COALESCE(metadata->>'estimator_engine', '') = 'true'");
     expect(retention.KEEP_OPEN_QUOTE_LEAD_SQL).toContain("COALESCE(metadata->>'quote_promised', '') = 'true'");

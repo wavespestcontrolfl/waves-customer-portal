@@ -7,7 +7,7 @@
  * Dynamic Sales Ladder snapshot via authoritative rate resolver, and Paid-to-the-Cent Friday proof (zero customer PII).
  */
 const { readWeekShareSummary, MAX_PER_SHIFT_BAR_SHIFTS } = require('./production-share');
-const { whereFieldIdle } = require('./tech-field-activity');
+const { whereFieldIdle, readFieldPauseReason } = require('./tech-field-activity');
 const { LADDER_TIERS, OFFER_V11_EFFECTIVE_ON, readTechnicianLadderSnapshot, QUALITY_GATE_MIN_SCORE, STARTER_FLOOR_BPS, darkFloorBpsForDate, resolveCommissionRateBps, newHireGrace } = require('./dynamic-sales-ladder');
 const { readArrivalOnTime } = require('./tech-scorecard-arrival');
 const { readCloseoutInTwoHours } = require('./tech-scorecard-closeout');
@@ -219,8 +219,9 @@ async function readLeanV3Snapshot(conn, technicianId, options) {
   const ladder = await readTechnicianLadderSnapshot(technicianId, { asOfDate: effectiveAsOf, todayDate: today }, conn);
   const fridayPay = await readFridayPayProof(conn, technicianId, today, dailyRings?.clockStatus || 'off_duty');
   const idle = await conn('technicians').where({ id: technicianId }).modify(whereFieldIdle, conn, technicianId, now).first('id');
+  const pauseReason = idle ? null : await readFieldPauseReason(conn, technicianId, now);
   const salesLadder = salesSnapshot(ladder, { ...options, asOfDate: effectiveAsOf });
-  return { fieldPaused: !idle, dailyRings, weeklyPace, salesLadder, fridayPay: includeAdminNotes ? fridayPay : personalProof(fridayPay) };
+  return { fieldPaused: !idle, pauseReason, dailyRings, weeklyPace, salesLadder, fridayPay: includeAdminNotes ? fridayPay : personalProof(fridayPay) };
 }
 
 async function readLeanV3ForScoreboard(conn, technicianId, { targetMonth, currentMonth, today, monthlyRaw, getMonth, hireDate, now, includeAdminNotes }) {

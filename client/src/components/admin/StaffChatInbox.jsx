@@ -1,13 +1,14 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ActionFeedback, Badge, Button, Card, cn } from "../ui";
+import { ActionFeedback, Badge, Button, Card, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, cn } from "../ui";
+import useIsMobile from "../../hooks/useIsMobile";
 import { adminFetch } from "../../utils/admin-fetch";
 import { SmsThreadSectionHeader } from "./SmsInboxTriageControls";
 import { StaffChatComposer, StaffChatPhotos, staffChatTime, useMicOffWhenHidden, useStaffChatRead, useVisiblePoll } from "./StaffChat";
 
 // The owner's side of Message office: a technician's thread sits in the SMS list beside customer texts (owner 2026-12-22,
-// "like text messages from customer"). The server answers enabled:false to every other login, and nothing shows.
+// "like text messages from customer"), and the owner can write to one first. The server answers enabled:false to every other login, and nothing shows.
 
 const LIST_MS = 30 * 1000;
 const THREAD_MS = 10 * 1000;
@@ -15,8 +16,9 @@ const THREAD_MS = 10 * 1000;
 const THREAD_PAGE = 200;
 const THREAD_MAX = 2000;
 const INBOX = "/admin/communications#tab=sms";
+const NOTHING = { threads: [], technicians: [] };
 
-const staffFromHash = (hash) => new URLSearchParams(String(hash || "").replace(/^#/, "")).get("staff") || "";
+const hashParam = (hash, name) => new URLSearchParams(String(hash || "").replace(/^#/, "")).get(name) || "";
 const initialsOf = (name) => String(name || "").split(/\s+/).map((word) => word[0]).join("").slice(0, 2).toUpperCase();
 
 // Technicians are listed in the All pile with no search: the other piles and the search are for texts.
@@ -28,16 +30,42 @@ export function useStaffChatInbox({ active, customer, isAdmin, hash, pile = "all
   const { data, load } = useStaffChatRead(enabled ? "/admin/staff-chat/threads" : null);
   const live = data?.enabled !== false;
   useVisiblePoll(load, LIST_MS, enabled && live);
-  const threads = (enabled && plainList && data?.threads) || [];
+  const { threads, technicians } = { ...NOTHING, ...(enabled ? data : null) };
+  const listed = plainList ? threads : [];
   return {
     active,
     // An open thread stays mounted behind another Messages tab, so a half-written reply is still there on return.
-    openId: allowed && live ? staffFromHash(hash) : "",
+    openId: allowed && live ? hashParam(hash, "staff") : "",
     open: (id) => navigate(`${INBOX}&staff=${encodeURIComponent(id)}`),
+    // "Message tech": the thread opens on a new message, even while a question in it waits.
+    technicians,
+    startNew: Boolean(hashParam(hash, "new")),
+    openNew: (id) => navigate(`${INBOX}&staff=${encodeURIComponent(id)}&new=1`),
     close: () => { navigate(INBOX); load(); },
-    waiting: threads.filter((thread) => thread.needsReply),
-    handled: threads.filter((thread) => !thread.needsReply),
+    waiting: listed.filter((thread) => thread.needsReply),
+    handled: listed.filter((thread) => !thread.needsReply),
   };
+}
+
+// The office writes first: pick a technician, and their thread opens on a new message.
+// On a phone it stands beside Text (`phone`), and on a computer over the list.
+export function MessageTechnicianButton({ chat, phone = false }) {
+  const [open, setOpen] = useState(false);
+  const onPhone = useIsMobile();
+  const close = () => setOpen(false);
+  if (onPhone !== phone || !chat.technicians?.length) return null;
+  return <>
+    <Button className={phone ? "staff-message-tech" : "mb-3"} aria-haspopup="dialog" onClick={() => setOpen(true)}>Message tech</Button>
+    <Dialog open={open} onClose={close} size="sm">
+      <DialogHeader><DialogTitle>Message tech</DialogTitle></DialogHeader>
+      <DialogBody className="flex flex-col gap-2">
+        {chat.technicians.map(({ id, name }) => (
+          <Button key={id} className="min-h-11 w-full" onClick={() => { close(); chat.openNew(id); }}>{name}</Button>
+        ))}
+      </DialogBody>
+      <DialogFooter><Button variant="ghost" className="min-h-11" onClick={close}>Cancel</Button></DialogFooter>
+    </Dialog>
+  </>;
 }
 
 export function StaffChatRows({ threads, onOpen }) {
@@ -110,20 +138,19 @@ export function StaffInboxPane({ chat, dictation, className, children }) {
   useMicOffWhenHidden(!chat.openId, dictation);
   return (
     <div className={className}>
-      {chat.openId ? <StaffChatThread key={chat.openId} technicianId={chat.openId} active={chat.active} onBack={chat.close} /> : children}
+      {chat.openId ? <StaffChatThread key={chat.openId} technicianId={chat.openId} active={chat.active} startNew={chat.startNew} onBack={chat.close} /> : children}
     </div>
   );
 }
 
 const wordsOf = (message) => message?.body || "Photo";
 
-// `asked` is set on an answer whose question is not the one right above it.
-function Bubble({ message, asked }) {
+function Bubble({ message, note }) {
   const mine = message.sender === "owner";
   return (
     <div id={`sms-message-${message.id}`} className={cn("flex", mine ? "justify-end" : "justify-start")}>
       <div className={cn("max-w-[75%] rounded-md border-hairline px-3.5 py-2.5", mine ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 bg-zinc-50 text-zinc-900")}>
-        {asked && <div className="truncate text-14 opacity-80">Answer to: {wordsOf(asked)}</div>}
+        {note && <div className="truncate text-14 opacity-80">{note}</div>}
         {message.visitLabel && <div className="text-14 font-semibold">At {message.visitLabel}</div>}
         {message.body && <div className="whitespace-pre-wrap break-words text-ui-body leading-normal">{message.body}</div>}
         <StaffChatPhotos photos={message.photos} />
@@ -135,43 +162,81 @@ function Bubble({ message, asked }) {
   );
 }
 
-// The question each answer is for, where a newer question sits between the two.
-function askedAbove(messages, index) {
-  const { replyToId } = messages[index];
-  const above = messages.slice(0, index).filter((message) => message.sender === "technician").at(-1);
-  return replyToId && above?.id !== replyToId ? messages.find((message) => message.id === replyToId) : null;
+const lastAsk = (messages) => messages.filter((message) => message.sender === "technician").at(-1);
+const isAnswered = (ask, messages) => messages.some((message) => message.replyToId === ask.id);
+
+// What an office message would otherwise be taken for: an answer to the question right above it.
+function officeNote(messages, index) {
+  const { sender, replyToId } = messages[index];
+  const before = messages.slice(0, index);
+  const above = lastAsk(before);
+  if (sender !== "owner" || !above) return null;
+  if (!replyToId) return isAnswered(above, before) ? null : "New message";
+  const asked = above.id === replyToId ? null : messages.find((message) => message.id === replyToId);
+  return asked ? `Answer to: ${wordsOf(asked)}` : null;
 }
 
-// An answer belongs to the newest question on screen when it was begun. One that lands meanwhile does not take it over;
-// the owner is told which question the answer goes to, and can move it to the new one.
-function useAnswering(asks) {
-  const newest = asks.at(-1);
-  const newestId = useRef(null);
-  newestId.current = newest?.id || null;
-  const [heldId, setHeldId] = useState(null);
-  const onDraft = useCallback((drafting) => setHeldId(drafting ? newestId.current : null), []);
-  const held = asks.find((ask) => ask.id === heldId);
-  return { question: held || newest, late: Boolean(held && held !== newest), onDraft, moveToNewest: () => setHeldId(newestId.current) };
+// What the words in the composer are: an answer to the newest question while it waits, or a new message (question unset).
+// That is settled when the writing starts. A question that lands meanwhile does not take the words over: the owner is told
+// where they go, and can switch.
+function useAddressee(messages, startNew) {
+  const newest = lastAsk(messages);
+  const waiting = newest && !isAnswered(newest, messages) ? newest : null;
+  const [wantsNew, setWantsNew] = useState(startNew);
+  const [held, setHeld] = useState(null); // { id } while a draft is under way
+  const nextId = wantsNew || !waiting ? null : waiting.id;
+  const latest = useRef(null);
+  latest.current = nextId;
+  const onDraft = useCallback((drafting) => setHeld(drafting ? { id: latest.current } : null), []);
+  const id = held ? held.id : nextId;
+  const point = (to) => { setWantsNew(!to); setHeld((now) => now && { id: to }); };
+  return {
+    question: id && messages.find((message) => message.id === id), waiting, drafting: Boolean(held), onDraft,
+    toWaiting: () => point(waiting.id), toNew: () => point(null), onSent: () => setWantsNew(false),
+  };
 }
 
-function AnsweringNote({ answering, disabled }) {
-  if (!answering.late) return null;
+// Where the words go, and the one other place they could. Nothing to say when no question is involved.
+function AddresseeNote({ addressee, canMessage, disabled }) {
+  const { question, waiting, toWaiting, toNew } = addressee;
+  if (!question && !waiting) return null;
+  const moves = waiting && question?.id !== waiting.id;
+  const words = question ? `Answering: ${wordsOf(question)}` : `Not an answer to: ${wordsOf(waiting)}`;
   return (
-    <div role="status" className="mb-2 flex items-center gap-2 text-14 text-ink-secondary">
-      <span className="min-w-0 flex-1 truncate">Answering: {wordsOf(answering.question)}</span>
-      <Button size="sm" variant="primary" className="min-h-11" disabled={disabled} onClick={answering.moveToNewest}>Answer the new one</Button>
+    <div role="status" className="mb-2 flex items-center gap-2 text-14 text-ink-primary">
+      <span className="line-clamp-2 min-w-0 flex-1 break-words">{words}</span>
+      {moves && <Button size="sm" variant="primary" className="min-h-11" disabled={disabled} onClick={toWaiting}>{question ? "Answer the new one" : "Answer"}</Button>}
+      {!moves && canMessage && <Button size="sm" className="min-h-11" disabled={disabled} onClick={toNew}>Write new</Button>}
     </div>
   );
+}
+
+function ThreadComposer({ base, addressee, technician, active, sending, onSending, onSent }) {
+  const canMessage = technician.canMessage !== false;
+  // Who the owner opened the thread to write to. The server refuses a new message once the staff record is someone else's.
+  const [technicianName] = useState(technician.name);
+  const { question, waiting } = addressee;
+  const kind = question ? "Send answer" : "Send new message";
+  if (!canMessage && !question && !addressee.drafting) {
+    return <p className="text-14 text-ink-secondary">{technician.name} is not an active technician, so a new message cannot be sent.</p>;
+  }
+  return <>
+    <AddresseeNote addressee={addressee} canMessage={canMessage} disabled={sending} />
+    <StaffChatComposer
+      path={`${base}/${question ? "reply" : "message"}`} fields={question ? { replyToId: question.id } : { technicianName }} active={active} sendLabel={question || waiting ? kind : "Send"}
+      onDraft={addressee.onDraft} onSending={onSending} onSent={(message) => { addressee.onSent(); onSent(message); }}
+    />
+  </>;
 }
 
 function ThreadMessages({ messages, limit, onEarlier }) {
   return <>
     {messages.length >= limit && limit < THREAD_MAX && <Button variant="primary" className="min-h-11 self-center" onClick={onEarlier}>Show earlier</Button>}
-    {messages.map((message, i) => <Bubble key={message.id} message={message} asked={askedAbove(messages, i)} />)}
+    {messages.map((message, i) => <Bubble key={message.id} message={message} note={officeNote(messages, i)} />)}
   </>;
 }
 
-export function StaffChatThread({ technicianId, active = true, onBack }) {
+export function StaffChatThread({ technicianId, active = true, startNew = false, onBack }) {
   const base = `/admin/staff-chat/threads/${encodeURIComponent(technicianId)}`;
   const [limit, setLimit] = useState(THREAD_PAGE);
   const { data, failed, load, addSent } = useStaffChatRead(limit > THREAD_PAGE ? `${base}?limit=${limit}` : base);
@@ -180,7 +245,7 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
   const newest = messages.at(-1);
   const asks = messages.filter((message) => message.sender === "technician");
   const askIds = asks.map((ask) => ask.id).join();
-  const answering = useAnswering(asks);
+  const addressee = useAddressee(messages, startNew);
   const [sending, setSending] = useState(false);
   const listRef = useRef(null);
   const endRef = useRef(null);
@@ -203,14 +268,14 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
       </div>
       {failed && !data && <ActionFeedback error onRetry={load}>Could not open this thread.</ActionFeedback>}
       <div ref={listRef} className="flex flex-col gap-2 md:max-h-[500px] md:overflow-y-auto">
+        {data && !messages.length && <p className="text-14 text-ink-secondary">No messages yet.</p>}
         <ThreadMessages messages={messages} limit={limit} onEarlier={() => setLimit(limit + THREAD_PAGE)} />
       </div>
       {data && (
         <div ref={endRef} className="mt-4 scroll-mb-36">
-          <AnsweringNote answering={answering} disabled={sending} />
-          <StaffChatComposer
-            path={`${base}/reply`} fields={{ replyToId: answering.question?.id }} active={active}
-            onDraft={answering.onDraft} onSending={setSending} onSent={(message) => { addSent(message); load(); }}
+          <ThreadComposer
+            base={base} addressee={addressee} technician={data.technician} active={active} sending={sending}
+            onSending={setSending} onSent={(message) => { addSent(message); load(); }}
           />
         </div>
       )}

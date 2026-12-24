@@ -124,6 +124,18 @@ describe('lawn re-service, voice fill on', () => {
     expect(screen.getByLabelText('Tell me about the visit').value).toBe('Half an ounce of Celsius out back.');
   });
 
+  test('the Full form link waits while a dictated clip is still being taken', async () => {
+    const onFullForm = vi.fn();
+    await openSheet(makeRequest(), { voiceFillEnabled: true, onFullForm });
+    fireEvent.click(tile('Celsius WG'));
+    const link = () => within(editorFor('Celsius WG')).getByRole('button', { name: 'Full form' });
+    act(() => mic.props.onPendingChange(true));
+    expect(link().disabled).toBe(true);
+    act(() => mic.props.onPendingChange(false));
+    fireEvent.click(link());
+    expect(onFullForm).toHaveBeenCalledTimes(1);
+  });
+
   test('the fill button waits for a note, then sends it', async () => {
     const request = makeRequest();
     await openSheet(request);

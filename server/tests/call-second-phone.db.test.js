@@ -31,9 +31,10 @@ const { addETDays, etDateString } = require('../utils/datetime-et');
 
 const GATE = 'GATE_CALL_SECOND_PHONE_BOOKING';
 const savedGate = process.env[GATE];
-const MAIN = '+19415550101';
-const SECOND = '+19415550188';
-const OTHER = '+19415550177';
+// Not 941 numbers: other suites share this database and leave customers on random +1941555NNNN numbers.
+const MAIN = '+12395550101';
+const SECOND = '+12395550188';
+const OTHER = '+12395550177';
 const VISIT_DAY = etDateString(addETDays(new Date(), 21));
 // What the approved extraction says of an agreed time.
 const AGREED = { scheduling: { status: 'confirmed', confirmed_start_at: `${VISIT_DAY}T10:00:00-05:00` } };
@@ -49,7 +50,7 @@ describe('who saved the number', () => {
     const prefs = second.staffSavedPrefs({ interior_spray: false }, SECOND, 'staff-1');
     expect(prefs).toMatchObject({ interior_spray: false, staff_saved_second_phone: { by: 'staff-1' } });
     expect(second.secondPhoneSavedByStaff(customer(prefs))).toBe(true);
-    expect(second.secondPhoneSavedByStaff(customer(JSON.stringify(prefs), '(941) 555-0188'))).toBe(true);
+    expect(second.secondPhoneSavedByStaff(customer(JSON.stringify(prefs), '(239) 555-0188'))).toBe(true);
     expect(second.secondPhoneSavedByStaff(customer(prefs, OTHER))).toBe(false);
     expect(second.secondPhoneSavedByStaff(customer({}))).toBe(false);
   });
@@ -121,7 +122,7 @@ describe('wiring: the recorder', () => {
     mockConn = trx;
     [customerId, callId] = [randomUUID(), randomUUID()];
     await customer({ id: customerId, service_preferences: JSON.stringify(second.staffSavedPrefs({}, SECOND, 'staff-1')) });
-    await trx('call_log').insert({ id: callId, twilio_call_sid: `CA${randomUUID()}`, direction: 'inbound', from_phone: SECOND, to_phone: '+19415550100', processing_token: 'tok', created_at: new Date() });
+    await trx('call_log').insert({ id: callId, twilio_call_sid: `CA${randomUUID()}`, direction: 'inbound', from_phone: SECOND, to_phone: '+12395550100', processing_token: 'tok', created_at: new Date() });
   });
   afterEach(async () => { await trx.rollback(); });
 
@@ -137,8 +138,8 @@ describe('wiring: the recorder', () => {
 
   test('it is the customer’s, however the number is written', async () => {
     expect(await found()).toBe(customerId);
-    await edit({ secondary_phone: '(941) 555-0188' });
-    expect(await found('9415550188')).toBe(customerId);
+    await edit({ secondary_phone: '(239) 555-0188' });
+    expect(await found('2395550188')).toBe(customerId);
   });
   test.each([
     ['nobody in the office saved it', () => edit({ service_preferences: '{}' })],
@@ -201,7 +202,7 @@ describe('wiring: the recorder', () => {
     await customer({ id: other, phone: OTHER, secondary_phone: us, service_preferences: JSON.stringify(second.staffSavedPrefs({}, us, 'staff-1')) });
     await trx('call_log').where({ id: callId }).update({ from_phone: asia });
     const usCall = randomUUID();
-    await trx('call_log').insert({ id: usCall, twilio_call_sid: `CA${randomUUID()}`, direction: 'inbound', from_phone: us, to_phone: '+19415550100', created_at: new Date() });
+    await trx('call_log').insert({ id: usCall, twilio_call_sid: `CA${randomUUID()}`, direction: 'inbound', from_phone: us, to_phone: '+12395550100', created_at: new Date() });
     await require('../services/call-log-relink').relinkUnattributedCalls({ conn: trx });
     expect(await row()).toMatchObject({ customer_id: customerId });
     expect(await trx('call_log').where({ id: usCall }).first()).toMatchObject({ customer_id: other });
@@ -337,8 +338,8 @@ describe('wiring: the recorder', () => {
       try {
         expect(await tryLockSmsPhone(other, SECOND)).toBe(false);
         expect(await tryLockSmsPhone(other, OTHER)).toBe(true);
-        await second.lockSecondPhone(trx, { secondary_phone: '+19415550166' });
-        expect(await tryLockSmsPhone(other, '+19415550166')).toBe(false);
+        await second.lockSecondPhone(trx, { secondary_phone: '+12395550166' });
+        expect(await tryLockSmsPhone(other, '+12395550166')).toBe(false);
       } finally { await other.rollback(); }
     });
     test('a caller who is not held books as before', async () => {

@@ -31,7 +31,7 @@
  * - It sends nothing to a customer. It rewrites one admin row; the write is fenced on the row still being
  *   open and unchanged since it was read, so a reply that closed it, or an emitter's refresh, wins.
  *
- * Runs inside the alert-relevance sweep (every 10 minutes), after its closes. Read-only apart from that
+ * Runs inside the alert-relevance sweep (every 2 minutes), after its closes. Read-only apart from that
  * one row write.
  */
 

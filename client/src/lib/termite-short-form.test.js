@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
-  epaOf, readTermiteNote, rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts,
+  epaOf, labelGallons, readTermiteNote, rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, withSoilMix,
 } from './termite-short-form';
 import { validateTypedFindings } from '../../../server/services/service-report/activity-indicators.js';
 import { customerCopyViolations } from '../../../server/services/service-report/technician-report-copy.js';
@@ -11,20 +11,42 @@ const TERMIDOR = { id: 'sc', name: 'Termidor SC', epa_reg_number: '7969-210', ac
 const FOAM = { id: 'foam', name: 'Termidor Foam', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%' };
 const BORA = { id: 'bora', name: 'Bora-Care', epa_reg_number: '64405-1' };
 const row = (product, extra = {}) => ({ product, productId: product.id, name: product.name, info: termiteProductKind(product), totalAmount: '', amountUnit: 'fl_oz', gallons: '', strength: '', epa: '', ...extra });
-const NOTHING = { termite: '', evidence: [], areas: [], rodding: false };
+const NOTHING = { termite: '', evidence: [], areas: [] };
 const optionsOf = (key) => PROJECT_TYPES.termite_treatment.findingsFields.find((field) => field.key === key).options;
 
 describe('the record', () => {
   test('a trench job: ounces, strength, EPA number and feet are worked out', () => {
-    const visit = { work: 'trench', rows: [row(TERMIDOR, { gallons: '64' })], feet: '160', notice: 'Yes', heard: NOTHING };
+    const visit = { work: 'trench', rows: [row(TERMIDOR, { gallons: '64' })], feet: '160', foundation: 'Slab-on-grade', depth: '1', notice: 'Yes', heard: NOTHING };
     expect(termiteProducts(visit)).toEqual([{
       productId: 'sc', applicationMethod: 'soil_drench', totalAmount: 51.2, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal',
       applicationArea: '', targets: [], areaValue: 160, areaUnit: 'linear_ft',
     }]);
     expect(termiteFindings(visit)).toEqual({
       products_used: 'Termidor SC', epa_registration: '7969-210', gallons_or_amount: '64 gal', linear_feet_or_stations: '160 ft',
-      treatment_method: 'Trenching', percent_solution: '0.06%', posted_notice: 'Yes',
+      treatment_method: 'Trenching', foundation_type: 'Slab-on-grade', treatment_depth_ft: '1', trench_size: '6 in wide × 6 in deep', percent_solution: '0.06%', posted_notice: 'Yes',
     });
+  });
+
+  test('a stronger soil mix is recorded as mixed; other work and products keep their usual strength', () => {
+    const NAVIGATOR = { id: 'nav', name: 'Navigator SC', epa_reg_number: '93182-23' };
+    const at = (product, work, soilStrength) => {
+      const rows = [withSoilMix(row(product, { gallons: '10', soilStrength }), work)];
+      const visit = { work, rows, feet: '25', foundation: 'Slab-on-grade', depth: '1', notice: 'Yes', heard: NOTHING };
+      return [termiteProducts(visit)[0].rate, termiteProducts(visit)[0].totalAmount, termiteFindings(visit).percent_solution];
+    };
+    expect(at(NAVIGATOR, 'trench', undefined)).toEqual([0.8, 8, '0.06%']);
+    expect(at(NAVIGATOR, 'trench', '0.09%')).toEqual([1.2, 12, '0.09%']);
+    expect(at(TERMIDOR, 'rod', '0.125%')).toEqual([1.6, 16, '0.125%']);
+    expect(at({ id: 'x', name: 'Gharda fipronil', epa_reg_number: '93182-23' }, 'trench', '0.125%')).toEqual([1.6, 16, '0.125%']);
+    for (const work of ['drill', 'foam', 'spot', 'wood']) expect(at(NAVIGATOR, work, '0.125%')).toEqual([0.8, 8, '0.06%']);
+    expect(at({ id: 'p', name: 'Talstar P' }, 'trench', '0.125%')).toEqual([1, 10, '0.06%']);
+  });
+
+  test('gallons are 4 per 10 ft for each foot of depth, and wait for the foundation and the depth', () => {
+    const visit = { work: 'trench', feet: '160', foundation: 'Slab-on-grade', depth: '1' };
+    expect(labelGallons(visit)).toBe(64);
+    expect(labelGallons({ ...visit, depth: '2', trenchDepth: '6' })).toBe(128);
+    for (const gap of [{ depth: '' }, { foundation: '' }, { feet: '' }, { work: 'drill' }]) expect(labelGallons({ ...visit, ...gap })).toBeNull();
   });
 
   test('two products each keep their own numbers, and foam in a trench job is recorded as foam', () => {
@@ -39,12 +61,14 @@ describe('the record', () => {
   test('foam, drilled liquid, spot and wood work send no feet', () => {
     const method = (work, rows, heard = NOTHING) => termiteFindings({ work, rows, feet: '99', notice: 'Not applicable', heard });
     expect(method('foam', [row(FOAM, { totalAmount: '20' })])).toMatchObject({ treatment_method: 'Foam / void injection' });
-    expect(method('foam', [row(TERMIDOR, { gallons: '2' })])).toMatchObject({ treatment_method: 'Drill-and-inject' });
+    expect(method('drill', [row(TERMIDOR, { gallons: '2' })])).toMatchObject({ treatment_method: 'Drill-and-inject' });
     expect(method('spot', [row(TERMIDOR, { gallons: '2' })])).toMatchObject({ treatment_method: 'Spot treatment' });
     expect(method('wood', [row(BORA, { totalAmount: '1', amountUnit: 'gal' })])).toMatchObject({ treatment_method: 'Wood treatment', percent_solution: '1:1 mix' });
-    for (const work of ['foam', 'spot', 'wood']) expect(method(work, [row(FOAM, { totalAmount: '1' })])).not.toHaveProperty('linear_feet_or_stations');
-    expect(method('trench', [row(TERMIDOR, { gallons: '2' })], { ...NOTHING, rodding: true }).treatment_method).toBe('Rodding');
-    for (const work of ['trench', 'foam', 'spot', 'wood']) expect(optionsOf('treatment_method')).toContain(method(work, [row(FOAM)]).treatment_method);
+    for (const work of ['drill', 'foam', 'spot', 'wood']) expect(method(work, [row(FOAM, { totalAmount: '1' })])).not.toHaveProperty('linear_feet_or_stations');
+    const rod = method('rod', [row(TERMIDOR, { gallons: '2' })]);
+    expect(rod).toMatchObject({ treatment_method: 'Rodding', linear_feet_or_stations: '99 ft' });
+    expect(rod).not.toHaveProperty('trench_size');
+    for (const work of ['trench', 'rod', 'drill', 'foam', 'spot', 'wood']) expect(optionsOf('treatment_method')).toContain(method(work, [row(FOAM)]).treatment_method);
   });
 
   test('an unknown product has no strength or EPA number until the tech types it', () => {
@@ -60,9 +84,9 @@ describe('the note', () => {
 
   test('reads the type, evidence and treated areas a tech plainly states', () => {
     expect(read('Trenched around the whole house for subterranean termites, foamed the wall void. Active mud tubes by the garage, wood damage in the attic.')).toEqual({
-      termite: 'Subterranean termites', evidence: ['Active shelter tubes', 'Wood damage observed'], areas: ['Foundation perimeter', 'Wall void'], rodding: false,
+      termite: 'Subterranean termites', evidence: ['Active shelter tubes', 'Wood damage observed'], areas: ['Foundation perimeter', 'Wall void'],
     });
-    expect(read('Formosan subterranean. Rodded the foundation')).toMatchObject({ termite: 'Formosan subterranean termites', areas: ['Foundation perimeter'], rodding: true });
+    expect(read('Formosan subterranean. Rodded the foundation')).toMatchObject({ termite: 'Formosan subterranean termites', areas: ['Foundation perimeter'] });
   });
 
   test.each([
@@ -123,13 +147,6 @@ describe('the note', () => {
     expect(read('Found live termites and will return next month. Previous treatment holes in the slab.').evidence).toEqual(['Live termites observed', 'Previous treatment evidence']);
     expect(read('Treated for subterranean termites and scheduled a follow-up.').termite).toBe('Subterranean termites');
     expect(read('Was treated for drywood last year.').termite).toBe('');
-  });
-
-  test('rodding counts only when it was plainly done', () => {
-    expect(read('Preventive treatment. No rodding needed.').rodding).toBe(false);
-    expect(read('Might need rodding next visit.').rodding).toBe(false);
-    expect(read('Should be rodded.').rodding).toBe(false);
-    expect(read('Rodded the slab edge.').rodding).toBe(true);
   });
 
   test('a preventive visit never sits beside live evidence, which the server refuses', () => {

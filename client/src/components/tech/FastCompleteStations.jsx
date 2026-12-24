@@ -19,9 +19,10 @@
 // the one shared rule (lib/station-checks.js stationAutoCounts).
 // "Edit map" adds, moves or retires a station (FastCompleteStationMap.jsx), and is
 // how a property with no station on record, or a station with no pin, is put right.
-// Scope: termite_bait_station and rodent_bait_station only; a rodent trap
-// check (rodent_trapping) keeps the full form, its setup and serviced rules
-// differ.
+// "Inspection only" and "Customer declined" are on the sheet too, so a station visit
+// needs the Full form only when the sheet can't load what it needs.
+// Scope: termite_bait_station and rodent_bait_station only; a rodent trapping visit
+// has its own form and trap map (FastCompleteTrapMap.jsx).
 import React, { useId, useState } from 'react';
 import { ActionFeedback, Button } from '../ui';
 import { Chip } from './FastCompleteParts';
@@ -30,7 +31,8 @@ import useStationReadState from '../../hooks/useStationReadState';
 import useStationMarks from '../../hooks/useStationMarks';
 import useStationMapEdits from '../../hooks/useStationMapEdits';
 import StationMapEditor from './FastCompleteStationMap';
-import { FullFormLink, InspectedStations, inspectionSummary, VisitOutcomeChoice } from './FastCompleteStationInspection';
+import { InspectedStations, inspectionSummary, VisitOutcomeChoice } from './FastCompleteStationInspection';
+import { reviewFieldsFor } from '../../lib/visit-outcome-choice';
 import { READ_FAILED_MESSAGES, READ_VIEW, stationSummary } from '../../lib/station-read-state';
 import {
   checkedStatuses, rodentConsumptionHold, stationCheckEntry, stationSheetProgram, stationStatusLabel,
@@ -47,32 +49,38 @@ const settlement = (ok, detail, note) => (ok ? { type: 'readSucceeded', note } :
 export const NO_STATION_GATE = Object.freeze({ generate: '', complete: '' });
 
 // The map on the visit step of a visit with no stations: none, and nothing to say
-// about how the visit ended (its Full form button is the header's).
-export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, inspectionOnly: false, payLinkField: {}, mapCard: () => null, fullFormLink: () => null });
+// about how the visit ended.
+export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, inspectionOnly: false, visitOutcome: 'completed', textFields: {}, mapCard: () => null });
 // The map as the sheet uses it: whether it is open with edits to save (the sheet
-// waits, as for the tracer), its card on the visit step under how the visit ended, and
-// the Full form link at the bottom of both steps.
+// waits, as for the tracer), and its card on the visit step under how the visit ended.
 export const stationMapOf = (checks, service) => ({
   stationMapOpen: checks.map.open,
   inspectionOnly: checks.inspectionOnly,
-  payLinkField: checks.outcome.payLinkField,
+  visitOutcome: checks.outcome.id,
+  textFields: checks.outcome.textFields,
   mapCard: (locked) => (checks.active ? (
     <>
-      <VisitOutcomeChoice service={service} inspectionOnly={checks.inspectionOnly} onChange={checks.setInspectionOnly} locked={locked} />
+      <VisitOutcomeChoice service={service} value={checks.outcome.id} onChange={checks.setOutcome} notBilled={checks.inspectionOnly} locked={locked} />
       <StationMapCard checks={checks} locked={locked} />
     </>
   ) : null),
-  fullFormLink: (props) => (checks.active ? <FullFormLink {...props} /> : null),
 });
 // How the visit ended: what each outcome adds to the report writer's request, the
 // completion and the customer text, and what Complete waits on beyond the note's read.
+// `declined`: nothing was checked, so nothing about the stations is read, held or sent.
 const OUTCOMES = Object.freeze({
-  completed: { id: 'completed', inspectionOnly: false, writer: {}, completion: {}, payLinkField: {}, hold: (readHold) => readHold },
+  completed: { id: 'completed', inspectionOnly: false, declined: false, rosterHold: registryHold, writer: {}, completion: {}, textFields: {}, hold: (readHold) => readHold },
   inspection_only: {
-    id: 'inspection_only', inspectionOnly: true, writer: { stationInspectionOnly: true }, completion: { visitOutcome: 'inspection_only' },
+    id: 'inspection_only', inspectionOnly: true, declined: false, rosterHold: registryHold, writer: { stationInspectionOnly: true }, completion: { visitOutcome: 'inspection_only' },
     // Not billed: whatever the customer's text asks, it carries no pay link.
-    payLinkField: { includePayLink: false },
+    textFields: { includePayLink: false },
     hold: (readHold, checkedCount) => readHold || (checkedCount ? '' : 'Tap each station you checked.'),
+  },
+  customer_declined: {
+    id: 'customer_declined', inspectionOnly: false, declined: true, writer: {}, completion: { visitOutcome: 'customer_declined' },
+    textFields: reviewFieldsFor('customer_declined'), hold: () => '',
+    // Only an open map, with edits to save, stops it.
+    rosterHold: (registry, mapOpen) => (mapOpen ? registryHold(registry, true) : ''),
   },
 });
 
@@ -89,8 +97,8 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
   // an inspection only, which is not billed and claims only the stations tapped.
   const [outcomeId, setOutcomeId] = useState('completed');
   const outcome = OUTCOMES[outcomeId];
-  const { inspectionOnly } = outcome;
-  const marks = useStationMarks({ program, registry, registryRef, inspectionOnly });
+  const { inspectionOnly, declined } = outcome;
+  const marks = useStationMarks({ program, registry, registryRef, visitOutcome: outcomeId });
   // The property's stations changed under the sheet (the server said so while
   // reading the note, or refused the completion): nothing read or checked against
   // the old roster stands; the registry loads again. The epoch marks the change
@@ -104,8 +112,9 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
 
   const map = useStationMapEdits({ serviceId, request, program, registry, onRosterChanged: rosterChanged, onMoved: reload });
 
-  const hold = active ? registryHold(registry, map.open) : '';
-  const ready = active && registry.state === 'ready' && !hold;
+  const hold = active ? outcome.rosterHold(registry, map.open) : '';
+  // No hold: the registry is loaded and every station has its pin.
+  const ready = active && !declined && !hold;
   const pinned = registry.stations.filter((station) => station.pinned);
   const view = READ_VIEW[read.status];
   // The stations are KNOWN: the note's read succeeded for this note, or the tech
@@ -144,9 +153,10 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     map,
     outcome,
     inspectionOnly,
-    setInspectionOnly: (on) => setOutcomeId(on ? 'inspection_only' : 'completed'),
+    declined,
+    setOutcome: setOutcomeId,
     checkedCount,
-    checkedStatuses: (next) => checkedStatuses(next, inspectionOnly),
+    checkedStatuses: (next) => (declined ? {} : checkedStatuses(next, inspectionOnly)),
     readStatus: read.status,
     byHand: read.status === 'hand',
     // The card shows before a report exists when the read failed or was done by hand.
@@ -156,7 +166,7 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     gate: {
       generate: hold,
       complete: (ready && outcome.hold(view.hold, checkedCount)) || '',
-      conflict: (values) => (active ? rodentConsumptionHold({ program, statuses: marks.marks.statuses, values }) : null) || '',
+      conflict: (values) => (active && !declined ? rodentConsumptionHold({ program, statuses: marks.marks.statuses, values }) : null) || '',
     },
     stationRead,
     counts: active ? marks.countsFor(marks.marks) : null,
@@ -257,7 +267,7 @@ function ReadActions({ checks, view, locked }) {
 }
 
 // The way into the map, or the map itself. Nothing while there is no image to draw on.
-function StationMapPart({ checks, locked }) {
+export function StationMapPart({ checks, locked }) {
   const { map, state } = checks;
   if (state !== 'ready' || !map.image) return null;
   if (map.open) return <StationMapEditor map={map} locked={locked} />;
@@ -271,7 +281,7 @@ function StationMapPart({ checks, locked }) {
   );
 }
 
-const LoadAgain = ({ checks, locked }) => (checks.state === 'failed'
+export const LoadAgain = ({ checks, locked }) => (checks.state === 'failed'
   ? <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.reloadRegistry}>Retry</Button>
   : null);
 
@@ -282,12 +292,13 @@ export function StationMapCard({ checks, locked = false }) {
   if (!checks?.active) return null;
   const count = checks.pinned.length;
   const warn = checks.hold && checks.state !== 'loading';
+  const summary = checks.inspectionOnly || checks.declined ? inspectionSummary(checks) : `${count} station${count === 1 ? '' : 's'} on the map`;
   return (
     <section className="tech-visit-card" aria-labelledby={titleId}>
       <h3 id={titleId} className="tech-visit-section-title">Bait stations</h3>
       {!checks.map.open && (
         <p className={warn ? 'tech-visit-muted tech-visit-status--warn' : 'tech-lane-value'} role="status">
-          {checks.hold || (checks.inspectionOnly ? inspectionSummary(checks) : `${count} station${count === 1 ? '' : 's'} on the map`)}
+          {checks.hold || summary}
         </p>
       )}
       <LoadAgain checks={checks} locked={locked} />
@@ -319,7 +330,7 @@ function StationMarks({ checks, view, locked }) {
 // on screen (the card also shows before a report when its read failed).
 export function StationCard({ checks, locked = false, shown = true }) {
   const titleId = useId();
-  if (!checks?.active || !(shown || checks.cardOpen)) return null;
+  if (!checks?.active || checks.declined || !(shown || checks.cardOpen)) return null;
   const { marks, pinned } = checks;
   const flagged = pinned.filter((station) => marks.statuses[station.id]).length;
   const view = READ_VIEW[checks.readStatus];

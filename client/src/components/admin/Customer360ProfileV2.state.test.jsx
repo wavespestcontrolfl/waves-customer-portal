@@ -631,17 +631,15 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('keeps workspace history and admin actions unavailable to technicians', async () => {
+  it('opens Billing for a technician, without the office history or actions', async () => {
     const detail = customerDetail('customer-a', 'Avery');
     detail.customer.phone = '+19415550100';
     vi.stubGlobal('fetch', vi.fn((url) => String(url).endsWith('/customer-a') ? response(detail) : response({})));
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
     expect(screen.queryByRole('link', { name: 'Quote', exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Balance/)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Book appointment', exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Billing', exact: true })).not.toBeInTheDocument();
-    expect(screen.getByRole('tabpanel', { name: 'Summary', exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('tabpanel', { name: 'Billing', exact: true })).toHaveTextContent('Balance');
     expect(screen.queryByRole('link', { name: /^(Manage invoices|All invoices)$/ })).not.toBeInTheDocument();
     expect(within(screen.getByRole('group', { name: 'Customer actions' })).getAllByRole('button').map((button) => button.textContent)).toEqual(['Text']);
     expect(screen.queryByRole('tab', { name: 'Documents', exact: true })).not.toBeInTheDocument();

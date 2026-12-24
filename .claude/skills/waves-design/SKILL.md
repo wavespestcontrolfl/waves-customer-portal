@@ -21,6 +21,16 @@ Authoritative specs (this skill is the map, those are the law):
   principles; `docs/design/customer-doc-style-guide.md` holds the sizes, colors
   and components (do NOT apply the admin spec to customer surfaces)
 
+## No explanatory text (admin and technician screens, owner 2026-12-24)
+
+Never put a sentence, subtitle, caption or list of examples under or beside a title, button, switch, row or option. If a label needs explaining, rename the label. The only sentences allowed are errors, warnings, safety information, money owed and confirmation steps. Before showing a screen, delete every other sentence.
+
+## Fewer clicks (admin and technician screens, owner 2026-12-24)
+
+Get the technician and the office where they need to be in as few clicks as possible. What people came for shows when the screen opens. Never make someone click to make something appear, such as a closed section, a Show or View button, or a menu that hides an action. If you find one on a screen you are changing, fix it. Clicks that stay: opening a record, switching sections, filters, loading more of a long list, and confirming something that contacts a customer, moves money or deletes. Before showing a screen, count the clicks for its main job. A change never adds one.
+
+Both rules cover mockups and any screen you change. Customer-facing pages keep their own rules.
+
 ## The two style systems (never mix in one component)
 
 **Tier 1 V2 (now-default admin — Waves Admin V2)** — `import { Button, Badge, Card, UiSurface, ... }
@@ -96,7 +106,7 @@ resurrect it, and do not delete these files as "dead code".
   - **Waves yellow (`#FFD700`) with dark-blue (`#04395E`) text** is the one look for every action button (`Button variant="primary"`); a screen may show several. Ways out use `variant="ghost"`. A destructive action is `ghost` plus a confirm step whose yellow button names the action. `secondary` and `danger` are retired on admin screens (phone-first standard, owner 2026-12-19).
   - **No hardcoded light hexes** (`bg-[#F4F4F5]`, `text-[#111827]`, inline `color: '#...'`) and **no dark-unsafe SVG fills/strokes** (`fill-zinc-900`, `stroke="#e4e4e7"`) — use `currentColor` and CSS variables so light & dark mode both pass AA contrast (`admin-waves-theme-guard.test.js`).
   - Keep Dec 1 restraints: clean hierarchy, no pill clutter, no decorative icons/emojis, `alert-fg` (red) reserved strictly for genuine alerts/warnings.
-  - **Shared `.tech-field` surfaces** (Today, Field Protocols, Win Card): preserve high-contrast outdoor legibility (`--tf-*` / `--tfx-*`, near-black safety/mix ink in light mode, crisp white in dark mode), 48px touch targets, and zero customer prices for technicians.
+  - **Shared `.tech-field` surfaces** (Today, Field Protocols, Win Card): preserve high-contrast outdoor legibility (`--tf-*` / `--tfx-*`, near-black safety/mix ink in light mode, crisp white in dark mode), and 48px touch targets. Technicians see customer prices on their own visits (owner 2026-12-23); product costs, margins, job costs and revenue stay with the owner.
   - **Legacy bug-fix rule:** small bug fixes on untouched legacy/older screens keep that screen's existing style (no drive-by full restyles inside unrelated bug-fix PRs).
 
 **Exception — Customers V2 status indicators (`/admin/customers` Directory

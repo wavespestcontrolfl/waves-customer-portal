@@ -547,7 +547,7 @@ describe('weOwe and customerWaiting', () => {
     const conn = fakeConn({ call_commitments: () => { throw new Error('context read down'); } });
     const out = await run(conn);
     expect(out.weOwe).toEqual([{ id: 's-1', rev: expect.any(String), kind: 'callback', description: 'Call back about ants', since: '2026-10-01', source: 'sms' }]);
-    expect(out.customerWaiting).toEqual([{ id: 's-2', rev: expect.any(String), kind: 'send_report', description: 'Report requested', since: '2026-09-30' }]);
+    expect(out.customerWaiting).toEqual([{ id: 's-2', rev: expect.any(String), kind: 'send_report', description: 'Report requested', since: '2026-09-30', source: 'sms' }]);
   });
 
   // Late drafts (asOf): a promise or ask that began after the draft's text is not a fact that draft could read.

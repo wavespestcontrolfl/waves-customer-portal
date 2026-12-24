@@ -24,7 +24,7 @@ vi.mock('../../components/tech/FastCompleteAssessmentSheet', () => ({
   default: ({ service, onClose, onCompleted, onFullForm }) => (
     <div>
       Assessment sheet for {service.id} credit {String(service.inspectionCreditAvailable)} property {String(service.routedPropertyId)} <span data-testid="sheet-access">{(service.propertyAlerts || []).map((a) => a.text).join('|')}</span>
-      {' '}address [{service.address}] full [{service.fullAddress}]
+      {' '}address [{service.address}] full [{service.fullAddress}] phone [{service.customerPhone}]
       <button type="button" onClick={() => onClose()}>Sheet close</button>
       <button type="button" onClick={() => onCompleted({ success: true })}>Sheet completed</button>
       <button type="button" onClick={onFullForm}>Sheet full form</button>
@@ -70,11 +70,11 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('Dispatch completion routing for the Waves Assessment', () => {
   it('opens the sheet, not CompletionPanel, for an eligible open assessment', async () => {
-    mount([visit('svc-as-on', { address: '100 Example Lane, Bradenton, FL 34201' })]);
+    mount([visit('svc-as-on', { address: '100 Example Lane, Bradenton, FL 34201', customerPhone: '+19415550100' })]);
     fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-as-on' }));
     expect(await screen.findByText(/Assessment sheet for svc-as-on credit true property prop-fixture/)).toBeInTheDocument();
     // The sheet shows the short line and gets the whole address for the estimate prefill.
-    expect(screen.getByText(/address \[100 Example Lane\] full \[100 Example Lane, Bradenton, FL 34201\]/)).toBeInTheDocument();
+    expect(screen.getByText(/address \[100 Example Lane\] full \[100 Example Lane, Bradenton, FL 34201\] phone \[\+19415550100\]/)).toBeInTheDocument();
     expect(screen.queryByText(/Completion panel/)).not.toBeInTheDocument();
   });
 

@@ -1252,10 +1252,10 @@ router.get('/stats', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// A technician reads the drafts of customers they may message, and none about money.
+// A technician reads the drafts of customers they may message, and none with card details.
 async function technicianMayRead(req, d) {
   const words = [d.inbound_message, d.draft_response, d.revised_response, d.final_response, d.flags];
-  if (require('../services/tech-visit-texts').isBillingDraft(words, d.intent, d.purpose, d.campaign_type)) return false;
+  if (require('../services/tech-visit-texts').draftHasCardDetails(words)) return false;
   return require('../services/tech-messages').mayMessageCustomer(req, d.customer_id);
 }
 

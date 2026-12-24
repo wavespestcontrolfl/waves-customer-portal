@@ -221,4 +221,4 @@ function buildCustomer360Payload({ c, currentYear, sources, deps }) {
   };
 }
 
-module.exports = { buildCustomer360Payload, mapContractFor360 };
+module.exports = { buildCustomer360Payload, mapContractFor360, mapInvoiceFor360, mapBillingSummaryFor360, mapPrepaidPlanFor360 };

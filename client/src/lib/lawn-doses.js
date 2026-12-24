@@ -16,11 +16,13 @@ export function amountText({ amount, unit }) {
 }
 
 // A spot product: what goes in the picked backpack when its spray volume is known, else its rate.
-export function spotText({ dry, rate }, gallons) {
+// `bare`: without the tank, for a row under a heading that says it.
+export function spotText({ dry, rate }, gallons, { bare = false } = {}) {
+  const tank = bare ? "" : ` in ${gallons} gal`;
   if (!rate) return null;
-  if (rate.percent) return `${formatMeasuredRange((rate.percent / 100) * gallons * FL_OZ_PER_GAL, null, "fl oz")} in ${gallons} gal`;
+  if (rate.percent) return `${formatMeasuredRange((rate.percent / 100) * gallons * FL_OZ_PER_GAL, null, "fl oz")}${tank}`;
   if (!(rate.ratePer1000 > 0)) return rate.text?.replace(/^Label rate /, "") || null;
-  if (!dry && rate.galPer1000 > 0) return `${formatMeasuredRange((rate.ratePer1000 / rate.galPer1000) * gallons, null, rate.unit)} in ${gallons} gal`;
+  if (!dry && rate.galPer1000 > 0) return `${formatMeasuredRange((rate.ratePer1000 / rate.galPer1000) * gallons, null, rate.unit)}${tank}`;
   return `${formatMeasuredRange(rate.ratePer1000, null, rate.unit)} per 1,000 sq ft`;
 }
 
@@ -48,10 +50,11 @@ export function spotMixes(products) {
 }
 
 // The same facts for Waves AI, which answers from the open card.
-export function lawnDoseForAsk({ lawnDose: dose, planned }) {
+export function lawnDoseForAsk({ lawnDose: dose, planned, yearUse }) {
   if (!dose) return {};
   return {
     for: dose.reason,
+    year_use: yearUse ? [yearUse.text, yearUse.alert, ...yearUse.details].filter(Boolean) : undefined,
     lawn_sqft: planned ? dose.sqft : undefined,
     water_gal: planned ? dose.waterGal : undefined,
     spot_rate: planned ? undefined : [1, 4].map((gallons) => spotText(dose, gallons)).filter((text, i, all) => all.indexOf(text) === i),

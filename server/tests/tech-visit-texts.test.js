@@ -3,8 +3,7 @@
  * verdict + window rules and the sms_log read. Synthetic data only. The route's gate, ownership and payload are in
  * tech-visit-texts-route.test.js.
  */
-const { isPaymentScopedText } = require('../services/payment-status-contract');
-const { textVerdict, hasMoneyWords, hasCardCredentials, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, MAX_TEXTS, MAX_PAGES, PAGE_SIZE } = require('../services/tech-visit-texts');
+const { textVerdict, hasCardCredentials, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, MAX_TEXTS, MAX_PAGES, PAGE_SIZE } = require('../services/tech-visit-texts');
 
 const inbound = (over = {}) => ({ direction: 'inbound', message_type: 'inbound', status: 'received', message_body: 'The gate code changed', metadata: null, ...over });
 const outbound = (over = {}) => ({ direction: 'outbound', message_type: 'manual', admin_user_id: 'staff-1', status: 'sent', message_body: 'We will be there Tuesday', metadata: { human_authored: true }, ...over });
@@ -15,26 +14,11 @@ describe('textVerdict', () => {
     expect(textVerdict(outbound())).toBe('show');
   });
 
-  test.each([
-    'Please send the bill', 'my invoice is wrong', 'you charged me twice', 'is the card on file ok', 'payment sent', 'can I pay Friday',
-    'already paid', 'I want a refund', 'what is the price', 'how much does it cost', 'what is my balance', 'I owe you', 'it was $45', 'about 45 dollars',
-    'autopay failed', 'Venmo ok?',
-  ])('money words hide the text either way: %s', (body) => {
-    expect(hasMoneyWords(body)).toBe(true);
-    expect(textVerdict(inbound({ message_body: body }))).toBe('hidden');
-    expect(textVerdict(outbound({ message_body: body }))).toBe('hidden');
-  });
-
-  test.each(['I sent it on CashApp', 'It shows in QuickBooks', 'Do you take checks?', 'I gave him a check', 'Ya hice el pago'])('the visit list hides what Messages hides: %s', (body) => {
-    expect(textVerdict(inbound({ message_body: body }))).toBe('hidden');
-    expect(textVerdict(outbound({ message_body: body }))).toBe('hidden');
-  });
-
-  test('visit words are not money words', () => {
-    for (const body of ['please skip the back yard', 'the gate code is 4521', 'dog is out until noon', 'Thursday works']) {
-      expect(hasMoneyWords(body)).toBe(false);
-    }
-  });
+  test.each(['Please send the bill', 'is the card on file ok', 'I want a refund', 'it was $45', 'Do you take checks?', 'did my autopay go through', 'Ya hice el pago'])(
+    'words about money show either way (owner 2026-12-23): %s', (body) => {
+      expect(textVerdict(inbound({ message_body: body }))).toBe('show');
+      expect(textVerdict(outbound({ message_body: body }))).toBe('show');
+    });
 
   test.each(['receipt', 'invoice', 'invoice_followup', 'payment_failed', 'ach_retry_notice', 'service_complete_paid_receipt', 'card_request', 'estimate_sent', 'internal_alert'])(
     'an outbound %s text is hidden even with a harmless body', (type) => {
@@ -69,7 +53,7 @@ describe('textVerdict', () => {
 
   test('a photo whose caption a screen hides stays hidden with its row, switch on or off', () => {
     const metadata = JSON.stringify({ media: [{ key: 'sms-media/inbound/a', contentType: 'image/jpeg' }] });
-    for (const body of ['here is my card 4111 1111 1111 1111', 'pay with this', 'see https://example.com/x', 'cvv 123']) {
+    for (const body of ['here is my card 4111 1111 1111 1111', 'see https://example.com/x', 'cvv 123']) {
       expect(textVerdict(inbound({ message_body: body, metadata }), { withPhotos: true })).toBe('hidden');
       expect(textVerdict(inbound({ message_body: body, metadata }))).toBe('hidden');
     }
@@ -86,17 +70,11 @@ describe('textVerdict', () => {
     expect(textVerdict(inbound({ metadata: { spam_verdict: { enforced: false } } }))).toBe('show');
   });
 
-  test('a payment-scoped text is hidden even with none of the plain money words', () => {
-    expect(isPaymentScopedText('did my autopay go through')).toBe(true);
-    expect(textVerdict(inbound({ message_body: 'did my autopay go through' }))).toBe('hidden');
-    expect(textVerdict(outbound({ message_body: 'Your statement is ready' }))).toBe(isPaymentScopedText('Your statement is ready') ? 'hidden' : 'show');
-  });
-
   test.each([
-    '4111 1111 1111 1111', '4111111111111111', 'the number is 5555-5555-5555-4444', 'cvv 123', 'security code is 456', 'expires 08/27',
+    '4111 1111 1111 1111', '4111111111111111', 'the number is 5555-5555-5555-4444', 'cvv 123', 'security code is 456', 'expires 08/27', 'My card exp 1228', 'My card exp: 12 28', 'exp Dec 2028',
     'my routing is 021000021', 'account number 123456789', 'acct # 99887766', 'checking acct 12345678', 'account 12345678', 'acct: 998877', 'savings 123456789', '021000021', 'checking account 1234 5678', 'bank acct 1234-5678-90', 'account 123 456 789',
     'Exp: 08/27', 'exp 8/2027', 'valid thru 08/27', '4111\u20131111\u20131111\u20131111', '4111\u20111111\u20111111\u20111111', '123-45-6789', '123\u201345\u20136789',
-  ])('a card or bank detail hides the whole text even with no money word: %s', (body) => {
+  ])('a card or bank detail hides the whole text: %s', (body) => {
     expect(hasCardCredentials(body)).toBe(true);
     expect(textVerdict(inbound({ message_body: body }))).toBe('hidden');
     expect(textVerdict(outbound({ message_body: body }))).toBe('hidden');
@@ -161,7 +139,7 @@ describe('textVerdict', () => {
     expect(textVerdict(outbound({ admin_user_id: null, metadata: JSON.stringify({ human_authored: false }), message_body: 'Spring special for you' }))).toBe('skip');
     expect(textVerdict(outbound({ message_type: 'ai_approved', admin_user_id: null, metadata: null }))).toBe('show');
     // a tech-line text still goes through every other screen
-    expect(textVerdict(outbound({ admin_user_id: 'tech-1', from_phone: TECH_LINE, metadata: null, message_body: 'Your balance is due' }))).toBe('hidden');
+    expect(textVerdict(outbound({ admin_user_id: 'tech-1', from_phone: TECH_LINE, metadata: null, message_body: 'Use 4111 1111 1111 1111' }))).toBe('hidden');
   });
 
   test("a customer's handled reschedule reply (retyped by the webhook) shows", () => {
@@ -318,7 +296,7 @@ describe('visitTexts', () => {
       row('before', '2026-11-19T04:59:59Z'),
       row('edge', '2026-11-19T05:00:00Z'),
       row('mid', '2026-11-22T15:00:00Z', { direction: 'outbound', message_type: 'manual', admin_user_id: 'staff-1', status: 'sent', metadata: { human_authored: true } }),
-      row('money', '2026-11-23T15:00:00Z', { message_body: 'what is my balance' }),
+      row('money', '2026-11-23T15:00:00Z', { message_body: 'my cvv is 123' }),
       row('invoice', '2026-11-24T15:00:00Z', { direction: 'outbound', message_type: 'invoice', status: 'sent' }),
       row('late', '2026-11-27T12:00:01Z'),
       row('other', '2026-11-22T16:00:00Z', { customer_id: 'cust-2' }),
@@ -326,7 +304,7 @@ describe('visitTexts', () => {
     const out = await visitTexts(db, SVC, { now: NOW, sign: async () => [] });
     expect(out.texts.map((t) => t.id)).toEqual(['edge', 'mid']);
     expect(out.hidden).toBe(2);
-    expect(JSON.stringify(out)).not.toMatch(/balance/);
+    expect(JSON.stringify(out)).not.toMatch(/cvv/);
     expect(Object.keys(out.texts[0]).sort()).toEqual(['at', 'body', 'direction', 'id', 'photoCount', 'photos']);
     expect(db.calls.tables).toContain('sms_log as sl');
     expect(db.calls.raw).toBeGreaterThan(0); // the provider-twin, recruiting and reservation filters were applied
@@ -351,7 +329,7 @@ describe('visitTexts', () => {
   });
 
   test('paging is bounded, and hidden is counted across every page read', async () => {
-    const many = Array.from({ length: PAGE_SIZE * MAX_PAGES + 50 }, (_, i) => row(`m${i}`, '2026-11-22T00:00:00Z', { message_body: 'what is my balance', created_at: new Date(Date.UTC(2026, 10, 22, 0, 0, 0) + i * 1000) }));
+    const many = Array.from({ length: PAGE_SIZE * MAX_PAGES + 50 }, (_, i) => row(`m${i}`, '2026-11-22T00:00:00Z', { message_body: 'my cvv is 123', created_at: new Date(Date.UTC(2026, 10, 22, 0, 0, 0) + i * 1000) }));
     const db = fakeDb(many);
     const out = await visitTexts(db, SVC, { now: NOW, sign: async () => [] });
     expect(db.calls.selects).toBe(MAX_PAGES);

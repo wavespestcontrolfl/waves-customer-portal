@@ -126,7 +126,7 @@ Use for: "restart the server", "bounce the portal service", "it's hung, restart 
   },
   {
     name: 'set_railway_gate',
-    description: `Propose setting ONE known feature gate (a GATE_* variable) to the literal value 'true' or 'false' on the portal's production service in Railway. Owner login only, through a confirmation card showing the current value, the new value, what the gate controls and what the new value means. Railway redeploys the portal when a variable changes (a brief restart). Only gates the portal already knows AND has a description for are accepted — a made-up name, a mode gate or an undocumented gate is refused (by the owner's rule those settings stay in the Railway dashboard).
+    description: `Propose setting ONE known feature gate (a GATE_* variable) to the literal value 'true' or 'false' on the portal's production service in Railway. Owner login only, through a confirmation card showing the current value, the new value, what the gate controls and what the new value means. Railway redeploys the portal when a variable changes (a brief restart). Only gates the portal already knows AND has a description for are accepted — a made-up name, a mode gate or an undocumented gate is refused (by the owner's rule those settings stay in the Railway dashboard). A GATE_IB_* gate controls this bar itself and is always refused here: point the owner to Settings → Features.
 The value is the RAW variable value, not "on/off". Some gates are inverted: a name ending in _OFF, _DISABLE, _DISABLED or _KILL_SWITCH means 'true' turns the named thing OFF (for example GATE_X_OFF=true disables X). Map what the operator wants to HAPPEN through the gate's meaning; if it is unclear which value they want, ask before proposing.
 Use for: "set GATE_X to true", "turn the Y feature on" (after mapping it to the right value), "flip the gate for Z"`,
     input_schema: {
@@ -653,8 +653,20 @@ function blackoutWindowRefusal(opts, mode) {
   };
 }
 
+// The bar's own switches decide what the bar may do and when it must ask, so the bar
+// never changes them (owner 2026-12-24). Settings → Features still can: it passes
+// `fromSettings`, a server-side opt the bar's callers never set.
+function ownSwitchRefusal(entry, opts) {
+  if (opts?.fromSettings === true || !entry.name.startsWith('GATE_IB_')) return null;
+  return {
+    error: `${entry.name} controls what the Intelligence Bar itself may do, so the bar cannot change it. Use Settings → Features or the Railway dashboard.`,
+    code: 'by_owner_rule',
+    rule: 'own_switch',
+  };
+}
+
 function gateFlipRefusal(entry, opts, mode) {
-  return gateNotFlippable(entry) || blackoutWindowRefusal(opts, mode);
+  return ownSwitchRefusal(entry, opts) || gateNotFlippable(entry) || blackoutWindowRefusal(opts, mode);
 }
 
 async function setRailwayGate(input, opts) {

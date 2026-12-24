@@ -94,7 +94,7 @@ it.each([
   ['visit_cancelled', { date: '2026-12-29' }, 'Schedule', '/admin/dispatch?tab=schedule&date=2026-12-29'],
   ['series_handover', {}, 'Schedule', url('')],
   ['tech_win', { headline: 'Win', scoreboard: true }, 'Scoreboard', '/admin/dispatch?tab=scoreboard'],
-  ['tech_clock_notice', { kind: 'truck_start' }, 'Clock', '/admin/today'],
+  ['tech_clock_notice', { kind: 'truck_start' }, 'Clock', '/admin/dispatch?tab=schedule'],
 ])('%s: %s %s goes to its screen, and the alert stays', async (type, payload, name, target) => {
   show(card(type, payload));
   await tap(name);
@@ -163,12 +163,11 @@ it.each([['storm_watch_alert', 'weather_rain', true], ['follow_through_tracking'
   expect(sent('POST', '/read')).toHaveLength(clears ? 1 : 0);
 });
 
-it('En route marks the visit through the schedule, as Schedule does', async () => {
+it('En route goes through the technician route, which moves their other visits in that driveway too', async () => {
   const onVisitMoved = vi.fn();
   show(card('follow_through_tracking', WAITS), { onVisitMoved });
   await tap('En route');
-  await waitFor(() => expect(sent('PUT', '/admin/schedule/v1/status')).toHaveLength(1));
-  expect(JSON.parse(sent('PUT', '/status')[0].body)).toEqual({ status: 'en_route' });
+  await waitFor(() => expect(sent('POST', '/tech/services/v1/en-route')).toHaveLength(1));
   await waitFor(() => expect(onVisitMoved).toHaveBeenCalledTimes(1));
 });
 
@@ -178,7 +177,7 @@ it('En route asks first while another stop is still on site, and Cancel sends no
   await tap('En route');
   expect(await screen.findByText(/Riley Example .* is still marked On site/)).toBeInTheDocument();
   await tap('Cancel');
-  expect(sent('PUT', '/status')).toHaveLength(0);
+  expect(sent('POST', '/en-route')).toHaveLength(0);
 });
 
 it('En route on a visit that changed says so and sends nothing', async () => {
@@ -186,7 +185,7 @@ it('En route on a visit that changed says so and sends nothing', async () => {
   show(card('follow_through_tracking', WAITS));
   await tap('En route');
   expect(await screen.findByRole('alert')).toHaveTextContent('This visit changed.');
-  expect(sent('PUT', '/status')).toHaveLength(0);
+  expect(sent('POST', '/en-route')).toHaveLength(0);
 });
 
 it('Photos shows them on the card', async () => {

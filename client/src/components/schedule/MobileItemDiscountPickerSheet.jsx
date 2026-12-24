@@ -16,7 +16,6 @@ import { useEffect, useState } from 'react';
 import { stackablePresets } from '../../lib/discountStack';
 import { ActionFeedback, SearchInput } from '../ui';
 import { rankDiscounts } from '../../lib/catalog-search';
-import { useStaffRole } from '../../hooks/useStaffRole';
 import { Tag, Gift, Star, DollarSign } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -61,35 +60,32 @@ const QuickRow = ({ icon, label, onClick, disabled }) => (
   </button>
 );
 
-function useSavedDiscounts(enabled) {
+function useSavedDiscounts() {
   const [discounts, setDiscounts] = useState([]);
-  const [loading, setLoading] = useState(enabled);
+  const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!enabled) return;
     adminFetch('/admin/discounts')
       .then((d) => setDiscounts(Array.isArray(d) ? d : (d.discounts || [])))
       .catch(() => setFailed(true))
       .finally(() => setLoading(false));
-  }, [enabled]);
+  }, []);
   return { discounts, loading, failed };
 }
 
 export default function MobileItemDiscountPickerSheet({
   desktopVisible = false, onClose, onSelect, chosenDiscounts = [] }) {
   const { ask, dialog } = useAdminDialogs();
-  const isStaffAdmin = useStaffRole() === 'admin';
-  const { discounts, loading, failed } = useSavedDiscounts(isStaffAdmin);
+  const { discounts, loading, failed } = useSavedDiscounts();
   const [query, setQuery] = useState('');
 
   const handleCustomAmount = async () => {
-    const input = await ask(isStaffAdmin ? 'Enter a negative amount for a discount.' : 'Enter the item amount.', {
-      input: 'Amount ($)', inputMode: isStaffAdmin ? 'text' : 'decimal', confirmLabel: 'Continue',
+    const input = await ask('Enter a negative amount for a discount.', {
+      input: 'Amount ($)', inputMode: 'text', confirmLabel: 'Continue',
     });
     if (input == null) return;
     const amt = Number(input);
     if (!Number.isFinite(amt) || amt === 0) return;
-    if (!isStaffAdmin && (amt < 0 || amt > 5000)) return;
     const fallback = amt < 0 ? 'Custom Discount' : 'Custom Item';
     const label = await ask('This label appears on the invoice.', {
       input: 'Label', value: fallback, optional: true, confirmLabel: 'Add item',
@@ -161,37 +157,31 @@ export default function MobileItemDiscountPickerSheet({
             onClick={handleCustomAmount}
           />
 
-          {/* Custom discount rows (admin-only — server rejects technician custom discounts without an approved discount_id) */}
-          {isStaffAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={() => handleCustomDiscount('dollar')}
-                className="visit-sheet-option u-focus-ring"
-              >
-                <div className="visit-sheet-icon" aria-hidden>
-                  <Tag size={22} strokeWidth={1.75} />
-                </div>
-                <div className="flex-1 min-w-0 font-medium text-inherit" style={{ fontSize: 15 }}>Custom Discount</div>
-                <div className="visit-sheet-muted" style={{ fontSize: 14 }}>Variable $</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleCustomDiscount('percent')}
-                className="visit-sheet-option u-focus-ring"
-              >
-                <div className="visit-sheet-icon" aria-hidden>
-                  <Tag size={22} strokeWidth={1.75} />
-                </div>
-                <div className="flex-1 min-w-0 font-medium text-inherit" style={{ fontSize: 15 }}>Custom Discount</div>
-                <div className="visit-sheet-muted" style={{ fontSize: 14 }}>Variable %</div>
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={() => handleCustomDiscount('dollar')}
+            className="visit-sheet-option u-focus-ring"
+          >
+            <div className="visit-sheet-icon" aria-hidden>
+              <Tag size={22} strokeWidth={1.75} />
+            </div>
+            <div className="flex-1 min-w-0 font-medium text-inherit" style={{ fontSize: 15 }}>Custom Discount</div>
+            <div className="visit-sheet-muted" style={{ fontSize: 14 }}>Variable $</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleCustomDiscount('percent')}
+            className="visit-sheet-option u-focus-ring"
+          >
+            <div className="visit-sheet-icon" aria-hidden>
+              <Tag size={22} strokeWidth={1.75} />
+            </div>
+            <div className="flex-1 min-w-0 font-medium text-inherit" style={{ fontSize: 15 }}>Custom Discount</div>
+            <div className="visit-sheet-muted" style={{ fontSize: 14 }}>Variable %</div>
+          </button>
 
-          {/* Library discounts (office-only — server rejects technician discounts during field checkout) */}
           {failed && <ActionFeedback error className="p-4">Saved discounts could not be loaded. Close and reopen to try again.</ActionFeedback>}
-          {isStaffAdmin && (loading ? (
+          {loading ? (
             <div className="p-10 text-center visit-sheet-muted" style={{ fontSize: 14 }}>Loading…</div>
           ) : activeDiscounts.map((d) => (
             <button
@@ -206,7 +196,7 @@ export default function MobileItemDiscountPickerSheet({
               <div className="flex-1 min-w-0 font-medium text-inherit break-words" style={{ fontSize: 15 }}>{d.name}</div>
               <div className="u-nums font-medium text-inherit shrink-0" style={{ fontSize: 14 }}>{formatAmount(d)}</div>
             </button>
-          )))}
+          ))}
         </div>
       </div>
     </VisitSheet>

@@ -12,7 +12,7 @@ const {
 } = require('./write-gates');
 const { threadsEnabled } = require('./threads');
 const { mergeCustomersEnabled, deleteDuplicateCustomerEnabled } = require('./customer-lifecycle-tools');
-const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
+const { gateEnvValue, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibEnRouteLive, ibSplitVisitLive, ibCompleteVisitLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
 const { invoiceActionsLive } = require('./invoice-action-tools');
 const { repriceVisitsLive } = require('./reprice-visits-tools');
 const { adminReadLive, ADMIN_READ_FIND_TOOL, ADMIN_READ_DATA_TOOL } = require('./admin-read-tools');
@@ -69,6 +69,7 @@ const MODULES = [
   ['social-ops-tools', 'SOCIAL_OPS_TOOLS', 'executeSocialOpsTool'],
   ['managed-agents-ops-tools', 'MANAGED_AGENTS_OPS_TOOLS', 'executeManagedAgentsOpsTool'],
   ['job-health-tools', 'JOB_HEALTH_TOOLS', 'executeJobHealthTool'],
+  ['switch-tools', 'SWITCH_TOOLS', 'executeSwitchTool'],
   ['call-research-tools', 'CALL_RESEARCH_TOOLS', 'executeCallResearchTool'],
   ['gap-report-tools', 'GAP_REPORT_TOOLS', 'executeGapReportTool'],
   ['needs-me-tools', 'NEEDS_ME_TOOLS', 'executeNeedsMeTool'],
@@ -80,6 +81,14 @@ const MODULES = [
   ['record-payment-tools', 'RECORD_PAYMENT_TOOLS', 'executeRecordPaymentTool'],
   ['lead-convert-tools', 'LEAD_CONVERT_TOOLS', 'executeLeadConvertTool'],
   ['void-invoice-tools', 'VOID_INVOICE_TOOLS', 'executeVoidInvoiceTool'],
+  ['refund-tools', 'REFUND_TOOLS', 'executeRefundTool'],
+  ['charge-card-tools', 'CHARGE_CARD_TOOLS', 'executeChargeCardTool'],
+  ['apply-credit-tools', 'APPLY_CREDIT_TOOLS', 'executeApplyCreditTool'],
+  ['invoice-amounts-tools', 'INVOICE_AMOUNTS_TOOLS', 'executeInvoiceAmountsTool'],
+  ['payout-tools', 'PAYOUT_TOOLS', 'executePayoutTool'],
+  ['en-route-tools', 'EN_ROUTE_TOOLS', 'executeEnRouteTool'],
+  ['split-visit-tools', 'SPLIT_VISIT_TOOLS', 'executeSplitVisitTool'],
+  ['complete-visit-tools', 'COMPLETE_VISIT_TOOLS', 'executeCompleteVisitTool'],
   ['prepay-switch-tools', 'PREPAY_SWITCH_TOOLS', 'executePrepaySwitchTool'],
   ['schedule-sms-tools', 'SCHEDULE_SMS_TOOLS', 'executeScheduleSmsTool'],
   ['invoice-edit-tools', 'INVOICE_EDIT_TOOLS', 'executeInvoiceEditTool'],
@@ -165,8 +174,21 @@ const GATED_ACTIONS = {
   record_payment: () => ibRecordPaymentLive(),
   convert_lead: () => ibLeadConvertLive(),
   void_invoice: () => ibVoidInvoiceLive(),
+  refund_payment: () => ibRefundPaymentLive(),
+  charge_saved_card: () => ibChargeSavedCardLive(),
+  apply_account_credit: () => ibApplyCreditLive(),
+  change_invoice_amounts: () => ibInvoiceAmountsLive(),
+  send_payout: () => ibPayoutsLive(),
+  cancel_payout: () => ibPayoutsLive(),
+  // Listed but never runnable from the bar; hidden while the carded pair above does the same job.
+  request_instant_payout: () => !ibPayoutsLive(),
+  request_standard_payout: () => !ibPayoutsLive(),
+  cancel_pending_payout: () => !ibPayoutsLive(),
   switch_visit_to_annual_prepay: () => ibPrepaySwitchLive(),
   schedule_sms: () => ibScheduleSmsLive(),
+  mark_en_route: () => ibEnRouteLive(),
+  split_visit: () => ibSplitVisitLive(),
+  complete_visit: () => ibCompleteVisitLive(),
   edit_invoice: () => ibInvoiceEditsLive(),
   archive_invoice: () => ibInvoiceEditsLive(),
   unarchive_invoice: () => ibInvoiceEditsLive(),

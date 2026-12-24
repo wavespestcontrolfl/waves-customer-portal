@@ -562,6 +562,14 @@ describe('guardHintStarts: strict, and the snapshot read only for a walked gap',
     expect(every.map((s) => s.start_time)).toEqual(['09:00', '10:00', '11:00']);
   });
 
+  test('notBeforeMin starts each gap at the hour asked for, so an all-day gap still offers the afternoon', async () => {
+    loadOccupancy.mockResolvedValue(emptyOccupancy());
+    const allDay = slot('2026-09-02', '09:00', 4, { latest_start_min: 15 * 60 });
+    const morning = slot('2026-09-02', '08:00', 2, { latest_start_min: 10 * 60 });
+    const { ranked } = await guardHintStarts([morning, allDay], { ...GUARD, every: false, topN: 10, notBeforeMin: 12 * 60 });
+    expect(ranked.map((s) => s.start_time)).toEqual(['12:00']);
+  });
+
   test('a strict walk with a readable snapshot vetoes the occupied hour as the box does', async () => {
     loadOccupancy.mockResolvedValue({
       ...emptyOccupancy(),

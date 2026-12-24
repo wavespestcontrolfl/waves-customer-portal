@@ -400,11 +400,9 @@ describe("Social media stale copy, failed reads and dismissal", () => {
     ] })]]);
     renderPage(["/admin/social-media?tab=history"]);
     await screen.findByText("Saved draft");
-    const channel = (name) => screen.getByText(name).closest("span");
-    expect(channel("facebook")).toHaveTextContent(/^facebook$/);
-    expect(channel("instagram")).toHaveTextContent(/^instagram$/);
-    // Only the real gbp failure keeps the failure rendering.
-    expect(screen.queryByText(/(facebook|instagram): failed/)).not.toBeInTheDocument();
-    expect(screen.getAllByText(/gbp: failed/).length).toBeGreaterThan(0);
+    // The saved draft's channels are targets with no result; only gbp failed.
+    expect(screen.getByText("Facebook")).toBeInTheDocument();
+    expect(screen.getByText("Instagram")).toBeInTheDocument();
+    expect(screen.getByText("Google Business: failed").closest("li")).toHaveClass("text-alert-fg");
   });
 });

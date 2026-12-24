@@ -37,6 +37,7 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
   --waveguard-platinum-dark: #6fb4de;
   --waveguard-platinum-ink: #0b2f4f;
   --waves-ocean: #065a8c;
+  --waves-sky: #009cde;
   --waves-ice: #e3f5fd;
   --waves-ice-border: #b8e3fa;
   --waves-shadow-bar: 0 1px 3px rgba(27, 44, 91, 0.06);
@@ -380,6 +381,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
     --text-tertiary: #9aa2af;
     --waves-navy: #e2ecf8;
     --waves-ocean: #7dd3fc;
+    --waves-sky: #0284c7;
     --waves-ice: rgba(56, 189, 248, 0.18);
     --waves-ice-border: rgba(125, 211, 252, 0.35);
     --waves-talk-bg: #123247;
@@ -642,6 +644,11 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
 .admin-shell-v2 .waves-seg-btn { background-color: var(--surface-primary); border: 1px solid var(--border-default); color: var(--text-secondary); border-radius: 9px; }
 .admin-shell-v2 .waves-seg-btn:hover:not(:disabled) { background-color: var(--surface-hover); color: var(--waves-navy); }
 .admin-shell-v2 .waves-progress-track { background-color: var(--border-default); border-radius: 999px; }
+@media screen and (prefers-reduced-motion: no-preference) {
+  .admin-shell-v2 [data-chart-draw="wait"] .waves-chart-mark { clip-path: inset(0 100% 0 0); }
+  .admin-shell-v2 [data-chart-draw="go"] .waves-chart-mark { animation: waves-chart-draw 700ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+}
+@keyframes waves-chart-draw { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 .admin-shell-v2 .waves-progress-fill { background-color: var(--waves-ocean); border-radius: 999px; }
 .admin-shell-v2 .waves-ring-track { stroke: var(--border-default); }
 .admin-shell-v2 .waves-ring-ocean { stroke: var(--waves-ocean); }
@@ -802,6 +809,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
     --text-tertiary: #9aa2af;
     --waves-navy: #e2ecf8;
     --waves-ocean: #7dd3fc;
+    --waves-sky: #0284c7;
     --waves-ice: rgba(56, 189, 248, 0.18);
     --waves-ice-border: rgba(125, 211, 252, 0.55);
     --tech-page: #111315;
@@ -961,6 +969,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
     display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px;
   }
   .admin-shell-v2 .comms-mobile-action-slot > button { width: 100%; }
+  .admin-shell-v2 .comms-mobile-action-slot:has(> .staff-message-tech) { flex-direction: row; }
 }
 
 /* Complete Service shares the admin contact actions across both forms. */

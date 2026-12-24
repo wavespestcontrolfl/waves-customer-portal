@@ -136,12 +136,8 @@ function durationHrs(svc) {
 }
 
 // A technician reads what completion does, not what the visit costs. A balance still due stays.
-function withoutPrediction(lane) {
-  return lane?.prediction ? { ...lane, prediction: { ...lane.prediction, amount: null, breakdown: null } } : lane;
-}
-
-// What a prepaid visit shows under its price. The amounts are for the office login only.
-function PrepaidNote({ seriesCtx, service, amount, adminActions }) {
+// What a prepaid visit shows under its price.
+function PrepaidNote({ seriesCtx, service, amount }) {
   if (seriesCtx?.totalCoveredVisits > 1) {
     return (
       <div className="mt-3 rounded-sm border border-hairline border-zinc-200 bg-zinc-50" style={{ padding: '10px 14px' }}>
@@ -160,7 +156,7 @@ function PrepaidNote({ seriesCtx, service, amount, adminActions }) {
           {seriesCtx.futureCoveredVisits > 0
             ? `${seriesCtx.futureCoveredVisits} more visit${seriesCtx.futureCoveredVisits === 1 ? '' : 's'} covered`
             : 'Final visit on this plan'}
-          {adminActions && ` · $${seriesCtx.perVisitAmount.toFixed(2)}/visit`}
+          {` · $${seriesCtx.perVisitAmount.toFixed(2)}/visit`}
           {seriesCtx.method ? ` · ${seriesCtx.method.replace(/_/g, ' ')}` : ''}
         </div>
       </div>
@@ -168,24 +164,30 @@ function PrepaidNote({ seriesCtx, service, amount, adminActions }) {
   }
   return (
     <div className="text-ink-secondary text-center mt-2" style={{ fontSize: 14 }}>
-      Prepaid{adminActions && ` $${amount.toFixed(2)}`}
+      Prepaid ${amount.toFixed(2)}
       {service.prepaidMethod ? ` via ${service.prepaidMethod.replace(/_/g, ' ')}` : ''} — no charge needed
     </div>
   );
 }
 
-// The visit's total. A technician with nothing to collect gets no amount, only how it is paid.
+// A visit nobody has priced is not a free one, so it never reads $0.00. The server says why a visit bills nothing.
+function visitAmountText(service, price, amount) {
+  const { kind, reason } = service.billingLane?.prediction || {};
+  const unpriced = price === 0 && !service.isCallback && !service.checkoutInvoiceId
+    && [undefined, 'no_amount_on_file', 'payer'].includes(reason || kind);
+  return unpriced ? 'No price yet' : `$${amount.toFixed(2)}`;
+}
+
 function VisitTotalRow({ total, prepaidCovered, siblingCoverage, siblingNeedsReview }) {
-  if (!total && !prepaidCovered && !siblingCoverage && !siblingNeedsReview) return null;
   return (
     <div className="py-3 flex items-center justify-between">
       <span className="text-zinc-900 font-bold" style={{ fontSize: 16 }}>
-        {total ? 'Total' : 'Payment'}
+        Total
       </span>
       <span className="text-right">
-        {total && <span className="u-nums text-zinc-900 font-bold block" style={{ fontSize: 16 }}>
+        <span className="u-nums text-zinc-900 font-bold block" style={{ fontSize: 16 }}>
           {total}
-        </span>}
+        </span>
         {prepaidCovered && (
           <span className="text-ink-secondary block" style={{ fontSize: 14 }}>
             Covered by prepay
@@ -209,12 +211,6 @@ function VisitTotalRow({ total, prepaidCovered, siblingCoverage, siblingNeedsRev
   );
 }
 
-function formatDetailMoney(amount, { adminActions, rawPrice, service, visitInvoice }) {
-  const unavailable = !adminActions && rawPrice == null && !service.isCallback
-    && service.billingLane?.prediction?.amount == null && !visitInvoice;
-  return unavailable ? '—' : `$${amount.toFixed(2)}`;
-}
-
 function CustomerMessageAction({ service, onMessage, adminActions, savingNote, onTrigger }) {
   if (!onMessage || !customerMessageHref(service, { requireCustomerId: !adminActions })) return null;
   return (
@@ -230,7 +226,7 @@ function CustomerMessageAction({ service, onMessage, adminActions, savingNote, o
   );
 }
 
-function VisitSheetHeader({ adminActions, onEdit, onClose, savingNote, openAfterSave }) {
+function VisitSheetHeader({ canEdit, onEdit, onClose, savingNote, openAfterSave }) {
   return (
     <div
       className="sticky top-0 z-[1] bg-[var(--surface-primary,white)] flex items-center justify-between gap-2 px-3 border-b border-hairline border-[var(--border-default,#d7e4ef)]"
@@ -246,7 +242,7 @@ function VisitSheetHeader({ adminActions, onEdit, onClose, savingNote, openAfter
       >
         Close
       </button>
-      {adminActions && (
+      {canEdit && (
         <button
           type="button"
           onClick={() => openAfterSave(onEdit)}
@@ -260,10 +256,6 @@ function VisitSheetHeader({ adminActions, onEdit, onClose, savingNote, openAfter
       )}
     </div>
   );
-}
-
-function isVisitPrepaidCovered(service, isPrepaid, prepaidAmt, total) {
-  return service.prepaidCovered === true || (isPrepaid && prepaidAmt >= total);
 }
 
 function useActiveFlowPin({ nestedOverlayOpen, holdFlowActive, actionBusy, savingNote, noteDirty, service, onActiveFlowChange }) {
@@ -362,7 +354,8 @@ export default function MobileAppointmentDetailSheet({
   // card-request send, Edit and Book next, which /admin/dispatch/:id/status,
   // /rain-out, POST /card-request, PUT /update-details and POST
   // /admin/schedule answer with 403 for a non-admin.
-  adminActions = true,
+  // canEditPrice (GATE_TECH_PRICE_CHANGES): Edit opens the price for a technician.
+  adminActions = true, canEditPrice,
   // GATE_NEW_CALLER_BOOKING (the day view's newCallerBooking): a visit booked by
   // address offers Link customer; onCustomerLinked refetches the day.
   newCallerBooking = false,
@@ -615,12 +608,12 @@ export default function MobileAppointmentDetailSheet({
   // this sheet may treat as membership coverage; a tier badge with no
   // `covered_membership` prediction is decoration, never a $0 inference.
   const coveredByMembership = predictionKind === 'covered_membership';
-  const rawPrepaid = service.prepaidAmount ?? service.checkoutPrepaidCredit;
+  const rawPrepaid = service.prepaidAmount;
   const prepaidAmt = rawPrepaid != null ? Number(rawPrepaid) : null;
   const isPrepaid = prepaidAmt != null && prepaidAmt > 0;
   const prepaidCovered = usingUnpricedPrediction
     ? predictionKind === 'prepaid'
-    : isVisitPrepaidCovered(service, isPrepaid, prepaidAmt, total);
+    : isPrepaid && prepaidAmt >= total;
   // prepaidSeriesContext is computed server-side when this visit is part of a
   // family-level prepayment (e.g. $360 covering 4 quarterly visits). Falsy on
   // a one-off prepaid visit, in which case we fall back to the original
@@ -651,8 +644,8 @@ export default function MobileAppointmentDetailSheet({
   // read $0.00 — the monthlyRate fallback figure looks like a bill due when
   // the customer already paid the year up front. Partially prepaid visits
   // (prepaidAmt < total) keep the real figures and the checkout path.
-  const displayBasePrice = (prepaidCovered || siblingCoveredInvoice || siblingNeedsReview) ? 0 : baseServicePrice;
-  const displayTotal = (prepaidCovered || siblingCoveredInvoice || siblingNeedsReview) ? 0 : total;
+  const nothingToCollect = prepaidCovered || siblingCoveredInvoice || siblingNeedsReview;
+  const amountText = (amount) => visitAmountText(service, price, nothingToCollect ? 0 : amount);
   // Invoice already attached to this visit (accept-minted first-visit
   // setup+application invoice, or a tech pre-mint). It's what completion /
   // Charge-now actually collects, so surface its breakdown — the per-visit
@@ -681,8 +674,6 @@ export default function MobileAppointmentDetailSheet({
   const visitDate = String(service.scheduledDate || '').slice(0, 10);
   const techNonTodayCheckoutBlocked = !adminActions && !!visitDate && visitDate !== etDateString();
   const hasCheckoutAmount = !techNonTodayCheckoutBlocked && (hasChargeableAmount || hasOpenVisitInvoice);
-  // A technician sees no visit or add-on price (owner 2026-11-04), only the total they are there to collect today.
-  const showTotal = adminActions || hasCheckoutAmount;
   // Coarse client-side pre-filter for the annual-prepay switch action: a
   // recurring visit, a customer, and a lane where a prepaid year is a
   // meaningful sale. Monthly members' visits are covered by dues (nothing per
@@ -850,12 +841,12 @@ export default function MobileAppointmentDetailSheet({
     >
       {dialog}
       <VisitSheetHeader
-        adminActions={adminActions} onEdit={onEdit} onClose={saveAndClose} savingNote={savingNote}
+        canEdit={[adminActions, canEditPrice].includes(true)} onEdit={onEdit} onClose={saveAndClose} savingNote={savingNote}
         openAfterSave={(action) => withSavedNote(() => action?.(serviceWithNote()))}
       />
 
       <div className="px-4 pt-4 mx-auto max-w-[560px] pb-[calc(140px+env(safe-area-inset-bottom,0px))]">
-        <ArrivalAlertHeader arrivalAlert={arrivalAlert} wrapAction={withSavedNote} savingNote={savingNote} />
+        <ArrivalAlertHeader arrivalAlert={arrivalAlert} wrapAction={withSavedNote} savingNote={savingNote} canMoveHere={canRainOut} onMoveHere={() => setShowRainOut(true)} />
         <div className={canCompleteService ? 'grid grid-cols-2 gap-2' : ''}>
         {canCompleteService && (
           <button
@@ -916,7 +907,7 @@ export default function MobileAppointmentDetailSheet({
             Combined-trip invoice needs review — resolve on Customer 360 before charging
           </div>
         )}
-        {isPrepaid && <PrepaidNote seriesCtx={seriesCtx} service={service} amount={prepaidAmt} adminActions={adminActions} />}
+        {isPrepaid && <PrepaidNote seriesCtx={seriesCtx} service={service} amount={prepaidAmt} />}
         {canRecordConsultationOutcome(service) && (
           <button
             type="button"
@@ -1028,9 +1019,9 @@ export default function MobileAppointmentDetailSheet({
                 {service.estimatedDuration ? (timeWindow ? ' · ' : '') + `${service.estimatedDuration} mins` : ''}
               </div>
             </div>
-            {adminActions && <div className="u-nums text-zinc-900 font-bold" style={{ fontSize: 16 }}>
-              {formatDetailMoney(displayBasePrice, { adminActions, rawPrice, service, visitInvoice })}
-            </div>}
+            <div className="u-nums text-zinc-900 font-bold" style={{ fontSize: 16 }}>
+              {amountText(baseServicePrice)}
+            </div>
           </div>
 
           {splitAppointmentAddons && appointmentAddons.map((addon) => (
@@ -1046,14 +1037,14 @@ export default function MobileAppointmentDetailSheet({
                   Add-on service
                 </div>
               </div>
-              {adminActions && <div className="u-nums text-zinc-900 font-bold" style={{ fontSize: 16 }}>
+              <div className="u-nums text-zinc-900 font-bold" style={{ fontSize: 16 }}>
                 ${(prepaidCovered ? 0 : Number(addon.estimatedPrice || 0)).toFixed(2)}
-              </div>}
+              </div>
             </div>
           ))}
 
           <VisitTotalRow
-            total={showTotal ? formatDetailMoney(displayTotal, { adminActions, rawPrice, service, visitInvoice }) : null}
+            total={amountText(total)}
             prepaidCovered={prepaidCovered} siblingCoverage={siblingCoverage} siblingNeedsReview={siblingNeedsReview}
           />
 
@@ -1067,7 +1058,7 @@ export default function MobileAppointmentDetailSheet({
                   ${visitInvoice.amountDue.toFixed(2)}
                 </span>
               </div>
-              {adminActions && visitInvoice.lines.map((line, i) => (
+              {visitInvoice.lines.map((line, i) => (
                 <div key={`${line.description}-${i}`} className="flex items-baseline justify-between gap-3" style={{ marginTop: 4 }}>
                   <span className="text-ink-secondary" style={{ fontSize: 14 }}>{line.description}</span>
                   <span className="u-nums text-ink-secondary" style={{ fontSize: 14 }}>${line.amount.toFixed(2)}</span>
@@ -1117,8 +1108,7 @@ export default function MobileAppointmentDetailSheet({
         <VisitAgreementBanner serviceId={service.id} adminActions={adminActions} adminFetch={adminFetch} style={{ marginTop: 12 }} />
         {/* Server-computed billing lane + completion money outcome. */}
         <BillingLaneCard
-          billingLane={adminActions ? service.billingLane : withoutPrediction(service.billingLane)}
-          adminActions={adminActions}
+          billingLane={service.billingLane}
           // Same handler the Customer section's button uses — one send path,
           // two entry points, so the money-gap warning can be acted on where
           // it is read instead of sending the tech hunting for the button.

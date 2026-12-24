@@ -4,6 +4,9 @@
 // happened, and nobody should have to tap Complete on it. Dark by default:
 // GATE_ESTIMATE_SENT_CLOSES_ASSESSMENT.
 //
+// A real service booked after the assessment closes it too (owner 2026-12-23), by the same rule and the same guards.
+// That half ships live, with no gate.
+//
 // A SWEEP OVER DURABLE STATE, not a hook on each send path. An estimate is
 // marked sent from many places (the admin send routes, scheduled sends, the
 // report's click-to-estimate, the website quote). Hooking each one means one
@@ -20,7 +23,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString, dateOnlyString } = require('../utils/datetime-et');
 const {
-  scopeToAssessmentBookings, isAssessmentBooking, ASSESSMENT_DISPLAY_NAME, ASSESSMENT_SERVICE_KEY,
+  scopeToAssessmentBookings, excludeAssessmentBookings, isAssessmentBooking, ASSESSMENT_DISPLAY_NAME, ASSESSMENT_SERVICE_KEY,
 } = require('./assessment-booking');
 
 const gateLive = () => require('../config/feature-gates').estimateSentClosesAssessmentLive();
@@ -34,9 +37,9 @@ const UNSTARTED_STATUSES = ['pending', 'confirmed'];
 // Visits that never happened: an estimate is never matched to one.
 const DEAD_STATUSES = ['cancelled', 'no_show', 'skipped', 'rescheduled'];
 
-// Refusals that only mean "the visit changed while it was being closed":
-// retried on the next tick, never rested.
-const RACE_CODES = ['visit_changed', 'service_reassigned', 'visit_identity_changed', 'onsite_treat_today_hold'];
+// Refusals that pass on their own (the visit changed while it was being closed,
+// or its job timer is still running): retried on the next tick, never rested.
+const RACE_CODES = ['visit_changed', 'service_reassigned', 'visit_identity_changed', 'onsite_treat_today_hold', 'visit_timer_running'];
 const AUDIT_CLOSED = 'visit.assessment_closed_on_estimate_sent';
 // The estimate ↔ assessment pairing, written INSIDE the completion's record
 // transaction by the locked guard, so it commits exactly when the close does.
@@ -148,6 +151,76 @@ async function parkedKey(conn, visitId) {
   return attempt ? attempt.idempotency_key : null;
 }
 
+// No other assessment of the customer is newer than `s` and on or before the evidence's day (matchedAssessmentId, as SQL).
+const NO_NEWER_ASSESSMENT_SQL = (daySql) => `NOT EXISTS (
+  SELECT 1 FROM scheduled_services s2 LEFT JOIN services svc2 ON svc2.id = s2.service_id
+  WHERE s2.customer_id = s.customer_id AND s2.id <> s.id
+    AND (s2.status IS NULL OR s2.status NOT IN (${DEAD_STATUSES.map(() => '?').join(', ')}))
+    AND s2.scheduled_date <= ${daySql}
+    AND (s2.scheduled_date > s.scheduled_date OR (s2.scheduled_date = s.scheduled_date AND s2.id > s.id))
+    AND (LOWER(TRIM(s2.service_type)) = ? OR svc2.service_key = ? OR LOWER(TRIM(svc2.name)) = ?))`;
+const NO_NEWER_ASSESSMENT_BINDINGS = [...DEAD_STATUSES, ASSESSMENT_DISPLAY_NAME.toLowerCase(), ASSESSMENT_SERVICE_KEY, ASSESSMENT_DISPLAY_NAME.toLowerCase()];
+
+// An estimate handed off after assessment `s` (the rule, as SQL).
+function handedOffAfter(conn, { since }) {
+  const { LATEST_HANDOFF_SQL } = require('./call-commitments');
+  // "Sent" is a REAL handoff (Codex r5 P1 #5903): a delivery that reached the
+  // customer, or their own acceptance — never a bare sent_at, which a
+  // suppressed send stamps while nothing goes out.
+  const HANDOFF_SQL = `(${LATEST_HANDOFF_SQL})`;
+  const HANDOFF_DAY_SQL = `((${LATEST_HANDOFF_SQL}) AT TIME ZONE 'America/New_York')::date`;
+  return function handedOff() {
+    this.select(conn.raw('1')).from('estimates')
+      .whereRaw('estimates.customer_id = s.customer_id')
+      .whereRaw(`${HANDOFF_SQL} >= ?`, [since])
+      .whereNotExists(function closedAnother() {
+        this.select(conn.raw('1')).from('audit_log as used')
+          .where('used.action', AUDIT_PAIRED)
+          .whereRaw("used.resource_type = 'scheduled_services' AND used.metadata ->> 'estimateId' = estimates.id::text AND used.resource_id <> s.id");
+      })
+      // One estimate, one assessment (matchedAssessmentId): the
+      // estimate's explicit booking link when it has one; otherwise
+      // (legacy, unlinked) no newer assessment of this customer on or
+      // before the estimate's handoff day.
+      .whereRaw(`(estimates.estimate_data ->> 'scheduled_service_id' = s.id::text OR (estimates.estimate_data ->> 'scheduled_service_id' IS NULL AND ${NO_NEWER_ASSESSMENT_SQL(HANDOFF_DAY_SQL)}))`, NO_NEWER_ASSESSMENT_BINDINGS)
+      .where((rule) => rule
+        .where((started) => started.whereIn('s.status', STARTED_STATUSES)
+          .whereRaw(`${HANDOFF_DAY_SQL} >= s.scheduled_date`)
+          .whereRaw(`(COALESCE(s.arrived_at, s.en_route_at) IS NULL OR ${HANDOFF_SQL} > COALESCE(s.arrived_at, s.en_route_at))`))
+        .orWhere((unstarted) => unstarted
+          .where((live) => live.whereIn('s.status', UNSTARTED_STATUSES).orWhereNull('s.status'))
+          .whereRaw(`${HANDOFF_DAY_SQL} > s.scheduled_date`)));
+  };
+}
+
+// A real service booked after assessment `s`, by the same rule (owner 2026-12-23): the customer bought, so the
+// walkthrough happened. The first visit of a new booking only: a later visit of a series, a callback, an included
+// follow-up, a held slot and a pending visit with no time are rows the app writes by itself.
+const realBookings = (query) => excludeAssessmentBookings(query
+  .leftJoin('services as bsvc', 'bsvc.id', 'b.service_id')
+  .whereNull('b.recurring_parent_id')
+  .whereNull('b.parent_service_id')
+  .whereNull('b.reservation_expires_at')
+  .whereRaw('b.is_callback IS NOT TRUE AND b.followup_included IS NOT TRUE')
+  .where((timed) => timed.whereNot('b.status', 'pending').orWhereNotNull('b.window_start'))
+  .whereNotIn('b.status', DEAD_STATUSES), 'b', 'bsvc');
+
+function bookedAfter(conn, { since }) {
+  const BOOKED_DAY_SQL = "(b.created_at AT TIME ZONE 'America/New_York')::date";
+  return realBookings(conn('scheduled_services as b'))
+    .select(conn.raw('1'))
+    .whereRaw('b.customer_id = s.customer_id AND b.id <> s.id')
+    .where('b.created_at', '>=', since)
+    .whereRaw(NO_NEWER_ASSESSMENT_SQL(BOOKED_DAY_SQL), NO_NEWER_ASSESSMENT_BINDINGS)
+    .where((rule) => rule
+      .where((started) => started.whereIn('s.status', STARTED_STATUSES)
+        .whereRaw(`${BOOKED_DAY_SQL} >= s.scheduled_date`)
+        .whereRaw('b.created_at > COALESCE(s.arrived_at, s.en_route_at, s.created_at)'))
+      .orWhere((unstarted) => unstarted
+        .where((live) => live.whereIn('s.status', UNSTARTED_STATUSES).orWhereNull('s.status'))
+        .whereRaw(`${BOOKED_DAY_SQL} > s.scheduled_date`)));
+}
+
 // The rule and the rest, as SQL, so a row the sweep cannot act on this tick
 // never takes one of its slots (a full page of refused or not-yet rows would
 // otherwise be picked again every tick and starve the eligible visits behind
@@ -155,15 +228,9 @@ async function parkedKey(conn, visitId) {
 // decides once more under its row lock; this only chooses the page.
 function candidateVisits(conn, { today, now, limit = 25 }) {
   const rowLimit = Math.trunc(Number(limit));
-  const { LATEST_HANDOFF_SQL } = require('./call-commitments');
   const oldest = etDateString(new Date(now.getTime() - ASSESSMENT_WINDOW_DAYS * 86400000));
   const estimateSince = new Date(now.getTime() - ESTIMATE_WINDOW_DAYS * 86400000);
   const restSince = new Date(now.getTime() - REFUSAL_REST_HOURS * 3600000);
-  // "Sent" is a REAL handoff (Codex r5 P1 #5903): a delivery that reached the
-  // customer, or their own acceptance — never a bare sent_at, which a
-  // suppressed send stamps while nothing goes out.
-  const HANDOFF_SQL = `(${LATEST_HANDOFF_SQL})`;
-  const HANDOFF_DAY_SQL = `((${LATEST_HANDOFF_SQL}) AT TIME ZONE 'America/New_York')::date`;
   // Two disjoint branches inside one snapshot (UNION ALL over a materialized
   // `parked` CTE) so Postgres uses the scheduled_date index for open
   // assessments and drives parked resumes from service_completion_attempts
@@ -174,34 +241,9 @@ function candidateVisits(conn, { today, now, limit = 25 }) {
     .where((open) => scopeToAssessmentBookings(open, 's', 'svc')
       .where('s.scheduled_date', '<=', today)
       .where('s.scheduled_date', '>=', oldest)
-      .whereExists(function handedOffAfter() {
-        this.select(conn.raw('1')).from('estimates')
-          .whereRaw('estimates.customer_id = s.customer_id')
-          .whereRaw(`${HANDOFF_SQL} >= ?`, [estimateSince])
-          .whereNotExists(function closedAnother() {
-            this.select(conn.raw('1')).from('audit_log as used')
-              .where('used.action', AUDIT_PAIRED)
-              .whereRaw("used.resource_type = 'scheduled_services' AND used.metadata ->> 'estimateId' = estimates.id::text AND used.resource_id <> s.id");
-          })
-          // One estimate, one assessment (matchedAssessmentId): the
-          // estimate's explicit booking link when it has one; otherwise
-          // (legacy, unlinked) no newer assessment of this customer on or
-          // before the estimate's handoff day.
-          .whereRaw(`(estimates.estimate_data ->> 'scheduled_service_id' = s.id::text OR (estimates.estimate_data ->> 'scheduled_service_id' IS NULL AND NOT EXISTS (
-            SELECT 1 FROM scheduled_services s2 LEFT JOIN services svc2 ON svc2.id = s2.service_id
-            WHERE s2.customer_id = s.customer_id AND s2.id <> s.id
-              AND (s2.status IS NULL OR s2.status NOT IN (${DEAD_STATUSES.map(() => '?').join(', ')}))
-              AND s2.scheduled_date <= ${HANDOFF_DAY_SQL}
-              AND (s2.scheduled_date > s.scheduled_date OR (s2.scheduled_date = s.scheduled_date AND s2.id > s.id))
-              AND (LOWER(TRIM(s2.service_type)) = ? OR svc2.service_key = ? OR LOWER(TRIM(svc2.name)) = ?))))`,
-          [...DEAD_STATUSES, ASSESSMENT_DISPLAY_NAME.toLowerCase(), ASSESSMENT_SERVICE_KEY, ASSESSMENT_DISPLAY_NAME.toLowerCase()])
-          .where((rule) => rule
-            .where((started) => started.whereIn('s.status', STARTED_STATUSES)
-              .whereRaw(`${HANDOFF_DAY_SQL} >= s.scheduled_date`)
-              .whereRaw(`(COALESCE(s.arrived_at, s.en_route_at) IS NULL OR ${HANDOFF_SQL} > COALESCE(s.arrived_at, s.en_route_at))`))
-            .orWhere((unstarted) => unstarted
-              .where((live) => live.whereIn('s.status', UNSTARTED_STATUSES).orWhereNull('s.status'))
-              .whereRaw(`${HANDOFF_DAY_SQL} > s.scheduled_date`)));
+      .where((evidence) => {
+        evidence.whereExists(bookedAfter(conn, { since: estimateSince }));
+        if (gateLive()) evidence.orWhereExists(handedOffAfter(conn, { since: estimateSince }));
       })
       // Money is a person's: no visit price, no prepayment, no linked
       // invoice (a NULL invoice status is a live invoice).
@@ -251,14 +293,14 @@ function candidateVisits(conn, { today, now, limit = 25 }) {
     .limit(rowLimit);
 }
 
-async function audit(action, { visitId, estimateId, code = null, status = null, error = null }) {
+async function audit(action, { visitId, estimateId, bookingId, code = null, status = null, error = null }) {
   try {
     await require('./audit-log').recordAuditEvent({
       actor_type: 'system',
       action,
       resource_type: 'scheduled_services',
       resource_id: visitId,
-      metadata: { estimateId, code, status, ...(error ? { error } : {}) },
+      metadata: { estimateId, ...(bookingId ? { bookingId } : {}), code, status, ...(error ? { error } : {}) },
       // Critical, so a failed insert reaches the catch below and is logged:
       // the closed row is also the estimate's pairing record.
       critical: true,
@@ -337,6 +379,32 @@ async function estimateForAssessment(conn, visit, { now }) {
     if (String(await matchedAssessmentId(conn, visit.customer_id, estimate)) === String(visit.id)) return estimate;
   }
   return null;
+}
+
+// The newest real booking the customer made inside the window that came out of THIS assessment (the newest one on or
+// before the booking's day). `sent_at` is the instant the shared rule compares, as for an estimate.
+async function bookingForAssessment(conn, visit, { now }) {
+  if (!visit.customer_id) return null;
+  const bookings = await realBookings(conn('scheduled_services as b'))
+    .where('b.customer_id', visit.customer_id)
+    .whereNot('b.id', visit.id)
+    .where('b.created_at', '>=', new Date(now.getTime() - ESTIMATE_WINDOW_DAYS * 86400000))
+    .orderBy('b.created_at', 'desc')
+    .select('b.id', 'b.created_at');
+  for (const booking of bookings) {
+    const evidence = { bookingId: booking.id, sent_at: booking.created_at };
+    if (String(await matchedAssessmentId(conn, visit.customer_id, evidence)) === String(visit.id)) return evidence;
+  }
+  return null;
+}
+
+// What closes this assessment: { evidence, refusal: null }, or why nothing does. The estimate half has its own gate.
+async function closingEvidence(conn, visit, { now, today }) {
+  const estimate = gateLive() ? await estimateForAssessment(conn, visit, { now }) : null;
+  const found = [estimate && { estimateId: estimate.id, sent_at: estimate.sent_at }, await bookingForAssessment(conn, visit, { now })]
+    .filter(Boolean)
+    .map((evidence) => ({ evidence, refusal: assessmentEstimateCloseRefusal(visit, evidence.sent_at, { today }) }));
+  return found.find((f) => !f.refusal) || found[0] || { evidence: null, refusal: 'estimate_not_sent' };
 }
 
 // Reads beyond the visit row that keep it open: an unresolved street-level
@@ -420,11 +488,11 @@ async function recheckLockedAssessment(trx, lockedVisit, loadedVisit, { now = ne
   if (IDENTITY_FIELDS.some((field) => identityValue(lockedVisit, field) !== identityValue(loadedVisit, field))) return 'visit_changed';
   if (!(await isAssessmentBooking(lockedVisit, trx))) return 'not_assessment';
   const lockedToday = etDateString();
-  const estimate = await estimateForAssessment(trx, lockedVisit, { now });
-  if (!estimate) return 'estimate_not_sent';
-  const refusal = assessmentEstimateCloseRefusal(lockedVisit, estimate.sent_at, { today: lockedToday })
-    || await liveRefusal(trx, lockedVisit);
+  const { evidence, refusal: byRule } = await closingEvidence(trx, lockedVisit, { now, today: lockedToday });
+  const refusal = byRule || await liveRefusal(trx, lockedVisit);
   if (refusal) return refusal;
+  // A booking needs no pairing: only one made after the visit began closes it, and only the newest assessment before it.
+  if (!evidence.estimateId) return null;
   // Admitted: record the pairing in THIS transaction, so it commits with
   // the completion or not at all, and a resume keeps it (pre-push audit
   // P1). Not best-effort: a failed insert aborts the close.
@@ -433,7 +501,7 @@ async function recheckLockedAssessment(trx, lockedVisit, loadedVisit, { now = ne
     action: AUDIT_PAIRED,
     resource_type: 'scheduled_services',
     resource_id: lockedVisit.id,
-    metadata: { estimateId: estimate.id },
+    metadata: { estimateId: evidence.estimateId },
     critical: true,
     trx,
   });
@@ -443,7 +511,7 @@ async function recheckLockedAssessment(trx, lockedVisit, loadedVisit, { now = ne
 // One candidate visit: decide, close, audit. Never throws.
 async function closeOne(conn, row, { today, now }) {
   const visitId = row.id;
-  let estimate = null;
+  let ids = { estimateId: null };
   try {
     // Fresh reads: the candidate query is a snapshot.
     const visit = await conn('scheduled_services').where({ id: visitId }).first();
@@ -461,31 +529,28 @@ async function closeOne(conn, row, { today, now }) {
       resumeKey = await parkedKey(conn, visitId);
       if (!resumeKey) return { closed: false, reason: 'nothing_parked' };
     } else {
-      estimate = await estimateForAssessment(conn, visit, { now });
-      if (!estimate) return { closed: false, reason: 'estimate_not_sent' };
+      const { evidence, refusal: byRule } = await closingEvidence(conn, visit, { now, today });
       // Not this rule's to decide, or not yet: no audit row, nothing to rest.
-      const byRule = assessmentEstimateCloseRefusal(visit, estimate.sent_at, { today });
       if (byRule) return { closed: false, reason: byRule };
+      ids = evidence;
       const live = await liveRefusal(conn, visit);
-      if (live) {
-        await audit(AUDIT_REFUSED, { visitId, estimateId: estimate.id, code: live });
-        return { closed: false, reason: live };
-      }
+      // A running timer is work in progress, not a refusal: no row every ten minutes, and no rest once it stops.
+      if (live && live !== 'visit_timer_running') await audit(AUDIT_REFUSED, { visitId, ...ids, code: live });
+      if (live) return { closed: false, reason: live };
     }
-    const estimateId = estimate ? estimate.id : null;
     const outcome = await closeAssessment(visit, { today, now, resumeKey });
     if (outcome.closed) {
-      logger.info(`[assessment-estimate-closeout] visit ${visitId} ${resuming ? 'completion resumed' : `completed: estimate ${estimateId} was sent after it`}`);
-      await audit(AUDIT_CLOSED, { visitId, estimateId, status: outcome.status, ...(resuming ? { code: 'resumed' } : {}) });
+      logger.info(`[assessment-estimate-closeout] visit ${visitId} ${resuming ? 'completion resumed' : `completed: ${ids.bookingId ? `visit ${ids.bookingId} was booked` : `estimate ${ids.estimateId} was sent`} after it`}`);
+      await audit(AUDIT_CLOSED, { visitId, ...ids, status: outcome.status, ...(resuming ? { code: 'resumed' } : {}) });
       return { closed: true, reason: null };
     }
     const reason = outcome.code || `status_${outcome.status}`;
     logger.warn(`[assessment-estimate-closeout] visit ${visitId} NOT completed (${outcome.status} ${reason})`);
-    await audit(AUDIT_REFUSED, { visitId, estimateId, code: reason, status: outcome.status });
+    await audit(AUDIT_REFUSED, { visitId, ...ids, code: reason, status: outcome.status });
     return { closed: false, reason };
   } catch (err) {
     logger.error(`[assessment-estimate-closeout] visit ${visitId} failed: ${err.message}`);
-    await audit(AUDIT_REFUSED, { visitId, estimateId: estimate ? estimate.id : null, code: 'error', error: String(err.message || err).slice(0, 500) });
+    await audit(AUDIT_REFUSED, { visitId, ...ids, code: 'error', error: String(err.message || err).slice(0, 500) });
     return { closed: false, reason: 'error' };
   }
 }
@@ -493,7 +558,6 @@ async function closeOne(conn, row, { today, now }) {
 // The sweep (scheduler: assessment-estimate-closeout, every ten minutes).
 async function closeAssessmentsWithSentEstimates({ conn = db, now = new Date(), today = etDateString(now), limit = 25 } = {}) {
   const none = { candidates: 0, closed: 0 };
-  if (!gateLive()) return none;
   const rowLimit = Math.trunc(Number(limit));
   if (!Number.isFinite(rowLimit) || rowLimit <= 0) return none;
   let rows = [];

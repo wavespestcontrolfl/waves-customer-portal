@@ -1952,6 +1952,21 @@ async function voiceFillFromClip({ serviceId, sheet, audio, mimeType, filename, 
 // on the tech's tap on the lawn sheet.
 
 /**
+ * The visit's products, most used first (365 days, from the daily word bank). The hint and the keywords[] are both
+ * cut to a limit, so in catalog order the products said most often may never be sent. Equal use keeps catalog order.
+ */
+function mostUsedProductsFirst(context, knex) {
+  try {
+    const { productUsage } = require('./dictation-word-bank').getDictationWordBankSnapshot(knex);
+    const usesOf = (product) => productUsage.get(String(product.id)) || 0;
+    return { ...context, products: [...context.products].sort((a, b) => usesOf(b) - usesOf(a)) };
+  } catch (err) {
+    logger.warn(`[voice-fill] product use unavailable: ${err?.code || err?.name || 'Error'}`);
+    return context;
+  }
+}
+
+/**
  * The report flow's note mic: one clip as words for the note box.
  * Returns { ok: true, text } or { ok: false, reason }: the context reasons plus
  * transcription_failed | transcription_unreliable | nothing_heard.
@@ -1962,7 +1977,7 @@ async function transcribeVisitClip({ serviceId, audio, mimeType, filename, durat
   const ctxMs = Date.now() - ctxStart;
   if (!loaded.ok) return { ok: false, reason: loaded.reason, timings: { ctxMs, transcribeMs: 0 } };
   const transcribeStart = Date.now();
-  const heard = await hearClip(loaded.context, { audio, mimeType, filename, durationSeconds }, transcribe);
+  const heard = await hearClip(mostUsedProductsFirst(loaded.context, knex), { audio, mimeType, filename, durationSeconds }, transcribe);
   const transcribeMs = Date.now() - transcribeStart;
   return { ...heard, timings: { ctxMs, transcribeMs } };
 }
@@ -1999,6 +2014,7 @@ module.exports = {
   PEST_SHEET_PRODUCT_METHODS,
   UNITS_BY_MEASURE,
   productMeasure,
+  sheetUnit,
   loadPestReserviceContext,
   loadPestContext,
   loadLawnReserviceContext,

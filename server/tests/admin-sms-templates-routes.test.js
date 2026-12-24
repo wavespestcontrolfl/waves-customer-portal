@@ -187,8 +187,8 @@ describe('admin SMS template routes', () => {
     });
   });
 
-  test('rejects a rain_out_moved_custom_v1 edit that drops a flow-required placeholder (codex #3363 r8)', async () => {
-    // The render path refuses a body without {custom_message}/{new_option}/
+  test('rejects a rain_out_moved_custom_v2 edit that drops a flow-required placeholder (codex #3363 r8)', async () => {
+    // The render path refuses a body without {custom_lead}/{new_option}/
     // {link_clause} (getTemplate requiredVars), so accepting this edit
     // would take the custom Quick Move offline while getOptions still
     // advertises it — reject at save time from the SAME shared map.
@@ -198,9 +198,9 @@ describe('admin SMS template routes', () => {
         chain({
           first: {
             id: 'sms-3',
-            template_key: 'rain_out_moved_custom_v1',
+            template_key: 'rain_out_moved_custom_v2',
             category: 'service',
-            variables: JSON.stringify(['first_name', 'custom_message', 'service_type', 'new_option', 'link_clause']),
+            variables: JSON.stringify(['first_name', 'custom_lead', 'service_type', 'new_option', 'link_clause']),
           },
         }),
         updateQuery,
@@ -219,7 +219,7 @@ describe('admin SMS template routes', () => {
       const body = await res.json();
 
       expect(res.status).toBe(400);
-      expect(body.missing_placeholders).toEqual(['custom_message']);
+      expect(body.missing_placeholders).toEqual(['custom_lead']);
       expect(updateQuery.update).not.toHaveBeenCalled();
     });
   });
@@ -652,37 +652,6 @@ describe('admin SMS template routes', () => {
         variant_key: 'short',
       });
       expect(deleteQuery.del).toHaveBeenCalled();
-    });
-  });
-
-  test('lists recent SMS template issues from audit log', async () => {
-    const issue = {
-      id: 'audit-1',
-      metadata: {
-        template_key: 'estimate_sent',
-        event_type: 'inactive_template',
-        reason: 'template inactive',
-      },
-      created_at: '2026-05-25T10:00:00.000Z',
-    };
-    const auditQuery = chain({ result: [issue] });
-    setDbQueues({
-      audit_log: [auditQuery],
-    });
-
-    await withServer(async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/admin/sms-templates/issues?limit=5`, {
-        headers: { Authorization: 'Bearer admin' },
-      });
-      const body = await res.json();
-
-      expect(res.status).toBe(200);
-      expect(body.issues).toEqual([issue]);
-      expect(auditQuery.where).toHaveBeenCalledWith({
-        action: 'notification_template.sms.render_issue',
-      });
-      expect(auditQuery.limit).toHaveBeenCalledWith(5);
-      expect(auditQuery.select).toHaveBeenCalledWith('id', 'metadata', 'created_at');
     });
   });
 

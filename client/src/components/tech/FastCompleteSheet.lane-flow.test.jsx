@@ -16,7 +16,7 @@ vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" a
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
 
 import FastCompleteSheet from './FastCompleteSheet';
-import { EMPTY_LANE_RECORD, changeLaneRecord, laneRecordNeedsAction, mergeLaneRecord } from './FastCompleteReport';
+import { EMPTY_LANE_RECORD, changeLaneRecord, laneWorkHold, mergeLaneRecord } from './FastCompleteReport';
 import { SERVICE_COMPLETION_PRESETS } from '../../lib/service-completion-presets';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -512,21 +512,63 @@ describe('a saved trace the report never shows (codex local r5 on #5629)', () =>
 });
 
 describe('a record the completion takes only beside the work (review of record on #5629)', () => {
-  test('a lane with a work state holds a completed-work finding for the Full form', async () => {
-    const visit = { ...VISIT, serviceType: 'Dethatching', serviceKey: 'dethatching' };
+  const lawnVisit = { ...VISIT, serviceType: 'Lawn Dethatching', serviceKey: 'dethatching' };
+  const dethatchRead = (work) => ({
+    available: true, status: 'read', lane: 'dethatching', unclearGroups: [],
+    areas: [{ area: 'Front lawn', quote: 'the front lawn' }],
+    findings: [{ group: 'dethatching_scope', value: 'Full quoted area completed', quote: 'did the whole quoted area' }],
+    actions: work,
+  });
+  const open = (request) => openSheet(request, { ...SERVICE, serviceType: 'Lawn Dethatching', laneKey: 'dethatching' });
+
+  test('work the note says was done finishes the visit with no product, and goes to the report and the record', async () => {
     const request = makeRequest({
-      visit, lane: 'dethatching',
-      laneFacts: {
-        available: true, status: 'read', lane: 'dethatching', unclearGroups: [],
-        areas: [{ area: SERVICE_COMPLETION_PRESETS.dethatching.areas[0], quote: 'the lawn' }],
-        findings: [{ group: 'dethatching_scope', value: 'Full quoted area completed', quote: 'did the whole quoted area' }],
-      },
+      visit: lawnVisit, lane: 'dethatching', laneFacts: dethatchRead([{ action: 'Double-pass dethatching completed', quote: 'two passes' }]),
     });
-    await openSheet(request, { ...SERVICE, serviceType: 'Dethatching', laneKey: 'dethatching' });
-    addProduct('Temprid FX', '1');
-    await generate('Dethatched the lawn, did the whole quoted area.');
-    expect(await screen.findByText('A finding on this record needs the work you did recorded beside it, and only the Full form records that. Use the Full form.')).toBeTruthy();
+    await open(request);
+    await generate('Two passes on the front lawn, did the whole quoted area.');
+    expect(await screen.findByText('Double-pass dethatching completed')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send and finish' }));
+    await screen.findByTestId('fast-complete-sent');
+    const [sent] = request.bodies('/complete');
+    expect(sent).toMatchObject({
+      products: [], areasServiced: ['Front lawn'], structuredObservations: ['Full quoted area completed'],
+      protocolActionsCompleted: ['Double-pass dethatching completed'],
+    });
+    expect(request.bodies('/generate-report')[0].actionsCompleted).toEqual(['Double-pass dethatching completed']);
+    // The server takes the declaration only on the services that can owe an application log and use no pesticide.
+    expect(sent).not.toHaveProperty('noPesticideApplied');
+  });
+
+  test('a bed bug heat visit with no product says no pesticide went down; one with a product does not', async () => {
+    const heat = { ...READ, actions: [{ action: 'Heat treatment', quote: 'heat treated' }] };
+    const finish = async (request) => {
+      await generate('Heat treated the master bedroom.');
+      fireEvent.click(await screen.findByRole('button', { name: 'Send and finish' }));
+      await screen.findByTestId('fast-complete-sent');
+      return request.bodies('/complete')[0];
+    };
+    const bare = makeRequest({ laneFacts: heat });
+    await openSheet(bare);
+    expect(await finish(bare)).toMatchObject({ products: [], noPesticideApplied: true });
+    cleanup();
+    const treated = makeRequest({ laneFacts: heat });
+    await openSheet(treated);
+    addProduct('Temprid FX', '2');
+    expect(await finish(treated)).not.toHaveProperty('noPesticideApplied');
+  });
+
+  test('with no work heard and no product, Complete waits for the pick, which the sheet offers', async () => {
+    const request = makeRequest({ visit: lawnVisit, lane: 'dethatching', laneFacts: dethatchRead([]) });
+    await open(request);
+    await generate('Front lawn, did the whole quoted area.');
+    expect(await screen.findByText('Pick the work you did (Change beside Work done), or add the product you applied.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Change Work done' }));
+    const work = screen.getByRole('group', { name: 'Work done' });
+    expect(within(work).queryByRole('button', { name: 'Inspection only' })).toBeNull();
+    fireEvent.click(within(work).getByRole('button', { name: 'Single-pass dethatching completed' }));
+    await waitFor(() => expect(screen.queryByText(/^Pick the work you did/)).toBeNull());
   });
 });
 
@@ -590,12 +632,12 @@ describe('how a lane visit\'s products go down (codex local r1 on #5629)', () =>
     expect(within(screen.getByRole('group', { name: 'Temprid FX' })).getByText('Spot treatment until you pick another way')).toBeTruthy();
   });
 
-  test('work done without a product goes on the Full form, which records its action (heat, steam, nest removal, an inspection)', async () => {
+  test('no product holds nothing before the report: the work done is judged on the record (heat, steam, nest removal)', async () => {
     const request = makeRequest();
     await openSheet(request);
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Heat treatment, whole unit.' } });
-    expect(screen.getByText('Add the product you applied. Work done without one (heat, steam, nest removal, an inspection) goes on the Full form.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
+    expect(screen.queryByText(/goes on the Full form/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false);
   });
 });
 
@@ -638,18 +680,17 @@ describe('the record\'s rules', () => {
     expect(merged.values).toEqual({});
   });
 
-  test('a completed-work finding needs the work recorded beside it, on a lane that defines a work state; no voice lane does today (review of record on #5629)', () => {
-    const dethatching = SERVICE_COMPLETION_PRESETS.dethatching;
-    expect(laneRecordNeedsAction(dethatching, { ...EMPTY_LANE_RECORD, values: { dethatching_scope: 'Full quoted area completed' } })).toBe(true);
-    expect(laneRecordNeedsAction(dethatching, { ...EMPTY_LANE_RECORD, values: { dethatching_scope: 'Inspection only' } })).toBe(false);
-    for (const lane of ['bed_bug_treatment', 'fire_ant', 'tick_control', 'bee_wasp_removal', 'mud_dauber_removal', 'mosquito']) {
-      const preset = SERVICE_COMPLETION_PRESETS[lane];
-      for (const group of preset.findingGroups) {
-        for (const option of group.options) {
-          expect(laneRecordNeedsAction(preset, { ...EMPTY_LANE_RECORD, values: { [group.key]: option.value } })).toBe(false);
-        }
-      }
-    }
+  test('the work hold: nothing recorded, a treatment with no product, a finding with no work, and a pair the completion refuses', () => {
+    const lawn = SERVICE_COMPLETION_PRESETS.dethatching;
+    const record = (values, actions = []) => ({ ...EMPTY_LANE_RECORD, values, actions });
+    const done = 'Single-pass dethatching completed';
+    expect(laneWorkHold(lawn, record({}), 0)).toMatch(/^Pick the work you did/);
+    expect(laneWorkHold(lawn, record({}, [done]), 0)).toBe('');
+    expect(laneWorkHold(lawn, record({ dethatching_scope: 'Full quoted area completed' }), 1)).toMatch(/^Pick the work you did/);
+    expect(laneWorkHold(lawn, record({ dethatching_scope: 'Inspection only' }, [done]), 0)).toMatch(/cannot be paired/);
+    expect(laneWorkHold(bedBug, record({}, ['Residual application']), 0)).toBe('Add the product you applied for “Residual application”.');
+    expect(laneWorkHold(bedBug, record({}, ['Heat treatment']), 0)).toBe('');
+    expect(laneWorkHold(bedBug, record({}), 1)).toBe('');
   });
 
   test('a read that failed changes nothing', () => {

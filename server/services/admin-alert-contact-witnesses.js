@@ -35,10 +35,11 @@
  *     a person booked in the admin, or a payment a person recorded, for the text's customer
  *     (by customer id, never by phone) within 24 hours after the text
  *     (sms-staff-action-answers.js, the one definition the Messages reader shares).
- *   - an email a person sent to a portal chat's customer (customer items only): a Gmail SENT
- *     row after the bell, in ANY thread, that emailCustomerLink links to that customer
- *     (the same linkage as the email reply above, but not tied to one thread). Read only for
- *     rows whose To/Cc/Bcc carries the customer's own address.
+ *   - an email a person sent (every kind but `email`, owner 2026-12-24: emailing someone back
+ *     clears their text, voicemail, missed call and new lead too): a Gmail SENT row after the
+ *     item, in ANY thread, that emailCustomerLink links to that customer, or that names no
+ *     customer and went to the lead's own address (personEmailsAfter, which missed-call-bell.js
+ *     reads as well). Never a reply the lead agent sent by itself.
  * read_at is never evidence. Read-only: nothing here writes, locks or sends.
  *
  * Each item is judged only by events AFTER its own anchor: the text, call or
@@ -204,8 +205,9 @@ function identify(item, lookups) {
   const anchor = found.anchor || item.bellAt;
   const peers = new Set(found.phones.map((p) => phoneIdentityKey(p)).filter(Boolean));
   const primaryConv = found.primaryConv || null;
-  const hasEmailThread = item.kind === 'email' && Boolean(found.email?.gmail_thread_id);
-  if (!anchor || (!customerId && !peers.size && !hasEmailThread)) return null;
+  // One of: a customer, a phone, an email's thread, or a lead's own address (attachPersonEmails judges that one).
+  const known = [customerId, peers.size, found.email?.gmail_thread_id, item.refs.email].some(Boolean);
+  if (!anchor || !known) return null;
   return {
     item, customerId, peers, primaryConv, anchor, pendingAt: found.pendingAt || anchor, email: found.email || null,
     exclusive: item.refs.exclusive === true, voicemailDoneAt: found.voicemailDoneAt || null,
@@ -316,13 +318,15 @@ async function personWitnesses(conn, { customerIds, peers, since, withAi }) {
 }
 
 // A quote handed off to the customer after the event: the promise lane's own
-// witness. One small query per item, only for the call and email bells and
-// only while nothing cheaper has settled the item.
+// witness. One small query per item, only for the text, call and email bells and
+// only while nothing cheaper has settled the item. An estimate sent only by email
+// answers a text too (owner 2026-12-24); a texted one already did (estimate_sent).
 async function quoteHandedOff(conn, ident, bundle) {
   const { item, customerId, anchor } = ident;
-  if (!customerId || (item.kind !== 'voice' && item.kind !== 'email')) return false;
-  const settled = [bundle.textAt, bundle.backAt, bundle.inAt, bundle.visitAt].some((at) => at && at.getTime() > anchor.getTime());
-  if (settled) return false;
+  if (!customerId || !['sms', 'voice', 'email'].includes(item.kind)) return false;
+  // None of these settles a text by itself: a booking is no answer to it, and Messages may still show it waiting.
+  const cheaper = item.kind === 'sms' ? [] : [bundle.textAt, bundle.backAt, bundle.inAt, bundle.visitAt];
+  if (cheaper.some((at) => at && at.getTime() > anchor.getTime())) return false;
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
   return !!(await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), anchor), customerId).first('estimates.id'));
 }
@@ -539,39 +543,54 @@ async function attachEmailReplies(conn, idents, bundles) {
   }
 }
 
-// An email a person sent to a portal chat's customer after the bell, in any thread: a Gmail SENT row
-// that emailCustomerLink links to the customer. Bounded: only rows after the earliest anchor whose
-// To/Cc/Bcc text holds one of these customers' own addresses are read (a prefilter; the link decides).
-async function attachCustomerEmailSends(conn, idents, bundles) {
-  const owners = idents.filter((i) => i.item.kind === 'customer' && i.customerId);
-  if (!owners.length) return;
-  const people = await conn('customers').whereIn('id', unique(owners.map((i) => i.customerId))).whereNull('deleted_at').whereNotNull('email')
-    .select('id', 'email');
-  const addressOf = new Map(people.map((p) => [String(p.id), new Set(extractEmailAddresses(p.email))]));
-  const addresses = unique([...addressOf.values()].flatMap((set) => [...set]));
-  if (!addresses.length) return;
-  const since = new Date(Math.min(...owners.map((i) => i.anchor.getTime())));
+// The newest email a person sent each item's customer (or a lead with no customer) after its anchor, in any thread:
+// Map(item id -> time). Items: { id, customerId, email (a lead's own address, used only with no customerId), anchor }.
+// A Gmail SENT row counts when a recipient is the item's address and emailCustomerLink names the same customer; for a
+// lead with no customer, when it names no customer at all. A reply the lead agent sent by itself is not a person's.
+// Bounded: only rows after the earliest anchor whose To/Cc/Bcc text holds one of the addresses are read.
+async function personEmailsAfter(conn, items) {
+  const found = new Map();
+  const customerIds = unique(items.map((i) => i.customerId));
+  const people = customerIds.length ? await conn('customers').whereIn('id', customerIds).whereNull('deleted_at').whereNotNull('email')
+    .select('id', 'email') : [];
+  const fileEmail = new Map(people.map((p) => [String(p.id), p.email]));
+  const owners = items
+    .map((i) => ({ ...i, addresses: extractEmailAddresses(i.customerId ? fileEmail.get(i.customerId) : i.email) }))
+    .filter((o) => o.addresses.length);
+  if (!owners.length) return found;
+  const since = new Date(Math.min(...owners.map((o) => o.anchor.getTime())));
   const recipientText = "LOWER(CONCAT_WS(',', er.to_address, er.cc_address, er.bcc_address))";
   const sent = await conn('emails as er').whereRaw(personSentFilter('er')).where('er.received_at', '>', since)
-    .whereRaw(`EXISTS (SELECT 1 FROM unnest(?::text[]) AS a(addr) WHERE strpos(${recipientText}, a.addr) > 0)`, [addresses])
-    .select('er.id', 'er.gmail_thread_id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.received_at');
-  for (const row of sent) {
+    .whereRaw(`EXISTS (SELECT 1 FROM unnest(?::text[]) AS a(addr) WHERE strpos(${recipientText}, a.addr) > 0)`, [unique(owners.flatMap((o) => o.addresses))])
+    .select('er.id', 'er.gmail_id', 'er.gmail_thread_id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.received_at');
+  const autoSent = await loadAutoSentGmailIds(conn, unique(sent.map((row) => row.gmail_thread_id)));
+  for (const row of sent.filter((r) => !autoSent.has(String(r.gmail_id)))) {
     const at = asDate(row.received_at);
     const recipients = new Set(extractEmailAddresses([row.to_address, row.cc_address, row.bcc_address].filter(Boolean).join(',')));
-    const named = owners.filter((o) => at && at.getTime() > o.anchor.getTime() && [...(addressOf.get(o.customerId) || [])].some((a) => recipients.has(a)));
+    const named = owners.filter((o) => at && at.getTime() > o.anchor.getTime() && o.addresses.some((a) => recipients.has(a)));
     if (!named.length) continue;
-    const { customerId: linked } = await emailCustomerLink(conn, row);
-    for (const owner of named.filter((o) => String(linked) === o.customerId)) {
-      const bundle = bundles.get(String(owner.item.id));
-      bundle.replyAt = later(bundle.replyAt, at);
-    }
+    const link = await emailCustomerLink(conn, row);
+    const reaches = (o) => (o.customerId ? String(link.customerId) === o.customerId : link.namesNoCustomer);
+    for (const owner of named.filter(reaches)) found.set(owner.id, later(found.get(owner.id), at));
+  }
+  return found;
+}
+
+// Any email a person sent answers these kinds. An `email` item keeps its own thread rule (attachEmailReplies).
+const EMAIL_ANSWERED_KINDS = new Set(['sms', 'voice', 'lead', 'customer']);
+async function attachPersonEmails(conn, idents, bundles) {
+  const items = idents.filter((i) => EMAIL_ANSWERED_KINDS.has(i.item.kind))
+    .map((i) => ({ id: String(i.item.id), customerId: i.customerId, email: i.item.refs.email, anchor: i.anchor }));
+  for (const [id, at] of await personEmailsAfter(conn, items)) {
+    const bundle = bundles.get(id);
+    bundle.replyAt = later(bundle.replyAt, at);
   }
 }
 
 /**
  * @param {Array<{id, kind: 'sms'|'voice'|'email'|'lead'|'customer', bellAt: Date|null, refs: object}>} items
  *   refs by kind: sms {sid, customerId}; voice {callLogId, customerId, phone};
- *   email {emailId, customerId}; lead {customerId, phone}; customer {customerId, phone?} (anchor = bellAt;
+ *   email {emailId, customerId}; lead {customerId, phone, email}; customer {customerId, phone?} (anchor = bellAt;
  *   phone only for a visitor with no customer id).
  * @param {{conn, bookedVisits: (customerIds: string[]) => Promise<Map>}} deps
  * @returns {Promise<Map<string, object>>} notification id -> bundle
@@ -647,8 +666,8 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
     bundles.set(String(item.id), bundle);
   }
   await attachEmailReplies(conn, idents, bundles);
-  await attachCustomerEmailSends(conn, idents, bundles);
+  await attachPersonEmails(conn, idents, bundles);
   return bundles;
 }
 
-module.exports = { loadContactBundles, visitsCompletedAfterBell, HOLD_VOICEMAIL_AT_SQL, sharedPhoneItems };
+module.exports = { loadContactBundles, personEmailsAfter, visitsCompletedAfterBell, HOLD_VOICEMAIL_AT_SQL, sharedPhoneItems };

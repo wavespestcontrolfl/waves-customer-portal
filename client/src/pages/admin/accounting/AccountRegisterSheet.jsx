@@ -83,7 +83,7 @@ export default function AccountRegisterSheet({ account, statement, initialFrom =
   const rows = register?.transactions || [];
   const total = Number(register?.total || 0);
   return (
-    <Sheet open onClose={onClose} width="lg" className="admin-shell-v2" ariaLabel={`${account.name} register`}>
+    <Sheet swipeToClose open onClose={onClose} width="lg" className="admin-shell-v2" ariaLabel={`${account.name} register`}>
       <SheetHeader className="gap-3">
         <div className="min-w-0">
           <h2 className="m-0 text-18 font-medium text-[var(--waves-navy)]">{account.name}</h2>

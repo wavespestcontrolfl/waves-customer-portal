@@ -8,6 +8,7 @@ import {
   glassCtaMicroForKeys,
   glassRowInclusions,
   glassServiceSlug,
+  withTreeShrubPalmBullet,
 } from '../lib/estimate-glass-copy';
 import { commercialTermRows, proposalHasAuthoredTerms } from '../lib/proposal-sections';
 import { formatLineBasis, showsLineBasis } from '@proposal-bid';
@@ -228,10 +229,25 @@ function inclusionVisitsForLine(item, isSynthesized, data) {
   return FREQUENCY_VISITS[item.frequency] || null;
 }
 
+// The palms the shrub price includes. The server stamps one count
+// (stampTreeShrubPalmCount) on every Tree & Shrub row, plan combinations
+// included, or on the frequency itself when a shrub card has no rows.
+function pricedPalmCount(data) {
+  const pricing = data?.pricing || {};
+  const frequencies = [pricing, ...(pricing.services || [])]
+    .flatMap((group) => (group?.frequencies || []).map((freq) => ({ service: group.key || freq?.serviceCategory, ...freq })));
+  const holders = [...frequencies, ...(pricing.serviceCadenceCombos || [])]
+    .flatMap((holder) => [...(holder?.perServiceTreatments || []), holder]);
+  return holders.find((holder) => Number.isInteger(holder?.palmCount) && holder.palmCount > 0
+    && glassServiceSlug(holder.service || holder.label) === 'tree_shrub')?.palmCount ?? null;
+}
+
 function inclusionItemsForRecurringLine(slug, item, isSynthesized, data, rowScope) {
   const visits = inclusionVisitsForLine(item, isSynthesized, data);
-  const items = proposalInclusions(glassRowInclusions(slug, visits, false), rowScope);
-  if (!items) return null;
+  const stack = proposalInclusions(glassRowInclusions(slug, visits, false), rowScope);
+  if (!stack) return null;
+  // An authored proposal's line may cover other work, so only our own priced line names its palms.
+  const items = slug === 'tree_shrub' && isSynthesized ? withTreeShrubPalmBullet(stack, pricedPalmCount(data)) : stack;
   if (isSynthesized && item.frequency === 'monthly' && !visits) {
     const filtered = items.filter((line) => !/^Protected \d+× a year\b/.test(line));
     return filtered.length ? filtered : null;

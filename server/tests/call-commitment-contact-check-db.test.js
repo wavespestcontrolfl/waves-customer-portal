@@ -9,6 +9,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 
 const { dispatchWithFallback } = require('../services/llm/call');
+const { withoutIds } = require('./helpers/without-ids');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -227,7 +228,7 @@ maybeDescribe('model-judged close of "other" promises (live Postgres)', () => {
       say(w, fulfilledBy(`sms:${id}`, 'the warranty covers the retreatment'));
       await run();
       const [, payload] = asked(w)[0];
-      expect(payload.text).not.toMatch(/4111/);
+      expect(withoutIds(payload.text)).not.toMatch(/4111/);
       expect((await row(w.commitment.id)).status).toBe('fulfilled');
     });
   });

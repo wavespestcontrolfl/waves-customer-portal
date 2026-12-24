@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
@@ -12,6 +13,7 @@ import {
   Star,
   UserCheck,
 } from "lucide-react";
+import ActionSlider from "../../components/admin/ActionSlider";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import useIsMobile from "../../hooks/useIsMobile";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -176,7 +178,7 @@ function BreakdownBar({ star, count, max }) {
       </span>{" "}
       <Star size={14} className="fill-current text-warn-fg" />{" "}
       <progress
-        className="h-2 flex-1 accent-zinc-900"
+        className="h-2 flex-1 accent-[color:var(--waves-ocean)]"
         value={pct}
         max="100"
         aria-label={`${star} star reviews`}
@@ -232,7 +234,7 @@ function LocationCard({ loc, breakdown, onRequestReview }) {
             target="_blank"
             rel="noopener noreferrer"
             className={buttonStyles({
-              variant: "secondary",
+              variant: "primary",
               density: "comfortable",
             })}
           >
@@ -312,7 +314,6 @@ function ConfirmActionDialog({
   open,
   title,
   confirmLabel,
-  confirmVariant = "primary",
   busy = false,
   busyLabel = "Working...",
   disabled = false,
@@ -340,7 +341,7 @@ function ConfirmActionDialog({
         <Button
           onClick={onConfirm}
           disabled={busy || disabled}
-          variant={confirmVariant}
+          variant="primary"
         >
           {busy ? busyLabel : confirmLabel}
         </Button>
@@ -425,31 +426,25 @@ function ReviewAutoReplyPanel({
             the current review and edit it before posting.
           </div>
         )}
-        <Button onClick={onUseDraft} className="mt-[8px]">
-          Use Draft
-        </Button>{" "}
-        {showAutoActions && (
-          <>
-            <Button
-              onClick={onRequestPostNow}
-              disabled={postNowDisabled}
-              title={postNowTitle}
-              variant="primary"
-              className="mt-[8px] ml-[8px]"
-            >
-              {postNowLabel}
-            </Button>{" "}
-            <Button
-              onClick={onSkipAuto}
-              disabled={autoBusy}
-              title="Take this review out of the automatic reply pipeline"
-              variant="ghost"
-              className="mt-[8px] ml-[4px]"
-            >
-              Skip auto
-            </Button>
-          </>
-        )}
+        <ActionSlider
+          label="Draft actions"
+          className="mt-[8px]"
+          actions={[
+            { key: "use", label: "Use Draft", onClick: onUseDraft },
+            showAutoActions && {
+              key: "post", label: postNowLabel, title: postNowTitle,
+              onClick: onRequestPostNow, disabled: postNowDisabled,
+            },
+            showAutoActions && {
+              key: "skip",
+              label: "Skip auto",
+              quiet: true,
+              onClick: onSkipAuto,
+              disabled: autoBusy,
+              title: "Take this review out of the automatic reply pipeline",
+            },
+          ]}
+        />
       </Card>
     );
   }
@@ -466,19 +461,24 @@ function ReviewAutoReplyPanel({
           {autoReply.draft}
         </Card>
       )}
-      {autoReplyStatusNote(autoReply)}{" "}
-      <Button
-        onClick={onRequestPostNow}
-        disabled={postNowDisabled}
-        title={postNowTitle}
-        variant="primary"
-      >
-        {postNowLabel}
-      </Button>{" "}
-      ·{" "}
-      <Button onClick={onSkipAuto} disabled={autoBusy} variant="ghost">
-        Skip auto
-      </Button>
+      {autoReplyStatusNote(autoReply)}
+      <ActionSlider
+        label="Automatic reply actions"
+        className="mt-[8px]"
+        actions={[
+          {
+            key: "post", label: postNowLabel, title: postNowTitle,
+            onClick: onRequestPostNow, disabled: postNowDisabled,
+          },
+          {
+            key: "skip",
+            label: "Skip auto",
+            quiet: true,
+            onClick: onSkipAuto,
+            disabled: autoBusy,
+          },
+        ]}
+      />
     </div>
   );
 }
@@ -837,7 +837,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
               {review.reply}
             </div>{" "}
             {!review.missingSince && (
-              <div className="flex gap-[8px]">
+              <div className="flex gap-[8px] u-mobile-slider">
                 {" "}
                 <Button
                   onClick={() => {
@@ -889,7 +889,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
               rows={3}
               className="w-full resize-y box-border"
             />{" "}
-            <div className="flex gap-[8px] mt-[8px]">
+            <div className="flex gap-[8px] mt-[8px] u-mobile-slider">
               {" "}
               <Button
                 onClick={handleSubmit}
@@ -950,7 +950,6 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
             }}
             disabled={dismissBusy || autoBusy}
             variant="ghost"
-            className="opacity-[0.6]"
           >
             {dismissBusy ? "Dismissing..." : "Dismiss"}
           </Button>{" "}
@@ -979,7 +978,6 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
         open={confirmDismissOpen}
         title="Dismiss this review?"
         confirmLabel="Dismiss Review"
-        confirmVariant="danger"
         busy={dismissBusy}
         busyLabel="Dismissing..."
         onCancel={() => setConfirmDismissOpen(false)}
@@ -1006,9 +1004,9 @@ function ReviewFilters({ search, onSearch, onUnpin, filters }) {
   ));
   if (!mobile) return (
     <>
-      {controls}
       <SearchInput aria-label="Search reviews" value={search}
         onChange={(event) => changeSearch(event.target.value)} className="flex-[1_1_180px] min-w-[160px]" />
+      {controls}
     </>
   );
   return (
@@ -1667,7 +1665,7 @@ function ReviewIncentivesPanel() {
         </div>
         <div className="flex gap-[8px] items-center flex-wrap">
           <ReviewSelect
-            value={days}
+            label="Time window" value={days}
             onChange={setDays}
             options={[
               {

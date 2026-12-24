@@ -12,6 +12,7 @@ const { drawFieldMasthead, drawFieldFooter } = require('./pdf/field-pdf');
 const { PDF_COLORS: ink, PDF_TYPE } = require('./pdf/pdf-tokens');
 
 const { labelSections, searchAliases, referenceFor, catalogLabel, archivedReference } = require('./protocol-product-documents');
+const { asInstruction } = require('../config/protocol-step-instructions');
 
 const columns = ['id', 'service_key', 'name', 'category'];
 // These catalog identities still use the name rules on the job card. Never
@@ -188,7 +189,8 @@ async function loadFieldServiceDetail(db, protocols, serviceId, options) {
   // A product may appear once per application method. List its documents once.
   const products = service.procedureOnly ? [] : await productSources(db, uniqueSources(sources), Boolean(guide), options.labelCheck);
   const body = { service, products, grass: service.isLawn ? program.name : null,
-    effectiveDate: step.effective_date || program.effective_date || null, primaryLines: lines(step.primary), secondaryLines: lines(step.secondary),
+    effectiveDate: step.effective_date || program.effective_date || null, primaryLines: lines(step.primary).map(asInstruction),
+    secondaryLines: lines(step.secondary).map(asInstruction),
     safetyRules: (program.safety_rules || []).map(clean).filter(Boolean), mainGoal: clean(step.main_goal),
     notes: [...lines(step.notes), ...(program.notes || []).map(clean).filter(Boolean)] };
   // The revision is the SOP's own wording. The quoted label directions come and go with EPA's answer, so they are not part of it.

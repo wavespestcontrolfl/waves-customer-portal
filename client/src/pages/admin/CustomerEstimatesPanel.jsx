@@ -30,6 +30,7 @@ import {
   buttonStyles,
   cn,
 } from "../../components/ui";
+import { TierMark } from "../../components/admin/TierShield";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDate } from "../../lib/timezone";
 import { GmailMark, SourceMark } from "../../components/admin/brandMarks";
@@ -190,6 +191,7 @@ export default function CustomerEstimatesPanel({
 
   return (
     <Sheet
+      swipeToClose
       open
       onClose={onClose}
       width="sm"
@@ -199,7 +201,6 @@ export default function CustomerEstimatesPanel({
     >
       {dialog}
       <SheetHeader className="gap-2 px-3 py-2.5">
-        {" "}
         <Button
           type="button"
           variant="ghost"
@@ -318,9 +319,7 @@ export default function CustomerEstimatesPanel({
                 </div>
               )}
               <div className="flex items-center gap-1.5 pt-2 flex-wrap">
-                {c.waveguard_tier && (
-                  <Badge tone="neutral">{c.waveguard_tier}</Badge>
-                )}
+                <TierMark tier={c.waveguard_tier} />
                 {c.property_type === "commercial" ||
                 c.property_type === "business" ? (
                   <Badge tone="neutral">Commercial</Badge>
@@ -552,11 +551,7 @@ function EstimateHistoryRow({ estimate: e, onDeleted }) {
         <div className="flex items-center gap-2 flex-wrap">
           <Badge tone={tone}>{label}</Badge>
           {e.archived_at && <Badge tone="neutral">Archived</Badge>}
-          {e.waveguard_tier && (
-            <span className="text-ui-body text-ink-secondary">
-              {e.waveguard_tier}
-            </span>
-          )}
+          <TierMark tier={e.waveguard_tier} />
           <span className="text-ui-body text-ink-tertiary">
             {timeAgo(anchorDate)}
           </span>

@@ -47,14 +47,22 @@ function SentNote({ messages }) {
 // Got it covers only the answers named here, so one that lands meanwhile still waits.
 const markDone = (answers) => Promise.all(answers.map((answer) => adminFetch(`/tech/office-chat/${answer.id}/got-it`, { method: "POST" })));
 
-// What the office said, each under the question it is for. Answers in a row to one question name it once.
+// What each thing the office said is about: the question an answer is for, or a message the office started (no question).
+// Several in a row about the same thing name it once.
+function headingFor(waiting, i, messages) {
+  const { replyToId } = waiting[i];
+  if (i > 0 && waiting[i - 1].replyToId === replyToId) return null;
+  if (!replyToId) return "Message from the office";
+  const asked = messages.find((message) => message.id === replyToId);
+  return asked ? `You asked: ${asked.body || "Photo"}` : null;
+}
+
+// What the office said and the technician has not marked Done.
 function OfficeAnswers({ chat, sending, onDone }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const { messages, waiting, load } = chat;
   if (!waiting.length) return null;
-  const questions = new Map(messages.map((message) => [message.id, message]));
-  const askedFor = (answer, i) => (waiting[i - 1]?.replyToId === answer.replyToId ? null : questions.get(answer.replyToId));
   const done = async () => {
     setBusy(true);
     setError("");
@@ -69,12 +77,12 @@ function OfficeAnswers({ chat, sending, onDone }) {
     }
   };
   return (
-    <section aria-label="Office answered">
+    <section aria-label="From the office">
       {waiting.map((answer, i) => {
-        const asked = askedFor(answer, i);
+        const heading = headingFor(waiting, i, messages);
         return (
           <div key={answer.id}>
-            {asked && <p className="tf-muted">You asked: {asked.body || "Photo"}</p>}
+            {heading && <p className="tf-muted">{heading}</p>}
             {answer.body && <p className="tf-ask-words">{answer.body}</p>}
             <StaffChatPhotos photos={answer.photos} />
           </div>

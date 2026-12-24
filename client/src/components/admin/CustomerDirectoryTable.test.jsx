@@ -9,7 +9,7 @@ const openSms = vi.hoisted(() => vi.fn());
 vi.mock("./customer360/CustomerSmsPanel", async (original) => ({ ...(await original()), useCustomerSms: () => openSms }));
 const callLink = vi.hoisted(() => vi.fn());
 vi.mock("./CallBridgeLink", () => ({
-  default: ({ children, phone, customerName, customerIdHint, styledButton, stopPropagation, ...rest }) => (
+  default: ({ children, phone, customerName, customerIdHint, styledButton, stopPropagation, ...rest }) => phone && (
     <button type="button" onClick={(event) => { if (stopPropagation) event.stopPropagation(); callLink({ phone, customerName, customerIdHint }); }} {...rest}>{children}</button>
   ),
 }));
@@ -18,29 +18,29 @@ afterEach(() => { cleanup(); openSms.mockReset(); callLink.mockReset(); });
 
 function directory() {
   const customer = { id: "fixture-a", firstName: "Avery", lastName: "Sample" };
-  const onDelete = vi.fn();
+  const onOpen = vi.fn();
   render(
     <main tabIndex={-1}>
       <button type="button">Outside</button>
-      <CustomerDirectoryTable customers={[customer]} canEdit onDelete={onDelete} />
+      <CustomerDirectoryTable customers={[customer]} canEdit onOpen={onOpen} />
     </main>,
   );
   const trigger = screen.getByLabelText("Actions for Avery Sample");
   const menu = trigger.closest("details");
   menu.open = true;
-  return { customer, onDelete, trigger, menu };
+  return { customer, onOpen, trigger, menu };
 }
 
 it("keeps a WebKit pointer action available when its containing main receives focus", () => {
-  const { customer, onDelete, trigger, menu } = directory();
-  const action = screen.getByRole("button", { name: "Delete customer" });
+  const { customer, onOpen, trigger, menu } = directory();
+  const action = screen.getByRole("button", { name: "Open profile" });
   fireEvent.pointerDown(action);
   screen.getByRole("main").focus();
   expect(menu.open).toBe(true);
   fireEvent.pointerUp(action);
   fireEvent.click(action);
-  expect(onDelete).toHaveBeenCalledTimes(1);
-  expect(onDelete).toHaveBeenCalledWith(customer.id, "Avery Sample");
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(onOpen).toHaveBeenCalledWith(customer.id);
   expect(menu.open).toBe(false);
   expect(trigger).toHaveFocus();
 });
@@ -49,28 +49,38 @@ it("keeps an iOS Safari tap available when main receives focus after the pointer
   // iOS order: pointerdown → pointerup → compat mousedown focuses <main>
   // (focusin) → click. The menu must survive that focusin or the click
   // lands on nothing.
-  const { customer, onDelete, trigger, menu } = directory();
-  const action = screen.getByRole("button", { name: "Delete customer" });
+  const { customer, onOpen, trigger, menu } = directory();
+  const action = screen.getByRole("button", { name: "Open profile" });
   fireEvent.pointerDown(action);
   fireEvent.pointerUp(action);
   screen.getByRole("main").focus();
   expect(menu.open).toBe(true);
   fireEvent.click(action);
-  expect(onDelete).toHaveBeenCalledTimes(1);
-  expect(onDelete).toHaveBeenCalledWith(customer.id, "Avery Sample");
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(onOpen).toHaveBeenCalledWith(customer.id);
   expect(menu.open).toBe(false);
   expect(trigger).toHaveFocus();
 });
 
-it("shows no actions menu when a row has no action to offer", () => {
-  render(<CustomerDirectoryTable customers={[{ id: "fixture-b", firstName: "Blake", lastName: "Sample" }]} onOpen={vi.fn()} />);
-  expect(screen.getByRole("button", { name: "Open Blake Sample customer profile" })).toBeInTheDocument();
-  expect(screen.queryByLabelText("Actions for Blake Sample")).not.toBeInTheDocument();
+const menuLabels = (name) => [...screen.getByLabelText(`Actions for ${name}`).closest("details").querySelectorAll(".ui-menu-action")].map((item) => item.textContent);
+
+it("offers Call, Message, Email and Open profile, never a delete, and leaves out what has no phone or email", () => {
+  const full = { id: "fixture-full", firstName: "Blake", lastName: "Sample", phone: "+15555550103", email: "blake@example.com" };
+  const bare = { id: "fixture-bare", firstName: "Casey", lastName: "Sample" };
+  const onEmail = vi.fn();
+  const office = render(<CustomerDirectoryTable customers={[full, bare]} canEdit onOpen={vi.fn()} onEmail={onEmail} />);
+  expect(menuLabels("Blake Sample")).toEqual(["Call Blake", "Message Blake", "Email Blake", "Open profile"]);
+  expect(menuLabels("Casey Sample")).toEqual(["Open profile"]);
+  fireEvent.click(screen.getByRole("button", { name: "Email Blake Sample" }));
+  expect(onEmail).toHaveBeenCalledWith("blake@example.com");
+  office.unmount();
+  render(<CustomerDirectoryTable customers={[full]} onOpen={vi.fn()} onEmail={onEmail} />);
+  expect(menuLabels("Blake Sample")).toEqual(["Message Blake", "Open profile"]);
 });
 
 it("still dismisses on an outside pointer or keyboard focus change after a pointer action", () => {
   const { menu } = directory();
-  const action = screen.getByRole("button", { name: "Delete customer" });
+  const action = screen.getByRole("button", { name: "Open profile" });
   fireEvent.pointerDown(action);
   fireEvent.pointerCancel(action);
   screen.getByRole("button", { name: "Outside" }).focus();
@@ -87,7 +97,7 @@ it("still dismisses on an outside pointer or keyboard focus change after a point
 
 it("dismisses with Escape and returns focus to the row actions trigger", () => {
   const { trigger, menu } = directory();
-  const action = screen.getByRole("button", { name: "Delete customer" });
+  const action = screen.getByRole("button", { name: "Open profile" });
   action.focus();
   fireEvent.keyDown(action, { key: "Escape" });
   expect(menu.open).toBe(false);
@@ -99,13 +109,16 @@ it("calls through the bridge with the customer's id, for the office only", () =>
   const office = render(<CustomerDirectoryTable customers={[customer]} canEdit />);
   const menu = screen.getByLabelText("Actions for Casey Sample").closest("details");
   menu.open = true;
-  fireEvent.click(screen.getByRole("button", { name: "Call Casey Sample via Waves" }));
+  const call = screen.getByRole("button", { name: "Call Casey Sample" });
+  expect(call).toHaveTextContent(/^Call Casey$/);
+  expect(screen.getByRole("button", { name: "Message Casey Sample" })).toHaveTextContent(/^Message Casey$/);
+  fireEvent.click(call);
   expect(callLink).toHaveBeenCalledWith({ phone: "+15555550101", customerName: "Casey Sample", customerIdHint: "fixture-c" });
   expect(menu.open).toBe(false);
   office.unmount();
   render(<CustomerDirectoryTable customers={[customer]} />);
-  expect(screen.queryByText("Call via Waves")).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Messages/ })).toBeInTheDocument();
+  expect(screen.queryByText("Call Casey")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Message / })).toBeInTheDocument();
 });
 
 it("omits hidden record columns and spans inline rows across the visible columns", () => {
@@ -146,13 +159,13 @@ it("opens the message panel in place and hides Messages when it cannot open", ()
   const tech = render(<CustomerDirectoryTable customers={[customer]} />);
   const menu = screen.getByLabelText("Actions for Drew Sample").closest("details");
   menu.open = true;
-  fireEvent.click(screen.getByRole("button", { name: /Messages/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Message / }));
   expect(openSms).toHaveBeenCalledWith(expect.objectContaining({ id: "fixture-d", phone: "+15555550102" }), { layout: "sheet" });
   expect(menu.open).toBe(false);
   tech.rerender(<CustomerDirectoryTable customers={[noId]} />);
-  expect(screen.queryByRole("button", { name: /Messages/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Message / })).not.toBeInTheDocument();
   tech.rerender(<CustomerDirectoryTable customers={[noId]} canEdit />);
-  expect(screen.getByRole("button", { name: /Messages/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Message / })).toBeInTheDocument();
 });
 
 it("distinguishes same-name phone results by the address and available phone ending on this page", () => {
@@ -185,13 +198,13 @@ it("distinguishes same-name phone results by the address and available phone end
 
 it("waits for a phone menu to open before building actions and preserves focus on dismissal", async () => {
   const customer = { id: "one", firstName: "Jordan", lastName: "Brooks" };
-  const onDelete = vi.fn();
-  render(<CustomerDirectoryTable compact canEdit customers={[customer]} onDelete={onDelete} />);
+  const onOpen = vi.fn();
+  render(<CustomerDirectoryTable compact canEdit customers={[customer]} onOpen={onOpen} />);
   const trigger = screen.getByLabelText("Actions for Jordan Brooks");
   expect(trigger.closest("details").querySelector(".ui-action-menu")).toBeNull();
   fireEvent.click(trigger);
-  fireEvent.click(await screen.findByRole("button", { name: "Delete customer" }));
-  expect(onDelete).toHaveBeenCalledWith("one", "Jordan Brooks");
+  fireEvent.click(await screen.findByRole("button", { name: "Open profile" }));
+  expect(onOpen).toHaveBeenCalledWith("one");
   expect(trigger.closest("details").open).toBe(false);
   expect(trigger).toHaveFocus();
 });

@@ -70,7 +70,6 @@ async function main() {
         '/tech/truck-check': { due: false },
         '/tech/line': { enabled: false },
         '/tech/staff-documents/availability': { available: false },
-        '/admin/claude-ideas/status': { enabled: false },
         '/admin/intelligence-bar/tasks': { tasks: [] },
         '/admin/intelligence-bar/waiting': { waiting: [] },
       };
@@ -102,8 +101,8 @@ async function main() {
 
     const daily = nav.getByRole('group', { name: 'Daily', exact: true });
     const manage = nav.getByRole('group', { name: 'Manage', exact: true });
-    check('Desktop Daily lists 7 one-click links with Customers active',
-      (await hrefs(daily.getByRole('link'))).join(',') === '/admin/alerts,/admin/schedule,/admin/truck,/admin/communications,/admin/pipeline?tab=leads,/admin/customers,/admin/dashboard'
+    check('Desktop Daily lists 6 one-click links with Customers active',
+      (await hrefs(daily.getByRole('link'))).join(',') === '/admin/alerts,/admin/schedule,/admin/communications,/admin/pipeline?tab=leads,/admin/customers,/admin/dashboard'
       && await daily.getByRole('link', { name: 'Customers', exact: true }).getAttribute('aria-current') === 'page');
     check('Desktop Manage lists 4 collapsed groups',
       (await manage.getByRole('button').allTextContents()).join('|') === 'Money|Field|Growth|Company'
@@ -114,7 +113,7 @@ async function main() {
       && await nav.getByRole('button', { name: 'Sales', exact: true }).count() === 0);
 
     const fieldBtn = manage.getByRole('button', { name: 'Field', exact: true });
-    const formsLink = manage.getByRole('link', { name: 'Forms', exact: true });
+    const formsLink = manage.getByRole('link', { name: 'Documents', exact: true });
     const inventory = manage.getByRole('link', { name: 'Inventory', exact: true });
     await fieldBtn.click();
     await formsLink.waitFor();
@@ -136,7 +135,7 @@ async function main() {
     check('All collapsed sidebar controls fit at 1366 by 768', await nav.evaluate(el => {
       const bounds = el.getBoundingClientRect();
       const rows = [...el.querySelectorAll('a, button')].filter(row => !row.closest('[hidden]'));
-      return rows.length === 11 && rows.every(row => {
+      return rows.length === 10 && rows.every(row => {
         const rect = row.getBoundingClientRect();
         return rect.height > 0 && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
       });
@@ -283,10 +282,10 @@ async function main() {
       && (await hrefs(system.getByRole('link'))).join(',') === '/admin/agents,/admin/settings'
       && await mobileMain.getByRole('link', { name: /^(Schedule|Messages|Quotes|Customers)$/ }).count() === 0);
     await workspaces.getByRole('button', { name: 'Field', exact: true }).click();
-    await workspaces.getByRole('link', { name: 'Forms', exact: true }).waitFor();
+    await workspaces.getByRole('link', { name: 'Documents', exact: true }).waitFor();
     check('Phone Menu Field section lists Forms, and not the technician time clock',
       await workspaces.getByRole('link', { name: 'Time clock and truck check', exact: true }).count() === 0
-      && await workspaces.getByRole('link', { name: 'Forms', exact: true }).getAttribute('href') === '/admin/projects');
+      && await workspaces.getByRole('link', { name: 'Documents', exact: true }).getAttribute('href') === '/admin/projects');
     await shot(mobile, 'mobile-directory-390');
     check('Phone has no menu button, no side menu, and no horizontal overflow',
       await mobile.getByRole('button', { name: 'Open menu' }).count() === 0
@@ -404,7 +403,7 @@ async function main() {
     await techDesktop.getByRole('heading', { name: 'Customers', exact: true }).waitFor();
     await shot(techDesktop, 'technician-desktop-1440');
     check('Technician desktop gets only permitted Daily links and Manage groups',
-      (await hrefs(techNav.getByRole('group', { name: 'Daily', exact: true }).getByRole('link'))).join(',') === '/admin/schedule,/admin/truck,/admin/communications,/admin/customers,/admin/today'
+      (await hrefs(techNav.getByRole('group', { name: 'Daily', exact: true }).getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/customers,/admin/today'
       && (await techNav.getByRole('group', { name: 'Manage', exact: true }).getByRole('button').allTextContents()).join('|') === 'Field|Company'
       && await techDesktop.getByRole('navigation', { name: 'Admin sections' }).count() === 0);
 

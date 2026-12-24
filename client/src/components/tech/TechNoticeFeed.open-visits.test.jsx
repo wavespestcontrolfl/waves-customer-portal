@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The 7 PM open-visits reminder (tech-open-visit-nudge.js → tech_open_visit_nudge)
+// The evening open-visits reminder (tech-open-visit-nudge.js → tech_open_visit_nudge)
 // renders as a kept card: headline + the server's stop lines, an X to dismiss —
 // never the 5-minute timer (it is the durable copy when the push misses).
 import '@testing-library/jest-dom/vitest';

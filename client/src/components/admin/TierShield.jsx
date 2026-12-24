@@ -1,10 +1,20 @@
 // admin-ui-standard: v1
 import { useId } from "react";
 import { WavesFace } from "../WavesIcons";
+import { Badge } from "../ui";
 
 // The WaveGuard tier as one mark, the same everywhere: the logo's shield in the tier's metal, with the Waves face
 // on it. Each metal's light edge, dark edge and ink (outline and face) are --waveguard-* in admin-waves.css.
 export const WAVEGUARD_TIERS = ["Bronze", "Silver", "Gold", "Platinum"];
+
+const tierNamed = (tier) => WAVEGUARD_TIERS.find((name) => name.toLowerCase() === String(tier || "").trim().toLowerCase());
+
+// A customer's plan wherever a row or card shows it: the shield for a WaveGuard tier, the word for any other plan.
+export function TierMark({ tier, size = 24 }) {
+  if (!tier) return null;
+  const named = tierNamed(tier);
+  return named ? <TierShield tier={named} size={size} /> : <Badge tone="neutral">{tier}</Badge>;
+}
 
 export default function TierShield({ tier, size = 34 }) {
   const gradient = useId();

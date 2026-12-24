@@ -1,8 +1,6 @@
 'use strict';
 
 // Centralized technician-role response sanitizer (no-op for admin requests).
-const { etDateString } = require('../utils/datetime-et');
-const { dateOnly } = require('./visit-groups');
 const { invoiceAmountDue } = require('./invoice-helpers');
 const {
   isTechnicianRequest, technicianMayReadVisitAccessCodes, redactFreeTextAccessCodes,
@@ -12,7 +10,7 @@ const OWNER_ONLY_DISPATCH_JOB_KEYS = ['estimated_revenue', 'job_score', 'score',
 const TECH_SAFE_INVOICE_KEYS = ['id', 'customer_id', 'scheduled_service_id', 'invoice_number', 'title', 'status', 'service_date', 'due_date', 'paid_at', 'created_at', 'updated_at', 'payment_method'];
 const TECH_SAFE_CUSTOMER_KEYS = ['first_name', 'last_name', 'phone', 'email'];
 const TECH_SAFE_VISIT_CUSTOMER_KEYS = [...TECH_SAFE_CUSTOMER_KEYS, 'address_line1', 'city', 'state', 'zip'];
-const TECH_STRIP_SCHEDULE_KEYS = ['monthlyRate', 'leadScore', 'primaryLinePrice', 'prepaidAmount', 'prepaidMethod', 'prepaidAt', 'payerId', 'poNumber', 'selfPayOverride'];
+const OFFICE_ONLY_SCHEDULE_KEYS = ['leadScore', 'payerId', 'poNumber', 'selfPayOverride'];
 const SETTLED_INVOICE_STATUSES = new Set(['paid', 'prepaid', 'void', 'refunded', 'canceled', 'cancelled']);
 
 function pickAllowedFields(source, keys) {
@@ -29,14 +27,6 @@ function sanitizeTechDispatchJob(req, job, row, knownCodes = null, { failClosedN
     rest.notes = failClosedNotes ? '' : (redactFreeTextAccessCodes(rest.notes, knownCodes) || '');
   }
   return rest;
-}
-
-function sanitizeTechServiceDropdownGroups(req, groups) {
-  if (!isTechnicianRequest(req) || !Array.isArray(groups)) return groups;
-  return groups.map((group) => ({
-    ...group,
-    items: (group.items || []).map(({ priceMin, priceMax, base_price, ...rest }) => rest),
-  }));
 }
 
 function stripTokenFields(obj) {
@@ -68,33 +58,11 @@ function completionInvoiceTokenForActor(invoice, actor) {
   return invoice.token || null;
 }
 
-function sanitizeTechScheduleRow(row, today, stripNonTodayEstimatedPrice) {
-  const isToday = dateOnly(row.scheduledDate) === today;
-  const prepaid = Math.max(0, Number(row.prepaidAmount) || 0);
-  if (isToday && prepaid > 0) row.checkoutPrepaidCredit = Math.round(prepaid * 100) / 100;
-  else delete row.checkoutPrepaidCredit;
-  const rowPrice = Number(row.estimatedPrice);
-  if (prepaid > 0 && Number.isFinite(rowPrice) && rowPrice > 0 && prepaid >= rowPrice) row.prepaidCovered = true;
-  else delete row.prepaidCovered;
-  if (Number(row.primaryLinePrice) > 0) row.hasAuthoritativePrimaryPrice = true;
-  if (stripNonTodayEstimatedPrice && !isToday) delete row.estimatedPrice;
-  for (const key of TECH_STRIP_SCHEDULE_KEYS) delete row[key];
-  if (row.billingLane) {
-    delete row.billingLane.monthlyRate;
-    if (row.billingLane.prediction) {
-      const { breakdown: _b, ...safePred } = row.billingLane.prediction;
-      row.billingLane = {
-        ...row.billingLane,
-        prediction: isToday ? safePred : { ...safePred, amount: null, grossAmount: null },
-      };
-    }
-  }
-}
-
-function sanitizeTechScheduleRows(req, rows, { stripNonTodayEstimatedPrice = false } = {}) {
+// A technician sees every price on their visits (owner 2026-12-23): the visit, its add-ons and discounts, the plan rate
+// and what is prepaid. The lead score and who else pays the bill stay with the office.
+function sanitizeTechScheduleRows(req, rows) {
   if (!isTechnicianRequest(req) || !Array.isArray(rows)) return;
-  const today = etDateString();
-  for (const row of rows) sanitizeTechScheduleRow(row, today, stripNonTodayEstimatedPrice);
+  for (const row of rows) for (const key of OFFICE_ONLY_SCHEDULE_KEYS) delete row[key];
 }
 
 function techBalanceDue(invoice) {
@@ -123,6 +91,6 @@ function sanitizeTechVisitCloseoutInvoice(req, invoice) {
 
 module.exports = {
   OWNER_ONLY_DISPATCH_JOB_KEYS, TECH_SAFE_INVOICE_KEYS, TECH_SAFE_CUSTOMER_KEYS, TECH_SAFE_VISIT_CUSTOMER_KEYS,
-  sanitizeTechDispatchJob, sanitizeTechServiceDropdownGroups, sanitizeTechCompletionPayload,
+  sanitizeTechDispatchJob, sanitizeTechCompletionPayload,
   completionInvoiceTokenForActor, sanitizeTechScheduleRows, sanitizeTechInvoicePayload, sanitizeTechVisitCloseoutInvoice,
 };

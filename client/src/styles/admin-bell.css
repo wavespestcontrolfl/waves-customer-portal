@@ -520,39 +520,6 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-tokens {
   scroll-padding-bottom: 84px;
 }
 
-.admin-bell-claude-box {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
-}
-
-.admin-bell-claude-label {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--bell-text);
-}
-
-.admin-bell-claude-input {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--bell-border-strong);
-  background: var(--bell-bg);
-  color: var(--bell-text);
-  font-size: 16px;
-  line-height: 1.4;
-  font-family: inherit;
-  resize: vertical;
-}
-
-.admin-bell-claude-hint {
-  font-size: 14px;
-  color: var(--bell-muted);
-  line-height: 1.4;
-}
-
 .admin-bell-voicemail {
   margin-top: 8px;
 }

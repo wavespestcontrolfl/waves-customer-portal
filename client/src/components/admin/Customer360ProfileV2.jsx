@@ -5384,7 +5384,8 @@ function CustomerPaymentHistory({ payments, setRefundPayment }) {
                 </CardLabel>
               </div>
             </div>
-            {p.processor === "stripe" &&
+            {setRefundPayment &&
+              p.processor === "stripe" &&
               p.status === "paid" &&
               !refundState.full &&
               refundState.remainingCents > 0 && (
@@ -5403,23 +5404,53 @@ function CustomerPaymentHistory({ payments, setRefundPayment }) {
 }
 
 // One invoice: when, its number, how much. Only one that is not simply paid says more.
-function InvoiceRow({ inv, customerId }) {
+function InvoiceRowFacts({ inv }) {
   const paid = inv.status === "paid";
   const alert = invoiceStatusTone(inv) === "alert";
   // Payments and account credit both lower what is owed.
   const partLeft = !paid && Number(inv.amount_due) > 0 && Number(inv.amount_due) !== Number(inv.total ?? inv.amount_due);
   return (
-    <AdminLink className="c360-invoice-row u-focus-ring flex min-h-[56px] items-center justify-between gap-3 py-2 !no-underline" href={`/admin/invoices?customerId=${encodeURIComponent(customerId)}&invoice=${encodeURIComponent(inv.id)}`}>
+    <>
       <span className="min-w-0">
         <span className="block text-16 font-medium text-ink-primary">{fmtDate(inv.created_at || inv.invoice_date)}</span>
         <span className="block text-14 text-ink-secondary">#{inv.invoice_number || inv.id.slice(0, 8)}</span>
       </span>
-      <span className="text-right">
+      <span className="ml-auto text-right">
         <span className="block text-16 u-nums text-ink-primary">{fmtCurrency(inv.total ?? inv.amount_due)}</span>
         {!paid && <span className={cn("block text-14", alert ? "text-alert-fg" : "text-ink-secondary")}>{statusLabel(inv.status)}</span>}
         {partLeft && <span className="block text-14 u-nums text-ink-secondary">{fmtCurrency(inv.amount_due)} left</span>}
       </span>
+    </>
+  );
+}
+
+function InvoiceRow({ inv, customerId }) {
+  return (
+    <AdminLink className="c360-invoice-row u-focus-ring flex min-h-[56px] items-center justify-between gap-3 py-2 !no-underline" href={`/admin/invoices?customerId=${encodeURIComponent(customerId)}&invoice=${encodeURIComponent(inv.id)}`}>
+      <InvoiceRowFacts inv={inv} />
     </AdminLink>
+  );
+}
+
+// A technician has no Invoices page, so the row opens its own lines in place.
+function InvoiceLinesRow({ inv }) {
+  const totals = [["Tax", inv.tax_amount], ["Credit", -inv.credit_applied], ["Paid", -inv.amount_paid]].filter(([, amount]) => Number(amount));
+  const rows = [...inv.line_items.map((line) => [line.description, line.amount ?? line.quantity * line.unit_price]), ...totals];
+  return (
+    <details className="c360-fold">
+      <summary className="u-focus-ring py-2">
+        <InvoiceRowFacts inv={inv} />
+        <ChevronDown size={16} aria-hidden="true" />
+      </summary>
+      <div className="pb-3">
+        {rows.map(([label, amount], i) => (
+          <div key={i} className="flex justify-between gap-3 py-1 text-14">
+            <span className="min-w-0 text-ink-secondary [overflow-wrap:anywhere]">{label}</span>
+            <span className="u-nums text-ink-primary">{fmtCurrency(amount)}</span>
+          </div>
+        ))}
+      </div>
+    </details>
   );
 }
 
@@ -5427,7 +5458,7 @@ function InvoiceRow({ inv, customerId }) {
 function BillingFacts({ c }) {
   const rows = [
     ["Monthly rate", c.billingMode === "monthly_membership" && fmtCurrency(c.monthlyRate)],
-    ["Lifetime revenue", fmtCurrency(c.lifetimeRevenue)],
+    ["Lifetime revenue", c.lifetimeRevenue !== undefined && fmtCurrency(c.lifetimeRevenue)],
   ].filter(([, value]) => value);
   return (
     <div className="mb-4 divide-y divide-zinc-200">
@@ -5437,6 +5468,38 @@ function BillingFacts({ c }) {
           <span className="u-nums text-ink-primary">{value}</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+function InvoiceList({ children }) {
+  if (!children.length) return <div className="text-14 text-ink-secondary mb-4">No invoices</div>;
+  return <div className="mb-3 divide-y divide-zinc-200">{children}</div>;
+}
+
+function CustomerBalance({ owed, overdue }) {
+  return (
+    <div className="mb-6 flex items-baseline justify-between gap-3">
+      <SectionTitle className="mb-0">Balance</SectionTitle>
+      <div className="text-right">
+        <strong className="text-18 u-nums text-ink-primary">{owed === null ? "Unverified" : fmtCurrency(owed)}</strong>
+        {overdue > 0 && <div className="text-14 u-nums text-alert-fg">{fmtCurrency(overdue)} overdue</div>}
+      </div>
+    </div>
+  );
+}
+
+// The office's tab without the office's controls (owner 2026-12-23). Only who handles billing may refund.
+function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPayment }) {
+  const mayRefund = useCanHandleBilling();
+  return (
+    <div className="c360-billing-content">
+      {balance}
+      {plans}
+      <SectionTitle>Invoices</SectionTitle>
+      <InvoiceList>{invoices.map((inv) => <InvoiceLinesRow key={inv.id} inv={inv} />)}</InvoiceList>
+      <CustomerPaymentHistory payments={payments} setRefundPayment={mayRefund && setRefundPayment} />
+      <BillingFacts c={c} />
     </div>
   );
 }
@@ -5462,34 +5525,27 @@ function CustomerProfileBilling({
   onRefresh,
   reloadCustomer,
 }) {
-  // Whoever sees this tab may refund; a technician who handles billing sees nothing else on it.
-  const paymentHistory = <CustomerPaymentHistory payments={payments} setRefundPayment={setRefundPayment} />;
-  if (!isAdmin) return paymentHistory;
+  const plans = (displayedAnnualPrepayTerm || data.prepaidPlans?.length > 0) && billingSummary;
+  if (!isAdmin) {
+    return (
+      <TechnicianBilling
+        c={c}
+        balance={<CustomerBalance owed={balanceOwed} overdue={overdueBalance} />}
+        plans={plans}
+        invoices={invoices}
+        payments={payments}
+        setRefundPayment={setRefundPayment}
+      />
+    );
+  }
   return (
     <div className="c360-billing-content">
-      {" "}
-      <div className="mb-6 flex items-baseline justify-between gap-3">
-        <SectionTitle className="mb-0">Balance</SectionTitle>
-        <div className="text-right">
-          <strong className="text-18 u-nums text-ink-primary">{balanceOwed === null ? "Unverified" : fmtCurrency(balanceOwed)}</strong>
-          {overdueBalance > 0 && <div className="text-14 u-nums text-alert-fg">{fmtCurrency(overdueBalance)} overdue</div>}
-        </div>
-      </div>
-      {(c.servicePausedAt ||
-        displayedAnnualPrepayTerm ||
-        data.prepaidPlans?.length > 0 ||
-        collectionHold.showsNotice) &&
-        billingSummary}
+      <CustomerBalance owed={balanceOwed} overdue={overdueBalance} />
+      {plans || ((c.servicePausedAt || collectionHold.showsNotice) && billingSummary)}
       <div className="c360-invoices-heading">
         <SectionTitle>Invoices</SectionTitle>
       </div>
-      {invoices.length > 0 ? (
-        <div className="mb-3 divide-y divide-zinc-200">
-          {invoices.map((inv) => <InvoiceRow key={inv.id} inv={inv} customerId={c.id} />)}
-        </div>
-      ) : (
-        <div className="text-14 text-ink-secondary mb-4">No invoices</div>
-      )}
+      <InvoiceList>{invoices.map((inv) => <InvoiceRow key={inv.id} inv={inv} customerId={c.id} />)}</InvoiceList>
       <AdminLink
         className={buttonStyles({ className: "mb-6 w-full !no-underline sm:w-auto" })}
         aria-label="All invoices"
@@ -5497,7 +5553,7 @@ function CustomerProfileBilling({
       >
         All
       </AdminLink>
-      {paymentHistory}
+      <CustomerPaymentHistory payments={payments} setRefundPayment={setRefundPayment} />
       {cards.length > 0 && (
         <div className="mt-4">
           {" "}
@@ -7752,17 +7808,6 @@ function CustomerBillingSummary({
   data,
   invoices,
 }) {
-  // The server strips balance, cards, payments and prepay terms from a technician's copy; showing the empty
-  // arrays would state "No card on file" and "No transactions yet" as facts.
-  if (!isAdmin)
-    return (
-      <div className="c360-overview-billing">
-        <SectionTitle>Billing</SectionTitle>
-        <p className="text-14 text-ink-secondary mb-3">
-          Not shown to technicians. The visit card shows any balance due.
-        </p>
-      </div>
-    );
   return (
     <div className="c360-overview-billing">
       {" "}
@@ -9694,7 +9739,7 @@ export default function Customer360ProfileV2({
   const customerIdRef = useRef(customerId);
   customerIdRef.current = customerId;
   const isAdmin = useIsStaffAdmin();
-  const workspaceSections = customerSectionsFor({ isAdmin, canBill: useCanHandleBilling() });
+  const workspaceSections = customerSectionsFor(isAdmin);
   // B10: read the dispute hold ONCE per customer; the billing summary shows
   // it (with Release) and every manual charge control shows it beside itself.
   const collectionHold = useCollectionHold(customerId, isAdmin);

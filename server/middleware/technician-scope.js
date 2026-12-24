@@ -204,10 +204,11 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/(log|unread-count|link-library|agent-draft)$/ },
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(sms|attach|messages\/read|send-prep|send-howto|send-welcome|rewrite-sms|ai-draft|name-check)$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/blocked-numbers$/ },
-  // Analyze photos a customer texted, and read the result (owner 2026-12-23); the router holds a technician to customers
-  // they may text and to these two routes (services/tech-photo-assessments.js).
+  // Analyze photos a customer texted, read the result (owner 2026-12-23), and send the report (owner 2026-12-24); the router holds a
+  // technician to customers they may text, to a send for their own route, and to these routes (services/tech-photo-assessments.js).
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest|tree_shrub)$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest|tree_shrub)\/[^/]+$/ },
+  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest)\/[^/]+\/send-report$/ },
   // The line a text to this number leaves from (the composer's server-chosen
   // sender); it returns one of the business's own lines, never customer data.
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/sender$/ },
@@ -268,6 +269,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // stay admin-only.
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/waveguard-forecast\/[^/]+\/restock-request$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/restock-requests$/ },
+  // Ask for something that is not listed (owner 2026-12-23). The router pins it to the signed-in technician; answering is the office's.
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/item-asks$/ },
   // Truck check (docs/tool-inventory-tracker-scope.md): a
   // technician reads their own truck's kit and records a check of it. The
   // route resolves the truck from the login (the equipment row with category
@@ -302,6 +305,7 @@ const OFFICE_MESSAGES_ALLOW_LIST = [
   { bucket: 'office-messages', methods: ['PUT'], pattern: /^\/api\/admin\/notifications\/[^/]+\/done$/ },
   // The Queue's lead follow-ups.
   { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/leads\/followup-queue$/ },
+  { bucket: 'office-messages', methods: ['POST'], pattern: /^\/api\/admin\/leads\/followup-queue\/dismiss$/ },
 ];
 
 function technicianMayReach(method, fullPath, { officeMessages = false } = {}) {

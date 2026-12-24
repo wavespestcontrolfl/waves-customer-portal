@@ -31,7 +31,7 @@ function errTag(err) {
 
 /**
  * One staff notice for a technician (GATE_SHIFT_CLOSE_REVIEW on), the same
- * routing as the 7 PM open-visit nudge (tech-open-visit-nudge.js): the owner
+ * routing as the evening open-visit nudge (tech-open-visit-nudge.js): the owner
  * gets an internal text on their own cell (technicians.phone is the office
  * line, so it goes to ADAM_PHONE); every other technician gets a Today card
  * kept until "Got it" plus a best-effort push, and no SMS, because sendSMS
@@ -62,9 +62,10 @@ async function sendStaffNotice(tech, { type, dedupeKey, headline, message, paylo
     const PushService = require('./push-notifications');
     await PushService.sendToAdminUser(tech.id, {
       title: headline,
-      body: 'Open Today for details.',
-      url: '/tech',
+      body: 'Open Waves for details.',
+      url: require('./field-links').NOTICES_URL,
       tag: dedupeKey,
+      alertRef: require('./shown-alerts').alertRef('card', inserted[0].id),
       expiresAt,
     });
   } catch (err) {
@@ -203,6 +204,15 @@ async function runTruckClockTick() {
     logger.error(`[time-tracking-cron] truck clock-out tick failed: ${errTag(err)}`);
   }
   await sendClockNotices().catch((err) => logger.error(`[time-tracking-cron] clock notices failed: ${errTag(err)}`));
+  await remindAboutOpenVisits().catch((err) => logger.error(`[time-tracking-cron] open-visit nudge failed: ${errTag(err)}`));
+}
+
+// The evening reminder waits for the truck to park, so it is asked on this tick (owner 2026-12-23). Held during staff
+// maintenance: nobody can close out then, and the day's one reminder would be used up.
+async function remindAboutOpenVisits(now = new Date()) {
+  if (isStaffMaintenanceEnabled()) return;
+  const result = await require('./tech-open-visit-nudge').runTechOpenVisitNudge({ now });
+  if (result.sent) logger.info(`[time-tracking-cron] open-visit nudge: ${JSON.stringify(result)}`);
 }
 
 /**

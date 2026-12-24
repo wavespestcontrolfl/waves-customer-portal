@@ -33,10 +33,11 @@ describeOrSkip('Leads page search', () => {
       .insert({ name: 'Lead Search Admin', role: 'admin', employment_status: 'active', auth_token_version: 1 }).returning('*');
     token = jwt.sign({ technicianId: admin.id, type: 'access', tokenVersion: 1 }, process.env.JWT_SECRET);
     await db('lead_sources').insert({ id: source, name: 'Synthetic Billboard', source_type: 'website_organic' });
-    // Every lead carries the tag as its last name, so each search below can be held to these three.
+    // Every lead carries the tag as its last name, so each search below can be held to these three. The tag and the
+    // phones hold random hex, so a searched name needs a letter past f: "ada" once matched the tag, and all three.
     const lead = (id, fields) => ({ id, last_name: tag, phone: `+1555${id.slice(0, 7)}`, status: 'new', ...fields });
     await db('leads').insert([
-      lead(ids.town, { first_name: 'Ada', city: 'Synthville', zip: '00951' }),
+      lead(ids.town, { first_name: 'Olive', city: 'Synthville', zip: '00951' }),
       lead(ids.stage, { first_name: 'Ben', status: 'estimate_sent' }),
       lead(ids.source, { first_name: 'Cy', status: 'contacted', lead_source_id: source }),
     ]);
@@ -72,7 +73,7 @@ describeOrSkip('Leads page search', () => {
   });
 
   test('the estimate builder lookup still matches names and contact details only', async () => {
-    expect((await search('ada', '&estimate_attachable=1')).ids).toEqual([ids.town]);
+    expect((await search('olive', '&estimate_attachable=1')).ids).toEqual([ids.town]);
     expect(await search('contacted', '&estimate_attachable=1')).toEqual({ ids: [], total: 0 });
   });
 });

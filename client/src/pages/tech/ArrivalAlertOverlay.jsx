@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import ActionSlider from '../../components/admin/ActionSlider';
 import { Button } from '../../components/ui/Button';
 import { Dialog, DialogBody } from '../../components/ui/Dialog';
+import arrivalAlertTitle from '../../components/schedule/arrivalAlertTitle';
 import { buildScheduleMessageTarget } from '../../components/schedule/customerMessageHref';
 import MobileAppointmentDetailSheet from '../../components/schedule/MobileAppointmentDetailSheet';
 import { findStopMember, findTrackingNoticeForVisit, isStoredVisitGroupService, resolveAlertVisitTarget, serviceWindowLabel } from './routeStops';
@@ -10,6 +11,7 @@ import { findStopMember, findTrackingNoticeForVisit, isStoredVisitGroupService, 
 function alertSummaryMeta(service, notice) {
   const p = notice?.payload || {};
   return {
+    title: arrivalAlertTitle(p),
     stage: Number(p.stage) === 2 ? 2 : 1,
     serviceType: p.service_type || service.serviceTypeDisplay || service.serviceType || service.service_type || 'Service',
     when: p.when || serviceWindowLabel(service) || '',
@@ -25,10 +27,11 @@ export function buildArrivalAlertProps({ target, isAdminRole, callBridge, onClos
   return {
     ...meta,
     callAction: callBridge.forService(service),
-    onQuickMove: () => { onClose(); onQuickMove(service, 'running_late'); },
+    // Without its own Move, the sheet's Move is used (ArrivalAlertHeader `onMoveHere`).
+    onQuickMove: onQuickMove ? () => { onClose(); onQuickMove(service, 'running_late'); } : null,
     onMessage: canMessage ? () => { onClose(); onMessage(service); } : null,
     onEnRoute: canEnRoute ? () => { onClose(); onEnRoute(service.id); } : null,
-    onOpenFullStop: () => { onClose(); onOpenFullStop(stop, service); },
+    onOpenFullStop: onOpenFullStop ? () => { onClose(); onOpenFullStop(stop, service); } : null,
     onDismissAlert: dismissNotice ? () => { dismissNotice(); onClose(); } : null,
   };
 }
@@ -142,7 +145,7 @@ export function VisitArrivalBanner({ alert, onOpenActions, onDismiss }) {
   if (!alert) return null;
   return (
     <div className="tf-alert" data-testid="visit-arrival-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-      <span>Arrival window passed</span>
+      <span>{arrivalAlertTitle(alert.notice?.payload)}</span>
       <div className={onDismiss ? 'grid w-full grid-cols-2 gap-2 md:w-auto' : 'w-full md:w-auto'}>
         <Button density="touch" className="w-full" onClick={() => onOpenActions(alert.service)}>Actions</Button>
         {onDismiss && <Button density="touch" variant="ghost" className="w-full" onClick={() => onDismiss(alert.notice.id)}>Done</Button>}

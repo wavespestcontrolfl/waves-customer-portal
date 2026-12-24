@@ -238,6 +238,21 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     cautionMessage: 'SedgeHammer+ already includes surfactant — do not add extra nonionic surfactant (13.5 g packet in 1 gal covers 1,000 sq ft).',
     unknownGrassMessage: 'SedgeHammer+ already includes surfactant — do not add extra nonionic surfactant (13.5 g packet in 1 gal covers 1,000 sq ft).',
   }),
+  // EPA 91234-75 pages 36-41: St. Augustine on sod farms only; bermuda and zoysia are injured.
+  Object.freeze({
+    key: 'torocity',
+    shortName: 'Torocity',
+    pattern: '\\btorocity\\b',
+    restrictOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia']),
+    cautionOn: Object.freeze(['bahia']),
+    restrictedMessage: 'Torocity: do not spray on Bermudagrass or Zoysiagrass (turf injury).',
+    restrictedByGrass: Object.freeze({
+      st_augustine: 'Torocity: labeled for St. Augustine on sod farms only. Do not spray on a St. Augustine lawn.',
+    }),
+    cautionMessage: 'Torocity: Bahiagrass is not on the label. Do not spray it on Bahia.',
+    bermudaPatchMessage: 'Bermudagrass patches noted: keep Torocity off them (turf injury).',
+    unknownGrassMessage: 'Check grass first: Torocity is NOT for St. Augustine, Bermudagrass, Zoysiagrass, or seashore paspalum lawns, and is spot spray only on a home lawn.',
+  }),
 ]);
 
 const BRIEF_LINES_BY_GRASS = Object.freeze({

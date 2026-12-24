@@ -7,7 +7,7 @@ const BTN_SECONDARY = 'flex-1 rounded-sm bg-white text-zinc-900 border border-ha
 const ALERT_BTN_STYLE = { boxSizing: 'border-box', minWidth: 0, minHeight: 44, padding: '10px 8px', fontSize: 15, whiteSpace: 'nowrap' };
 const BTN_SUBTLE = 'flex-1 rounded-sm bg-zinc-50 text-zinc-900 border border-hairline border-solid border-zinc-200 font-medium u-focus-ring disabled:opacity-50';
 
-function AlertBanner({ stage, serviceType, when, disabled, onDismiss }) {
+function AlertBanner({ title, stage, serviceType, when, disabled, onDismiss }) {
   const overdue = Number(stage) === 2;
   const subline = [serviceType, when].filter(Boolean).join(' · ');
   const style = {
@@ -22,7 +22,7 @@ function AlertBanner({ stage, serviceType, when, disabled, onDismiss }) {
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div style={{ fontSize: 15, fontWeight: 700, color: overdue ? '#991B1B' : '#92400E' }}>
-            Arrival window passed
+            {title}
           </div>
           {subline && <div style={{ fontSize: 14, color: overdue ? '#7F1D1D' : '#78350F', marginTop: 2, overflowWrap: 'anywhere' }}>{subline}</div>}
         </div>
@@ -75,14 +75,14 @@ function PrimaryAlertButtons({ onQuickMove, onMessage, callAction, disabled }) {
   );
 }
 
-export default function ArrivalAlertHeader({ arrivalAlert, wrapAction = null, savingNote = false }) {
+export default function ArrivalAlertHeader({ arrivalAlert, wrapAction = null, savingNote = false, canMoveHere = false, onMoveHere = null }) {
   if (!arrivalAlert) return null;
-  const { stage, serviceType, when, callAction, onQuickMove, onMessage, onEnRoute, onOpenFullStop, onDismissAlert } = arrivalAlert;
+  const { title, stage, serviceType, when, callAction, onQuickMove, onMessage, onEnRoute, onOpenFullStop, onDismissAlert } = arrivalAlert;
   const run = (fn) => (fn ? () => (wrapAction ? wrapAction(fn) : fn()) : null);
   return (
     <section data-testid="arrival-alert-sheet-header" className="mb-4 pb-4 border-b border-hairline border-solid border-zinc-200">
-      <AlertBanner stage={stage} serviceType={serviceType} when={when} disabled={savingNote} onDismiss={run(onDismissAlert)} />
-      <PrimaryAlertButtons onQuickMove={run(onQuickMove)} onMessage={run(onMessage)} callAction={callAction} disabled={savingNote} />
+      <AlertBanner title={title} stage={stage} serviceType={serviceType} when={when} disabled={savingNote} onDismiss={run(onDismissAlert)} />
+      <PrimaryAlertButtons onQuickMove={run(onQuickMove || (canMoveHere ? onMoveHere : null))} onMessage={run(onMessage)} callAction={callAction} disabled={savingNote} />
       {(onEnRoute || onOpenFullStop) && (
         <div className="flex gap-2 mt-2">
           {onEnRoute && <button type="button" disabled={savingNote} onClick={run(onEnRoute)} className={`${BTN_SECONDARY} font-medium`} style={ALERT_BTN_STYLE}>En route</button>}

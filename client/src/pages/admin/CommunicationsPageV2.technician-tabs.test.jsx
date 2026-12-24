@@ -50,11 +50,13 @@ function mount(role, entry = "/admin/communications", extra = {}) {
 const sections = () => within(screen.getByRole("navigation", { name: "Messages section" }))
   .getAllByRole("button").map((button) => button.textContent.trim());
 
+const TEXTS = "/admin/communications#tab=sms";
+
 describe("Communications tabs by role", () => {
-  it("gives a technician two direct tabs: SMS and Promises", async () => {
+  it("gives a technician two direct tabs: Texts and Promises", async () => {
     mount("technician");
     await screen.findByText("Synthetic customer text");
-    expect(sections()).toEqual(["SMS", "Promises"]);
+    expect(sections()).toEqual(["Texts", "Promises"]);
   });
 
   // Can use office messages (owner 2026-12-22): the office's tabs and actions, without what stays with an admin.
@@ -62,13 +64,13 @@ describe("Communications tabs by role", () => {
     const office = { canUseOfficeMessages: true };
     const asked = () => fetch.mock.calls.map(([url]) => String(url));
 
-    it("gets Calls, Voicemail, Portal and Queue, and Done on a thread that waits", async () => {
+    it("opens on Texts, with Calls, and Done on a thread that waits", async () => {
       const waiting = [{ ...MESSAGES[0], createdAt: new Date(Date.now() - 3600000).toISOString(), responseNeedsResponse: true }];
       const base = fetch;
       vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).includes("/communications/log") ? Promise.resolve(Response.json({ messages: waiting })) : base(url, init))));
       mount("technician", undefined, office);
       await screen.findByText("Synthetic customer text");
-      expect(sections()).toEqual(["SMS", "Calls", "Voicemail", "Portal", "Queue", "Promises"]);
+      expect(sections()).toEqual(["Texts", "Calls", "Promises"]);
       expect(screen.getByRole("button", { name: /^Mark .* done$/ })).toBeInTheDocument();
       cleanup();
       mount("technician");
@@ -76,7 +78,7 @@ describe("Communications tabs by role", () => {
       expect(screen.queryByRole("button", { name: /^Mark .* done$/ })).not.toBeInTheDocument();
     });
 
-    it("opens the call list with Call, and asks for no routing, pipeline or processing", async () => {
+    it("opens the call list with Call and Text, and asks for no routing, pipeline or processing", async () => {
       const call = { id: "c1", direction: "inbound", from_phone: "+15557654321", to_phone: line, answered_by: "human", duration_seconds: 60, twilio_call_sid: "CA1",
         processing_status: "processed", created_at: "2024-01-01T12:00:00Z" };
       // What the server leaves out for a technician (tech-messages-postgres.test.js).
@@ -85,22 +87,21 @@ describe("Communications tabs by role", () => {
       const base = fetch;
       vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).includes("/ai/admin/calls") ? Promise.resolve(Response.json({ calls: [shown] })) : base(url, init))));
       mount("technician", "/admin/communications#tab=calls", office);
-      // One on the number box, one on the call itself.
-      await waitFor(() => expect(screen.getAllByRole("button", { name: "Call" })).toHaveLength(2));
-      for (const name of ["Create Lead", "Process", "Reprocess"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      expect(within(await screen.findByRole("group", { name: /^Actions for/ })).getAllByRole("button").map((button) => button.textContent)).toEqual(["Call", "Done", "Text"]);
+      for (const name of ["Lead", "Process", "Reprocess"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
       expect(screen.queryByText("Call analytics & pipeline")).not.toBeInTheDocument();
       expect(asked().some((url) => /route-calibration|call-recordings\/stats/.test(url))).toBe(false);
       cleanup();
       shown = call;
       mount("admin", "/admin/communications#tab=calls");
       expect(await screen.findByRole("button", { name: "Reprocess" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Create Lead" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Lead" })).toBeInTheDocument();
     });
 
-    it("sends a closed tab's link to SMS", async () => {
-      for (const tab of ["email", "templates", "call_routing", "triage"]) {
+    it("sends a closed tab's link, and the old Queue's and Needs you's, to Texts", async () => {
+      for (const tab of ["email", "templates", "call_routing", "triage", "queue", "need"]) {
         mount("technician", `/admin/communications#tab=${tab}`, office);
-        await screen.findByText("Synthetic customer text");
+        expect(await screen.findByRole("button", { name: "Texts", current: "page" })).toBeInTheDocument();
         cleanup();
       }
       expect(asked().some((url) => /\/admin\/(email|sms-templates|triage)/.test(url))).toBe(false);
@@ -111,11 +112,11 @@ describe("Communications tabs by role", () => {
       const base = fetch;
       const log = (messages) => vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).includes("/communications/log") ? Promise.resolve(Response.json({ messages })) : base(url, init))));
       log([{ ...row, profileClosed: true }]);
-      mount("technician", undefined, office);
+      mount("technician", TEXTS, office);
       expect(await screen.findByText("Riley Offroute")).not.toHaveAttribute("title", "Open customer profile");
       cleanup();
       log([row]);
-      mount("technician", undefined, office);
+      mount("technician", TEXTS, office);
       expect(await screen.findByText("Riley Offroute")).toHaveAttribute("title", "Open customer profile");
     });
   });
@@ -128,7 +129,7 @@ describe("Communications tabs by role", () => {
     expect(urls.some((url) => url.includes("/messages/read"))).toBe(false);
 
     // Switch to SMS, type a draft, open the emergency numbers from Quick Links and close them: the draft stays, unsent.
-    fireEvent.click(screen.getByRole("button", { name: /^SMS/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Texts" }));
     const box = await screen.findByRole("textbox", { name: "Text message" });
     fireEvent.change(box, { target: { value: "Draft stays safe" } });
     fireEvent.click(screen.getByRole("button", { name: "Quick Links" }));
@@ -154,8 +155,8 @@ describe("Communications tabs by role", () => {
 
   it("gives the office every section as one direct tab, with no More menu and no Triage", async () => {
     mount("admin");
-    await screen.findByText("Synthetic customer text");
-    expect(sections()).toEqual(["SMS", "Calls", "Voicemail", "Email", "Portal", "Queue", "Promises", "Templates", "Routing"]);
+    expect(await screen.findByRole("button", { name: "Texts", current: "page" })).toBeInTheDocument();
+    expect(sections()).toEqual(["Texts", "Calls", "Promises", "Email", "Templates", "Routing"]);
     expect(screen.queryByRole("button", { name: /^More/ })).not.toBeInTheDocument();
   });
 });

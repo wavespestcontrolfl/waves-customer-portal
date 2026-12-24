@@ -13,8 +13,9 @@ describe('Tree & Shrub Pricing v4.4', () => {
     constants.WAVEGUARD.tiers.platinum.discount = originalPlatinumDiscount;
   });
 
-  test('active customer-facing tiers are light, standard, and enhanced (9x un-retired 2026-07-23)', () => {
-    expect(Object.keys(constants.TREE_SHRUB.tiers)).toEqual(['light', 'standard', 'enhanced']);
+  test('tiers are light, standard, enhanced (9x un-retired 2026-07-23) and the office-only four_x (2026-12-22)', () => {
+    expect(Object.keys(constants.TREE_SHRUB.tiers)).toEqual(['light', 'standard', 'enhanced', 'four_x']);
+    expect(constants.TREE_SHRUB.tiers.four_x).toEqual({ label: '4x applications/yr', frequency: 4, monthlyFloor: 22, hidden: true, officeOnly: true });
     expect(constants.TREE_SHRUB.tiers.enhanced).toEqual(expect.objectContaining({ frequency: 9 }));
     expect(constants.TREE_SHRUB.tiers.premium).toBeUndefined();
     // Standard remains the mandated default + recommendation — Enhanced is
@@ -316,7 +317,7 @@ describe('Tree & Shrub Pricing v4.4', () => {
     expect(quote.frequency).toBe(4);
     expect(quote.availableTiers).toEqual(['standard', 'enhanced']);
     const withHidden = priceTreeShrub({ bedArea: 1000 }, { tier: 'light', includeHiddenTiers: true });
-    expect(withHidden.availableTiers).toEqual(['light', 'standard', 'enhanced']);
+    expect(withHidden.availableTiers).toEqual(['light', 'standard', 'enhanced', 'four_x']);
   });
 
   test('estimatedBedArea alias is normalized before turf fallback math', () => {
@@ -647,8 +648,8 @@ describe('Tree & Shrub estimator hardening', () => {
   });
 
   describe('tier lineup (9x enhanced un-retired 2026-07-23; premium stays retired)', () => {
-    test('active tier list is light, standard, enhanced', () => {
-      expect(Object.keys(constants.TREE_SHRUB.tiers).sort()).toEqual(['enhanced', 'light', 'standard']);
+    test('tier list is light, standard, enhanced, four_x', () => {
+      expect(Object.keys(constants.TREE_SHRUB.tiers).sort()).toEqual(['enhanced', 'four_x', 'light', 'standard']);
       expect(constants.TREE_SHRUB.tiers.premium).toBeUndefined();
     });
 

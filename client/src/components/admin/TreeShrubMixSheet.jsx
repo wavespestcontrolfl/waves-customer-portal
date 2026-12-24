@@ -1,10 +1,10 @@
-import { ProductPhotoById } from "../ProductPhoto";
 import React, { useState } from "react";
 import { Button, Input, UiSurface } from "../ui";
+import ProductName from "./ProductName";
 import { visitProductRates } from "../../lib/visit-product-rates";
 
 // A tree & shrub stop as orders, not rates (owner 2026-12-22: "a tech doesn't have to think. He just does"). The server
-// works out every amount (tree-shrub-dose-plan.js); the full product cards (`children`) stay one tap below.
+// works out every amount (tree-shrub-dose-plan.js). A product's name opens its sheet; `children` are the cards of a stop with no plan.
 
 const SCOOP_MAX_LB = 10; // past this the bag is quicker
 // The panel's `colors`, which hold when Today opens it outside the admin shell, where the shell's tokens do not exist.
@@ -17,13 +17,12 @@ const countText = (n) => `${Math.floor(n) || ""}${n % 1 ? "½" : ""}`;
 const scoopText = (n) => `${countText(n)} scoop${n > 1 ? "s" : ""}`;
 const inScoops = ({ lb, scoops }) => scoops > 0 && lb <= SCOOP_MAX_LB;
 
-const WITH_PHOTO = { display: "inline-flex", alignItems: "center", gap: 10 };
-
-export function Line({ label, value, productId, big = false }) {
+// One line: a name too long for it gives the whole amount the next line, never half of it.
+export function Line({ label, value, product, big = false }) {
   return (
-    <div style={{ display: "flex", justifyContent: "space-between", alignItems: productId ? "center" : "baseline", gap: 12, marginTop: 4 }}>
-      <span style={{ ...(productId && WITH_PHOTO), ...(big && { fontWeight: 500 }) }}><ProductPhotoById productId={productId} size={40} />{label}</span>
-      <span style={big ? BIG : { fontWeight: 600, textAlign: "right" }}>{value}</span>
+    <div data-line style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: product ? "center" : "baseline", columnGap: 12, marginTop: 4 }}>
+      <span style={big ? { fontWeight: 500 } : undefined}>{product ? <ProductName product={product} /> : label}</span>
+      <span style={big ? BIG : { fontWeight: 600, textAlign: "right", marginLeft: "auto" }}>{value}</span>
     </div>
   );
 }
@@ -56,7 +55,7 @@ function PutDownRow({ product, dose, plan }) {
   const palms = dose.basis === "palms";
   return (
     <Row>
-      <Line big productId={product.id} label={product.name} value={dose.lb ? amountText(dose) : ""} />
+      <Line big product={product} value={dose.lb ? amountText(dose) : ""} />
       <div style={{ ...MUTED, display: "flex", justifyContent: "space-between", gap: 12 }}>
         <span>{palms ? "Spread under the whole canopy, not at the trunk. Under 8 ft wide: half a small." : "Spread over all the beds, then water in."}</span>
         <span style={{ whiteSpace: "nowrap" }}>{poundsBeside(dose)}</span>
@@ -80,8 +79,9 @@ export function IfSeenRow({ product, dose, protocol, gallons }) {
   const warnings = [product.amountNote, ...rates.flatMap((rate) => [rate.warning, ...neverLines(rate.detail)])].filter(Boolean);
   return (
     <Row>
-      <div style={{ ...WITH_PHOTO, fontWeight: 500 }}><ProductPhotoById productId={product.id} size={40} />{condition || product.name}</div>
-      <div style={MUTED}>{condition ? product.name : product.line}</div>
+      {condition && <div style={{ fontWeight: 500 }}>{condition}</div>}
+      <ProductName product={product} />
+      {!condition && <div style={MUTED}>{product.line}</div>}
       {dose?.lb > 0 && <Line label="All the beds" value={[amountText(dose), poundsBeside(dose)].filter(Boolean).join(" · ")} />}
       {rates.map((rate, i) => (
         <div key={i}>
@@ -172,7 +172,8 @@ export function TankPicker({ tanks = [1, 4, 110], gallons, onPick, label = "Tank
 export function SoldRow({ product }) {
   return (
     <Row>
-      <div style={{ fontWeight: 500 }}>{product.source ? `${product.name} · ${product.source}` : product.name}</div>
+      <ProductName product={product} />
+      {product.source && <div style={MUTED}>{product.source}</div>}
       {[product.governed?.rate, product.governed?.sold].filter(Boolean).map((text) => <div key={text}>{text}</div>)}
       {product.amountNote && <div role="alert" style={RED}>{product.amountNote}</div>}
     </Row>
@@ -197,7 +198,6 @@ function sortProducts(card) {
 
 export default function TreeShrubMixSheet({ card, colors, request, onSaved, children }) {
   const [gallons, setGallons] = useState(4);
-  const [details, setDetails] = useState(false);
   const plan = card.treeShrubPlan;
   if (!plan) return children;
   const { putDown, sold, skip, added, ifSeen } = sortProducts(card);
@@ -212,7 +212,7 @@ export default function TreeShrubMixSheet({ card, colors, request, onSaved, chil
       )}
       {skip.length > 0 && (
         <Section title="Skip today">
-          {skip.map(({ product, dose }) => <Row key={product.id}><div style={{ fontWeight: 500 }}>{product.name}</div><div style={MUTED}>{dose.skip}</div></Row>)}
+          {skip.map(({ product, dose }) => <Row key={product.id}><ProductName product={product} /><div style={MUTED}>{dose.skip}</div></Row>)}
         </Section>
       )}
       {added.length > 0 && (
@@ -224,8 +224,6 @@ export default function TreeShrubMixSheet({ card, colors, request, onSaved, chil
         </Section>
       )}
       <PropertySizes plan={plan} serviceId={card.serviceId} request={request} onSaved={onSaved} />
-      <Button variant="ghost" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? "Hide details" : "Limits, labels, stock and other mixes"}</Button>
-      {details && children}
     </UiSurface>
   );
 }

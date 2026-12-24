@@ -6,12 +6,13 @@
  * application was used (label scenarios below). Owner ruling 2026-11-19, "A":
  * the house mix is 1.6 fl oz per 4-gal tank = 0.03%. The close-out surfaces
  * leave Taurus out of the house mix when another 0.03% application does not fit;
- * this answers that for ONE visit.
+ * this answers that for ONE visit. Navigator SC (93182-23) and Termidor SC (7969-210) are the same fipronil under other
+ * labels with the same yearly table, so all three count as one allowance (COUNTED_PRODUCTS in the shared module).
  *
  * The source is the compliance LEDGER (property_application_history), the
  * record of what was applied where and on what day:
  *   - rows that are not retracted (retracted_at IS NULL), whose product is a
- *     catalog row named Taurus SC (the close-out picker's name rule: case and
+ *     catalog row for one of those three (the close-out picker's name rule: case and
  *     spacing are ignored; a retired catalog row still counts as history);
  *   - application_date in the ET calendar year of today (the completion writers
  *     disagree on the day they record), the home being pah.property_id (frozen at completion),
@@ -42,23 +43,22 @@ const { etDateString, dateOnlyString } = require('../utils/datetime-et');
 
 // The concentration rule (the date of the 0.03% ruling, the house mix, units) lives in the shared module, so the
 // close-out warning (client lib/taurus-yearly-limit.js) reads an application as this count does.
-const { TAURUS_LOW_RATE_SINCE, taurusConcentration } = require('../../shared/taurus-concentration.cjs');
+const { TAURUS_LOW_RATE_SINCE, COUNTED_NAME_SOURCE, COUNTED_EPA_SOURCE, taurusConcentration } = require('../../shared/taurus-concentration.cjs');
 
-// The close-out picker's own identity rule (client lib/taurus-yearly-limit.js: /^taurus\s*sc\b/i on the trimmed name)
-// plus EPA Reg. No. 53883-279 so renamed catalog rows still count toward the perimeter pest label cap.
-const TAURUS_NAME_PATTERN = '^\\s*taurus\\s*sc\\M';
-const TAURUS_EPA_REG = '53883-279';
-const TAURUS_EPA_PATTERN = '(^|[^0-9])53883-279([^0-9]|$)';
-// Subterranean termite trenching / rodding / pre-slab treatments fall under the separate termite section of
+// The close-out picker's own identity rule (client lib/taurus-yearly-limit.js), by name plus EPA Reg. No. so renamed
+// catalog rows still count toward the perimeter pest label cap.
+const TAURUS_NAME_PATTERN = `${COUNTED_NAME_SOURCE}\\M`;
+const TAURUS_EPA_PATTERN = COUNTED_EPA_SOURCE;
+// Subterranean termite trenching / rodding / pre-slab / spot treatments fall under the separate termite section of
 // EPA 53883-279 and must NOT consume the home's exterior perimeter pest allowance.
 // Combined pest + termite bait monitoring visits (e.g. legacy pest_termite_bait_quarterly) and bait/inspection
 // visits still apply perimeter-pest Taurus sprays and MUST remain counted.
 const TERMITE_METHOD_PATTERN = '(trench|sub[_ -]?slab|pre[_ -]?slab|soil[_ -]?barrier|termite[_ -]?(liquid|trench))';
-const TERMITE_KEY_PATTERN = '^termite_(liquid|trench|pre|slab|sub_?slab|soil|barrier)';
-const TERMITE_SERVICE_PATTERN = '\\y(subterranean\\s+termite|termite\\s+(liquid|trench|trenching|pre[- ]?treat|pretreat|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|sub[- ]?slab)\\y';
+const TERMITE_KEY_PATTERN = '^(termite_(liquid|trench|pre|slab|sub_?slab|soil|barrier|spot|foam)|foam_(drill|recurring)$)';
+const TERMITE_SERVICE_PATTERN = '\\y(subterranean\\s+termite|liquid\\s+termite|termite\\s+(spot|foam|liquid|trench|trenching|pre[- ]?treat(ment)?|pre[- ]?slab|preslab|slab|soil|barrier)|termiticide|pre[- ]?slab|slab\\s+pre[- ]?treat(ment)?|sub[- ]?slab|drill[- ]and[- ]foam\\s+termite|recurring\\s+foam\\s+treatment)\\y';
 const NON_LIQUID_TERMITE_PATTERN = '\\y(pest|bait|monitor|monitoring|inspection|wdo|renewal|bond)\\y';
 
-// The rows that count at all (not retracted, this year, a Taurus SC product by EPA 53883-279 or name,
+// The rows that count at all (not retracted, this year, one of the counted products by EPA number or name,
 // excluding subterranean termite trenching / pre-slab applications): shared by the one-visit and the
 // batched reads so the two cannot disagree on what a perimeter Taurus application is.
 const COUNTED_ROWS_SQL = `
@@ -79,10 +79,12 @@ const COUNTED_ROWS_SQL = `
       OR (
         NOT (CONCAT_WS(' ', pah.application_method, sp.application_method) ~* 'perimeter')
         AND NOT (LOWER(COALESCE(NULLIF(ss.service_key_snapshot, ''), NULLIF(s.service_key, ''), '')) ~* '(^pest_|bait|monitor|inspection|renewal|bond)')
-        AND NOT (CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :nonLiquidTermitePattern)
         AND (
           LOWER(COALESCE(NULLIF(ss.service_key_snapshot, ''), NULLIF(s.service_key, ''), '')) ~* :termiteKeyPattern
-          OR CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :termiteServicePattern
+          OR (
+            NOT (CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :nonLiquidTermitePattern)
+            AND CONCAT_WS(' ', ss.service_type, sr.service_type, s.name) ~* :termiteServicePattern
+          )
         )
       )
     )`;
@@ -331,6 +333,6 @@ async function projectTaurusEligibility(visits, { knex = db, now = new Date() } 
 
 module.exports = {
   taurusYearlyCount, projectTaurusEligibility, taurusEligible, applicationConcentration, etYearBounds,
-  TAURUS_LOW_RATE_SINCE, TAURUS_NAME_PATTERN, TAURUS_EPA_REG, TAURUS_EPA_PATTERN,
+  TAURUS_LOW_RATE_SINCE, TAURUS_NAME_PATTERN, TAURUS_EPA_PATTERN,
   TERMITE_METHOD_PATTERN, TERMITE_KEY_PATTERN, TERMITE_SERVICE_PATTERN, NON_LIQUID_TERMITE_PATTERN,
 };

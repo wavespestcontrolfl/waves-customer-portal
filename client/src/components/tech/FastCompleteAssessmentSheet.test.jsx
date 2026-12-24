@@ -153,6 +153,32 @@ describe('FastCompleteAssessmentSheet', () => {
     expect(posts(request, '/complete')).toHaveLength(1);
   });
 
+  test('Incomplete needs only the note, and sends no outcome and no credit', async () => {
+    const request = makeRequest();
+    render(<FastCompleteAssessmentSheet service={SERVICE} request={request} onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Warm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Incomplete' }));
+    expect(screen.queryByRole('button', { name: 'Warm' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Mark visit incomplete' }).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Gate locked, nobody home.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mark visit incomplete' }));
+    expect(await screen.findByRole('heading', { name: 'Visit marked incomplete' })).toBeTruthy();
+    const [{ body }] = request.calls.filter((call) => call.path.endsWith('/complete'));
+    expect(body).toMatchObject({ visitOutcome: 'incomplete', technicianNotes: 'Gate locked, nobody home.', sendCompletionSms: false });
+    expect(body).not.toHaveProperty('consultationOutcome');
+    expect(body).not.toHaveProperty('offerInspectionCredit');
+  });
+
+  test('the header offers Full form only when the recorded outcome could not be read', async () => {
+    const mount = (request) => render(<FastCompleteAssessmentSheet service={SERVICE} request={request} onClose={() => {}} />);
+    mount(makeRequest());
+    await screen.findByRole('button', { name: 'Warm' });
+    expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
+    cleanup();
+    mount(makeRequest({ loadError: Object.assign(new Error('Server error'), { status: 500 }) }));
+    expect(await screen.findByRole('button', { name: 'Full form' })).toBeTruthy();
+  });
+
   test('turning the credit off sends false', async () => {
     const request = await openSheet();
     const toggle = screen.getByRole('button', { name: 'Credit this inspection toward booked service' });

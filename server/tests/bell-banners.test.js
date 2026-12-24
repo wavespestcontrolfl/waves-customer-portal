@@ -68,6 +68,7 @@ describe('isNightQuiet', () => {
 
 test('the banner kinds: two reminders and the stuck-booking alert keep the night quiet; new-lead emails and website quotes do not', () => {
   expect(BELL_BANNER_KINDS).toEqual({
+    dispute_opened: { nightQuiet: true },
     sms_operational_followup: { nightQuiet: true },
     call_commitment_overdue: { nightQuiet: true },
     // Owner 2026-11-04.

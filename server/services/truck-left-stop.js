@@ -84,10 +84,10 @@ async function leftVisit({ tech, techStatus, point, now }) {
   return { visit, dedupeKey };
 }
 
-async function sendPush(technicianId, { visit, dedupeKey, minutes, date, headline }) {
+async function sendPush(technicianId, { cardId, visit, dedupeKey, minutes, date, headline }) {
   const { forDevice, namedDeviceRows, deviceMap } = require('./tech-visit-notifications');
   const push = {
-    title: headline, body: `On site ${minutes} min. Tap to close out.`, tag: dedupeKey,
+    title: headline, body: `On site ${minutes} min. Tap to close out.`, tag: dedupeKey, alertRef: require('./shown-alerts').alertRef('card', cardId),
     url: closeoutUrl(visit.id, date, minutes), expiresAt: new Date(Date.now() + BANNER_LIFE_MS).toISOString(),
   };
   let named = new Map();
@@ -150,7 +150,7 @@ async function askOne(card, now) {
   const { waiting: _over, ...payload } = card.payload;
   const asked = await waiting.update({ payload: JSON.stringify({ ...payload, minutes: answer }), created_at: new Date(now), updated_at: new Date(now) });
   if (asked) {
-    await sendPush(card.technician_id, { visit, dedupeKey: card.dedupe_key, minutes: answer, date: payload.scheduled_date, headline: card.message });
+    await sendPush(card.technician_id, { cardId: card.id, visit, dedupeKey: card.dedupe_key, minutes: answer, date: payload.scheduled_date, headline: card.message });
   }
 }
 
@@ -167,4 +167,4 @@ async function askAboutLeftStops({ now = Date.now() } = {}) {
   }
 }
 
-module.exports = { noteTruckPosition, askAboutLeftStops };
+module.exports = { TYPE, LEFT_M, loadVisit, noteTruckPosition, askAboutLeftStops };

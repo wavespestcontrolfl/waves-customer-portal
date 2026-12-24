@@ -3,6 +3,7 @@ import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import {
   Bug,
+  ChevronRight,
   HelpCircle,
   Leaf,
   PawPrint,
@@ -14,7 +15,8 @@ import {
   isBookedOtherWayEstimate,
   isWonEstimate,
 } from "./EstimatePage";
-import { Button, Card } from "../../components/ui";
+import { Button, Card, cn } from "../../components/ui";
+import { BarRow, CHART_ALERT, CHART_PRIMARY, CHART_PRIOR, CHART_SUCCESS } from "../../components/dashboard/chartPrimitives";
 import { etParts } from "../../lib/timezone";
 // The "Call today" rule lives in shared/estimate-call-today.cjs so the 9 AM push counts the same list.
 import {
@@ -135,9 +137,10 @@ export function resolutionDate(estimate) {
 // None of the three follow-up buckets lists a self-serve quote nobody delivered
 // (undeliveredSelfServe, from the server: plan restart, plan start, report
 // card): the customer opened it from the portal, and it carries a
-// zero-follow-up contract.
+// zero-follow-up contract. Nor one whose customer booked since it went out
+// (bookedSinceSent, owner 2026-12-23).
 export function isFollowUpOverdueEstimate(estimate, nowMs = Date.now()) {
-  if (estimate?.undeliveredSelfServe) return false;
+  if (estimate?.undeliveredSelfServe || estimate?.bookedSinceSent) return false;
   if (estimate?.status === "sent" && !estimate.viewedAt && estimate.sentAt) {
     const sentAt = new Date(estimate.sentAt).getTime();
     return !Number.isNaN(sentAt) && nowMs - sentAt > 72 * HOUR;
@@ -165,8 +168,8 @@ export function isSentGroupEstimate(estimate) {
 // offer crosses into follow-up-overdue too — so this is the complement slice,
 // disjoint from isFollowUpOverdueEstimate.
 export function isGoingColdEstimate(estimate, nowMs = Date.now()) {
-  if (estimate?.status !== "viewed" || estimate.undeliveredSelfServe)
-    return false;
+  if (estimate?.status !== "viewed") return false;
+  if (estimate.undeliveredSelfServe || estimate.bookedSinceSent) return false;
   const last = lastEngagementMs(estimate);
   if (last == null) return false;
   const age = nowMs - last;
@@ -360,36 +363,32 @@ SectionHeader.propTypes = {
   sub: PropTypes.string,
 };
 
-function FunnelTile({
-  label,
-  value,
-  sub,
-  filterKey,
-  activeFilter,
-  onFilterChange,
-}) {
+// One status as its share of every quote. The whole row opens that list.
+function StatusBar({ label, value, total, color, sub, filterKey, activeFilter, onFilterChange }) {
   const active = activeFilter === filterKey;
+  const share = total > 0 ? Math.round((value / total) * 100) : 0;
   return (
-    <Button
+    <button
       type="button"
       onClick={() => onFilterChange(active ? "all" : filterKey)}
       aria-pressed={active}
-      className="h-auto min-h-11 w-full justify-between gap-2 px-3 py-4 text-left"
+      className={cn("block min-h-11 w-full rounded-md p-3 text-left hover:bg-[var(--surface-hover)] u-focus-ring", active && "bg-[var(--surface-hover)]")}
     >
-      <span>
-        <span className="block text-ui-body">
-          {label}
-        </span>
-        <span className="block text-ui-body mt-1 opacity-80">{sub}</span>
-      </span>
-      <span className="text-22 font-medium u-nums">{value}</span>
-    </Button>
+      <BarRow label={label} value={<><span className="font-medium text-zinc-900">{value}</span> · {share}%</>} share={share} color={color}>
+        <div className="mt-1 flex items-center justify-between gap-2 text-ui-body text-ink-secondary">
+          {sub}
+          <ChevronRight size={16} strokeWidth={1.8} aria-hidden className="shrink-0" />
+        </div>
+      </BarRow>
+    </button>
   );
 }
 
-FunnelTile.propTypes = {
+StatusBar.propTypes = {
   label: PropTypes.string.isRequired,
   value: PropTypes.number.isRequired,
+  total: PropTypes.number.isRequired,
+  color: PropTypes.string.isRequired,
   sub: PropTypes.string.isRequired,
   filterKey: PropTypes.string.isRequired,
   activeFilter: PropTypes.string,
@@ -691,6 +690,7 @@ export default function PipelineAnalytics({
       total,
     };
   }, [estimates, selectedRange]);
+  const { funnel } = metrics;
 
   return (
     <div>
@@ -746,40 +746,17 @@ export default function PipelineAnalytics({
       </div>
 
       <Card className="mb-5 overflow-hidden">
-        <SectionHeader title="Funnel" sub="All-time queue" />
-        <div className="p-4 grid grid-cols-1 md:grid-cols-4 gap-2">
-          <FunnelTile
-            label="Drafts"
-            value={metrics.funnel.drafts}
-            sub={`${metrics.funnel.readyToSend} ready to send · ${metrics.funnel.needsEstimate} need pricing`}
-            filterKey="drafts"
-            activeFilter={activeFilter}
-            onFilterChange={onFilterChange}
-          />
-          <FunnelTile
-            label="Sent"
-            value={metrics.funnel.sent}
-            sub={`${metrics.funnel.awaiting} awaiting · ${metrics.funnel.viewed} viewed · ${metrics.funnel.scheduled} scheduled`}
-            filterKey="sent_group"
-            activeFilter={activeFilter}
-            onFilterChange={onFilterChange}
-          />
-          <FunnelTile
-            label="Won"
-            value={metrics.funnel.won}
-            sub={`${money(metrics.funnel.wonMrr)} MRR added`}
-            filterKey="won"
-            activeFilter={activeFilter}
-            onFilterChange={onFilterChange}
-          />
-          <FunnelTile
-            label="Lost"
-            value={metrics.funnel.lost}
-            sub={`${metrics.funnel.declined} declined · ${metrics.funnel.expired} expired`}
-            filterKey="lost"
-            activeFilter={activeFilter}
-            onFilterChange={onFilterChange}
-          />
+        <SectionHeader title="Where quotes stand" sub="All-time queue" />
+        <div className="p-1 grid grid-cols-1 md:grid-cols-2">
+          {[
+            ["Drafts", funnel.drafts, CHART_PRIOR, "drafts", `${funnel.readyToSend} ready to send · ${funnel.needsEstimate} need pricing`],
+            ["Sent", funnel.sent, CHART_PRIMARY, "sent_group", `${funnel.awaiting} awaiting · ${funnel.viewed} viewed · ${funnel.scheduled} scheduled`],
+            ["Won", funnel.won, CHART_SUCCESS, "won", `${money(funnel.wonMrr)} MRR added`],
+            ["Lost", funnel.lost, CHART_ALERT, "lost", `${funnel.declined} declined · ${funnel.expired} expired`],
+          ].map(([label, value, color, filterKey, sub]) => (
+            <StatusBar key={filterKey} {...{ label, value, color, filterKey, sub, activeFilter, onFilterChange }}
+              total={funnel.drafts + funnel.sent + funnel.won + funnel.lost} />
+          ))}
         </div>
       </Card>
 

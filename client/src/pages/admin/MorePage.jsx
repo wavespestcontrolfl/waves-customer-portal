@@ -48,7 +48,7 @@ function FieldViewRow({ navigation }) {
             <div id="field-view-label" className="text-14 text-zinc-900">Field view</div>
             <div id="field-view-hint" className="text-14 text-zinc-500">See Waves as a technician does: their screens and menu, with your own stops.</div>
             {notSaved && <div role="alert" className="text-14 text-alert-fg">Not saved on this phone: its storage is full or blocked. Field view stays {fieldView ? "on" : "off"}.</div>}
-            {fieldView && readiness === false && <div role="status" className="text-14 text-zinc-700">Not saved on this phone for no signal yet. Open Time clock and truck check once with signal.</div>}
+            {fieldView && readiness === false && <div role="status" className="text-14 text-zinc-700">Not saved on this phone for no signal yet. Keep Waves open with signal.</div>}
           </div>
           <Switch checked={fieldView} onChange={change} aria-labelledby="field-view-label" aria-describedby="field-view-hint" />
         </li>

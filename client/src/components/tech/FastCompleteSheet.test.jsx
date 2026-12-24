@@ -5,7 +5,7 @@
 // sent to the FULL completion endpoint, and the done view.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FastCompleteSheet from './FastCompleteSheet';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -120,7 +120,7 @@ describe('FastCompleteSheet', () => {
     await screen.findByRole('button', { name: /Taurus SC/ });
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Other' }));
+    fireEvent.click(within(screen.getByRole('heading', { name: 'Pests targeted' }).closest('section')).getByRole('button', { name: 'Other' }));
     expect(screen.getByText('Name the other pest.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Which pest?'), { target: { value: 'Palmetto bugs' } });
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
@@ -217,14 +217,9 @@ describe('FastCompleteSheet', () => {
     expect(await screen.findByText('Re-service complete')).toBeTruthy();
     // The header names the visit, so no card repeats its address and time.
     expect(screen.queryByText('123 Main St · 2:00 PM')).toBeNull();
-    // The saved sheet can simply be dismissed, not only moved on from, and
-    // dismissing it refreshes the schedule the same way Next stop does.
-    expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    // Nothing left to do: it goes on by itself, once.
     expect(onCompleted).toHaveBeenCalledTimes(1);
-    onCompleted.mockClear();
-    fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
-    expect(onCompleted).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Next stop' })).toBeNull();
   });
 
   function failFirstComplete(request, status) {

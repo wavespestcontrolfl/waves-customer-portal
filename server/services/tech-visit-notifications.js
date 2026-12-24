@@ -51,6 +51,7 @@ const { isAssignable } = require('./technician-eligibility');
 const { parseETDateTime, TZ, etParts, etDateString } = require('../utils/datetime-et');
 const { VOICE_AGENT_BOOKING_SOURCE_ACTION } = require('./call-booking-source-actions');
 const { awaitingCustomerPick } = require('./scheduling/self-serve-notice');
+const { NOTICES_URL, visitAlertUrl } = require('./field-links');
 
 const GATE = 'GATE_TECH_VISIT_NOTIFICATIONS';
 // Auto-dispatch moves many visits in one nightly run. Its cards are written
@@ -296,8 +297,18 @@ function pushDetail(parts) {
 function trackingPushBody({ name, service, when }) {
   return fitBody([name, service, when].filter(Boolean).join(' · '));
 }
-function trackingPushUrl(visitId) {
-  return visitId ? `/admin/today?alertVisit=${encodeURIComponent(visitId)}` : '/admin/today';
+// The alert comes while leaving still makes the window (owner 2026-12-23), so it says to leave; after the window it says so.
+// `name` only for a verified staff phone's title: every other device gets the title without it.
+function trackingPushTitle(promisedWindow, name = null) {
+  if (!(Date.parse(promisedWindow?.end_at) > Date.now())) return 'Arrival window passed';
+  return name ? `Leave now for ${name}` : 'Leave now for your visit';
+}
+function trackingPushUrl(visitId, promisedWindow = null) {
+  return visitAlertUrl(visitId, etDateString(new Date(promisedWindow?.start_at || Date.now())), 'arrival');
+}
+// A visit still on the route opens on its day. One moved off or cancelled has nothing to open: its card says what happened.
+function visitPushUrl(kind, visitId, parts) {
+  return ON_ROUTE_KINDS.has(kind) ? visitAlertUrl(visitId, parts?.date) : NOTICES_URL;
 }
 
 // A push's detail lines stay well inside the providers' 4 KB payload (APNs,
@@ -644,7 +655,8 @@ async function newerCardExists(notice, conn) {
 // clearing the details there reaches that device and every later one.
 // A tech who left field work since the card hears nothing (stillAssignable).
 // `liveBody()`, when given, is the details as the visit reads at this
-// recheck (the row checkCurrent just read), or null to keep the written one.
+// recheck (the row checkCurrent just read), or null to keep the written one;
+// { title, body } when a verified device's title names the customer.
 async function pushCard(notice, { checkCurrent = null, liveBody = null, failClosedOnError = false } = {}) {
   try {
     const PushService = require('./push-notifications');
@@ -652,10 +664,12 @@ async function pushCard(notice, { checkCurrent = null, liveBody = null, failClos
     const push = {
       title: notice.pushTitle,
       body: notice.pushBody || '',
-      url: notice.url || '/tech',
+      url: notice.url || NOTICES_URL,
       tag: `visit-${notice.visitId}`,
       priority: 'high',
+      alertRef: require('./shown-alerts').alertRef('card', notice.cardId || []),
     };
+    const firstLineOnly = { ...push, body: '' };
     let verified = new Map();
     const beforeHandoff = async () => {
       verified = new Map();
@@ -665,7 +679,7 @@ async function pushCard(notice, { checkCurrent = null, liveBody = null, failClos
         else if (!(await stillAssignable(notice.technicianId, db))) stale = true;
         else {
           const live = liveBody ? await liveBody(db) : null;
-          if (live !== null && live !== undefined) push.body = live;
+          if (live !== null && live !== undefined) Object.assign(push, typeof live === 'string' ? { body: live } : live);
           if (push.body) verified = await namedDevices(notice.technicianId, db);
         }
       } catch (err) {
@@ -679,7 +693,7 @@ async function pushCard(notice, { checkCurrent = null, liveBody = null, failClos
       }
       return !stale;
     };
-    await PushService.sendToAdminUser(notice.technicianId, forDevice(push, () => verified), { beforeHandoff });
+    await PushService.sendToAdminUser(notice.technicianId, forDevice(push, () => verified, firstLineOnly), { beforeHandoff });
     if (stale) logger.info(`[tech-visit-notifications] stale ${notice.kind || 'tracking'} push skipped for visit ${notice.visitId} (newer state)`);
   } catch (pushErr) {
     logger.warn(`[tech-visit-notifications] push failed for tech ${notice.technicianId} (card already written): ${pushErr.message}`);
@@ -712,7 +726,8 @@ async function deliver(notices) {
       const card = await writeCard(n);
       // A push that goes out now says what its card was just written with.
       if (card) {
-        written.push({ ...n, cardId: card.id || null, pushBody: fitBody(pushDetail(partsFromCard(card.payload, n.kind))),
+        const parts = partsFromCard(card.payload, n.kind);
+        written.push({ ...n, cardId: card.id || null, pushBody: fitBody(pushDetail(parts)), url: visitPushUrl(n.kind, n.visitId, parts),
           previousWhen: card.payload.previous_when || null });
       }
       else dropped += 1;
@@ -983,9 +998,10 @@ async function flushHeldAutoDispatchPushes({ runId = null, tag }) {
       delivered = heldPushDelivered(await PushService.sendToAdminUser(technicianId, {
         title: `Auto-dispatch moved ${n} visit${n === 1 ? '' : 's'}`,
         body: '',
-        url: '/admin/today',
+        url: NOTICES_URL,
         tag,
         priority: 'high',
+        alertRef: require('./shown-alerts').alertRef('card', ids),
       }));
     } catch (err) {
       logger.warn(`[tech-visit-notifications] auto-dispatch summary push failed for tech ${technicianId}: ${err.message}`);
@@ -1151,12 +1167,12 @@ function bundleDetail(plan) {
 function bundlePush(plan) {
   const named = plan.every((notice) => !notice.unverified);
   if (plan.length === 1) {
-    return { title: plan[0].pushTitle, body: named ? fitBody(pushDetail(plan[0].parts)) : '', url: '/tech', tag: `visit-${plan[0].visitId}`, priority: 'high' };
+    return { title: plan[0].pushTitle, body: named ? fitBody(pushDetail(plan[0].parts)) : '', url: visitPushUrl(plan[0].kind, plan[0].visitId, plan[0].parts), tag: `visit-${plan[0].visitId}`, priority: 'high' };
   }
   return {
     title: bundleTitle(plan.map((notice) => notice.kind)),
     body: named ? fitBody(bundleDetail(plan)) : '',
-    url: '/admin/today',
+    url: NOTICES_URL,
     tag: `route-changes-${[...plan].map((notice) => String(notice.cardId)).sort()[0]}`,
     priority: 'high',
   };
@@ -1236,9 +1252,9 @@ async function stillAssignable(technicianId, conn) {
 async function sendBundle(technicianId, rows, token, { pastLongestWait }) {
   const plan = await bundlePlan(technicianId, rows, db);
   if (!plan.length) return false;
-  const push = bundlePush(plan);
-  const copy = pushCopy(plan);
   const ids = rows.map((row) => row.id);
+  const push = { ...bundlePush(plan), alertRef: require('./shown-alerts').alertRef('card', ids) };
+  const copy = pushCopy(plan);
   let delivered = 0;
   let changed = false;
   let lost = false;
@@ -1350,7 +1366,7 @@ async function flushBundledPushes({ now = new Date() } = {}) {
   }
 }
 
-// Owner 2026-12-18: generic push title/URL; verified Waves Admin iOS devices get customer details in body.
+// Owner 2026-12-18: generic push title/URL; verified Waves Admin iOS devices get the customer (pushTrackingNotice).
 function trackingNoticeMeta({ row, technicianId, visitId, stage, payload }) {
   if (!row) return null;
   const p = payload || {};
@@ -1358,9 +1374,9 @@ function trackingNoticeMeta({ row, technicianId, visitId, stage, payload }) {
   return {
     technicianId, visitId, stage, promisedWindow,
     promisedStartAt: promisedWindow ? promisedWindow.start_at || null : null,
-    pushTitle: 'Arrival window passed',
+    pushTitle: trackingPushTitle(promisedWindow),
     pushBody: trackingPushBody({ name: p.customer_full_name || null, service: p.service_type || null, when: p.when || null }),
-    url: trackingPushUrl(visitId),
+    url: trackingPushUrl(visitId, promisedWindow),
     cardId: (typeof row === 'object' ? row.id : row) || null,
   };
 }
@@ -1407,18 +1423,23 @@ async function recordTrackingNotice(trx, { visitId, technicianId, stage, dedupeK
 
 // Tracking push delivery: re-runs checkCurrent at each device's provider
 // boundary, fails CLOSED on recheck errors (never sends an unverified tracking
-// push), and refreshes the verified-device body from the current visit row
+// push), and refreshes the verified-device title and body from the current visit row
 // while keeping the immutable promised window text.
 function pushTrackingNotice(notice, { checkCurrent = null, liveBody = null } = {}) {
   const refreshBody = liveBody || (notice?.promisedWindow
     ? async (conn) => {
       const row = await loadVisit(notice.visitId, conn);
-      if (!row || String(row.technician_id || '') !== String(notice.technicianId || '')) return '';
-      return trackingPushBody({
-        name: customerFullName(row),
-        service: row.service_type || null,
-        when: formatPromisedWindow(notice.promisedWindow.start_at, notice.promisedWindow.end_at),
-      });
+      if (!row || String(row.technician_id || '') !== String(notice.technicianId || '')) return { title: notice.pushTitle, body: '' };
+      const name = customerFullName(row);
+      const title = trackingPushTitle(notice.promisedWindow, name);
+      return {
+        title,
+        body: trackingPushBody({
+          name: name && title.endsWith(name) ? null : name, // said once
+          service: row.service_type || null,
+          when: formatPromisedWindow(notice.promisedWindow.start_at, notice.promisedWindow.end_at),
+        }),
+      };
     }
     : null);
   return pushCard(notice, { checkCurrent, liveBody: refreshBody, failClosedOnError: true });

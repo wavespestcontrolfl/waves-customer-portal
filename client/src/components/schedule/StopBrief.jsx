@@ -1,19 +1,20 @@
 // admin-ui-standard: v1
-// What a tech needs before the door, on the phone's current stop (owner 2026-12-22): how to get in, the home's notes,
-// what the customer asked for, the last visit and what to collect. The rest of the brief sits behind one tap.
-import { useEffect, useRef, useState } from 'react';
+// The visit's brief on the phone's current stop: why we are here, what we promised, how to get in, the home's notes, what
+// to collect, what the customer asked for and past visits. It starts closed behind Show more; only the safety warnings always show (owner 2026-12-23).
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronDown } from 'lucide-react';
 import { Button, buttonStyles } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { accessLinesOf } from '../../lib/schedule-access';
-import { formatETDateOnly } from '../../lib/timezone';
-import CustomerAskedSection, { mergedItems } from '../../pages/tech/CustomerAskedSection';
+import { etDateString, formatETDateOnly } from '../../lib/timezone';
+import CustomerAskedSection from '../../pages/tech/CustomerAskedSection';
 import PastVisitsSection from '../../pages/tech/PastVisitsSection';
 import VisitTextsSection from '../../pages/tech/VisitTextsSection';
 import { fmtMoney, stopCollectSummary, visitMoneySummary } from '../../pages/tech/visitBrief';
 import { lineTag } from './ScheduleAccess';
+import { homeNoteFor } from '../../pages/tech/HomeNoteSection';
 import { visitNoteRows } from './VisitNotes';
 import './StopBrief.css';
 
@@ -56,13 +57,87 @@ function accessRow(service) {
   return { key: 'access', label: 'Get in', text, warn: lines.some((l) => l.unconfirmed) };
 }
 
+const SOURCE_WORDS = { call: 'call', lead: 'quote request', sms: 'text', email: 'email' };
+const shortDay = (day) => formatETDateOnly(String(day).slice(0, 10), { month: 'short', day: 'numeric' });
+
+// Rows that belong to one service of the stop (its reason, its note): the same words once, and named by service on a stop
+// with several, unless every service says them.
+function serviceRows(memberBits, rowsOf) {
+  const rows = new Map();
+  for (const member of memberBits) {
+    for (const row of rowsOf(member)) {
+      const seen = rows.get(row.key) || { row, types: [] };
+      seen.types.push(member.service.serviceTypeDisplay || member.service.serviceType);
+      rows.set(row.key, seen);
+    }
+  }
+  return [...rows.values()].map(({ row, types }) => (
+    types.length === memberBits.length ? row : { ...row, source: [types.filter(Boolean).join(' + '), row.source].filter(Boolean).join(', ') }));
+}
+
+// Why we are here, what we promised, what the customer still waits for and what they emailed lately, each with where and when it was said. Each
+// service has its own reason (the call that booked it); promises and requests are the customer's, so each shows once.
+function contextRows(memberBits) {
+  const from = (context, source, day) => [SOURCE_WORDS[source], day && shortDay(day), context.account_wide && 'may be about another home'].filter(Boolean).join(', ');
+  const why = serviceRows(memberBits, ({ facts }) => {
+    const context = facts?.visit_context;
+    if (!context?.why) return [];
+    const { text, source, at } = context.why;
+    return [{ key: `Why: ${text}`, label: 'Why', text, source: from(context, source, etDateString(new Date(at))) }];
+  });
+  const open = new Map();
+  for (const [label, list] of [['We owe', 'we_owe'], ['Waiting', 'waiting'], ['Emailed', 'emails']]) {
+    for (const context of memberBits.map((m) => m.facts?.visit_context).filter(Boolean)) {
+      for (const { text, source, since } of context[list] || []) {
+        open.set(`${label}: ${text}`, { key: `${label}: ${text}`, label, text, source: from(context, source, since) });
+      }
+    }
+  }
+  return [...why, ...open.values()];
+}
+
+// "About this home", kept off the card when the visit has moved to another customer since the answer.
+function homeNoteRow(services, byService) {
+  const carried = homeNoteFor(services, byService);
+  const service = carried && services.find((s) => s.id === carried.id);
+  if (!carried?.note?.body || carried.customerId !== (service.customerId || service.customer_id)) return null;
+  return { key: 'home', label: 'Home', text: carried.note.body, clamp: true };
+}
+
+function awayRows(services, byService) {
+  const lines = services.map((s) => byService[s.id]?.brief?.awayWatch?.lines).find((l) => l?.length) || [];
+  return lines.map((text) => ({ key: `away: ${text}`, label: 'Away', text }));
+}
+
+// The visit's note without the lines "Customer asked" already shows. A booking line keeps what the booking added after the
+// customer's words ("Self-booked. Notes: Text me first — Unit: 5"), and every other instruction stays.
+function noteWithoutAsked(note, asked) {
+  return note.split('\n').map((raw) => {
+    const line = raw.replace(/^\s*Self-booked\.\s*Notes:\s*/, '').replace(/\s+/g, ' ').trim();
+    if (asked.some((text) => text.includes(line))) return '';
+    const words = asked.find((text) => line.startsWith(`${text} — `));
+    return words ? line.slice(words.length + 3) : raw.trim();
+  }).filter(Boolean).join('\n');
+}
+
+function visitRows(memberBits) {
+  const asked = memberBits.flatMap((m) => m.facts?.customer_asked?.items || []).map((item) => item.text).filter(Boolean);
+  return serviceRows(memberBits, ({ service }) => (service.propertyAlerts || [])
+    .filter((a) => a?.text && (a.type === 'note' || a.type === 'mowing'))
+    .map(({ type, text }) => (type === 'note' ? { label: 'Visit', text: noteWithoutAsked(text, asked) } : { label: 'Mowing', text }))
+    .filter((row) => row.text)
+    .map((row) => ({ key: `${row.label}: ${row.text}`, clamp: true, ...row })));
+}
+
 function lastVisitRow(service, memberBits) {
-  const past = memberBits.map((m) => m.facts?.past_visits).find(Array.isArray);
-  if (past && !past.length) return { key: 'last', label: 'Last visit', text: 'None yet' };
-  const last = past?.[0] || { date: service.lastLineServiceDate, notes: service.lastLineServiceNotes, type: service.lastLineServiceType };
+  const past = memberBits.map((m) => m.facts?.past_visits).filter(Array.isArray);
+  // The visit history below already leads with the last visit.
+  if (past.some((visits) => visits.length)) return null;
+  const isNew = (service.propertyAlerts || []).some((a) => a?.type === 'new_customer');
+  if (past.length) return { key: 'last', label: 'Last visit', text: isNew ? 'None yet, new customer' : 'None yet' };
+  const last = { date: service.lastLineServiceDate, notes: service.lastLineServiceNotes, type: service.lastLineServiceType };
   if (!last.date) return null;
-  const day = formatETDateOnly(String(last.date).slice(0, 10), { month: 'short', day: 'numeric' });
-  return { key: 'last', label: 'Last visit', text: [day, last.notes || last.type].filter(Boolean).join('. '), clamp: true };
+  return { key: 'last', label: 'Last visit', text: [shortDay(last.date), last.notes || last.type].filter(Boolean).join('. '), clamp: true };
 }
 
 function moneyRow(services) {
@@ -74,16 +149,45 @@ function moneyRow(services) {
   return text ? { key: 'money', label: 'Collect', text } : null;
 }
 
-function briefRows(services, memberBits) {
+function briefRows(services, memberBits, byService) {
   const primary = services[0];
-  const asked = mergedItems(memberBits)[0];
+  const notes = visitNoteRows(primary);
   return [
+    ...notes.filter((row) => row.warn),
+    ...contextRows(memberBits),
     accessRow(primary),
-    ...visitNoteRows(primary),
-    asked && { key: 'asked', label: 'Asked', text: asked.accountWide ? `May be about another home: ${asked.text}` : asked.text, clamp: true },
+    homeNoteRow(services, byService),
+    ...awayRows(services, byService),
+    ...notes.filter((row) => !row.warn),
+    ...visitRows(memberBits),
     lastVisitRow(primary, memberBits),
     moneyRow(services),
   ].filter(Boolean);
+}
+
+// Two lines, and an arrow only when there is more: a tap opens the words in place.
+function LongText({ text }) {
+  const words = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const el = words.current;
+    if (open || !el) return undefined;
+    const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [text, open, cut]);
+  const body = <span ref={words} className={open ? undefined : 'stop-brief-clamp'}>{text}</span>;
+  if (!cut) return body;
+  return (
+    <button type="button" className="stop-brief-long u-focus-ring" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {body}
+      <ChevronDown size={18} aria-hidden="true" />
+    </button>
+  );
 }
 
 function MoreBrief({ services, memberBits, byService, failed, fullBriefHref, onOpenDetails }) {
@@ -106,25 +210,29 @@ function MoreBrief({ services, memberBits, byService, failed, fullBriefHref, onO
 export default function StopBrief({ services, fullBriefHref, onOpenDetails }) {
   const [open, setOpen] = useState(false);
   const { byService, failed } = useStopBriefs(services);
-  // Opened, the full request and visit history below take the place of their short rows.
-  const shownInFull = (key) => open && (key === 'asked' || (key === 'last' && memberBits.some((m) => m.facts?.past_visits?.length)));
   const memberBits = services.map((service) => ({ service, facts: byService[service.id]?.brief?.facts }));
+  // Closed, only a sensitivity, a service instruction or "Do not spray" shows.
+  const rows = open ? briefRows(services, memberBits, byService) : visitNoteRows(services[0]).filter((row) => row.warn);
   return (
     <div className="stop-brief" data-testid="stop-brief">
-      <dl>
-        {briefRows(services, memberBits).filter((row) => !shownInFull(row.key)).map(({ key, label, text, warn, clamp }) => (
+      {rows.length > 0 && <dl>
+        {rows.map(({ key, label, text, source, warn, clamp }) => (
           <div key={key} className={warn ? 'stop-brief-row stop-brief-row--warn' : 'stop-brief-row'}>
-            <dt>{label}</dt>
-            <dd className={clamp ? 'stop-brief-clamp' : undefined}>{text}</dd>
+            {/* A long label breaks after its slash, never inside a word. */}
+            <dt>{label.split('/').flatMap((part, i) => (i ? ['/', <wbr key={part} />, part] : [part]))}</dt>
+            <dd>
+              {clamp ? <LongText key={text} text={text} /> : <span>{text}</span>}
+              {source && <span className="stop-brief-source">{source}</span>}
+            </dd>
           </div>
         ))}
-      </dl>
+      </dl>}
       {open && (
         <MoreBrief services={services} memberBits={memberBits} byService={byService} failed={failed}
           fullBriefHref={fullBriefHref} onOpenDetails={onOpenDetails} />
       )}
       <button type="button" className="stop-brief-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'Show less' : 'Everything else'}
+        {open ? 'Show less' : 'Show more'}
         <ChevronDown size={18} aria-hidden="true" style={open ? { transform: 'rotate(180deg)' } : undefined} />
       </button>
     </div>

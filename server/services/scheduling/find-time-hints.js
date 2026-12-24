@@ -138,8 +138,9 @@ function restartHintSlot(s, m, spanMin) {
   };
 }
 
-async function guardHintStarts(slots, { today, sameDayFloorMin, step, spanMin, excluded, topN, every = false, perTech = false, strict = false }) {
-  const floorFor = (date) => (date === today && Number.isInteger(sameDayFloorMin) ? sameDayFloorMin : 0);
+// `notBeforeMin`: no start before this minute on any day (a caller who asked for the afternoon).
+async function guardHintStarts(slots, { today, sameDayFloorMin, notBeforeMin, step, spanMin, excluded, topN, every = false, perTech = false, strict = false }) {
+  const floorFor = (date) => Math.max(0, ...[date === today && sameDayFloorMin, notBeforeMin].filter(Number.isInteger));
   const restart = (s, m) => restartHintSlot(s, m, spanMin);
   // A gap's starts at the request's step, from the picker's floor through
   // the last start whose end still clears the drive out. The full arrival

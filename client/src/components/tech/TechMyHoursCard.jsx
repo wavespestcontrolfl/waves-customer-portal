@@ -44,7 +44,7 @@ function entryLine(entry) {
   return `${label}${detail}: ${start} to ${end}${minutes}${edited}`;
 }
 
-export default function TechMyHoursCard({ children }) {
+export function useMyHours() {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -74,8 +74,60 @@ export default function TechMyHoursCard({ children }) {
     setOpen(!open);
   };
 
+  return { open, toggle, data, loading, error, load, retry: () => load(requestedWeekRef.current) };
+}
+
+// One week of the technician's hours, with the weeks before it.
+export function MyHoursWeek({ data, loading, error, load, retry }) {
   const entriesOn = (date) => (data.entries || []).filter((entry) => etDateString(new Date(entry.clockIn)) === date);
 
+  return (
+    <>
+      {error && (
+        <div role="alert" className="tf-alert tf-error">
+          <span>{error}</span>
+          <button type="button" disabled={loading} onClick={retry} className="tf-button">Retry</button>
+        </div>
+      )}
+      {loading && !data && <div role="status" className="tf-muted">Loading hours…</div>}
+      {data && (
+        <>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <button type="button" disabled={loading} onClick={() => load(data.prevWeekStart)} className="tf-button tf-ghost">Earlier</button>
+            <div style={{ flex: 1, textAlign: 'center', fontWeight: 600 }}>{weekLabel(data.weekStart, data.weekEnd)}</div>
+            <button type="button" disabled={loading || !data.nextWeekStart} onClick={() => load(data.nextWeekStart)} className="tf-button tf-ghost">Later</button>
+          </div>
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>
+            Week total: {hoursLabel(data.totals.shiftMinutes)} on shift · {data.totals.jobCount} jobs
+          </div>
+          <div className="tf-muted" style={{ marginBottom: 8 }}>
+            Jobs {hoursLabel(data.totals.jobMinutes)} · Drive {hoursLabel(data.totals.driveMinutes)} · Breaks {hoursLabel(data.totals.breakMinutes)}
+            {data.totals.unpaidMealMinutes > 0 ? ` · Unpaid lunch ${hoursLabel(data.totals.unpaidMealMinutes)}` : ''}
+            {data.week ? ` · Regular ${hoursLabel(data.week.regularMinutes)} · Overtime ${hoursLabel(data.week.overtimeMinutes)}` : ''}
+          </div>
+          {data.days.length === 0 && <div className="tf-muted">No hours recorded this week.</div>}
+          {data.days.map((day) => (
+            <details key={day.date} style={{ borderTop: '1px solid var(--tf-line)', padding: '10px 0' }}>
+              <summary style={{ cursor: 'pointer' }}>
+                {formatETDateOnly(day.date, { weekday: 'short', month: 'short', day: 'numeric' })}: {hoursLabel(day.shiftMinutes)} · {day.jobCount} jobs
+                {day.firstClockIn ? ` · ${formatETTime(day.firstClockIn)}${day.lastClockOut ? ` to ${formatETTime(day.lastClockOut)}` : ''}` : ''}
+              </summary>
+              <ul className="tf-muted" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                {entriesOn(day.date).map((entry) => <li key={entry.id}>{entryLine(entry)}</li>)}
+                {entriesOn(day.date).length === 0 && <li>No entries.</li>}
+              </ul>
+            </details>
+          ))}
+          {data.entriesTruncated && <div className="tf-muted" style={{ marginTop: 8 }}>Only the first entries of this week are listed.</div>}
+        </>
+      )}
+    </>
+  );
+}
+
+export default function TechMyHoursCard({ children }) {
+  const hours = useMyHours();
+  const { open, toggle } = hours;
   return (
     <section className="tf-card" aria-label="My hours">
       <button type="button" onClick={toggle} aria-expanded={open} className="tf-tool" style={{ minHeight: 52, padding: '8px 14px' }}>
@@ -84,44 +136,7 @@ export default function TechMyHoursCard({ children }) {
       </button>
       {open && (
         <div style={{ padding: '0 14px 14px' }}>
-          {error && (
-            <div role="alert" className="tf-alert tf-error">
-              <span>{error}</span>
-              <button type="button" disabled={loading} onClick={() => load(requestedWeekRef.current)} className="tf-button">Retry</button>
-            </div>
-          )}
-          {loading && !data && <div role="status" className="tf-muted">Loading hours…</div>}
-          {data && (
-            <>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <button type="button" disabled={loading} onClick={() => load(data.prevWeekStart)} className="tf-button tf-ghost">Earlier</button>
-                <div style={{ flex: 1, textAlign: 'center', fontWeight: 600 }}>{weekLabel(data.weekStart, data.weekEnd)}</div>
-                <button type="button" disabled={loading || !data.nextWeekStart} onClick={() => load(data.nextWeekStart)} className="tf-button tf-ghost">Later</button>
-              </div>
-              <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                Week total: {hoursLabel(data.totals.shiftMinutes)} on shift · {data.totals.jobCount} jobs
-              </div>
-              <div className="tf-muted" style={{ marginBottom: 8 }}>
-                Jobs {hoursLabel(data.totals.jobMinutes)} · Drive {hoursLabel(data.totals.driveMinutes)} · Breaks {hoursLabel(data.totals.breakMinutes)}
-                {data.totals.unpaidMealMinutes > 0 ? ` · Unpaid lunch ${hoursLabel(data.totals.unpaidMealMinutes)}` : ''}
-                {data.week ? ` · Regular ${hoursLabel(data.week.regularMinutes)} · Overtime ${hoursLabel(data.week.overtimeMinutes)}` : ''}
-              </div>
-              {data.days.length === 0 && <div className="tf-muted">No hours recorded this week.</div>}
-              {data.days.map((day) => (
-                <details key={day.date} style={{ borderTop: '1px solid var(--tf-line)', padding: '10px 0' }}>
-                  <summary style={{ cursor: 'pointer' }}>
-                    {formatETDateOnly(day.date, { weekday: 'short', month: 'short', day: 'numeric' })}: {hoursLabel(day.shiftMinutes)} · {day.jobCount} jobs
-                    {day.firstClockIn ? ` · ${formatETTime(day.firstClockIn)}${day.lastClockOut ? ` to ${formatETTime(day.lastClockOut)}` : ''}` : ''}
-                  </summary>
-                  <ul className="tf-muted" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                    {entriesOn(day.date).map((entry) => <li key={entry.id}>{entryLine(entry)}</li>)}
-                    {entriesOn(day.date).length === 0 && <li>No entries.</li>}
-                  </ul>
-                </details>
-              ))}
-              {data.entriesTruncated && <div className="tf-muted" style={{ marginTop: 8 }}>Only the first entries of this week are listed.</div>}
-            </>
-          )}
+          <MyHoursWeek {...hours} />
           {children}
         </div>
       )}

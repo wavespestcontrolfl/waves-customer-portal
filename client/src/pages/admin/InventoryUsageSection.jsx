@@ -1,6 +1,7 @@
 // Inventory > Usage: what each service line needs, and one card per service with a short row per product.
 import { Fragment, useState } from "react";
 import { Badge, Button, Card, Checkbox, Field, Input, Select, cn } from "../../components/ui";
+import { BesideProductPhoto } from "../../components/ProductPhoto";
 import { unitText } from "./inventoryCompactHelpers";
 
 const HEALTH_BADGE = { healthy: ["neutral", "Ready"], warning: ["warn", "Needs prices"] };
@@ -103,13 +104,15 @@ function UsageRow({ product, open, highlight, onToggle }) {
     <button
       type="button"
       aria-expanded={open}
-      className={cn("inv-line inv-line-button u-focus-ring", highlight && problem && "bg-warn-bg")}
+      className={cn("inv-line inv-line-button items-center u-focus-ring", highlight && problem && "bg-warn-bg")}
       onClick={onToggle}
     >
-      <span className="font-medium [overflow-wrap:anywhere]">{product.productName}</span>
+      <BesideProductPhoto as="span" productId={product.productId}>
+        <span className="block font-medium [overflow-wrap:anywhere]">{product.productName}</span>
+        {note && <span className="inv-line-meta block">{note}</span>}
+        {problem && <span className="block text-warn-fg">{problem}</span>}
+      </BesideProductPhoto>
       <span className="u-nums font-medium">{amountText(product.usageAmount, product.usageUnit)}</span>
-      {note && <span className="inv-line-meta">{note}</span>}
-      {problem && <span className="inv-line-meta !text-warn-fg">{problem}</span>}
     </button>
   );
 }

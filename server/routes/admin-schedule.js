@@ -670,21 +670,15 @@ const DISCOUNT_PROVENANCE_COLUMNS = [
 // + provenance projection the four schedule feeds (GET /, /week, /month,
 // /list) added for the admin Edit appointment modal — stored appointment
 // discount identity/amount/cap/scope, the primary line's own stored
-// discount, and the frozen per-discount caps in pricing_provenance. This
-// router is requireTechOrAdmin (technicians reach every feed, scoped to
-// their own visits), and main's #4673 closed the other technician-reachable
-// pricing projections in this file. Nothing technician-facing reads these
-// fields (the mobile edit modal and the tech 360 never did), so a
-// technician request gets none of them — the same isTechnicianRequest
-// gate #4673 used for estimateToken. Admin callers get the full set.
+// discount, and the frozen per-discount caps in pricing_provenance. A
+// technician gets them on their own visits too (owner 2026-12-23).
 const DISCOUNT_PROVENANCE_PROJECTION_KEYS = [
   'discountType', 'discountAmount', 'discountId', 'discountMaxDollars',
   'discountServiceKeyFilter', 'discountServiceCategoryFilter',
   'lineDiscountType', 'lineDiscountAmount', 'lineDiscountId', 'lineDiscountDollars',
   'pricingProvenance',
 ];
-function discountProvenanceProjection(req, s) {
-  if (isTechnicianRequest(req)) return {};
+function discountProvenanceProjection(s) {
   return {
     discountType: s.discount_type || null,
     discountAmount: s.discount_amount != null ? Number(s.discount_amount) : null,
@@ -698,23 +692,6 @@ function discountProvenanceProjection(req, s) {
     lineDiscountDollars: s.line_discount_dollars != null ? Number(s.line_discount_dollars) : null,
     pricingProvenance: s.pricing_provenance ?? null,
   };
-}
-
-// Technician money strip (owner ruling D2 A 2026-11-04): the day and week
-// feeds keep the "balance due" facts on billingLane (openBalance,
-// openInvoiceCount, hasOverdue), the paid-this-month flag and the per-visit
-// prices checkout reads. The customer's monthly rate (row and billingLane)
-// and lead score are office-only, as Customer 360 already treats them. Rows
-// are shared by reference with techSummary / unassigned, so this mutates in
-// place and returns nothing. Admin rows are never touched.
-function stripTechMonthMoney(req, weeks) {
-  if (!isTechnicianRequest(req)) return;
-  for (const week of weeks) {
-    for (const day of week) {
-      delete day.estimatedRevenue;
-      for (const svc of day.services) delete svc.prepaidAmount;
-    }
-  }
 }
 
 function parseAdminExtraLine(e) {
@@ -805,14 +782,7 @@ function parseAndValidateExtraLines(req, rawExtras) {
   return { error: null, extraLines };
 }
 
-const {
-  sanitizeTechScheduleRows,
-  sanitizeTechServiceDropdownGroups,
-} = require('../services/tech-response-filter');
-
-function stripTechScheduleListBilling(req, rows) {
-  sanitizeTechScheduleRows(req, rows, { stripNonTodayEstimatedPrice: true });
-}
+const { sanitizeTechScheduleRows } = require('../services/tech-response-filter');
 
 const EMPTY_CHECKOUT_INVOICE_FIELDS = {
   checkoutInvoiceId: null,
@@ -826,7 +796,7 @@ const EMPTY_CHECKOUT_INVOICE_FIELDS = {
   checkoutInvoicePayerBilled: false,
 };
 
-function serializeAdminCheckoutInvoice(checkoutInvoice, checkoutInvoicePrepaidApplied) {
+function serializeCheckoutInvoiceForFeed(checkoutInvoice, checkoutInvoicePrepaidApplied) {
   if (!checkoutInvoice) return { ...EMPTY_CHECKOUT_INVOICE_FIELDS, checkoutInvoicePrepaidApplied };
   return {
     checkoutInvoiceId: checkoutInvoice.id || null,
@@ -841,66 +811,6 @@ function serializeAdminCheckoutInvoice(checkoutInvoice, checkoutInvoicePrepaidAp
   };
 }
 
-function serializeCheckoutInvoiceForFeed(req, s, checkoutInvoice, checkoutInvoicePrepaidApplied) {
-  if (!isTechnicianRequest(req)) {
-    return serializeAdminCheckoutInvoice(checkoutInvoice, checkoutInvoicePrepaidApplied);
-  }
-  if (!checkoutInvoice || dateOnly(s.scheduled_date) !== etDateString()) {
-    return {
-      ...EMPTY_CHECKOUT_INVOICE_FIELDS,
-      ...(dateOnly(s.scheduled_date) === etDateString()
-        ? { checkoutInvoicePrepaidApplied: Boolean(checkoutInvoicePrepaidApplied) }
-        : {}),
-    };
-  }
-  const netDue = Math.max(0, Math.round((Number(checkoutInvoice.total || 0) - Number(checkoutInvoice.credit_applied || 0) - Number(checkoutInvoice.amount_paid || 0)) * 100) / 100);
-  return {
-    ...EMPTY_CHECKOUT_INVOICE_FIELDS,
-    checkoutInvoiceId: checkoutInvoice.id,
-    checkoutInvoiceStatus: checkoutInvoice.status || null,
-    checkoutInvoiceTotal: netDue,
-    checkoutInvoiceNumber: checkoutInvoice.invoice_number || null,
-    checkoutInvoicePrepaidApplied: Boolean(checkoutInvoicePrepaidApplied),
-    checkoutInvoicePayerBilled: !!checkoutInvoice.payer_id,
-  };
-}
-
-function techSafeEstimateSourcePayload(payload) {
-  return {
-    linked: true,
-    estimateId: payload.estimateId,
-    estimateSlug: payload.estimateSlug,
-    linkedSeriesCount: payload.linkedSeriesCount,
-    estimateStatus: payload.estimateStatus,
-    createdAt: payload.createdAt,
-    lines: (payload.lines || []).map((line) => ({
-      estimateLabel: line.estimateLabel || null,
-      name: line.name || null,
-      service: line.service || null,
-      serviceKey: line.serviceKey || null,
-      cadence: line.cadence || null,
-      intervalDays: line.intervalDays ?? null,
-      source: line.source || null,
-      frequency: line.frequency || null,
-      visitsPerYear: line.visitsPerYear ?? null,
-    })),
-    deposit: payload.deposit && (payload.deposit.payerBilled || payload.deposit.required)
-      ? { payerBilled: Boolean(payload.deposit.payerBilled), required: Boolean(payload.deposit.required) }
-      : null,
-    payment: payload.payment && (payload.payment.billingTerm || payload.payment.annualPrepay)
-      ? {
-          billingTerm: payload.payment.billingTerm || null,
-          ...(payload.payment.annualPrepay ? {
-            annualPrepay: {
-              coversThisVisit: payload.payment.annualPrepay.coversThisVisit,
-              refunded: Boolean(payload.payment.annualPrepay.refunded),
-            },
-          } : {}),
-        }
-      : null,
-  };
-}
-
 function stripTechInvoiceResponse(req, body) {
   if (isTechnicianRequest(req)) delete body.token;
   return body;
@@ -910,10 +820,6 @@ function technicianTodayLiveVisitFilter(req, q) {
   technicianLiveVisitFilter(req, q);
   if (isTechnicianRequest(req)) q.where('scheduled_services.scheduled_date', etDateString());
   return q;
-}
-
-function stripTechOwnerOnlyMoney(req, rows) {
-  sanitizeTechScheduleRows(req, rows, { stripNonTodayEstimatedPrice: false });
 }
 
 // The visit's premise and contact fields, serialized ONE way for the day feed
@@ -6319,7 +6225,7 @@ function formatServiceDisplay(primaryType, addons = []) {
 
 const optNum = (v) => (v != null ? Number(v) : null);
 
-function mapAddonRow(row, { forTech = false } = {}) {
+function mapAddonRow(row) {
   return {
     id: row.id,
     serviceId: row.service_id || null,
@@ -6328,16 +6234,14 @@ function mapAddonRow(row, { forTech = false } = {}) {
     serviceCategory: row.service_category_snapshot || null,
     estimatedDuration: row.estimated_duration_minutes ?? null,
     hasBillablePrice: Number(row.estimated_price ?? row.base_price ?? 0) > 0,
-    ...(forTech ? {} : {
-      excludedFromPercentDiscount: lineExcludedFromPercentDiscount(row.service_key_snapshot),
-      basePrice: optNum(row.base_price),
-      estimatedPrice: optNum(row.estimated_price),
-      discountId: row.discount_id || null,
-      discountName: row.discount_name || null,
-      discountType: row.discount_type || null,
-      discountAmount: optNum(row.discount_amount),
-      discountDollars: optNum(row.discount_dollars),
-    }),
+    excludedFromPercentDiscount: lineExcludedFromPercentDiscount(row.service_key_snapshot),
+    basePrice: optNum(row.base_price),
+    estimatedPrice: optNum(row.estimated_price),
+    discountId: row.discount_id || null,
+    discountName: row.discount_name || null,
+    discountType: row.discount_type || null,
+    discountAmount: optNum(row.discount_amount),
+    discountDollars: optNum(row.discount_dollars),
     recurringPattern: row.recurring_pattern || null,
     recurringIntervalDays: row.recurring_interval_days ?? null,
     recurringNth: row.recurring_nth ?? null,
@@ -6347,7 +6251,7 @@ function mapAddonRow(row, { forTech = false } = {}) {
   };
 }
 
-async function loadAddonsByServiceId(serviceIds, { forTech = false } = {}) {
+async function loadAddonsByServiceId(serviceIds) {
   const ids = (serviceIds || []).filter(Boolean);
   if (!ids.length) return new Map();
   try {
@@ -6361,7 +6265,7 @@ async function loadAddonsByServiceId(serviceIds, { forTech = false } = {}) {
     for (const row of rows) {
       const key = row.scheduled_service_id;
       if (!map.has(key)) map.set(key, []);
-      map.get(key).push(mapAddonRow(row, { forTech }));
+      map.get(key).push(mapAddonRow(row));
     }
     return map;
   } catch (e) {
@@ -7562,7 +7466,7 @@ router.get('/', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
-    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id), { forTech: isTechnicianRequest(req) });
+    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id));
     const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
     // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
     const {
@@ -7971,7 +7875,7 @@ router.get('/', async (req, res, next) => {
         // choose compound-vs-additive math the same way resolveUpdateDetailsAddonFinancials
         // does server-side, instead of guessing. No write path reads these — pure
         // additive projection.
-        ...discountProvenanceProjection(req, s),
+        ...discountProvenanceProjection(s),
         prepaidAmount: s.prepaid_amount != null ? Number(s.prepaid_amount) : null,
         prepaidMethod: s.prepaid_method || null,
         prepaidAt: s.prepaid_at || null,
@@ -7991,7 +7895,7 @@ router.get('/', async (req, res, next) => {
             name: s.billed_to_payer_name || s.billed_to_payer_company || 'Third-party payer',
           }
           : null,
-        ...serializeCheckoutInvoiceForFeed(req, s, checkoutInvoice, checkoutInvoicePrepaidApplied),
+        ...serializeCheckoutInvoiceForFeed(checkoutInvoice, checkoutInvoicePrepaidApplied),
         completionProfile: projectCompletionContext.completionProfile || null,
         // Dispatch V2 completes from this payload — the closeout promise
         // checkbox renders only on true (Codex #3178 r21 P1).
@@ -8242,7 +8146,7 @@ router.get('/', async (req, res, next) => {
     } catch { /* rain outlook is optional */ }
 
     await attachScheduleFeedExtras(req, enriched);
-    stripTechOwnerOnlyMoney(req, enriched);
+    sanitizeTechScheduleRows(req, enriched);
     // Final authorization + access-code recheck runs AFTER all enrichment,
     // closeout, roster, weather, and office-told awaits so reassigned visits
     // are removed and completed/changed stops never serialize raw credentials.
@@ -8257,7 +8161,8 @@ router.get('/', async (req, res, next) => {
       // GATE_NEW_CALLER_BOOKING: New Appointment's Book saves a new caller's visit by address, no customer yet.
       newCallerBooking: isEnabled('newCallerBooking'),
       // GATE_VISIT_HOLD: both apps show the hold action only when this is true.
-      visitHold: visitHoldService.visitHoldLive(),
+      // GATE_TECH_PRICE_CHANGES: a technician's Edit opens the visit's price only when this is true.
+      visitHold: visitHoldService.visitHoldLive(), techPriceChanges: require('../config/feature-gates').techPriceChangesLive(),
       // GATE_RAINOUT_BATCH_MOVER: Dispatch shows 1-tap Post-Rain Route Mover to admins only when true.
       rainoutBatchMover: rainoutBatchMoverEnabledFor(req.techRole),
       techSummary: Object.values(byTech),
@@ -8428,7 +8333,6 @@ router.get('/week', async (req, res, next) => {
     } = await loadWeekViewBatches({
       db,
       services: allServices,
-      forTech: isTechnicianRequest(req),
       traceGateOn,
       dateFrom: weekDates[0],
       dateTo: weekDates[weekDates.length - 1],
@@ -8624,7 +8528,7 @@ router.get('/week', async (req, res, next) => {
           // choose compound-vs-additive math the same way resolveUpdateDetailsAddonFinancials
           // does server-side, instead of guessing. No write path reads these — pure
           // additive projection.
-          ...discountProvenanceProjection(req, s),
+          ...discountProvenanceProjection(s),
           prepaidAmount: s.prepaid_amount != null ? Number(s.prepaid_amount) : null,
           prepaidMethod: s.prepaid_method || null,
           prepaidAt: s.prepaid_at || null,
@@ -8642,7 +8546,7 @@ router.get('/week', async (req, res, next) => {
               name: s.billed_to_payer_name || s.billed_to_payer_company || 'Third-party payer',
             }
             : null,
-          ...serializeCheckoutInvoiceForFeed(req, s, checkoutInvoice, checkoutInvoicePrepaidApplied),
+          ...serializeCheckoutInvoiceForFeed(checkoutInvoice, checkoutInvoicePrepaidApplied),
           completionProfile: projectCompletionContext.completionProfile || null,
           // Same field as the day view above — both feed the V2 closeout.
           inspectionCreditAvailable: projectCompletionContext.inspectionCreditAvailable === true,
@@ -8743,7 +8647,7 @@ router.get('/week', async (req, res, next) => {
     const weekTechAlertCandidates = await attachWeekNotesAndPropertyAlerts({ conn: db, req, allServices, weekGateVisits, days, normalizeServiceType, logger });
 
     await attachScheduleFeedExtras(req, days.flatMap((day) => day.services));
-    stripTechOwnerOnlyMoney(req, days.flatMap((day) => day.services));
+    sanitizeTechScheduleRows(req, days.flatMap((day) => day.services));
     // Coworker absences are the office's view; the caller's own stays.
     if (isTechnicianRequest(req)) for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
     await require('../services/scheduling/schedule-feed-reminders').attachWeekRemindersAndBlocks({ conn: db, days, req });
@@ -8832,7 +8736,7 @@ router.get('/month', async (req, res, next) => {
       .orderBy('scheduled_services.scheduled_date')
       .orderByRaw('COALESCE(scheduled_services.route_order, 999)');
 
-    const addonsByServiceId = await loadAddonsByServiceId(services.map((s) => s.id), { forTech: isTechnicianRequest(req) });
+    const addonsByServiceId = await loadAddonsByServiceId(services.map((s) => s.id));
 
     // Group by date
     const byDate = {};
@@ -8859,13 +8763,9 @@ router.get('/month', async (req, res, next) => {
         serviceKey: s.service_key_snapshot || null,
         serviceCategorySnapshot: s.service_category_snapshot || null,
         excludedFromPercentDiscount: lineExcludedFromPercentDiscount(s.service_key_snapshot),
-        // Both new on the month feed in #4657 (admin modal only) — withheld
-        // from a technician request alongside the projection below.
-        ...(isTechnicianRequest(req) ? {} : {
-          estimatedPrice: s.estimated_price != null ? Number(s.estimated_price) : null,
-          primaryLinePrice: s.primary_line_price != null ? Number(s.primary_line_price) : null,
-        }),
-        ...discountProvenanceProjection(req, s),
+        estimatedPrice: s.estimated_price != null ? Number(s.estimated_price) : null,
+        primaryLinePrice: s.primary_line_price != null ? Number(s.primary_line_price) : null,
+        ...discountProvenanceProjection(s),
         status: s.status,
         techName: s.tech_name,
         technicianId: s.technician_id,
@@ -8932,7 +8832,6 @@ router.get('/month', async (req, res, next) => {
       }
       weeks.push(week);
     }
-    stripTechMonthMoney(req, weeks);
 
     // Month summary stats
     const monthServices = services.filter(s => {
@@ -12198,7 +12097,7 @@ router.get('/list', async (req, res, next) => {
     // Add-on lines so the Edit appointment modal opened from the list view
     // knows the full visit composition (primary + add-ons) and edits totals
     // correctly rather than rebasing the visit price down to the primary line.
-    const listAddonsByServiceId = await loadAddonsByServiceId(services.map((s) => s.id), { forTech: isTechnicianRequest(req) });
+    const listAddonsByServiceId = await loadAddonsByServiceId(services.map((s) => s.id));
 
     const mapped = services.map(s => ({
       id: s.id,
@@ -12227,7 +12126,7 @@ router.get('/list', async (req, res, next) => {
       // choose compound-vs-additive math the same way resolveUpdateDetailsAddonFinancials
       // does server-side, instead of guessing. No write path reads these — pure
       // additive projection.
-      ...discountProvenanceProjection(req, s),
+      ...discountProvenanceProjection(s),
       serviceAddons: listAddonsByServiceId.get(s.id) || [],
       prepaidAmount: s.prepaid_amount != null ? Number(s.prepaid_amount) : null,
       prepaidMethod: s.prepaid_method || null,
@@ -12251,7 +12150,7 @@ router.get('/list', async (req, res, next) => {
       ...(s._approximate ? { approximate: true, matchReasons: s._matchReasons } : {}),
     }));
 
-    stripTechScheduleListBilling(req, mapped);
+    sanitizeTechScheduleRows(req, mapped);
     // GATE_DAY_ONLY_PROMISE part E: the list, and the client search that reads it, open the same edit window as the day feed.
     await attachOfficeToldFields(req, mapped);
     res.json({
@@ -15437,25 +15336,28 @@ function retiredGateInputsForVisitEdit({
 // quote — refuses the retired 4x T&S plan, so an accepted quote that still
 // carries it predates the retirement or belongs to the customer already on
 // it: booking its visits is honoring that sale, not making a new one. An
-// open (sent/viewed) quote vouches for nothing.
+// open (sent/viewed) quote vouches for nothing, except an office 4x shrub sale
+// (four_x, owner 2026-12-22): that program is sold today, and its visits use
+// the same quarterly catalog row.
 const VOUCHED_ESTIMATE_FAMILY_PREFIX = {
   tree_shrub: 'tree & shrub',
   lawn_care: 'lawn care',
 };
 
 function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
-  if (!linkedEstimate || linkedEstimate.status !== 'accepted') return new Set();
+  if (!linkedEstimate) return new Set();
   let data = linkedEstimate.estimate_data || {};
   if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = {}; } }
   // The exact retired row the quote carries (codex r22): the shared label
   // matcher over each recurring T&S or Lawn row's identity fields, so an
   // accepted legacy 12x Premium T&S quote vouches for nothing while accepted
   // retired T&S or 4x/6x Lawn quotes vouch only for their exact retired key.
-  const { acceptanceServiceLists, recurringServiceKey } = require('./estimate-public');
+  const { acceptanceServiceLists, recurringServiceKey, soldOfficeFourVisits } = require('./estimate-public');
   const { retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
   const activeRetired = retiredSaleServiceKeys();
   const vouched = new Set();
-  for (const svc of acceptanceServiceLists(data).recurringSvcList || []) {
+  const rows = acceptanceServiceLists(data).recurringSvcList || [];
+  for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter((row) => recurringServiceKey(row) === 'tree_shrub' && soldOfficeFourVisits(data))) {
     const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
     if (!prefix) continue;
     for (const key of [svc?.service, svc?.serviceKey, svc?.service_key]) {
@@ -15538,6 +15440,18 @@ async function maybeBroadcastOnSiteContactOnly({ changed, alreadyBroadcast, jobI
 }
 
 router.put('/:id/update-details', requireAdmin, scheduleUpdateDetailsHandler);
+// GATE_TECH_PRICE_CHANGES: a technician's own visit, its price alone, with a reason (services/tech-price-changes.js).
+router.put('/:id/price', async (req, res, next) => {
+  try {
+    const { status, json } = await require('../services/tech-price-changes').changeVisitPrice(req, updateVisitDetails);
+    res.status(status).json(json);
+  } catch (err) { next(err); }
+});
+router.get('/:id/checkout-services', async (req, res, next) => {
+  try {
+    res.json(await require('../services/tech-price-changes').checkoutServices(req));
+  } catch (err) { next(err); }
+});
 async function scheduleUpdateDetailsHandler(req, res, next) {
   try {
     // First statement, before any read: see negativePricePosted.
@@ -20885,10 +20799,7 @@ router.delete('/:id/prepaid', requireAdmin, async (req, res, next) => {
 });
 
 // Validate extra checkout lines (including admin discount clamping) before minting.
-async function buildValidatedCheckoutExtraLines(extras, baseAmount, req = null) {
-  if (extras.length > 0 && req && isTechnicianRequest(req)) {
-    throw httpError(403, 'Only admins can add extra items or discounts during checkout.');
-  }
+async function buildValidatedCheckoutExtraLines(extras, baseAmount) {
   const extraLines = extras
     .map((e) => {
       const quantity = Number(e?.quantity) || 1;
@@ -20962,11 +20873,10 @@ router.post('/:id/invoice', async (req, res, next) => {
       .first();
     if (!svc) return res.status(404).json({ error: 'Scheduled service not found' });
     const extras = Array.isArray(req.body?.extraLineItems) ? req.body.extraLineItems : [];
-    // P0-6: Technicians may collect at the server-calculated visit total only —
-    // reject custom items/discounts before payer/prepay/existing-invoice paths.
-    if (extras.length > 0 && isTechnicianRequest(req)) {
-      return res.status(403).json({ error: 'Only admins can add extra items or discounts during checkout.' });
-    }
+    // P0-6: a technician adds items or discounts only with GATE_TECH_PRICE_CHANGES on and a reason. Refused here,
+    // before the payer/prepay/existing-invoice paths.
+    const techPrices = require('../services/tech-price-changes');
+    const extrasReason = extras.length > 0 ? techPrices.checkoutExtrasReason(req) : null;
 
     // Third-party Bill-To: this endpoint mints a collectible invoice and returns
     // its token to the tech checkout sheet for in-person card/ACH collection. A
@@ -21263,9 +21173,7 @@ router.post('/:id/invoice', async (req, res, next) => {
     // caller of this endpoint, and any client older than this slice) skips
     // the check entirely — byte-identical to before.
     const expectedDiscountStacking = req.body?.expected_discount_stacking;
-    // Technicians may collect at the server-calculated visit total only —
-    // never add custom services, negative lines, or discounts during checkout.
-    const invoiceExtraLines = await buildValidatedCheckoutExtraLines(extras, amount, req);
+    const invoiceExtraLines = await buildValidatedCheckoutExtraLines(extras, amount);
 
     const extrasTotal = invoiceExtraLines.reduce((s, e) => s + e.amount, 0);
     if (!(amount > 0) && extrasTotal <= 0) {
@@ -21354,6 +21262,7 @@ router.post('/:id/invoice', async (req, res, next) => {
       logger.info(`[schedule] Pre-completion invoice ${invoice.invoice_number} reused for service ${svc.id} (concurrent mint replay): $${invoice.total}`);
     } else {
       logger.info(`[schedule] Pre-completion invoice ${invoice.invoice_number} minted for service ${svc.id}: $${invoice.total}`);
+      await techPrices.recordCheckoutExtras(req, svc, { lines: invoiceExtraLines, reason: extrasReason, invoiceId: invoice.id });
     }
     // Mirrors the reuse branch: settled or zero-due (credit-covered) means
     // nothing to collect — never hand the parent a $0 tender flow.
@@ -24931,7 +24840,7 @@ router.put('/:id/status', async (req, res, next) => {
         }
 
         transition = await transitionJobStatus({
-          jobId: svc.id,
+          jobId: await lockApprovedVisit(trx, svc.id, req.ibApprovedVisit),
           fromStatus,
           toStatus,
           transitionedBy: req.technicianId,
@@ -25028,9 +24937,9 @@ router.put('/:id/status', async (req, res, next) => {
       try {
         const result = await trackTransitions.markEnRoute(svc.id, {
           actorType: 'admin',
-          actorId: req.technicianId,
+          actorId: req.technicianId, ...req.ibTrackerFence,
         });
-        enRouteResult = result;
+        enRouteResult = req.ibEnRouteResult = result; // the req copy is read only by markEnRouteFromBar
         await recordTrackTransitionResultFailure({
           jobId: svc.id,
           action: 'mark_en_route',
@@ -25831,7 +25740,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
         const facts = await PrevisitBrief.deterministicVisitFacts(svc, undefined, { pastVisits: true, customerAsked: true });
         const addonPrompt = await require('../services/tech-addon-prompt').techAddonPromptFacts(svc, db, { techRole: req.techRole }).catch(() => null);
         if (addonPrompt) facts.addon_prompt = addonPrompt;
-        if (facts.customer_asked || facts.addon_prompt) customerAskedBound = true;
+        if (facts.customer_asked || facts.visit_context || facts.addon_prompt) customerAskedBound = true;
         // Re-verify the assignment AFTER the facts queries (Codex P1 on
         // #3638): they run outside the atomic ownership-scoped fetch
         // above, so a dispatch reassignment during them would otherwise
@@ -26325,26 +26234,6 @@ router.get('/:id/visit-summary', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-function sanitizeEstimatePostureForTech(req, deposit, payment) {
-  if (!isTechnicianRequest(req)) return {};
-  return {
-    deposit: deposit
-      ? { payerBilled: Boolean(deposit.payerBilled), required: Boolean(deposit.required) }
-      : null,
-    payment: payment
-      ? {
-          billingTerm: payment.billingTerm || null,
-          ...(payment.annualPrepay ? {
-            annualPrepay: {
-              coversThisVisit: payment.annualPrepay.coversThisVisit,
-              refunded: Boolean(payment.annualPrepay.refunded),
-            },
-          } : {}),
-        }
-      : null,
-  };
-}
-
 // GET /api/admin/schedule/:id/estimate-source
 router.get('/:id/estimate-source', async (req, res, next) => {
   try {
@@ -26420,7 +26309,7 @@ router.get('/:id/estimate-source', async (req, res, next) => {
     // Fail-soft: a bad estimate_data shape must not hide the money facts.
     let lines = [];
     try {
-      const { indexServicesForSchedule, scheduleLinesFromEstimate } = require('./admin-customers')._private;
+      const { indexServicesForSchedule, scheduleLinesFromEstimate, priceLikeOnlineAccept } = require('./admin-customers')._private;
       const serviceRows = await db('services')
         .where({ is_active: true })
         .select(
@@ -26429,7 +26318,7 @@ router.get('/:id/estimate-source', async (req, res, next) => {
           'base_price', 'price_range_min', 'price_range_max',
         )
         .catch(() => []);
-      lines = scheduleLinesFromEstimate(est, indexServicesForSchedule(serviceRows));
+      lines = await priceLikeOnlineAccept(est, scheduleLinesFromEstimate(est, indexServicesForSchedule(serviceRows)));
     } catch { lines = []; }
     const fullPayload = {
       linked: true,
@@ -26450,7 +26339,9 @@ router.get('/:id/estimate-source', async (req, res, next) => {
       deposit,
       payment,
     };
-    res.json(isTechnicianRequest(req) ? techSafeEstimateSourcePayload(fullPayload) : fullPayload);
+    // The token opens the customer's own page, so a technician gets the estimate without it.
+    if (isTechnicianRequest(req)) delete fullPayload.estimateToken;
+    res.json(fullPayload);
   } catch (err) { next(err); }
 });
 
@@ -28858,7 +28749,7 @@ function buildDeterministicReportCopy({
   } : {
     work: 'Recorded completed work:', finding: 'The technician recorded',
     advice: 'The visit record includes this recommended next step:',
-    emptyFinding: 'No separate technician finding was supplied with the structured details used for this fallback.',
+    emptyFinding: 'The technician recorded no other findings at this visit.',
   };
   const did = cleanActions.length ? [`${wording.work} ${cleanActions.join('; ')}.`] : [];
   if (legacyDocument) {
@@ -30549,7 +30440,7 @@ router.get('/services-dropdown', async (req, res, next) => {
         if (item.serviceCategory === undefined) item.serviceCategory = group.category || null;
       }
     }
-    res.json({ groups: sanitizeTechServiceDropdownGroups(req, groups) });
+    res.json({ groups });
   } catch (err) { next(err); }
 });
 
@@ -32125,11 +32016,36 @@ module.exports.splitRootsByTopupSkip = splitRootsByTopupSkip;
 // Test surface for the per-service completion payload fields (the T&S Fast
 // Complete flag needs the gate AND the requesting user's flag).
 module.exports.loadProjectCompletionContextByServiceId = loadProjectCompletionContextByServiceId;
-// Test surface for the technician money strip on the day and week feeds.
-module.exports.stripTechOwnerOnlyMoney = stripTechOwnerOnlyMoney;
+// Test surface for the money fields on the day and week feeds.
 module.exports.serializeCheckoutInvoiceForFeed = serializeCheckoutInvoiceForFeed;
 module.exports.mapAddonRow = mapAddonRow;
 
+// The visit an Intelligence Bar card showed, checked again under the row lock the status write holds: a reassignment or
+// move that lands after the card's last read is refused (as 'not in state') instead of messaging the customer about it.
+// Every other caller passes no approved visit and only gets its id back.
+async function lockApprovedVisit(trx, id, approved) {
+  if (!approved) return id;
+  const row = await trx('scheduled_services').where({ id }).forUpdate().first(...Object.keys(approved));
+  const now = { ...row, scheduled_date: dateOnly(row?.scheduled_date) };
+  const changed = Object.keys(approved).some((key) => String(now[key] || '') !== String(approved[key] || ''));
+  if (changed) throw new Error(`Visit ${id} is not in state the card showed`);
+  return id;
+}
+
+// The Intelligence Bar's mark_en_route: the Schedule page's own status handler, as registered above, for an office login.
+module.exports.markEnRouteFromBar = function markEnRouteFromBar({ visitId, actor, approved }) {
+  const { route } = router.stack.find((layer) => layer.route?.path === '/:id/status' && layer.route.methods.put);
+  const req = { params: { id: visitId }, body: { status: 'en_route' }, techRole: 'admin', technicianId: actor,
+    ibApprovedVisit: approved, ibTrackerFence: { expectTechnicianId: approved.technician_id } };
+  return new Promise((resolve, reject) => {
+    const res = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(json) { resolve({ status: this.statusCode, json, messageOutcome: req.ibEnRouteResult?.smsOutcome || null }); return this; },
+    };
+    Promise.resolve(route.stack.at(-1).handle(req, res, reject)).catch(reject);
+  });
+};
 // Same handler as POST / — see createScheduleBooking above.
 module.exports.createScheduleBooking = createScheduleBooking;
 // The create handler's own series-date plan, price builder and lawn-rounds pattern rewrite — consumed lazily by the IB

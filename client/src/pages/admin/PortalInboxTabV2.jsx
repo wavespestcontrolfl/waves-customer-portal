@@ -248,7 +248,7 @@ function MessageDetails({ item }) {
 }
 
 // How the customer was told about an answer saved in the portal.
-export function noticeLine(name, notice) {
+function noticeLine(name, notice) {
   if (Number(notice?.pushAccepted) > 0) return `Sent to ${name} in the portal. They got a notice in the Waves app.`;
   if (notice?.text === "sent") return `Sent to ${name} in the portal. We texted them your answer.`;
   // The text may or may not have gone out (a provider timeout, a stop mid-send): no second text goes.
@@ -265,7 +265,8 @@ export function noticeLine(name, notice) {
 // made for: Send again after a failure, with the same text, is one answer (the
 // server replays it); changed text gets a new id. The box is read-only while it
 // sends.
-function PortalReply({ item, answerByText, onSent, onCancel }) {
+// `onSending` tells the screen around it to leave this box open: its request id is what stops a second answer.
+export function PortalReply({ item, answerByText, onSent, onCancel, onSending }) {
   const [draft, setDraft] = useState("");
   // GATE_PORTAL_ANSWER_TEXT: the way this form shows, sent with the answer only when it is the text way (none = the
   // push way, so a server without the field still takes the answer). The server refuses a new answer whose way
@@ -275,6 +276,10 @@ function PortalReply({ item, answerByText, onSent, onCancel }) {
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   const requestRef = useRef(null);
+  useEffect(() => {
+    onSending?.(sending);
+    return () => onSending?.(false);
+  }, [sending, onSending]);
 
   const send = async () => {
     const text = draft.trim();

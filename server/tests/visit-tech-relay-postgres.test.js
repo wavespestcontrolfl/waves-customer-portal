@@ -64,6 +64,7 @@ postgres('visit tech relay (real Postgres)', () => {
   afterAll(async () => {
     if (made.techIds.length) await db('tech_notifications').whereIn('technician_id', made.techIds).del();
     if (made.visitIds.length) await db('scheduled_services').whereIn('id', made.visitIds).del();
+    if (made.customerIds.length) await db('sms_log').whereIn('customer_id', made.customerIds).del();
     if (made.customerIds.length) await db('customers').whereIn('id', made.customerIds).del();
     if (made.techIds.length) await db('technicians').whereIn('id', made.techIds).del();
     await db.destroy();
@@ -239,13 +240,56 @@ postgres('visit tech relay (real Postgres)', () => {
     // The text came from the phone on file: Reply texts back through the visit that qualified.
     expect(payload.reply_visit_id).toBe(visitId);
     expect(sendToAdminUser).toHaveBeenCalledTimes(1);
-    expect(sendToAdminUser).toHaveBeenCalledWith(hire.id, expect.objectContaining({ title: 'Text from Gate Fixture', url: '/tech', tag: 'waves-sms_reply-SM-relay' }));
+    expect(sendToAdminUser).toHaveBeenCalledWith(hire.id, expect.objectContaining({ title: 'Text from Gate Fixture', url: '/admin/dispatch?tab=schedule&notices=1', tag: 'waves-sms_reply-SM-relay' }));
 
-    // A text about money: the technician learns one came, on the card and the lock screen, not its words.
-    await relay.relayCustomerTextToVisitTech({ from: phone, body: 'I mailed a check yesterday', messageSid: 'SM-money' });
+    // A text with card details: the technician learns one came, on the card and the lock screen, not its words.
+    await relay.relayCustomerTextToVisitTech({ from: phone, body: 'My card is 4242 4242 4242 4242', messageSid: 'SM-money' });
     const both = await db('tech_notifications').where({ technician_id: hire.id });
     expect(both).toHaveLength(2);
     expect(JSON.stringify([both, sendToAdminUser.mock.calls])).not.toContain('mailed a check');
-    expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: 'A billing message. The office has it.' }));
+    expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: 'A message with card or account details. The office has it.' }));
+
+    // A card number sent in parts: the second numbers-only text within half an hour is hidden, against the real table.
+    const said = (message_body, twilio_sid, secondsAgo = 0) => db('sms_log').insert({ created_at: new Date(Date.now() - secondsAgo * 1000), customer_id: customer.id, direction: 'inbound', from_phone: phone, to_phone: '+19413187612', message_body, twilio_sid, status: 'received', message_type: 'inbound' });
+    await said('4242', 'SM-part-1');
+    await relay.relayCustomerTextToVisitTech({ from: phone, body: '4242', messageSid: 'SM-part-1' });
+    expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: '4242' }));
+    await said('5353', 'SM-part-2');
+    await relay.relayCustomerTextToVisitTech({ from: phone, body: '5353', messageSid: 'SM-part-2' });
+    expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: 'A message with card or account details. The office has it.' }));
+    // The first piece's saved card, a message by its sid, another sender, and a number an hour later.
+    const { numberPieces } = require('../services/tech-visit-texts');
+    const now = new Date();
+    expect(await numberPieces(db, [{ from: phone, body: '4242', at: now }, { from: phone, body: '4242', at: now, sid: 'SM-part-1' },
+      { from: '+19415550177', body: '4242', at: now }, { from: phone, body: '4242', at: new Date(now.getTime() + 3600000) }])).toEqual([true, true, false, false]);
+
+    // Each set of texts against the real log: which of them a technician does not read.
+    const { numberPieceIds } = require('../services/tech-visit-texts');
+    const held = async (...bodies) => {
+      await db('sms_log').where({ customer_id: customer.id }).del();
+      for (const [i, body] of bodies.entries()) await said(body, `SM-w${i + 1}`, 600 - i * 60);
+      const sids = bodies.map((_b, i) => `SM-w${i + 1}`);
+      const pieces = await numberPieceIds(db, 'twilio_sid', sids);
+      return sids.map((sid) => pieces.has(sid));
+    };
+    expect(await held('first 4242', 'next 4242', 'next 4242', 'last 4242')).toEqual([true, true, true, true]);
+    expect(await held('CVV is', '123')).toEqual([false, true]); // the first is hidden by its own words
+    expect(await held('42', '42', '42', '42', '42', '42', '42', '42')).toEqual(Array(8).fill(true));
+    expect(await held('Gate is 4521', 'See you at 10:30', '2 dogs in the yard')).toEqual([false, false, false]);
+    // A saved card is trimmed and has no sid: a lone gate code logged with a space does not count itself.
+    expect(await held('4521 ')).toEqual([false]);
+    expect(await numberPieces(db, [{ from: phone, body: '4521', at: new Date(Date.now() - 600000) }])).toEqual([false]);
+    expect(await held('Its 42424242', '42424242 thanks!', 'Dog is in the yard')).toEqual([true, true, false]);
+    // A bell row saved before the second piece came is hidden when a technician reads the list.
+    const { technicianRowCopies } = require('../services/notification-triggers');
+    const saved = (twilioSid, body) => ({ id: twilioSid, title: 'Text from Gate Fixture', body, detail: null, metadata: { triggerKey: 'sms_reply', payload: { twilioSid, message: body, billing: false } } });
+    expect((await technicianRowCopies([saved('SM-w1', 'Its 42424242'), saved('SM-w3', 'Dog is in the yard')], db)).map((row) => row.body))
+      .toEqual(['A message with card or account details. The office has it.', 'Dog is in the yard']);
+    // A follow-up reminder that quotes a piece, by the log id of its own text or of another text it speaks for.
+    const logId = async (twilio_sid) => (await db('sms_log').where({ twilio_sid, customer_id: customer.id }).first('id')).id;
+    const [piece, plain] = [await logId('SM-w1'), await logId('SM-w3')];
+    const reminder = (sms_log_id, spoke_for) => ({ id: 'f', title: 'Follow up', body: '“Spray the garage”', detail: null, metadata: { triggerKey: 'sms_operational_followup', billing: false, sms_log_id, spoke_for } });
+    expect((await technicianRowCopies([reminder(piece), reminder(plain, [plain, piece]), reminder(plain, [plain])], db)).map((row) => row.body))
+      .toEqual(['A message with card or account details. The office has it.', 'A message with card or account details. The office has it.', '“Spray the garage”']);
   });
 });

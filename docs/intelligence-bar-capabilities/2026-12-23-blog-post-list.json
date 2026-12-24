@@ -1,0 +1,14 @@
+[
+  {
+    "id": "b6667069dccb717ca2349c24",
+    "module": "blog",
+    "ui": { "file": "client/src/pages/admin/blog/PostList.jsx", "line": 148, "handler": "PostList" },
+    "operation": { "method": "GET", "endpoint": null, "resolution": "unresolved" },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "qinv59y_4VK51hjqaNW5IvnstzpOLA9U3nm76iR52hw",
+    "exception": {
+      "review": "client/src/pages/admin/BlogPage.editor-state.test.jsx",
+      "reason": "Read-only: one page of blog posts for the chosen status, search, topic and city. Moved here from BlogPage.jsx. Changes nothing."
+    }
+  }
+]

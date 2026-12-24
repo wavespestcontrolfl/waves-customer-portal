@@ -369,6 +369,6 @@ async function executeCallCrmAddressLink(ctx) {
 }
 
 module.exports = {
-  AUTO_LINK_SOURCE, AUDIT_ACTION, MAX_AUTO_LINKED_CONTACTS, collectStatedAddresses, findCrmAccountsByStatedAddresses, decideCrmAddressLink, runCallCrmAddressLink, currentCrmLinkDecision, lockCallStillLinked, phoneOwners, numberStateOn, isCallLinkedByCrmAddressMeta, isCallLinkedByCrmAddress, inspectExistingPhoneOwnership, verifiedCustomerIdForCall, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState,
+  AGENT_ROLES, AUTO_LINK_SOURCE, AUDIT_ACTION, MAX_AUTO_LINKED_CONTACTS, collectStatedAddresses, findCrmAccountsByStatedAddresses, decideCrmAddressLink, runCallCrmAddressLink, currentCrmLinkDecision, lockCallStillLinked, phoneOwners, numberStateOn, isCallLinkedByCrmAddressMeta, isCallLinkedByCrmAddress, inspectExistingPhoneOwnership, verifiedCustomerIdForCall, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState,
   _test: { EXPLICIT_OWNERSHIP_RE, AGENT_ROLES, HOUSEHOLD_CALLER_ROLES, corroboratesAccountHolder, isBareStreetAmbiguousInCrm, hasPendingCrmAddressContactOnly, scrubAddressAndAgentSpeech, buildPendingCallContactPrefs },
 };

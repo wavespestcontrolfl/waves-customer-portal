@@ -23,6 +23,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+// The dial form has a Call of its own; these are the ones on a row.
+const onRow = (buttons) => buttons.filter((button) => button.closest("[role=group]"));
+const rowCalls = async () => onRow(await screen.findAllByRole("button", { name: "Call" }));
 it("keeps a template until deletion is explicitly approved", async () => {
   fetch.mockResolvedValue(reply({ issues: [], variants: [], templates: [
     { id: "fixture", template_key: "fixture", category: "custom", body: "Sample", name: "Fixture", can_delete: true, is_active: true },
@@ -45,9 +48,10 @@ it("cancels a callback and distinguishes canceled routing feedback from an empty
   };
   fetch.mockImplementation(async (url) => reply(String(url).includes("/ai/admin/calls") ? { calls: [call] } : {}));
   render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
-  fireEvent.click((await screen.findAllByRole("button", { name: "Call", description: /rings your phone first/ }))[0]);
+  fireEvent.click((await rowCalls())[0]);
   await cancel();
-  fireEvent.click(screen.getByRole("button", { name: "Call intelligence" }));
+  fireEvent.click(screen.getByRole("button", { name: "(555) 555-0101" }));
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
   const wrong = screen.getByRole("button", { name: "Wrong" });
   fireEvent.click(wrong);
   expect(question().getByRole("textbox")).toHaveValue("routing");
@@ -84,7 +88,7 @@ it.each([["voicemail", "voicemail"], ["history", "calls"], ["re-sorted voicemail
     // The Voicemail tab reads its own list (?voicemail=1) once it opens.
     if (view === "voicemail") await act(async () => { rerender(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>); });
     const filtered = source === "re-sorted voicemail";
-    const buttons = screen.getAllByRole("button", { name: "Call", description: /rings your phone first/ });
+    const buttons = onRow(screen.getAllByRole("button", { name: "Call" }));
     expect(buttons).toHaveLength(1);
     fireEvent.click(buttons[0]);
     expect(screen.getByRole("dialog")).toHaveTextContent("(555) 555-0101");
@@ -107,7 +111,7 @@ it("warns that a callback may already be ringing after a server timeout", async 
     return reply(String(url).includes("/ai/admin/calls?") ? { calls: [call] } : {});
   });
   render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole("button", { name: "Call", description: /rings your phone first/ }));
+  fireEvent.click((await rowCalls())[0]);
   await act(async () => fireEvent.click(question().getByRole("button", { name: "Call" })));
   expect(writes()).toHaveLength(1);
   expect(screen.getByText(/Check your phone before trying again/)).toBeVisible();

@@ -135,7 +135,6 @@ import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 // Secondary channel tabs and the Customer 360 sheet stay out of the initial
 // SMS bundle so texting opens without loading Email, Calls, or Customer 360.
 const EmailPage = lazyPanel(() => import("./EmailPage"));
-const WorkQueue = lazyPanel(() => import("./WorkQueue"));
 const CallLogTabV2 = lazyPanel(() => import("./CallLogTabV2"));
 const TriageInboxTabV2 = lazyPanel(() => import("./TriageInboxTabV2"));
 const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
@@ -169,7 +168,7 @@ import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import { usesOfficeMessages } from "../../hooks/useStaffRole";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
-import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffInboxPane, useStaffChatInbox } from "../../components/admin/StaffChatInbox";
+import { EmptyTextList, InboxListEnd, InboxSectionStart, MessageTechnicianButton, StaffInboxPane, useStaffChatInbox } from "../../components/admin/StaffChatInbox";
 import SmsDictationAssist, { MESSAGE_BOX_MAX_HEIGHT, SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
@@ -383,7 +382,7 @@ function EmergencyTabPanel() {
   );
 }
 
-const SIMPLE_TABS = { queue: WorkQueue, owed: OwedTabV2, emergency: EmergencyTabPanel };
+const SIMPLE_TABS = { portal: PortalInboxTabV2, owed: OwedTabV2, emergency: EmergencyTabPanel };
 
 function ConversationReadError({ error }) {
   if (!error) return null;
@@ -399,27 +398,26 @@ function useVisitedTabs(initialTab, activeTab) {
 }
 
 // One call log serves Calls and Voicemail (owner 2026-12-21), so the list loads and auto-processes once.
-function CallsPanelMount({ open, isAdmin, visitedTabs, activeTab, mobileActionTarget, onVoicemailChange }) {
+function CallsPanelMount({ open, isAdmin, visitedTabs, activeTab, mobileActionTarget, onView }) {
   const view = ["calls", "voicemail"].includes(activeTab) ? activeTab : null;
   if (!open || !(visitedTabs.has("calls") || visitedTabs.has("voicemail"))) return null;
   return (
     <div hidden={!view}>
-      <CallLogTabV2 technician={!isAdmin} active={Boolean(view)} view={view} mobileActionTarget={view ? mobileActionTarget : null} onVoicemailChange={onVoicemailChange} />
+      <CallLogTabV2 technician={!isAdmin} active={Boolean(view)} view={view} mobileActionTarget={view ? mobileActionTarget : null} onView={onView} />
     </div>
   );
 }
-// One row of direct tabs: where people write to us, then the work lists, then the setup parts.
-// Triage is reached by link only (owner 2026-12-01). A tab with a `summary` shows its count in the label.
+// One row of direct tabs: the work everyone has, then the admin's email and setup parts.
+// Triage is reached by link only (owner 2026-12-01).
 const TABS = [
-  { key: "sms", label: "SMS" },
+  { key: "sms", label: "Texts" },
   { key: "calls", label: "Calls" },
-  // Open voicemails callers left (owner 2026-12-21): the count drops as each is marked done.
-  { key: "voicemail", label: "Voicemail", summary: "/admin/voicemail/summary", countField: "count" },
-  { key: "email", label: "Email" },
+  // A filter inside Calls (owner 2026-12-22); links to it still open it.
+  { key: "voicemail", label: "Voicemail", hiddenFromNav: true, within: "calls" },
   // What customers asked for inside the customer portal and nobody answered.
-  { key: "portal", label: "Portal", Component: PortalInboxTabV2, summary: "/admin/portal-inbox/summary", countField: "count" },
-  { key: "queue", label: "Queue" },
+  { key: "portal", label: "Portal", hiddenFromNav: true },
   { key: "owed", label: "Promises" },
+  { key: "email", label: "Email" },
   // Texts, emails, automations and the email records share one section (messageTemplateViews.js).
   { key: "templates", label: "Templates" },
   { key: "email_templates", label: "Emails", hiddenFromNav: true },
@@ -430,23 +428,24 @@ const TABS = [
   { key: "triage", label: "Triage", hiddenFromNav: true },
 ];
 // Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too. A technician whose
-// Can use office messages switch is on (owner 2026-12-22) also gets calls, voicemail, the Portal tab and the Queue.
+// Can use office messages switch is on (owner 2026-12-22) also gets calls, voicemail and the Portal tab.
+const NAV_KEYS = Object.fromEntries(TABS.map(({ key, within = key }) => [key, within])); // the tab lit in the row
 const tabsNamed = (keys) => TABS.filter((tab) => keys.includes(tab.key));
 const TECH_TABS = tabsNamed(["sms", "emergency", "owed"]);
-const OFFICE_MESSAGES_TECH_TABS = tabsNamed(["sms", "calls", "voicemail", "portal", "queue", "owed", "emergency"]);
+const OFFICE_MESSAGES_TECH_TABS = tabsNamed(["sms", "calls", "voicemail", "portal", "owed", "emergency"]);
 const isOwnRouteTechnician = (user) => user.role === "technician" && !usesOfficeMessages(user);
 function tabsFor(user) {
   if (user?.role === "admin") return TABS;
   return usesOfficeMessages(user) ? OFFICE_MESSAGES_TECH_TABS : TECH_TABS;
 }
-const INBOX_TABS = TABS.filter((tab) => tab.summary);
 
+// Messages opens on Texts. What is waiting rings the admin bell (owner 2026-12-23).
 function parseCommunicationsHashTab(hashValue, tabs) {
   const raw = String(hashValue || "").replace(/^#/, "");
   if (!raw) return "sms";
   const nextTab = new URLSearchParams(raw).get("tab");
   if (!nextTab) return null;
-  return tabs.some((item) => item.key === nextTab) ? nextTab : "sms";
+  return tabs.some((item) => item.key === nextTab) ? nextTab : "sms"; // saved links to the old Queue and Needs you land here too
 }
 const SMS_LOG_PAGE_SIZE = 500;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -3165,8 +3164,7 @@ export function SmsTab({
   const focusReplyPendingRef = useRef(hasFocusReplyQuery());
   const [deepLinkThreadKey, setDeepLinkThreadKey] = useState(null);
   useEffect(() => {
-    if (!active || customer || loading || (threadDeepLinkDone.current &&
-      (!location.state?.fromWorkQueue || location.key === threadDeepLinkDone.current))) return;
+    if (!active || customer || loading || threadDeepLinkDone.current) return;
     threadDeepLinkDone.current = location.key;
     const params = new URLSearchParams(window.location.search);
     const [threadCustomerId, messageSid] = [params.get("thread"), params.get("message")];
@@ -3199,7 +3197,7 @@ export function SmsTab({
           : loaded ? smsThreadKey(loaded.contactPhone) : smsMessageThreadKey(data.messages[0]));
       })
       .catch(() => { if (loaded && request === deepLinkRequestRef.current) setDeepLinkThreadKey(smsThreadKey(loaded.contactPhone)); }); // the list is still there
-  }, [active, customer, loading, completeThreads, location.key, location.state]);
+  }, [active, customer, loading, completeThreads, location.key]);
   // Open the thread once it is among the loaded ones, and bring the message
   // the alert was about (?message=<sid>) into view and briefly mark it; with
   // no sid, or one not in the thread, the newest message.
@@ -3488,8 +3486,8 @@ export function SmsTab({
   // An open chat comes first and its reply box sits under it, as in a messaging app.
   const chatOpen = !customer && smsView === "conversation" && !!activeThread;
   const listControls = (
-    <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError} shown={filteredThreads.length}
-      refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
+    <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError}
+      messageTechnician={<MessageTechnicianButton chat={staffChat} />} refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
       markAllRead={{ offered: canMarkAllRead, busy: bulkReadBusy, run: markAllReadFromList }}
       search={{ value: smsSearch, onChange: (e) => {
         smsSearchRef.current = e.target.value.trim();
@@ -3501,7 +3499,7 @@ export function SmsTab({
       {spamDialog}
       {!customer && (
         <>
-          <NewTextButton slot={active ? mobileActionTarget : null} forced={composerForcedOpen} open={composeOpen} onToggle={toggleCompose} />
+          <NewTextButton slot={active ? mobileActionTarget : null} forced={composerForcedOpen} open={composeOpen} onToggle={toggleCompose} beside={<MessageTechnicianButton chat={staffChat} phone />} />
           <ThreadBookingLink view={smsView} thread={activeThread} {...recipientIdentity} />
         </>
       )}
@@ -4143,49 +4141,14 @@ function useCommunicationsHashSync(tabs, tab, location, setTab) {
 export default function CommunicationsPageV2() {
   const location = useLocation();
   const navigate = useNavigate();
-  const [tab, setTab] = useState(() => new URLSearchParams(location.hash.replace(/^#/, "")).get("tab") || "sms");
   const [mobileActionSlot, setMobileActionSlot] = useState(null);
   // Server-verified role from the shell's Outlet context (never localStorage).
   const staffUser = useOutletContext()?.user;
   const isAdminRole = staffUser?.role === "admin";
   const tabs = tabsFor(staffUser);
-  // counts: a tab's key is present once its one-time summary read answered (a failed read or a role
-  // without the tab leaves it out, and the tab shows with no count). The tabs report later counts through
-  // countSetters, which keep one identity for the life of the page.
-  const [counts, setCounts] = useState({});
-  const countSeqRef = useRef({});
-  const countSetters = useMemo(() => Object.fromEntries(INBOX_TABS.map(({ key }) => [
-    key, (n) => {
-      countSeqRef.current[key] = (countSeqRef.current[key] || 0) + 1;
-      setCounts((prev) => (prev[key] === n ? prev : { ...prev, [key]: n }));
-    },
-  ])), []);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
-  const refreshInboxCounts = useCallback(() => {
-    tabs.filter((item) => item.summary).forEach(async ({ key, summary, countField }) => {
-      const seq = (countSeqRef.current[key] || 0) + 1;
-      countSeqRef.current[key] = seq;
-      try {
-        const answer = await adminFetch(summary);
-        if (mountedRef.current && countSeqRef.current[key] === seq) {
-          const n = Number(answer?.[countField]) || 0;
-          setCounts((prev) => (prev[key] === n ? prev : { ...prev, [key]: n }));
-        }
-      } catch {
-        /* no count when the summary cannot be read */
-      }
-    });
-  }, [tabs]);
-  useEffect(() => {
-    refreshInboxCounts();
-  }, [refreshInboxCounts]);
+  const [tab, setTab] = useState(() => parseCommunicationsHashTab(location.hash, tabs) || "sms");
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "sms";
   const SimpleTab = SIMPLE_TABS[activeTab];
-  const InboxTab = INBOX_TABS.find(({ key }) => key === activeTab)?.Component;
   const smsParams = new URLSearchParams(location.search);
   const smsTarget = ["thread", "message", "phone", "fromNumber", "draftId", "draft"].map((key) => smsParams.get(key) || "");
   const smsTargetKey = smsTarget.some(Boolean) ? JSON.stringify(smsTarget) : "";
@@ -4198,7 +4161,6 @@ export default function CommunicationsPageV2() {
   }, [activeTab, smsTargetKey]);
   const visitedTabs = useVisitedTabs(tab, activeTab);
   const selectTab = (nextTab, view) => {
-    if (nextTab !== tab) refreshInboxCounts();
     setTab(nextTab);
     navigate({ pathname: location.pathname, search: location.search, hash: messagesHash(location.hash, nextTab, view) });
   };
@@ -4212,9 +4174,8 @@ export default function CommunicationsPageV2() {
   const navigation = {
     title: "Messages", workspaceKey: "communications",
     icon: MessageSquare,
-    sections: tabs.filter((t) => !t.hiddenFromNav)
-      .map((t) => (counts[t.key] > 0 ? { ...t, label: `${t.label} (${counts[t.key]})` } : t)),
-    activeKey: activeTab,
+    sections: tabs.filter((t) => !t.hiddenFromNav),
+    activeKey: NAV_KEYS[activeTab],
     onSectionChange: (key) => selectTab(key),
     ariaLabel: "Messages section",
     ...templateNavigation(activeTab, location.hash, selectTab),
@@ -4233,10 +4194,9 @@ export default function CommunicationsPageV2() {
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
-        <CallsPanelMount open={usesOfficeMessages(staffUser)} isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onVoicemailChange={refreshInboxCounts} />
+        <CallsPanelMount open={usesOfficeMessages(staffUser)} isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onView={selectTab} />
         {SimpleTab && <SimpleTab navigation={navigation} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
-        {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
         {activeTab === "templates" && <SmsTemplatesScreen navigation={navigation} />}
         {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}

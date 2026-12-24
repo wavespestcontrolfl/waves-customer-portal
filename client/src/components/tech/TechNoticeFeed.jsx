@@ -69,12 +69,12 @@ const TEXT_TYPES = new Set(['tech_line_sms']);
 // en_route/arrived stamp, so it stays until the tech taps the X (or the
 // server-side alert clears and the card falls out of the poll).
 const TRACKING_TYPES = new Set(['follow_through_tracking']);
-// The 7 PM open-visits reminder (tech-open-visit-nudge.js) is kept too: it is
+// The evening open-visits reminder (tech-open-visit-nudge.js) is kept too: it is
 // the durable copy when the push reaches no device. The 9 PM clock-out
 // reminder and the 11 PM automatic clock-out notice (time-tracking-crons.js,
 // GATE_SHIFT_CLOSE_REVIEW) use the same card: headline + server message. So does the one
 // summary card a series handover sends the new technician (ops/agents/second-tech-handover-execute.js).
-const NUDGE_TYPES = new Set(['tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_clock_notice', 'tech_auto_clock_out', 'series_handover', 'schedule_block_reminder', 'truck_left_stop']);
+const NUDGE_TYPES = new Set(['tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_clock_notice', 'tech_auto_clock_out', 'series_handover', 'schedule_block_reminder', 'truck_left_stop', 'onsite_assessment_visit1']);
 // A customer's visit-prep photo submission (visit-prep-tech-alert.js) —
 // kept until the X the same way, so it isn't lost to the 5-min auto-
 // dismiss timer before the tech has opened the stop.

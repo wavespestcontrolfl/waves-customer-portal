@@ -6,7 +6,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { adminFetch } from "../../utils/admin-fetch";
 import { StaffChatPhotos, useStaffChatRead } from "./StaffChat";
-import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffChatRows, StaffInboxPane, useStaffChatInbox } from "./StaffChatInbox";
+import { EmptyTextList, InboxListEnd, InboxSectionStart, MessageTechnicianButton, StaffChatRows, StaffInboxPane, useStaffChatInbox } from "./StaffChatInbox";
 import { checkServerDictation } from "../../hooks/serverDictation";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { shrinkServicePhotoFile } from "../../utils/imageCompression";
@@ -31,7 +31,7 @@ function Tech({ active = true }) {
 const quietMic = { listening: false, starting: false, toggle: () => {}, cancel: () => {} };
 function Inbox({ active = true, dictation = quietMic }) {
   const chat = useStaffChatInbox({ active, isAdmin: true, hash: useLocation().hash });
-  return <StaffInboxPane chat={chat} dictation={dictation}><StaffChatRows threads={chat.waiting} onOpen={chat.open} /></StaffInboxPane>;
+  return <StaffInboxPane chat={chat} dictation={dictation}><MessageTechnicianButton chat={chat} /><StaffChatRows threads={chat.waiting} onOpen={chat.open} /></StaffInboxPane>;
 }
 
 beforeEach(() => { adminFetch.mockReset(); });
@@ -141,7 +141,7 @@ test("the owner opens a thread from the list, reads it and answers with a photo"
   await waitFor(() => expect(posts()[0][0]).toBe("/admin/staff-chat/threads/t1/read"));
   fireEvent.change(photoInput(), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
   await screen.findByText(/1 attached/);
-  fireEvent.click(screen.getByText("Send"));
+  fireEvent.click(screen.getByText("Send answer"));
   await waitFor(() => expect(posts().at(-1)[0]).toBe("/admin/staff-chat/threads/t1/reply"));
   expect(posts().at(-1)[1].body.getAll("photos")).toHaveLength(1);
 });
@@ -280,7 +280,7 @@ test("the owner cannot leave a thread during a send", async () => {
   render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
   fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "Ring the bell" } });
   adminFetch.mockReturnValueOnce(new Promise(() => {}));
-  fireEvent.click(screen.getByText("Send"));
+  fireEvent.click(screen.getByText("Send answer"));
   await waitFor(() => expect(screen.getByText("Back").disabled).toBe(true));
 });
 
@@ -454,13 +454,13 @@ test("an answer goes to the question it was begun for, unless the owner moves it
   const send = async () => {
     const before = posts().length;
     adminFetch.mockRejectedValueOnce(new TypeError("Load failed"));
-    fireEvent.click(screen.getByText("Send"));
+    fireEvent.click(screen.getByText("Send answer"));
     await waitFor(() => expect(posts().length).toBe(before + 1));
-    await waitFor(() => expect(screen.getByText("Send").disabled).toBe(false));
+    await waitFor(() => expect(screen.getByText("Send answer").disabled).toBe(false));
     return posts().at(-1)[1].body;
   };
   fireEvent.change(box, { target: { value: "Ring the bell" } });
-  expect(screen.queryByText(/^Answering:/)).toBeNull();
+  expect(screen.queryByText("Answer the new one")).toBeNull();
   messages = [question, later];
   fireEvent(document, new Event("visibilitychange"));
   expect(await screen.findByText("Answering: Side gate is locked")).toBeTruthy();
@@ -468,7 +468,7 @@ test("an answer goes to the question it was begun for, unless the owner moves it
   const first = await send();
   expect(first.get("replyToId")).toBe("q1");
   fireEvent.click(screen.getByText("Answer the new one"));
-  expect(screen.queryByText(/^Answering:/)).toBeNull();
+  expect(screen.getByText("Answering: Dog in the yard")).toBeTruthy();
   const moved = await send();
   expect(moved.get("replyToId")).toBe("q2");
   expect(moved.get("clientId")).not.toBe(first.get("clientId"));
@@ -515,7 +515,7 @@ test("a sent answer shows at once, even when the refresh after it fails", async 
   render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
   fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "Ring the bell" } });
   adminFetch.mockImplementation(async (_path, options) => { if (options?.method === "POST") return { message: answer }; throw new TypeError("Load failed"); });
-  fireEvent.click(screen.getByText("Send"));
+  fireEvent.click(screen.getByText("Send answer"));
   await waitFor(() => expect(document.getElementById("sms-message-a1")).toBeTruthy());
   expect(screen.getByLabelText("Message").value).toBe("");
 });
@@ -528,4 +528,149 @@ test("a long thread shows earlier messages on request, and marks them read", asy
   await screen.findByText("n0");
   expect(screen.queryByText("Show earlier")).toBeNull();
   await waitFor(() => expect(JSON.parse(posts().at(-1)[1].body).messageIds).toHaveLength(205));
+});
+
+const hello = { id: "n1", sender: "owner", replyToId: null, body: "Truck wash at 4", photos: [], visitLabel: null, createdAt: new Date(Date.now() - 30000).toISOString(), gotItAt: null };
+// The owner's Messages with one thread, whose messages a test can change. A send adds its message, as the server does.
+function officeWith(messages, technician = {}) {
+  const thread = { technician: { id: "t1", name: "Matt Tester", canMessage: true, ...technician }, messages };
+  adminFetch.mockImplementation(async (path, options) => {
+    if (path.endsWith("/threads")) return { enabled: true, threads: [], technicians: [{ id: "t1", name: "Matt Tester" }, { id: "t2", name: "Sam Tester" }] };
+    if (path.endsWith("/read")) return { ok: true };
+    if (!options) return { ...thread };
+    const message = { ...hello, id: `s${thread.messages.length}`, body: options.body.get("body"), replyToId: options.body.get("replyToId") };
+    thread.messages = [...thread.messages, message];
+    return { message };
+  });
+  return thread;
+}
+const openOffice = (hash = "#tab=sms") => render(<MemoryRouter initialEntries={[`/admin/communications${hash}`]}><Inbox /></MemoryRouter>);
+const type = (value) => fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
+const sends = () => posts().filter(([path]) => !path.endsWith("/read")).map(([path, { body }]) => [path.split("/").at(-1), body.get("body"), body.get("replyToId")]);
+const poll = () => fireEvent(document, new Event("visibilitychange"));
+
+test("the office picks a technician who never wrote and sends the first message", async () => {
+  officeWith([]);
+  openOffice();
+  fireEvent.click(await screen.findByText("Message tech"));
+  expect(screen.getByText("Sam Tester")).toBeTruthy();
+  fireEvent.click(screen.getByText("Matt Tester"));
+  await screen.findByText("No messages yet.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  type("Truck wash at 4");
+  fireEvent.click(screen.getByText("Send"));
+  await screen.findByText(/· Sent/);
+  expect(sends()).toEqual([["message", "Truck wash at 4", null]]);
+  expect(screen.queryByText("No messages yet.")).toBeNull();
+});
+
+test("no technician to write to: no button", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, threads: [], technicians: [] });
+  openOffice();
+  await waitFor(() => expect(adminFetch).toHaveBeenCalled());
+  expect(screen.queryByText("Message tech")).toBeNull();
+});
+
+test("with every question answered, the thread sends a new message", async () => {
+  officeWith([question, answer]);
+  openOffice("#tab=sms&staff=t1");
+  await screen.findByText("Ring the bell");
+  expect(screen.queryByText(/^Answering:/)).toBeNull();
+  type("Thanks");
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(sends()).toEqual([["message", "Thanks", null]]));
+});
+
+test("picked from the button, an open question stays open until the owner answers it", async () => {
+  officeWith([question]);
+  openOffice("#tab=sms&staff=t1&new=1");
+  await screen.findByText("Not an answer to: Side gate is locked");
+  type("Truck wash at 4");
+  fireEvent.click(screen.getByText("Send new message"));
+  // The message sent under the waiting question says it is not its answer, and the next words are for the question.
+  await screen.findByText("Answering: Side gate is locked");
+  expect(screen.getAllByText("New message").some((node) => node.closest("#sms-message-s1"))).toBe(true);
+  type("Ring the bell");
+  fireEvent.click(screen.getByText("Send answer"));
+  await waitFor(() => expect(sends()).toEqual([["message", "Truck wash at 4", null], ["reply", "Ring the bell", "q1"]]));
+});
+
+test("the owner can switch words already typed between the question and a new message", async () => {
+  officeWith([question]);
+  openOffice("#tab=sms&staff=t1");
+  await screen.findByText("Answering: Side gate is locked");
+  type("Truck wash at 4");
+  fireEvent.click(screen.getByText("Write new"));
+  fireEvent.click(await screen.findByText("Answer"));
+  fireEvent.click(await screen.findByText("Write new"));
+  expect(screen.getByLabelText("Message").value).toBe("Truck wash at 4");
+  fireEvent.click(screen.getByText("Send new message"));
+  await waitFor(() => expect(sends()).toEqual([["message", "Truck wash at 4", null]]));
+});
+
+test("a question that lands during a new message does not turn it into the answer", async () => {
+  const thread = officeWith([]);
+  openOffice("#tab=sms&staff=t1");
+  await screen.findByText("No messages yet.");
+  type("Truck wash at 4");
+  thread.messages = [question];
+  poll();
+  await screen.findByText("Not an answer to: Side gate is locked");
+  fireEvent.click(screen.getByText("Send new message"));
+  await waitFor(() => expect(sends()).toEqual([["message", "Truck wash at 4", null]]));
+});
+
+test("a new message names the technician the thread was opened for, even after the record changes", async () => {
+  const thread = officeWith([]);
+  openOffice("#tab=sms&staff=t1");
+  await screen.findByText("No messages yet.");
+  thread.technician = { ...thread.technician, name: "New Person" };
+  poll();
+  await screen.findByText("New Person");
+  type("Truck wash at 4");
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(sends()).toHaveLength(1));
+  expect(posts().find(([path]) => path.endsWith("/message"))[1].body.get("technicianName")).toBe("Matt Tester");
+});
+
+test("a technician who left: a waiting question can be answered, and no new message is offered", async () => {
+  const thread = officeWith([question], { name: "Matt Tester", canMessage: false });
+  openOffice("#tab=sms&staff=t1");
+  await screen.findByText("Answering: Side gate is locked");
+  expect(screen.queryByText("Write new")).toBeNull();
+  thread.messages = [question, answer];
+  poll();
+  await screen.findByText("Matt Tester is not an active technician, so a new message cannot be sent.");
+  expect(screen.queryByText("Send")).toBeNull();
+});
+
+test("a message the office started waits on the button and in the sheet under its own line, never as an answer", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer, hello] });
+  render(<Tech />);
+  fireEvent.click(await screen.findByRole("button", { name: "Office, 2 new" }));
+  const said = screen.getByRole("region", { name: "From the office" });
+  expect(said.textContent).toBe("You asked: Side gate is lockedRing the bellMessage from the officeTruck wash at 4Done");
+  fireEvent.click(screen.getByText("Done"));
+  await waitFor(() => expect(posts().map(([path]) => path)).toEqual(["/tech/office-chat/a1/got-it", "/tech/office-chat/n1/got-it"]));
+});
+
+test("a message the office started leaves the question still waiting in view, and a reply marks it done", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, hello], message: { ...question, id: "q2" } });
+  render(<Tech />);
+  fireEvent.click(await screen.findByRole("button", { name: "Office, 1 new" }));
+  expect(screen.getByRole("region", { name: "From the office" }).textContent).toBe("Message from the officeTruck wash at 4Done");
+  expect(screen.getByText(/Sent to the office at .*Side gate is locked/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "On my way" } });
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(posts().map(([path]) => path)).toEqual(["/tech/office-chat", "/tech/office-chat/n1/got-it"]));
+});
+
+test.each([[390, true], [1280, false]])("at %ipx wide there is one Message tech button, beside Text only on a phone", (width, phone) => {
+  const was = window.innerWidth;
+  window.innerWidth = width;
+  const chat = { technicians: [{ id: "t1", name: "Matt Tester" }], openNew: vi.fn() };
+  render(<><div data-testid="phone"><MessageTechnicianButton chat={chat} phone /></div><div data-testid="list"><MessageTechnicianButton chat={chat} /></div></>);
+  expect(screen.getByTestId(phone ? "phone" : "list").textContent).toBe("Message tech");
+  expect(screen.getByTestId(phone ? "list" : "phone").textContent).toBe("");
+  window.innerWidth = was;
 });

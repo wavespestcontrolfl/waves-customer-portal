@@ -1,27 +1,18 @@
 // admin-ui-standard: v1
 /**
- * <AssessmentsHubPage> — consolidated assessments surface at
- * /admin/lawn-assessments. Two tabs rendered under one command header:
- *   - "Lead Magnets"     — PhotoAssessmentsPage (lawn + pest lead-magnet
- *                          funnels, admin-created assessments) (default for
- *                          admins)
- *   - "Field Assessment" — LawnAssessmentPanel (tech photo-scoring flow,
- *                          turf profiles, assessment history); the only tab
- *                          a signed-in non-admin gets
+ * <AssessmentsHubPage> — two sections of Documents, at /admin/lawn-assessments:
+ *   - ?tab=funnel "Prospects" — PhotoAssessmentsPage (website photo leads and
+ *                            office-added assessments); the admin default
+ *   - ?tab=field  "Lawn"   — LawnAssessmentPanel (turf photo scoring, turf
+ *                            profiles, history); the only one a signed-in
+ *                            non-admin gets
  *
- * Per-tab URL state via ?tab=<key>, same pattern as AdminDispatchPage.
- * The legacy /admin/lawn-assessment route still works (App.jsx redirect to
- * ?tab=field) so existing bookmarks and internal links aren't broken.
- *
- * Why a tab wrapper (not two nav entries): the Marketing "Assessments" page
- * and the Field & Equipment "Lawn Assessment" page were two top-level areas
- * for the same subject — one canonical section removes the split.
+ * The legacy /admin/lawn-assessment route redirects to ?tab=field.
  */
 import React, { Suspense, useState } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams } from "react-router-dom";
-import { Camera } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import DocumentsHeader from "../../components/admin/DocumentsHeader";
 import PhotoAssessmentsPage from "./PhotoAssessmentsPage";
 import PhotoAssessmentDetailSheet from "./PhotoAssessmentDetailSheet";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -32,17 +23,13 @@ const LawnAssessmentPanel = lazyPanel(() => import("./LawnAssessmentPanel"));
 
 const TAB_KEY = "tab";
 const TABS = { FUNNEL: "funnel", FIELD: "field" };
-const TAB_LIST = [
-  { key: TABS.FUNNEL, label: "Leads" },
-  { key: TABS.FIELD, label: "Field" },
-];
-const VALID_TABS = TAB_LIST.map((t) => t.key);
+const VALID_TABS = Object.values(TABS);
 
 // Lead Magnets reads requireAdmin endpoints (/admin/photo-assessments and the
 // funnel stats), so a signed-in non-admin (technician, CSR) gets the Field tab
 // only: the bare menu link and a ?tab=funnel deep link both open Field instead
 // of a tab whose list the server refuses. ?open=<type>:<id> still opens the one
-// assessment they made from a customer's photos, to read. An unknown role keeps the
+// assessment they made from a customer's photos, to read and send. An unknown role keeps the
 // admin layout; the server still guards the data.
 function isFieldOnlyRole() {
   const role = getAdminUser()?.role;
@@ -73,15 +60,6 @@ export default function AssessmentsHubPage() {
   const fieldOnly = isFieldOnlyRole();
   const tab = resolveTab(searchParams.get(TAB_KEY), fieldOnly);
 
-  const setTab = (key) => {
-    // Re-clicking the active section renders nothing new — skip the URL
-    // churn (and the usage beacon it would re-fire), matching Settings.
-    if (key === tab) return;
-    const next = new URLSearchParams(searchParams);
-    next.set(TAB_KEY, key);
-    setSearchParams(next, { replace: true });
-  };
-
   // Usage beacon for the tab that actually RENDERS: an invalid deep link
   // (?tab=typo) falls back to Lead Magnets without rewriting the URL, so
   // the layout's raw-query beacon would record a tab that never rendered
@@ -98,14 +76,8 @@ export default function AssessmentsHubPage() {
       density="comfortable"
       className="mx-auto max-w-[1200px] text-ui-body"
     >
-      <AdminCommandHeader
-        title="Assessments"
-        icon={Camera}
-        sections={fieldOnly ? [] : TAB_LIST}
-        activeKey={tab}
-        onSectionChange={setTab}
-        ariaLabel="Assessments section"
-        navGridClassName="grid-cols-2"
+      <DocumentsHeader
+        section={tab === TABS.FIELD ? "lawn" : "prospects"}
         actions={secondary?.actions}
       />
       {tab === TABS.FIELD ? (

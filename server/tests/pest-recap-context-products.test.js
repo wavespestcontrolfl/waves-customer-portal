@@ -5,6 +5,7 @@
 // pest-recap-common-products-postgres.test.js; this file pins the JS side:
 // the line and ET window the query is bound to, the response shape, and
 // the fail-soft paths.
+jest.mock('../services/pest-band-sprayer', () => ({ pestBandForVisit: async () => ({ status: 'target' }) }));
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/job-status', () => ({ transitionJobStatus: jest.fn() }));

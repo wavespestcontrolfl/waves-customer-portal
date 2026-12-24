@@ -244,6 +244,26 @@ function unitPriceBreakdown(price, quantity, opts = {}) {
   return units ? { family, units } : null;
 }
 
+const UNIT_WORD = { gal: 'gallon', gallon: 'gallon', qt: 'quart', quart: 'quart', lb: 'pound', lbs: 'pound', g: 'gram', ml: 'milliliter' };
+
+// How a new price compares with the saved one per gallon, pound, ounce or item, so a bigger pack is not read as a price
+// rise. Each side is { price, quantity }. null when the packs cannot be compared: one has no readable size, or one is
+// weight and the other volume or a count.
+function packPriceChange(saved, offered, opts = {}) {
+  const change = (before, after, unit) => ({ percent: Math.round(((after - before) / before) * 1000) / 10, unit });
+  const before = unitPriceBreakdown(saved.price, saved.quantity, { ...opts, referencePerOz: saved.referencePerOz });
+  const after = unitPriceBreakdown(offered.price, offered.quantity, opts);
+  if (before && after) {
+    if (before.family !== after.family) return null;
+    const perOz = ({ units }) => units.find(({ unit }) => unit === 'oz' || unit === 'fl-oz').pricePerUnit;
+    return change(perOz(before), perOz(after), UNIT_WORD[parsePackSize(offered.quantity).unit] || 'ounce');
+  }
+  const had = parsePackCount(saved.quantity);
+  const has = parsePackCount(offered.quantity);
+  if (!had || !has || !countUnitsCompatible(had.unit, has.unit) || !(Number(saved.price) > 0 && Number(offered.price) > 0)) return null;
+  return change(saved.price / had.count, offered.price / has.count, has.unit === 'each' ? 'item' : has.unit);
+}
+
 function calcLandedCost(price, shipping, taxRate) {
   const p = Number(price) || 0;
   const s = Number(shipping) || 0;
@@ -453,6 +473,7 @@ module.exports = {
   normalizeQuantityToOz,
   normalizeUnit,
   numberOrNull,
+  packPriceChange,
   packageMeasure,
   packageMeasureClash,
   parseMultipackItemCount,

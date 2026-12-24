@@ -786,7 +786,7 @@ export function applyCommercialExteriorScope(items, isCommercialPestRow, interio
 export function treeShrubPalmBulletText(palmCount) {
   const n = Number(palmCount);
   if (!Number.isInteger(n) || n <= 0) return null;
-  return `Includes care for your ${n} palm${n === 1 ? '' : 's'} — seasonal palm nutrition and root-zone treatment when needed`;
+  return `Includes care for your ${n} palm${n === 1 ? '' : 's'} — slow-release palm fertilizer, plus insect treatment when needed`;
 }
 
 // Palm-care inclusion bullet for a Tree & Shrub row carrying a positive

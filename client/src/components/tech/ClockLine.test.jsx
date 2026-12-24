@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import ClockLine from './ClockLine';
+
+const STOP = { id: 'visit-1', status: 'confirmed', customerName: 'River Home' };
+const DONE = { id: 'visit-0', status: 'completed', customerName: 'Oak Home' };
+let status;
+let posts;
+
+const clock = (over = {}) => ({
+  clockedIn: false, onBreak: false, currentJob: null, truckTracksMe: false, truckClockOutActive: false,
+  todaySummary: { shiftMinutes: 0, jobCount: 0 }, ...over,
+});
+const ON = { clockedIn: true, shiftStart: '2026-12-24T12:42:00Z', todaySummary: { shiftMinutes: 200, jobCount: 1 } };
+const GPS = { truckTracksMe: true, truckClockOutActive: true };
+const answer = (code, body) => ({ ok: code < 300, status: code, json: async () => body });
+const punch = () => screen.queryByRole('button', { name: /^(Start|End) shift$/ });
+
+beforeEach(() => {
+  posts = [];
+  localStorage.setItem('waves_admin_token', 'tech-token');
+  vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+    if (options.method === 'POST') { posts.push(String(url).split('/timetracking')[1]); return answer(200, {}); }
+    if (String(url).includes('/my-hours')) {
+      return answer(200, { weekStart: '2026-12-21', weekEnd: '2026-12-27', days: [], entries: [],
+        totals: { shiftMinutes: 480, jobCount: 5, jobMinutes: 0, driveMinutes: 0, breakMinutes: 0, unpaidMealMinutes: 0 } });
+    }
+    return status ? answer(200, status) : answer(503, { error: 'Time clock unavailable' });
+  }));
+});
+afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
+
+it('starts the shift with one tap', async () => {
+  status = clock();
+  render(<ClockLine services={[STOP]} />);
+  expect(await screen.findByText('Off the clock')).toBeInTheDocument();
+  fireEvent.click(punch());
+  await waitFor(() => expect(posts).toEqual(['/clock-in']));
+});
+
+it('asks before it ends the shift, and ends nothing on Cancel', async () => {
+  status = clock(ON);
+  render(<ClockLine services={[STOP]} />);
+  expect(await screen.findByText('Since 7:42 AM')).toBeInTheDocument();
+  expect(screen.getByText('3 h 20 m')).toBeInTheDocument();
+  fireEvent.click(punch());
+  let ask = await screen.findByRole('dialog');
+  expect(ask).toHaveTextContent('End your day?');
+  fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(posts).toEqual([]);
+  fireEvent.click(punch());
+  ask = await screen.findByRole('dialog');
+  fireEvent.click(within(ask).getByRole('button', { name: 'End' }));
+  await waitFor(() => expect(posts).toEqual(['/clock-out']));
+});
+
+it.each([
+  ['GPS starts the shift', GPS, [STOP], null],
+  ['at a stop with no shift', GPS, [{ ...STOP, status: 'on_site' }], 'Start'],
+  ['a stop left after clock-out', { ...GPS, todaySummary: { shiftMinutes: 300 } }, [DONE, STOP], 'Start'],
+  ['GPS ends the shift', { ...GPS, ...ON }, [DONE], null],
+  ['a shop day, which GPS never ends', { ...GPS, ...ON }, [], 'End'],
+  ['no truck', ON, [STOP], 'End'],
+  ['a route that is not read yet', ON, undefined, null],
+])('offers the button the card on Today would: %s', async (_, over, services, label) => {
+  status = clock(over);
+  render(<ClockLine services={services} />);
+  await screen.findByRole('button', { expanded: false });
+  expect(punch()?.textContent ?? null).toBe(label);
+});
+
+it('opens to My hours, with the clock by hand for a shift GPS keeps', async () => {
+  status = clock(GPS);
+  render(<ClockLine services={[STOP]} />);
+  fireEvent.click(await screen.findByRole('button', { expanded: false }));
+  expect(await screen.findByText(/Week total: 8h 00m on shift/)).toBeInTheDocument();
+  expect(screen.getByText(/Truck GPS starts your shift/)).toBeInTheDocument();
+  expect(screen.getByText(/Did GPS miss work time/)).toBeInTheDocument();
+  fireEvent.click(punch());
+  await waitFor(() => expect(posts).toEqual(['/clock-in']));
+});
+
+it('offers Retry and no punch while the clock cannot be read', async () => {
+  status = null;
+  render(<ClockLine services={[STOP]} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Time clock unavailable');
+  expect(punch()).toBeNull();
+  status = clock();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('Off the clock')).toBeInTheDocument();
+});

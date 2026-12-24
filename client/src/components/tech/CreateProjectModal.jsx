@@ -99,6 +99,7 @@ const PRETREAT_APPLICATION_KEYS = [
   'concentration_pct',
   'square_footage',
   'linear_feet',
+  'foundation_type',
   'trench_depth_ft',
   'gallons_applied',
 ];
@@ -242,7 +243,7 @@ function chemistryNote(key, chemistry) {
   const notes = {
     ok: {
       concentration_pct: 'Auto-filled with the label’s standard pre-construction dilution — overtype to record a different labeled rate.',
-      gallons_applied: chemistry?.note && `Auto-calculated: ${chemistry.gallonsAutoNote}`,
+      gallons_applied: chemistry?.needsDepth ? chemistry.note : chemistry?.note && `Auto-calculated: ${chemistry.gallonsAutoNote}`,
     },
     not_applicable: {
       product_name: chemistry?.note,
@@ -375,9 +376,8 @@ export default function CreateProjectModal({
   defaultProjectType = '',
   allowedProjectTypes = null,
   allowAiDraft = false,
-  // Invoice delivery + project close endpoints are admin-only. Dispatch sets
-  // this true; the technician portal keeps the signed draft for office review
-  // instead of exposing an action that would inevitably 403.
+  // Invoice delivery + project close endpoints are admin-only, so only the office
+  // gets them. A technician sends the signed report alone; the office bills and closes.
   allowInvoiceCompletion = false,
   // 'modal' = the floating ad-hoc dialog. 'sheet' = the Complete Service
   // frame (owner ask 2026-07-13): full-height edge-docked sheet, visit
@@ -846,11 +846,11 @@ export default function CreateProjectModal({
         productName: findings.product_name,
         squareFootage: findings.square_footage,
         linearFeet: findings.linear_feet,
-        trenchDepthFt: findings.trench_depth_ft,
+        foundationType: findings.foundation_type, trenchDepthFt: findings.trench_depth_ft,
         concentrationPct: findings.concentration_pct,
       })
       : null
-  ), [hasChemistryFields, findings.product_name, findings.square_footage, findings.linear_feet, findings.trench_depth_ft,
+  ), [hasChemistryFields, findings.product_name, findings.square_footage, findings.linear_feet, findings.foundation_type, findings.trench_depth_ft,
     findings.concentration_pct]);
   // appointmentManaged types complete through the standard appointment flow
   // now — they're not creatable as projects (server 422s them too).
@@ -1861,8 +1861,7 @@ export default function CreateProjectModal({
 
   async function sendReportAndFinish() {
     const requiresSignature = signStep?.requiresSignature !== false;
-    if (!allowInvoiceCompletion
-      || !signStep?.project?.id
+    if (!signStep?.project?.id
       || (requiresSignature && !signStep.signature?.signed && !signStep.reportOnlyDelivery)) return;
     const isCertificate = signStep.project.project_type === PRE_TREATMENT_CERTIFICATE_TYPE;
     const documentLabel = isCertificate ? 'pre-treatment certificate' : 'WDO report';
@@ -1880,6 +1879,7 @@ export default function CreateProjectModal({
         reportOnlyDelivery = sent;
         setSignStep(prev => (prev ? { ...prev, reportOnlyDelivery: sent } : prev));
       }
+      if (!allowInvoiceCompletion) return;
 
       const closeResponse = await adminFetch(`/admin/projects/${signStep.project.id}/close`, {
         method: 'POST',

@@ -1,4 +1,5 @@
 const { customerVisiblePressureIndex } = require('../pest-pressure/display');
+const { CUSTOMER_DECLINED, DECLINED_VISIT_COPY } = require('../visit-outcomes');
 const {
   aftercareCustomerTask, hasCreditableWaterIn, normalizeLawnAftercare, renderedWeekPlan, wateringPlanCondition, wateringRestrictionAction,
 } = require('./lawn-aftercare');
@@ -833,7 +834,15 @@ function answerForTopic(topic, { data, nextAppointment }) {
 // re-entry, watering, advice and next-visit choices keep their precedence
 // ("Can my dog go outside before your next visit?" stays re-entry).
 const GENERIC_TOPICS = new Set(['unrouted', 'applied', 'findings', 'summary']);
-function routeServiceReportQuestion({ forceTopic = null, rerouteTopic = null, ...input } = {}) {
+// Answers that describe work or a check. On a visit the customer declined there was neither.
+const VISIT_WORK_TOPICS = new Set(['findings', 'results', 'next_steps', 'summary', 'unrouted']);
+function routeServiceReportQuestion(args = {}) {
+  const routed = routeAnsweredVisit(args);
+  if (args.data?.visitOutcome !== CUSTOMER_DECLINED || !VISIT_WORK_TOPICS.has(routed.topic)) return routed;
+  return { topic: routed.topic, answer: DECLINED_VISIT_COPY.body, requiredLines: [] };
+}
+
+function routeAnsweredVisit({ forceTopic = null, rerouteTopic = null, ...input } = {}) {
   const forced = forceTopic && answerForTopic(forceTopic, input);
   if (forced) return forced;
   const routed = routeByRules(input);

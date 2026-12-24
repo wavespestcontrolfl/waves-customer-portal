@@ -1,28 +1,25 @@
 /**
- * Owner ruling D2 A (2026-11-04): a technician's day and week schedule rows keep
- * the balance-due facts and the per-visit prices checkout reads, and lose the
- * customer's monthly rate (row and billingLane) and lead score. An admin's rows
- * stay exactly as they were. The feed wiring is pinned against real PostgreSQL in
+ * Owner 2026-12-23: a technician sees the prices on their visits. The day, week and list feeds keep every money field
+ * and lose the lead score and who else pays the bill. The feed wiring is pinned against real PostgreSQL in
  * admin-schedule-technician-money-feed.test.js.
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { stripTechOwnerOnlyMoney } = require('../routes/admin-schedule');
-
-function todayEt() {
-  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
-}
+const { sanitizeTechScheduleRows } = require('../services/tech-response-filter');
 
 function row(overrides = {}) {
   return {
     id: 'svc-1',
-    scheduledDate: todayEt(),
+    scheduledDate: '2099-01-15',
     monthlyRate: 89,
     leadScore: 70,
     estimatedPrice: 120,
     prepaidAmount: 0,
     checkoutInvoiceTotal: 120,
+    payerId: 'payer-1',
+    poNumber: 'PO-1',
+    selfPayOverride: true,
     billingLane: {
       mode: 'monthly_membership',
       monthlyRate: 89,
@@ -36,40 +33,17 @@ function row(overrides = {}) {
   };
 }
 
-describe('stripTechOwnerOnlyMoney', () => {
-  test('a technician gets no monthlyRate or leadScore, on the row or in billingLane', () => {
+describe('sanitizeTechScheduleRows', () => {
+  test('a technician gets every price on a visit, today or not, without the lead score or the payer', () => {
+    const { leadScore: _l, payerId: _p, poNumber: _n, selfPayOverride: _s, ...visible } = row();
     const rows = [row()];
-    stripTechOwnerOnlyMoney({ techRole: 'technician', technicianId: 't1' }, rows);
-    expect(rows[0]).not.toHaveProperty('monthlyRate');
-    expect(rows[0]).not.toHaveProperty('leadScore');
-    expect(rows[0].billingLane).not.toHaveProperty('monthlyRate');
-  });
-
-  test('a technician still gets the balance due, the dues flag and the per-visit prices', () => {
-    const rows = [row()];
-    stripTechOwnerOnlyMoney({ techRole: 'technician', technicianId: 't1' }, rows);
-    expect(rows[0].billingLane).toMatchObject({
-      openBalance: 45, openInvoiceCount: 1, hasOverdue: true, duesPaidThisMonth: true,
-      prediction: { kind: 'invoice', amount: 120 },
-    });
-    expect(rows[0]).toMatchObject({ estimatedPrice: 120, checkoutInvoiceTotal: 120 });
-  });
-
-  test('a row with no billingLane does not throw', () => {
-    const rows = [{ id: 'svc-2', monthlyRate: 10 }];
-    expect(() => stripTechOwnerOnlyMoney({ techRole: 'technician' }, rows)).not.toThrow();
-    expect(rows[0]).not.toHaveProperty('monthlyRate');
-  });
-
-  test('a technician on a non-today visit gets prediction amount and grossAmount redacted', () => {
-    const rows = [row({ scheduledDate: '2099-01-15' })];
-    stripTechOwnerOnlyMoney({ techRole: 'technician', technicianId: 't1' }, rows);
-    expect(rows[0].billingLane.prediction).toEqual({ kind: 'invoice', amount: null, grossAmount: null });
+    sanitizeTechScheduleRows({ techRole: 'technician', technicianId: 't1' }, rows);
+    expect(rows[0]).toEqual(visible);
   });
 
   test('an admin still gets every field', () => {
     const rows = [row()];
-    stripTechOwnerOnlyMoney({ techRole: 'admin' }, rows);
+    sanitizeTechScheduleRows({ techRole: 'admin' }, rows);
     expect(rows[0]).toEqual(row());
   });
 });

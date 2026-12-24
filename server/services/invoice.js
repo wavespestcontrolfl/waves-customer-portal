@@ -1099,6 +1099,15 @@ async function assertNoActivePlanForEdit(id) {
   if (activePlan) throw new Error("This invoice has an active payment plan — cancel the plan before editing the invoice");
 }
 
+// Both retotal paths of update(). An operator-actionable conflict, not a server fault (Codex P2): PUT /:id's catch reads
+// isOperational/statusCode first (admin-invoices.js).
+async function assertDiscountsBackedForEdit(invoice, doing) {
+  if (!(await invoiceHasUnbackedDocumentDiscount(invoice, invoice.line_items, db))) return;
+  const err = new Error(`This invoice carries a document-level discount with no backing line item — void it and create a replacement instead of ${doing}`);
+  Object.assign(err, { statusCode: 409, status: 409, isOperational: true, code: "UNBACKED_DOCUMENT_DISCOUNT" });
+  throw err;
+}
+
 function isInvoiceNumberCollision(err) {
   return err?.code === "23505" &&
     `${err.constraint || ""} ${err.detail || ""}`.includes("invoice_number");
@@ -11449,7 +11458,8 @@ const InvoiceService = {
 
   // `expected` (third argument) is set only by the Intelligence Bar's edit_invoice shim (routes/admin-invoices.js): the invoice
   // version the card showed (services/invoice-bar-expected.js). The Invoices page calls update(id, body).
-  async update(id, updates, { expected } = {}) {
+  // `preview` (previewInvoiceEditFromBar only): the same guards and arithmetic, returned before anything is written.
+  async update(id, updates, { expected, preview } = {}) {
     // `status` deliberately omitted — admins must use the explicit
     // /void, /charge-card, /record-payment, /archive, /unarchive routes
     // to transition state. Allowing a free-form `status` write here
@@ -11697,20 +11707,7 @@ const InvoiceService = {
       // including zero. Checking the submitted array instead would treat
       // "the discount line staff just deleted" as evidence the discount was
       // never reconstructable and refuse the edit outright.
-      if (await invoiceHasUnbackedDocumentDiscount(invoice, invoice.line_items, db)) {
-        const err = new Error(
-          "This invoice carries a document-level discount with no backing line item — void it and create a replacement instead of editing line items",
-        );
-        // Operator-actionable conflict, not a server fault (Codex P2) — same
-        // isOperational/statusCode/status/code shape the discount-stacking
-        // gate-divergence error above already uses, which PUT /:id's catch
-        // checks FIRST (admin-invoices.js).
-        err.statusCode = 409;
-        err.status = 409;
-        err.isOperational = true;
-        err.code = "UNBACKED_DOCUMENT_DISCOUNT";
-        throw err;
-      }
+      await assertDiscountsBackedForEdit(invoice, "editing line items");
       const customer = await db("customers")
         .where({ id: invoice.customer_id })
         .first();
@@ -11769,17 +11766,7 @@ const InvoiceService = {
       // at all would otherwise silently zero a document-level discount that
       // was never backed by a line, increasing the total on a request that
       // never touched the discount.
-      if (await invoiceHasUnbackedDocumentDiscount(invoice, invoice.line_items, db)) {
-        const err = new Error(
-          "This invoice carries a document-level discount with no backing line item — void it and create a replacement instead of changing the tax rate",
-        );
-        // Same operational-409 shape as the line-item branch above (Codex P2).
-        err.statusCode = 409;
-        err.status = 409;
-        err.isOperational = true;
-        err.code = "UNBACKED_DOCUMENT_DISCOUNT";
-        throw err;
-      }
+      await assertDiscountsBackedForEdit(invoice, "changing the tax rate");
       const existingLineItems =
         typeof invoice.line_items === "string"
           ? JSON.parse(invoice.line_items)
@@ -11797,6 +11784,12 @@ const InvoiceService = {
         }),
       );
     }
+
+    if (preview) {
+      enforceMembershipDuesLines(existing, parseInvoiceLineItems(data.line_items));
+      return { ...existing, ...data };
+    }
+    require("./invoice-bar-expected").assertEditResult(data, expected);
 
     // Apply the editability predicates ATOMICALLY on the write so a worker
     // that mutates the same invoice between the guard read above and this write

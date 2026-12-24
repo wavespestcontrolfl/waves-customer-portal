@@ -320,13 +320,13 @@ describe('Action Inbox generators', () => {
     expect(alerts.find((a) => a.id === 'estimate_drafts_unsent')).toMatchObject({ count: 2, members: ['draft-a', 'draft-c'] });
   });
 
-  test('quiet_callers: a count that opens the work queue, or the lead when there is one; absent at zero', async () => {
+  test('quiet_callers: a count that opens the Leads list, or the lead when there is one; absent at zero', async () => {
     const caller = (id) => ({ lead_id: id, first_name: 'Synthetic', last_name: id, phone: '+19415550100', service_interest: 'Pest Control' });
     const find = async () => (await computeDashboardAlertsUncached()).alerts.find((a) => a.id === 'quiet_callers');
     primeDb({ 'leads as l': followUps({ callers: [caller('lead-b'), caller('lead-a')] }) });
     expect(await find()).toEqual({
       id: 'quiet_callers', kind: 'action', tier: 'urgent', severity: 'warn', count: 2, members: ['lead-a', 'lead-b'],
-      label: '2 quiet callers with no quote yet', href: '/admin/communications#tab=queue',
+      label: '2 quiet callers with no quote yet', href: '/admin/pipeline?tab=leads',
     });
     primeDb({ 'leads as l': followUps({ callers: [caller('lead-a')] }) });
     expect(await find()).toMatchObject({ label: '1 quiet caller with no quote yet', href: '/admin/pipeline?tab=leads&lead=lead-a' });

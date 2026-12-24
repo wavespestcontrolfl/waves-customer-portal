@@ -17,12 +17,13 @@ const DEFAULT_FROM = "+19412975749";
 // it. The server links the call to them (and presents their home line under
 // GATE_HOME_LINE) only if the dialed number is one of their known numbers;
 // otherwise the call proceeds unlinked — a stale number is never refused.
-function buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId) {
+function buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId, relatedCallId) {
   return JSON.stringify({
     to: phone,
     fromNumber: fromNumber || DEFAULT_FROM,
     ...(customerIdHint ? { customerIdHint } : {}),
     ...(onSiteVisitId ? { onSiteVisitId } : {}),
+    ...(relatedCallId ? { source: "call-log-callback", relatedCallId } : {}), // the call this one returns
   });
 }
 
@@ -44,7 +45,7 @@ export function LogCallApproval({ phone, name, line, message, expanded, canCall 
   return null;
 }
 
-export async function callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask = showAdminDialog) {
+export async function callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask = showAdminDialog, relatedCallId) {
   if (!phone || bridgeCall.current) return;
   const href = window.location.href;
   const current = captureDialogSession();
@@ -67,7 +68,7 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
         Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
         "Content-Type": "application/json",
       },
-      body: buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId),
+      body: buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId, relatedCallId),
     }).then(async (response) => {
       const data = await response.json();
       if (response.ok && data?.success === true) return null;

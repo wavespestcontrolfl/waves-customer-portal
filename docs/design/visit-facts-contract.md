@@ -833,6 +833,9 @@ means the field is legal on a primary OR a companion submission.
 | `percent_solution` | % solution | text | both | hidden | — |
 | `epa_registration` | EPA reg. no. | text | both | required | — |
 | `linear_feet_or_stations` | Linear feet / stations | textarea | both | hidden | — |
+| `foundation_type` | Foundation type | select | both | hidden | — |
+| `treatment_depth_ft` | Treatment depth (ft) | text | both | hidden | — |
+| `trench_size` | Trench dug | text | both | hidden | — |
 | `gallons_or_amount` | Gallons / amount applied | textarea | both | required | — |
 | `posted_notice` | Posted notice placed (exterior / perimeter applications) | select | both | required | — |
 | `followup_plan` | Follow-up / warranty plan | textarea | both | hidden | — |

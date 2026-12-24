@@ -73,3 +73,11 @@ describe("tree & shrub lot-derived bed area — server parity", () => {
     expect(a).toBe(b);
   });
 });
+
+describe("the office 4x program", () => {
+  it("shows an error here instead of a 6x price: only the server prices it", () => {
+    expect(() => calculateEstimate(tsInput({ tsTier: "four_x" }))).toThrow(/4x tree & shrub program is priced by the server/);
+    expect(() => calculateEstimate(tsInput({ tsTier: "standard" }))).not.toThrow();
+    expect(() => calculateEstimate(tsInput({ svcTs: false, svcPest: true, tsTier: "four_x" }))).not.toThrow();
+  });
+});

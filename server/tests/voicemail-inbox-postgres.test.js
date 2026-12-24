@@ -226,6 +226,18 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     expect(await waiting([message, after])).toEqual([]);
   });
 
+  test('?promised=1 lists the calls with an open callback promise of ours', async () => {
+    const { whereVoicemailList } = require('../services/voicemail-inbox');
+    const promise = async (fields) => {
+      const id = await call({ answered_by: 'human', created_at: ago(90 * DAY) });
+      await db('call_commitments').insert({ call_log_id: id, commitment_key: 'k', party: 'waves', kind: 'callback', description: 'Call back', ...fields });
+      return id;
+    };
+    const open = await promise({});
+    const others = [await promise({ status: 'dismissed' }), await promise({ party: 'customer' }), await promise({ kind: 'other' }), await call({ answered_by: 'human' })];
+    expect(await db('call_log as cl').whereIn('cl.id', [open, ...others]).modify(whereVoicemailList, { promised: '1' }).pluck('cl.id')).toEqual([open]);
+  });
+
   test('refuses a call that is not a voicemail, an unknown id and a bad id', async () => {
     const answered = await call({ answered_by: 'human' });
     expect((await fetch(`${base}/${answered}/done`, { method: 'POST' })).status).toBe(404);

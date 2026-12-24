@@ -308,9 +308,9 @@ describe("Blog workspace foundation", () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText("Content Health Scorecard")).toBeVisible();
-    expect(screen.getByText("By Topic")).toBeVisible();
-    expect(screen.getByText("By City")).toBeVisible();
+    expect(await screen.findByText("Content health")).toBeVisible();
+    expect(screen.getByText("Topics")).toBeVisible();
+    expect(screen.getByText("Cities")).toBeVisible();
     expect(screen.getByText("Synthetic top performer")).toBeVisible();
     expect(screen.getByText("Synthetic content gap")).toBeVisible();
     expect(screen.getByText(/Synthetic rodent guide/)).toBeVisible();
@@ -324,7 +324,7 @@ describe("Blog workspace foundation", () => {
     );
 
     expect(await screen.findByText("Autopilot workspace")).toBeVisible();
-    expect(document.querySelector(".admin-blog-token-scope")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Post status" })).not.toBeInTheDocument();
   });
 
   it("opens bookmarked posts directly and keeps list parameters on close", async () => {

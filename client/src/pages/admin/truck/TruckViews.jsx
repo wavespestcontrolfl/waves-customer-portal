@@ -127,10 +127,11 @@ export function ReadyView({ row, isAdmin }) {
   );
 }
 
-function StopLine({ name, value, short }) {
+function StopLine({ name, value, short, photo }) {
   return (
-    <li className={cn('flex justify-between gap-3 py-1', short && 'font-semibold text-warn-fg')}>
-      <span className="min-w-0 break-words">{name}</span>
+    <li className={cn('flex items-center justify-between gap-3 py-1', short && 'font-semibold text-warn-fg')}>
+      {photo}
+      <span className="min-w-0 flex-1 break-words">{name}</span>
       {value && <span className={cn('shrink-0 text-right u-nums', !short && 'text-ink-secondary')}>{value}</span>}
     </li>
   );
@@ -155,7 +156,7 @@ function StopCard({ stop }) {
             <ul className="m-0 mt-2 list-none p-0">
               {stop.products.map((product) => {
                 const short = held.has(product.productId);
-                return <StopLine key={product.productId} name={product.name} short={short} value={[amountText(product), short && 'short'].filter(Boolean).join(', ')} />;
+                return <StopLine key={product.productId} name={product.name} short={short} photo={<span className="block w-10 shrink-0"><ProductPhotoById productId={product.productId} size={40} /></span>} value={[amountText(product), short && 'short'].filter(Boolean).join(', ')} />;
               })}
               {stop.tools.map((tool) => <StopLine key={tool} name={tool} value="Missing" short />)}
               {stop.gateCode && <StopLine name="Gate code" value="None saved" short />}

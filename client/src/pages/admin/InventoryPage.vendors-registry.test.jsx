@@ -37,12 +37,14 @@ const open = (tab) => render(
     <Route element={<Outlet context={{ user: { role: 'admin' } }} />}><Route path="/admin/inventory" element={<InventoryPage />} /></Route>
   </Routes></MemoryRouter>,
 );
+const openVendor = async () => fireEvent.click(await screen.findByRole('button', { name: /Synthetic Supply/ }));
 const puts = () => fetch.mock.calls.filter(([, opts]) => opts?.method === 'PUT')
   .map(([url, opts]) => [String(url).split('/admin/inventory/')[1], JSON.parse(opts.body)]);
 
 test('a double tap saves a vendor login once, and a blank password goes out blank so the saved one stays', async () => {
   open('vendors');
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit login' }));
+  await openVendor();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit login' }));
   expect(screen.getByLabelText('Username')).toHaveValue('synthetic-user');
   expect(screen.getByLabelText('New password')).toHaveValue('');
   fireEvent.change(screen.getByLabelText('Account number'), { target: { value: '2002' } });
@@ -57,7 +59,8 @@ test('a double tap saves a vendor login once, and a blank password goes out blan
 test('a login the server refuses keeps the form and what was typed', async () => {
   answerSave = async () => reply({ error: 'Synthetic refusal' }, 400);
   open('vendors');
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit login' }));
+  await openVendor();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit login' }));
   fireEvent.change(screen.getByLabelText('Account number'), { target: { value: '2002' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save login' }));
   expect(await screen.findByText('Failed: Synthetic refusal')).toBeInTheDocument();
@@ -78,16 +81,52 @@ test('each registry view shows how many products it holds and lists only those',
   expect(screen.queryByText('Synthetic internal dust')).not.toBeInTheDocument();
 });
 
-test('a vendor card shows the logo that matches the vendor website, or a letter', async () => {
+test('a vendor row shows the logo that matches the vendor website, or a letter', async () => {
   const website = VENDOR.website;
   try {
     VENDOR.website = 'https://www.gemplers.com';
     open('vendors');
-    const card = (await screen.findByText('Synthetic Supply')).closest('.ui-card');
-    expect(card.querySelector('img')).toHaveAttribute('src', '/brands/gemplers.png');
+    const row = (await screen.findByText('Synthetic Supply')).closest('li');
+    expect(row.querySelector('img')).toHaveAttribute('src', '/brands/gemplers.png');
     cleanup();
     VENDOR.website = website;
     open('vendors');
     expect(await screen.findByText('S')).toBeInTheDocument();
   } finally { VENDOR.website = website; }
+});
+
+test('a vendor is one line; a tap shows its login, with links only for web addresses', async () => {
+  const saved = { ...VENDOR };
+  try {
+    Object.assign(VENDOR, { type: 'manufacturer_direct', loginUrl: 'javascript:alert(1)' });
+    open('vendors');
+    const row = await screen.findByRole('button', { name: /Synthetic Supply/ });
+    expect(row).toHaveTextContent('Manufacturer direct');
+    expect(row).toHaveTextContent('4 products');
+    expect(screen.queryByText('synthetic-user')).not.toBeInTheDocument();
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('synthetic-user')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'https://supply.example' })).toHaveAttribute('href', 'https://supply.example/');
+    expect(screen.getByText('javascript:alert(1)').closest('a')).toBeNull();
+    fireEvent.click(row);
+    expect(screen.queryByText('synthetic-user')).not.toBeInTheDocument();
+  } finally {
+    delete VENDOR.loginUrl;
+    Object.assign(VENDOR, saved);
+  }
+});
+
+test('a search narrows the vendors, and a login being typed survives it and a tap on its row', async () => {
+  open('vendors');
+  await openVendor();
+  const search = screen.getByRole('searchbox', { name: 'Search vendors' });
+  fireEvent.change(search, { target: { value: 'nothing here' } });
+  expect(screen.getByText('No vendors found')).toBeInTheDocument();
+  fireEvent.change(search, { target: { value: 'supply distributor' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Edit login' }));
+  fireEvent.change(screen.getByLabelText('Account number'), { target: { value: '2002' } });
+  fireEvent.change(search, { target: { value: 'nothing here' } });
+  await openVendor();
+  expect(screen.getByLabelText('Account number')).toHaveValue('2002');
 });

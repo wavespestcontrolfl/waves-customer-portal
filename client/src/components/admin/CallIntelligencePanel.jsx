@@ -141,21 +141,17 @@ export function commitmentStatusTone(c) {
   return (c.effective_due_at || c.due_at) && new Date(c.effective_due_at || c.due_at).getTime() < Date.now() ? "alert" : "neutral";
 }
 
-// `onCallChanged` fires after a correction that changes the CALL ROW itself
-// (a relink / unlink, an adopted recording) so the parent list can reload
-// the row — its audio player and transcript would otherwise keep showing
+// `onCallChanged` fires after every saved change (a relink, an adopted
+// recording, a promise closed or added) so the parent list can reload
+// the row and its place in the list — its audio player and transcript would otherwise keep showing
 // the superseded recording beside the new intelligence (Codex r7 P1).
 // `refreshKey` changes whenever the parent's call row was reloaded with a
 // different processing state (a Reprocess, the sweep finishing): an OPEN
 // panel reloads with it, so its summary, commitments and next action never
 // lag the transcript beside them (Codex r9 P1).
-// `children` are the call row's own controls, shown first once the panel is open.
-export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged, refreshKey = null, defaultOpen = false, children }) {
-  const [open, setOpen] = useState(defaultOpen);
-  // A deep link that lands on an already-mounted list (the hash changed to
-  // another call) must still open this panel; useState only reads the prop
-  // on mount. A later false never closes what the operator opened.
-  useEffect(() => { if (defaultOpen) setOpen(true); }, [defaultOpen]);
+// It loads when it is mounted, which is when staff open the call's Details.
+// `children` are the call row's own controls, shown first.
+export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged, refreshKey = null, children }) {
   const [state, setState] = useState({ status: "idle", data: null, error: null });
   const [busy, setBusy] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -173,14 +169,14 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
     if (seq === loadSeq.current) setState(next);
   };
 
-  useEffect(() => { if (open && state.status === "idle") load(); }, [open, state.status]);
-  // The parent's row moved on, so what was loaded is old. An open panel shows it until the new pass lands.
+  useEffect(() => { if (state.status === "idle") load(); }, [state.status]);
+  // The parent's row moved on, so what was loaded is old. It stays shown until the new pass lands.
   const seenKey = useRef(refreshKey);
   useEffect(() => {
     if (seenKey.current === refreshKey) return;
     seenKey.current = refreshKey;
     loadSeq.current += 1;
-    setState((s) => ({ ...s, status: "idle", data: open ? s.data : null }));
+    setState((s) => ({ ...s, status: "idle" }));
   }, [refreshKey]);
 
   // Each customer search carries its sequence number; a response that is
@@ -196,7 +192,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
     try {
       const answer = await fn();
       await load();
-      if (label === "adopt" || label === "relink" || label === "unlink") await onCallChanged?.();
+      await onCallChanged?.();
       if (answer?.warning || answer?.error) setNotice({ tone: "alert", text: answer.warning || answer.error });
     } catch (err) {
       setNotice({ tone: "alert", text: err.message || "That change did not save." });
@@ -216,26 +212,12 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
   const isAdmin = state.isAdmin === true;
 
   return (
-    <div className="mt-1.5 ml-8 bg-zinc-50 border-hairline border-zinc-200 rounded-md" id={`call-intel-${callId}`}>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between gap-2 p-2 text-left u-focus-ring min-h-11"
-        aria-expanded={open}
-      >
-        <span className="text-14 text-ink-tertiary font-medium">Call intelligence</span>
-        <span aria-hidden className="text-14 text-ink-tertiary">{open ? "▾" : "▸"}</span>
-      </button>
-
-      {open && (
-        <><div className="px-2 pb-2 space-y-2 empty:hidden">{children}</div>
-          {state.status === "loading" && <div className="px-2 pb-2 text-14 text-ink-tertiary" role="status" aria-live="polite">Loading…</div>}
-          {state.status === "error" && <ActionFeedback error onRetry={load} className="px-2 pb-2">{state.error}</ActionFeedback>}
-        </>
-      )}
-
-      {open && view && (
-        <div className="px-2 pb-2 space-y-3">
+    <div className="space-y-3" id={`call-intel-${callId}`}>
+      <div className="space-y-2 empty:hidden">{children}</div>
+      {state.status === "loading" && <div className="text-14 text-ink-tertiary" role="status" aria-live="polite">Loading…</div>}
+      {state.status === "error" && <ActionFeedback error onRetry={load}>{state.error}</ActionFeedback>}
+      {view && (
+        <div className="space-y-3">
           {notice && (
             <div className={cn("text-14", notice.tone === "alert" ? "text-alert-fg" : "text-ink-secondary")} role="status" aria-live="polite">
               {notice.text}

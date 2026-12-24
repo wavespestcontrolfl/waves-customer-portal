@@ -922,5 +922,345 @@
         "treatmentPerformed": true
       }
     ]
+  },
+  "top_dressing": {
+    "areas": [
+      "Front lawn",
+      "Back lawn",
+      "Side lawns",
+      "Thin / stressed turf areas",
+      "Along driveway / sidewalk",
+      "Slope / drainage area"
+    ],
+    "findingGroups": [
+      {
+        "key": "top_dressing_scope",
+        "options": [
+          "Full quoted area completed",
+          "Partial quoted area completed",
+          "Inspection only",
+          "Work deferred"
+        ]
+      },
+      {
+        "key": "top_dressing_depth",
+        "options": [
+          "1/8 inch sand depth",
+          "1/4 inch sand depth"
+        ]
+      }
+    ],
+    "exclusions": [
+      {
+        "value": "Inspection only",
+        "excludes": [
+          "1/8 inch sand depth",
+          "1/4 inch sand depth"
+        ]
+      },
+      {
+        "value": "Work deferred",
+        "excludes": [
+          "1/8 inch sand depth",
+          "1/4 inch sand depth"
+        ]
+      }
+    ],
+    "protocols": [
+      {
+        "label": "Inspection only",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "exclusive": true
+      },
+      {
+        "label": "Top dressing sand spread",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "Sand raked or brushed into the turf",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "Top dressed areas reviewed with customer",
+        "scope": "exterior",
+        "treatmentApplied": false
+      },
+      {
+        "label": "Work deferred; office follow-up required",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "exclusive": true
+      }
+    ],
+    "workState": {
+      "noWork": {
+        "Inspection only": [
+          "Inspection only"
+        ],
+        "Work deferred": [
+          "Work deferred; office follow-up required"
+        ]
+      },
+      "completed": [
+        "Full quoted area completed",
+        "Partial quoted area completed",
+        "1/8 inch sand depth",
+        "1/4 inch sand depth"
+      ]
+    }
+  },
+  "lawn_soil_test": {
+    "areas": [
+      "Front lawn",
+      "Back lawn",
+      "Side lawns",
+      "Thin / stressed turf areas",
+      "Along driveway / sidewalk",
+      "Slope / drainage area"
+    ],
+    "findingGroups": [
+      {
+        "key": "soil_test_sample",
+        "options": [
+          "Soil sample collected",
+          "Soil sample not collected"
+        ]
+      },
+      {
+        "key": "soil_test_turf",
+        "options": [
+          "No turf concerns noted",
+          "Thin turf noted",
+          "Discolored turf noted",
+          "Weeds noted",
+          "Bare areas noted"
+        ]
+      }
+    ],
+    "exclusions": [],
+    "protocols": [
+      {
+        "label": "Inspection only",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "exclusive": true
+      },
+      {
+        "label": "Soil cores collected across the lawn",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "Soil sample bagged and labeled for the lab",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "Work deferred; office follow-up required",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "exclusive": true
+      }
+    ],
+    "workState": {
+      "noWork": {
+        "Soil sample not collected": [
+          "Inspection only",
+          "Work deferred; office follow-up required"
+        ]
+      },
+      "completed": [
+        "Soil sample collected"
+      ]
+    }
+  },
+  "mosquito_misting_service": {
+    "areas": [
+      "Yard vegetation",
+      "Shrubs / landscape beds",
+      "Fence line / yard edge",
+      "Under deck / patio",
+      "Lanai / pool cage",
+      "Pool deck / seating area",
+      "Property perimeter",
+      "Gutters / drains",
+      "Planters / bromeliads",
+      "Standing-water source",
+      "Mosquito station location"
+    ],
+    "findingGroups": [
+      {
+        "key": "misting_system_condition",
+        "options": [
+          "System working normally",
+          "System adjusted and working",
+          "System needs a repair visit",
+          "System not serviced"
+        ]
+      },
+      {
+        "key": "misting_nozzle_condition",
+        "options": [
+          "All nozzles misting",
+          "Clogged nozzles cleared",
+          "Nozzles replaced"
+        ]
+      }
+    ],
+    "exclusions": [
+      {
+        "value": "System not serviced",
+        "excludes": [
+          "All nozzles misting",
+          "Clogged nozzles cleared",
+          "Nozzles replaced"
+        ]
+      }
+    ],
+    "protocols": [
+      {
+        "label": "Inspection only",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "exclusive": true
+      },
+      {
+        "label": "Tank level checked",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "Nozzles checked",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "Tubing and fittings checked for leaks",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "Timer and mist schedule checked",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "Test mist cycle run",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "Work deferred; office follow-up required",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "exclusive": true
+      }
+    ],
+    "workState": {
+      "noWork": {
+        "System not serviced": [
+          "Inspection only",
+          "Work deferred; office follow-up required"
+        ]
+      },
+      "completed": [
+        "System adjusted and working",
+        "Clogged nozzles cleared",
+        "Nozzles replaced"
+      ]
+    }
+  },
+  "mosquito_misting_install": {
+    "areas": [
+      "Yard vegetation",
+      "Shrubs / landscape beds",
+      "Fence line / yard edge",
+      "Under deck / patio",
+      "Lanai / pool cage",
+      "Pool deck / seating area",
+      "Property perimeter",
+      "Gutters / drains",
+      "Planters / bromeliads",
+      "Standing-water source",
+      "Mosquito station location"
+    ],
+    "findingGroups": [
+      {
+        "key": "misting_install_scope",
+        "options": [
+          "Installation completed",
+          "Installation partly completed",
+          "Installation not started"
+        ]
+      }
+    ],
+    "exclusions": [],
+    "protocols": [
+      {
+        "label": "Inspection only",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "exclusive": true
+      },
+      {
+        "label": "Pump or tankless unit installed",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "Tubing, nozzles and risers installed",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "System calibrated",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "Test mist cycle run",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "treatmentPerformed": true
+      },
+      {
+        "label": "System use reviewed with customer",
+        "scope": "exterior",
+        "treatmentApplied": false
+      },
+      {
+        "label": "Work deferred; office follow-up required",
+        "scope": "exterior",
+        "treatmentApplied": false,
+        "exclusive": true
+      }
+    ],
+    "workState": {
+      "noWork": {
+        "Installation not started": [
+          "Inspection only",
+          "Work deferred; office follow-up required"
+        ]
+      },
+      "completed": [
+        "Installation completed",
+        "Installation partly completed"
+      ]
+    }
   }
 }

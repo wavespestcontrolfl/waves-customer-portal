@@ -73,6 +73,8 @@ import useModalFocus from '../../hooks/useModalFocus';
 import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorTrapsSet';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
+import { gallonsOf } from '../../lib/lawn-weed-gallons';
+import { mixRateFor, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
@@ -85,7 +87,7 @@ import {
   servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
 } from '../../lib/fast-complete-dosage';
 import {
-  ProductSizingBadge, ProductSizingControls, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
+  PestTankGallons, ProductSizingBadge, ProductSizingControls, SprayGallons, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
@@ -117,9 +119,9 @@ import InspectionPdfPreviewButton from './InspectionPdfPreviewButton';
 import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import useTipBlogPairing from './useTipBlogPairing';
 import {
-  CollectPayment, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
+  CollectPayment, CustomerTextResult, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
   BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, PromisesSection, ReportCard, SentSummary, StepFooter, SweepChip,
-  TechNoteBoxPhotos, TraceSection, TypedRecordCard, changeTypedRecord, laneRecordNeedsAction, mergeTypedRecord, scoreTypedRecord, typedCardFields,
+  TechNoteBoxPhotos, TraceSection, TypedRecordCard, changeTypedRecord, laneWorkHold, mergeTypedRecord, scoreTypedRecord, typedCardFields,
   typedScoreIsTechs,
   WritingView, changeLaneRecord, customerHomeWriterLabel, mergeLaneRecord, perimeterFeetOf, photoCaptionsOf, useBlogPostOffer,
   useVisitPhotos, useVisitPromises, useVisitTrace,
@@ -129,13 +131,13 @@ import { NO_STATION_GATE, NO_STATION_READ, NO_STATION_MAP, StationCard, stationM
 import { SERVICE_COMPLETION_PRESETS } from '../../lib/service-completion-presets';
 import AREA_SCOPES from '../../../../shared/treatment-area-scopes.json';
 import {
-  completionAreasForTypedFindings, parseApplicationAreas, priorTrapCountFromStationState, rodentBaitMonitoringHold, rodentBaitNoPesticideExtra, trapSetupConflicts, typedActivityScoreConflict, typedFieldRequiredNow,
+  completionAreasForTypedFindings, isNoPesticideCloseoutAllowed, parseApplicationAreas, priorTrapCountFromStationState, rodentBaitMonitoringHold, rodentBaitNoPesticideExtra, trapSetupConflicts, typedActivityScoreConflict, typedFieldRequiredNow,
   typedFormTakesPlaces, typedTreatmentAreaField, typedZeroStateRefusesBody,
 } from '../../lib/typed-findings-rules';
 import {
   AmountEntry, AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, ProductTileButton,
   SavedView, VisitBody, SheetHeader, TipSection, fittingChoices, VisitNote, customerNameOf, isSendableRateUnit, methodLabel, techTipsOf, toggleInSet, useFastCompleteCloseGuard, usePhotoManager,
-  useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock, detailsHandler,
+  useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
 
@@ -181,11 +183,25 @@ const LANE_METHOD_CHOICES = [
   { value: 'fog_ulv', label: 'Fog/ULV' },
   { value: 'soil_drench', label: 'Soil drench' },
 ];
+// The ways a palm visit's products go down: in the trunk, on the fronds or around the root zone.
+const PALM_METHOD_CHOICES = [
+  { value: 'trunk_injection', label: 'Trunk injection' },
+  { value: 'soil_drench', label: 'Soil drench' },
+  { value: 'foliar_spray', label: 'Foliar spray' },
+  { value: 'granular_broadcast', label: 'Granular' },
+  { value: 'spot_treatment', label: 'Spot treatment' },
+  { value: 'broadcast_spray', label: 'Broadcast spray' },
+];
+const TYPED_PRODUCT_LANES = { mosquito_event: 'mosquito', palm_injection: 'palm' };
+// The lane a typed form's products resolve on; any other form keeps the pest line.
+const typedProductLane = (type) => TYPED_PRODUCT_LANES[type] || 'typed';
+// The lanes with a product line of their own.
+const OWN_LINE_LANES = ['mosquito', 'palm'];
 
 // The line a lane visit's products resolve on, as the full form resolves
 // them: the mosquito lane's own (a methodless liquid is a barrier mist),
-// every other lane the pest line, bed bug's indoors.
-const laneProductLine = (lane) => ({ serviceLine: lane === 'mosquito' ? 'mosquito' : 'pest', interiorLane: lane === 'bed_bug_treatment' });
+// palm care its own, every other lane the pest line, bed bug's indoors.
+const laneProductLine = (lane) => ({ serviceLine: OWN_LINE_LANES.includes(lane) ? lane : 'pest', interiorLane: lane === 'bed_bug_treatment' });
 // With no method of its own in the catalog, the shared pest resolver calls
 // anything outside a bait category a spray, which then follows the How row.
 // A product's form — its name, category or catalog formulation — says
@@ -309,7 +325,7 @@ function catalogMethodOf(product, serviceType, lane = null) {
 // The work a row's ways are read for: a lane visit's own, else general pest.
 function methodLineOf(lane) {
   if (!lane) return 'pest';
-  return lane === 'mosquito' ? 'mosquito' : 'specialty';
+  return OWN_LINE_LANES.includes(lane) ? lane : 'specialty';
 }
 
 // The way the visit's How puts a spray down, or the product's usual way when the How is not one of its ways.
@@ -438,6 +454,7 @@ function completionBody(form, rows, { visitIdentity, ratingAllowed, tipsAvailabl
         totalAmount,
         amountUnit,
         applicationArea,
+        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         ...(Number(rate) > 0 && rateUnit ? { rate: Number(rate), rateUnit } : {}),
         // Linear feet are optional (owner 2026-10-22): an empty box sends no length, never 0.
         ...(applicationMethod === 'perimeter_spray' ? { areaValue: Number(form.linearFt) > 0 ? Number(form.linearFt) : null, areaUnit: 'linear_ft' } : {}),
@@ -556,7 +573,7 @@ function initialSheetRows({
     return applyPropertySizedPestRows(baseRows, { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints });
   }
   if (!shouldApplyProtocolCompletionDefaults(cardDefaults)) return [];
-  const rowLane = typedType ? (typedType === 'mosquito_event' ? 'mosquito' : 'typed') : laneKey;
+  const rowLane = typedType ? typedProductLane(typedType) : laneKey;
   const seededRows = normalizeBoraCareRows(protocolCompletionDefaultSelections(cardDefaults, products, (product, opts) => {
     const rated = cardRateRow(cardDefaults, product, opts?.applicationMethodOverride);
     const baseRow = productRow(rated.product, {
@@ -569,7 +586,7 @@ function initialSheetRows({
     return {
       ...baseRow,
       ...(rated.applicationMethodOverride && { methodInput: rated.applicationMethodOverride }),
-      ...(rated.startRate != null && { rateInput: String(rated.startRate), rateMethod: null }),
+      ...(rated.startRate != null && { rateInput: String(rated.startRate), mixRate: String(rated.startRate), rateMethod: null }),
     };
   }));
   return propertySizedAutofill
@@ -649,6 +666,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     taurusYearly,
     topchoiceYearly: autofill.topchoiceYearly,
     houseMix,
+    cardDefaults,
     noCard: cardDefaults?.matchedVisit?.reason === 'no_protocol',
     visitIdentity: sheetVisitIdentity(visit, reportFlow, oneTapGateOf(data)),
     traceOnReport: data?.traceOnReport !== false,
@@ -735,13 +753,13 @@ function sheetTitle(reportFlow, visit, done) {
 // Whether the header shows Full form: always on the older short form (a
 // re-service outside the report flow); in the report flow only while the form
 // says the visit needs it or the sheet could not open the visit. A rodent trapping
-// visit (`typedType === 'rodent_trapping'`, owner 2026-12-04) always offers it:
-// inspection only, and adding, moving or retiring a pin, stay on the full form there.
-// A bait station visit does both on the sheet and has a small link at its bottom
-// instead (FastCompleteStationInspection.jsx, owner 2026-12-23).
+// visit on this sheet (`typedType === 'rodent_trapping'`, owner 2026-12-04; one booked with
+// sealing or cleanup) always offers it: its trap map and how the visit ended are there.
+// A plain trapping visit has both on its own form, a bait station visit on this sheet
+// (owner 2026-12-24).
 function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, typedType = null }) {
   if (!reportFlow || fullFormNeeded || typedType === 'rodent_trapping') return true;
-  return !!(ctx.loadError || ctx.blockedReason);
+  return offersFullForm(ctx);
 }
 
 const inspectionPhotoModalProps = (service) => {
@@ -856,7 +874,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
   // tech marked shows there.
   if (submission.done && (!reportFlow || submission.restored)) {
     return (
-      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView followupBooking={reportFlow && ctx.followupBooking} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         {reportFlow ? <>
           <SentSummary result={submission.done.response} base={`/admin/dispatch/${service.id}`} request={request} followupBooking={ctx.followupBooking} />
           <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />
@@ -873,7 +891,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
   if (stop) return <ActionFeedback error={!!ctx.loadError} className="tech-visit-feedback tech-visit-loading">{stop}</ActionFeedback>;
   if (reportFlow) {
     return (
-      <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
+      <StagedSheetBody submission={submission} driveway={service.driveway} ctx={ctx}>
         <DrivewayProgressStrip driveway={service?.driveway} />
         <PreviewGuardNotice ctx={ctx} />
         <ReportFlowForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} onOverlay={onOverlay} dictationPending={dictationPending} onDictationPending={onDictationPending} onPhotoBusy={onPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={onFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} onTracing={onTracing} onPaymentOpen={onPaymentOpen} />
@@ -898,7 +916,7 @@ function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) 
     ctx.rows,
     restoredFromUndo,
     ctx.products,
-    (product) => productRow(product, { serviceType, added: true, lane }),
+    (product) => ({ ...productRow(product, { serviceType, added: true, lane }), mixRate: mixRateFor(product, ctx) }),
   ));
   const [editingId, setEditingId] = useState(null);
   const removedIdsRef = useRef(new Set());
@@ -912,10 +930,10 @@ function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) 
   const addProduct = useCallback((product, visitMethod) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
       ...prev,
-      productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod, added: true, lane }),
+      { ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod, added: true, lane }), mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx) },
     ]));
     setEditingId(product.id);
-  }, [serviceType, commonById, lane]);
+  }, [ctx, serviceType, commonById, lane]);
   const addProtocolPickerProduct = useCallback((pickerItem, visitMethod) => {
     const product = ctx.products.find((row) => String(row.id) === String(pickerItem?.id));
     if (!product) return;
@@ -927,10 +945,11 @@ function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) 
         ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane }),
         ...(method && { methodInput: method }),
         ...(rate != null && { rateInput: rate, rateMethod: null }),
+        mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx),
       },
     ]));
     setEditingId(product.id);
-  }, [ctx.products, serviceType, commonById, lane]);
+  }, [ctx, serviceType, commonById, lane]);
   const autoAddBaitRow = useCallback((stationBait) => {
     if (!stationBait?.productId || removedIdsRef.current.has(String(stationBait.productId))) return false;
     const product = ctx.products.find((row) => String(row.id) === String(stationBait.productId));
@@ -1021,8 +1040,8 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
   // prop): off, nothing below renders and the sheet is as it always was.
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
-    makeRow: (product, extras) => productRow(product, { serviceType: service?.serviceType, added: true, ...extras }),
-  }), [service?.serviceType]);
+    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service?.serviceType, added: true, ...extras }), mixRate: mixRateFor(product, ctx) }),
+  }), [service?.serviceType, ctx]);
   const voice = useVoiceFillSheet({
     enabled: voiceFillEnabled,
     request,
@@ -1109,8 +1128,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
           <VoiceFillReview voice={voice} locked={formLocked} />
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={serviceId} locked={formLocked} micInside />
           <OfficeNote voice={voice} locked={formLocked} />
-          {/* A clip being recorded keeps recording behind the photo manager, so
-              photos wait until the dictation is finished. */}
+          {/* A clip being recorded keeps recording behind the photo manager, so photos wait until it is finished. */}
           <PhotosSection serviceId={service?.id} request={request} photos={photos} locked={formLocked || busy} />
           <ProductsSection
             products={products}
@@ -1125,10 +1143,11 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
             onToggleEdit={() => setEditAmounts((on) => !on)}
             other={picker.button}
             popover={picker.popover} search={picker.inlineSearch}
-            taurusNote={taurusNoteFor(ctx, rows.filter((row) => row.active), form.method)}
+            taurusNote={productNoteFor(ctx, rows.filter((row) => row.active), form.method)}
             quickAmounts={ctx.fastCompletePhase1 === true}
             dosageCtx={dosageCtxFor(ctx)}
           />
+          <PestTankGallons rows={rows} locked={formLocked} onScale={products.scaleRows} />
           <PestsSection form={form} setField={setField} locked={formLocked} />
           <ChoiceSection title="Where" columns={3}>
             {AREA_CHIPS.map((label) => (
@@ -1258,7 +1277,11 @@ function writerSignature(form, rows, promiseMarks, photos, recordPart = null) {
 function recordInputs(mode, record, facts, typedSchema = null) {
   if (mode === 'lane' && record) {
     const observations = Object.values(record.values);
-    return { heard: { areas: record.areas }, writerExtras: { observations }, completionExtras: { structuredObservations: observations } };
+    return {
+      heard: { areas: record.areas },
+      writerExtras: { observations, ...(record.actions.length ? { actionsCompleted: record.actions } : {}) },
+      completionExtras: { structuredObservations: observations, ...(record.actions.length ? { protocolActionsCompleted: record.actions } : {}) },
+    };
   }
   if (mode === 'typed' && record) {
     const structuredFindings = { type: typedSchema.type, values: record.values };
@@ -1316,6 +1339,13 @@ const reportCustomerText = (isReservice) => ({
 // gets a pay link or a review ask.
 // A read the sheet got an answer to: not still loading, not failed, and (the photo read) not a failure it swallowed
 // (`read` false; the trace read has no such field).
+// A lane visit finished on its work alone (heat, steam, a nest taken down) says no pesticide went down, as the full
+// form's box does, for the services the server takes it on: the closeout then waits for no application log.
+function laneNoPesticideField(lane, rows, visit) {
+  if (!lane || rows.some((row) => row.active) || !isNoPesticideCloseoutAllowed(visit)) return {};
+  return { noPesticideApplied: true };
+}
+
 const readAnswered = (read) => read.loaded === true && read.failed !== true && read.read !== false;
 
 const adjustedTimeOnSiteField = (mins) => (
@@ -1351,6 +1381,7 @@ function reportCompletionBody({
         ...application,
         totalAmount,
         amountUnit,
+        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         ...(application.applicationMethod === 'perimeter_spray' ? { areaValue: perimeterFeet, areaUnit: 'linear_ft' } : {}),
       };
     }),
@@ -1384,10 +1415,9 @@ function reportCompletionBody({
 }
 
 // What an empty product list says, per record mode. A lane visit's work
-// without a product (heat, steam, nest removal, an inspection) is recorded by
-// its protocol action, which carries its re-entry wait or inspection-only
-// standing on the report; the sheet records none, so that work goes on the
-// full form. A typed form records its work in its own fields (treatments,
+// without a product (heat, steam, nest removal, dethatching) is recorded by
+// its Work done picks, which the send holds check (laneWorkHold), so the list
+// itself holds nothing. A typed form records its work in its own fields (treatments,
 // inspections), so it needs no product (null: no hold).
 // The send holds per record mode: a lane visit's, a typed visit's, else the
 // pest visit's.
@@ -1406,7 +1436,7 @@ function reportFlowNeedsFullForm({ generateMissing, completeMissing, report, vis
 const sendHoldsFor = (mode) => ({ lane: laneSendHolds, typed: typedSendHolds })[mode] || sendHolds;
 
 const NO_PRODUCT_HOLDS = {
-  lane: 'Add the product you applied. Work done without one (heat, steam, nest removal, an inspection) goes on the Full form.',
+  lane: null,
   typed: null,
 };
 
@@ -1414,7 +1444,9 @@ const NO_PRODUCT_HOLDS = {
 // screen order, the product whose stock holds it, and the fix the hold
 // offers on the sheet ('remove_trace').
 // What an empty product list says for this record mode (null: no hold).
-export const noProductHold = (mode, noCard = false) => {
+export const noProductHold = (mode, noCard = false, lane = null) => {
+  // A lane whose record the sheet does not show can only be finished with its product.
+  if (EXTERIOR_ONLY_LANES.has(lane)) return 'Add the product you applied. Work done without one goes on the Full form.';
   if (mode in NO_PRODUCT_HOLDS) return NO_PRODUCT_HOLDS[mode];
   return noCard ? NO_CARD_HOLD : 'Select at least one product.';
 };
@@ -1427,11 +1459,11 @@ export const noProductHold = (mode, noCard = false) => {
 // lists every such product for the sheet to name.
 // `oneTap` (GATE_ONE_TAP_REPORT, owner 2026-10-17): the photo read holds nothing (photos are optional, shown when
 // saved; the body then omits photoCaptionsSeen until the read answers). A photo change still being saved still holds.
-function reportFlowMissing({ active, dictationPending, photoHold, traceHold, photosLoaded, photosFailed, promisesLoaded, stage, mode, voiceHolds, productsFromNote, stationHold, stockAdvisory, oneTap, noCard = false, ...sendInputs }) {
+function reportFlowMissing({ active, dictationPending, photoHold, traceHold, photosLoaded, photosFailed, promisesLoaded, stage, mode, voiceHolds, productsFromNote, stationHold, stockAdvisory, oneTap, noCard = false, lane, ...sendInputs }) {
   const outOfStock = active.find(isOutOfStockRow);
   const unread = stage === 'generate' && productsFromNote;
   const missingAmount = unread ? null : active.find((row) => !hasAmount(row));
-  const noProduct = unread ? null : noProductHold(mode, noCard);
+  const noProduct = unread ? null : noProductHold(mode, noCard, lane);
   const [, reason = '', stockRow = null, fix = null] = [
     [dictationPending, 'Finish dictating first.'],
     [photoHold, photoHold],
@@ -1446,7 +1478,7 @@ function reportFlowMissing({ active, dictationPending, photoHold, traceHold, pho
     [!active.length && noProduct, noProduct],
     [!stockAdvisory && outOfStock, outOfStock && `${outOfStock.name} shows 0 in stock. Update inventory or remove it.`, outOfStock],
     [missingAmount, missingAmount && `Enter the amount for ${missingAmount.name}.`],
-    ...(stage === 'complete' ? sendHoldsFor(mode)({ active, oneTap, ...sendInputs }) : []),
+    ...(stage === 'complete' ? sendHoldsFor(mode)({ active, oneTap, lane, ...sendInputs }) : []),
     // Voice fill: a product row it set waits on the tech's ✓, and what it could
     // not settle is still open (the list sits under the report).
     ...(stage === 'complete' && voiceHolds ? [
@@ -1526,6 +1558,16 @@ function reportReadyHolds({ draft, writing, traceRead }) {
 const AREA_CAPTURES = new Set(['lawn', 'lawn_highlight', 'yard']);
 const AREA_METHODS = new Set(['broadcast_spray', 'granular_broadcast', 'fog_ulv']);
 
+// What a record the tech sees still needs: a place, and the work done as the
+// completion checks it beside the findings and products.
+function shownRecordHolds(lane, record, productCount) {
+  const work = laneWorkHold(SERVICE_COMPLETION_PRESETS[lane], record, productCount);
+  return [
+    [!record.areas.length, 'Pick where you treated: tap Change beside Where.'],
+    [work, work],
+  ];
+}
+
 // A lane visit (GATE_LANE_VOICE_FILL) has no pest facts and no trace step
 // (its outline stays on the full form): its record is the tech's to
 // confirm. A product picked as a perimeter spray needs a traced length, and
@@ -1562,10 +1604,7 @@ function laneSendHolds({ active, draft, writing, perimeterFeet, traceRead, lane,
     // Mixed indoor/outdoor lanes need an explicit place so re-entry dry-down
     // knows which side was treated; exterior-only lanes (mosquito, fire_ant)
     // always carry exterior treatment scope on the server without nagging.
-    [!exteriorOnlyLane && !laneAreas.length, 'Pick where you treated: tap Change beside Where.'],
-    // A finding the completion takes only beside the work performed (a lane
-    // with a work state) goes on the full form, which records the work.
-    [laneRecordNeedsAction(SERVICE_COMPLETION_PRESETS[lane], laneRecord), 'A finding on this record needs the work you did recorded beside it, and only the Full form records that. Use the Full form.'],
+    ...(exteriorOnlyLane ? [] : shownRecordHolds(lane, laneRecord, active.length)),
     ...ready.trace,
     // No trace is required on any visit (owner 2026-10-22): an untraced perimeter spray holds nothing.
     [unusedTrace, areaTrace
@@ -1693,18 +1732,19 @@ function writerSources({ productCount, photoCount, marked, rated }) {
 }
 
 // Taurus SC's yearly label limit at this home: the line saying it was left off the house mix, or the warning when it
-// is on the sheet over the limit. Warns only; null when the count is under the limit.
-function taurusNoteFor(ctx, active, sprayMethod) {
+// is on the sheet over the limit; then why Crosscheck is mixed weaker (pestBandNote). Warns only; null with nothing to say.
+function productNoteFor(ctx, active, sprayMethod) {
   // A Taurus row mixed above the house mix (rate or amount, same rule as the ledger) is a 0.06% application:
   // judged on its own label scenario.
   const rows = active.map((row) => ({
     name: row.name,
     epaRegNumber: productEpaRegNumber(row),
+    applicationMethod: rowMethod(row, sprayMethod),
     totalAmount: row.totalAmount,
     amountUnit: row.amountUnit,
     ...rowRate(row, sprayMethod),
   }));
-  return taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx) });
+  return [taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx), service: ctx?.visit }), pestBandNote(active, ctx)].filter(Boolean).join(' ') || null;
 }
 
 // The products as one line ("Taurus SC 4 fl oz · …"), opened to the full product tiles on Edit: a termite
@@ -1735,9 +1775,10 @@ function laneFactsOf(heard) {
       status: 'read',
       areas: listOf(heard.areas),
       findings: listOf(heard.findings),
+      actions: listOf(heard.actions),
       unclearGroups: Array.isArray(heard.unclearGroups) ? heard.unclearGroups.filter((key) => typeof key === 'string') : [],
     }
-    : { status: 'failed', areas: [], findings: [], unclearGroups: [] };
+    : { status: 'failed', areas: [], findings: [], actions: [], unclearGroups: [] };
 }
 
 // Reads the note (where product went down, the pests named, how the sprays
@@ -1968,7 +2009,7 @@ function useLaneRecord(service) {
     mode: lane ? 'lane' : null,
     record: lane ? laneRecord : null,
     // What the report is written from, for its stale check.
-    signaturePart: (record) => (record ? { lane: [record.areas, record.values] } : null),
+    signaturePart: (record) => (record ? { lane: [record.areas, record.values, record.actions] } : null),
     inputs: (record, facts) => recordInputs(lane ? 'lane' : null, record, facts),
     recordFor,
     // Lands a read on the record and answers the filled record.
@@ -2078,7 +2119,8 @@ function useTypedRecord(service, request, note = '') {
       // The tech's station statuses go to the report writer as theirs, over
       // what the note says (the writer's correction, as the sweep chip's).
       const stationChecks = stations.currentChecks();
-      return creditOffered || entries.length || stationChecks
+      // A station visit always sends how it ended, with or without a check to send.
+      return creditOffered || stations.active
         ? {
           ...fields,
           ...(stationChecks ? { writerExtras: { ...fields.writerExtras, stationChecks, ...stations.outcome.writer } } : {}),
@@ -2139,16 +2181,16 @@ function useVisitRecord(service, request, note = '') {
 }
 
 // The line a lane or typed visit's products resolve on: the lane's own, or
-// a typed form's (a mosquito event's mist; otherwise the pest line).
+// a typed form's (a mosquito event's mist, palm care; otherwise the pest line).
 function productLaneOf(service) {
   const typed = routedTypedOf(service);
-  if (typed) return typed === 'mosquito_event' ? 'mosquito' : 'typed';
+  if (typed) return typedProductLane(typed);
   return routedLaneOf(service);
 }
 
 function stationServicedCountOf(record) {
-  // An inspection only put no bait down.
-  if (!record || record.stationOutcome === 'inspection_only') return 0;
+  // An inspection only, or a declined visit, put no bait down.
+  if (!record || ['inspection_only', 'customer_declined'].includes(record.stationOutcome)) return 0;
   if (Array.isArray(record.stationStatuses)) return servicedOrActiveStationCount(record.stationStatuses);
   const activity = Number(record.values?.stations_with_activity);
   if (activity > 0) return activity;
@@ -2275,7 +2317,7 @@ function ReportFlowForm({
   // The Wrap-up: the full form's bottom section, on the visit step and the report step (one state). The report flow posted no
   // `reviewTiming` before, so the key stays absent while the timing is Automatic. A re-service
   // (not in ctx.wrapUp) keeps its fixed text.
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: [isReservice, recordState.inspectionOnly].some(Boolean), notBilled: recordState.inspectionOnly, reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: [isReservice, recordState.inspectionOnly].some(Boolean), notBilled: recordState.inspectionOnly, visitOutcome: recordState.visitOutcome, reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
   const [step, setStep] = useState('visit');
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL): the products the note names are
   // read when the report is written and land as rows the tech confirms. On a
@@ -2286,11 +2328,11 @@ function ReportFlowForm({
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
     ...(mode ? { followsVisitMethod: () => false } : {}),
-    makeRow: (product, extras) => productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }),
-  }), [service.serviceType, mode, productLane]);
+    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }), mixRate: mixRateFor(product, ctx) }),
+  }), [service.serviceType, mode, productLane, ctx]);
   // One-tap: no AI read of the note for products (the tech picks them); the note's mic and its facts read stay.
   const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode });
-  const oneBreath = useOneBreathCloseout({ gate: ctx.oneBreathCloseout, oneTap, mode, serviceId: service.id, note: form.note, setForm, noteOutcome, productVoice, activeRows: active, needsProduct: !!noProductHold(mode), hasAmountFn: hasAmount, onUpdateRow: products.updateRow, wrapUp, dictationPending, defaultMethod: DEFAULT_METHOD, restoredFromUndo: service?.restoredFromUndo });
+  const oneBreath = useOneBreathCloseout({ gate: ctx.oneBreathCloseout, oneTap, mode, serviceId: service.id, note: form.note, setForm, noteOutcome, productVoice, activeRows: active, needsProduct: !!noProductHold(mode, false, lane), hasAmountFn: hasAmount, onUpdateRow: products.updateRow, wrapUp, dictationPending, defaultMethod: DEFAULT_METHOD, restoredFromUndo: service?.restoredFromUndo });
   // A sheet with no product on it yet (a lane visit, a first cleanout), or a row
   // still missing its amount, reads the note for products BEFORE the report.
   const [preReading, setPreReading] = useState(false); const [readNote, setReadNote] = useState(null);
@@ -2322,7 +2364,7 @@ function ReportFlowForm({
   const stale = !!draft && draft.signature !== signature;
   const action = writeAction(draft, stale, report.writeError);
   const holdInputs = {
-    active, dictationPending, photoHold, traceHold, photosLoaded: visitPhotos.loaded, photosFailed: visitPhotos.failed, promisesLoaded: visitPromises.loaded, mode,
+    active, dictationPending, photoHold, traceHold, photosLoaded: visitPhotos.loaded, photosFailed: visitPhotos.failed, promisesLoaded: visitPromises.loaded, mode, lane,
     stationHold: recordState.stationGate.generate,
     stockAdvisory: ctx.stockAdvisory,
     oneTap,
@@ -2335,7 +2377,7 @@ function ReportFlowForm({
   const generateMissing = { ...baseGenerateMissing, reason: oneBreath.holdReason(diagUi.holdReason(addonCheck.holdReason(baseGenerateMissing.reason))) };
   const voiceHolds = productVoice.enabled ? { confirms: productVoice.confirms.length, checks: productVoice.checks.length } : null;
   const completeMissing = reportFlowMissing({
-    ...holdInputs, stage: 'complete', draft, writing, perimeterFeet, traceAvailable, traceRead: trace, lane, record, typedSchema: recordState.schema, traceOnReport: ctx.traceOnReport,
+    ...holdInputs, stage: 'complete', draft, writing, perimeterFeet, traceAvailable, traceRead: trace, record, typedSchema: recordState.schema, traceOnReport: ctx.traceOnReport,
     stationSendHold: recordState.stationGate.complete, typedFeet: typedFeetValue, typedFeetText: typedFeet,
     voiceHolds,
   });
@@ -2344,7 +2386,7 @@ function ReportFlowForm({
   // the trace), so an outage never leaves the visit with no way to complete.
   const fullFormNeeded = reportFlowNeedsFullForm({ generateMissing: baseGenerateMissing, completeMissing, report, visitPhotos, trace, oneTap });
   useEffect(() => { onFullFormNeeded?.(fullFormNeeded); }, [fullFormNeeded, onFullFormNeeded]);
-  useEffect(() => () => onFullFormNeeded?.(false), [onFullFormNeeded]); const fullFormLink = recordState.fullFormLink({ onFullForm, needed: fullFormNeeded, disabled: [locked, writing, preReading, dictationPending, photoHold, mapOpen].some(Boolean) });
+  useEffect(() => () => onFullFormNeeded?.(false), [onFullFormNeeded]);
 
   // "Update inventory or remove it": once the stock is updated, the tech
   // re-reads it here rather than close the sheet and lose the visit.
@@ -2369,13 +2411,14 @@ function ReportFlowForm({
     // product where the visit needs one, or a row with no amount. The note is
     // then read for products first, and the rows it leaves are judged: a note
     // that settles neither stays on the visit, held as it always was, and no
-    // report is written.
+    // report is written. A lane visit with no product is read for one first
+    // too, then written without one: its work done is judged at Complete.
     const unsettled = (list) => {
       const on = list.filter((row) => row.active);
-      return (!on.length && !!noProductHold(mode)) || on.some((row) => !hasAmount(row));
+      return (!on.length && !!noProductHold(mode, false, lane)) || on.some((row) => !hasAmount(row));
     };
     let preFilled = null;
-    if (oneBreath.needsProductRead(readNote, noteText, form.note) && unsettled(rows)) {
+    if (oneBreath.needsProductRead(readNote, noteText, form.note) && ((mode === 'lane' && !active.length) || unsettled(rows))) {
       setPreReading(true);
       preFilled = productVoice.settle(await productVoice.read(form.note), DEFAULT_METHOD, form.note);
       setPreReading(false);
@@ -2423,7 +2466,7 @@ function ReportFlowForm({
     form: formWithAddons, rows: boraCare.effectiveRows(diagUi.submittedRows(rows)), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
     recordFields: boraCare.mergeRecordFields(recordState.inputs(record, draft?.facts)),
     traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
-  }), ...recordState.payLinkField, ...boraCare.completionField(rows), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
+  }), ...laneNoPesticideField(lane, rows, ctx.visit), ...recordState.textFields, ...boraCare.completionField(rows), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
   const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field(), timeOnSiteField: adjustedTimeOnSiteField(adjustedMinutes), oneBreath });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
@@ -2480,7 +2523,7 @@ function ReportFlowForm({
       description: visitPromises.promises.find((promise) => promise.id === mark.id)?.description || '',
     }));
     return (
-      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView followupBooking={ctx.followupBooking} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <SentSummary result={submission.done.response} doneMarks={doneMarks} base={base} request={request} followupBooking={ctx.followupBooking} />
         <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />
       </SavedView>
@@ -2530,7 +2573,7 @@ function ReportFlowForm({
         onWrite={write}
         onSubmit={submit}
         onTrace={() => openTracer()}
-        tracer={tracer} outlineReuse={outlineReuse} mapOpen={mapOpen} fullFormLink={fullFormLink}
+        tracer={tracer} outlineReuse={outlineReuse} mapOpen={mapOpen}
         onBack={() => setStep('visit')}
         onConfirm={() => submission.confirm(summary())}
         // A promise that changed after the report was written: the list
@@ -2575,7 +2618,7 @@ function ReportFlowForm({
       trace={stepTrace}
       tracer={tracer}
       onTrace={() => openTracer()} outlineReuse={outlineReuse}
-      footer={visitFooter.footer} fullFormLink={fullFormLink}
+      footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationServicedCount={stationServicedCount} baitAutoAdded={baitAutoAdded} diagUi={diagUi} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
       inspectionFindingsCard={<>{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
@@ -2602,7 +2645,7 @@ function TraceFooterButtons({ locked, onRetryTrace, onRemoveTrace, removingTrace
 function ReportStep({
   ctx, wrapUp, service, onSiteSince, phase1 = false, report, stale, action, locked, submission, generateMissing, completeMissing, stockButton, trace, traced, sources, photoCount,
   blogPost, addonCheck, productVoice, laneCard, stationBaitCard = null, onWrite, onSubmit, onTrace, tracer, mapOpen, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
-  onBackFromPrompt, feetField, stockNotices, outlineReuse, pdfPreviewRequest, fullFormLink,
+  onBackFromPrompt, feetField, stockNotices, outlineReuse, pdfPreviewRequest,
 }) {
   const { draft, writing, writeError } = report;
   const [editing, setEditing] = useState(false);
@@ -2666,7 +2709,6 @@ function ReportStep({
         {showDraft && <TraceSection trace={trace} locked={locked} onTrace={onTrace} tracer={tracer} outlineReuse={outlineReuse} />}
         <FeetSprayedField field={feetField} locked={locked} />
         {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CloseoutExtras wrapUp={wrapUp} /></fieldset>}
-        {fullFormLink}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
       </VisitBody>
       {footer}
@@ -2705,12 +2747,13 @@ function VisitStepProducts({
           method={sprayMethod} stickyPicks editAmounts={editAmounts} locked={locked}
           onToggleEdit={() => setEditAmounts((on) => !on)}
           other={picker.button} popover={picker.popover} search={classic ? null : picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
-          taurusNote={taurusNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1}
+          taurusNote={productNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1}
           dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
         />
       ) : (
-        <Folded active={active} locked={locked} onOpen={() => setProductsOpen(true)} search={picker.inlineSearch} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
+        <Folded active={active} locked={locked} onOpen={() => setProductsOpen(true)} search={picker.inlineSearch} taurusNote={productNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
       )}
+      <PestTankGallons rows={products.rows} locked={locked} onScale={products.scaleRows} />
       {stockNotices}
     </>
   );
@@ -2753,7 +2796,7 @@ function VisitStep({
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, noteOutcome, stockNotices, trace, tracer, onTrace,
   stationServicedCount = 0, baitAutoAdded = false, outlineReuse,
-  diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes, fullFormLink,
+  diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
   const onSiteSince = onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt);
@@ -2856,7 +2899,7 @@ function VisitStep({
               mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}
             />
           </CloseoutExtras>
-        </fieldset>{fullFormLink}
+        </fieldset>
       </VisitBody>
       <StepFooter reason={footer.reason} error={footer.error} warn={warn} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={!footer.sends} />} label={footer.label} busy={footer.busy} disabled={footer.busy} secondaryAction={footer.secondaryAction} onAction={footer.onAction} coverProps={picker.coverProps}>
         {stockButton}
@@ -2869,28 +2912,6 @@ function VisitStep({
 // Only an exact true turns the customer recap on (GATE_FAST_COMPLETE_RECAP,
 // delivered as the schedule row's fastCompleteRecapEnabled).
 const recapOn = (service) => service?.recapEnabled === true;
-
-// After Complete: the exact text the server sent (its words, shown as sent),
-// or why none went. Nothing when the sheet never asked for one.
-// A held message's channel is only known once the replay picks it.
-function queuedLabel(channel) {
-  if (channel === 'push') return 'Queued for the customer\'s app';
-  if (channel === 'sms') return 'Text queued';
-  return 'Message queued';
-}
-
-function CustomerTextResult({ outcome }) {
-  if (!outcome || outcome.sent) return null; // only a text that did not go is worth a line
-  const { queued, unverified, body, reason, channel } = outcome;
-  return (
-    <div data-testid="fast-complete-text-result">
-      {queued && <p className="tech-visit-muted">{queuedLabel(channel)}: {reason}.</p>}
-      {!queued && unverified && <p className="tech-visit-muted">Delivery not confirmed: {reason}.</p>}
-      {!queued && !unverified && <p className="tech-visit-muted">No text sent: {reason}.</p>}
-      {body && <blockquote data-testid="fast-complete-text-body">{body}</blockquote>}
-    </div>
-  );
-}
 
 // Every product on the sheet. A house-mix tile taps off and on (struck
 // through, never removed); an added product's tile opens its editor.
@@ -3006,7 +3027,6 @@ function ProductsSection({
 // tracked stock at zero shows on the tile; Complete holds for it when the
 // server would refuse the amount against that stock (stockHolds).
 function ProductTile({ tileRef, row, editorId, locked, onClick }) {
-  const amount = hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
   const state = row.added
     ? { 'aria-expanded': !!editorId, 'aria-controls': editorId || undefined }
     : { 'aria-pressed': row.active };
@@ -3014,7 +3034,7 @@ function ProductTile({ tileRef, row, editorId, locked, onClick }) {
     <ProductTileButton
       tileRef={tileRef}
       row={row}
-      detail={amount}
+      detail={rowAmountText(row)}
       off={!row.active}
       added={row.added}
       editing={!!editorId}
@@ -3042,6 +3062,7 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), 'added by you'].filter(Boolean).join(' · ')}</span>
       </div>
+      <SprayGallons row={row} method={rowMethod(row, method)} locked={locked} onChange={onChange} />
       <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
       <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={onChange} />
       <div className="tech-product-editor-actions">
@@ -3070,8 +3091,9 @@ function RowMethodPicker({ row, method, sticky = false, locked, onChange }) {
   const labelId = useId();
   const current = rowMethod(row, method);
   const standard = rowMethod({ ...row, methodInput: null }, method);
-  const ways = row.lane ? LANE_METHOD_CHOICES : ROW_METHOD_CHOICES;
-  const choices = fittingChoices(LANE_METHOD_CHOICES, row.product, methodLineOf(row.lane), [row.catalogMethod, current], ways);
+  const laneWays = row.lane === 'palm' ? PALM_METHOD_CHOICES : LANE_METHOD_CHOICES;
+  const ways = row.lane ? laneWays : ROW_METHOD_CHOICES;
+  const choices = fittingChoices(laneWays, row.product, methodLineOf(row.lane), [row.catalogMethod, current], ways);
   const pick = (value) => onChange({
     // the tech's own pick, even when it is the row's standard way (voice fill never replaces it)
     methodPicked: true,

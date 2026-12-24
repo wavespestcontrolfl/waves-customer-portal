@@ -12,6 +12,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { readVisitCustomerInfo, saveVisitCustomerInfo } = require('../services/visit-customer-info');
+const { withoutIds } = require('./helpers/without-ids');
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('visit customer info on PostgreSQL', () => {
@@ -260,7 +261,7 @@ jest.setTimeout(30000);
   test('a technician never reads or writes a gate code through the pet text; the office still sees it', async () => {
     await trx('property_preferences').insert({ customer_id: customerId, property_gate_code: '4821', pets_secured_plan: 'Dog inside, gate code 4821' });
     const seen = await read();
-    expect(JSON.stringify(seen)).not.toContain('4821');
+    expect(withoutIds(seen)).not.toContain('4821');
     expect((await read(admin())).pets.petsSecuredPlan).toContain('4821');
     // Sending back what was shown changes nothing; editing it, or typing a code, is refused.
     await save('pets', { petsSecuredPlan: seen.pets.petsSecuredPlan });

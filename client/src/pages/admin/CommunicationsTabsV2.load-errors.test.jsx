@@ -124,7 +124,7 @@ describe("SMS templates load failures", () => {
 
     render(<SmsTemplatesTabV2 />);
     await screen.findByText("Synthetic reminder");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Recent template issues are unavailable");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Text template problems could not load");
   });
 
   it("shows a variants error and retries when the template is opened again", async () => {
@@ -563,26 +563,66 @@ describe("finding a text template", () => {
     { ...template, id: 2, template_key: "bill_late", name: "Bill late", category: "late-payments", body: "Your balance is open" },
   ];
   const names = () => screen.queryAllByRole("button", { name: /^Open / }).map((b) => b.getAttribute("aria-label"));
-  const issue = { id: 9, created_at: "2026-01-02T12:00:00Z", metadata: { template_key: "bill_late", reason: "Missing value" } };
+  const issue = { id: 9, created_at: "2026-01-02T12:00:00Z", template_name: "Bill late", metadata: { template_key: "bill_late", event_type: "unresolved_placeholders", unresolved_placeholders: ["invoice_total"] } };
+  const group = (name) => screen.getByText(name, { selector: "summary" }).closest("details");
   const load = () => stubFetch(({ path }) => {
     if (path === "/api/admin/sms-templates") return json({ templates: list });
     return json(path.endsWith("/variants") ? { variants: [] } : { issues: [issue] });
   });
   afterEach(() => { window.location.hash = ""; });
 
-  it("searches name, category, key and wording, under category headings", async () => {
+  it("searches name, category, key and wording, and opens the group of every match", async () => {
     load();
     render(<SmsTemplatesTabV2 />);
     const search = await screen.findByRole("searchbox", { name: "Search text templates" });
-    expect(screen.getByRole("heading", { name: /Late payments/ })).toBeInTheDocument();
+    expect(group("Appointments")).not.toHaveAttribute("open");
     for (const [text, found] of [["visit", "Open Visit soon"], ["late payments", "Open Bill late"], ["bill_late", "Open Bill late"], ["TUESDAY see", "Open Visit soon"]]) {
       fireEvent.change(search, { target: { value: text } });
       expect(names()).toEqual([found]);
+      expect(document.querySelector("details")).toHaveAttribute("open");
     }
     fireEvent.change(search, { target: { value: "nothing like this" } });
     expect(screen.getByText(/No text template matches/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(names()).toHaveLength(2);
+    expect(group("Appointments")).not.toHaveAttribute("open");
+  });
+
+  it("lists groups in the order a customer meets them, with switched-off templates last", async () => {
+    stubFetch(({ path }) => json(path === "/api/admin/sms-templates"
+      ? { templates: [
+        { ...template, id: 1, category: "billing" }, { ...template, id: 2, category: "custom" },
+        { ...template, id: 3, category: "leads" }, { ...template, id: 4, category: "leads", is_active: false },
+      ] } : { issues: [] }));
+    render(<SmsTemplatesTabV2 />);
+    await screen.findByText("Leads");
+    expect([...document.querySelectorAll("summary")].map((s) => s.textContent)).toEqual(["Leads", "Billing", "Custom", "Switched off"]);
+    // Switching one off leaves it where it was, so a mistaken tap can be undone.
+    fireEvent.click(within(group("Billing")).getByRole("switch", { hidden: true }));
+    await waitFor(() => expect(within(group("Billing")).getByRole("switch", { hidden: true })).not.toBeChecked());
+    expect(screen.queryByText("Needs fixing")).not.toBeInTheDocument();
+  });
+
+  it("checks Needs fixing again after a template is switched or saved", async () => {
+    let problems = [issue];
+    stubFetch(({ path, method }) => {
+      if (method === "PUT") { problems = []; return json({}); }
+      if (path === "/api/admin/sms-templates") return json({ templates: list });
+      return json(path.endsWith("/variants") ? { variants: [] } : { issues: problems });
+    });
+    render(<SmsTemplatesTabV2 />);
+    await screen.findByText("Needs fixing");
+    fireEvent.click(screen.getByRole("switch", { name: "Disable Bill late", hidden: true }));
+    await waitFor(() => expect(screen.queryByText("Needs fixing")).not.toBeInTheDocument());
+
+    problems = [issue];
+    cleanup();
+    render(<SmsTemplatesTabV2 />);
+    await screen.findByText("Needs fixing");
+    await open("Bill late");
+    fireEvent.change(screen.getByLabelText("Bill late text"), { target: { value: "Your balance is due" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByText("Needs fixing")).not.toBeInTheDocument());
   });
 
   it("opens the template an alert link names", async () => {
@@ -596,17 +636,20 @@ describe("finding a text template", () => {
     load();
     render(<SmsTemplatesTabV2 />);
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "visit" } });
-    fireEvent.click(await screen.findByText("bill_late"));
+    expect(await screen.findByText("Could not fill in the invoice total")).toBeInTheDocument();
+    fireEvent.click(within(await screen.findByRole("region", { name: "Needs fixing" })).getByRole("button"));
     expect(await screen.findByLabelText("Bill late text")).toBeInTheDocument();
     expect(names()).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.queryByLabelText("Bill late text")).not.toBeInTheDocument();
+    // Its group is open, so Back lands on its row.
+    expect(group("Late payments")).toHaveAttribute("open");
   });
 
   it("leaves no timer behind when the page closes right after Back and a link", async () => {
     load();
     const { unmount } = render(<SmsTemplatesTabV2 />);
-    const link = await screen.findByText("bill_late");
+    const link = within(await screen.findByRole("region", { name: "Needs fixing" })).getByRole("button");
     await open("Bill late");
     const back = await screen.findByRole("button", { name: "Back" });
     vi.useFakeTimers();

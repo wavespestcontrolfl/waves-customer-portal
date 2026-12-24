@@ -146,6 +146,10 @@ describe('buildSprayCheck with rain rules', () => {
     const deltaDust = { id: 'd', name: 'Delta Dust', category: 'insecticide', epa_reg_number: '101563-6' };
     expect(verdict(deltaDust, [10, 95, 95]).verdict).toBe('ok');
     expect(verdict(deltaDust, [65, 0, 0])).toMatchObject({ verdict: 'caution', source: 'label' });
+    // D-Fense Dust's label adds four hours to dry.
+    const dFense = { id: 'f', name: 'D-Fense Dust', category: 'insecticide', epa_reg_number: '53883-283' };
+    expect(verdict(dFense, [10, 0, 0, 65, 0])).toMatchObject({ verdict: 'caution', source: 'label advice' });
+    expect(verdict(dFense, [10, 0, 0, 0, 65]).verdict).toBe('ok');
   });
 
   test('a label dry-before-rain advice is a caution, the Warning level above 80%, and a gap in it is not "unknown"', () => {
@@ -270,6 +274,30 @@ describe('buildSprayCheck with rain rules', () => {
     // A catalog wind limit as well: one line, the label's.
     const bifen = { id: 'b', name: 'Bifen XTS', category: 'insecticide', formulation: 'EC', epa_reg_number: '53883-189', max_wind_mph: 15, label_verified_at: '2026-05-28' };
     expect(windAt(bifen, [18], [PEST]).reason).toBe('wind 18 mph at 2 pm — label: no spraying above 10 mph');
+  });
+
+  test('Fludioxonil wind: the near-water line', () => {
+    const flud = { id: 'f', name: 'Fludioxonil SC Fungicide', category: 'fungicide', epa_reg_number: '42750-255' };
+    const at = (windMph) => buildSprayCheck({ products: [flud], hourly: hours([0, 0, 0, 0, 0], { windMph }), now: NOW, rainRules: rulesOn([flud], 'Every 6 Weeks Lawn Care Service') }).verdicts[0];
+    expect(at(10).verdict).toBe('ok');
+    expect(at(14)).toMatchObject({ verdict: 'caution', kind: 'wind', reason: 'wind 14 mph at 2 pm — label: no spraying near water above 10 mph' });
+  });
+
+  test('Halo heat: no tank mix above 92°F', () => {
+    const halo = { id: 'h', name: 'Halo 75WDG Select', category: 'herbicide', epa_reg_number: '89442-34' };
+    const at = (temps) => buildSprayCheck({ products: [halo], hourly: hours([0, 0, 0, 0, 0]).map((h, i) => ({ ...h, temperatureF: temps[i] ?? 85 })), now: NOW, rainRules: rulesOn([halo], PEST) }).verdicts[0];
+    expect(at([88, 92]).verdict).toBe('ok');
+    // Afternoon hours missing: the day's high is unknown, unless a known hour is already past the line.
+    const short = (temps) => buildSprayCheck({ products: [halo], hourly: hours(temps.map(() => 0)).map((h, i) => ({ ...h, temperatureF: temps[i] })), now: NOW, rainRules: rulesOn([halo], PEST) }).verdicts[0];
+    expect(short([80, 82])).toMatchObject({ verdict: 'unknown', forecastGap: true });
+    expect(short([80, 94]).verdict).toBe('caution');
+    // The label names the day's high, so an hour after the visit counts.
+    expect(at([80, 82, 88, 95])).toMatchObject({ verdict: 'caution', reason: '95°F at 5 pm — label: no tank mix above 92°F' });
+    expect(at([88, 94])).toMatchObject({ verdict: 'caution', kind: 'temperature', source: 'label', reason: '94°F at 3 pm — label: no tank mix above 92°F' });
+    // Heat and wind together: both are named, and the action never says to spray.
+    const both = buildSprayCheck({ products: [halo], hourly: hours([0, 0, 0, 0, 0], { temperatureF: 95, windMph: 15 }), now: NOW, rainRules: rulesOn([halo], PEST) }).verdicts[0];
+    expect(both.reason).toMatch(/no tank mix above 92°F.*no spraying above 10 mph/);
+    expect(both.action).not.toMatch(/spray it/i);
   });
 
   test('fertilizer lines (owner 2026-10-30): heavy rain is the start hour\'s storm words on the same odds tiers; Green Flo heat', () => {

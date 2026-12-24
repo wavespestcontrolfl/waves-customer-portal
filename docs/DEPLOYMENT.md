@@ -27,6 +27,10 @@ Production is deployed by Railway from the GitHub `main` branch for
   `VITE_` name the file lacks. The app still gets every variable at runtime.
   Rollback: clear the Dockerfile path; the next deploy builds with Nixpacks
   (`nixpacks.toml` adds ffmpeg).
+- seo-pipeline-worker is OFF since 2026-12-23 (no job since May 24): source
+  disconnected, no deployment. To turn it on, connect this repo's `main` to it
+  again. While it is off and the portal has `SEO_PIPELINE_QUEUE_ONLY=true`, a
+  full SEO pipeline run stays queued.
 - seo-pipeline-worker builder: Dockerfile `deploy/seo-worker.Dockerfile`,
   selected by the service variable
   `RAILWAY_DOCKERFILE_PATH=deploy/seo-worker.Dockerfile` on that service only.
@@ -73,7 +77,17 @@ The active Railway deployment should have:
 
 Avoid `railway up` for normal production releases. It creates a deployment
 from the local checkout/archive instead of the GitHub `main` integration.
-For routine changes, merge to `main` and let Railway auto-deploy from GitHub.
+For routine changes, merge to `main`. The portal deploys the `live` branch, and
+`.github/workflows/release-live.yml` moves `live` up to `main` once an hour
+(about :21), so a merge is not live yet: merges share one restart (2026-12-23).
+Check `meta.commitHash` of the running deployment before you say it is live.
+
+Urgent fix, right away:
+`gh workflow run release-live.yml -f urgent=true`. It also skips the quiet
+windows (3:50-4:20 AM ET daily, 6:40-7:15 AM ET Mondays).
+
+To go back to a deploy on every merge, set the portal service's branch in
+Railway to `main`.
 
 Do not use `railway down` as rollback. It removes the latest deployment from
 the service and can take the app offline if no older active deployment remains.
@@ -172,7 +186,6 @@ policy On Failure (10 retries), draining 30 s and overlap 0.
 In Railway → your service → "Shell" tab:
 ```bash
 cd server && npx knex migrate:latest
-npx knex seed:run  # only for demo data
 ```
 
 ### Step 7: Custom Domain

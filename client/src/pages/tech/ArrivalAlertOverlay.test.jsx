@@ -58,6 +58,16 @@ it('keeps the active visit and notice callbacks distinct', () => {
   expect(dismiss).toHaveBeenCalledWith('sample');
 });
 
+it.each([
+  ['Leave now', 1, 60000],
+  ['Arrival window passed', 1, -60000],
+  ['Arrival window passed', 2, 60000],
+])('the visit banner says "%s" (stage %i, window ends in %i ms)', (title, stage, left) => {
+  const notice = { id: 'sample', payload: { stage, promised_window: { end_at: new Date(Date.now() + left).toISOString() } } };
+  render(<VisitArrivalBanner alert={{ ...target, notice, service: { id: 'example-visit' } }} onOpenActions={vi.fn()} />);
+  expect(screen.getByTestId('visit-arrival-banner')).toHaveTextContent(title);
+});
+
 it('only offers Dismiss on a visible error', () => {
   const dismiss = vi.fn();
   const error = { message: 'Unavailable', isError: true };

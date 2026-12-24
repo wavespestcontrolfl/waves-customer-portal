@@ -70,6 +70,7 @@ final class StaffAlerts {
     // reload, or this task can still be waiting): the hand-back registers.
     func register() {
         signedIn = true
+        SpokenAlerts.shared.signIn()
         Task {
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
             guard signedIn, !HandoffLock.persistedActive else { return }
@@ -91,12 +92,34 @@ final class StaffAlerts {
         UNUserNotificationCenter.current().setBadgeCount(max(0, count)) { _ in }
     }
 
+    // Handled means gone (server shown-alerts.js): each alert carries its own `alertKey`, and an alert handled in the
+    // portal leaves this iPhone's screen. The open page asks for the keys still shown and sends back the handled
+    // ones (PortalCoordinator); a background push brings them when the app is not open (AppDelegate).
+    nonisolated static func shownKeys() async -> [String] {
+        await UNUserNotificationCenter.current().deliveredNotifications()
+            .compactMap { $0.request.content.userInfo["alertKey"] as? String }
+    }
+
+    nonisolated static func takeDown(keys: [String]) async {
+        let handled = Set(keys)
+        guard !handled.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        let identifiers = await center.deliveredNotifications()
+            .filter { handled.contains($0.request.content.userInfo["alertKey"] as? String ?? "") }
+            .map(\.request.identifier)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+        // The removal runs after this call returns. Reading the list again waits for it, so iOS does not suspend a
+        // background launch first.
+        _ = await center.deliveredNotifications()
+    }
+
     // Sign-out: the next person on this iPhone sees none of these alerts. The
     // install stops getting notifications at once, even when the page cannot
     // reach the server to release the token (APNs then answers Unregistered
     // and the server deactivates the row); the next sign-in registers again.
     func signOut() {
         signedIn = false
+        SpokenAlerts.shared.signOut()
         HandoffLock.shared.clear()
         UIApplication.shared.unregisterForRemoteNotifications()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
@@ -169,11 +192,15 @@ extension HandoffLock {
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    private var launchedAt = Date()
+
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        launchedAt = Date()
         UNUserNotificationCenter.current().delegate = self
+        GlassesBridge.shared.onDoublePress = { Task { await SpokenAlerts.shared.readLast() } }
         // Call shows when the alert is pressed or pulled down; .foreground opens the app (unlocked) to run it.
         let call = UNNotificationAction(identifier: alertCallAction, title: "Call", options: [.foreground])
         UNUserNotificationCenter.current().setNotificationCategories([
@@ -184,6 +211,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Task { @MainActor in StaffAlerts.shared.received(deviceToken: deviceToken) }
+    }
+
+    // The server's background part of a push: alerts that are handled leave the screen, and `speak` is said in the glasses.
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any]
+    ) async -> UIBackgroundFetchResult {
+        let arrived = Date()
+        let keys = userInfo["clearAlerts"] as? [String], speak = userInfo["speak"]
+        // This push started the app itself.
+        let appStarted = application.applicationState == .background && arrived.timeIntervalSince(launchedAt) < 10
+        if let keys { await StaffAlerts.takeDown(keys: keys) }
+        if let speak { await SpokenAlerts.shared.received(speak, appStarted: appStarted, arrived: arrived) }
+        return keys == nil && speak == nil ? .noData : .newData
     }
 
     // No token, no alerts on this device; nothing else depends on it.

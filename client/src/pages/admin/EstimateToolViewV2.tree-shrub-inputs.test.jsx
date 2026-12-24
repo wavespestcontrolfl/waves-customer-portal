@@ -12,7 +12,7 @@ import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import EstimateToolViewV2, { sellableTreeShrubTier } from "./EstimateToolViewV2";
+import EstimateToolViewV2, { sellableTreeShrubTier, treeShrubProgramOptions } from "./EstimateToolViewV2";
 
 function jsonResponse(body) {
   return Promise.resolve({
@@ -88,10 +88,12 @@ describe("tree & shrub program and access selects", () => {
     expect(Array.from(program.options).map((o) => o.value)).toEqual([
       "standard",
       "enhanced",
+      "four_x",
     ]);
     expect(Array.from(program.options).map((o) => o.textContent)).toEqual([
       "6x applications/yr",
       "9x applications/yr",
+      "4x applications/yr",
     ]);
     expect(program.value).toBe("standard");
     expect(Array.from(access.options).map((o) => o.value)).toEqual([
@@ -154,6 +156,12 @@ describe("sellableTreeShrubTier — what the builder submits", () => {
     expect(sellableTreeShrubTier("")).toBe("standard");
     expect(sellableTreeShrubTier("standard")).toBe("standard");
     expect(sellableTreeShrubTier("enhanced")).toBe("enhanced");
+    expect(sellableTreeShrubTier("four_x")).toBe("four_x");
+  });
+
+  it("offers 4x to the office and not to a technician", () => {
+    expect(treeShrubProgramOptions({ walkup: false }).map((o) => o.value)).toEqual(["standard", "enhanced", "four_x"]);
+    expect(treeShrubProgramOptions({ walkup: true }).map((o) => o.value)).toEqual(["standard", "enhanced"]);
   });
 });
 

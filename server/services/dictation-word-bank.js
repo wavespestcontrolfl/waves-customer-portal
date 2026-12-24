@@ -121,7 +121,11 @@ function finalizeBankEntries(entryMap) {
     items.push({ term, key: entry.key, sourceCount: entry.sources.size, useCount: entry.useCount, priority: entry.priority, domains: [...entry.domains] });
   }
   items.sort((a, b) => (b.priority - a.priority) || (b.sourceCount - a.sourceCount) || (b.useCount - a.useCount) || a.term.localeCompare(b.term));
-  return items.slice(0, MAX_BANK_TERMS);
+  if (items.length <= MAX_BANK_TERMS) return items;
+  // The owner's own words sort last, so the cap must come out of the other words, never out of his.
+  const ownerWord = (item) => entryMap.get(item.key).sources.has('owner_list');
+  let room = MAX_BANK_TERMS - items.filter(ownerWord).length;
+  return items.filter((item) => ownerWord(item) || room-- > 0);
 }
 async function loadSafeDocumentTemplates(knex) {
   const rows = await knex('document_templates as dt')
@@ -178,7 +182,8 @@ function addCatalogRowTerms(entryMap, row, aliases) {
     recordEntry(entryMap, name, { source: 'product_catalog', domain: dom, priority: 3, structured: true });
   }
   if (!row.active_ingredient) return;
-  for (const ing of String(row.active_ingredient).split(/[,/+]/)) {
+  // Spoken without its strength: "indoxacarb", never "Indoxacarb 0.6%".
+  for (const ing of String(row.active_ingredient).replace(/\s*\d+(?:\.\d+)?\s*%/g, '').split(/[,/+]/)) {
     recordEntry(entryMap, ing, { source: 'product_catalog', domain: 'chemical', priority: 3, structured: true });
   }
 }

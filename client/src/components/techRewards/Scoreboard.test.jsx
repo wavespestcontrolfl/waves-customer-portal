@@ -223,6 +223,23 @@ describe('Personal scoreboard', () => {
     expect(screen.queryByRole('button', { name: 'Earnings' })).toBeNull();
   });
 
+  it('says what paused the board', async () => {
+    const line = async (pauseReason) => {
+      cleanup();
+      await showBoard({ ...BOARD_V2, leanV3: { fieldPaused: true, pauseReason } });
+      return screen.getByText(/Scoreboard paused/).textContent;
+    };
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-07-20T16:00:00Z') });
+    try {
+      expect(await line({ kind: 'job', since: '2027-07-20T13:12:00Z' })).toMatch(/a job timer has been open since 9:12\sAM\./);
+      expect(await line({ kind: 'break', since: '2027-07-18T17:05:00Z' })).toMatch(/a break has been open since Jul 18, 1:05\sPM\./);
+      expect(await line({ kind: 'stop' })).toMatch(/one of your stops is marked en route or on site/);
+      expect(await line({ kind: 'driving' })).toMatch(/your status shows you driving/);
+      expect(await line({ kind: 'truck' })).toMatch(/your truck was moving/);
+      expect(await line(null)).toBe('Scoreboard paused. Check back when parked and between visits or after your shift.');
+    } finally { vi.useRealTimers(); }
+  });
+
   it('keeps a capped month out of the next score guidance', async () => {
     await showBoard({ ...BOARD_V2, monthly: { ...BOARD_V2.monthly, score: 79, uncappedScore: 94, tier: 'none', safetyCapped: true } });
     expect(screen.getByText(/Safety cap active: held at 79 \(uncapped 94\)/i)).toBeInTheDocument();

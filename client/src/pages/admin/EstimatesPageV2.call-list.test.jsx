@@ -396,7 +396,7 @@ it.each([
   await openTotals();
   const sentRows = ["v-1h", "v-5h", "v-30h", "v-called", "v-cold", "ss-2", ...(flagged ? [] : ["ss-1"])];
   const tile = screen.getByRole("button", { name: /^Sent/ });
-  expect(tile.querySelector(".u-nums").textContent).toBe(String(sentRows.length));
+  expect(tile.querySelector(".font-medium").textContent).toBe(String(sentRows.length));
   fireEvent.click(tile);
   await waitFor(() => expect([...rowIds(container)].sort()).toEqual([...sentRows].sort()));
 });

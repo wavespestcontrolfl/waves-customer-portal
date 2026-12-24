@@ -1,6 +1,7 @@
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { Button, Field, Input, Select, Textarea, Card, ActionFeedback } from "../../components/ui";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import PestBandTests from "./PestBandTests";
 import { etDateString, etDatetimeLocalToISO, formatETDate, formatETTime } from "../../lib/timezone";
 // admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -66,6 +67,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
   const [systems, setSystems] = useState([]);
   const [selectedSystemId, setSelectedSystemId] = useState("");
   const [activeCalibration, setActiveCalibration] = useState(null);
+  const [systemDetail, setSystemDetail] = useState(null);
   const [testAreaSqft, setTestAreaSqft] = useState("");
   const [capturedGallons, setCapturedGallons] = useState("");
   const [pressurePsi, setPressurePsi] = useState("");
@@ -139,6 +141,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
   useEffect(() => {
     if (!selectedSystemId) {
       setActiveCalibration(null);
+      setSystemDetail(null);
       setLoading(false);
       setDetailError("");
       setVerifyOpen(false);
@@ -148,9 +151,12 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
     setLoading(true);
     setDetailError("");
     setActiveCalibration(null);
+    setSystemDetail(null);
     setVerifyOpen(false);
     adminFetch(`/admin/equipment-systems/${selectedSystemId}`).then(d => {
-      if (!cancelled) setActiveCalibration(d.calibration || null);
+      if (cancelled) return;
+      setActiveCalibration(d.calibration || null);
+      setSystemDetail(d);
     }).catch(error => {
       if (!cancelled) setDetailError(error.message);
     }).finally(() => {
@@ -449,6 +455,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
               is recorded.
             </div>)}
       </Card>
+      <PestBandTests detail={systemDetail} readOnly={readOnly} request={adminFetch} />
       {/* Calibration form */}
       {!readOnly && (<Card style={{
       marginBottom: 16
@@ -465,7 +472,6 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
         <div style={{
         marginBottom: 12
       }}>
-          {" "}
           <Field label="Test area (sqft)" className="min-w-0">
             <Input type="number" inputMode="decimal" step="1" placeholder="e.g. 1000" value={testAreaSqft} onChange={e => setTestAreaSqft(e.target.value)} disabled={busy} />
           </Field>{" "}
@@ -473,7 +479,6 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
         <div style={{
         marginBottom: 12
       }}>
-          {" "}
           <Field label="Captured gallons" className="min-w-0">
             <Input type="number" inputMode="decimal" step="0.01" placeholder="e.g. 2.0" value={capturedGallons} onChange={e => setCapturedGallons(e.target.value)} disabled={busy} />
           </Field>{" "}
@@ -486,7 +491,6 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
         borderRadius: 8,
         textAlign: "center"
       }}>
-          {" "}
           <div style={{
           fontSize: 14,
           color: "var(--text-secondary)"
@@ -508,15 +512,12 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
         gap: 12,
         marginBottom: 12
       }}>
-          {" "}
           <div>
-            {" "}
             <Field label="Pressure (PSI, optional)" className="min-w-0">
               <Input type="number" inputMode="decimal" step="1" value={pressurePsi} onChange={e => setPressurePsi(e.target.value)} disabled={busy} />
             </Field>{" "}
           </div>{" "}
           <div>
-            {" "}
             <Field label="Engine RPM (optional)" className="min-w-0">
               <Input type="text" value={enginRpm} onChange={e => setEngineRpm(e.target.value)} disabled={busy} />
             </Field>{" "}
@@ -525,7 +526,6 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
         <div style={{
         marginBottom: 12
       }}>
-          {" "}
           <Field label="Notes (optional)" className="min-w-0">
             <Textarea rows={2} value={notes} onChange={e => setNotes(e.target.value)} style={{
             resize: "vertical"

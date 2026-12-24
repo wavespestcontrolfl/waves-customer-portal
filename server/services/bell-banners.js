@@ -52,6 +52,8 @@ const BELL_BANNER_KINDS = Object.freeze({
   // Booked lead callback 15-minute reminder (lead-callback-scheduler.js, owner 2026-12-21):
   // office hours only (7 AM–9 PM ET; covers 7:45 AM for an 8:00 AM callback through 7:45 PM).
   lead_callback_reminder: Object.freeze({ nightQuiet: true }),
+  // A chargeback opened (routes/stripe-webhook.js, owner 2026-12-24): days to answer it, so no banner at night.
+  dispute_opened: Object.freeze({ nightQuiet: true }),
 });
 
 const QUIET_FROM_HOUR = 21;

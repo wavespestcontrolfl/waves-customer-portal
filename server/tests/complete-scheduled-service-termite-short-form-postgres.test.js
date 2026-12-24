@@ -129,10 +129,11 @@ postgres('the termite short forms, through the real completion', () => {
 
   test('a trench visit is refused without its feet, and without the posted notice', async () => {
     const f = await seedVisit('termite_trenching');
-    const trench = { ...FOAM, treatment_method: 'Trenching', posted_notice: 'Yes' };
+    const trench = { ...FOAM, treatment_method: 'Trenching', foundation_type: 'Slab-on-grade', treatment_depth_ft: '1', posted_notice: 'Yes' };
     try {
       expect((await complete(f, trench)).status).toBe(422);
       expect((await complete(f, { ...trench, linear_feet_or_stations: '160 ft', posted_notice: 'No' })).status).toBe(400);
+      expect((await complete(f, { ...trench, linear_feet_or_stations: '160 ft', treatment_depth_ft: '' })).status).toBe(422);
       expect(await mockPg('service_records').where({ scheduled_service_id: f.serviceId })).toEqual([]);
       const product = await mockPg('products_catalog').where({ name: 'Termidor SC' }).first('id');
       const row = { productId: product.id, applicationMethod: 'soil_drench', totalAmount: 51.2, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal', applicationArea: '', targets: [], areaValue: 160, areaUnit: 'linear_ft' };

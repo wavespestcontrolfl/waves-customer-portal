@@ -113,8 +113,9 @@ describe("lead status 'handled'", () => {
     const ui = fs.readFileSync(path.join(__dirname, '../../client/src/pages/admin/LeadsTabs.jsx'), 'utf8');
     expect(ui).toMatch(/body: \{ status, seen_status: seenStatus, seen_updated_at: seenUpdatedAt \}/);
     expect(ui).toMatch(/updateLeadStatus\(lead\.id, e\.target\.value, lead\.status, lead\.updated_at\)/);
-    expect(ui).toMatch(/openLostModal\(lead\.id, lead\.status, lead\.updated_at\)/);
-    expect(ui).toMatch(/leadId: lead\.id,\s*seen_status: lead\.status,\s*seen_updated_at: lead\.updated_at,\s*\}\);\s*setShowModal\("convert"\)/);
+    // Lost and Won open their popups from the stage dropdown, with what the page showed.
+    expect(ui).toMatch(/openLostModal\(leadId, seenStatus, seenUpdatedAt\)/);
+    expect(ui).toMatch(/leadId, seen_status: seenStatus, seen_updated_at: seenUpdatedAt \}\);\s*setShowModal\("convert"\)/);
     expect(route).toMatch(/if \(responseLead\.refusal\) return res\.status\(responseLead\.refusal\.code\)/);
     const { handledStatusRefusal } = require('../services/lead-statuses');
     expect(handledStatusRefusal('handled', 'new', 'new')).toMatchObject({ code: 400 }); // staff never set it
@@ -131,7 +132,8 @@ describe("lead status 'handled'", () => {
     expect(handledStatusRefusal('handled', 'handled', 'handled')).toBeNull(); // a no-op re-save
     // the stage picker never offers handled, except on a lead that already is (codex #5477 r11)
     const picker = fs.readFileSync(path.join(__dirname, '../../client/src/pages/admin/LeadsTabs.jsx'), 'utf8');
-    expect(picker).toContain('STATUSES.filter((s) => s !== "handled" || lead.status === "handled")');
+    expect(picker).toContain('const PICKED_STATUSES = ["new", "contacted", "estimate_sent", "won", "lost"];');
+    expect(picker).toContain('STATUSES.filter((s) => PICKED_STATUSES.includes(s) || s === lead.status)');
   });
 
   test('Add Appt and the Intelligence Bar never act on a request a booking closed after the view was built (codex #5477 r18)', () => {

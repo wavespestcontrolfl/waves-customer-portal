@@ -12,6 +12,8 @@ const {
   retiredSaleServiceKeys,
   isRetiredTreeShrubTier,
   isSellableTreeShrubTier,
+  isOfficeOnlyTreeShrubTier,
+  isStaffTreeShrubTier,
 } = require('../services/pricing-engine/retired-sale-catalog');
 const constants = require('../services/pricing-engine/constants');
 
@@ -76,6 +78,21 @@ describe('isRetiredTreeShrubTier', () => {
     expect(isRetiredTreeShrubTier(0)).toBe(false);
     expect(isRetiredTreeShrubTier(false)).toBe(false);
     expect(isRetiredTreeShrubTier({ toString: () => 'light' })).toBe(false);
+  });
+});
+
+// The office sells 4 visits a year again under its own key (owner 2026-12-22).
+describe('four_x is office only', () => {
+  test('staff may quote it; it is neither sellable elsewhere nor retired', () => {
+    expect(isStaffTreeShrubTier('four_x')).toBe(true);
+    expect(isOfficeOnlyTreeShrubTier(' FOUR_X ')).toBe(true);
+    expect(isSellableTreeShrubTier('four_x')).toBe(false);
+    expect(isRetiredTreeShrubTier('four_x')).toBe(false);
+  });
+
+  test('no other key becomes quotable by staff', () => {
+    expect(['standard', 'enhanced', 'light', 'premium', 'gold', '', undefined, ['four_x'], '__proto__'].filter(isStaffTreeShrubTier)).toEqual(['standard', 'enhanced']);
+    expect(['standard', 'enhanced', 'light', 'premium', ['four_x'], '__proto__'].filter(isOfficeOnlyTreeShrubTier)).toEqual([]);
   });
 });
 

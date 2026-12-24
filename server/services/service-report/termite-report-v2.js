@@ -16,6 +16,7 @@
  * (codex P1 #3600 r1).
  */
 
+const { CUSTOMER_DECLINED } = require('../visit-outcomes');
 const TERMITE_BAIT_TYPED_TYPE = 'termite_bait_station';
 
 // Bait-station SERVICE names (appointments only carry a service name, not a
@@ -658,6 +659,12 @@ function termiteBaitSnapshotOf(service = {}) {
   return companion ? { snapshot: companion, source: 'companion' } : null;
 }
 
+// The dashboard speaks for an active-bait monitoring visit where stations were checked, so
+// never on one the customer declined.
+function dashboardApplies(stage, visitOutcome) {
+  return process.env.TERMITE_REPORT_V2 === 'true' && stage === 'monitoring' && visitOutcome !== CUSTOMER_DECLINED;
+}
+
 /**
  * Attach the Termite V2 payload to a built report payload — the ONE
  * composition point shared by the public route (live / direct PDF) and the
@@ -690,7 +697,6 @@ function attachTermiteReportV2(data, service = {}, options) {
     ? (data.termiteBaitStage || null)
     : recordStage(service);
   delete data.termiteBaitStage;
-  if (process.env.TERMITE_REPORT_V2 !== 'true') return data;
   // Installation visits and detection-only monitoring programs (no active
   // bait) keep the typed record — the dashboard speaks active-bait language
   // (codex P1 #3600 r15 / r18). The PDF signature stays a superset: a
@@ -698,7 +704,7 @@ function attachTermiteReportV2(data, service = {}, options) {
   // re-renders once on the flip, never serves a stale render as current.
   // An UNKNOWN stage (legacy companion with no frozen key) fails closed the
   // same way (local codex P1 r36): only a resolved monitoring stage renders.
-  if (stage !== 'monitoring') return data;
+  if (!dashboardApplies(stage, data.visitOutcome)) return data;
   const resolved = termiteBaitSnapshotOf(service);
   if (!resolved) return data;
   // The customer-visible report entry that matches the snapshot: the

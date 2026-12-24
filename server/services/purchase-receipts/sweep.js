@@ -550,4 +550,6 @@ module.exports = {
   amazonEmailLines, siteOneInvoiceLines, authenticated,
   // The SiteOne line hold, reused by siteone-invoices.js queuedLineAttribution (a queued line's PO & branch).
   siteOneHold,
+  // Whether one invoiced unit is one container, reused by price-scan/invoice-check.js.
+  countsContainers,
 };

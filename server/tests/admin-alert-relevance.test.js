@@ -2006,7 +2006,8 @@ describe('customer-contact classes', () => {
         const row = () => leadAlert();
         expect((await judged(row(), { textAt: at(20) })).reason).toBe('Lead was contacted');
         expect((await judged(row(), { backAt: at(20) })).reason).toBe('Lead was contacted');
-        expect((await judged(row(), { textAt: at(-20), backAt: at(-20), inAt: at(20), visitAt: at(20), quote: true })).reason).toBeNull();
+        expect((await judged(row(), { textAt: at(-20), backAt: at(-20), inAt: at(-20), replyAt: at(-20), visitAt: at(20), quote: true })).reason).toBeNull();
+        for (const answer of ['inAt', 'replyAt']) expect((await judged(row(), { [answer]: at(20) })).reason).toBe('Lead was contacted');
         mockTables.scheduled_services = [{ customer_id: CUST, latest_created_at: AFTER_BELL }];
         expect((await judged(row())).reason).toBe('A visit was booked');
         mockTables.scheduled_services = [{ customer_id: CUST, latest_created_at: BEFORE_BELL }];

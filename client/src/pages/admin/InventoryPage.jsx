@@ -26,8 +26,12 @@ import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from ".
 import { BrandLogo, BrandName, MakerName } from "../../components/admin/BrandLogo";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
+import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
+import { ItemAskList, NO_ASK, useAskToAdd } from "./InventoryItemAsks";
 import { OrderAddCard } from "./InventoryOrderSection";
+import MissedStockTab from "./InventoryMissedStock";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
+import { MappingTab, PriceChangeCard, useVendorPriceUpdates, VendorPriceUpdates, VendorsTab } from "./InventoryVendorsSection";
 import "./inventoryCompact.css";
 import { lazyPanel } from "../../components/LazyPanel";
 import {
@@ -40,11 +44,13 @@ import {
   ProductForm,
   ProductNameButton,
   ProductStock,
+  formatStockText,
   UnitSelect,
   adminFetch,
+  safeExternalHref,
   unitText,
 } from "./inventoryCompactHelpers";
-import ProductPhoto from "../../components/ProductPhoto";
+import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
 import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
 import ProductStockPanel from "./ProductStockPanel";
 import {
@@ -75,14 +81,6 @@ import {
 } from "../../components/ui";
 import useIsMobile from "../../hooks/useIsMobile";
 import { formatETDate, formatETDateOnly } from "../../lib/timezone";
-function safeExternalHref(value) {
-  try {
-    const url = new URL(String(value || ""));
-    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
-  } catch {
-    return null;
-  }
-}
 function formatMoney(value, decimals = 2) {
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return "—";
@@ -121,6 +119,8 @@ function formatUnitPriceList(unitPrices) {
 // The flat 13-tab bar is organized into parent groups, each revealing its leaf
 // tabs in a sub-row. `tab` state still holds the LEAF key, so every
 // {tab === "..."} render block below is unchanged.
+// Vendors is one section with these screens under it.
+const VENDOR_TABS = ["vendors", "approvals", "mapping", "price-match"];
 const TAB_GROUPS = [
   {
     key: "products",
@@ -130,15 +130,15 @@ const TAB_GROUPS = [
   },
   {
     key: "vendors",
-    label: "Sourcing",
+    label: "Vendors",
     Icon: Store,
-    tabs: ["price-sync", "approvals", "vendors", "price-match"],
+    tabs: VENDOR_TABS,
   },
   {
     key: "planning",
     label: "Planning",
     Icon: ShoppingCart,
-    tabs: ["forecast", "limits", "unit-review"],
+    tabs: ["forecast", "missed-stock", "limits", "unit-review"],
   },
   {
     key: "content",
@@ -158,8 +158,8 @@ const LEAF_META = {
     label: "Products",
     Icon: Package,
   },
-  "price-sync": {
-    label: "Prices",
+  mapping: {
+    label: "Needs mapping",
     Icon: Store,
   },
   approvals: {
@@ -171,7 +171,7 @@ const LEAF_META = {
     Icon: Store,
   },
   "price-match": {
-    label: "Matching",
+    label: "Price match",
     Icon: Store,
   },
   forecast: {
@@ -182,6 +182,10 @@ const LEAF_META = {
     label: "Limits",
     heading: "Reorder Limits",
     Icon: ShoppingCart,
+  },
+  "missed-stock": {
+    label: "Missed",
+    Icon: ClipboardList,
   },
   "unit-review": {
     label: "Units",
@@ -214,13 +218,13 @@ const LEAF_META = {
 };
 const ALL_LEAF_TABS = TAB_GROUPS.flatMap((g) => g.tabs);
 // A retired tab: a saved link opens the tab that holds the same facts.
-const RETIRED_TABS = { margins: "protocols", scrape: "vendors" };
+const RETIRED_TABS = { margins: "protocols", scrape: "vendors", "price-sync": "vendors" };
 
 // Vendor credentials and pricing sync/approvals are owner-only
 // (2026-08-25 role lockdown) — techs keep products,
 // planning, content, and protocols. Server-gated in admin-inventory.js.
 const OWNER_ONLY_INVENTORY_TABS = new Set([
-  "price-sync",
+  "mapping",
   "approvals",
   "vendors",
   // Emails to the SiteOne rep (admin-price-match.js is requireAdmin).
@@ -236,6 +240,8 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   // Unit review exists to fix inventory units (POST .../unit-review/:id/fix is
   // admin-only): a technician tab that could only ever 403 on its one action.
   "unit-review",
+  // Names customers (GET /missed-stock is requireAdmin).
+  "missed-stock",
   // Suggested reorder limits: the read and the save (PUT /:id) are owner-only.
   "limits",
 ]);
@@ -268,12 +274,13 @@ const PriceMatchPage = lazyPanel(() => import("./PriceMatchPage"));
 const PLAIN_TABS = {
   lawnFacts: LawnFactsTab,
   lawnContent: LawnContentModulesTab,
-  "price-sync": PriceSyncTab,
+  mapping: MappingTab,
   registry: RegistryTab,
   vendors: VendorsTab,
   "price-match": PriceMatchPage,
-  approvals: ApprovalsTab,
+  approvals: ApprovalsSection,
   limits: ReorderLimitsTab,
+  "missed-stock": MissedStockTab,
   "unit-review": UnitReviewTab,
 };
 // The tab this role may open; anything else opens Products.
@@ -281,6 +288,8 @@ const allowedTab = (requested, isAdminRole) => {
   const tab = RETIRED_TABS[requested] || requested;
   return ALL_LEAF_TABS.includes(tab) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(tab)) ? tab : "products";
 };
+// An ask opens the new-product form through these (InventoryItemAsks.jsx useAskToAdd); another tab drops them.
+const ASK_LINK = ["new", "name", "item_ask", "ask"];
 export default function InventoryPage() {
   const { lastMutation } = useIntelligenceBarActions();
   const inventoryRefresh =
@@ -303,14 +312,11 @@ export default function InventoryPage() {
   const setTab = useCallback(
     (nextTab) => {
       const normalizedTab = allowedTab(nextTab, isAdminRole);
-      if (normalizedTab === tab) return;
+      if (normalizedTab === tab || !confirmLeaveIfGuarded()) return;
       const next = new URLSearchParams(searchParams);
       next.set("tab", normalizedTab);
-      navigate({
-        pathname: location.pathname,
-        search: `?${next.toString()}`,
-        hash: location.hash,
-      });
+      ASK_LINK.forEach((key) => next.delete(key));
+      navigate({ pathname: location.pathname, search: `?${next.toString()}`, hash: location.hash });
     },
     [isAdminRole, location.hash, location.pathname, navigate, searchParams, tab],
   );
@@ -324,6 +330,7 @@ export default function InventoryPage() {
   const [toast, setToast] = useState("");
   const [productFilter, setProductFilter] = useState("all");
   const [showAddForm, setShowAddForm] = useState(false);
+  const ask = useAskToAdd({ canAuthor: isAdminRole, setShowAddForm, onSelectTab: setTab });
 
   const loadStats = useCallback(() => {
     const sequence = ++statsSequence.current;
@@ -341,12 +348,11 @@ export default function InventoryPage() {
         setStatsError(e?.message || "Request failed");
       });
   }, []);
+  const askId = searchParams.get("ask"); // an alert opened over this page: its new ask changes the count too
   useEffect(() => {
     loadStats();
-    return () => {
-      statsSequence.current += 1;
-    };
-  }, [loadStats, inventoryRefresh]);
+    return () => { statsSequence.current += 1; };
+  }, [loadStats, inventoryRefresh, askId]);
   const showToast = useCallback((m) => {
     setToast(m);
     setTimeout(() => setToast(""), 3500);
@@ -355,8 +361,8 @@ export default function InventoryPage() {
   const PlainTab = PLAIN_TABS[tab];
   const visibleTabs = visibleGroups.flatMap((g) => g.tabs);
   const leafLabel = (key) => {
-    if (key === "approvals" && stats?.approvals?.pending > 0)
-      return `Approvals (${stats.approvals.pending})`;
+    if (["vendors", "approvals"].includes(key) && stats?.approvals?.pending > 0)
+      return `${LEAF_META[key].label} (${stats.approvals.pending})`;
     if (key === "restock" && stats?.restockRequests?.open > 0)
       return `Order (${stats.restockRequests.open})`;
     return LEAF_META[key].label;
@@ -367,7 +373,7 @@ export default function InventoryPage() {
       className="inv-compact mx-auto max-w-[1300px] text-ui-body text-ink-primary"
     ><MobileActionScope>
       <InventorySectionHeader
-        visibleTabs={visibleTabs}
+        visibleTabs={visibleTabs} vendorTabs={VENDOR_TABS}
         tab={tab}
         leafLabel={leafLabel}
         onSelectTab={setTab}
@@ -387,6 +393,7 @@ export default function InventoryPage() {
           onUpdate={loadStats}
           initialSearch={searchParams.get("search") || ""}
           initialProductId={searchParams.get("productId")}
+          ask={ask}
           showToast={showToast}
           filter={productFilter}
           onFilterChange={setProductFilter}
@@ -402,11 +409,7 @@ export default function InventoryPage() {
         <ProtocolsTab
           showToast={showToast}
           initialServiceLine={searchParams.get("serviceLine") || "all"}
-          initialAction={
-            searchParams.get("add")
-              ? "add"
-              : searchParams.get("highlight") || ""
-          }
+          initialAction={searchParams.get("add") ? "add" : searchParams.get("highlight") || ""}
         />
       )}
       {tab === "forecast" && (
@@ -600,7 +603,7 @@ function LawnFactsTab({ showToast }) {
                   </TD>
                   <TD data-label="Product">
                     {row.product ? (
-                      <div>
+                      <BesideProductPhoto productId={row.product.id}>
                         <div className="font-medium text-zinc-900">
                           {row.product.name}
                         </div>
@@ -611,7 +614,7 @@ function LawnFactsTab({ showToast }) {
                           · {row.product.contentStatus} ·{" "}
                           {String(row.product.customerVisibility || "").replaceAll("_", " ")}
                         </div>
-                      </div>
+                      </BesideProductPhoto>
                     ) : (
                       <span className="text-alert-fg">No product match</span>
                     )}
@@ -907,334 +910,6 @@ function LawnContentModulesTab({ showToast }) {
   );
 }
 
-// ══════════════════════════════════════════════════════════════
-// PRICE SYNC TAB — control layer shell, no connector execution
-// ══════════════════════════════════════════════════════════════
-function PriceSyncTab({ showToast }) {
-  const [view, setView] = useState("vendors");
-  const [vendors, setVendors] = useState([]);
-  const [needsMapping, setNeedsMapping] = useState([]);
-  const [reviewQueue, setReviewQueue] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [csvPreview, setCsvPreview] = useState("");
-  const [csvName, setCsvName] = useState("");
-  const [mappingImportCsv, setMappingImportCsv] = useState("");
-  const [importResult, setImportResult] = useState(null);
-  const [autoMapIds, setAutoMapIds] = useState(() => new Set());
-  const [importing, setImporting] = useState(false);
-  const [confirm, confirmDialog] = useConfirmDialog();
-  const [loadError, setLoadError] = useState(null);
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [vendorData, mappingData, reviewData] = await Promise.all([
-        adminFetch("/admin/inventory/price-sync/vendors"),
-        adminFetch("/admin/inventory/price-sync/needs-mapping"),
-        adminFetch("/admin/inventory/price-sync/review-queue"),
-      ]);
-      setVendors(vendorData.vendors || []);
-      setNeedsMapping(mappingData.products || []);
-      setReviewQueue(reviewData.approvals || []);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
-  const loadCsv = async (type) => {
-    try {
-      const path = `/admin/inventory/price-sync/mappings/export?mode=${type}`;
-      const data = await adminFetch(path);
-      setCsvPreview(data.csv || "");
-      setCsvName(data.filename || "price-sync.csv");
-      showToast?.("CSV template loaded");
-    } catch (e) {
-      showToast?.(`CSV failed: ${e.message}`);
-    }
-  };
-  const copyCsv = async () => {
-    if (!csvPreview) return;
-    try {
-      await navigator.clipboard.writeText(csvPreview);
-      showToast?.(`${csvName} copied`);
-    } catch {
-      showToast?.("Copy failed. Select the text and copy it by hand.");
-    }
-  };
-  const importMappings = async () => {
-    if (!mappingImportCsv.trim()) {
-      showToast?.("Paste mapping CSV first");
-      return;
-    }
-    setImporting(true);
-    try {
-      const result = await adminFetch(
-        "/admin/inventory/price-sync/mappings/import",
-        {
-          method: "POST",
-          body: JSON.stringify({ csv: mappingImportCsv }),
-        },
-      );
-      setImportResult(result);
-      showToast?.(result.message || "Mapping import finished");
-      await load();
-    } catch (e) {
-      showToast?.(`Import failed: ${e.message}`);
-    } finally {
-      setImporting(false);
-    }
-  };
-  const autoMapVendor = async ({ id: vendorId, name }) => {
-    if (!(await confirm(`Search the web for up to 8 products at ${name}? This is a paid AI search.`, { confirmLabel: "Auto-map" }))) return;
-    setAutoMapIds((prev) => new Set(prev).add(vendorId));
-    try {
-      const result = await adminFetch("/admin/inventory/price-sync/auto-map", {
-        method: "POST",
-        body: JSON.stringify({ vendorId, limit: 8 }),
-      });
-      showToast?.(
-        result.message || `Auto-mapped ${result.mapped || 0} products`,
-      );
-      await load();
-    } catch (e) {
-      showToast?.(`Auto-map failed: ${e.message}`);
-    } finally {
-      setAutoMapIds((prev) => {
-        const next = new Set(prev);
-        next.delete(vendorId);
-        return next;
-      });
-    }
-  };
-  if (loading) {
-    return <ActionFeedback>Loading price sync...</ActionFeedback>;
-  }
-  if (loadError) return <LoadRetry what="prices" error={loadError} onRetry={load} />;
-  return (
-    <div>
-      {confirmDialog}
-      <div role="group" aria-label="Prices view" className="inv-tabs-row u-scroll-strip mb-3">
-        {[
-          ["vendors", "Vendors", vendors.length],
-          ["mapping", "Needs mapping", needsMapping.length],
-          ["csv", "CSV"],
-          ["review", "Review", reviewQueue.length],
-        ].map(([key, label, value]) => (
-          <CountTab key={key} label={label} showCount={value != null} value={value} active={view === key} onClick={() => setView(key)} />
-        ))}
-      </div>
-
-      {view === "vendors" && (
-        <Card>
-          <Table layout="records" aria-label="Vendor price status">
-            <THead>
-              <TR>
-                {[
-                  "Vendor",
-                  "Connections",
-                  "Mapped",
-                  "Verified",
-                  "Current",
-                  "Best",
-                  "Pending",
-                  "Next Action",
-                ].map((h) => (
-                  <TH key={h}>{h}</TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {vendors.map((vendor) => (
-                <TR key={vendor.id}>
-                  <TD className="font-medium text-zinc-900"><BrandName name={vendor.name} website={vendor.website} /></TD>
-                  <TD data-label="Connections">
-                    <div className="flex gap-1 flex-wrap">
-                      {(vendor.connections || []).map((connection) => (
-                        <Badge
-                          key={connection.id}
-                          title={`${connection.approvalStatus} / ${connection.credentialStatus}`}
-                          tone={connection.credentialStatus === "missing" ? "warn" : "neutral"}
-                        >
-                          {String(connection.type || "").replaceAll("_", " ")}
-                        </Badge>
-                      ))}
-                    </div>
-                  </TD>
-                  <TD nums data-label="Mapped">{vendor.mappedProducts}</TD>
-                  <TD nums data-label="Verified">{vendor.verifiedMappings}</TD>
-                  <TD nums data-label="Current">{vendor.currentPrices}</TD>
-                  <TD nums data-label="Best">{vendor.bestPrices}</TD>
-                  <TD nums data-label="Pending">{vendor.pendingApprovals}</TD>
-                  <TD>
-                    <div className="grid gap-2">
-                      <span className="text-ink-secondary">{vendor.nextAction}</span>
-                      {["Needs mapping", "Verify mappings"].includes(vendor.nextAction) && (
-                        <Button variant="primary" className="w-full" onClick={() => autoMapVendor(vendor)} disabled={autoMapIds.has(vendor.id)}>
-                          {autoMapIds.has(vendor.id) ? "Mapping…" : "Auto-map"}
-                        </Button>
-                      )}
-                    </div>
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </Card>
-      )}
-
-      {view === "mapping" && (
-        <Card>
-          <Table layout="records" aria-label="Products that need mapping">
-            <THead>
-              <TR>
-                {[
-                  "Product",
-                  "Category",
-                  "SKU",
-                  "Package",
-                  "Status",
-                  "Mapped",
-                  "Verified",
-                  "Package Maps",
-                ].map((h) => (
-                  <TH key={h}>{h}</TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {needsMapping.map((product) => (
-                <TR key={product.id}>
-                  <TD className="font-medium text-zinc-900">{product.name}</TD>
-                  <TD data-label="Category">{product.category || "—"}</TD>
-                  <TD data-label="SKU">{product.sku || "—"}</TD>
-                  <TD data-label="Package">{product.containerSize || "—"}</TD>
-                  <TD data-label="Status">
-                    <div><Badge tone="warn">{String(product.bestPriceStatus || "needs_mapping").replaceAll("_", " ")}</Badge></div>
-                  </TD>
-                  <TD nums data-label="Mapped">{product.mappedVendors}</TD>
-                  <TD nums data-label="Verified">{product.verifiedMappings}</TD>
-                  <TD nums data-label="Package maps">{product.completePackageMaps}</TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-          {needsMapping.length === 0 && (
-            <div className="p-4 text-ui-body text-ink-secondary">All active products have verified mappings.</div>
-          )}
-        </Card>
-      )}
-
-      {view === "csv" && (
-        <Card className="grid gap-3 p-4">
-          <div className="grid grid-cols-2 gap-2 md:flex">
-            <Button variant="primary" className="w-full md:w-auto" onClick={() => loadCsv("needs_mapping")}>Export needs mapping</Button>
-            <Button variant="primary" className="w-full md:w-auto" onClick={() => loadCsv("existing")}>Export mappings</Button>
-          </div>
-          {csvPreview && (
-            <>
-              <Textarea readOnly aria-label={csvName} value={csvPreview} className="w-full min-h-[260px]" />
-              <Button variant="primary" className="w-full md:w-auto md:justify-self-start" onClick={copyCsv}>Copy</Button>
-            </>
-          )}
-          <div>
-            <Field label="Mapping CSV to import">
-              <Textarea value={mappingImportCsv} onChange={(e) => setMappingImportCsv(e.target.value)} className="w-full min-h-[180px]" />
-            </Field>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              <Button variant="ghost" className="w-full" onClick={() => { setMappingImportCsv(""); setImportResult(null); }}>Clear</Button>
-              <Button variant="primary" className="w-full" disabled={importing} onClick={importMappings}>{importing ? "Importing…" : "Import mappings"}</Button>
-            </div>
-            {/* Structured, multi-row result — ActionFeedback wraps children
-                in a <span>, which can't hold these block-level divs without
-                producing invalid DOM/nesting warnings. Use a plain surfaced
-                container with the same neutral feedback styling instead. */}
-            {importResult && (
-              <div
-                role="status"
-                className="mt-[10px] rounded-lg border border-solid border-zinc-200 bg-zinc-50 p-[10px] text-ui-body text-zinc-900"
-              >
-                <div>
-                  Imported {importResult.imported || 0} of{" "}
-                  {importResult.rowsReceived || 0} rows.
-                </div>
-                {(importResult.rowErrors || []).slice(0, 8).map((err) => (
-                  <div key={err.row} className="text-alert-fg mt-[4px]">
-                    Row {err.row}: {(err.errors || []).join("; ")}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </Card>
-      )}
-
-      {view === "review" && (
-        <Card>
-          <Table layout="records" aria-label="Prices to review">
-            <THead>
-              <TR>
-                {[
-                  "Product",
-                  "Vendor",
-                  "Old",
-                  "New",
-                  "Change",
-                  "Source",
-                  "Confidence",
-                  "Reason",
-                  "Captured",
-                ].map((h) => (
-                  <TH key={h}>{h}</TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {reviewQueue.map((approval) => (
-                <TR key={approval.id}>
-                  <TD className="font-medium text-zinc-900">
-                    {approval.productName}
-                  </TD>
-                  <TD data-label="Vendor"><BrandName name={approval.vendorName} /></TD>
-                  <TD nums data-label="Old">
-                    {approval.oldPrice != null
-                      ? `$${approval.oldPrice.toFixed(2)}`
-                      : "—"}
-                  </TD>
-                  <TD nums data-label="New">
-                    {approval.newPrice != null
-                      ? `$${approval.newPrice.toFixed(2)}`
-                      : "—"}
-                  </TD>
-                  <TD nums data-label="Change">
-                    {approval.changePercent != null
-                      ? `${approval.changePercent.toFixed(1)}%`
-                      : "—"}
-                  </TD>
-                  <TD data-label="Source">{String(approval.sourceType || "—").replaceAll("_", " ")}</TD>
-                  <TD nums data-label="Confidence">
-                    {approval.confidence != null
-                      ? `${Math.round(approval.confidence * 100)}%`
-                      : "—"}
-                  </TD>
-                  <TD data-label="Reason">{approval.approvalReason || "—"}</TD>
-                  <TD nums data-label="Captured">{approval.capturedAt ? formatETDate(new Date(approval.capturedAt)) : "—"}</TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-          {reviewQueue.length === 0 && (
-            <div className="p-4 text-ui-body text-ink-secondary">No pending price approvals.</div>
-          )}
-        </Card>
-      )}
-    </div>
-  );
-}
-
 function WaveGuardForecastTab({
   showToast,
   onUpdate,
@@ -1366,10 +1041,10 @@ function WaveGuardForecastTab({
               {products.map((product) => (
                 <TR key={product.productId}>
                   <TD>
-                    <strong>{product.productName}</strong>
-                    <div className="text-ink-secondary text-ui-body">
-                      {product.category || "Product"}
-                    </div>
+                    <BesideProductPhoto productId={product.productId}>
+                      <strong>{product.productName}</strong>
+                      <div className="text-ink-secondary text-ui-body">{product.category || "Product"}</div>
+                    </BesideProductPhoto>
                   </TD>
                   <TD nums data-label="Demand">
                     <div>
@@ -1526,11 +1201,13 @@ function ReorderLimitRow({ row, saving, onUse }) {
   return (
     <TR>
       <TD>
-        <strong>{row.name}</strong>
-        <div className="text-ink-secondary text-ui-body">
-          {row.vendor ? <BrandName name={row.vendor} /> : "No vendor"}
-          {row.autoReorder ? " · reorder when low on" : ""}
-        </div>
+        <BesideProductPhoto productId={row.productId}>
+          <strong>{row.name}</strong>
+          <div className="text-ink-secondary text-ui-body">
+            {row.vendor ? <BrandName name={row.vendor} /> : "No vendor"}
+            {row.autoReorder ? " · reorder when low on" : ""}
+          </div>
+        </BesideProductPhoto>
       </TD>
       <TD nums data-label="On hand">
         <div>
@@ -1769,11 +1446,10 @@ function UnitReviewTab({ showToast }) {
                   return (
                     <TR key={product.id}>
                       <TD>
-                        <strong>{product.name}</strong>
-                        <div className="text-ink-secondary text-ui-body">
-                          {product.category || "Product"} ·{" "}
-                          {product.formulation || "unspecified"}
-                        </div>
+                        <BesideProductPhoto productId={product.id}>
+                          <strong>{product.name}</strong>
+                          <div className="text-ink-secondary text-ui-body">{product.category || "Product"} · {product.formulation || "unspecified"}</div>
+                        </BesideProductPhoto>
                       </TD>
                       <TD nums data-label="Current">
                         <div>
@@ -1831,11 +1507,12 @@ function UnitReviewTab({ showToast }) {
                   key={row.productId}
                   className="text-ink-secondary text-ui-body mb-[8px]"
                 >
-                  <strong className="text-zinc-900">{row.productName}</strong>:{" "}
-                  {row.unconvertedDemand} {unitText(row.demandUnit) || "unknown unit"}{" "}
-                  could not convert to {unitText(row.inventoryUnit) || "inventory unit"}{" "}
-                  across {row.unitMismatchCount} appointment
-                  {row.unitMismatchCount === 1 ? "" : "s"}.
+                  <BesideProductPhoto productId={row.productId}>
+                    <strong className="text-zinc-900">{row.productName}</strong>:{" "}
+                    {row.unconvertedDemand} {unitText(row.demandUnit) || "unknown unit"}{" "}
+                    could not convert to {unitText(row.inventoryUnit) || "inventory unit"}{" "}
+                    across {row.unitMismatchCount} appointment{row.unitMismatchCount === 1 ? "" : "s"}.
+                  </BesideProductPhoto>
                 </div>
               ))}
             </div>
@@ -1849,7 +1526,9 @@ function UnitReviewTab({ showToast }) {
 // ══════════════════════════════════════════════════════════════
 // PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
-const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", low_stock: "&stock=low" };
+const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low" };
+const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
+  "inventoryOnHand", "inventoryUnit", "lowStockThreshold"];
 const NEW_PRODUCT = {
   name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "oz",
   inventoryOnHand: "", inventoryUnit: "", lowStockThreshold: "",
@@ -1859,13 +1538,14 @@ export function ProductsTab({
   onUpdate,
   initialSearch = "",
   initialProductId = null,
+  ask = NO_ASK, // the technician ask this new product answers
   showToast,
   filter = "all",
   onFilterChange,
   onSelectTab,
   showAddForm,
   setShowAddForm,
-  stats = null,
+  stats,
   // Product create/edit/delete is owner-only (server 403s techs) — hide
   // the authoring affordances rather than rendering doomed forms.
   canAuthor = false,
@@ -1906,7 +1586,7 @@ export function ProductsTab({
   // The values the open edit row started from (saveEdit sends only changes).
   const editStart = useRef({});
   const [vendors, setVendors] = useState([]);
-  const [newProduct, setNewProduct] = useState(NEW_PRODUCT);
+  const [newProduct, setNewProduct] = useState({ ...NEW_PRODUCT, name: ask.name });
   const [saving, setSaving] = useState(false);
   const hasName = (form) => {
     if (!form.name.trim()) showToast("Product name required");
@@ -1916,11 +1596,12 @@ export function ProductsTab({
     if (!hasName(newProduct)) return;
     setSaving(true);
     try {
-      await adminFetch("/admin/inventory", { method: "POST", body: JSON.stringify(newProduct) });
+      await adminFetch("/admin/inventory", { method: "POST", body: JSON.stringify({ ...newProduct, ...ask.fields }) });
       showToast("Product added");
       setNewProduct(NEW_PRODUCT);
       setShowAddForm(false);
       reload();
+      ask.backToList();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
     } finally {
@@ -1956,9 +1637,7 @@ export function ProductsTab({
   }, [query, page, filter, initialProductId]);
   useEffect(() => {
     let current = true;
-    void load().catch(() => {
-      if (current) setLoading(false);
-    });
+    void load().catch(() => { if (current) setLoading(false); });
     return () => {
       current = false;
       loadSequence.current += 1;
@@ -2005,18 +1684,7 @@ export function ProductsTab({
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
-    const form = {
-      name: p.name || "",
-      category: p.category || "",
-      activeIngredient: p.activeIngredient || "",
-      moaGroup: p.moaGroup || "",
-      containerSize: p.containerSize || "",
-      formulation: p.formulation || "",
-      sku: p.sku || "",
-      inventoryOnHand: p.inventoryOnHand ?? "",
-      inventoryUnit: p.inventoryUnit || "",
-      lowStockThreshold: p.lowStockThreshold ?? "",
-    };
+    const form = Object.fromEntries(EDIT_FIELDS.map((field) => [field, p[field] ?? ""]));
     editStart.current = form;
     setEditing(p.id);
     setEditForm(form);
@@ -2096,7 +1764,7 @@ export function ProductsTab({
       {canAuthor && showAddForm && (
         <Card className="mb-4">
           <ProductForm title="New product" form={newProduct} setForm={setNewProduct} saving={saving}
-            onCancel={() => setShowAddForm(false)} onSave={addProduct} />
+            onCancel={() => { setShowAddForm(false); ask.backToList(); }} onSave={addProduct} />
         </Card>
       )}
       <div className="inv-products-table-wrap">
@@ -2142,7 +1810,7 @@ export function ProductsTab({
                     <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
                   </TD>
                   <TD className="inv-cell-category" data-label="Category">
-                    <Badge tone="neutral">{p.category}</Badge>
+                    <Badge tone="neutral">{p.categoryGroup || p.category}</Badge>
                   </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
                     {p.activeIngredient || "—"}
@@ -2243,10 +1911,10 @@ function RestockRequestsTab({
   refreshId,
   requestId,
 }) {
-  const [, setSearchParams] = useSearchParams();
-
+  const [params, setSearchParams] = useSearchParams();
+  const askId = params.get("ask"); // an alert opened over this list: load it again and open that ask
   const [requests, setRequests] = useState(null); // null = this view has not loaded yet
-  const [usual, setUsual] = useState(null);
+  const [extras, setExtras] = useState({}); // usual products, and asks for things that are not in Inventory or Equipment
   const [ordersRefreshId, setOrdersRefreshId] = useState(0);
   const [status, setStatus] = useState("active");
   // Back may restore the pinned URL before React commits the intermediate
@@ -2306,23 +1974,21 @@ function RestockRequestsTab({
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     try {
-      const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}&includeUsual=1`);
+      const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}${askId ? `&ask=${encodeURIComponent(askId)}` : ""}&includeUsual=1`);
       if (sequence !== loadSequence.current) return;
       setRequests(data.requests || []);
-      setUsual(data.usual || null);
+      setExtras({ usual: data.usual, itemAsks: data.itemAsks });
       setLoadError(null);
     } catch (err) {
       if (sequence === loadSequence.current) setLoadError(err.message);
     }
-  }, [queueStatus, requestId]);
+  }, [queueStatus, requestId, askId]);
 
   // Another view starts empty; a refresh of the same view keeps its lines on screen.
   useEffect(() => { setRequests(null); }, [queueStatus, requestId]);
   useEffect(() => {
     void load();
-    return () => {
-      loadSequence.current += 1;
-    };
+    return () => { loadSequence.current += 1; };
   }, [load, refreshId, ordersRefreshId]);
 
   const [askFirst, confirmDialog] = useConfirmDialog();
@@ -2411,7 +2077,8 @@ function RestockRequestsTab({
       )}
       {loadError ? <LoadRetry what="restock requests" error={loadError} onRetry={load} />
         : !requests ? <ActionFeedback>Loading restock requests...</ActionFeedback>
-          : !lines.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
+          : !lines.length && !extras.itemAsks?.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
+      {requests && <ItemAskList asks={extras.itemAsks} askId={askId} canAuthor={canAuthor} askFirst={askFirst} onChanged={onAdded} showToast={showToast} />}
       <ul className="m-0 list-none p-0" aria-label={listTitle}>
         {lines.map((request) => (
           <RestockRequestRow
@@ -2433,7 +2100,7 @@ function RestockRequestsTab({
     </Card>
   );
   const add = !requestId && (
-    <OrderAddCard usual={usual} canAuthor={canAuthor} refreshKey={ordersRefreshId} onAdded={onAdded} showToast={showToast} />
+    <OrderAddCard usual={extras.usual} canAuthor={canAuthor} refreshKey={ordersRefreshId} onAdded={onAdded} showToast={showToast} />
   );
   return (
     <>
@@ -2512,11 +2179,11 @@ function RestockRequestRow({
 }) {
   const [open, setOpen] = useState(startOpen);
   const words = (
-    <span className="min-w-0">
+    <BesideProductPhoto as="span" productId={request.productId}>
       <span className="block font-semibold line-clamp-2">{request.shortName || request.productName}</span>
       <span className="block font-normal text-ink-secondary u-nums">{requestSummary(request, canAuthor)}</span>
       {request.cameIn && <span className="block font-normal text-ink-secondary u-nums">{cameInText(request, canAuthor)}</span>}
-    </span>
+    </BesideProductPhoto>
   );
   const toBuy = canAuthor && request.status === "open" && !orderOutstanding(request.order);
   const stateDay = request.boughtAt || request.closedAt;
@@ -2765,153 +2432,112 @@ function ServiceLineChoices({ name, wholeLabel, lines, onChange }) {
   );
 }
 
-// Auto-reorder + per-visit consumable authoring for one product: its own
-// form state and save path (PUT /admin/inventory/:id).
-function AutoReorderEditor({
-  product,
-  vendors,
-  showToast,
-  onInventoryChanged,
-}) {
-  const navigate = useNavigate();
-  const [autoForm, setAutoForm] = useState({
+const amountOrNull = (value) => (value === "" ? null : Number(value));
+// The product's settings as PUT /admin/inventory/:id takes them. A null line list
+// is the whole-list choice: "All" for Used on, "Not tagged" for the tech lists.
+function settingsPayload(form) {
+  return {
+    autoReorderEnabled: form.autoReorderEnabled,
+    autoReorderVendorId: form.autoReorderVendorId || null,
+    reorderQuantity: amountOrNull(form.reorderQuantity),
+    perCompletionUsage: amountOrNull(form.perCompletionUsage),
+    perCompletionServiceLines: form.perCompletionServiceLines,
+    serviceLines: form.serviceLines,
+    bidList: form.bidList,
+  };
+}
+function productSettings(product) {
+  const linesOf = (lines) => (Array.isArray(lines) ? lines : null);
+  return {
     autoReorderEnabled: !!product.autoReorderEnabled,
     autoReorderVendorId: product.autoReorderVendorId || "",
     reorderQuantity: product.reorderQuantity ?? "",
     perCompletionUsage: product.perCompletionUsage ?? "",
-    // null = every service line; array = only those lines consume this item
-    perCompletionServiceLines: Array.isArray(product.perCompletionServiceLines)
-      ? product.perCompletionServiceLines
-      : null,
-  });
-  const [autoSaving, setAutoSaving] = useState(false);
-  const saveAutoReorder = async () => {
-    setAutoSaving(true);
+    perCompletionServiceLines: linesOf(product.perCompletionServiceLines),
+    serviceLines: linesOf(product.serviceLines),
+    bidList: product.bidList === true,
+  };
+}
+function changedSettings(form, saved) {
+  const before = settingsPayload(saved);
+  return Object.fromEntries(Object.entries(settingsPayload(form))
+    .filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
+}
+
+// Reordering, per-visit supplies, the tech lists and the bid kit list share one
+// Save, which sends only what was changed here.
+function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged }) {
+  const [form, setForm] = useState(() => productSettings(product));
+  const [saved, setSaved] = useState(form);
+  const [saving, setSaving] = useState(false);
+  const changes = changedSettings(form, saved);
+  const change = (fields) => setForm((f) => ({ ...f, ...fields }));
+  const saveProductSettings = async () => {
+    setSaving(true);
     try {
-      await adminFetch(`/admin/inventory/${product.id}`, {
-        method: "PUT",
-        body: JSON.stringify({
-          autoReorderEnabled: !!autoForm.autoReorderEnabled,
-          autoReorderVendorId: autoForm.autoReorderVendorId || null,
-          reorderQuantity:
-            autoForm.reorderQuantity === ""
-              ? null
-              : Number(autoForm.reorderQuantity),
-          perCompletionUsage:
-            autoForm.perCompletionUsage === ""
-              ? null
-              : Number(autoForm.perCompletionUsage),
-          perCompletionServiceLines: autoForm.perCompletionServiceLines,
-        }),
-      });
-      showToast?.("Auto-reorder settings saved");
+      await adminFetch(`/admin/inventory/${product.id}`, { method: "PUT", body: JSON.stringify(changes) });
+      setSaved(form);
+      // The daily rebuild leaves a changed bid kit list unsigned, so the owner signs it off again.
+      showToast?.("bidList" in changes ? "Saved. Sign off the bid kit product list again." : "Saved");
       onInventoryChanged?.();
     } catch (e) {
       showToast?.(`Failed: ${e.message}`);
     } finally {
-      setAutoSaving(false);
+      setSaving(false);
     }
   };
   const unit = product.inventoryUnit ? ` (${unitText(product.inventoryUnit)})` : "";
-  const picked = vendors.find((v) => String(v.id) === String(autoForm.autoReorderVendorId));
+  return (
+    <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
+      <AutoReorderFields product={product} vendors={vendors} unit={unit} form={form} change={change} />
+      <DetailSection title="Left at every visit">
+        <Field label={`Used per visit${unit}`}>
+          <Input type="number" inputMode="decimal" step="0.0001" min="0" value={form.perCompletionUsage} onChange={(e) => change({ perCompletionUsage: e.target.value })} />
+        </Field>
+        {Number(form.perCompletionUsage) > 0 && (
+          <>
+            <div className="ui-label">Used on</div>
+            <ServiceLineChoices name="Used on" wholeLabel="All" lines={form.perCompletionServiceLines} onChange={(lines) => change({ perCompletionServiceLines: lines })} />
+          </>
+        )}
+      </DetailSection>
+      {/* products_catalog.service_lines: the tech lawn sheet lists lawn-tagged products; "Not tagged" goes by the category. */}
+      <DetailSection title="Show techs this product for">
+        <ServiceLineChoices name="Show techs this product for" wholeLabel="Not tagged" lines={form.serviceLines} onChange={(lines) => change({ serviceLines: lines })} />
+      </DetailSection>
+      {/* products_catalog.bid_list: a product proposed in bids but not applied on a customer visit in the last 12 months. */}
+      <DetailSection title="Bid kit product list">
+        <Checkbox label="Show on the Bid kit product list (bid work)" checked={form.bidList} onChange={(e) => change({ bidList: e.target.checked })} />
+      </DetailSection>
+      <Button onClick={saveProductSettings} disabled={saving || Object.keys(changes).length === 0} variant="primary" className="mb-4 w-full">{saving ? "Saving…" : "Save"}</Button>
+    </fieldset>
+  );
+}
+function AutoReorderFields({ product, vendors, unit, form, change }) {
+  const navigate = useNavigate();
+  const picked = vendors.find((v) => String(v.id) === String(form.autoReorderVendorId));
   const isStickerMule = Number(picked?.code) === 25 || /sticker\s*mule/i.test(String(picked?.name || ""));
-  const set = (field) => (e) => setAutoForm((f) => ({ ...f, [field]: e.target.value }));
+  // Turning reorder on with no vendor picked starts on the best-price vendor still in use.
+  const toggle = (e) => {
+    const best = product.vendorPricing.find((vp) => vp.isBest && vendors.some((v) => v.active && v.id === vp.vendorId));
+    change(e.target.checked
+      ? { autoReorderEnabled: true, autoReorderVendorId: form.autoReorderVendorId || best?.vendorId || "" }
+      : { autoReorderEnabled: false, autoReorderVendorId: product.autoReorderVendorId || "", reorderQuantity: product.reorderQuantity ?? "" });
+  };
   return (
     <DetailSection title="Auto-reorder">
-      <Checkbox
-        label="Reorder when low"
-        checked={!!autoForm.autoReorderEnabled}
-        onChange={(e) => setAutoForm((f) => ({ ...f, autoReorderEnabled: e.target.checked }))}
-      />
-      <div className="grid grid-cols-2 gap-2">
-        <VendorSelect label="Reorder from" vendors={vendors} value={autoForm.autoReorderVendorId} onChange={set("autoReorderVendorId")}>
-          <option value="">No vendor</option>
-        </VendorSelect>
-        <Field label={`Reorder amount${unit}`}>
-          <Input type="number" inputMode="decimal" step="0.0001" min="0" value={autoForm.reorderQuantity} onChange={set("reorderQuantity")} />
-        </Field>
-        <Field label={`Used per visit${unit}`}>
-          <Input type="number" inputMode="decimal" step="0.0001" min="0" value={autoForm.perCompletionUsage} onChange={set("perCompletionUsage")} />
-        </Field>
-      </div>
-      <div className="ui-label">Used on</div>
-      <ServiceLineChoices
-        name="Used on"
-        wholeLabel="All"
-        lines={autoForm.perCompletionServiceLines}
-        onChange={(lines) => setAutoForm((f) => ({ ...f, perCompletionServiceLines: lines }))}
-      />
-      {/* Two buttons split the width (owner 2026-12-20); a lone Save fills it. */}
-      <div className={isStickerMule ? "grid grid-cols-2 gap-2 md:flex" : undefined}>
-        {isStickerMule && <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>Open Sticker Mule limits</Button>}
-        <Button onClick={saveAutoReorder} disabled={autoSaving} variant="primary" className="w-full md:w-auto">{autoSaving ? "Saving…" : "Save auto-reorder"}</Button>
-      </div>
-    </DetailSection>
-  );
-}
-// Which service lines apply this product (products_catalog.service_lines).
-// The tech lawn sheet lists lawn-tagged products only; "Not tagged" leaves
-// the sheets to go by the category. Saved on its own, like Auto-reorder.
-function ServiceLinesEditor({ product, showToast, onInventoryChanged }) {
-  const [lines, setLines] = useState(
-    Array.isArray(product.serviceLines) ? product.serviceLines : null,
-  );
-  const [saving, setSaving] = useState(false);
-  const saveServiceLines = async () => {
-    setSaving(true);
-    try {
-      await adminFetch(`/admin/inventory/${product.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ serviceLines: lines }),
-      });
-      showToast?.("Service lines saved");
-      onInventoryChanged?.();
-    } catch (e) {
-      showToast?.(`Failed: ${e.message}`);
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <DetailSection title="Service lines">
-      <ServiceLineChoices name="Service lines" wholeLabel="Not tagged" lines={lines} onChange={setLines} />
-      <Button onClick={saveServiceLines} disabled={saving} variant="primary" className="w-full md:w-auto">
-        {saving ? "Saving…" : "Save service lines"}
-      </Button>
-    </DetailSection>
-  );
-}
-// Whether the Bid kit product list prints this product under "Products proposed for bid work" (products_catalog.bid_list), for a
-// product the company proposes in bids but has not applied on a customer visit in the last 12 months. Saved on its own PUT,
-// like Service lines. The daily rebuild leaves the new list unsigned, so the owner signs it off again after a change.
-function BidListEditor({ product, showToast, onInventoryChanged }) {
-  const [onList, setOnList] = useState(product.bidList === true);
-  const [saving, setSaving] = useState(false);
-  const saveBidList = async () => {
-    setSaving(true);
-    try {
-      await adminFetch(`/admin/inventory/${product.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ bidList: onList }),
-      });
-      showToast?.("Saved. Sign off the bid kit product list again.");
-      onInventoryChanged?.();
-    } catch (e) {
-      showToast?.(`Failed: ${e.message}`);
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <DetailSection title="Bid kit product list">
-      <Checkbox
-        label="Show on the Bid kit product list (bid work)"
-        checked={onList}
-        onChange={(e) => setOnList(e.target.checked)}
-      />
-      <Button onClick={saveBidList} disabled={saving} variant="primary" className="w-full md:w-auto">
-        {saving ? "Saving…" : "Save bid list"}
-      </Button>
+      <Checkbox label="Reorder when low" checked={form.autoReorderEnabled} onChange={toggle} />
+      {form.autoReorderEnabled && (
+        <>
+          <VendorSelect label="Reorder from" vendors={vendors} value={form.autoReorderVendorId} onChange={(e) => change({ autoReorderVendorId: e.target.value })}>
+            <option value="">No vendor</option>
+          </VendorSelect>
+          <Field label={`Reorder amount${unit}`}>
+            <Input type="number" inputMode="decimal" step="0.0001" min="0" value={form.reorderQuantity} onChange={(e) => change({ reorderQuantity: e.target.value })} />
+          </Field>
+          {isStickerMule && <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>Open Sticker Mule limits</Button>}
+        </>
+      )}
     </DetailSection>
   );
 }
@@ -2939,7 +2565,7 @@ function AddPriceForm({ vendors, onSave }) {
   const save = async () => {
     setSaving(true);
     // A refused price stays in the form, to be fixed and sent again.
-    if (await onSave(vendorId || choices[0]?.id, price, qty)) {
+    if (await onSave(vendorId, price, qty)) {
       setPrice("");
       setQty("");
     }
@@ -2947,14 +2573,16 @@ function AddPriceForm({ vendors, onSave }) {
   };
   return (
     <div className="grid grid-cols-2 gap-2">
-      <VendorSelect label="Vendor" vendors={choices} value={vendorId || choices[0]?.id} onChange={(e) => setVendorId(e.target.value)} disabled={saving} />
+      <VendorSelect label="Vendor" vendors={choices} value={vendorId} onChange={(e) => setVendorId(e.target.value)} disabled={saving}>
+        <option value="">Choose vendor</option>
+      </VendorSelect>
       <Field label="Price">
         <Input value={price} onChange={(e) => setPrice(e.target.value)} type="number" inputMode="decimal" step="0.01" min="0" disabled={saving} />
       </Field>
       <Field label="Quantity">
         <Input value={qty} onChange={(e) => setQty(e.target.value)} placeholder="e.g. 32 oz" disabled={saving} />
       </Field>
-      <Button onClick={save} disabled={saving || !(Number(price) > 0)} variant="primary" className="col-span-full">
+      <Button onClick={save} disabled={saving || !vendorId || !(Number(price) > 0)} variant="primary" className="col-span-full">
         Add Price
       </Button>
     </div>
@@ -2992,10 +2620,11 @@ function VendorPriceRow({ vp }) {
 function ProductFacts({ product }) {
   const unit = unitText(product.inventoryUnit);
   const facts = [
+    ["Full name", product.displayName && product.name],
     ["Formulation", product.formulation],
     ["Size (oz)", product.unitSizeOz],
     ["SKU", product.sku],
-    ["Stock", product.inventoryOnHand != null ? `${product.inventoryOnHand} ${unit}` : "not set"],
+    ["Stock", formatStockText(product)],
     ["Low at", product.lowStockThreshold != null && `${product.lowStockThreshold} ${unit}`],
   ];
   return (
@@ -3079,9 +2708,7 @@ function ExpandedProduct({
             )}
             <AddPriceForm vendors={vendors} onSave={(...values) => onSave(product.id, ...values)} />
           </DetailSection>
-          <AutoReorderEditor {...shared} vendors={vendors} />
-          <ServiceLinesEditor {...shared} />
-          <BidListEditor key={`bid-${product.id}-${product.bidList === true}`} {...shared} />
+          <ProductSettingsEditor {...shared} vendors={vendors} />
           {labelPipelineEnabled && <ProductLabelReview product={product} />}
           {labelRatesEnabled && <ProductLabelReview product={product} kind="rates" />}
         </div>
@@ -3397,115 +3024,23 @@ function RegistryTab({ showToast }) {
 }
 
 // ══════════════════════════════════════════════════════════════
-// VENDORS TAB
-// ══════════════════════════════════════════════════════════════
-function VendorsTab({ showToast }) {
-  const [vendors, setVendors] = useState([]);
-  const [editing, setEditing] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const load = async () => {
-    // The read had no catch, so a non-2xx left "Loading vendors..." up
-    // forever (operations audit OP-10).
-    try {
-      const d = await adminFetch("/admin/inventory/vendors");
-      setVendors(d.vendors || []);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e?.message || "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    load();
-  }, []);
-  const save = async (id, form) => {
-    try {
-      await adminFetch(`/admin/inventory/vendors/${id}`, {
-        method: "PUT",
-        body: JSON.stringify(form),
-      });
-      showToast("Vendor updated");
-      setEditing(null);
-      load();
-    } catch (e) {
-      showToast("Failed: " + e.message);
-    }
-  };
-  if (loadError) return <LoadRetry what="vendors" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading vendors...</ActionFeedback>;
-  return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] items-start gap-3">
-      {vendors.map((v) => (
-        <Card key={v.id} className="grid content-start gap-2 p-4 text-ui-body text-ink-secondary">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-3">
-              <BrandLogo name={v.name} website={v.website} />
-              <div className="min-w-0">
-                <div className="break-words font-medium text-zinc-900">{v.name}</div>
-                <div>{v.type}</div>
-              </div>
-            </div>
-            <div className="flex gap-1">
-              {v.hasCredentials && <Badge tone="neutral">Login saved</Badge>}
-              {!v.active && <Badge tone="alert">Inactive</Badge>}
-            </div>
-          </div>
-          <div>{v.productCount} products · {v.bestPriceCount} best prices</div>
-          {v.website && (
-            <a href={v.website} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center break-all text-zinc-900 underline underline-offset-2">
-              {v.website}
-            </a>
-          )}
-          {editing === v.id ? (
-            <VendorEditForm vendor={v} onSave={save} onCancel={() => setEditing(null)} />
-          ) : (
-            <Button variant="primary" className="w-full" onClick={() => setEditing(v.id)}>Edit login</Button>
-          )}
-        </Card>
-      ))}
-    </div>
-  );
-}
-// A blank password keeps the saved one, so its box asks for a new password.
-const VENDOR_LOGIN_FIELDS = [
-  ["loginUsername", "Username"], ["loginEmail", "Email", { inputMode: "email" }],
-  ["loginPassword", "New password", { type: "password", autoComplete: "new-password" }],
-  ["accountNumber", "Account number"], ["loginUrl", "Login page", { inputMode: "url" }],
-];
-function VendorEditForm({ vendor, onSave, onCancel }) {
-  const [form, setForm] = useState(() => Object.fromEntries(
-    VENDOR_LOGIN_FIELDS.map(([key]) => [key, key === "loginPassword" ? "" : vendor[key] || ""]),
-  ));
-  const [saving, setSaving] = useState(false);
-  const save = async () => {
-    setSaving(true);
-    await onSave(vendor.id, form);
-    setSaving(false);
-  };
-  return (
-    <div className="grid gap-3">
-      {VENDOR_LOGIN_FIELDS.map(([key, label, input]) => (
-        <Field key={key} label={label}>
-          {/* A phone must not capitalise or correct a login. */}
-          <Input autoCapitalize="none" autoCorrect="off" value={form[key]} onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))} {...input} />
-        </Field>
-      ))}
-      <div className="grid grid-cols-2 gap-2">
-        <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" className="w-full" disabled={saving} onClick={save}>Save login</Button>
-      </div>
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════════════════
 // APPROVALS TAB
 // ══════════════════════════════════════════════════════════════
 // The pending queue pages 100 at a time; the header card counts all of them.
 const APPROVALS_PER_PAGE = 100;
-function ApprovalsTab({ showToast, onUpdate }) {
+// Two lists with their own reads: one that fails or is slow never hides the other.
+function ApprovalsSection({ showToast, onUpdate }) {
+  const { updates, error, load } = useVendorPriceUpdates();
+  return (
+    <>
+      <ApprovalsTab showToast={showToast} onUpdate={onUpdate} hideEmpty={updates.length > 0 || Boolean(error)} />
+      {error && <LoadRetry what="vendor price updates" error={error} onRetry={load} />}
+      {updates.length > 0 && <VendorPriceUpdates updates={updates} onReload={load} showToast={showToast} onUpdate={onUpdate} />}
+    </>
+  );
+}
+
+function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
   const [approvals, setApprovals] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -3634,52 +3169,20 @@ function ApprovalsTab({ showToast, onUpdate }) {
           <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("approve")}>Approve selected</Button>
         </Card>
       )}
-      {approvals.length === 0 ? (
+      {approvals.length === 0 ? !hideEmpty && (
         <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
           No pending approvals
         </Card>
       ) : (
-        <div className="grid gap-[8px]">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3">
           {approvals.map((a) => {
-            const pct =
-              a.price_change_pct ||
-              (Number(a.old_price) > 0
-                ? (((a.new_price - a.old_price) / a.old_price) * 100).toFixed(1)
-                : null);
-            const isUp = pct > 0;
-            const source = safeExternalHref(a.source_url);
             return (
-              <Card key={a.id} className="grid gap-3 p-4">
-                <div className="flex items-start gap-3 text-ui-body text-zinc-900">
-                  <Checkbox
-                    aria-label={`Select ${a.product_name} from ${a.vendor_name}`}
-                    checked={selected.has(a.id)}
-                    onChange={() => toggleSel(a.id)}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium">{a.product_name}</div>
-                    <div className="text-ink-secondary"><BrandName name={a.vendor_name} /> · {a.category}</div>
-                    {a.notes && <div>{a.notes}</div>}
-                    {source && (
-                      <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-2">
-                        Price page ↗
-                      </a>
-                    )}
-                  </div>
-                  <div className="text-right u-nums">
-                    {Number(a.old_price) > 0 && (
-                      <div className="text-ink-secondary line-through">${parseFloat(a.old_price).toFixed(2)}</div>
-                    )}
-                    <div className="font-semibold">${parseFloat(a.new_price).toFixed(2)}</div>
-                    {a.new_quantity && <div className="text-ink-secondary">{a.new_quantity}</div>}
-                    {pct !== null && <Badge tone={isUp ? "warn" : "neutral"}>{isUp ? "+" : ""}{pct}%</Badge>}
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleAction(a.id, "reject")}>Reject</Button>
-                  <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleAction(a.id, "approve")}>Approve</Button>
-                </div>
-              </Card>
+              <PriceChangeCard key={a.id} disabled={deciding} onDecide={(action) => handleAction(a.id, action)}
+                select={<Checkbox aria-label={`Select ${a.product_name} from ${a.vendor_name}`} checked={selected.has(a.id)} onChange={() => toggleSel(a.id)} />}
+                change={{
+                  productId: a.product_id, productName: a.product_name, vendorName: a.vendor_name, category: a.category, notes: a.notes, sourceUrl: a.source_url,
+                  newPrice: a.new_price, pack: a.new_quantity, savedPrice: a.savedPrice, savedPack: a.savedPack, unitChange: a.unitChange,
+                }} />
             );
           })}
         </div>

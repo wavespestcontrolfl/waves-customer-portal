@@ -4,10 +4,11 @@
 // link the estimate stays sent/viewed and later reads as "expired / no answer"
 // even though the customer said yes by phone or text.
 //
-// Nothing here links anything. The form shows a notice with a "Link it"
-// button, and the button is the same pick as choosing the estimate in the
-// Estimate source picker (applyScheduleEstimate), so the server's accept-on-book
-// path and its refusals are exactly what they are today.
+// The form links that estimate by itself when it opens (owner 2026-12-23), and
+// shows a notice with a "Link it" button once staff take it off. Both are the
+// same pick as choosing the estimate in the Estimate source picker
+// (applyScheduleEstimate), so the server's accept-on-book path and its refusals
+// are exactly what they are for a manual pick.
 //
 // Pure helpers only.
 
@@ -60,8 +61,19 @@ function shortDate(estimate) {
 // The words staff see under the Estimate source picker, and the estimate the "Link it" button picks. Only when
 // exactly ONE quote qualifies: with two or more there is no safe default, so staff pick in the picker as before.
 // Null when there is nothing to say.
-export function openEstimateLinkNotice({ estimates = [], customerId, nowMs = Date.now() } = {}) {
-  const open = recentOpenEstimates(estimates, customerId, nowMs);
+// The address being booked must have settled: the picker's choice ('ready'), or the customer's only property with the
+// picker hidden. A quote tied to a property counts only for that property; one tied to none counts only when it carries
+// no street of its own. An open quote with no property and its own street may be the one the customer said yes to, so
+// with one present nothing is singled out.
+export function openEstimateLinkNotice({
+  estimates = [], customerId, bookingPropertyState = 'hidden', bookingProperties = [], selectedPropertyId, nowMs = Date.now(),
+} = {}) {
+  if (bookingPropertyState !== 'ready' && bookingPropertyState !== 'hidden') return null;
+  const onlyPropertyId = bookingProperties.length === 1 ? bookingProperties[0].id : '';
+  const propertyId = bookingPropertyState === 'ready' ? selectedPropertyId : onlyPropertyId;
+  const recent = recentOpenEstimates(estimates, customerId, nowMs);
+  if (recent.some((e) => !e.propertyId && e.hasQuotedAddress)) return null;
+  const open = recent.filter((e) => !e.propertyId || String(e.propertyId) === String(propertyId || ''));
   if (open.length !== 1) return null;
   return {
     text: `This customer has an open estimate from ${shortDate(open[0])}. Link it so this booking counts as won.`,

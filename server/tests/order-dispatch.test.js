@@ -25,6 +25,8 @@
  *   - a bell that fails to send is persisted (evidence.bell, bellAt null),
  *     reported, and re-rung by the next run
  */
+// Cart orders have their own suite, on PostgreSQL (cart-order-dispatch.db.test.js).
+jest.mock('../services/procurement/cart-order-dispatch', () => ({ dispatchCartOrders: async () => [], returnDeadOrders: async () => [] }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/vendor-credentials', () => ({ getVendorLoginCredentials: jest.fn(async () => ({ email: 'a@b.c', password: 'x', accountNumber: '123' })) }));
 // The open-request alert's own SQL runs against Postgres (autobuy-retry-postgres.test.js); here only the wiring is checked.
@@ -44,7 +46,7 @@ const mockState = { request: null, vendor: null, product: null, pricing: null, l
 jest.mock('../models/db', () => {
   const mkChain = (table) => {
     const q = {};
-    for (const m of ['join', 'leftJoin', 'where', 'whereNot', 'whereNull', 'whereNotNull', 'whereRaw', 'select', 'orderBy', 'forUpdate', 'forShare', 'modify', 'limit']) q[m] = () => q;
+    for (const m of ['join', 'leftJoin', 'where', 'whereNot', 'whereNotIn', 'whereNull', 'whereNotNull', 'whereRaw', 'select', 'orderBy', 'forUpdate', 'forShare', 'modify', 'limit']) q[m] = () => q;
     q.whereIn = (col) => { if (col === 'vo.status') q._pendingBells = true; return q; };
     q.where = (w) => { q._where = w; return q; };
     q.whereRaw = (sql, bindings) => { (q._raws = q._raws || []).push([sql, bindings]); return q; };
@@ -1402,7 +1404,7 @@ test('the claim heartbeat touches only a row still placing, every 60 s, and stop
   jest.useFakeTimers();
   try {
     const dbFn = require('../models/db');
-    const { startClaimHeartbeat, HEARTBEAT_MS } = dispatch._internals;
+    const { startClaimHeartbeat, _internals: { HEARTBEAT_MS } } = dispatch;
     const stop = startClaimHeartbeat(dbFn, 'ledger-1');
     expect(HEARTBEAT_MS).toBe(60 * 1000);
     jest.advanceTimersByTime(HEARTBEAT_MS * 2 + 10);

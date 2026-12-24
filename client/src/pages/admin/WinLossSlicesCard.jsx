@@ -1,15 +1,7 @@
 // admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
-import {
-  Button,
-  Card,
-  Table,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
-} from "../../components/ui";
+import { Button, Card } from "../../components/ui";
+import { BarList, CHART_ALERT, CHART_PRIOR, CHART_SUCCESS, CHART_WARN, SplitBar } from "../../components/dashboard/chartPrimitives";
 import { adminFetch } from "../../utils/admin-fetch";
 
 // Verify-flag win/loss card (estimator accuracy loop). Answers: do
@@ -29,33 +21,22 @@ function fetchSlices(days) {
 }
 
 function pct(cell) {
-  if (!cell || cell.winRatePct == null) return "—";
-  return `${cell.winRatePct}%`;
+  return cell?.winRatePct == null ? "—" : `${cell.winRatePct}%`;
 }
 
-function n(cell) {
-  return cell?.total ?? 0;
-}
-
-function RateTable({ rows }) {
+// Win rates on one 0 to 100% scale, each with the number of quotes behind it.
+function RateBars({ rows }) {
   return (
-    <Table>
-      <TBody>
-        {rows.map((row) => (
-          <TR key={row.key} className="border-b border-hairline last:border-0">
-            <TD className="py-1 text-zinc-700">{row.label}</TD>
-            <TD className="py-1 text-right font-medium text-zinc-900 tabular-nums">
-              {pct(row)}
-            </TD>
-            <TD className="py-1 text-right text-zinc-500 w-16 tabular-nums">
-              n={row.total}
-            </TD>
-          </TR>
-        ))}
-      </TBody>
-    </Table>
+    <BarList
+      max={100}
+      rows={rows.map(({ key, label, cell }) => ({
+        key, label, amount: cell?.winRatePct || 0, value: `${pct(cell)} (n=${cell?.total ?? 0})`,
+      }))}
+    />
   );
 }
+
+const rateRow = (row) => ({ key: row.key, label: row.label, cell: row });
 
 export default function WinLossSlicesCard() {
   const [days, setDays] = useState(90);
@@ -165,61 +146,20 @@ export default function WinLossSlicesCard() {
                   : ""}
                 )
               </div>
-              <Table>
-                <TBody>
-                  <TR className="border-b border-hairline">
-                    <TD className="py-1 text-zinc-700">Clean lookup</TD>
-                    <TD className="py-1 text-right font-medium text-zinc-900">
-                      {pct(data.byFlagPresence?.clean)}
-                    </TD>
-                    <TD className="py-1 text-right text-zinc-500 w-16">
-                      n={n(data.byFlagPresence?.clean)}
-                    </TD>
-                  </TR>
-                  <TR className="border-b border-hairline">
-                    <TD className="py-1 text-zinc-700">Verify-flagged</TD>
-                    <TD className="py-1 text-right font-medium text-zinc-900">
-                      {pct(data.byFlagPresence?.flagged)}
-                    </TD>
-                    <TD className="py-1 text-right text-zinc-500">
-                      n={n(data.byFlagPresence?.flagged)}
-                    </TD>
-                  </TR>
-                  <TR>
-                    <TD className="py-1 text-zinc-700">No lookup profile</TD>
-                    <TD className="py-1 text-right font-medium text-zinc-900">
-                      {pct(data.byFlagPresence?.noProfile)}
-                    </TD>
-                    <TD className="py-1 text-right text-zinc-500">
-                      n={n(data.byFlagPresence?.noProfile)}
-                    </TD>
-                  </TR>
-                </TBody>
-              </Table>
+              <RateBars
+                rows={[
+                  { label: "Clean lookup", cell: data.byFlagPresence?.clean },
+                  { label: "Verify-flagged", cell: data.byFlagPresence?.flagged },
+                  { label: "No lookup profile", cell: data.byFlagPresence?.noProfile },
+                ]}
+              />
 
               {topFields.length > 0 && (
                 <>
                   <div className="text-ui-body text-zinc-500 mt-3 mb-1">
                     Most common verify flags
                   </div>
-                  <Table>
-                    <TBody>
-                      {topFields.map((row) => (
-                        <TR
-                          key={row.field}
-                          className="border-b border-hairline last:border-0"
-                        >
-                          <TD className="py-1 text-zinc-700">{row.field}</TD>
-                          <TD className="py-1 text-right font-medium text-zinc-900">
-                            {pct(row)}
-                          </TD>
-                          <TD className="py-1 text-right text-zinc-500 w-16">
-                            n={row.total}
-                          </TD>
-                        </TR>
-                      ))}
-                    </TBody>
-                  </Table>
+                  <RateBars rows={topFields.map((row) => ({ label: row.field, cell: row }))} />
                 </>
               )}
             </div>
@@ -230,39 +170,12 @@ export default function WinLossSlicesCard() {
               <div className="text-ui-body text-zinc-500 mb-1">
                 Recurring price band × lookup state (win rate)
               </div>
-              <Table>
-                <THead>
-                  <TR className="text-zinc-500">
-                    <TH className="text-left font-normal py-1">Band</TH>
-                    <TH className="text-right font-normal py-1">Clean</TH>
-                    <TH className="text-right font-normal py-1">Flagged</TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {bands.map((band) => (
-                    <TR
-                      key={band.key}
-                      className="border-b border-hairline last:border-0"
-                    >
-                      <TD className="py-1 text-zinc-700">{band.label}</TD>
-                      <TD className="py-1 text-right text-zinc-900">
-                        {pct(band.clean)}
-                        <span className="text-zinc-500">
-                          {" "}
-                          ({n(band.clean)})
-                        </span>
-                      </TD>
-                      <TD className="py-1 text-right text-zinc-900">
-                        {pct(band.flagged)}
-                        <span className="text-zinc-500">
-                          {" "}
-                          ({n(band.flagged)})
-                        </span>
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
+              <RateBars
+                rows={bands.flatMap((band) => [
+                  { key: `${band.key}-clean`, label: `${band.label}, clean`, cell: band.clean },
+                  { key: `${band.key}-flagged`, label: `${band.label}, flagged`, cell: band.flagged },
+                ])}
+              />
               <div className="text-ui-body text-zinc-500 mt-2">
                 Bands are display buckets, not pricing config.
               </div>
@@ -278,24 +191,15 @@ export default function WinLossSlicesCard() {
                   : ""}
                 )
               </div>
-              <Table>
-                <TBody>
-                  {dispositions.map((d) => (
-                    <TR
-                      key={d.code}
-                      className="border-b border-hairline last:border-0"
-                    >
-                      <TD className="py-1 text-zinc-700">{d.label}</TD>
-                      <TD className="py-1 text-right font-medium text-zinc-900 tabular-nums">
-                        {d.count}
-                      </TD>
-                      <TD className="py-1 text-right text-zinc-500 w-16 tabular-nums">
-                        {d.pctOfLosses == null ? "—" : `${d.pctOfLosses}%`}
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
+              <BarList
+                max={100}
+                rows={dispositions.map((d) => ({
+                  key: d.code,
+                  label: d.label,
+                  amount: d.pctOfLosses || 0,
+                  value: d.pctOfLosses == null ? d.count : `${d.count} · ${d.pctOfLosses}%`,
+                }))}
+              />
             </div>
           )}
 
@@ -304,41 +208,26 @@ export default function WinLossSlicesCard() {
               <div className="text-ui-body text-zinc-500 mb-1">
                 Said &ldquo;still deciding&rdquo; on the estimate
               </div>
-              <Table>
-                <TBody>
-                  <TR className="border-b border-hairline">
-                    <TD className="py-1 text-zinc-700">Signaled</TD>
-                    <TD className="py-1 text-right font-medium text-zinc-900 tabular-nums">
-                      {stillDeciding.signaled}
-                    </TD>
-                  </TR>
-                  <TR className="border-b border-hairline">
-                    <TD className="py-1 text-zinc-700">Accepted afterwards</TD>
-                    <TD className="py-1 text-right font-medium text-zinc-900 tabular-nums">
-                      {stillDeciding.wonAfter}
-                      {stillDeciding.wonBookedAfter > 0 && (
-                        <span className="ml-1 text-zinc-500 font-normal">
-                          +{stillDeciding.wonBookedAfter} booked another way
-                        </span>
-                      )}
-                    </TD>
-                  </TR>
-                  <TR className="border-b border-hairline">
-                    <TD className="py-1 text-zinc-700">Lost afterwards</TD>
-                    <TD className="py-1 text-right font-medium text-zinc-900 tabular-nums">
-                      {stillDeciding.lostAfter}
-                    </TD>
-                  </TR>
-                  <TR>
-                    <TD className="py-1 text-zinc-700">
-                      Expired after opening (vs. went silent)
-                    </TD>
-                    <TD className="py-1 text-right font-medium text-zinc-900 tabular-nums">
-                      {stillDeciding.expiredViewedAfter}
-                    </TD>
-                  </TR>
-                </TBody>
-              </Table>
+              <BarList
+                max={stillDeciding.signaled}
+                rows={[
+                  { label: "Signaled", amount: stillDeciding.signaled, value: stillDeciding.signaled },
+                  {
+                    label: "Accepted afterwards",
+                    amount: stillDeciding.wonAfter,
+                    value: stillDeciding.wonAfter,
+                    color: CHART_SUCCESS,
+                    note: stillDeciding.wonBookedAfter > 0 && `+${stillDeciding.wonBookedAfter} booked another way`,
+                  },
+                  { label: "Lost afterwards", amount: stillDeciding.lostAfter, value: stillDeciding.lostAfter, color: CHART_ALERT },
+                  {
+                    label: "Expired after opening (vs. went silent)",
+                    amount: stillDeciding.expiredViewedAfter,
+                    value: stillDeciding.expiredViewedAfter,
+                    color: CHART_WARN,
+                  },
+                ]}
+              />
             </div>
           )}
 
@@ -347,7 +236,7 @@ export default function WinLossSlicesCard() {
               <div className="text-ui-body text-zinc-500 mb-1">
                 Win rate by service line
               </div>
-              <RateTable rows={serviceLines} />
+              <RateBars rows={serviceLines.map(rateRow)} />
             </div>
           )}
 
@@ -358,7 +247,7 @@ export default function WinLossSlicesCard() {
                   <div className="text-ui-body text-zinc-500 mb-1">
                     Win rate by lead source
                   </div>
-                  <RateTable rows={leadSources} />
+                  <RateBars rows={leadSources.map(rateRow)} />
                 </>
               )}
               {tiers.length > 0 && (
@@ -366,7 +255,7 @@ export default function WinLossSlicesCard() {
                   <div className="text-ui-body text-zinc-500 mt-3 mb-1">
                     Win rate by WaveGuard tier
                   </div>
-                  <RateTable rows={tiers} />
+                  <RateBars rows={tiers.map(rateRow)} />
                 </>
               )}
             </div>
@@ -377,40 +266,20 @@ export default function WinLossSlicesCard() {
               <div className="text-ui-body text-zinc-500 mb-1">
                 Sent cohorts — outcome as of N days after send
               </div>
-              <Table>
-                <THead>
-                  <TR className="text-zinc-500">
-                    <TH className="text-left font-normal py-1">Age</TH>
-                    <TH className="text-right font-normal py-1">Won</TH>
-                    <TH className="text-right font-normal py-1">Lost</TH>
-                    <TH className="text-right font-normal py-1">Open</TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {cohorts.cohorts
-                    .filter((c) => c.sent > 0)
-                    .map((c) => (
-                      <TR
-                        key={c.maturityDays}
-                        className="border-b border-hairline last:border-0"
-                      >
-                        <TD className="py-1 text-zinc-700">
-                          {c.maturityDays}d{" "}
-                          <span className="text-zinc-500">(n={c.sent})</span>
-                        </TD>
-                        <TD className="py-1 text-right text-zinc-900 tabular-nums">
-                          {c.winRatePct}%
-                        </TD>
-                        <TD className="py-1 text-right text-zinc-900 tabular-nums">
-                          {c.lossRatePct}%
-                        </TD>
-                        <TD className="py-1 text-right text-zinc-900 tabular-nums">
-                          {Math.round((c.open / c.sent) * 1000) / 10}%
-                        </TD>
-                      </TR>
-                    ))}
-                </TBody>
-              </Table>
+              <div className="space-y-3">
+                {cohorts.cohorts.filter((c) => c.sent > 0).map((c) => (
+                  <div key={c.maturityDays}>
+                    <div className="mb-1 text-ui-body text-zinc-900">{c.maturityDays}d (n={c.sent})</div>
+                    <SplitBar
+                      parts={[
+                        { label: "Won", amount: c.winRatePct, value: `${c.winRatePct}%`, color: CHART_SUCCESS },
+                        { label: "Lost", amount: c.lossRatePct, value: `${c.lossRatePct}%`, color: CHART_ALERT },
+                        { label: "Open", amount: (c.open / c.sent) * 100, value: `${Math.round((c.open / c.sent) * 1000) / 10}%`, color: CHART_PRIOR },
+                      ]}
+                    />
+                  </div>
+                ))}
+              </div>
               {cohorts.sentTotal > 0 && (
                 <div className="text-ui-body text-zinc-500 mt-2">
                   Opened {cohorts.viewRatePct ?? 0}% of {cohorts.sentTotal} sent

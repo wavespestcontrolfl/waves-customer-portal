@@ -1,6 +1,6 @@
 /**
- * A technician is never shown a suggested reply about money, against live Postgres and through the real routes. The
- * text log already hides those texts (owner 2026-11-29); the draft beside them must not give them away. Every row is
+ * A technician is never shown a suggested reply that carries card details, against live Postgres and through the real
+ * routes. The text log hides those texts; the draft beside them must not give them away. Every row is
  * synthetic and removed afterwards. It refuses any database but a private QA one or CI's.
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'tech-billing-drafts-postgres-only';
@@ -22,12 +22,12 @@ jest.mock('../middleware/admin-auth', () => ({
   },
 }));
 
-test('ids, phone numbers and dates in a draft are not read as money', () => {
-  const { isBillingDraft } = require('../services/tech-visit-texts');
+test('ids, phone numbers and dates in a draft are not read as card details', () => {
+  const { draftHasCardDetails } = require('../services/tech-visit-texts');
   const ids = Array.from({ length: 2000 }, () => randomUUID());
-  expect(isBillingDraft({ ids, phone: '+19415550123', at: '2026-12-22T19:00:00.000Z', none: null })).toBe(false);
-  expect(isBillingDraft({ notes: ['Refund them please'] })).toBe(true);
-  expect(isBillingDraft(null)).toBe(false);
+  expect(draftHasCardDetails({ ids, phone: '+19415550123', at: '2026-12-22T19:00:00.000Z', none: null })).toBe(false);
+  expect(draftHasCardDetails({ notes: ['Card 4242 4242 4242 4242'] })).toBe(true);
+  expect(draftHasCardDetails(null)).toBe(false);
 });
 
 maybeDescribe('suggested replies for a technician (live Postgres)', () => {
@@ -69,12 +69,11 @@ maybeDescribe('suggested replies for a technician (live Postgres)', () => {
     await db.destroy();
   }, 60000);
 
-  test('the composer card is hidden wherever the money is said', async () => {
+  test('the composer card shows prices, and is hidden wherever card details are said', async () => {
     const cases = [
       [{ suggested_message: 'We come by Tuesday morning.' }, true],
-      [{ suggested_message: 'Your card was charged $125.' }, false],
-      [{ suggested_message: 'We will look into it.', input_snapshot: JSON.stringify({ sms: { body: 'Why was I charged twice?' } }) }, false],
-      [{ suggested_message: 'We will look into it.', detected_intent: 'billing_question' }, false],
+      [{ suggested_message: 'Your card was charged $125.', detected_intent: 'billing_question' }, true],
+      [{ suggested_message: 'We will look into it.', input_snapshot: JSON.stringify({ sms: { body: 'Use 4242 4242 4242 4242' } }) }, false],
     ];
     const seen = async (as) => (await get(as, `/comms/agent-draft?customerId=${customer.id}`)).body.draft?.suggestedMessage || null;
     for (const [i, [fields, shown]] of cases.entries()) {
@@ -89,9 +88,9 @@ maybeDescribe('suggested replies for a technician (live Postgres)', () => {
 
   test('one draft opened by its link', async () => {
     const draft = (inbound) => add('message_drafts', { customer_id: customer.id, inbound_message: inbound, draft_response: 'We will look into it.', status: 'pending', intent: 'estimate_clarify' });
-    const [plain, bill] = [await draft('Can you come Tuesday?'), await draft('Can I get a refund?')];
+    const [plain, card] = [await draft('Can I get a refund?'), await draft('Refund it to 4242 4242 4242 4242')];
     expect((await get('technician', `/drafts/${plain.id}`)).status).toBe(200);
-    expect((await get('technician', `/drafts/${bill.id}`)).status).toBe(404);
-    expect((await get('admin', `/drafts/${bill.id}`)).status).toBe(200);
+    expect((await get('technician', `/drafts/${card.id}`)).status).toBe(404);
+    expect((await get('admin', `/drafts/${card.id}`)).status).toBe(200);
   });
 });

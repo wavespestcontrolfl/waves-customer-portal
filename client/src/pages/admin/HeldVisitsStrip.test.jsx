@@ -3,7 +3,8 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import HeldVisitsStrip, { heldVisitFormDefaults, billingChoiceText } from './HeldVisitsStrip';
+import { etDateString } from '../../lib/timezone';
+import HeldVisitsStrip, { heldVisitFormDefaults, billingChoiceText, dismissQuestion } from './HeldVisitsStrip';
 import { callViaBridge } from '../../components/admin/CallBridgeLink';
 
 vi.mock('../../components/admin/CallBridgeLink', () => ({ callViaBridge: vi.fn() }));
@@ -21,38 +22,54 @@ const dayOnly = {
 };
 
 describe('HeldVisitsStrip', () => {
-  it('renders each held visit with its time, caller, address, service, call time and phone', () => {
+  it('renders each held visit with its promised time, caller, address and service', () => {
     render(<HeldVisitsStrip heldVisits={[timed]} onBook={() => {}} />);
     expect(screen.getByText('From calls, not on the calendar')).toBeInTheDocument();
-    expect(screen.getByText('11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('Promised 11:00 AM')).toBeInTheDocument();
     expect(screen.getByText('Pat Sample')).toBeInTheDocument();
-    expect(screen.getByText('12 Test Lane, Bradenton · General Pest Control')).toBeInTheDocument();
-    expect(screen.getByText(/Promised on a call Monday, 10:30 AM/)).toBeInTheDocument();
-    expect(screen.getByText('+19415550100')).toBeInTheDocument();
-    expect(screen.getByText('PROMISED · not booked')).toBeInTheDocument();
+    expect(screen.getByText('12 Test Lane, Bradenton')).toBeInTheDocument();
+    expect(screen.getByText('General Pest Control')).toBeInTheDocument();
   });
 
-  it('shows "Time not set" for a day-only row', () => {
-    render(<HeldVisitsStrip heldVisits={[dayOnly]} onBook={() => {}} />);
-    expect(screen.getByText('Time not set')).toBeInTheDocument();
+  // Owner 2026-12-23: the card said "not booked" three ways and led with the raw number.
+  it('says each fact once: no status tag, no raw phone number, no second "not booked"', () => {
+    const { container } = render(<HeldVisitsStrip heldVisits={[timed, dayOnly]} onBook={() => {}} />);
+    expect(container).not.toHaveTextContent(/not booked|not confirmed|\+1941|\+1500/i);
   });
 
   it('shows the part of the day the caller asked for and the scheduling note from the call', () => {
     render(<HeldVisitsStrip heldVisits={[{ ...dayOnly, daypart: 'morning', notes: 'Caller can meet after 10:30.' }]} onBook={() => {}} />);
-    expect(screen.getByText('Time not set · asked for the morning')).toBeInTheDocument();
-    expect(screen.getByText('From the call: Caller can meet after 10:30.')).toBeInTheDocument();
+    expect(screen.getByText('No time set, asked for the morning')).toBeInTheDocument();
+    expect(screen.getByText('Caller can meet after 10:30.')).toBeInTheDocument();
   });
 
   it('shows the unit the caller stated', () => {
     render(<HeldVisitsStrip heldVisits={[{ ...timed, address: { line1: '40 Sample Rd', line2: 'Unit 4', city: 'Bradenton', zip: '34205' } }]} onBook={() => {}} />);
-    expect(screen.getByText('40 Sample Rd, Unit 4, Bradenton · General Pest Control')).toBeInTheDocument();
+    expect(screen.getByText('40 Sample Rd, Unit 4, Bradenton')).toBeInTheDocument();
   });
 
   it('never calls a day-only row a promise', () => {
     render(<HeldVisitsStrip heldVisits={[dayOnly]} onBook={() => {}} />);
-    expect(screen.getByText('NOT CONFIRMED · not booked')).toBeInTheDocument();
-    expect(screen.getByText(/Day discussed on a call Monday, 10:30 AM/)).toBeInTheDocument();
+    expect(screen.getByText('No time set')).toBeInTheDocument();
     expect(screen.queryByText(/Promised/)).not.toBeInTheDocument();
+  });
+
+  it('says a promised visit time still needs one, and that the caller expects it', () => {
+    const row = { ...dayOnly, kind: 'needs_time' };
+    render(<HeldVisitsStrip heldVisits={[row, { ...row, call_log_id: 'call-9', daypart: 'morning' }]} onBook={() => {}} />);
+    expect(screen.getByText('Needs a time')).toBeInTheDocument();
+    expect(screen.getByText('Needs a time, asked for the morning')).toBeInTheDocument();
+    expect(dismissQuestion(row)).toBe('Not booking it? The caller expects a visit time.');
+  });
+
+  it('marks a day that passed unbooked as overdue, and Book opens on today with no time picked', () => {
+    const late = { ...timed, overdue: true };
+    render(<HeldVisitsStrip heldVisits={[late, { ...dayOnly, overdue: true, daypart: 'morning' }]} onBook={() => {}} />);
+    expect(screen.getByText('Overdue, promised Wed, Oct 14, 11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('Overdue, asked for Wed, Oct 14, morning')).toBeInTheDocument();
+    const form = heldVisitFormDefaults(late);
+    expect(form).toMatchObject({ date: etDateString(), windowStart: undefined, requireTimeChoice: true });
+    expect(form.internalNotes).toContain('The caller expected Wed, Oct 14, 11:00 AM, and it was not booked.');
   });
 
   it('says an off-hour time cannot be booked as is', () => {
@@ -60,10 +77,9 @@ describe('HeldVisitsStrip', () => {
     expect(screen.getByText('Visits start on the hour. Agree a whole-hour time with the caller; the form does not take 2:30 PM and opens with no time selected.')).toBeInTheDocument();
   });
 
-  it('links the recording and transcript to the call in Communications', () => {
+  it('the call time opens the call, with its recording and transcript, in Communications', () => {
     render(<HeldVisitsStrip heldVisits={[timed]} onBook={() => {}} />);
-    expect(screen.getByRole('link', { name: 'Recording & transcript' })).toHaveAttribute('href', '/admin/communications#tab=calls&call=call-1');
-    expect(screen.queryByText('Open call')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Call from Mon, Oct 12, 10:30 AM' })).toHaveAttribute('href', '/admin/communications#tab=calls&call=call-1');
   });
 
   it('renders nothing for an empty or missing list', () => {
@@ -76,7 +92,7 @@ describe('HeldVisitsStrip', () => {
   it('calls its handler with the row when Book it is pressed', () => {
     const onBook = vi.fn();
     render(<HeldVisitsStrip heldVisits={[timed, dayOnly]} onBook={onBook} />);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Book it' })[1]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Book' })[1]);
     expect(onBook).toHaveBeenCalledWith(dayOnly);
   });
 
@@ -85,19 +101,19 @@ describe('HeldVisitsStrip', () => {
     let finish;
     const onBook = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
     render(<HeldVisitsStrip heldVisits={[timed, dayOnly]} onBook={onBook} />);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Book it' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Book' })[0]);
     expect(screen.getByRole('button', { name: 'Opening…' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Book it' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Book' })).toBeEnabled();
     await act(async () => { finish(); });
-    expect(screen.getAllByRole('button', { name: 'Book it' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Book' })).toHaveLength(2);
   });
 
   it('a newer Book it press takes over: the older press finishing does not clear it', async () => {
     const finishes = [];
     const onBook = vi.fn(() => new Promise((resolve) => { finishes.push(resolve); }));
     render(<HeldVisitsStrip heldVisits={[timed, dayOnly]} onBook={onBook} />);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Book it' })[0]);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Book it' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Book' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Book' })[0]);
     expect(onBook.mock.calls.map(([row]) => row.call_log_id)).toEqual(['call-1', 'call-2']);
     await act(async () => { finishes[0](); });
     expect(screen.getByRole('button', { name: 'Opening…' })).toBeInTheDocument();
@@ -166,18 +182,16 @@ describe('a day-only move row', () => {
     from_date_et: '2026-11-06', from_visit_id: 'visit-old',
   };
 
-  it('says the move, the day it moves from and that the time is not set, and is not confirmed', () => {
+  it('says the day it moves from and that no time is set, never a promise', () => {
     render(<HeldVisitsStrip heldVisits={[move]} onBook={() => {}} />);
-    expect(screen.getByText('Time not set')).toBeInTheDocument();
-    expect(screen.getByText('NOT CONFIRMED · not moved')).toBeInTheDocument();
-    expect(screen.getByText(/Move discussed on a call \u2014 from Fri, Nov 6, time not set \(call Monday, 10:30 AM\)/)).toBeInTheDocument();
+    expect(screen.getByText('Move from Fri, Nov 6, no time set')).toBeInTheDocument();
     expect(screen.queryByText(/Promised/)).not.toBeInTheDocument();
   });
 
   it('opens the visit to move instead of booking, with no Book it button', () => {
     const onBook = vi.fn();
     render(<HeldVisitsStrip heldVisits={[move]} onBook={onBook} />);
-    expect(screen.queryByRole('button', { name: 'Book it' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Book' })).not.toBeInTheDocument();
     const link = screen.getByRole('link', { name: 'Open the Fri, Nov 6 visit' });
     expect(link).toHaveAttribute('href', '/admin/dispatch?tab=schedule&date=2026-11-06&appointment=visit-old');
     expect(onBook).not.toHaveBeenCalled();

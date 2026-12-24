@@ -43,7 +43,8 @@ on:
 # Only PR runs cancel their superseded predecessor. On main every push shares
 # the one ref, and merges land faster than a full run finishes, so
 # cancelling there left main with no completed run at all (2026-09-24: 14
-# consecutive main pushes, every run cancelled). Main runs queue instead.
+# consecutive main pushes, every run cancelled). Main runs queue instead, and the
+# last job (`space-main-runs`) keeps the queue closed for 20 minutes after a green run.
 concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -639,9 +640,15 @@ jobs:
             tests/email-commitments-postgres.test.js \
             tests/estimate-accept-multi-unit-per-unit-pricing.postgres.test.js \
             tests/estimate-acceptance-schedule-check.test.js \
+            tests/intelligence-bar-apply-credit-postgres.test.js \
             tests/intelligence-bar-bill-to-postgres.test.js \
+            tests/intelligence-bar-invoice-amounts-postgres.test.js \
             tests/intelligence-bar-manual-sms-reservation-postgres.test.js \
             tests/intelligence-bar-multi-card-db.test.js \
+            tests/intelligence-bar-payouts-postgres.test.js \
+            tests/intelligence-bar-en-route-postgres.test.js \
+            tests/intelligence-bar-split-visit-postgres.test.js \
+            tests/intelligence-bar-complete-visit-postgres.test.js \
             tests/intelligence-bar-property-access-postgres.test.js \
             tests/invoice-settlement-lock-order-postgres.test.js \
             tests/lawn-copy-v6.db.test.js \
@@ -1293,3 +1300,22 @@ jobs:
             git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null || git fetch --no-tags origin "$BEFORE_SHA" || true
             node scripts/check-changed-complexity.js --base "$BEFORE_SHA" --head HEAD --strict
           fi
+
+  # Spaces out the full runs on main (2026-12-23, owner "ok do whatever you think").
+  # Measured that evening: 18 full main runs back to back in 4.2 hours used 21% of
+  # the machine time, while PR runs waited behind the 40-job account ceiling.
+  # The `main-test-spacing` environment has a 20-minute wait timer and nothing else.
+  # A waiting job uses no runner but keeps this run, and so the concurrency group,
+  # open: later merges stay pending and only the newest one runs next.
+  # A red run skips the wait, so the commit that fixes main is tested at once.
+  # Every other job must be listed in `needs`. Undo: delete this job.
+  space-main-runs:
+    needs: [scope, server, server-pg, server-db, server-unit, client, client-unit, client-parity, browser-previews, application-qa, native-android, native-ios, gates]
+    if: ${{ !cancelled() && github.event_name == 'push' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: main-test-spacing
+      deployment: false # no deployment record: this job deploys nothing
+    steps:
+      - run: echo "Main can be tested again."

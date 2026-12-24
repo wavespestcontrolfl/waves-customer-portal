@@ -528,6 +528,11 @@ function readLocalLabelPdf(localPath, localLabelsDirs = DEFAULT_LOCAL_LABELS_DIR
   throw new Error(`Local label file not found: ${filename}`);
 }
 
+/** One catalog document's PDF bytes: our own file, or the maker's over HTTPS with private addresses refused. Throws when it cannot. */
+async function readProductDocument(url, { localLabelsDirs, ...options } = {}) {
+  return LOCAL_LABEL_PATH_RE.test(url) ? readLocalLabelPdf(url, localLabelsDirs) : fetchRemotePdf(url, options);
+}
+
 function sanitizeDocFilename(productName, docType, usedFilenames) {
   const slug = String(productName || '')
     .replace(/[^A-Za-z0-9]+/g, '-')
@@ -560,9 +565,7 @@ async function fetchProductDocAttachments(db, selection, { requestImpl, lookupIm
     if (maxBytes <= 0) {
       throw new Error('Selected product documents exceed the 15 MB email size limit.');
     }
-    const buffer = LOCAL_LABEL_PATH_RE.test(item.url)
-      ? readLocalLabelPdf(item.url, localLabelsDirs)
-      : await fetchRemotePdf(item.url, { requestImpl, lookupImpl, maxBytes });
+    const buffer = await readProductDocument(item.url, { requestImpl, lookupImpl, localLabelsDirs, maxBytes });
 
     if (buffer.length > MAX_SINGLE_DOC_BYTES || cumulativeBytes + buffer.length > MAX_TOTAL_DOC_BYTES) {
       throw new Error('Selected product documents exceed email attachment size limits.');
@@ -596,6 +599,7 @@ module.exports = {
   parseSelectionShapes,
   validateProductDocsSelection,
   fetchProductDocAttachments,
+  readProductDocument,
   _private: {
     isGlobalIPv4,
     isGlobalIPv6,

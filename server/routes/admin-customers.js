@@ -18,7 +18,7 @@ const { technicianCurrentVisitFilter, technicianServicesCustomer } = require('..
 const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
-const { techHandlesBilling, billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
+const { billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
@@ -144,6 +144,8 @@ function techSafeSort(sort) {
 
 // 360 payload keys a technician token never receives: payment instruments,
 // billing/consent/contract records, comms history, and CRM/marketing state.
+// The billing they do read is added after the strip, field by field
+// (services/customers/tech-customer-billing.js).
 // /comms and /timeline are requireAdmin — the 360 endpoint must not
 // re-expose the same data to an assigned tech.
 const TECH_360_STRIPPED_KEYS = [
@@ -164,12 +166,11 @@ const TECH_360_STRIPPED_KEYS = [
   'estimates',
 ];
 const TECH_360_STRIPPED_CUSTOMER_FIELDS = [
-  'payerId', 'billingMode', 'billingLane', 'monthlyRate', 'annualValue', 'lifetimeRevenue',
+  'payerId', 'billingLane', 'annualValue', 'lifetimeRevenue',
   'pipelineStage', 'churnReasonCode', 'leadScore', 'leadSource', 'leadSourceDetail',
   'landingPageUrl', 'lastContactDate', 'nextFollowUp', 'followUpNotes',
   'crmNotes', 'referralCode', 'hasLeftGoogleReview', 'reviewMarkedAt',
-  // Billing pause: a failed-autopay state and its reason. Same class as
-  // monthlyRate/billingMode — office-only. A technician opening Customer 360
+  // Billing pause: a failed-autopay state and its reason, office-only. A technician opening Customer 360
   // for a visit they're assigned must not see "autopay failed three times"
   // (and the Resume control is admin-gated in the client anyway, so the
   // fields would only render an alert they cannot act on).
@@ -1116,6 +1117,51 @@ function authoredProposalScheduleLines(estimate) {
     if (work.amount > 0) lines.push(line({ name: work.label || 'Corrective work', price: work.amount, recurring: false }));
   }
   return lines;
+}
+
+function sellsOfficeFourVisitShrubs(estimate) {
+  try {
+    return require('./estimate-public').soldOfficeFourVisits(parseJsonObject(estimate.estimate_data));
+  } catch { return false; } // unreadable quote data: the list below already fails soft on it
+}
+
+// An office 4x shrub quote (owner 2026-12-22) books every recurring line at the price the
+// quote shows, after discounts. The shrub line uses the quarterly catalog row, which is
+// retired for every other sale, so the booking window keeps it by this mark; with no
+// provable quoted price it stays blank for staff, never a total from the quote.
+function bookingLinesFromEstimate(estimate, serviceIndex, options = {}) {
+  const lines = scheduleLinesFromEstimate(estimate, serviceIndex, options);
+  if (!sellsOfficeFourVisitShrubs(estimate)) return lines;
+  const { recurringServiceKey } = require('./estimate-public');
+  return lines.map((line) => {
+    if (line.source !== 'recurring') return line;
+    const quoted = line.perApplicationPrice ?? null;
+    if (recurringServiceKey({ service: line.serviceKey, name: line.estimateLabel }) !== 'tree_shrub') return { ...line, price: quoted ?? line.price };
+    // Without the quarterly catalog row, no other shrub program's row stands in for it.
+    const exact = line.serviceKey === 'tree_shrub_quarterly' ? {} : { serviceId: null, serviceKey: null, name: line.estimateLabel, cadence: 'quarterly', visitsPerYear: 4 };
+    return { ...line, ...exact, officeFourVisit: true, price: quoted };
+  });
+}
+
+// The booking window's prices for an office 4x quote are the ones an online accept bills.
+// A recurring price that cannot be read stays blank for staff to enter.
+async function priceLikeOnlineAccept(estimate, lines) {
+  if (!lines.some((line) => line.officeFourVisit)) return lines;
+  const { recurringServiceKey } = require('./estimate-public');
+  const { acceptedVisitPrices } = require('../services/office-four-visit-quote');
+  const { publicFirstVisitDiscountView } = require('../services/estimate-first-visit-discount');
+  const prices = await acceptedVisitPrices(estimate.id).catch((err) => {
+    logger.warn(`[admin-customers] 4x quote ${estimate.id}: visit prices unavailable, left blank: ${err.message}`);
+    return new Map();
+  });
+  const keyOf = (line) => recurringServiceKey({ service: line.serviceKey, name: line.estimateLabel });
+  // A first-visit discount comes off one bill, once: separate series would lose part of it.
+  const oneFirstBill = !!publicFirstVisitDiscountView(parseJsonObject(estimate.estimate_data));
+  return lines.map((line) => {
+    if (line.source !== 'recurring') return { ...line, price: line.acceptedOneTimePrice ?? line.price };
+    const price = prices.get(keyOf(line)) ?? null;
+    return { ...line, price, perApplicationPrice: price, priceRequired: true, oneFirstBill };
+  });
 }
 
 function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines = false } = {}) {
@@ -3670,7 +3716,7 @@ router.get('/:id/schedule-estimates', requireAdmin, async (req, res, next) => {
     const serviceIndex = indexServicesForSchedule(serviceRows);
     const { summarizeEstimateDeposit } = require('../services/estimate-deposits');
     const out = await Promise.all(estimates.map(async (estimate) => {
-      const lines = scheduleLinesFromEstimate(estimate, serviceIndex);
+      const lines = await priceLikeOnlineAccept(estimate, bookingLinesFromEstimate(estimate, serviceIndex));
       const linked = linkedByEstimate.get(estimate.id) || null;
       const monthlyTotal = estimate.monthly_total != null ? Number(estimate.monthly_total) : null;
       const annualTotal = estimate.annual_total != null ? Number(estimate.annual_total) : null;
@@ -3987,15 +4033,15 @@ router.get('/:id', async (req, res, next) => {
       c, currentYear, sources,
       deps: {
         etDateString, invoiceAmountDue, AwayWatch, dateOnlyForApi,
-        scheduleLinesFromEstimate, indexServicesForSchedule,
+        scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule,
         documentRequiresSignature, mapAnnualPrepayTerm,
         cancelFlowV2Enabled: require('../services/cancellation-resolution').cancelFlowV2Enabled,
       },
     });
     if (!isTechnician) return res.json(payload);
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
-    if (techHandlesBilling(req)) techPayload.payments = await techPaymentHistory(c.id);
-    res.json(techPayload);
+    const billing = await require('../services/customers/tech-customer-billing').techCustomerBilling(req, c.id, { mapAnnualPrepayTerm, dateOnlyForApi });
+    res.json({ ...techPayload, ...billing });
   } catch (err) { next(err); }
 });
 
@@ -7198,7 +7244,8 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
 // POST /api/admin/customers/:id/refund — Refund a Stripe payment
 // =========================================================================
 // Admin, or a technician who handles billing, for a customer on their route (tech-billing.js); a payer's payment stays with the office.
-router.post('/:id/refund', billingAccess(customerOfProfile), async (req, res, next) => {
+// Named so the Intelligence Bar's refund_payment card (refundPaymentFromBar, below) runs this very handler.
+async function refundPaymentHandler(req, res, next) {
   let payment;
   try {
     const { paymentId, amount } = req.body;
@@ -7230,7 +7277,8 @@ router.post('/:id/refund', billingAccess(customerOfProfile), async (req, res, ne
     await alertUnsettledTechRefund(req, payment);
     next(err);
   }
-});
+}
+router.post('/:id/refund', billingAccess(customerOfProfile), refundPaymentHandler);
 
 // =========================================================================
 // Cancel signup & refund deposit — deposit-stage offboarding orchestration.
@@ -7485,7 +7533,8 @@ router._private = {
   parseAnnualPrepayVisitCount,
   annualPrepayRetiredPlanLabels,
   deliverySettledLiveCredit,
-  scheduleLinesFromEstimate,
+  scheduleLinesFromEstimate: bookingLinesFromEstimate,
+  priceLikeOnlineAccept,
   serviceCatalogMatch,
   // Namespace constant for the per-customer annual-prepay term-creation
   // advisory lock (Codex GitHub r4 P1) — exported so a consumer needing to
@@ -7549,6 +7598,21 @@ function setCustomerBillToFromBar({ customerId, payerId, expectedPayerId, verify
 function setServiceContactsFromBar({ customerId, slots, roles, verifyPlan, actor }) {
   return runCustomerUpdateFromBar({ customerId, body: slots, verifyPlan, actor, ib: { ibServiceContactRoles: roles } });
 }
+// refund_payment: the same body the customer page's Refund form posts. The bar offers it to the owner login only.
+function refundPaymentFromBar({ customerId, paymentId, amount, actor }) {
+  return new Promise((resolve, reject) => {
+    const res = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(json) { resolve({ status: this.statusCode, json }); return this; },
+    };
+    refundPaymentHandler({
+      params: { id: customerId }, body: { paymentId, amount, reason: 'requested_by_customer' },
+      techRole: 'admin', technicianId: actor?.technicianId || null, ip: null, get: () => null,
+    }, res, reject);
+  });
+}
+module.exports.refundPaymentFromBar = refundPaymentFromBar;
 module.exports.setCustomerBillToFromBar = setCustomerBillToFromBar;
 module.exports.setServiceContactsFromBar = setServiceContactsFromBar;
 module.exports.reminder24hField = reminder24hField;

@@ -205,7 +205,8 @@ describe('StationMapCard — termite station pin animation', () => {
     expect(pins).toHaveLength(2);
     // one activity station → exactly one pulse halo
     expect(container.querySelectorAll('.station-pulse')).toHaveLength(1);
-    // still the numbered-circle rendering, not trap pins
+    // the product pictures, not trap pins
+    expect(container.querySelectorAll('[data-product-pin="termite"]')).toHaveLength(2);
     expect(container.querySelectorAll('.trap-pin')).toHaveLength(0);
     const texts = [...container.querySelectorAll('svg text')].map((node) => node.textContent);
     expect(texts).toEqual(expect.arrayContaining(['1', '2']));
@@ -230,6 +231,37 @@ describe('StationMapCard — termite station pin animation', () => {
     const rodent = render(<StationMapCard stationMap={{ ...TERMITE_MAP, program: 'rodent' }} stationPins />);
     expect(rodent.container.querySelectorAll('.station-pin-pop')).toHaveLength(0);
     expect(rodent.container.querySelectorAll('.station-pulse')).toHaveLength(0);
+  });
+});
+
+describe('StationMapCard — product pictures', () => {
+  const pinsOf = (program, variant) => render(<StationMapCard stationMap={{ ...STATION_MAP, program }} variant={variant} />).container;
+
+  it('draws termite and rodent stations as the product, on the report and on My Plan', () => {
+    for (const program of ['termite', 'rodent']) {
+      for (const variant of ['report', 'plan']) {
+        const container = pinsOf(program, variant);
+        expect(container.querySelectorAll(`[data-product-pin="${program}"] image`)).toHaveLength(2);
+        cleanup();
+      }
+    }
+  });
+
+  it('outlines each station in its status color, the same color and mark the legend shows', () => {
+    const container = pinsOf('rodent');
+    const outlines = [...container.querySelectorAll('[data-product-pin] polygon:nth-of-type(2)')].map((node) => node.getAttribute('stroke'));
+    expect(outlines).toEqual(['#10B981', '#DC2626']);
+    const legend = [...container.querySelectorAll('span[aria-hidden="true"]')].map((node) => node.style.background);
+    expect(legend).toEqual(['rgb(16, 185, 129)', 'rgb(220, 38, 38)']);
+    // An exception reads without color too; a checked station carries no mark.
+    expect([...container.querySelectorAll('[data-status-mark]')].map((node) => node.dataset.statusMark)).toEqual(['activity']);
+    expect([...container.querySelectorAll('[data-legend-mark]')].map((node) => node.dataset.legendMark)).toEqual(['activity']);
+  });
+
+  it('keeps the trap drawing for traps', () => {
+    const { container } = render(<StationMapCard stationMap={STATION_MAP} trapPins />);
+    expect(container.querySelectorAll('[data-product-pin]')).toHaveLength(0);
+    expect(container.querySelectorAll('.trap-pin')).toHaveLength(2);
   });
 });
 

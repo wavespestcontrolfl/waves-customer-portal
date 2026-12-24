@@ -35,7 +35,11 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
 
 const mockLock = vi.hoisted(() => ({ navigationBusy: false }));
 vi.mock("../../components/tech/TechNavigationLock", () => ({ useTechNavigationLock: () => mockLock }));
-vi.mock("./FieldNotices", () => ({ default: ({ hasScoreboard }) => <div data-scoreboard={hasScoreboard}>Field notices</div> }));
+vi.mock("./FieldNotices", () => ({ default: ({ hasScoreboard, today, onToday }) => (
+  <div data-scoreboard={hasScoreboard}>Field notices
+    <span data-testid="clock-stops">{today ? today.map(({ id }) => id).join(" ") || "none" : "not read"}</span>
+    <button onClick={() => onToday(null)}>Read failed</button>
+    <button onClick={() => onToday([{ id: "old-copy" }], 0)}>Older read lands</button></div>) }));
 vi.mock("./ReportArchivePanel", () => ({ default: () => <div>Past service reports workspace</div> }));
 
 vi.mock("../../components/protocols/ProtocolGlancePanel", () => ({
@@ -55,13 +59,22 @@ vi.mock("./NeighborhoodGateCodesPage", () => ({
   ),
 }));
 
+vi.mock("./TruckPage", () => ({
+  default: ({ renderHubHeader }) => (
+    <div>
+      {renderHubHeader({ secondarySections: [{ key: "ready", label: "Ready" }, { key: "stops", label: "Stops" }], secondaryAriaLabel: "Truck view" })}
+      <div>Truck workspace</div>
+    </div>
+  ),
+}));
+
 vi.mock("./DispatchBoardPage", () => ({
   default: () => <div>Dispatch board workspace</div>,
 }));
 
 vi.mock("./DispatchPageV2", () => ({
   ScheduleFollowUps: () => <div>Office follow-ups</div>,
-  default: ({ activeTab }) => <div>Dispatch workspace: {activeTab}</div>,
+  default: ({ activeTab, onToday }) => <><div>Dispatch workspace: {activeTab}</div><button onClick={() => onToday([{ id: "visit-1" }])}>Route read</button></>,
 }));
 
 vi.mock("./AutoDispatchPage", () => ({
@@ -112,6 +125,21 @@ function renderSchedule(entry = "/admin/dispatch") {
 }
 
 describe("AdminDispatchPage", () => {
+  it("gives the time clock today's stops from the route, and keeps them when a later read fails", async () => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
+    renderSchedule("/admin/dispatch?tab=schedule");
+    expect(await screen.findByTestId("clock-stops")).toHaveTextContent("not read");
+    fireEvent.click(screen.getByRole("button", { name: "Read failed" }));
+    expect(screen.getByTestId("clock-stops")).toHaveTextContent("none");
+    fireEvent.click(await screen.findByRole("button", { name: "Route read" }));
+    expect(screen.getByTestId("clock-stops")).toHaveTextContent("visit-1");
+    fireEvent.click(screen.getByRole("button", { name: "Read failed" }));
+    expect(screen.getByTestId("clock-stops")).toHaveTextContent("visit-1");
+    // A read that began before the route changed must not put the old copy back.
+    fireEvent.click(screen.getByRole("button", { name: "Older read lands" }));
+    expect(screen.getByTestId("clock-stops")).toHaveTextContent("visit-1");
+  });
+
   it.each(["follow-ups", "on-hold"])("opens %s separately from the calendar for admins", async (view) => {
     renderSchedule(`/admin/dispatch?tab=schedule&view=${view}`);
     expect(await screen.findByText("Office follow-ups")).toBeVisible();
@@ -232,6 +260,19 @@ describe("AdminDispatchPage", () => {
     expect(screen.getByRole("navigation", { name: "Gate codes view" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "+ New gate code" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
+  });
+
+  it.each(["admin", "technician"])("opens Truck as a Schedule tab under one header for %s, and leaves its truck and view behind", async (role) => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
+    renderSchedule("/admin/dispatch?tab=truck&tech=t1&view=stops");
+    expect(await screen.findByText("Truck workspace")).toBeInTheDocument();
+    expect(screen.getAllByRole("navigation", { name: "Schedule section" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Truck" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("navigation", { name: "Truck view" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Add / })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Protocols" }));
+    expect(await screen.findByText("Shared protocol library workspace")).toBeInTheDocument();
+    expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=protocols");
   });
 
   it("shows a technician what waits above Schedule, and holds the section while a reply is sending", async () => {

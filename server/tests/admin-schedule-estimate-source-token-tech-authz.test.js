@@ -159,18 +159,17 @@ beforeEach(() => {
 });
 
 describe('GET /:id/estimate-source — technician projection', () => {
-  test('a technician on their own visit gets service scope only — no bearer token, totals, line prices, or invoice IDs', async () => {
+  test('a technician on their own visit gets the estimate with its prices — no bearer token', async () => {
     const { status, body } = await get('/api/admin/schedule/svc-own/estimate-source');
     expect(status).toBe(200);
     expect(body.linked).toBe(true);
     expect(body.estimateId).toBe('est-1');
     expect(body.estimateToken).toBeUndefined();
-    expect(body.quotedTotal).toBeUndefined();
-    expect(body.monthlyTotal).toBeUndefined();
-    expect(body.annualTotal).toBeUndefined();
-    expect(body.onetimeTotal).toBeUndefined();
-    expect(body.deposit).toBeNull();
-    expect(body.payment).toBeNull();
+    expect(JSON.stringify(body)).not.toMatch(/tok_public_bearer/);
+    expect(body.monthlyTotal).toBe(89);
+    expect(body.quotedTotal).toBe(89);
+    expect(body.deposit).toEqual({ required: false, amount: 0 });
+    expect(body.payment).toEqual({ posture: 'none' });
   });
 
   test('control: an admin still receives estimateToken and financial totals', async () => {
@@ -184,11 +183,11 @@ describe('GET /:id/estimate-source — technician projection', () => {
 });
 
 describe('GET /:id/estimate-source?completion=1 — the finish form price review', () => {
-  test('a technician on their own visit gets the witness only — no bearer token, prices, tier or estimate lines', async () => {
+  test('a technician on their own visit gets the prices — no bearer token', async () => {
     const { status, body } = await get('/api/admin/schedule/svc-own/estimate-source?completion=1');
     expect(status).toBe(200);
-    expect(body.completionPricing).toEqual({ serviceId: 'svc-own', witness: 'b'.repeat(64), canApply: false, lines: [], pricesHidden: true });
-    expect(JSON.stringify(body)).not.toMatch(/tok_public_bearer|89|Gold|EST-2026/);
+    expect(body.completionPricing).toEqual({ ...mockFullReview, estimate: { ...mockFullReview.estimate, pdfUrl: null } });
+    expect(JSON.stringify(body)).not.toMatch(/tok_public_bearer/);
   });
 
   test('control: an admin still receives the whole review', async () => {

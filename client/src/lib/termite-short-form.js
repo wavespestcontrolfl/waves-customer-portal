@@ -7,10 +7,12 @@
 // paid AI call, and only what the tech plainly wrote is kept: a denied, doubtful
 // or unclear mention stays blank. Everything read is shown and can be tapped off.
 import shortForm from '../../../shared/termite-short-form.json';
-import { lookupPretreatProduct } from './termitePretreatRates';
+import methods from '../../../shared/termite-treatment-methods.json';
+import { lookupPretreatProduct, soilRunGallons } from './termitePretreatRates';
 import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
 import { termiteRecordFromVisit } from './typed-findings-rules';
+import { isCountedFipronil } from './taurus-yearly-limit';
 
 export const TERMITE_FINDINGS_TYPE = 'termite_treatment';
 export const isTermiteShortFormKey = (key) => Object.hasOwn(shortForm.serviceKeys, String(key || ''));
@@ -19,13 +21,29 @@ export const TERMITE_INSPECTION_TYPE = 'termite_inspection';
 // The work, as the tech taps it. `method` is the typed form's treatment_method,
 // `application` the way a product with no way of its own went down
 // (trench and rod is a soil treatment, as the termite protocol records it).
+// `soilRun` work treats soil along the foundation: feet, foundation and depth.
 export const WORK_CHOICES = [
-  { value: 'trench', label: 'Trench or rod', method: 'Trenching', application: 'soil_drench' },
-  { value: 'foam', label: 'Foam or drill', method: 'Foam / void injection', application: 'foam' },
+  { value: 'trench', label: 'Trench', method: 'Trenching', application: 'soil_drench', soilRun: true },
+  { value: 'rod', label: 'Rod', method: 'Rodding', application: 'soil_drench', soilRun: true },
+  // A liquid injected through drill holes is placed at spots, not foamed.
+  { value: 'drill', label: 'Drill', method: 'Drill-and-inject', application: 'spot_treatment' },
+  { value: 'foam', label: 'Foam', method: 'Foam / void injection', application: 'foam' },
   { value: 'spot', label: 'Spot treatment', method: 'Spot treatment', application: 'spot_treatment' },
   { value: 'wood', label: 'Wood treatment', method: 'Wood treatment', application: 'wood_spray' },
 ];
 const workOf = (value) => WORK_CHOICES.find((choice) => choice.value === value) || WORK_CHOICES[0];
+export const isSoilRun = (work) => !!workOf(work).soilRun;
+export const FOUNDATIONS = methods.FOUNDATION_TYPES.map((value) => ({ value, label: value }));
+
+/** The trench as dug: 6 × 6 in on a slab until the tech changes it. How the soil was opened, never the treatment depth. */
+export function trenchSize({ work, foundation, trenchWidth, trenchDepth }) {
+  if (work !== 'trench') return null;
+  const usual = foundation === FOUNDATIONS[0].value ? '6' : '';
+  return { width: trenchWidth ?? usual, depth: trenchDepth ?? usual };
+}
+
+/** The label's gallons for the feet and depth, or null until the foundation is picked too. */
+export const labelGallons = ({ work, feet, foundation, depth }) => (isSoilRun(work) && foundation ? soilRunGallons(Number(feet), Number(depth)) : null);
 
 // The termite protocol's products (server/config/protocols.json), shown as tiles.
 export const PROTOCOL_PRODUCTS = [
@@ -42,7 +60,8 @@ export const PROTOCOL_PRODUCTS = [
  */
 export function termiteProductKind(product) {
   const name = String(product?.name || '');
-  const rate = lookupPretreatProduct(name);
+  // A renamed Taurus, Navigator or Termidor SC is known by its EPA number: all three mix the same.
+  const rate = lookupPretreatProduct(name) || (isCountedFipronil(product) ? lookupPretreatProduct('Taurus SC') : null);
   if (rate?.kind === 'soil_liquid' && rate.concentrateOzPerGal) {
     return { kind: 'mix', ozPerGal: rate.concentrateOzPerGal, strength: `${Number(rate.concentrationPct)}%` };
   }
@@ -50,6 +69,16 @@ export function termiteProductKind(product) {
   // A ready-to-use foam goes on at the strength in the can, as the catalog lists it.
   if (/\bfoam\b/i.test(name)) return { kind: 'foam', strength: /\d*\.?\d+\s*%/.exec(String(product?.active_ingredient || ''))?.[0] || '' };
   return { kind: 'other', strength: '' };
+}
+
+// Taurus, Navigator and Termidor SC labels: 0.06% is the usual soil mix, the stronger two are for severe infestations, problem
+// soils or difficult construction (owner 2026-12-24). Spot, void, wood and foam work stays at 0.06%.
+export const SOIL_MIXES = [{ strength: '0.06%', ozPerGal: 0.8 }, { strength: '0.09%', ozPerGal: 1.2 }, { strength: '0.125%', ozPerGal: 1.6 }];
+export const hasSoilMixes = (row, work) => isSoilRun(work) && isCountedFipronil(row.product);
+/** The row at the soil strength the tech picked; any other work or product keeps its usual strength. */
+export function withSoilMix(row, work) {
+  const mix = hasSoilMixes(row, work) && SOIL_MIXES.find(({ strength }) => strength === row.soilStrength);
+  return mix ? { ...row, info: { ...row.info, ...mix } } : row;
 }
 
 const round2 = (value) => Math.round(value * 100) / 100;
@@ -66,15 +95,18 @@ export function rowAmount(row) {
 function rowApplication(row, work) {
   if (row.info.kind === 'foam') return 'foam';
   if (row.info.kind === 'wood') return 'wood_spray';
-  // A liquid injected through drill holes is placed at spots, not foamed.
   if (row.info.kind === 'mix' && work === 'foam') return 'spot_treatment';
   return workOf(work).application;
 }
 
-function treatmentMethod({ work, rows, heard }) {
-  if (work === 'trench' && heard.rodding) return 'Rodding';
-  if (work === 'foam' && rows.every((row) => row.info.kind === 'mix')) return 'Drill-and-inject';
-  return workOf(work).method;
+function soilFindings(visit) {
+  if (!isSoilRun(visit.work)) return {};
+  const size = trenchSize(visit);
+  return {
+    foundation_type: visit.foundation,
+    treatment_depth_ft: String(visit.depth),
+    ...(size?.width && size.depth ? { trench_size: `${size.width} in wide × ${size.depth} in deep` } : {}),
+  };
 }
 
 // "0.06%", or "0.06% (Termidor SC); 0.005% (Termidor Foam)" with several products.
@@ -84,18 +116,20 @@ function strengthText(rows) {
 }
 
 /** The typed termite_treatment record. Anything the tech did not say is left out. */
-export function termiteFindings({ work, rows, feet, notice, heard }) {
+export function termiteFindings(visit) {
+  const { work, rows, feet, notice, heard } = visit;
   const record = termiteRecordFromVisit({
     products: rows.map((row) => ({
       productId: row.productId, name: row.name, ...rowAmount(row),
       ...(row.info.kind === 'mix' ? { rateUnit: 'fl_oz/gal', carrierGallons: row.gallons, carrierGallonsManual: true } : {}),
     })),
     catalog: rows.map((row) => ({ id: row.productId, epa_reg_number: epaOf(row) })),
-    tracedFeet: work === 'trench' ? feet : null,
+    tracedFeet: isSoilRun(work) ? feet : null,
   });
   return {
     ...Object.fromEntries(Object.entries(record).map(([key, entry]) => [key, entry.value])),
-    treatment_method: treatmentMethod({ work, rows, heard }),
+    treatment_method: workOf(work).method,
+    ...soilFindings(visit),
     percent_solution: strengthText(rows),
     posted_notice: notice,
     ...(heard.termite ? { target_termite: heard.termite } : {}),
@@ -221,7 +255,7 @@ function termiteTypeIn(note, clauses) {
   return !mentioned && clauses.some((clause) => states(clause, PREVENTIVE)) ? UNKNOWN_TYPE : '';
 }
 
-/** `{ termite, evidence, areas, rodding }` as the note plainly states them; `off` holds what the tech tapped off. */
+/** `{ termite, evidence, areas }` as the note plainly states them; `off` holds what the tech tapped off. */
 export function readTermiteNote(note, off = new Set()) {
   const text = String(note || '');
   const clauses = sentencesOf(text).flatMap(clausesOf);
@@ -232,7 +266,6 @@ export function readTermiteNote(note, off = new Set()) {
     termite: off.has(termite) ? '' : termite,
     evidence: evidence.filter((name) => !off.has(name)),
     areas: namesStated(placeClauses(text, { did: TREATED, other: OBSERVED, areas: AREAS }), AREAS).filter((name) => !off.has(name)),
-    rodding: clauses.some((clause) => states(clause, /\brod(?:ded|ding)\b/i)) && !/\btrench/i.test(text),
   };
 }
 

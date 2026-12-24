@@ -13,9 +13,11 @@
  *      Dismiss 101563-284 / 279-3295 at 0.2755 fl oz/1,000, Dismiss NXT
  *      101563-315 / 279-3459 at 0.35 fl oz/1,000): 0.375 lb ai/acre/yr shared
  *      calendar-year turf cap across formulations.
- *   3. Snapshot 2.5TG (EPA 62719-175): 600 lb/acre = 13.774 lb / 1,000 sq ft
+ *   3. Snapshot 2.5TG (EPA 62719-175) + its generic Quali-Pro T/I 2.5 G (EPA 53883-435): 600 lb/acre = 13.774 lb / 1,000 sq ft
  *      over a rolling 365-day window across scheduled T&S, manual T&S, and
  *      area_addon_bed_pre_emergent applications.
+ *
+ *   4. A brand and its generic with the same active, strength and yearly label cap (samePairFamily below).
  *
  * And the yearly AMOUNT of the weed-spot products (Celsius WG; Certainty and Atticus Sertay together) over 365 days: the ounces
  * recorded on the lawn against the label's yearly maximum for that lawn's size. A weed spot is recorded in gallons with no area
@@ -106,7 +108,7 @@ const SULFENTRAZONE_FAMILY = {
 
 const SNAPSHOT_ROLLING_FAMILY = {
   key: 'snapshot_2_5tg',
-  label: 'Snapshot 2.5TG rolling 365-day mass',
+  label: 'Snapshot 2.5TG + Quali-Pro T/I rolling 365-day mass',
   capSummary: '13.77 lb/1,000 sq ft (600 lb/A in 365 days)',
   window: 'rolling365',
   turfOnly: false,
@@ -114,10 +116,10 @@ const SNAPSHOT_ROLLING_FAMILY = {
   members: [
     {
       key: 'snapshot',
-      epaRegs: ['62719-175'],
-      epaRe: epaTokenPattern(['62719-175']),
-      nameRe: /\bsnapshot\b/i,
-      sqlNamePattern: '\\ysnapshot\\y',
+      epaRegs: ['62719-175', '53883-435'],
+      epaRe: epaTokenPattern(['62719-175', '53883-435']),
+      nameRe: /\b(?:snapshot|quali-?pro\s*t\/i)\b/i,
+      sqlNamePattern: '\\y(?:snapshot|quali-?pro\\s*t/i)\\y',
       cap: SNAPSHOT_CAP_LB_PER_1000,
       unit: 'lb',
       useCatalogDefaultFallback: false,
@@ -125,6 +127,27 @@ const SNAPSHOT_ROLLING_FAMILY = {
     },
   ],
 };
+
+// A brand and its generic: same active, same strength, same yearly cap on both labels, so their doses add up.
+const samePairFamily = (key, label, { cap, unit, capSummary, window = 'calendar' }, epaRegs, names) => ({
+  key,
+  label,
+  capSummary,
+  window,
+  turfOnly: false,
+  readsServiceProducts: true,
+  members: [{
+    key, epaRegs, epaRe: epaTokenPattern(epaRegs), nameRe: new RegExp(`\\b(?:${names})\\b`, 'i'), sqlNamePattern: `\\y(?:${names})\\y`, cap, unit,
+    useCatalogDefaultFallback: true, fallbackRate: null,
+  }],
+});
+const GENERIC_PAIR_FAMILIES = [
+  samePairFamily('mesotrione_40', 'Tenacity + Torocity', { cap: 16 / 43.56, unit: 'fl_oz', capSummary: '16 fl oz/A a year' }, ['100-1267', '91234-75'], 'tenacity|torocity'),
+  samePairFamily('azoxystrobin_50_wdg', 'Heritage WDG + Azoxy 50WDG', { cap: 160 / 43.56, unit: 'oz', capSummary: '10 lb/A a year' }, ['100-1093', '89442-35'], 'heritage\\s*wdg|azoxy\\s*50\\s*wdg'),
+  samePairFamily('fludioxonil_sc', 'Medallion SC + Fludioxonil SC', { cap: 6, unit: 'fl_oz', capSummary: '6 fl oz/1,000 sq ft a year' }, ['100-1448', '42750-255'], 'medallion\\s*sc|fludioxonil\\s*sc'),
+  // SedgeHammer's label counts a 12-month period, Halo's a season.
+  samePairFamily('halosulfuron_75', 'SedgeHammer 75% + Halo 75WDG', { cap: (16 / 3) / 43.56, unit: 'oz', capSummary: '5 1/3 oz/A in 12 months', window: 'rolling365' }, ['81880-1', '89442-34'], 'halo\\s*75\\s*wdg|sedgehammer\\s*(?:halosulfuron-methyl\\s*)?75'),
+];
 
 // Caps in oz of product per 1,000 sq ft in 365 days. Celsius label: "7.4 oz (210 g) of product per acre (0.17 oz or 4.8 g of product
 // per 1,000 sq ft) per year (365 days)". Sulfosulfuron: 2.5 oz per acre, the figure config/lawn-v13-count-caps.js already carries.
@@ -140,7 +163,7 @@ const lawnAmountFamily = (key, cap, epaRegs, names) => ({
 const CELSIUS_AMOUNT_FAMILY = lawnAmountFamily('celsius_lawn_amount', 0.17, ['101563-141', '432-1507'], 'celsius\\s*wg');
 const SULFOSULFURON_AMOUNT_FAMILY = lawnAmountFamily('sulfosulfuron_lawn_amount', 0.0573, ['59639-226', '91234-120'], 'certainty|sertay');
 
-const FAMILIES = [TURF_BIFENTHRIN_FAMILY, SULFENTRAZONE_FAMILY, SNAPSHOT_ROLLING_FAMILY, CELSIUS_AMOUNT_FAMILY, SULFOSULFURON_AMOUNT_FAMILY];
+const FAMILIES = [TURF_BIFENTHRIN_FAMILY, SULFENTRAZONE_FAMILY, SNAPSHOT_ROLLING_FAMILY, ...GENERIC_PAIR_FAMILIES, CELSIUS_AMOUNT_FAMILY, SULFOSULFURON_AMOUNT_FAMILY];
 
 const NON_TURF_METHOD_RE = /\b(?:perimeter|crack|crevice|interior|dust|bait|mist|fog|trench|sub[- ]?slab|pre[- ]?slab|inject|injection|void|mound)\b/i;
 const TURF_CONTEXT_RE = /\b(?:lawn|turf|grass|sod|chinch|armyworm|army\s+worm|lawn\s+insect|fire\s+ant\s+yard)\b/i;

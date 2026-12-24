@@ -28,7 +28,7 @@ function Panel({ card }) {
 const show = (card) => render(<Panel card={card} />);
 const section = (title) => within(screen.getByRole("heading", { name: title }).closest("section"));
 const TAURUS = "1. Taurus", CROSSCHECK = "2. Crosscheck";
-const amount = (title, name) => section(title).getByText(name).nextSibling.textContent;
+const amount = (title, name) => section(title).getByText(name).closest("[data-line]").lastChild.textContent;
 const heading = () => screen.getAllByRole("heading").map((node) => node.textContent);
 
 describe("the pest mix sheet", () => {
@@ -41,24 +41,35 @@ describe("the pest mix sheet", () => {
     expect(first.getByText("Fill ½ gal once.")).toBeInTheDocument();
     expect(first.queryByText(/Rinse/)).toBeNull();
     expect(amount(TAURUS, "Taurus SC")).toBe("1⅛ tsp");
-    expect(first.queryByText("LESCO Crosscheck Plus")).toBeNull();
+    expect(first.queryByText("Crosscheck Plus")).toBeNull();
     expect(second.getByText("Rinse the tank or switch tanks.")).toBeInTheDocument();
     expect(second.getByText("Fill 1¾ gal once.")).toBeInTheDocument();
     expect(second.getByText(/6 ft band.*Trelona/)).toBeInTheDocument();
-    expect(amount(CROSSCHECK, "LESCO Crosscheck Plus")).toBe("1.05 fl oz");
-    expect(amount(CROSSCHECK, "LESCO 90/10 Nonionic Surfactant")).toBe("⅝ tsp");
+    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("1.05 fl oz");
+    expect(amount(CROSSCHECK, "90/10 Surfactant")).toBe("⅝ tsp");
     expect(second.queryByText("Taurus SC")).toBeNull();
     expect(second.queryByText("Atticus Antapex WSG")).toBeNull();
     expect(screen.queryByText("Full cards")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Limits, labels/ }));
-    expect(screen.getByText("Full cards")).toBeInTheDocument();
+  });
+
+  it("mixes Crosscheck weaker for a sprayer over the label, says why, and Waves AI and the close-out get the same amount", () => {
+    const pestBand = { status: "tested", galPer1000: 2, crosscheckPerGal: 0.5, lowered: true, note: "Crosscheck is mixed weaker." };
+    const mixRates = HOUSE.map((row) => (row.epa === "10404-120" ? { ...row, perGallon: { ...row.perGallon, amount: 0.5 } } : row));
+    show(cardWith({ mixRates, pestSizing: { linearFtPerimeter: 220, pestBand, taurusYearly: { eligible: true } } }));
+    expect(section(CROSSCHECK).getByText("Fill 2½ gal once.")).toBeInTheDocument();
+    expect(section(CROSSCHECK).getByText("Crosscheck is mixed weaker.")).toBeInTheDocument();
+    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("1.25 fl oz");
+    expect(section(TAURUS).queryByText(/mixed weaker/)).toBeNull();
+    expect(screen.getByText(/"sprayer":"Crosscheck is mixed weaker."/)).toBeInTheDocument();
+    const row = { productId: "x", name: "LESCO Crosscheck Plus" };
+    expect(pestTankPatches([row], 220, pestBand).x).toMatchObject({ totalAmount: "1.25", rateInput: "0.5", plannedGallons: 2.5 });
   });
 
   it("splits a bigger home into fills, never a double dose in one tank", () => {
     show(cardWith({ pestSizing: { linearFtPerimeter: 500, taurusYearly: { eligible: true } } }));
     expect(section(TAURUS).getByText("Fill 1½ gal once.")).toBeInTheDocument();
     expect(section(CROSSCHECK).getByText("Fill 4 gal, then ½ gal.")).toBeInTheDocument();
-    expect(amount(CROSSCHECK, "LESCO Crosscheck Plus")).toBe("2.5 fl oz");
+    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("2.5 fl oz");
     expect(section(CROSSCHECK).getByText("then 1⅞ tsp")).toBeInTheDocument();
     fireEvent.click(section(TAURUS).getByRole("button", { name: "300 ft" }));
     expect(section(CROSSCHECK).getByText("Fill 2½ gal once.")).toBeInTheDocument();
@@ -93,7 +104,7 @@ describe("the pest mix sheet", () => {
     const tick = { name: "Tick Treatment", serviceKey: "tick", procedure: { mixRates: rowsOf(4) } };
     show(cardWith({ addons: [tick] }));
     expect(section("Added services").getByText(/4 fl oz in 4 gal/)).toBeInTheDocument();
-    expect(amount(CROSSCHECK, "LESCO Crosscheck Plus")).toBe("1.05 fl oz");
+    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("1.05 fl oz");
   });
 
   it("shows a tank product's warning beside its amount", () => {

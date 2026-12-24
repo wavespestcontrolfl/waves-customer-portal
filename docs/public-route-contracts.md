@@ -227,6 +227,15 @@ Settings audit customer-report hardening (owner-approved 2026-12-21, ungated):
   and stale calculated `trend` / `trendDelta` / `summary` are withheld (`null`)
   so the report never contradicts the overridden score. Manual override PUT
   refuses blank/null/non-numeric values with 400 (never coercing blank to 0).
+- **A visit the customer declined (`/api/reports/:token/data`, `/ask` + PDF, ungated,
+  2026-12-24):** when `visitOutcome` is `customer_declined`, every typed card
+  (primary and companion) returns the "Service was not completed today." result
+  (the technician's reviewed report text, when there is one, stays as its body),
+  `findings: []` and a `null` activity gauge and trend; `termiteReportV2` is
+  absent; the closing event in `visitTimeline` and `workflowEvents` reads "Visit
+  ended"; no live narrative is written over `summary`; and `/ask` answers
+  about findings, results, next steps or the visit itself say the service was not
+  completed. The stored record is unchanged.
 - **Service Coverage map privacy & internal notes (`/api/reports/:token/data` + PDF):**
   `technicianNote` and `internalDescription` are always `null` and
   `showTechnicianNoteToCustomer` is always `false` (owner ruling 2026-07-16);
@@ -303,7 +312,17 @@ key are byte-identical to before.
 `server/services/service-report/reservice-asks-report.js` is the pure builder.
 Shape: `{ version: 1, title: 'Your re-service', lane, summary, told: [{ label,
 words, quoted }], did: [{ chip, subject, line }], products: [{ name, where, how
-}], expectation, stillSeeing }`.
+}], expectation, stillSeeing }`, plus, on a pest re-service only (owner
+2026-12-24), `headline`, `items: [{ label, words, line, why: { title, text } |
+null }]` and `expectationSteps: [{ when, text }]`
+(`reservice-lead-items.js`). `items` holds the same shown items with the same
+screened words; when present, the live page and the PDF draw it in place of the
+four cards. `line` names a pest, and `why` cites the EPA label, only when the
+reviewed label facts (`config/report-product-copy.js`) cover the pest the
+customer named; `why` is reviewed text (`config/reservice-why-copy.js`), and is
+`null` while `GATE_REPORT_PRODUCT_COPY` is off or no reviewed text fits.
+`expectationSteps` is dated from the service date and is empty when no shown
+item was treated.
 - Which items: an item shows only with a technician answer that is not
   `hidden`, and only when `officeOnlyReason`
   (`server/services/reservice-office-only.js`: a health complaint after a
@@ -348,7 +367,7 @@ words, quoted }], did: [{ chip, subject, line }], products: [{ name, where, how
 - `expectation`: the copy block's expectation line, or `null`. `stillSeeing`:
   the card's topic rule and the same `/?tab=schedule` button rule (live view
   only, `reserviceEligible === true`; no token or new route).
-The PDF prints the four cards (no button). Its cache key part `-ras1` (`-ras1p`
+The PDF prints the four cards (no button). Its cache key part `-ras2` (`-ras2p`
 with `GATE_REPORT_PRODUCT_COPY` on) takes the card's `-rcd1` place, and stands
 alone when the copy block is `null`; the render fence
 (`reserviceCardRenderFence`) appends `|asks:0` / `|asks:1` only while the gate
@@ -3265,7 +3284,7 @@ add-on carry, beside the existing fields: `addOnKey`, `catalogServiceKey` (`area
 (`server/services/estimate-one-time-copy.json`, `area_addon_*`); the row has no `applications`, `perApplication` or
 `maxPerYear` (one application per estimate; the yearly limit is stated by the catalog payload, below). The engine's `onSiteMinutes` is internal and stripped from the public rows
 (`sanitizePublicOneTimeBreakdown`). Several add-ons on one estimate are ONE visit: the `copy` visit bullet reads "Priced as its own visit" on the add-on that carries the drive, "Done on the same visit as your other add-on treatments" on the others of an own visit, and "Priced for the same visit as your other booked service" when the group rides a service; a row stored before `carriesVisitDrive` existed keeps "Priced as its own visit". An add-on row never unlocks a service-details packet
-(`GET/POST /:token/service-details/...`): the lawn guide still needs a recurring lawn line or a listed one-time lawn row.
+(`GET /:token/service-details/...`): the lawn guide still needs a recurring lawn line or a listed one-time lawn row.
 
 **Area add-on yearly limits (`GATE_AREA_ADDONS` on; owner ruling 2026-10-08, add-on-only).** The applications of an add-on's product at the property in any 12 months, program applications and add-on visits already booked and not done included, are limited per add-on (`AREA_ADDONS.items`: Snapshot 4 in 12 months and 60 days apart, Arena 2 and 56 days apart, Topchoice 1, Acelepryn 1, Roundup QuikPro SC 2, web sweep none). The limit only ever holds the ADD-ON; a program visit is never blocked. Three public effects, none of them for an estimate with no add-on:
 - A stored add-on row whose limit was reached when it was quoted is an unpriced custom-quote row in `pricing.oneTimeBreakdown` / `quoteRequiredItems` (the estimator's save only), with `customQuoteReason` `area_addon_yearly_limit_reached` (or `area_addon_history_unavailable` when the history could not be read) and a `detail` naming the last application date and the next allowed day. The customer page reads the reason as "This treatment was applied at your property too recently to repeat — Waves will confirm what can be scheduled and the price before it’s finalized." The dates are the property's own treatment history, shown to the person who holds the estimate link.
@@ -5198,6 +5217,8 @@ Lead call/text follow-up (owner 2026-10-24; always on): on `POST /api/webhooks/t
 
 `GATE_STAFF_FORWARD_INTERNAL_CALLER_ID` (dark, strict `'true'`, read at call time via `staffForwardInternalCallerIdLive()`; owner 2026-12-07 "ok do both"): on `POST /api/webhooks/twilio/voice`, `/conference-enter`, `/relay-complete`, and `/call-complete?stage=tech_line`, every staff-forwarding `<Dial>` (`appendStaffRingDial`) sets `callerId` to the dedicated non-customer-facing `INTERNAL_ALERT_CALLER_ID` (`TWILIO_NUMBERS.internalAlertLine()`, validated with `isValidNanpNumber`, never substituting customer-facing `mainLine` 5749), conference `placeStaffLegs` places every staff leg with `from` set to that number (falling back to `callerFrom`/`callToken` then `wavesLine` only on Twilio From-number refusals `21210`/`21212`; never retrying `429` throttling or ambiguous 5xx/network errors, and marking ambiguous outcomes so `/conference-enter` enters the conference with its no-answer backstop rather than double-ringing via classic `<Dial>`), and warm-transfer `placeTransferCall` uses it as `from` (falling back to dialed `to_phone` only on `21210`/`21212`). A `POST /api/webhooks/twilio/voice` call whose `To` equals that dedicated internal line is intercepted before call logging by `rejectInternalForwardCallback`, persisted in `inbound_webhook_events` (`channel: 'voice_internal'`), and answered with a short informational `<Say>` + `<Hangup/>`, and its subsequent inbound `POST /api/webhooks/twilio/call-status` callback is acked `200` by `skipInternalForwardCallbackStatus` before the missing-row fallback (no `call_log` row, no customer touchpoint, no ring loop), preserving each CallSid's routing decision across server restarts and mid-call gate flips/rollbacks. When `INTERNAL_ALERT_CALLER_ID` is unset, invalid NANP, or matches any registered/main line, the resolver logs an error and omits the override so each path fails open to its pre-existing gate-off caller ID behavior (`<Dial>` caller passthrough, conference `callerFrom + callToken` else dialed `wavesLine`, warm-transfer dialed `to_phone`). Off = byte-identical TwiML and REST calls.
 
+Settings gate switch (staff-only, not public): `POST /api/admin/settings/gates/:name/preview` and `/commit` (owner login) still change any gate the page lists as switchable, `GATE_IB_*` included. They share `set_railway_gate` with the Intelligence Bar and pass it `fromSettings`; without that option the tool refuses every `GATE_IB_*` gate with `by_owner_rule` (owner 2026-12-24). No public or token route changes.
+
 Staff call-ring pause (`staff_call_ring` `system_settings` row; always on, `$0/mo`, owner 2026-12-15): `GET`/`PUT /api/admin/settings/call-routing/staff-ring` (admin-only, advisory-locked) pauses individual phones from `WAVES_FALLBACK_FORWARD_NUMBERS` while requiring at least one phone to remain active (HTTP 400 on last-active pause; runtime fail-open to full env list if a stale row pauses every configured phone, and stored numbers outside the configured list are ignored). On `POST /api/webhooks/twilio/voice`, `/conference-enter`, `/relay-complete`, and `/call-complete?stage=tech_line`, `getActiveForwardNumbers` reads `staff_call_ring` fresh from Postgres (1 s timeout, falling back to last-known paused list on warm DB error or full env list on cold-start error) so changes take effect immediately across processes while staff identity / CSR attribution stays on the full env list. On `POST /api/webhooks/twilio/sms` (`ringForCallReply` / `lead-call-reply-ring.js`), paused staff are skipped using the same effective pause list (never bypassing Virginia's gate, weekday 8–5 ET hours, or booked-callback boundary; when no eligible staff phone can ring on an immediate CALL reply, raises a daily-deduped admin bell with zero customer SMS and inserts no `call_log` row so the 24-hour ring allowance stays intact if staff resume later; when a Virginia cascade skips a paused Adam, competing-call and TEXT-switch suppression still run under the phone advisory lock). Booked callbacks (`lead-callback-scheduler.js`) still raise the owner's 15-minute reminder bell (noting that incoming call ring is paused) while suppressing the 15-minute customer reminder SMS and deferring the booked ring for retry or explicit `needs_owner` handoff if late.
 
 `GATE_CALL_WARM_TRANSFER` (dark; owner 2026-11-16 "ok build all", live-call suite part 6; needs `GATE_CALL_CONFERENCE_PATH`, `GATE_CALL_HOLD` and `CALL_TRANSFER_TO`): five Twilio-signed routes next to the conference routes, all with `parent=<CallSid>` (a bad or missing `parent` or `n` answers `<Hangup/>`, or 200 for the status route). `POST /conference-staff-menu-choice` Digits 2 starts the transfer when it is offered. `POST /conference-transfer-wait?parent=…[&first=1]` is the staff loop while it rings: a 5 s `<Gather numDigits="1">` whose action is `/conference-staff-menu-choice?parent=…&wait=1` (1 cancels and returns; with `wait=1` any key other than 1 or 2 goes back to this loop, never to the hold menu), saying "Calling now. Press 1 to go back to the caller." on `first=1`, then `<Redirect>` to itself; when taken it says "Your call is transferred. Stay on to introduce the caller, or hang up." and joins the room as `staff-2` (no star, no action); when unanswered it says "No answer." and returns the caller as a press 1 does. `POST /conference-transfer-answer?parent=…&n=<n>` is the url of the REST call to `CALL_TRANSFER_TO`: a `<Gather numDigits="1" timeout="8">` with "<name> is transferring a caller. Press 1 to take the call." (twice; "A team member" when the number is not a mapped CSR), else "The transfer ended. Goodbye." or "The caller hung up.". `POST /conference-transfer-accept?parent=…&n=<n>` Digits 1: "Connecting." and the staff `<Dial><Conference>` (his leg becomes the winning leg), or the voicemail goodbye, "The caller hung up.", "The transfer ended. Goodbye." An unhold not confirmed in time answers "One moment.", a 1 s `<Pause>` and a `<Redirect>` to the same route with `&retry=1` (a fetch with no Digits that settles again), never a hang-up: his leg is already the winning leg, so its end would end the room. A closed call ends the loop with "The caller hung up.". After he took the call, any other staff leg that returns (a key on the transfer wait or the menu) joins as a second staff (`participantLabel="staff-2"`, no star, no action), also during a later hold of his: the hold's decision point reads the call's stored winner under its lock, so a press 1 or 2 from that leg neither returns nor transfers his hold, a late or redelivered `/conference-staff-left` from its old `<Dial>` starts no hold (it joins as `staff-2`), and the menu route never gives that leg the hold menu. The roles never depend on the gate: turning it off only stops new transfers. `POST /conference-transfer-status?parent=…&n=<n>` (statusCallback, terminal statuses only, answers 200 either way): an end without a press 1 fails the transfer, and the end of the winning leg after a press 1 ends the room as `/conference-staff-status` does. Gate off = none of these is reached and the hold menu is byte-identical.
@@ -5373,9 +5394,10 @@ guarded promote fences (state + case_version), or letting the sweep make
 its own eligibility judgments is a P0),
 `/api/bouncie` + `/api/webhooks/bouncie` (a `trip-end` also makes
 `server/services/spoken-alerts.js` write one `spoken_alerts` row: what Waves
-would say in the technician's glasses, nothing spoken or sent; the row holds
-ids, short codes and the count `dropped` only, and a failure there is logged
-by code or class and never changes the response), `/api/webhooks/sendgrid`,
+says in the technician's glasses; the row holds ids, short codes and the count
+`dropped` only; a technician who turned speech on gets it as one quiet push to
+their own Waves Admin iPhone, nobody else and never a customer; a failure there
+is logged by code or class and never changes the response), `/api/webhooks/sendgrid`,
 `/api/webhooks/resend` (Svix-signed), `/api/webhooks/lead`
 (+ `POST /api/leads`, an alias accepting the same pair with identical
 semantics; both also accept an OPTIONAL `timeline` — the visitor's own
@@ -5766,7 +5788,8 @@ a rate-review notice not stamped delivered (a draft, a send in flight,
 or a send whose outcome is uncertain) is a generic 404, never counted
 or flipped to viewed),
 `/api/public/products` (read-only export; returns only active +
-customer_visibility=public + content_status=approved_for_public products;
+customer_visibility=public + content_status=approved_for_public products,
+never a restricted_use one;
 excludes pricing, vendor, SKU, dilution, MOA, inventory fields),
 `/api/service-outlines/:token` (approved/sent/viewed packets only,
 43-char base64url token format gate, 60 req/min read limit, 120 req/min
@@ -5936,8 +5959,7 @@ is a one-time lawn row (`one_time_lawn`, `plugging`, `dethatching`,
 data fails closed), and that estimate gets the ONE-TIME variant of the guide
 (no visit count, re-service, or recurring-program content). An estimate with
 BOTH a recurring lawn line and a one-time lawn row serves the recurring guide
-unless the request carries the one-time card's hint (`?scope=one_time` on the
-GET, `scope: 'one_time'` in the send body; the texted link keeps it) — the
+unless the request carries the one-time card's hint (`?scope=one_time`) — the
 hint only picks the variant when a one-time lawn row is present and never
 widens membership; specialty service guides (`bora_care`, `termite_trenching`,
 `pre_slab_termiticide`, `commercial_proposal`, `termite_foam`, `rodent`,
@@ -5946,8 +5968,7 @@ likewise unlock strictly for quotes carrying matching priced rows or an enabled
 commercial proposal (`wdo_inspection` and `palm_injection` stay 404/excluded),
 and the Bermuda-removal sections render only when
 the estimate carries the bermudaSuppression add-on with
-GATE_BERMUDA_SUPPRESSION on. The same membership rule gates
-`POST /api/estimates/:token/service-details/send` (404 `{ error: 'Estimate not found' }` when the gate is off, identical to a live unknown token, answered by `darkEstimateRoutePreGuard` before the global `/api/` limiter and this route's limiter);
+GATE_BERMUDA_SUPPRESSION on;
 60 req/min limit, `no-store`/`no-referrer` headers; non-blocking `audit_log`
 write (`action: 'estimate.service_details_pdf_opened'`, gated on
 `shouldCountView(req, clientIp(req), estimate)`, no response changes); the PDF contains the
@@ -6010,39 +6031,6 @@ with `Cache-Control: private, max-age=3600`, `Referrer-Policy: no-referrer`,
 cross-origin` (helmet defaults to same-origin, which would block the <img>
 when the SPA is built against a separate API origin via VITE_API_URL).
 Admin-only surfaces keep their direct URLs).
-`/api/estimates/:token/service-details/send` (write; emails or texts that
-same packet to the contact info ALREADY ON the estimate — the destination
-is NEVER caller-supplied (body carries only `service` + `channel`, plus
-the optional one-time lawn hint `scope: 'one_time'`, which only picks the
-lawn guide's one-time variant as described on the GET above), so
-the token cannot be used to spray documents at arbitrary addresses; same
-gate-404 + token format gate + customer-viewable + service-on-estimate
-checks as the GET, 6 req/hour limit, email sends idempotent per
-estimate+service+day (the lawn guide's one-time variant is its own packet:
-its idempotency key and SMS dedup claim carry a `:one_time` suffix and its
-texted link keeps `?scope=one_time`; every other guide keeps one key), suppression-blocked addresses return 409 with no
-send, generic errors — no PII in responses or logs; while
-GATE_SEND_REQUIRES_SERVER_PRICING is on, a row or group link that fails
-the engine-pricing-authority verdict (#3750) answers the same generic 404
-before either provider path — and, with the gate on or off, so does a row
-whose stored estimate-tool price the 2026-09-26 lookup guards refuse
-(legacy autofill hold, #4941: `rowHeldForLegacyAutofillPrice`; gate off it
-judges the row alone, read-free — its group siblings are judged only while
-the gate is on); both provider paths re-read the row and repeat
-the customer-viewable + call-side-hold check as the LAST step before the
-SendGrid/Twilio handoff, so a clarify hold or archive that lands during the
-PDF render withholds the packet with the same generic 404 and releases the
-SMS dedup claim so a later legitimate retap can send; every success or
-deduplicated response on either channel rechecks the annual guard
-(server/services/estimate-annual-guard.js) through one shared helper
-(withheldOr) before answering — the fresh-dispatch success, the in-process
-and cross-restart SMS dedup hits, the cross-process claim-loser's dedup
-hit, and the email per-day idempotency dedup all funnel through it, so a
-changed or never-delivered annual offer can never surface through a
-shortcut that skips the check — mapping a blocked verdict to the same
-generic 404, with the SMS dedup claim stamped/released exactly like the
-customer-viewable/call-side-hold case; the only request-shape addition
-is the optional `scope` hint above).
 `/api/estimates/:token/bond` (PUT; customer bond-term switcher on the
 estimate page — same contract family as the service-preferences toggles.
 Token IS the auth: slug-or-64-hex format gate rejects malformed probes
@@ -6470,7 +6458,7 @@ texted the link-holder about, and is never accepted as identity or pricing
 authority on any money path. The quiz hand-off's attach token (purpose
 `lead-attach`, see the property lookup above) is not a prefill token: this
 route answers it with the same 404, so it can never read a lead back).
-`/api/public/quote/calculate` (+ `/api/public/quote/upsell`) (write; public
+`/api/public/quote/calculate` (write; public
 instant estimate via the pricing engine — no auth, no token, 10 req/hour rate
 limit. Persists a quote/lead and may text the quote via a Twilio short-link;
 returns pricing and eligible booking handoffs. Optional `websiteFlow: true`
@@ -6513,9 +6501,7 @@ that lead passes the hand-off's rule: open, not deleted, not commercial
 ownership UPDATE). A refused lead matches zero rows, like a wrong id, and
 the run files its own `quote_wizard` lead. The run's later customer link
 (`customer_id`) repeats the rule, so a web-form lead the office converted
-or closed mid-request keeps its customer. `/upsell` never writes a
-web-form lead (its read excludes the type and answers 404): no page of the
-hand-off calls it. A `leadId` of any other lead type is held to its own
+or closed mid-request keeps its customer. A `leadId` of any other lead type is held to its own
 route's conditions only.
 Optional `heard_about` / `heard_about_prompt` (owner-approved 2026-10-30,
 "count customers from AI"): the wizard's self-reported "How did you hear
@@ -6943,8 +6929,7 @@ drops its own lead-stage `ad_service_attribution` row and the root's row
 is rebuilt when missing. Label ONLY: the route never selects, updates or
 reads the original for anything but re-validating the chosen target; the
 marker grants no access (a typed contact is not ownership evidence), the
-draft estimate stays mirrored to the run's own row, and `/upsell` reaches
-only the authenticated lead's draft. Resolving a repeat to its root at
+draft estimate stays mirrored to the run's own row. Resolving a repeat to its root at
 estimate acceptance / self-booking is PR B′ (services, not this route).
 Rollback: revert the PR — rows already labelled keep their marker.
 
@@ -7754,8 +7739,10 @@ from the fresh engine run), the count already stamped in the frozen/cached
 bundle is reused — only the stamper writes this field, so a stamped value
 is trusted. Display-only:
 drives one extra customer-facing inclusion bullet ("Includes care for your
-N palms — seasonal palm nutrition and root-zone treatment when needed", singular
-for 1) and has no effect on any price, fee, line item, or booking/acceptance
+N palms — slow-release palm fertilizer, plus insect treatment when needed", singular
+for 1; the printed estimate lists the same line under its Tree & Shrub inclusions,
+and the "Trees/Shrubs" fact in `intelligence.metrics` names the same count, "3 trees,
+4 palms, Moderate shrubs") and has no effect on any price, fee, line item, or booking/acceptance
 math anywhere in the contract. The legacy server-rendered estimate page
 (`use_v2_view=false` / the GrowthBook control arm) shows the identical
 sentence on its own Tree & Shrub service-price card, resolved through the
@@ -11671,6 +11658,7 @@ Dynamic Sales Commission Ladder & 4-Layer Cancellation Ledger (`GATE_DYNAMIC_SAL
 Lean Scoreboard v3 UI, Daily Rings, Weekly Pace & Parked Recaps (`GATE_TECH_REWARDS_SCOREBOARD`, owner 2026-12-18 `"ok do your picks"`, `server/services/tech-scoreboard-v3-daily.js`, `server/services/tech-scoreboard-v3-notifications.js`, `server/services/tech-scorecard-v2-scoreboard.js`, `client/src/components/techRewards/TechLeanScoreboardCards.jsx`, `client/src/components/techRewards/Scoreboard.jsx`, `client/src/pages/tech/TechFieldHome.jsx`):
 - Staff-only `GET /api/tech/rewards-scoreboard` (dark behind `GATE_TECH_REWARDS_SCOREBOARD`, own-numbers-only) and `GET /api/admin/tech-rewards-scoreboard/:technicianId` (admin-only preview) add read-only `scoreboard.leanV3`: `dailyRings` (3 daily rings pausing at clock-out per `29 CFR §785.11–.13`, exempting day-of customer/office cancels), `weeklyPace` (4-shift stable bar with plan-count price privacy — zero per-stop or revenue dollar figures), `salesLadder` (rolling 90-day `10/13/16/20%` snapshot + `80+` quality gate), and `fridayPay` (latest finalized paycheck + own sold-plan commission proof with zero customer PII). Parked Thu/Fri staff recaps run only while `GATE_TECH_REWARDS_SCOREBOARD='true'`, strictly while clocked in and parked (suppressed while `en_route` or off-clock), capped at 2 pushes/day via advisory-locked `tech_notifications`. No public routes added or modified.
 - Staff-only additions to the same routers (owner 2026-12-22): `scoreboard.game` (current month only: level, points, weekly challenge, perks; points never reach payroll), `POST /api/tech/rewards-scoreboard/challenge` and `POST /api/tech/rewards-scoreboard/perks/:perkId/seen` (same gate, own rows only), and `POST /api/admin/tech-rewards-scoreboard/:technicianId/perks` (full-access admin only). No public routes added or modified.
+- Staff-only additions to the admin router (owner 2026-12-23): `GET /api/admin/tech-rewards-scoreboard/sales-check` (admin) and `POST /api/admin/tech-rewards-scoreboard/sales-check/:estimateId` (full-access admin; previews and rolls back unless `apply` is true). `GET /api/admin/tech-rewards-scoreboard/ladder-start` (admin) and `PUT /api/admin/tech-rewards-scoreboard/ladder-start` (full-access admin; saves the sales ladder's start date and written notice, never the gate). No public routes added or modified.
 
 Closeout unsigned-agreement signing-link fallback (`GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL`, owner 2026-12-18 `"both"`, `server/config/feature-gates.js`, `server/services/closeout-pending-agreement.js`, `server/routes/reports-public.js`, `server/services/service-report/email-delivery.js`, `server/services/invoice-email.js`, `client/src/components/report/panels/PendingAgreementBanner.jsx`, `client/src/pages/ReportViewPage.jsx`):
 - `GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL` (`closeoutUnsignedAgreementEmailLive()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default, `$0/mo`, owner-flip only):
@@ -11714,15 +11702,16 @@ Email-first third-party contract sending (`GATE_CONTRACT_THIRD_PARTY_SEND`, owne
 Spoken Intelligence Bar commands, short path (`GATE_IB_VOICE_FAST`, owner "yes" 2026-12-21, ships DARK by default; each command is a paid model call under 1 cent, inside a `$25/mo` limit the server checks first; `server/config/feature-gates.js`, `server/routes/admin-intelligence-bar.js`, `server/services/intelligence-bar/voice-fast.js`): admin only. `POST /api/admin/intelligence-bar/query` may answer a spoken command with a confirm card or one question, and then adds `voiceFast: true` to its response. No public route is added or modified, and no public response reads this gate.
 
 Message office, technician questions to the owner (`GATE_OFFICE_CHAT`, owner 2026-12-22, ships DARK by default, migration `20261222060000_staff_chat_messages.js`; `server/config/feature-gates.js`, `server/index.js`, `server/routes/tech-office-chat.js`, `server/routes/admin-staff-chat.js`):
-- `GATE_OFFICE_CHAT` (`officeChatLive()` in `server/config/feature-gates.js`, strict `'true'`, owner-flip only): staff-only changes. No public or token route is added or changed, and nothing is sent to a customer. `/api/tech/office-chat` answers technician logins only, for their own questions; `/api/admin/staff-chat/*` answers owner logins only. While the gate is off, reads answer `enabled: false` and writes are refused. An owner reply names the question it is for (`replyToId`, column `reply_to_id`, migrations `20261222163000_staff_chat_reply_to.js` and `20261222164000_staff_chat_reply_to_backfill.js`). Read takes the ids on screen (`messageIds`) and Got it covers one answer, so a message that lands meanwhile is never marked by either.
+- `GATE_OFFICE_CHAT` (`officeChatLive()` in `server/config/feature-gates.js`, strict `'true'`, owner-flip only): staff-only changes. No public or token route is added or changed, and nothing is sent to a customer. `/api/tech/office-chat` answers technician logins only, for their own questions; `/api/admin/staff-chat/*` answers owner logins only. While the gate is off, reads answer `enabled: false` and writes are refused. An owner reply names the question it is for (`replyToId`, column `reply_to_id`, migrations `20261222163000_staff_chat_reply_to.js` and `20261222164000_staff_chat_reply_to_backfill.js`). Read takes the ids on screen (`messageIds`) and Got it covers one answer, so a message that lands meanwhile is never marked by either. The office can also write first (`POST /api/admin/staff-chat/threads/:technicianId/message`, owner logins only, to an active technician): that message names no question, so an open question stays open, and `/reply` still refuses an answer without one. `GET /threads` lists the active `technicians`, and `GET /threads/:technicianId` opens an active technician's empty thread with `technician.canMessage`.
 
 Photo assessment report text from Send report (`GATE_ASSESSMENT_ESTIMATE_PAGE`, owner 2026-12-20 `"go ahead and build"`, ships DARK by default, about `$0.0083` a text segment at 1 or 2 segments, under `$0.10/mo` at about four sends a month, data-only migration `20261220100000_assessment_report_link_sms_template.js`; `server/config/feature-gates.js`, `server/routes/admin-photo-assessments.js`, `server/services/assessment-report-text.js`, `server/services/messaging/validators/send-window.js`, `server/routes/admin-sms-templates.js`):
-- `GATE_ASSESSMENT_ESTIMATE_PAGE` (`assessmentEstimatePageLive()` in `server/config/feature-gates.js`, strict `'true'`, owner-flip customer-comms gate): admin-only changes. `POST /api/admin/photo-assessments/:type/:id/send-report` (guarded by `requireAdmin`) accepts `method` (`email` by default, `sms`, or `both`; anything else is `400`) and `phone`; a request that includes a text is refused `403 GATE_DARK` while off, before the report link is minted. Its response adds `channels: { email?, sms? }`, each `{ sent, blocked, uncertain, error }`; `success`, `sent`, `blocked`, `error`, `reportUrl` and `expiresAt` keep their meaning. `GET /api/admin/photo-assessments/:type/:id` adds `assessment.can_text_report`. The text is `sms_templates` row `assessment_report_link`, sent through `send-customer-message.js` (purpose `estimate_followup`, entry point `admin_assessment_report_send`, an operator send). Only an absent `email` or `phone` means the stored contact: one posted blank, null or not as text is `400`, and so is a posted `method` that is not one of the three strings. A saved number is texted as the linked customer only while it is the number on that customer's record; any other number is sent without that link, and is refused (`blocked`, opted out) when any customer who holds it, in any stored phone format, has texts turned off; the shared sender's stop list and its own checks still apply. A number typed at the send carries consent source `admin_assessment_report_send_staff_entered`. One assessment is texted to one number at most once a minute (`sms_send_claims`); a second request inside the minute reads `uncertain` (the first may have sent, be sending, or be unsure), with wording that says to check the conversation. The template must keep `Reply STOP to opt out.` (keep-list, `docs/sms-stop-line-policy.md`): the template editor refuses an edit that drops it, and a body without it is not sent. Off = the email-only send it was. No public routes added or modified: `GET /api/public/lawn-diagnostic/:token` and `GET /api/public/pest-identifier/:token` are unchanged.
+- `GATE_ASSESSMENT_ESTIMATE_PAGE` (`assessmentEstimatePageLive()` in `server/config/feature-gates.js`, strict `'true'`, owner-flip customer-comms gate): admin-only changes. `POST /api/admin/photo-assessments/:type/:id/send-report` (admin, or a technician for a customer on their own route, who may send only to the contact on file: any other `email` or `phone` is `400`, another customer's assessment is `404`; owner 2026-12-24) accepts `method` (`email` by default, `sms`, or `both`; anything else is `400`) and `phone`; a request that includes a text is refused `403 GATE_DARK` while off, before the report link is minted. Its response adds `channels: { email?, sms? }`, each `{ sent, blocked, uncertain, error }`; `success`, `sent`, `blocked`, `error`, `reportUrl` and `expiresAt` keep their meaning. `GET /api/admin/photo-assessments/:type/:id` adds `assessment.can_text_report`. The text is `sms_templates` row `assessment_report_link`, sent through `send-customer-message.js` (purpose `estimate_followup`, entry point `admin_assessment_report_send`, an operator send). Only an absent `email` or `phone` means the stored contact: one posted blank, null or not as text is `400`, and so is a posted `method` that is not one of the three strings. A saved number is texted as the linked customer only while it is the number on that customer's record; any other number is sent without that link, and is refused (`blocked`, opted out) when any customer who holds it, in any stored phone format, has texts turned off; the shared sender's stop list and its own checks still apply. A number typed at the send carries consent source `admin_assessment_report_send_staff_entered`. One assessment is texted to one number at most once a minute (`sms_send_claims`); a second request inside the minute reads `uncertain` (the first may have sent, be sending, or be unsure), with wording that says to check the conversation. The template must keep `Reply STOP to opt out.` (keep-list, `docs/sms-stop-line-policy.md`): the template editor refuses an edit that drops it, and a body without it is not sent. Off = the email-only send it was. No public routes added or modified: `GET /api/public/lawn-diagnostic/:token` and `GET /api/public/pest-identifier/:token` are unchanged.
 - Mode gate catalogue (`NON_TRUE_MODE_GATES` in `server/config/feature-gates.js`, read by staff Settings > Features and the Intelligence Bar gate tools): lists `GATE_CANCEL_AUTOFILL_SMS`, `GATE_CARD_ASK_RETURNING_ONETIME`, `GATE_FIELD_FINDING_ESTIMATE_PHOTOS` and `GATE_ONE_BREATH_CLOSEOUT` as mode gates, so staff screens no longer offer a plain on/off switch for them. How each gate is read, and every response that depends on it, is unchanged. No public routes added or modified.
 - `GATE_STAFF_REVIEW_TEXT` (`staffReviewTextLive()` in `server/config/feature-gates.js`, strict `'true'`, dark by default, owner-flip customer-comms gate): staff-only `/api/tech/review-text/*`; no public route or token changes. The texted link is the ordinary tokenized review link.
 - `GATE_WALKUP_LINK_TEXT` (`walkupLinkTextLive()` in `server/config/feature-gates.js`, strict `'true'`, dark by default, owner-flip customer-comms gate): staff-only `/api/tech/walkup-link-text`; no public route or token changes. The texted link is the public `/walkup/` website page with no technician id.
 - `GATE_TECH_QUICK_LINK_TEXTS` (`techQuickLinkTextsLive()` in `server/config/feature-gates.js`, strict `'true'`, dark by default, owner-flip customer-comms gate): staff-only changes, no public route or token changes. It decides whether a technician may make a customer's personal link for a text (`POST /api/admin/communications/{customer,reschedule,reservice,moving}-link`) and send it (`POST /api/admin/communications/sms`). Technicians reach those four link routes for customers on their own route only, and get links to the estimate, receipt, statement, contract and card request pages only as a text, never as a code (`server/services/tech-quick-links.js`). The links open the same public pages, with the same tokens and answers, as links the office makes.
 
+- `GATE_TECH_PRICE_CHANGES` (`techPriceChangesLive()` in `server/config/feature-gates.js`, strict `'true'`, dark by default, owner-flip because it changes what a customer is billed, owner 2026-12-23): staff-only, no public `/:token` route, body or token changes. `PUT /api/admin/schedule/:id/price` `{ price, was, reason }` (technician only, own open visit) answers `{ success, price }`; off, `404 { enabled: false }`. The day feed adds `techPriceChanges`. `POST /api/admin/schedule/:id/invoice` accepts a technician's `extraLineItems` with a `reason` (`422` without one); off, `403` as before. `GET /api/admin/schedule/:id/checkout-services` is the Add Service list for both roles (`{ services }`: name, category, price and duration, never costs or office notes); a technician gets it for a visit on their own route (`404` otherwise), `403` while the gate is off.
 - `GATE_TECH_BILLING` (`techBillingLive()` in `server/config/feature-gates.js`, strict `'true'`, dark by default, owner-flip because it records money, owner 2026-12-22): staff-only changes, no public `/:token` route, body or token changes. With it on, a technician whose `technicians.can_manage_billing` is true may call these admin-only routes for a customer on their own route (`server/services/tech-billing.js`, `404 { error: 'Not found' }` off the route, the usual `403` otherwise): `POST /api/admin/invoices/:id/{record-payment,void}`, `GET /api/admin/schedule/annual-prepay-{availability,preview}`, `POST /api/admin/schedule/:id/prepay-switch`, `GET .../prepay-switch/status`, `POST .../prepay-switch/undo` and `POST /api/admin/customers/:id/refund` (their answer carries only `id`, `status`, `refund_status`, `refund_amount` and `refund_issued_amount`; a payer's payment is `404`). `GET /api/admin/customers/:id` adds `payments` to their copy: the customer's own payments, no Stripe ids or metadata. Their copy of the invoice carries no pay token. The Tap to Pay routes the phone app calls (`POST /api/stripe/terminal/{handoff,validate-handoff,payment-intent}`) keep their requests, responses, single-use handoff and rate limit; that technician is additionally accepted for an invoice with no visit when an `annual_prepay_terms.prepay_invoice_id` points to it. The staff sign-in and `/api/admin/auth/me` user object adds `canManageBilling: true` for that technician only; the field is absent for everyone else.
 - `/api/admin/dashboard-ops/*` is admin only, with no gate (owner 2026-12-22): a technician login gets `403` on every route there.
 
@@ -11743,6 +11732,36 @@ Bait station map edited on a visit's Complete service sheet (owner 2026-12-23; `
 Office messages for a technician (`technicians.can_use_office_messages`, off for everyone, set on the Team tab, owner 2026-12-22, migration `20261222191000_technicians_can_use_office_messages.js`; `server/services/tech-messages.js`, `server/middleware/technician-scope.js`, `server/routes/ai-assistant.js`): staff routes only, no public `/:token` route, body or token changes. With it off a technician gets the same `403` as before. With it on:
 - `GET /api/ai/admin/calls` answers a technician without job applicant calls, the month's totals by lead source, or the call's provider and lead ids. An admin's answer is unchanged.
 - `PUT /api/ai/admin/escalations/:id` lets a technician send `status: "resolved"` only; any other change answers `403`, and a chat about a bill or payment answers `404`.
+
+Office-only 4x tree & shrub program (`four_x`, owner 2026-12-22; `server/services/pricing-engine/retired-sale-catalog.js`, `server/routes/estimate-public.js`, `server/routes/property-lookup-v2.js`): no new public or `/:token` route, body or token change. The public quote and the Intelligence Bar still refuse it, and `light` and any 4-visit row not marked `four_x` on every tier key stay retired (409, above).
+- `/api/estimates/:token/data` on an office 4x quote returns one `tree_shrub` frequency, key `four_x`, label "Quarterly (4 visits)", at the billed amount a visit (after the bundle or member discount). The accept path takes that key and books 4 quarterly visits, except when the customer reserves another service's slot first: as for a 6x bundle whose visit counts differ, the shrub visits are then left for the office to schedule. A 6x or 9x quote never lists `four_x`.
+- Staff only: `POST /api/admin/estimator/calculate-estimate` answers a technician who asks for `four_x` with 403 `{ error, code: 'TECH_OFFICE_ONLY_PROGRAM' }`, as the technician walk-up routes do.
+
+Spoken alerts in the glasses (owner 2026-12-21, `server/services/spoken-alert-push.js`): not public routes, listed because their router also serves the public VAPID key.
+- All staff-only (staff sign-in, technician or admin), and each reads and writes only the signed-in person's own setting and alerts: `GET /api/admin/push/spoken` (`{ available, on, today }`; `today` names customers, never a word of a text or a note), `PUT /api/admin/push/spoken` (`{ on }`, off until turned on), `POST /api/admin/push/spoken/receipts` (`{ receipts: [{ id, outcome, heard, seconds, appStarted }] }`, 50 at most, an unknown id, answer or item id is dropped) and `PUT /api/admin/push/spoken/:id/not-useful` (`{ notUseful }`, 404 for another person's alert).
+- `POST /api/admin/push/native-subscribe` also takes `speaks: true` from an app that can speak.
+
+Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown-alerts.js`): not a public route, listed because its router also serves the public VAPID key.
+- Staff-only `POST /api/admin/push/handled-alerts` (staff sign-in, technician or admin). Body `{ keys }`: the `alertKey` ids a Waves Admin iPhone still shows, 500 at most. Answers `{ handled }`: those of the signed-in person's own phones whose alert is read, done, dismissed or out of the feed. Unknown keys and another person's keys are left out, with no error.
+- `POST /api/admin/push/native-subscribe` also takes the optional `clearsAlerts: true` (Waves Admin 1.13 and later).
+
+**Intelligence Bar refund card (`GATE_IB_REFUND_PAYMENT`, owner 2026-12-24): no public route changes.** `POST /api/admin/customers/:id/refund` keeps its guard, body, responses and status codes; its handler is now a named function so the Intelligence Bar can run the same code in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar saved-card charge (`GATE_IB_CHARGE_SAVED_CARD`, owner 2026-12-24): no public route changes.** `POST /api/admin/invoices/:id/charge-card` keeps its guards, body, responses and status codes; its handler is now a named function so the Intelligence Bar can run the same code in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Customer GPS visit times and their switch removed (owner 2026-12-23): no public route changes.** The switch in `server/config/feature-gates.js` had one reader, `server/services/visit-gps-proof.js`, which no route or job called. Both are deleted. Truck GPS stays staff-only.
+
+**Intelligence Bar apply account credit (`GATE_IB_APPLY_CREDIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/invoices/:id/apply-credit` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same registered handler in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar change invoice amounts (`GATE_IB_INVOICE_AMOUNTS`, owner 2026-12-24): no public route changes.** `PUT /api/admin/invoices/:id` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same handler in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar payouts (`GATE_IB_PAYOUTS`, owner 2026-12-24): no public route changes.** `POST /api/admin/banking/payouts/standard` and `/instant` keep their guards, bodies, responses and status codes; the Intelligence Bar runs the same registered handlers in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar En route (`GATE_IB_EN_ROUTE`, owner 2026-12-24): no public route changes.** `PUT /api/admin/schedule/:id/status` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same registered handler in process for an admin. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar split a visit (`GATE_IB_SPLIT_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/visits/:visitId/split` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `splitChild` for an admin. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar complete a visit (`GATE_IB_COMPLETE_VISIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/dispatch/:serviceId/complete` keeps its guard, body, responses and status codes; the Intelligence Bar calls the same `completeScheduledService` for an admin. The new gate is read only by the Intelligence Bar.
 
 Note to the customer (owner 2026-12-24). GET `/api/estimates/:token/data` carries `estimate.customerNote`
 (string) when the estimate's note was written or edited in the estimate tool's customer note box

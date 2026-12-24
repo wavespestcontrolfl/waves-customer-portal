@@ -94,6 +94,29 @@ describe("App's existing admin aliases", () => {
     expect(Object.fromEntries(actual.searchParams)).toEqual({ tab: "recruiting", stage: "interview", application: "app-1" });
   });
 
+  it.each([
+    ["", { tab: "truck" }],
+    ["?tab=stops&tech=t1", { tab: "truck", view: "stops", tech: "t1" }],
+    ["?tab=ready", { tab: "truck" }],
+  ])("opens an old Truck link%s in Schedule, for a technician too", (search, expected) => {
+    const declaration = adminRoutes.match(/<Route path="truck" element=\{(.+?)\} \/>\n/);
+    const opening = parseExpression(declaration[1], { plugins: ["jsx"] }).openingElement;
+    expect(opening.name.name).toBe("AdminTabRedirect");
+    expect(isPathAdminOnly("/admin/truck")).toBe(false);
+    const literal = (node) => (node.type === "ArrayExpression" ? node.elements.map(literal) : node.value);
+    const props = Object.fromEntries(opening.attributes.map((a) => [a.name.name, a.value.value
+      ?? Object.fromEntries(a.value.expression.properties.map((p) => [p.key.name, literal(p.value)]))]));
+    render(<MemoryRouter initialEntries={[`/admin/truck${search}`]}>
+      <Routes>
+        <Route path="/admin/truck" element={<AdminTabRedirect {...props} />} />
+        <Route path="*" element={<Probe />} />
+      </Routes>
+    </MemoryRouter>);
+    const actual = new URL(screen.getByTestId("location").textContent, "https://fixture.invalid");
+    expect(actual.pathname).toBe("/admin/dispatch");
+    expect(Object.fromEntries(actual.searchParams)).toEqual(expected);
+  });
+
   it.each(retiredNavigateCases)("redirects retired %s bookmark cleanly with replace", (source, target) => {
     const declaration = adminRoutes.match(new RegExp(`<Route path="${source}" element=\\{([^\\n]+?)\\} />`));
     expect(declaration).not.toBeNull();

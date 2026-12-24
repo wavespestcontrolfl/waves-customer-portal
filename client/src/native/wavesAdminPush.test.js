@@ -44,6 +44,87 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
+describe('handled alerts leave the iPhone screen', () => {
+  const shown = (keys) => window.dispatchEvent(new CustomEvent('wavesadmin:shownalerts', { detail: { keys } }));
+  const start = (detail) => {
+    localStorage.setItem('waves_admin_token', 'staff-token');
+    const postMessage = installApp();
+    const cleanup = registerInAppPush();
+    answer({ token: TOKEN, environment: 'production', ...detail });
+    return { postMessage, cleanup };
+  };
+
+  it('takes down only what the server says is handled, and stops with the page', async () => {
+    vi.useFakeTimers();
+    adminFetch.mockImplementation(async () => ({ ok: true, status: 200, json: async () => ({ handled: ['k1'] }) }));
+    const { postMessage, cleanup } = start({ clearsAlerts: true });
+    const asks = () => postMessage.mock.calls.filter(([m]) => m.type === 'shownAlerts').length;
+    expect(asks()).toBe(1);
+    shown(['k1', 'k2']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(adminFetch).toHaveBeenCalledWith('/admin/push/native-subscribe', { method: 'POST', body: expect.objectContaining({ clearsAlerts: true }) });
+    expect(adminFetch).toHaveBeenCalledWith('/admin/push/handled-alerts', { method: 'POST', body: { keys: ['k1', 'k2'] } });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'clearAlerts', keys: ['k1'] });
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(asks()).toBe(2);
+    cleanup();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(asks()).toBe(2);
+  });
+
+  it('takes nothing down when the server cannot be reached, and never asks an older app', async () => {
+    adminFetch.mockImplementation(async (path) => { if (path.endsWith('handled-alerts')) throw new Error('offline'); return { ok: true, status: 200 }; });
+    const { postMessage, cleanup } = start({ clearsAlerts: true });
+    shown(['k1']);
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    expect(postMessage.mock.calls.some(([m]) => m.type === 'clearAlerts')).toBe(false);
+    cleanup();
+    const old = start({});
+    expect(old.postMessage.mock.calls.map(([m]) => m.type)).toEqual(['registerPush']);
+    old.cleanup();
+  });
+});
+
+describe('spoken alert receipts', () => {
+  const RECEIPT = { id: '11111111-1111-4111-8111-111111111111', outcome: 'spoken', heard: ['text:SM1'], seconds: 2.1, appStarted: false };
+  const answerReceipts = (receipts) => window.dispatchEvent(new CustomEvent('wavesadmin:spokenreceipts', { detail: { receipts } }));
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 0); });
+  const start = (detail) => {
+    localStorage.setItem('waves_admin_token', 'staff-token');
+    const postMessage = installApp();
+    const cleanup = registerInAppPush();
+    answer({ token: TOKEN, environment: 'production', ...detail });
+    return { postMessage, cleanup };
+  };
+
+  it('signs up as able to speak, saves the receipts, then lets the app forget them', async () => {
+    const { postMessage, cleanup } = start({ speaks: true });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'spokenReceipts' });
+    answerReceipts([RECEIPT]);
+    answerReceipts([]);
+    await settle();
+    expect(adminFetch).toHaveBeenCalledWith('/admin/push/native-subscribe', { method: 'POST', body: expect.objectContaining({ speaks: true }) });
+    expect(adminFetch.mock.calls.filter(([path]) => path.endsWith('receipts'))).toEqual([['/admin/push/spoken/receipts', { method: 'POST', body: { receipts: [RECEIPT] } }]]);
+    expect(postMessage).toHaveBeenLastCalledWith({ type: 'spokenReceiptsSaved', ids: [RECEIPT.id] });
+    cleanup();
+    answerReceipts([RECEIPT]);
+    await settle();
+    expect(adminFetch.mock.calls.filter(([path]) => path.endsWith('receipts'))).toHaveLength(1);
+  });
+
+  it('keeps the receipts on the phone when they could not be saved, and never asks an older app', async () => {
+    adminFetch.mockImplementation(async (path) => (path.endsWith('receipts') ? { ok: false, status: 503 } : { ok: true, status: 200 }));
+    const { postMessage, cleanup } = start({ speaks: true });
+    answerReceipts([RECEIPT]);
+    await settle();
+    expect(postMessage.mock.calls.some(([m]) => m.type === 'spokenReceiptsSaved')).toBe(false);
+    cleanup();
+    const old = start({});
+    expect(old.postMessage.mock.calls.map(([m]) => m.type)).toEqual(['registerPush']);
+    old.cleanup();
+  });
+});
+
 describe('registerInAppPush', () => {
   it('does nothing in a browser', () => {
     delete window.webkit;

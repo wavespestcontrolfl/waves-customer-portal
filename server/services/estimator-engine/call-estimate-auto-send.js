@@ -41,6 +41,7 @@ const {
   updateAutoSendMetadata,
   AUTO_SEND_BLOCK_STILL_NOT_SERVER_SQL,
 } = require('../lead-estimate-auto-send');
+const { estimateCarriesHeldScope } = require('../auto-send-held-scope');
 const { staleCallLinkageReason } = require('../admin-estimate-persistence');
 const { staleAiRowSql } = require('../call-commitments');
 const { TRANSCRIPTION_PROVIDER: RELAY_TRANSCRIPTION_PROVIDER } = require('../voice-agent/relay-transcript');
@@ -54,7 +55,6 @@ const PAGE_SIZE_FLOOR = 30;
 const DEFAULT_STALE_CLAIM_MINUTES = 30;
 const DEFAULT_SEND_METHOD = 'email'; // $0 email-only in Wave 1B
 
-const TERMITE_OR_COMMERCIAL_RE = /\b(termite|termites|wdo|wood[\s-]?destroying|subterranean|drywood|tenting|fumigation|bora[\s-]?care|sentricon|trelona|commercial|restaurant|warehouse|office\s+building|property\s+management|hoa|condo\s+association|apartment\s+complex|multi[\s-]?family|bid|rfp|proposal)\b/i;
 const SIMPLE_EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const EMAIL_ALLOWED_CHANNELS = new Set(['', 'email', 'unknown']);
 const DEFER_SKIP_REASONS = new Set([
@@ -157,17 +157,6 @@ function serviceKeysFromEstimateData(data) {
     ...Object.keys(parseJsonObject(data?.services)),
   ];
   return [...new Set(keys)];
-}
-
-function estimateCarriesHeldScope(estimate, data) {
-  const serviceKeys = serviceKeysFromEstimateData(data);
-  const combined = [
-    estimate.service_interest,
-    estimate.serviceInterest,
-    estimate.category,
-    ...serviceKeys,
-  ].filter(Boolean).join(' ');
-  return data.isCommercial === true || data.is_commercial === true || TERMITE_OR_COMMERCIAL_RE.test(combined);
 }
 
 function propertyFactsCarryFallback(engine) {

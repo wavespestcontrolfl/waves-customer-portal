@@ -1,5 +1,6 @@
 /**
- * Staff photos of catalog products (products_catalog.photo_s3_key): the office takes one in Inventory, and the
+ * Staff photos of catalog products (products_catalog.photo_s3_key) and of equipment (equipment.photo_s3_key).
+ * The office takes one in Inventory or on the Equipment page, and the
  * schedule's low-stock tiles show it. Staff only: customer pages use the in-house renders (assets/product-images).
  */
 const sharp = require('sharp');
@@ -51,18 +52,22 @@ async function deleteQuietly(key) {
   if (key) await PhotoService.deletePhoto(key).catch((err) => logger.warn(`[product-photos] old photo not deleted (code=${err.code || err.name})`));
 }
 
-async function setProductPhoto(productId, file) {
-  const product = await db('products_catalog').where({ id: productId }).first('id');
-  if (!product) throw refusal('Product not found', 404);
-  const key = `product-photos/${product.id}/${Date.now()}.webp`;
+// Saves the photo on one row of a table with a photo_s3_key; the photo it replaces is deleted.
+async function setPhoto({ table, folder, missing }, id, file) {
+  const item = await db(table).where({ id }).first('id');
+  if (!item) throw refusal(missing, 404);
+  const key = `${folder}/${item.id}/${Date.now()}.webp`;
   await PhotoService.putPhotoBuffer(key, await smallPhoto(file), 'image/webp');
   const replaced = await db.transaction(async (trx) => {
-    const row = await trx('products_catalog').where({ id: product.id }).forUpdate().first('photo_s3_key');
-    await trx('products_catalog').where({ id: product.id }).update({ photo_s3_key: key, updated_at: new Date() });
+    const row = await trx(table).where({ id: item.id }).forUpdate().first('photo_s3_key');
+    await trx(table).where({ id: item.id }).update({ photo_s3_key: key, updated_at: new Date() });
     return row?.photo_s3_key;
   });
   await deleteQuietly(replaced);
   return { photoUrl: await productPhotoUrl(key) };
 }
 
-module.exports = { allProductPhotos, photoFor, productPhotoUrl, setProductPhoto };
+const setProductPhoto = (id, file) => setPhoto({ table: 'products_catalog', folder: 'product-photos', missing: 'Product not found' }, id, file);
+const setEquipmentPhoto = (id, file) => setPhoto({ table: 'equipment', folder: 'equipment-photos', missing: 'Equipment not found' }, id, file);
+
+module.exports = { allProductPhotos, photoFor, productPhotoUrl, setEquipmentPhoto, setProductPhoto };

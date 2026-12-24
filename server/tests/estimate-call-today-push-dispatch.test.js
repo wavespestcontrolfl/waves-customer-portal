@@ -10,6 +10,10 @@ jest.mock('../services/admin-unread', () => ({ getUnreadCountForAdmin: jest.fn(a
 jest.mock('../services/notification-bell-policy', () => ({ isBellPolicyEnabled: () => false }));
 const mockLastCalled = jest.fn();
 const mockLastOutcome = jest.fn();
+jest.mock('../services/accepted-unscheduled-estimates', () => ({
+  ...jest.requireActual('../services/accepted-unscheduled-estimates'),
+  findBookedSinceSentIds: async () => new Set(),
+}));
 jest.mock('../services/estimate-call-list', () => ({
   ...jest.requireActual('../services/estimate-call-list'),
   lastCalledAtByEstimateId: (...args) => mockLastCalled(...args),

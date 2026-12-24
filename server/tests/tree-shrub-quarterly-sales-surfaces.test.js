@@ -24,7 +24,7 @@ describe('estimate assistant service-library lookup', () => {
 });
 
 describe('admin pricing calculators (/estimate, /quick-quote) input', () => {
-  test.each(['light', 'LIGHT', 'premium', 'gold', ['standard'], 0])('rejects tier %p with a 400', async (tier) => {
+  test.each(['light', 'LIGHT', 'four_x', 'premium', 'gold', ['standard'], 0])('rejects tier %p with a 400', async (tier) => {
     await expect(resolvePricingQuoteInput({ services: { treeShrub: { tier } } }))
       .rejects.toMatchObject({ statusCode: 400, isOperational: true });
   });

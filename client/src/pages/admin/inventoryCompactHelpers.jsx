@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { MakerName } from "../../components/admin/BrandLogo";
+import ProductPhoto from "../../components/ProductPhoto";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, X } from "lucide-react";
 import {
@@ -25,6 +26,16 @@ export function adminFetch(path, options = {}) {
     }
     return r.json();
   });
+}
+
+// A saved link, or null when it is not a web address.
+export function safeExternalHref(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return ["http:", "https:"].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 // A read that failed: the error and Retry, never "Loading..." forever.
@@ -54,7 +65,7 @@ export function UnitSelect({ value, ...rest }) {
 
 const AMOUNT = { type: "number", inputMode: "decimal", step: "0.0001" };
 // The form takes the place of a tall opened product, so its top can start above the screen.
-const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
+export const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
 // New product and Edit. A new product picks its default unit; a saved one shows its package size.
 export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -64,6 +75,7 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) 
       <h2 className="inv-detail-title">{title}</h2>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Field label="Product name" required className="col-span-2"><Input value={form.name} onChange={set("name")} /></Field>
+        {"displayName" in form && <Field label="Short name" className="col-span-2"><Input value={form.displayName} maxLength={80} onChange={(e) => setForm((f) => ({ ...f, displayName: e.target.value.trimStart() }))} /></Field>}
         {box("category", "Category")}
         {box("activeIngredient", "Active ingredient")}
         {box("moaGroup", "MOA/FRAC group")}
@@ -99,21 +111,37 @@ export function DetailSection({ title, children }) {
 const formatStatCount = (value) => (value == null ? "—" : String(value));
 // Units are stored the way the server spells them (fl_oz). People read "fl oz".
 export const unitText = (unit) => String(unit || "").replace(/_/g, " ");
-const formatStockText = (p) =>
-  p.inventoryOnHand == null ? "—" : `${p.inventoryOnHand} ${unitText(p.inventoryUnit)}`.trim();
+// The unit a package size is written in: "2.5 gal" is gal, "400 mL (13.52 fl oz)" is ml, "100 count" is each.
+function sizeUnit(size) {
+  const text = String(size || "").toLowerCase();
+  const measure = text.match(/\d\s*(fl oz|gal|qt|pt|ml|lb|oz|kg|g|l)s?\b/);
+  if (measure) return measure[1];
+  return /\d/.test(text) ? "each" : "";
+}
+// A product nobody has counted reads 0 (owner 2026-12-24). Only a zero may borrow its package's unit:
+// an amount saved without a unit could be in any.
+export const formatStockText = (p) => {
+  const amount = p.inventoryOnHand ?? 0;
+  return `${amount} ${unitText(p.inventoryUnit || (amount === 0 && sizeUnit(p.containerSize)))}`.trim();
+};
 
 export function ProductNameButton({ product, expanded, canAuthor }) {
+  const label = product.displayName || product.name;
   return (
-    <button type="button" aria-label={product.name} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
-      <span className="inv-row-name">
-        <MakerName of={product.manufacturer} product={product.name}>{product.name}</MakerName>
-        {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
-      </span>
-      <span className="inv-row-meta">
-        {[product.category, product.containerSize].filter(Boolean).join(" · ") || "—"}
-        {canAuthor && product.needsPricing && <span className="inv-meta-warn"> · Needs price</span>}
-      </span>
-    </button>
+    <div className="flex items-center gap-[10px]">
+      {/* The picture's space stays when there is none, so the names line up. */}
+      <span className="w-[40px] shrink-0"><ProductPhoto url={product.photoUrl} size={40} /></span>
+      <button type="button" aria-label={label} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
+        <span className="inv-row-name">
+          <MakerName of={product.manufacturer} product={product.name}>{label}</MakerName>
+          {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
+        </span>
+        <span className="inv-row-meta">
+          {[product.categoryGroup || product.category, product.containerSize].filter(Boolean).join(" · ") || "—"}
+          {canAuthor && product.needsPricing && <span className="inv-meta-warn"> · Needs price</span>}
+        </span>
+      </button>
+    </div>
   );
 }
 
@@ -132,6 +160,7 @@ export function ProductStock({ product }) {
 function productFilters(products, canAuthor) {
   return [
     { key: "all", label: "Products", value: products.total },
+    { key: "in_stock", label: "In Stock", value: products.inStock },
     { key: "low_stock", label: "Low Stock", value: products.lowStock, alert: products.lowStock > 0 },
     ...(canAuthor ? [
       { key: "priced", label: "Priced", value: products.priced },
@@ -173,15 +202,19 @@ function focusStripKey(event, container) {
   buttons[nextIdx].scrollIntoView?.({ inline: "nearest", block: "nearest" });
 }
 
-export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTab, isAdminRole, onAddProduct }) {
-  const stripRef = useRef(null);
+export function InventorySectionHeader({ visibleTabs, vendorTabs, tab, leafLabel, onSelectTab, isAdminRole, onAddProduct }) {
+  const headerRef = useRef(null);
+  // A count that loads later widens its label and can push the open section off a phone, so it is revealed again.
+  const labels = visibleTabs.map(leafLabel).join();
   useLayoutEffect(() => {
-    const activeEl = stripRef.current?.querySelector('[aria-current="page"]');
-    activeEl?.scrollIntoView?.({ inline: "center", block: "nearest" });
-  }, [tab]);
+    headerRef.current?.querySelectorAll('[aria-current="page"]')
+      .forEach((el) => el.scrollIntoView?.({ inline: "center", block: "nearest" }));
+  }, [tab, labels]);
+  const inVendors = vendorTabs.includes(tab);
+  const sections = visibleTabs.filter((key) => key === "vendors" || !vendorTabs.includes(key));
 
   return (
-    <header className="inv-header">
+    <header ref={headerRef} className="inv-header">
       <div className="inv-header-top">
         <h1 className="inv-header-title sr-only md:not-sr-only">Inventory</h1>
         {tab === "products" && isAdminRole && (
@@ -198,13 +231,12 @@ export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTa
         )}
       </div>
       <nav
-        ref={stripRef}
         aria-label="Inventory section"
         className="inv-section-strip u-scroll-strip"
         onKeyDown={(event) => focusStripKey(event, event.currentTarget)}
       >
-        {visibleTabs.map((key) => {
-          const active = tab === key;
+        {sections.map((key) => {
+          const active = tab === key || (key === "vendors" && inVendors);
           return (
             <button
               key={key}
@@ -218,6 +250,16 @@ export function InventorySectionHeader({ visibleTabs, tab, leafLabel, onSelectTa
           );
         })}
       </nav>
+      {inVendors && (
+        <nav aria-label="Vendors section" className="inv-tabs-row u-scroll-strip" onKeyDown={(event) => focusStripKey(event, event.currentTarget)}>
+          {vendorTabs.map((key) => (
+            <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => onSelectTab(key)}
+              className={cn("inv-tab-btn u-focus-ring", tab === key && "inv-tab-active")}>
+              {key === "vendors" ? "All vendors" : leafLabel(key)}
+            </button>
+          ))}
+        </nav>
+      )}
     </header>
   );
 }
@@ -227,7 +269,7 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
   useLayoutEffect(() => {
     start.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
   }, [search, filter]);
-  const [all, low, ...pricing] = productFilters(stats?.products || {}, canAuthor);
+  const [all, inStock, low, ...pricing] = productFilters(stats?.products || {}, canAuthor);
   const hasActiveFilter = filter !== "all" || Boolean(search);
   const renderTab = ({ key, label, value, alert }) => (
     <CountTab key={key} label={label} value={value} showCount={Boolean(stats)} active={filter === key}
@@ -252,6 +294,7 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
         </div>
         <div className="inv-tabs-row u-scroll-strip">
           {renderTab({ ...all, label: "All" })}
+          {renderTab(inStock)}
           {renderTab(low)}
           {stats && queueShortcuts(stats, canAuthor).map(({ tab, label, value }) => (
             <button key={tab} type="button" onClick={() => onSelectTab?.(tab)} className="inv-tab-btn inv-tab-shortcut u-focus-ring">

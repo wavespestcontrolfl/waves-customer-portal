@@ -303,6 +303,7 @@ async function main() {
           'GET /api/admin/pricing-config/rodent_waveguard',
           'GET /api/admin/pricing-config/termite_annual_plan',
           'GET /api/admin/pricing-config/termite_rental',
+          'GET /api/admin/pricing-config/ts_material_rates',
           `GET /api/admin/customers/${source.customerId}/properties`,
           `GET /api/admin/estimates/customer-spend/${source.customerId}`,
           `GET /api/admin/estimates/${source.id}/edit-source`,

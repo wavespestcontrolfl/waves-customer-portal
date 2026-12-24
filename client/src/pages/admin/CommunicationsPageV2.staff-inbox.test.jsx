@@ -71,17 +71,17 @@ it("keeps the empty staff composer closed, with the form mounted, until New text
   expect(screen.getByRole("textbox", { name: "Text message" })).toBeDisabled();
   expect(container.querySelector('input[type="file"]')).toBeDisabled();
 
-  const toggle = screen.getByRole("button", { name: "New text" });
+  const toggle = screen.getByRole("button", { name: "Text" });
   expect(toggle).toHaveAttribute("aria-controls", "sms-compose-v2");
   expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
 
   fireEvent.click(toggle);
-  expect(toggle).toHaveTextContent("Close new text");
+  expect(toggle).toHaveTextContent("Close");
   expect(composer).not.toHaveClass("staff-inbox-composer-collapsed");
   expect(screen.getByLabelText("Search by name or enter phone number")).toHaveFocus();
 
   fireEvent.click(toggle);
-  expect(toggle).toHaveTextContent("New text");
+  expect(toggle).toHaveTextContent("Text");
   expect(composer).toHaveClass("staff-inbox-composer-collapsed");
 });
 
@@ -89,7 +89,7 @@ it("keeps empty composer collapsed for list filter queries like needsResponse=tr
   const { container } = setup("/admin/communications?needsResponse=true");
   await tick();
   expect(container.querySelector("#sms-compose-v2")).toHaveClass("staff-inbox-composer-collapsed");
-  expect(screen.getByRole("button", { name: "New text" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Text" })).toBeInTheDocument();
 });
 
 it("keeps inline customer composer outside staff-inbox scope and always visible", () => {
@@ -98,7 +98,7 @@ it("keeps inline customer composer outside staff-inbox scope and always visible"
     customerMessages: [],
   });
   expect(container.querySelector(".staff-inbox-sms")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "New text" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Text" })).not.toBeInTheDocument();
   expect(container.querySelector("#sms-compose-v2")).not.toHaveClass("staff-inbox-composer-collapsed");
 });
 
@@ -124,10 +124,10 @@ it("keeps composer visible for active conversation, reply handlers, deep links, 
   await tick();
   const composer = container.querySelector("#sms-compose-v2");
 
-  // An open chat opens its reply box, so New text is not offered
+  // An open chat opens its reply box, so the top Text button is not offered
   fireEvent.click(screen.getByText("Can we move Tuesday to afternoon?"));
   expect(composer).not.toHaveClass("staff-inbox-composer-collapsed");
-  expect(screen.queryByRole("button", { name: "New text" })).not.toBeInTheDocument();
+  expect(container.querySelector(".staff-inbox-new-text")).toBeNull();
 
   // Reply handler from conversation view keeps composer open
   fireEvent.click(screen.getByRole("button", { name: "Text" }));

@@ -295,10 +295,11 @@ The owner's "What to check in the field" lines live in
 `server/data/pest-id-field-checks.json`, one record per line of his issue list:
 `issue`, `slugs` (every entry the line belongs to) and `check` (his words). Like
 the pictures, they sit outside the entries, so a change never voids an approval,
-and only two staff readers see them: the Pest ID list and the staff assistant's
-`search_knowledge_base`. A line on a draft entry shows once the entry is
+and only staff readers see them: the Pest ID list, the problems a stop's screen
+opens, and the staff assistant's `search_knowledge_base`. A stop lists the entries
+with a line here first. A line on a draft entry shows once the entry is
 approved. `pest-id-field-checks.test.js` holds the list to real entries and
-those two readers.
+those readers.
 
 ### Entry schema (summary — the full field rules are in the shared build
 brief; the jest suite enforces them)

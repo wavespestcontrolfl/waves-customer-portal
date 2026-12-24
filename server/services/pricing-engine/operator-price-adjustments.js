@@ -209,7 +209,24 @@ function findActiveOperatorPriceAdjustment(payload) {
     || findTranslatedV2Adjustment(ed?.engineRequest);
 }
 
+// The 4x tree & shrub program is the office's to offer (owner 2026-12-22): a
+// technician can neither price it nor save it.
+function assertNoOfficeOnlyProgram(payload) {
+  const { isOfficeOnlyTreeShrubTier } = require('./retired-sale-catalog');
+  const data = payload?.estimateData;
+  const tiers = [
+    payload?.options?.treeShrubTier,
+    data?.engineRequest?.options?.treeShrubTier,
+    data?.engineInputs?.services?.treeShrub?.tier,
+    data?.inputs?.tsTier,
+  ];
+  if (tiers.some(isOfficeOnlyTreeShrubTier)) {
+    throw policyError('The 4x tree & shrub program is quoted by the office. Pick 6x or 9x, or ask the office.', 403, 'TECH_OFFICE_ONLY_PROGRAM');
+  }
+}
+
 function assertNoOperatorPriceAdjustments(payload) {
+  assertNoOfficeOnlyProgram(payload);
   const hit = findActiveOperatorPriceAdjustment(payload);
   if (!hit) return;
   throw policyError(
@@ -601,6 +618,7 @@ module.exports = {
   ENGINE_PRICE_ADJUSTMENT_KEYS,
   DISALLOWED_OPERATOR_INPUT_KEYS,
   findActiveOperatorPriceAdjustment,
+  assertNoOfficeOnlyProgram,
   assertNoOperatorPriceAdjustments,
   enforceEstimateSavePolicy,
   assertResolvedSavePolicy,

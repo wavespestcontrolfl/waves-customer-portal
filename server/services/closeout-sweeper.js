@@ -5,8 +5,7 @@
  *
  * Internal-only ($0 spend, 0 new gates, zero customer texts/emails/calls):
  *   1. Detects today's stops still in on_site / confirmed after their arrival
- *      window ended and posts ONE daily staff-only tech_notifications reminder
- *      per affected technician.
+ *      window ended. The technician's own reminder is tech-open-visit-nudge.js.
  *   2. Detects completed non-prepay, non-callback, non-void-held visits from
  *      the last 7 days with estimated_price > 0 and no non-void invoice.
  *   3. Raises ONE self-closing admin bell summarizing open closeout / unbilled
@@ -24,7 +23,6 @@ const { isAlwaysFreeServiceType } = require('./no-cost-visit-types');
 const { INVOICE_BACKED_DISPOSITIONS, deadInvoiceStatuses } = require('./billing-recovery-bill');
 const { autopayActivePredicate } = require('./autopay-eligibility');
 const { isMembershipTier, membershipDuesCoverVisit, monthlyDuesCollected } = require('./billing-lane');
-const { runFreeOpenVisitNudge } = require('./tech-open-visit-nudge');
 
 const CLOSEOUT_DEDUPE_PREFIX = 'closeout-sweeper';
 const ARRIVAL_WINDOW_MINUTES = 120;
@@ -283,7 +281,7 @@ async function closePriorCloseoutBells(conn, priorIds, now) {
   return priorIds.length;
 }
 
-async function runCloseoutSweep({ now = new Date(), conn = db, nudgeRunner = runFreeOpenVisitNudge } = {}) {
+async function runCloseoutSweep({ now = new Date(), conn = db } = {}) {
   const today = etDateString(now);
   const [stuckVisits, unbilledVisits] = await Promise.all([
     loadStuckVisits(conn, today, now),
@@ -292,21 +290,11 @@ async function runCloseoutSweep({ now = new Date(), conn = db, nudgeRunner = run
 
   if (!stuckVisits.length && !unbilledVisits.length) {
     const closedBells = await settleOpenCloseoutBells(conn, now);
-    return { skipped: false, stuckCount: 0, unbilledCount: 0, techNotified: 0, alerted: false, closedBells };
+    return { skipped: false, stuckCount: 0, unbilledCount: 0, alerted: false, closedBells };
   }
 
   const todayKey = `${CLOSEOUT_DEDUPE_PREFIX}:${today}`;
   const priorBellIds = await loadPriorOpenCloseoutBellIds(conn, todayKey);
-  const stuckTechIds = [...new Set(stuckVisits.map((v) => v.technician_id).filter(Boolean).map(String))];
-  let techNotified = 0;
-  if (stuckTechIds.length) {
-    try {
-      const nudgeRes = await nudgeRunner({ now, technicianIds: stuckTechIds });
-      techNotified = Number(nudgeRes?.sent || 0);
-    } catch (err) {
-      logger.warn(`[closeout-sweeper] free open-visit nudge failed: ${err?.code || err?.message}`);
-    }
-  }
   const unbilledDollars = unbilledVisits.reduce((sum, r) => sum + Number(r.estimated_price || 0), 0);
   const why = buildCloseoutWhy(stuckVisits.length, unbilledVisits.length, unbilledDollars);
   const spec = {
@@ -332,13 +320,12 @@ async function runCloseoutSweep({ now = new Date(), conn = db, nudgeRunner = run
     },
   });
   const supersededBells = notif && notif.id ? await closePriorCloseoutBells(conn, priorBellIds, now) : 0;
-  logger.info(`[closeout-sweeper] stuck=${stuckVisits.length} unbilled=${unbilledVisits.length} techNotified=${techNotified} superseded=${supersededBells}`);
+  logger.info(`[closeout-sweeper] stuck=${stuckVisits.length} unbilled=${unbilledVisits.length} superseded=${supersededBells}`);
   return {
     skipped: false,
     stuckCount: stuckVisits.length,
     unbilledCount: unbilledVisits.length,
     unbilledDollars: Math.round(unbilledDollars * 100) / 100,
-    techNotified,
     alerted: Boolean(notif && notif.id && !notif.suppressed),
   };
 }

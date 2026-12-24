@@ -29,7 +29,8 @@ const express = require('express');
 const { randomUUID } = require('crypto');
 const { isSecondPhoneLinked, secondPhoneSavedByStaff } = require('../services/call-second-phone');
 
-const SECOND = '+19415550188';
+// Not 941 numbers: other suites share this database and leave customers on random +1941555NNNN numbers.
+const SECOND = '+12395550188';
 
 (SKIP ? describe.skip : describe)('a second phone, saved and then called from (PostgreSQL)', () => {
   let database; let trx; let server; let base; let customerId;
@@ -48,7 +49,7 @@ const SECOND = '+19415550188';
     trx = await database.transaction();
     mockConn = trx;
     customerId = randomUUID();
-    await trx('customers').insert({ id: customerId, first_name: 'Morgan', last_name: 'Brooks', phone: '+19415550101', secondary_phone: SECOND, address_line1: '2401 Cedar Creek Ln', city: 'Bradenton', state: 'FL', zip: '34203', active: true });
+    await trx('customers').insert({ id: customerId, first_name: 'Morgan', last_name: 'Brooks', phone: '+12395550101', secondary_phone: SECOND, address_line1: '2401 Cedar Creek Ln', city: 'Bradenton', state: 'FL', zip: '34203', active: true });
   });
   afterEach(async () => { await trx.rollback(); });
 
@@ -64,7 +65,7 @@ const SECOND = '+19415550188';
     // The route books its recording follow-up two minutes out; left running, it fires after this suite has ended.
     const wait = global.setTimeout;
     const timers = jest.spyOn(global, 'setTimeout').mockImplementation((fn, ms, ...args) => (ms === 2 * 60 * 1000 ? 0 : wait(fn, ms, ...args)));
-    await layer.route.stack.at(-1).handle({ body: { CallSid, CallStatus: 'completed', CallDuration: '45', From: SECOND, To: '+19415550100', Direction: 'inbound' }, query: {}, headers: {} }, res);
+    await layer.route.stack.at(-1).handle({ body: { CallSid, CallStatus: 'completed', CallDuration: '45', From: SECOND, To: '+12395550100', Direction: 'inbound' }, query: {}, headers: {} }, res);
     timers.mockRestore();
     return trx('call_log').where({ twilio_call_sid: CallSid }).first();
   };
@@ -85,8 +86,8 @@ const SECOND = '+19415550188';
     expect(secondPhoneSavedByStaff(await row())).toBe(true);
   });
   test('it is stored the way every number is, a bad one is refused, and clearing it takes the trust away', async () => {
-    expect(await save({ secondaryPhone: '(941) 555-0177' })).toMatchObject({ status: 200 });
-    expect(await row()).toMatchObject({ secondary_phone: '+19415550177' });
+    expect(await save({ secondaryPhone: '(239) 555-0177' })).toMatchObject({ status: 200 });
+    expect(await row()).toMatchObject({ secondary_phone: '+12395550177' });
     expect(secondPhoneSavedByStaff(await row())).toBe(true);
     for (const bad of ['555-0177', '141-555-0177', 12]) expect(await save({ secondaryPhone: bad })).toMatchObject({ status: 400, body: { field: 'secondaryPhone' } });
     expect(await save({ secondaryPhone: '' })).toMatchObject({ status: 200 });
@@ -97,8 +98,8 @@ const SECOND = '+19415550188';
     expect(await save({ secondaryPhone: '+65 6234 5678' })).toMatchObject({ status: 200 });
     expect(await row()).toMatchObject({ secondary_phone: '+6562345678' });
     expect(secondPhoneSavedByStaff(await row())).toBe(true);
-    expect(await save({ secondaryPhone: '+1 (941) 555-0177' })).toMatchObject({ status: 200 });
-    expect(await row()).toMatchObject({ secondary_phone: '+19415550177' });
+    expect(await save({ secondaryPhone: '+1 (239) 555-0177' })).toMatchObject({ status: 200 });
+    expect(await row()).toMatchObject({ secondary_phone: '+12395550177' });
   });
   test('the main phone still links as it always did, with no mark', async () => {
     await trx('customers').where({ id: customerId }).update({ phone: SECOND, secondary_phone: null });

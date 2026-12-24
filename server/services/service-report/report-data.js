@@ -107,6 +107,7 @@ const {
 const PLAN_CALLBACK_RESERVICE_KEYS = new Set(['pest_re_service', 'lawn_re_service']);
 const { isActivePlanCustomer } = require('../waveguard-existing-services');
 const { isPerformedVisitOutcome, NON_PERFORMED_VISIT_OUTCOMES } = require('../pest-pressure/first-visit');
+const { CUSTOMER_DECLINED, DECLINED_VISIT_COPY } = require('../visit-outcomes');
 const { serviceRecordSuppressesCustomerArtifacts, customerVisibleServiceRecordPredicate } = require('../pest-pressure/history-filter');
 // "Near you" privacy floor: a lawn pest is named for a city only once this
 // many OTHER customers there had it in the window, so one household's
@@ -4707,8 +4708,27 @@ async function loadUpcomingVisitsCardContext({ service, serviceLine, knex, previ
   }
 }
 
-function shouldRunLiveNarrative(opts) {
-  return opts?.mode === 'live' && opts?.skipNarrativeGeneration !== true;
+// A frozen card on a visit the customer declined: its result, findings and gauge all say work was done or
+// something was checked, so the report prints none of them. Only the technician's reviewed report stands.
+// The stored card keeps every answer.
+function declinedVisitCard(card, visitOutcome) {
+  if (!card || visitOutcome !== CUSTOMER_DECLINED) return card;
+  const reviewed = card.todaysResult?.bodySource === 'technician_report' && card.todaysResult.body;
+  const { headline, body } = DECLINED_VISIT_COPY;
+  const todaysResult = reviewed ? { headline, body: reviewed, bodySource: 'technician_report' } : { headline, body };
+  return { ...card, todaysResult, findings: [], activity: null };
+}
+
+function declinedVisitEvents(events, visitOutcome) {
+  if (visitOutcome !== CUSTOMER_DECLINED) return events;
+  const { timelineLabel: label, timelineDescription: customerVisibleDescription } = DECLINED_VISIT_COPY;
+  return events.map((event) => (event.type === 'service_completed' ? { ...event, label, customerVisibleDescription } : event));
+}
+
+// Never on a visit the customer declined: the writers describe the work done, and the
+// recap already says the service was not completed.
+function shouldRunLiveNarrative(opts, visitOutcome) {
+  return visitOutcome !== CUSTOMER_DECLINED && opts?.mode === 'live' && opts?.skipNarrativeGeneration !== true;
 }
 
 function attachBoraCareSummary(service, payload) {
@@ -4763,7 +4783,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   const ownNote = carriesReportNote(service.structured_notes);
   const reportCard = (snapshot) => {
     const card = withoutDarkFourSectionBody(snapshot);
-    return ownNote ? withoutReportTextBody(card) : card;
+    return declinedVisitCard(ownNote ? withoutReportTextBody(card) : card, protocol.visitOutcome);
   };
   // Typed specialty completion snapshot (persisted at completion — the
   // immutable source for Today's Result + customer-labeled findings). Its
@@ -5578,7 +5598,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     areaLabels,
     evidenceLevel,
   });
-  const workflowEvents = buildWorkflowEvents({
+  const workflowEvents = declinedVisitEvents(buildWorkflowEvents({
     service: {
       ...service,
       scheduled_en_route_at: scheduledService?.en_route_at || null,
@@ -5592,7 +5612,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     structured,
     serviceData,
     serviceLine,
-  });
+  }), protocol.visitOutcome);
   const visitTimeline = buildVisitTimeline({
     service: {
       ...service,
@@ -5613,7 +5633,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     // Typed specialty reports name the actual service in the completed event.
     serviceLabel: typedSnapshot ? (linkedServiceName || null) : null,
     customerInteraction: service.customer_interaction || structured.customerInteraction || structured.customer_interaction || null,
-    config: visitTimelineConfig,
+    config: visitTimelineConfig, visitOutcome: protocol.visitOutcome,
   });
   const timingOptions = { structured, serviceData, workflowEvents };
   const arrivalTime = resolveReportArrivalTime(service, scheduledService, timingOptions);
@@ -6680,7 +6700,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       reportSections = Array.isArray(technicianReport.sections) ? technicianReport.sections : null;
     }
   }
-  const allowLiveNarrative = shouldRunLiveNarrative(opts);
+  const allowLiveNarrative = shouldRunLiveNarrative(opts, protocol.visitOutcome);
   if (
     serviceLine === 'pest'
     && !typedSnapshot

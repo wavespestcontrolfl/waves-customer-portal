@@ -2610,8 +2610,15 @@ function buildBoraCareClientItem(opts) {
   return { name: 'Bora-Care Wood Treatment Service', price: fp, detail, atticIsEstimated: opts.atticIsEstimated, bcSqft: area.bcTotalSqft, gal: metrics.gal, lhr: metrics.lhr, isMultiDay, annualRenewalOffer, ...(metrics.v2Meta || {}) };
 }
 
-export function calculateEstimate(inputs) {
+// Lines only the server prices. This engine's shrub ladder knows 6x and 9x, so
+// the office 4x program stops here instead of showing a 6x price.
+function assertPricedHere(inputs) {
   assertNoAreaAddOns(inputs);
+  if (inputs?.svcTs && inputs.tsTier === 'four_x') throw new Error('The 4x tree & shrub program is priced by the server. Generate the estimate again.');
+}
+
+export function calculateEstimate(inputs) {
+  assertPricedHere(inputs);
   const {
     homeSqFt: _homeSqFt,
     stories: _stories,
@@ -3836,7 +3843,7 @@ export function calculateEstimate(inputs) {
       const productKey = normalizeTrenchingProductKey(trenchingProductKey);
       const product = TRENCHING_TERMITICIDE_PRODUCTS[productKey];
       const applicationRate = normalizeTrenchingRate(trenchingApplicationRate);
-      const depth = toPositiveNumber(trenchingDepthFt) || 0.5;
+      const depth = toPositiveNumber(trenchingDepthFt) || 1; // mirrors SPECIALTY.trenching.defaultTrenchDepthFt
       const concretePad = 0.20;
       const labeledDirtGallons = dl * 0.4 * depth;
       const labeledConcreteGallons = cl * 0.4 * depth * (1 + concretePad);

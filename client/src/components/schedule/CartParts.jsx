@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // What the office's cart and the technician's cart share: reading a cart, its lines by store, and the button that opens it.
 import { useCallback, useEffect, useState } from 'react';
-import { ActionFeedback, Button } from '../ui';
+import { ActionFeedback, Button, Field, Select } from '../ui';
 import { BrandLogo } from '../admin/BrandLogo';
 import ProductPhoto from '../ProductPhoto';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -28,8 +28,10 @@ export function byStore(lines) {
 }
 
 // Reads the cart, again after every change to the order list and on coming back to the page: the other side may have
-// approved, bought or asked meanwhile. An answer older than the newest read is dropped.
-export function useCart(path, on, saves) {
+// approved, bought or asked meanwhile. An answer older than the newest read is dropped. `isWaiting(data)`: the Mac is
+// working on something shown here, so the cart is read again every few seconds.
+const WAITING_MS = 10000;
+export function useCart(path, on, saves, isWaiting) {
   const [state, setState] = useState({ data: null, error: '' });
   const [again, setAgain] = useState(0);
   useEffect(() => {
@@ -46,6 +48,12 @@ export function useCart(path, on, saves) {
     document.addEventListener('visibilitychange', back);
     return () => document.removeEventListener('visibilitychange', back);
   }, [reload]);
+  const waiting = Boolean(on && state.data && isWaiting?.(state.data));
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') reload(); }, WAITING_MS);
+    return () => clearInterval(timer);
+  }, [waiting, reload]);
   return { ...state, reload };
 }
 
@@ -62,6 +70,9 @@ export function CartRow({ photoUrl, name, url, note, error, children }) {
   );
 }
 
+export const firstName = (name) => String(name || 'A tech').trim().split(/\s+/)[0];
+export const atBranch = (note, line) => (line.branch ? `${note}, ${line.branch}` : note);
+
 // `locked`: the line is being sent, so its amount cannot change.
 export function CartLine({ line, readAt, stockOrders, locked = false }) {
   const item = { ...line, ordersReadAt: readAt };
@@ -69,7 +80,9 @@ export function CartLine({ line, readAt, stockOrders, locked = false }) {
   const stepped = order?.request;
   const amount = stepped ? order.orderSize.label : line.amountText || 'No amount';
   // A technician's line comes without a cost at all; the office's says when there is none on file.
-  const note = line.costCents === undefined ? amount : `${amount}, ${line.costCents == null ? 'no price' : usd(line.costCents)}`;
+  // The cost is for the whole line, so more than one container says how many.
+  const several = line.order?.request?.count > 1 ? ` for ${line.order.request.count}` : '';
+  const note = line.costCents === undefined ? atBranch(amount, line) : `${amount}, ${line.costCents == null ? 'no price' : `${usd(line.costCents)}${several}`}`;
   return (
     <CartRow photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={note} error={error}>
       {stepped && <CountButtons item={item} order={order} busy={busy || locked} setCount={stockOrders.setCount} />}
@@ -87,14 +100,49 @@ export function StoreHead({ store, right }) {
   );
 }
 
+// The store's own answer to Order (owner 2026-12-23): its total for these lines, and Buy at exactly that. `branch` is said
+// here only where there is no choice of branches next to it.
+export function StoreQuote({ quote, store, branch, buying, disabled, onBuy }) {
+  if (!quote) return null;
+  if (quote.state === 'asked') return <ActionFeedback>Checking price. This takes a few minutes.</ActionFeedback>;
+  const why = quote.why && <ActionFeedback error>{quote.name ? `${quote.why}: ${quote.name}` : quote.why}</ActionFeedback>;
+  if (quote.totalCents == null) return why;
+  const stock = quote.inStock == null ? '' : `${quote.inStock} of ${quote.count} in stock`;
+  const short = quote.short?.length ? `Not in stock at this branch: ${quote.short.join(', ')}. The store usually brings it from another branch, which takes a couple of days and may add a charge.` : '';
+  return (
+    <div className="order-cart-quote">
+      <div className="text-ink-secondary">{`From ${store?.name || 'the store'}'s checkout`}</div>
+      {[stock, short, branch && `Pick up: ${branch}`, 'Pay at branch'].filter(Boolean).map((fact) => <div key={fact}>{fact}</div>)}
+      <div className="order-cart-title u-nums">{`${usd(quote.totalCents)} with tax`}</div>
+      {why}
+      {quote.state === 'ready' && <Button variant="primary" className="w-full" loading={buying} disabled={disabled} aria-label={`Buy from ${store?.name || 'the store'} for ${usd(quote.totalCents)}`} onClick={() => onBuy(quote)}>{`Buy for ${usd(quote.totalCents)}`}</Button>}
+    </div>
+  );
+}
+export const buyAt = (quote) => adminFetch('/admin/inventory/order-cart/buy', { method: 'POST', body: JSON.stringify({ quoteId: quote.id, totalCents: quote.totalCents }) });
+
+// Where to pick up, for the one store with a choice of branches. `pickup.usual` until someone picks.
+export const branchFor = (pickup, store, picked) => (pickup && pickup.storeId === store?.id ? picked || pickup.usual : undefined);
+export function BranchPick({ pickup, branchId, disabled, onPick }) {
+  if (!branchId) return null;
+  return (
+    <Field label="Pick up at" className="mb-2">
+      <Select value={branchId} disabled={disabled} onChange={(event) => onPick(event.target.value)}>
+        {pickup.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+      </Select>
+    </Field>
+  );
+}
+
 // A cart that never loaded says so here, because there is no button to open it with. An open cart says it itself.
-// `spent`: with nothing in the office's cart, the same button still opens what the technicians spent this week.
-export function CartBar({ cart, open, count, total, spent = 0, onOpen }) {
+// `sent` and `spent`: with nothing to buy, the same button still opens what is on order and what the technicians spent.
+export function CartBar({ cart, open, count, total, sent = 0, spent = 0, onOpen }) {
   if (!open && !cart.data && cart.error) return <ReadFailed error="The cart did not load." onRetry={cart.reload} />;
-  if (!count && !spent) return null;
+  if (!count && !sent && !spent) return null;
+  const label = count ? titled(`Cart ${count}`, total) : sent ? `Orders ${sent}` : `Tech spending, ${usd(spent)}`;
   return (
     <div className="order-cart-bar">
-      <Button variant="primary" className="w-full" onClick={onOpen}>{count ? titled(`Cart ${count}`, total) : `Tech spending, ${usd(spent)}`}</Button>
+      <Button variant="primary" className="w-full" onClick={onOpen}>{label}</Button>
     </div>
   );
 }

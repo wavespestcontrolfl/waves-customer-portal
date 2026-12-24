@@ -14,6 +14,7 @@ const db = require('../../models/db');
 const MODELS = require('../../config/models');
 const { dispatchWithFallback } = require('../llm/call');
 const { buildTreatmentSummary, METHOD_PHRASES } = require('./treatment-summary');
+const { activeNamesWithoutStrength } = require('./active-ingredient-names');
 const { lawnResultTimingViolation } = require('./report-writer-rules');
 const { findBannedCustomerCopy } = require('./activity-indicators');
 
@@ -67,7 +68,10 @@ function cleanLine(value) {
 // percentage stripped) or kind — never the trade name, so the model cannot
 // echo a brand into the customer copy (codex P2 2026-07-22).
 function activeIdentifier(p = {}) {
-  const active = cleanLine(p.activeIngredient).replace(/\s*\d+(\.\d+)?\s*%.*$/, '').trim();
+  // A combination product's fertilizer analysis ("prodiamine 0.37% + 18-0-10") is not an active.
+  const names = activeNamesWithoutStrength(cleanLine(p.activeIngredient));
+  const actives = names.filter((name) => !/^\d{1,2}-\d{1,2}-\d{1,2}$/.test(name));
+  const active = (actives.length ? actives : names).join(' + ');
   if (active) return active.toLowerCase();
   if (p.kind && p.kind !== 'other') return `a ${p.kind.replace(/_/g, ' ')} product`;
   return 'a treatment product';

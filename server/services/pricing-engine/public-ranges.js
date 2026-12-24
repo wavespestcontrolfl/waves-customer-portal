@@ -529,7 +529,7 @@ function buildRows() {
           Object.keys(constants.SPECIALTY.trenching.products).map((productKey) => ({ footprint, complexity, productKey })))),
       ({ footprint, complexity, productKey }) => sp.priceTrenching({ footprint }, {
         perimeterLF: calculatePerimeter(footprint, complexity),
-        productKey, applicationRate: 'standard', trenchDepthFt: constants.SPECIALTY.trenching.defaultTrenchDepthFt || 0.5, warrantyTier: 'none', concretePct: 0.2, labelConfirmed: true,
+        productKey, applicationRate: 'standard', warrantyTier: 'none', concretePct: 0.2, labelConfirmed: true,
         // A label check made for each product's current bottle (bifenthrin: LESCO Crosscheck Plus, owner 2026-11-18).
         labelBottle: sp.BIFENTHRIN_LABEL_BOTTLE,
       }),

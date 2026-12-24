@@ -8,6 +8,7 @@
 // and can be tapped off.
 import shortForm from '../../../shared/rodent-trapping-short-form.json';
 import { SETUP_INCOMPATIBLE_TRAP_ACTIONS } from './typed-findings-rules';
+import { stationAutoCounts, stationCheckEntry } from './station-checks';
 import { DENIED_BEFORE, OTHER_DAY, clausesOf, namesStated, reportLines, sentencesOf } from './termite-short-form';
 
 export const RODENT_TRAPPING_TYPE = 'rodent_trapping';
@@ -111,6 +112,43 @@ export function readTrappingNote(note, off = new Set()) {
 
 /** The trap work this visit can record: traps going out today cannot have been reset or moved. */
 export const workFor = (visit, work) => (visit === 'set' ? work.filter((name) => !SETUP_INCOMPATIBLE_TRAP_ACTIONS.includes(name)) : work);
+
+// ── the traps on the map ────────────────────────────────────────────────────
+// `traps` is hooks/useTrapMap.js. Marks are for traps being checked: ones going out today have none yet.
+const marksCount = (visit, traps) => visit !== 'set' && !traps.declined;
+const someTapped = (traps) => traps.inspectionOnly && traps.checkedCount > 0;
+
+/**
+ * The counts the map gives, under what the tech typed. On a finished visit every trap on the map
+ * was set or checked unless marked No access, as on the full form. An inspection only counts just
+ * the traps tapped, which is also all the server keeps, so there the map's count stands.
+ */
+export function countsWithMap(counts, visit, traps) {
+  if (!traps.pinned.length || traps.declined) return counts;
+  if (traps.inspectionOnly && (visit !== 'check' || !someTapped(traps))) return counts;
+  const { traps_checked: checked } = stationAutoCounts({
+    program: 'trapping', activeKeys: traps.pinned.map((trap) => trap.id), statuses: marksCount(visit, traps) ? traps.statuses : {},
+    visitOutcome: traps.inspectionOnly ? 'inspection_only' : 'completed', isExplicit: (id) => Object.hasOwn(traps.statuses, id),
+  });
+  if (someTapped(traps)) return { ...counts, checked };
+  return { set: checked, checked, ...counts };
+}
+
+/** The counts to ask for: not the one the tapped traps give. */
+export const countsAsked = (visit, traps) => (TRAP_COUNTS[visit] || []).filter((item) => !(item.key === 'checked' && someTapped(traps)));
+
+/**
+ * The completion's `termiteStations` (the one registry holds stations and traps). Every trap goes
+ * only when the tech's count is the map's own; any other count says nothing of which traps, so
+ * only the ones tapped go.
+ */
+export function trapEntries(counts, visit, traps) {
+  const statuses = marksCount(visit, traps) ? traps.statuses : {};
+  const key = { set: 'set', check: 'checked' }[visit];
+  const whole = !traps.inspectionOnly && !traps.declined && !!key
+    && countsWithMap(counts, visit, traps)[key] === countsWithMap({}, visit, traps)[key];
+  return traps.pinned.filter((trap) => whole || Object.hasOwn(statuses, trap.id)).map((trap) => stationCheckEntry(trap.id, statuses));
+}
 
 // ── the record ──────────────────────────────────────────────────────────────
 /** Digits only, as the server takes a count. */

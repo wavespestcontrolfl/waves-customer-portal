@@ -177,6 +177,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/intelligence-bar/threads/latest` | admin-intelligence-bar |
 | GET | `/api/admin/intelligence-bar/waiting` | admin-intelligence-bar |
 | GET | `/api/admin/inventory` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/inventory/item-asks` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/order-catalog` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/photos` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/restock-requests` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -227,6 +228,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | DELETE | `/api/admin/projects/:id/photos/:photoId` | admin-projects |
 | PUT | `/api/admin/projects/:id/photos/:photoId` | admin-projects |
 | GET | `/api/admin/projects/:id/photos/:photoId/url` | admin-projects |
+| POST | `/api/admin/projects/:id/send` | admin-projects |
 | DELETE | `/api/admin/projects/:id/wdo-signature` | admin-projects |
 | POST | `/api/admin/projects/:id/wdo-signature` | admin-projects |
 | GET | `/api/admin/projects/applicators` | admin-projects |
@@ -255,10 +257,15 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/protocols/truck-cards` | admin-protocols |
 | GET | `/api/admin/protocols/visit-sop/:serviceId` | admin-protocols |
 | POST | `/api/admin/protocols/visit-sop/:serviceId/reports` | admin-protocols |
+| POST | `/api/admin/push/handled-alerts` | admin-push |
 | POST | `/api/admin/push/native-subscribe` | admin-push |
 | POST | `/api/admin/push/native-unsubscribe` | admin-push |
 | GET | `/api/admin/push/preferences` | admin-push |
 | PUT | `/api/admin/push/preferences` | admin-push |
+| GET | `/api/admin/push/spoken` | admin-push |
+| PUT | `/api/admin/push/spoken` | admin-push |
+| PUT | `/api/admin/push/spoken/:id/not-useful` | admin-push |
+| POST | `/api/admin/push/spoken/receipts` | admin-push |
 | POST | `/api/admin/push/subscribe` | admin-push |
 | GET | `/api/admin/push/subscription-status` | admin-push |
 | POST | `/api/admin/push/test` | admin-push |
@@ -270,6 +277,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/schedule` | admin-schedule |
 | POST | `/api/admin/schedule/:id/access-flags/:questionId` | admin-schedule |
 | GET | `/api/admin/schedule/:id/card-request` | admin-schedule |
+| GET | `/api/admin/schedule/:id/checkout-services` | admin-schedule |
 | GET | `/api/admin/schedule/:id/estimate-source` | admin-schedule |
 | POST | `/api/admin/schedule/:id/hold` | admin-schedule |
 | GET | `/api/admin/schedule/:id/home-note` | admin-schedule |
@@ -281,6 +289,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/schedule/:id/prepay-switch` | admin-schedule |
 | GET | `/api/admin/schedule/:id/prepay-switch/status` | admin-schedule |
 | POST | `/api/admin/schedule/:id/prepay-switch/undo` | admin-schedule |
+| PUT | `/api/admin/schedule/:id/price` | admin-schedule |
 | GET | `/api/admin/schedule/:id/series-summary` | admin-schedule |
 | PUT | `/api/admin/schedule/:id/status` | admin-schedule |
 | GET | `/api/admin/schedule/:id/visit-brief` | admin-schedule |
@@ -357,9 +366,11 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/estimates/setup` | tech-estimates |
 | POST | `/api/tech/field-lead` | tech-field-lead |
 | GET | `/api/tech/knowledge/lookup` | tech-knowledge |
+| GET | `/api/tech/knowledge/products/:id/documents/:type` | tech-knowledge |
 | POST | `/api/tech/knowledge/query` | tech-knowledge |
 | GET | `/api/tech/knowledge/reference` | tech-knowledge |
 | GET | `/api/tech/knowledge/species-photos/:id` | tech-knowledge |
+| GET | `/api/tech/knowledge/species/:slug` | tech-knowledge |
 | POST | `/api/tech/lawn-diagnostic` | tech-lawn-diagnostic |
 | POST | `/api/tech/lawn-diagnostic/:id/lead` | tech-lawn-diagnostic |
 | POST | `/api/tech/lawn-diagnostic/:id/send` | tech-lawn-diagnostic |
@@ -485,6 +496,7 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/communications/call` | admin-communications |
 | POST | `/api/admin/communications/conversations/triage` | admin-communications |
 | GET | `/api/admin/leads/followup-queue` | admin-leads |
+| POST | `/api/admin/leads/followup-queue/dismiss` | admin-leads |
 | PUT | `/api/admin/notifications/:id/done` | admin-notifications |
 | GET | `/api/admin/portal-inbox` | admin-portal-inbox |
 | GET | `/api/admin/portal-inbox/messages/:id` | admin-portal-inbox |
@@ -581,6 +593,7 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | GET | `/api/admin/inventory/label-pipeline` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/lawn-outline-facts` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | PATCH | `/api/admin/inventory/lawn-outline-facts/:id` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/inventory/missed-stock` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-history/:productId` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/auto-map` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/hermes-login-discovery` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |

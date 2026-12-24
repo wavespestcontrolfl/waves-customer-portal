@@ -152,11 +152,12 @@ describe('schedule-block-reminders unit guards', () => {
   });
 
   test('deliverBlockReminder routes admin to admin bell + push and tech to tech_notifications + push', async () => {
+    const ADMIN_BELL = '00000000-0000-4000-8000-0000000000b1';
     const pushes = [];
     const bells = [];
     const PushService = { sendToAdminUser: async (id, payload) => pushes.push({ id, payload }) };
     const AdminAlert = {
-      raiseAdminAlert: async (cat, spec, opts) => bells.push({ cat, spec, opts }),
+      raiseAdminAlert: async (cat, spec, opts) => { bells.push({ cat, spec, opts }); return { id: ADMIN_BELL }; },
       breaksAlertRules: () => false,
       cutAtWord: (s) => s,
     };
@@ -177,6 +178,8 @@ describe('schedule-block-reminders unit guards', () => {
     expect(adminDb._techNotifs).toHaveLength(0);
     expect(pushes).toHaveLength(1);
     expect(pushes[0].payload.tag).toBe(`schedule-block-reminder:${BLOCK_ID}`);
+    // Each push names the row its person clears.
+    expect(pushes[0].payload.alertRef).toEqual({ source: 'bell', ids: [ADMIN_BELL] });
 
     const techDb = makeMockDb({ tech: { id: TECH_ID, name: 'Matt', role: 'technician' } });
     await deliverBlockReminder({
@@ -193,6 +196,7 @@ describe('schedule-block-reminders unit guards', () => {
     expect(techDb._techNotifs[0].type).toBe('schedule_block_reminder');
     expect(techDb._techNotifs[0].payload.headline).toBe('Safety Check at 3:00 PM');
     expect(pushes).toHaveLength(2);
+    expect(pushes[1].payload.alertRef).toEqual({ source: 'card', ids: [techDb._techNotifs[0].id] });
   });
 
   test('processDueScheduleBlockReminders skips inactive staff cleanly', async () => {

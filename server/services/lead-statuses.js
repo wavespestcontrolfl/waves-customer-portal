@@ -9,6 +9,8 @@
 // nor lost, so it is out of every prospect denominator too: counting it
 // would dilute the conversion rate with a row that already converted through
 // the booking's own attribution.
+// Since 2026-12-23 also a contacted lead whose customer booked and that no event
+// can win (lead-booked-close.js), for the same reason.
 const NON_ENGAGED_LEAD_STATUSES = ['cancelled', 'spam', 'duplicate', 'handled'];
 
 // Statuses still being WORKED — the Pipeline table's default view and the

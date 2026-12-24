@@ -15,11 +15,17 @@ jest.mock('../services/notification-triggers', () => ({
 const mockLastCalled = jest.fn();
 const mockLastOutcome = jest.fn();
 const mockStillDeciding = jest.fn();
+const mockBookedSince = jest.fn();
 jest.mock('../services/estimate-call-list', () => ({
   ...jest.requireActual('../services/estimate-call-list'),
   lastCalledAtByEstimateId: (...args) => mockLastCalled(...args),
   lastCallOutcomeByEstimateId: (...args) => mockLastOutcome(...args),
   stillDecidingByEstimateId: (...args) => mockStillDeciding(...args),
+}));
+
+jest.mock('../services/accepted-unscheduled-estimates', () => ({
+  ...jest.requireActual('../services/accepted-unscheduled-estimates'),
+  findBookedSinceSentIds: (...args) => mockBookedSince(...args),
 }));
 
 const logger = require('../services/logger');
@@ -53,6 +59,7 @@ beforeEach(() => {
   mockLastCalled.mockResolvedValue(new Map());
   mockLastOutcome.mockResolvedValue(new Map());
   mockStillDeciding.mockResolvedValue(new Map());
+  mockBookedSince.mockResolvedValue(new Set());
   mockDb.raw.mockImplementation((sql, bindings) => {
     if (!bindings) return { raw: sql }; // a select expression (the undelivered self-serve flag)
     const [key] = bindings;
@@ -128,6 +135,19 @@ describe('the count is the page list', () => {
     expect(logger.warn).toHaveBeenCalledWith('[estimate-call-today] still-deciding read failed (57014)');
     await runEstimateCallTodayPush({ now: NOW });
     expect(mockTrigger).toHaveBeenCalledTimes(1);
+  });
+
+  test('a customer who booked since the quote went out is not counted (owner 2026-12-23)', async () => {
+    estimateRows = [row('booked', 6), row('waiting', 6)];
+    mockBookedSince.mockResolvedValue(new Set(['booked']));
+    expect(await countCallToday(NOW.getTime())).toBe(1);
+  });
+
+  test('a failed booking read sends nothing: the count would be too high', async () => {
+    estimateRows = [row('a', 5)];
+    mockBookedSince.mockRejectedValue(Object.assign(new Error('x'), { code: '57014' }));
+    await runEstimateCallTodayPush({ now: NOW });
+    expect(mockTrigger).not.toHaveBeenCalled();
   });
 
   test('a link tap after the last view counts as the last touch', async () => {

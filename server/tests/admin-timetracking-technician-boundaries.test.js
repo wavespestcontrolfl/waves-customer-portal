@@ -89,7 +89,7 @@ function installTransaction(chains, { activeTimer } = {}) {
     if (table === 'audit_log') return audit;
     if (table === 'tech_voice_pins') return makeChain();
     if (table === 'scheduled_services as s') return makeChain({ rows: [] });
-    if (['scheduled_services', 'service_records', 'review_incentive_payouts', 'payroll_checks', 'payroll_pay_lines', 'payroll_time_off', 'payroll_w4_elections', 'technician_solo_clearances', 'staff_chat_messages'].includes(table)) return makeChain({ first: undefined });
+    if (['scheduled_services', 'service_records', 'review_incentive_payouts', 'payroll_checks', 'payroll_pay_lines', 'payroll_time_off', 'payroll_w4_elections', 'technician_solo_clearances', 'staff_chat_messages', 'item_asks'].includes(table)) return makeChain({ first: undefined });
     if (table === 'technician_capabilities') {
       // createTechnician seeds the five dispatch categories on the same trx.
       const seed = makeChain();

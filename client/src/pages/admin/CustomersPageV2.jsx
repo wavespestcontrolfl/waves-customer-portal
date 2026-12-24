@@ -26,6 +26,10 @@ const NewCustomerDialog = lazyPanel(
   () => import("../../components/admin/NewCustomerDialog"),
   { dialog: "New customer" },
 );
+const EmailToDialog = lazyPanel(
+  () => import("./email/useEmailTo").then((module) => ({ default: module.EmailToDialog })),
+  { dialog: "New email" },
+);
 import useIsMobile from "../../hooks/useIsMobile";
 import { splitApproximate } from "../../components/admin/DidYouMean";
 import {
@@ -35,9 +39,7 @@ import {
   CardBody,
   Field,
   SearchInput,
-  ActionFeedback,
   buttonStyles,
-  useConfirmDialog,
   TableColumnPicker,
   TablePagination,
   TableToolbar,
@@ -48,7 +50,6 @@ import {
   useUiDensity,
 } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
-import { archiveConfirmMessage } from "../../lib/customerArchiveCopy";
 import {
   ALL_CUSTOMER_TABLE_COLUMNS,
   CUSTOMER_SECTIONS,
@@ -56,8 +57,6 @@ import {
   CUSTOMER_TABLE_VIEW_DEFAULTS,
   normalizeCustomerTableViewState,
 } from "./customer-table-view-settings";
-
-const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 const STAGES = [
   { key: "new_lead", label: "New Lead" },
@@ -346,7 +345,7 @@ function CustomerDirectoryView({
   loadCustomers,
   filteredSorted,
   onOpenCustomerProfile,
-  handleDeleteCustomer,
+  onEmail,
   isAdmin,
   totalPages,
   page,
@@ -404,7 +403,7 @@ function CustomerDirectoryView({
               address: directoryAddress(customer),
             }))}
             onOpen={onOpenCustomerProfile}
-            onDelete={handleDeleteCustomer}
+            onEmail={onEmail}
             canEdit={isAdmin}
             sortBy={sortBy}
             sortDir={sortDir}
@@ -572,8 +571,8 @@ export default function CustomersPageV2() {
   const [quickAddPreset, setQuickAddPreset] = useState(() =>
     isNewCustomerRoute ? quickAddPresetFromSearchParams(searchParams) : null,
   );
-  const [confirm, confirmDialog] = useConfirmDialog();
-  const [actionError, setActionError] = useState("");
+  // The latest "Email" tap in the list: { email }. The composer stays open to the next one.
+  const [emailRequest, setEmailRequest] = useState(null);
   const {
     compactDirectory,
     showSections,
@@ -670,23 +669,23 @@ export default function CustomersPageV2() {
   // close handler must not clobber the just-created profile's URL, so the
   // created ID rides a ref for closeAddCustomer to preserve.
   const createdCustomerIdRef = useRef(null);
-  // Transient notice after an admin-confirmed attach: names the account the
-  // new profile landed on so the attach is never silent.
-  const [attachNotice, setAttachNotice] = useState(null);
-  const attachNoticeTimerRef = useRef(null);
-  useEffect(() => () => clearTimeout(attachNoticeTimerRef.current), []);
+  // Transient notice: an admin-confirmed attach names the account the new
+  // profile landed on so it is never silent, and an email says what happened.
+  const [notice, setNotice] = useState(null);
+  const noticeTimerRef = useRef(null);
+  useEffect(() => () => clearTimeout(noticeTimerRef.current), []);
+  const showNotice = (text) => {
+    setNotice(text);
+    clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setNotice(null), 6000);
+  };
   const handleQuickAddCreated = (customer) => {
     loadCustomers();
     if (customer?.attachedToExistingAccount) {
-      setAttachNotice(
+      showNotice(
         customer.existingCustomerName
           ? `Added as an additional property on ${customer.existingCustomerName}'s account`
           : "Added as an additional property on an existing customer's account",
-      );
-      clearTimeout(attachNoticeTimerRef.current);
-      attachNoticeTimerRef.current = setTimeout(
-        () => setAttachNotice(null),
-        6000,
       );
     }
     if (customer?.id) {
@@ -825,26 +824,6 @@ export default function CustomersPageV2() {
 
   const counts = directoryCounts(totalCustomers, approximateCount, compactDirectory, directory.preview, error);
 
-  const handleDeleteCustomer = async (customerId, customerName) => {
-    if (!(await confirm(archiveConfirmMessage(customerName), { title: "Delete customer", confirmLabel: "Delete customer" }))) return;
-    setActionError("");
-    try {
-      const r = await fetch(`${API_BASE}/admin/customers/${customerId}`, {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-        },
-      });
-      if (!r.ok) {
-        const err = await r.json().catch(() => ({}));
-        throw new Error(err.message || err.error || `HTTP ${r.status}`);
-      }
-      loadCustomers();
-    } catch (e) {
-      setActionError(`Delete failed: ${e.message}`);
-    }
-  };
-
   // Search-name ordering is relevance-ranked before the server applies its
   // limit, so keep that order intact. Local sorting here used to turn an exact
   // match back into ordinary alphabetical order within each returned page.
@@ -894,7 +873,11 @@ export default function CustomersPageV2() {
       tabKey={customerProfileRoute.tabKey}
       overlays={
         <>
-          {confirmDialog}
+          {emailRequest && (
+            <Suspense fallback={null}>
+              <EmailToDialog request={emailRequest} setNotice={showNotice} />
+            </Suspense>
+          )}
           {showAddModal && (
             <Suspense fallback={null}>
               <NewCustomerDialog
@@ -905,12 +888,12 @@ export default function CustomersPageV2() {
               />
             </Suspense>
           )}
-          {attachNotice && (
+          {notice && (
             <div
               role="status"
               className="admin-waves-panel fixed left-1/2 z-[130] w-max max-w-[calc(100vw-32px)] -translate-x-1/2 px-4 py-3 text-14 text-ink-primary" style={{ bottom: "var(--admin-float-bottom, 16px)" }}
             >
-              {attachNotice}
+              {notice}
             </div>
           )}
         </>
@@ -933,7 +916,6 @@ export default function CustomersPageV2() {
         onSearchChange={setSearch}
         {...directoryOptions}
       />
-      {actionError && <ActionFeedback error className="mb-3">{actionError}</ActionFeedback>}
       {showSections && <CustomerSections value={section} onChange={chooseSection} />}
 
       {/* ======================= DIRECTORY ======================= */}
@@ -950,7 +932,7 @@ export default function CustomersPageV2() {
         loadCustomers={loadCustomers}
         filteredSorted={filteredSorted}
         onOpenCustomerProfile={selectCustomer}
-        handleDeleteCustomer={handleDeleteCustomer}
+        onEmail={(email) => setEmailRequest({ email })}
         isAdmin={isAdmin}
         totalPages={totalPages}
         page={page}

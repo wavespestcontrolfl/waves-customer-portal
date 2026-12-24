@@ -160,6 +160,15 @@ describe('customer-safe routine completion observations', () => {
     }).has(completionObservationCatalog.recurring_pest[0][1])).toBe(false);
   });
 
+  test.each(['dethatching', 'plugging', 'top_dressing', 'lawn_soil_test'])('a %s visit on the lawn line may send its own findings', (key) => {
+    const { observationsForSpecialtyService } = require('../../shared/specialty-service-closeouts');
+    const allowed = completionStructuredObservationAllowlist({ reportServiceLine: 'lawn', resolvedSpecialtyServiceKey: key });
+    const own = observationsForSpecialtyService(key);
+    expect(own.length).toBeGreaterThan(0);
+    own.forEach((value) => expect(allowed.has(value)).toBe(true));
+    expect(completionStructuredObservationAllowlist({ reportServiceLine: 'lawn' }).has(own[0])).toBe(false);
+  });
+
   test('the pest re-service callback retains routine observations despite one-time billing', () => {
     const allowed = completionStructuredObservationAllowlist({
       reportServiceLine: 'pest',
@@ -256,6 +265,9 @@ describe('customer-safe routine completion observations', () => {
     expect(shouldInsertNoActivityFinding({ ...visit, formObservations: [finding] })).toBe(false);
     expect(shouldInsertNoActivityFinding({ ...visit, observations: [finding] })).toBe(false);
     expect(shouldInsertNoActivityFinding(visit)).toBe(true);
+    // A re-service ask tapped "Treated" had activity; one checked and clear did not.
+    expect(shouldInsertNoActivityFinding({ ...visit, reserviceAsks: { answers: { a: { answer: 'treated' } } } })).toBe(false);
+    expect(shouldInsertNoActivityFinding({ ...visit, reserviceAsks: { answers: { a: { answer: 'checked_none' } } } })).toBe(true);
   });
 
   test.each(['Poor', 'Declining'])('rejects no visible plant stress with the typed %s landscape condition', async (landscapeCondition) => {

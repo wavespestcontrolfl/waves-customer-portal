@@ -25,9 +25,9 @@ const portalInbox = require('../services/portal-inbox');
 const PortalMessages = require('../services/portal-messages');
 const { isTechnicianRequest } = require('../services/technician-visit-scope');
 const { officeMessagesAccess, bellRole, closedProfiles } = require('../services/tech-messages');
-const { textForTechnician, BILLING_NOTE } = require('../services/tech-visit-texts');
+const { textForTechnician, HIDDEN_NOTE } = require('../services/tech-visit-texts');
 
-// An admin, or a technician who may use office messages. A technician never sees an item about a bill or a payment
+// An admin, or a technician who may use office messages. A technician never sees an item with card or account details
 // (services/portal-inbox.js), so one named by id is unknown to them.
 router.use(adminAuthenticate, officeMessagesAccess);
 
@@ -37,10 +37,10 @@ async function officeItem(req, res, kind, id, options) {
   return true;
 }
 
-// An older message can be about a bill: a technician reads a note in its place, without its photos.
+// An older message can carry card details: a technician reads a note in its place, without its photos.
 function messageForTechnician(req, message) {
   const body = textForTechnician(message.body, req.techRole);
-  return { ...message, body, ...(body === BILLING_NOTE ? { photos: [] } : {}) };
+  return { ...message, body, ...(body === HIDDEN_NOTE ? { photos: [] } : {}) };
 }
 
 async function withClosedProfiles(req, list) {

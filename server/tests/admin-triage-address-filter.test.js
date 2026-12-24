@@ -22,7 +22,9 @@ async function listQuery(query) {
   try {
     await list({ query, techRole: 'admin' }, response);
     expect(response.status).not.toHaveBeenCalled();
-    expect(response.json).toHaveBeenCalledWith({ items: [], counts: { open: 0, in_progress: 0, resolved: 0, dismissed: 0 } });
+    // Only the booking / estimate address question carries an answer about the selected address.
+    const answer = query.address_confirmation === 'true' ? { address_notice: null } : {};
+    expect(response.json).toHaveBeenCalledWith({ items: [], counts: { open: 0, in_progress: 0, resolved: 0, dismissed: 0 }, ...answer });
     return statements[0];
   } finally {
     runner.mockRestore();

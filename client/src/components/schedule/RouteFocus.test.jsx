@@ -45,7 +45,6 @@ const BASE_PROPS = {
   onMessage: vi.fn(),
   onOpenStopMenu: vi.fn(),
   onGo: vi.fn(),
-  onArrive: vi.fn(),
   onProtocol: vi.fn(),
   onOpenDetails: vi.fn(),
   staffId: 'tech-1',
@@ -275,25 +274,22 @@ describe('the phone card has one main button', () => {
     await act(async () => finish(true));
   });
 
-  it('changes to On site, then Close out, and ignores a second tap meant for the step before', async () => {
+  it('changes from Go to Close out, with no On site step, and ignores a second tap meant for Go', () => {
     const now = vi.spyOn(performance, 'now').mockReturnValue(5000);
-    const onArrive = vi.fn(async () => {});
     const onReviewVisit = vi.fn();
-    const props = { ...BASE_PROPS, onArrive, onReviewVisit };
+    const props = { ...BASE_PROPS, onReviewVisit };
     const { rerender } = render(<RouteFocus {...props} services={[NEXT]} />);
     const enRoute = { ...BASE_STOP, status: 'en_route' };
     rerender(<RouteFocus {...props} services={[enRoute]} />);
-    fireEvent.click(screen.getByRole('button', { name: 'On site' }));
-    expect(onArrive).not.toHaveBeenCalled();
-    now.mockReturnValue(6500);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'On site' })); });
-    expect(onArrive).toHaveBeenCalledExactlyOnceWith(enRoute);
-    rerender(<RouteFocus {...props} services={[BASE_STOP]} />);
+    expect(screen.queryByRole('button', { name: 'On site' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Map' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close out' }));
     expect(onReviewVisit).not.toHaveBeenCalled();
-    now.mockReturnValue(8000);
+    now.mockReturnValue(6500);
     fireEvent.click(screen.getByRole('button', { name: 'Close out' }));
-    expect(onReviewVisit).toHaveBeenCalledExactlyOnceWith(BASE_STOP);
+    expect(onReviewVisit).toHaveBeenCalledExactlyOnceWith(enRoute);
+    rerender(<RouteFocus {...props} services={[BASE_STOP]} />);
+    expect(screen.getByRole('button', { name: 'Close out' })).toBeInTheDocument();
     expect(document.querySelectorAll('.route-focus-step')).toHaveLength(1);
   });
 
@@ -315,32 +311,37 @@ describe('the brief on the phone card', () => {
   };
   const row = (label) => screen.getByText(label, { selector: 'dt' }).nextElementSibling;
 
-  it('shows how to get in, notes, the request, the last visit and what to collect', async () => {
+  const showMore = () => fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+
+  it('opens to how to get in, notes, the request, the last visit and what to collect', async () => {
     adminFetch.mockResolvedValue({ brief: null, facts: FACTS });
     render(<RouteFocus {...BASE_PROPS} services={[STOP]} />);
-    await waitFor(() => expect(row('Asked')).toHaveTextContent('Ants by the pool cage'));
+    showMore();
+    expect(await screen.findByText('Ants by the pool cage')).toBeInTheDocument();
     expect(row('Get in')).toHaveTextContent('#4812');
     expect(screen.getByText('Dog in backyard')).toBeInTheDocument();
-    expect(row('Last visit')).toHaveTextContent('Sep 14. Treated lanai');
+    expect(screen.getByText('Treated lanai')).toBeInTheDocument();
     expect(row('Collect')).toHaveTextContent('$45');
     // Opening by itself, the card must not mark the customer's photos as seen.
     expect(adminFetch).toHaveBeenCalledExactlyOnceWith('/admin/schedule/svc-1/visit-brief?peek=1');
   });
 
-  it('keeps the day-feed rows when the brief cannot load, and says so under Everything else', async () => {
+  it('keeps the day-feed rows when the brief cannot load, and says so under Show more', async () => {
     adminFetch.mockRejectedValue(new Error('offline'));
     render(<RouteFocus {...BASE_PROPS} services={[STOP]} />);
+    showMore();
     expect(row('Get in')).toHaveTextContent('#4812');
-    fireEvent.click(screen.getByRole('button', { name: 'Everything else' }));
     expect(await screen.findByText('Some of this visit could not load.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Full brief' })).toHaveAttribute('href', '/admin/today?visit=row%3Asvc-1');
   });
 
-  it("never shows one stop's answer on another", async () => {
+  it("never shows one stop's answer on another, and closes again at the next stop", async () => {
     adminFetch.mockImplementation((url) => (url.includes('svc-1') ? Promise.resolve({ facts: FACTS }) : new Promise(() => {})));
     const { rerender } = render(<RouteFocus {...BASE_PROPS} services={[STOP]} />);
-    await waitFor(() => expect(row('Asked')).toBeInTheDocument());
+    showMore();
+    expect(await screen.findByText('Ants by the pool cage')).toBeInTheDocument();
     rerender(<RouteFocus {...BASE_PROPS} services={[{ ...STOP, id: 'svc-2', customerId: 'c2' }]} />);
+    showMore();
     expect(screen.queryByText('Ants by the pool cage')).toBeNull();
   });
 });

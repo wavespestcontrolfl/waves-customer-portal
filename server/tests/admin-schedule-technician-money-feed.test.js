@@ -104,27 +104,28 @@ postgres('schedule day and week feeds strip owner-only money for a technician (P
 
   const asTech = () => ({ techRole: 'technician', technicianId: techId });
 
-  test('technician day feed: no monthlyRate or leadScore, billingLane keeps its balance facts, estimatedPrice stays', async () => {
+  test('technician day feed: the plan rate, the balance facts and the visit price, no leadScore', async () => {
     const v = await visit();
     const payload = await invoke('/', { query: { date: DATE }, ...asTech() });
     const found = payload.services.find((r) => r.id === v.id);
     expect(found).toBeTruthy();
-    expect(found).not.toHaveProperty('monthlyRate');
+    expect(found.monthlyRate).toBe(89);
     expect(found).not.toHaveProperty('leadScore');
-    expect(found.billingLane).not.toHaveProperty('monthlyRate');
+    expect(found.billingLane.monthlyRate).toBe(89);
     expect(found.billingLane).toHaveProperty('openBalance');
     expect(found.billingLane).toHaveProperty('openInvoiceCount');
     expect(found.billingLane).toHaveProperty('hasOverdue');
     expect(found.estimatedPrice).toBe(111);
   });
 
-  test('technician week feed: no monthlyRate on the row or in billingLane', async () => {
+  test('technician week feed: the plan rate on the row and in billingLane', async () => {
     const v = await visit();
     const payload = await invoke('/week', { query: { start: DATE }, ...asTech() });
     const found = payload.days.find((d) => d.date === DATE).services.find((r) => r.id === v.id);
     expect(found).toBeTruthy();
-    expect(found).not.toHaveProperty('monthlyRate');
-    expect(found.billingLane).not.toHaveProperty('monthlyRate');
+    expect(found.monthlyRate).toBe(89);
+    expect(found).not.toHaveProperty('leadScore');
+    expect(found.billingLane.monthlyRate).toBe(89);
     expect(found.billingLane).toHaveProperty('openBalance');
     expect(found.estimatedPrice).toBe(111);
   });

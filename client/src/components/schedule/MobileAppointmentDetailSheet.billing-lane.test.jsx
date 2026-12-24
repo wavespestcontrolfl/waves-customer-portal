@@ -206,6 +206,22 @@ describe('MobileAppointmentDetailSheet money-gap warning', () => {
     expect(screen.getByText(/no rate or price is set, and there is no card on file/i)).toBeInTheDocument();
   });
 
+  it('says a visit nobody priced has no price yet, and a free one is $0.00', () => {
+    const shows = (prediction, extra = {}) => {
+      const service = { ...GAP_SERVICE, ...extra, billingLane: prediction && { ...GAP_SERVICE.billingLane, prediction } };
+      const { unmount } = render(<MobileAppointmentDetailSheet service={service} onClose={() => {}} />);
+      const counts = [screen.queryAllByText('No price yet').length, screen.queryAllByText('$0.00').length];
+      unmount();
+      return counts;
+    };
+    expect(shows(GAP_SERVICE.billingLane.prediction)).toEqual([2, 0]);
+    expect(shows(null)).toEqual([2, 0]);
+    expect(shows({ kind: 'payer', amount: 0 })).toEqual([2, 0]);
+    expect(shows({ kind: 'no_charge', amount: 0, reason: 'fully_discounted' })).toEqual([0, 2]);
+    expect(shows({ kind: 'covered_membership', amount: 0 })).toEqual([0, 2]);
+    expect(shows(null, { isCallback: true })).toEqual([0, 2]);
+  });
+
   it('drops the card clause when the customer has a payment method', () => {
     render(
       <MobileAppointmentDetailSheet
@@ -729,17 +745,6 @@ describe('MobileAppointmentDetailSheet sibling invoice needs-review visit', () =
     expect(screen.getAllByText(/Customer 360/i).length).toBeGreaterThan(0);
     expect(screen.queryByText(/\$74\.70/)).not.toBeInTheDocument();
     expect(screen.queryByText(/no charge needed/i)).not.toBeInTheDocument();
-  });
-
-  it('omits dollar amounts instead of rendering $0.00 when prediction.amount is redacted on a non-today technician visit', () => {
-    const redactedInvoice = {
-      ...BASE_SERVICE,
-      estimatedPrice: null,
-      billingLane: { mode: 'per_application', source: 'explicit', prediction: { kind: 'invoice', amount: null, grossAmount: null } },
-    };
-    render(<MobileAppointmentDetailSheet service={redactedInvoice} onClose={() => {}} adminActions={false} />);
-    expect(screen.getByText(/On completion: sends the customer an invoice\./i)).toBeInTheDocument();
-    expect(screen.queryByText(/\$0\.00/)).not.toBeInTheDocument();
   });
 
   it('never offers "Review & checkout" on a future visit for a technician while keeping details accessible', () => {

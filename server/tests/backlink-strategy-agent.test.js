@@ -84,6 +84,8 @@ describe('backlink strategy managed agent session execution', () => {
     };
   });
 
+  afterEach(() => { jest.useRealTimers(); });
+
   afterAll(() => {
     process.env = ORIGINAL_ENV;
     global.fetch = ORIGINAL_FETCH;
@@ -141,7 +143,8 @@ describe('backlink strategy managed agent session execution', () => {
   });
 
   it('aborts with session_timeout and records failure in ledger for abandonment cleanup on deadline', async () => {
-    process.env.BACKLINK_AGENT_TIMEOUT_MS = '25';
+    process.env.BACKLINK_AGENT_TIMEOUT_MS = '60000';
+    jest.useFakeTimers();
     global.fetch = jest.fn(async (url, opts = {}) => {
       const target = String(url);
       const method = opts.method || 'GET';
@@ -156,6 +159,8 @@ describe('backlink strategy managed agent session execution', () => {
           opts.signal.addEventListener('abort', () => {
             reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
           }, { once: true });
+          // The deadline passes only now, with the session open: a slow machine cannot reach it before.
+          jest.advanceTimersByTime(60000);
         });
       }
       throw new Error(`unexpected fetch ${method} ${target}`);

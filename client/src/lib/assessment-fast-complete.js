@@ -22,8 +22,8 @@
 // visit through its closeout, or after it is separated, and the sheet has
 // neither). The page guards (a visit returning from the payment flow, a row
 // with no `propertyId` key) live with the other sheets' in
-// dispatchCompletionRouting.js. The sheet's own "Full form" button covers the
-// incomplete and no-show outcomes, which the sheet does not record.
+// dispatchCompletionRouting.js. The sheet records an incomplete visit itself;
+// a no-show is recorded from Details.
 import { canRecordConsultationOutcome } from './consultationVisit';
 import { completesOnOwnRecord } from './pest-fast-complete';
 import { formatETDate } from './timezone';

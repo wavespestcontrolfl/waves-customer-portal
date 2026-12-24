@@ -1051,6 +1051,21 @@ describe('fungicide vocabulary covers the oomycete catalog prefills', () => {
   });
 });
 
+describe('smartStatusSummary — a visit the customer declined', () => {
+  const declined = { serviceType: 'Rodent Trapping Service', visitOutcome: 'customer_declined', applications: [] };
+
+  it('never says the service is complete', () => {
+    const status = smartStatusSummary(declined, 'static');
+    expect(status).toMatchObject({ heading: 'about your visit', status: 'Not completed', result: 'Service was not completed today.' });
+    expect(JSON.stringify(status)).not.toMatch(/is complete|completed the visit|areas? completed/i);
+  });
+
+  it('a re-service keeps its own wording for that outcome', () => {
+    const status = smartStatusSummary({ ...declined, reserviceReport: { outcome: 'customer_declined', heading: 'your visit is complete!', result: 'We returned for your re-service; treatment was not performed at this visit.' } }, 'static');
+    expect(status.result).toBe('We returned for your re-service; treatment was not performed at this visit.');
+  });
+});
+
 describe('smartStatusSummary — re-service (callback) branch', () => {
   const reservicePest = {
     serviceLine: 'pest',

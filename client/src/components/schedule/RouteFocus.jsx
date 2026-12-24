@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from 'react';
 import { Button, buttonStyles } from '../ui';
-import { CalendarDays, Check, ChevronRight, ClipboardCheck, MapPin, MessageCircle, MoreHorizontal, Navigation } from 'lucide-react';
+import { CalendarDays, Check, ChevronRight, ClipboardCheck, MessageCircle, MoreHorizontal, Navigation } from 'lucide-react';
 import { formatETDateOnly, formatETTime, isETToday } from '../../lib/timezone';
 import { formatWindow, RainCloud, sortByWindow, VisitFactTags } from './MobileDispatchList';
 import { onSiteTimeOf } from '../../lib/on-site-time';
@@ -202,11 +202,8 @@ function FocusActions({ stop, rawName, isAdmin, onMessage, onViewStop, onOpenSto
   );
 }
 
-// The stop's one next step, always in the same spot (owner 2026-12-22): Go, On site, Close out.
+// The stop's one next step, always in the same spot (owner 2026-12-23): Go, then Close out. The truck's GPS records the arrival.
 function stopStep(stop) {
-  const status = normStatus(stop);
-  if (status === 'on_site') return { step: 'close', label: 'Close out', Icon: Check };
-  if (status === 'en_route') return { step: 'arrive', label: 'On site', Icon: MapPin };
   if (canMarkEnRoute(stop)) return { step: 'go', label: 'Go', Icon: Navigation };
   return { step: 'close', label: 'Close out', Icon: Check };
 }
@@ -214,7 +211,7 @@ function stopStep(stop) {
 // A second tap meant for the last label must not land on the new one.
 const STEP_SETTLE_MS = 1000;
 
-function StopMainButton({ stop, onGo, onArrive, onReviewVisit }) {
+function StopMainButton({ stop, onGo, onReviewVisit }) {
   const { step, label, Icon } = stopStep(stop);
   const [busy, setBusy] = useState(false);
   const shownAt = useRef(-STEP_SETTLE_MS);
@@ -235,7 +232,7 @@ function StopMainButton({ stop, onGo, onArrive, onReviewVisit }) {
     }
     setBusy(true);
     try {
-      await (step === 'go' ? onGo(stop, event) : onArrive(stop));
+      await onGo(stop, event);
     } finally {
       setBusy(false);
     }
@@ -262,14 +259,14 @@ function StopPhotosButton({ stop, className }) {
   );
 }
 
-function PhoneStopActions({ stop, rawName, isAdmin, onGo, onArrive, onReviewVisit, onMessage, onProtocol, onOpenStopMenu }) {
+function PhoneStopActions({ stop, rawName, isAdmin, onGo, onReviewVisit, onMessage, onProtocol, onOpenStopMenu }) {
   const canMessage = Boolean(onMessage && customerMessageHref(stop, { requireCustomerId: !isAdmin }));
   const onSite = normStatus(stop) === 'on_site';
   const quiet = 'route-focus-quiet flex-1 min-w-fit min-h-12 px-2 whitespace-nowrap no-underline';
   const quietStyle = buttonStyles({ variant: 'ghost', density: 'touch', className: quiet });
   return (
     <div className="route-focus-phone-actions">
-      <StopMainButton key={stop.id} stop={stop} onGo={onGo} onArrive={onArrive} onReviewVisit={onReviewVisit} />
+      <StopMainButton key={stop.id} stop={stop} onGo={onGo} onReviewVisit={onReviewVisit} />
       <div className="route-focus-actions u-mobile-slider">
         {!onSite && stop.address && <a className={quietStyle} href={stopDirectionsHref(stop)} target="_blank" rel="noopener noreferrer">{canMarkEnRoute(stop) ? 'Map only' : 'Map'}</a>}
         {onSite && <StopPhotosButton key={stop.id} stop={stop} className={quietStyle} />}
@@ -310,7 +307,7 @@ function PhoneStopFacts({ stop, visitsById, onLate, onProtocol }) {
   const rain = stop.rainAtStop;
   return (
     <>
-      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null, ...(stop.prepaidYearEnds && { prepaidAmount: null, checkoutPrepaidCredit: null }) }} /></div>
+      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null, ...(stop.prepaidYearEnds && { prepaidAmount: null }) }} /></div>
       <div className="route-focus-facts">
         <DriveLine service={stop} visitsById={visitsById} onMessage={onLate} />
         {Number.isFinite(rain) && rain >= 40 && <span className="route-focus-rain">{rain}% rain<RainCloud rain={rain} /></span>}

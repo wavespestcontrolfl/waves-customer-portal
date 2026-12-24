@@ -110,16 +110,18 @@ export const REVIEW_TIME_MISSING_MESSAGE = 'Choose a review request time.';
 
 // Will the completion invoice, and who pays: the schedule row's own facts. A confirmed third-party
 // payer gets the banner and no pay-link row.
-// `notBilled`: an inspection only, for which the server mints no invoice and charges no card.
-export function wrapUpBilling(service, notBilled) {
+// `notBilled`: a bait station inspection only, for which the server mints no invoice and charges no card.
+export function wrapUpBilling(service, notBilled, visitOutcome = 'completed') {
   if (notBilled) return { willInvoice: false, reviewAwaitsPayment: false, payerBanner: null };
-  const { willInvoice, reviewAwaitsPayment } = completionInvoicePrediction({ service: service || {}, visitPrice: service?.estimatedPrice });
-  const payer = service?.billedToPayer;
+  const visit = service || {};
+  const lane = visit.billingLane || {};
+  const { willInvoice, reviewAwaitsPayment } = completionInvoicePrediction({ service: visit, visitPrice: visit.estimatedPrice, visitOutcome });
+  const payer = visit.billedToPayer;
   const payerBanner = payer
     ? `Billed to ${payer.name || 'a third-party payer'} — don't collect payment on site. The invoice goes to the payer, and the customer's completion text gets no pay link.`
     : null;
-  const activeCardHold = service?.billingLane?.activeCardHold === true;
-  const canSkipCardCharge = service?.billingLane?.canSkipCardCharge === true && !activeCardHold && !payer;
+  const activeCardHold = lane.activeCardHold === true;
+  const canSkipCardCharge = lane.canSkipCardCharge === true && !activeCardHold && !payer && isChargeableSkipOutcome(visitOutcome);
   return {
     willInvoice,
     reviewAwaitsPayment,

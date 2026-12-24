@@ -9,6 +9,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
 }));
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FastCompleteMosquitoSheet from './FastCompleteMosquitoSheet';
+import { forgetProductPhotos } from '../../lib/productPhotos';
 import activityIndicators from '../../../../server/services/service-report/activity-indicators.js';
 import closeouts from '../../../../shared/specialty-service-closeouts.js';
 
@@ -93,4 +94,15 @@ test('with no size the tech types the gallons; a visit with no spray needs none'
   tap(/Tekko Pro/);
   await finish();
   expect(body()).toMatchObject({ products: [], protocolActionsCompleted: ['Inspection and source assessment only'] });
+});
+
+test('a product the tech adds shows its picture beside its name', async () => {
+  forgetProductPhotos();
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200, json: async () => ({ photos: { extra: 'https://signed.example/extra' } }) });
+  await open({ products: [...PRODUCTS, { id: 'extra', name: 'Synthetic extra', category: 'insecticide' }] });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Synthetic' } });
+  tap(/Synthetic extra/);
+  const editor = screen.getByRole('group', { name: 'Synthetic extra' });
+  await waitFor(() => expect(editor.querySelector('img')?.getAttribute('src')).toBe('https://signed.example/extra'));
+  forgetProductPhotos();
 });

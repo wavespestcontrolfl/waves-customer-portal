@@ -458,8 +458,8 @@ function validatePestPricingConfig(snapshot = constants) {
   if (!trenching.products?.[trenching.defaultIncludedProductKey]) {
     errors.push('SPECIALTY.trenching.defaultIncludedProductKey must reference a configured product');
   }
-  if (!isPositiveNumber(trenching.finishedGallonsPer10LFPerFtDepth)) {
-    errors.push('SPECIALTY.trenching.finishedGallonsPer10LFPerFtDepth must be positive');
+  for (const key of ['finishedGallonsPer10LFPerFtDepth', 'defaultTrenchDepthFt', 'baselineTrenchDepthFt']) {
+    if (!isPositiveNumber(trenching[key])) errors.push(`SPECIALTY.trenching.${key} must be positive`);
   }
   if (!isFiniteNumber(trenching.defaultConcreteVolumePadPct) ||
     Number(trenching.defaultConcreteVolumePadPct) < 0 ||
@@ -468,9 +468,6 @@ function validatePestPricingConfig(snapshot = constants) {
   }
   if (!isPositiveNumber(trenching.productPremiumMultiplier) || Number(trenching.productPremiumMultiplier) < 1) {
     errors.push('SPECIALTY.trenching.productPremiumMultiplier must be at least 1');
-  }
-  if (!isPositiveNumber(trenching.baselineTrenchDepthFt)) {
-    errors.push('SPECIALTY.trenching.baselineTrenchDepthFt must be positive');
   }
   if (!isNonNegativeNumber(trenching.trenchDepthPremiumPerHalfFt)) {
     errors.push('SPECIALTY.trenching.trenchDepthPremiumPerHalfFt must be non-negative');

@@ -1,20 +1,23 @@
 import React, { useState } from "react";
-import { Button, UiSurface } from "../ui";
+import { UiSurface } from "../ui";
 import { amountText, coversText, forThisGrass, isForGrass, spotMixes, spotText } from "../../lib/lawn-doses";
+import ProductName from "./ProductName";
+import YearUse from "./YearUse";
 import { IfSeenRow, Line, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 
-// A lawn stop as orders, like the tree & shrub and pest ones: what goes on this lawn, then the rates for spots. The full
-// product cards (`children`: ticks, limits, labels, stock, mixing order) stay one tap below.
+// A lawn stop as orders, like the tree & shrub and pest ones: what goes on this lawn, then the rates for spots. A
+// product's name opens its sheet (tick, limits, label, stock); `children` are the cards of a stop with no plan amounts.
 
 const RIG_GAL = 110;
 const SPOT_TANKS = [1, 4];
+const Used = ({ product }) => <YearUse yearUse={product.yearUse} red="var(--mix-red)" muted="var(--mix-muted)" />;
 
 function Notes({ products }) {
   const shown = (pick) => [...new Set(products.flatMap(pick).filter(Boolean))];
   return (
     <>
       {shown((product) => [product.amountNote, ...product.lawnDose.required]).map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
-      {shown(({ lawnDose }) => [...(lawnDose.conditions || []), ...lawnDose.notes]).filter((text) => products.length < 2 || !text.startsWith("Tank mix with")).map((text) => <div key={text} style={MUTED}>{text}</div>)}
+      {shown(({ lawnDose }) => [...(lawnDose.conditions || []), ...lawnDose.notes]).filter((text) => products.length < 2 || !text.startsWith("Tank mix with")).map((text) => <div key={text}>{text}</div>)}
     </>
   );
 }
@@ -22,7 +25,7 @@ function Notes({ products }) {
 function SpreadRow({ product }) {
   return (
     <Row>
-      <Line big productId={product.id} label={product.name} value={product.planned ? amountText(product.planned) : ""} />
+      <Line big product={product} value={product.planned ? amountText(product.planned) : ""} />
       {product.spreader?.text && <div>{product.spreader.text}</div>}
       {!product.planned && <div role="alert" style={RED}>No amount planned. Check the warnings above.</div>}
       <Notes products={[product]} />
@@ -34,7 +37,7 @@ function SprayRow({ product, water, fills }) {
   const { amount, unit } = product.planned;
   return (
     <Row>
-      <Line big productId={product.id} label={product.name} value={amountText({ amount: amount / fills, unit })} />
+      <Line big product={product} value={amountText({ amount: amount / fills, unit })} />
       {fills === 1 && water > 0 && <div style={MUTED}>In a full {RIG_GAL} gal tank: {amountText({ amount: (amount * RIG_GAL) / water, unit })}</div>}
       <Notes products={[product]} />
     </Row>
@@ -66,10 +69,18 @@ function SprayTank({ waterGal, sqft, products }) {
 function SpotRow({ mix, gallons }) {
   const { reason } = mix[0].lawnDose;
   const covers = [...new Set(mix.map((product) => coversText(product.lawnDose, gallons)).filter(Boolean))];
+  // The amounts leave the tank out, so it is said once, right above them.
+  const byTank = mix.some(({ lawnDose }) => spotText(lawnDose, gallons) !== spotText(lawnDose, gallons, { bare: true }));
   return (
     <Row>
-      {reason && <div style={{ fontWeight: 500 }}>{reason}{mix.length > 1 && ", one mix"}</div>}
-      {mix.map((product) => <Line key={product.id} productId={product.id} label={product.name} value={spotText(product.lawnDose, gallons) || "No rate on file"} />)}
+      {reason && <div style={{ fontWeight: 500 }}>{reason}</div>}
+      {byTank && <div>{mix.length > 1 ? "One mix" : "Amount"} in {gallons} gal</div>}
+      {mix.map((product) => (
+        <React.Fragment key={product.id}>
+          <Line product={product} value={spotText(product.lawnDose, gallons, { bare: true }) || "No rate on file"} />
+          <Used product={product} />
+        </React.Fragment>
+      ))}
       {covers.map((text) => <div key={text}>{text}</div>)}
       <Notes products={mix} />
     </Row>
@@ -108,7 +119,6 @@ function sortProducts({ products, lawnGrass }) {
 }
 
 export default function LawnMixSheet({ card, colors, lawn, children }) {
-  const [details, setDetails] = useState(false);
   if (!card.products.some((product) => product.lawnDose)) return children;
   const { skip, spray, spread, bermuda, spots, sold, added, ifSeen } = sortProducts(card);
   return (
@@ -126,7 +136,7 @@ export default function LawnMixSheet({ card, colors, lawn, children }) {
           )}
           {skip.length > 0 && (
             <Section title="Skip today">
-              {skip.map((product) => <Row key={product.id}><div style={{ fontWeight: 500 }}>{product.name}</div><div style={MUTED}>{product.lawnDose.skip}</div></Row>)}
+              {skip.map((product) => <Row key={product.id}><ProductName product={product} /><Used product={product} /><div style={MUTED}>{product.lawnDose.skip}</div></Row>)}
             </Section>
           )}
           {added.length + sold.length > 0 && (
@@ -139,8 +149,6 @@ export default function LawnMixSheet({ card, colors, lawn, children }) {
           <SpotSection title="Bermuda spots" mixes={bermuda.length ? [bermuda] : []} />
         </>
       )}
-      <Button variant="ghost" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? "Hide details" : "Limits, labels, stock and other mixes"}</Button>
-      {details && children}
     </UiSurface>
   );
 }

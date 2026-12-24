@@ -52,6 +52,7 @@ const scoreboardV2 = require('../services/tech-scorecard-v2-scoreboard');
 const adminRouter = require('../routes/admin-tech-rewards-scoreboard');
 const techRouter = require('../routes/tech-rewards-scoreboard');
 const { readTechPushState } = require('../services/tech-scoreboard-v3-notifications');
+const { ACTIVE_WRITE_GENERATION } = require('../constants/staff-time');
 
 jest.setTimeout(60000);
 
@@ -535,5 +536,29 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     // An office status change the tracker refused has no start time: its last change stands in.
     expect(await state(started(null, new Date('2027-07-16T20:59:00Z')))).toEqual({ paused: true, driving: true });
     expect(await state(started(null, new Date('2027-07-15T20:59:00Z')))).toEqual({ paused: false, driving: false });
+  });
+
+  it('names what paused the board, timers first, and gives no reason when idle', async () => {
+    const now = new Date('2027-07-16T21:00:00Z');
+    const techId = randomUUID();
+    const custId = randomUUID();
+    const imei = `test-${techId.slice(0, 8)}`;
+    await trx('technicians').insert({ id: techId, name: 'Pause Reason Tech', role: 'technician', employment_type: 'w2',
+      employment_status: 'active', active: true, field_dispatchable: true, hire_date: '2026-01-10', bouncie_imei: imei });
+    await trx('customers').insert({ id: custId, first_name: 'Synthetic', last_name: 'Customer', phone: '+19415550187',
+      address_line1: '2 Sample Way', city: 'Sarasota', state: 'FL', zip: '34231', active: true });
+    const lean = async () => (await scoreboardV2.getScoreboardV2(techId, { now })).leanV3;
+    expect(await lean()).toMatchObject({ fieldPaused: false, pauseReason: null });
+    // Added weakest first: each new sign takes over the message.
+    await trx('vehicle_locations').insert({ bouncie_imei: imei, lat: 27.3, lng: -82.5, speed_mph: 30, ignition: true, reported_at: now, updated_at: now });
+    expect(await lean()).toMatchObject({ fieldPaused: true, pauseReason: { kind: 'truck' } });
+    await trx('tech_status').insert({ tech_id: techId, status: 'driving', location_updated_at: now });
+    expect((await lean()).pauseReason).toEqual({ kind: 'driving' });
+    await trx('scheduled_services').insert({ technician_id: techId, customer_id: custId,
+      service_type: 'Synthetic trip', scheduled_date: '2027-07-16', status: 'en_route', en_route_at: new Date('2027-07-16T20:30:00Z') });
+    expect((await lean()).pauseReason).toEqual({ kind: 'stop' });
+    const since = new Date('2027-07-14T13:12:00Z');
+    await trx('time_entries').insert({ technician_id: techId, entry_type: 'job', status: 'active', staff_write_generation: ACTIVE_WRITE_GENERATION, clock_in: since });
+    expect((await lean()).pauseReason).toEqual({ kind: 'job', since });
   });
 });

@@ -7,10 +7,12 @@ import {
   isHouseTaurusAmount,
   isTaurusProduct,
   isTermiteTaurusExempt,
+  productForVisit,
   taurusLeftOutLine,
   taurusOverLimitWarning,
   taurusYearlyNote,
   taurusYearlyOf,
+  termiteMixNote,
 } from './taurus-yearly-limit';
 
 const CATALOG = [
@@ -119,8 +121,52 @@ describe('notes', () => {
     expect(taurusYearlyNote(FULL, [{ name: 'Taurus SC' }], { service: { serviceKey: 'pest_termite_bait_quarterly', serviceType: 'Pest Control + Termite Bait Monitoring (Quarterly)' } })).toMatch(/^Over the label's yearly Taurus limit/);
     expect(isTermiteTaurusExempt({ serviceKey: 'termite_slab_pretreat', serviceType: 'Termite Pre-Slab Treatment' })).toBe(true);
     expect(isTermiteTaurusExempt({ serviceKey: 'pest_termite_bait_quarterly', serviceType: 'Pest Control + Termite Bait Monitoring (Quarterly)' })).toBe(false);
+    expect(isTermiteTaurusExempt({ serviceKey: 'termite_spot_treatment', serviceType: 'Termite Spot Treatment Service' })).toBe(true);
+    expect(isTermiteTaurusExempt({ serviceType: 'Termite Spot Treatment Service' })).toBe(true);
     expect(isTermiteTaurusExempt({ serviceKey: 'termite_bait', serviceType: 'Termite Bait Station Monitoring' })).toBe(false);
     expect(taurusYearlyNote(ROOM, [], { mixVisit: true })).toBeNull();
+  });
+
+  it('exempts the two foam services by key and by name, and still judges a perimeter spray recorded on a termite visit', () => {
+    for (const [serviceKey, serviceType] of [['foam_drill', 'Drill-and-Foam Termite'], ['foam_recurring', 'Recurring Foam Treatment']]) {
+      expect(isTermiteTaurusExempt({ serviceKey })).toBe(true);
+      expect(isTermiteTaurusExempt({ serviceType })).toBe(true);
+    }
+    for (const serviceType of ['Termite Foam Service', 'Recurring Termite Foam Service', 'Quarterly Recurring Termite Foam Service']) expect(isTermiteTaurusExempt({ serviceType })).toBe(true);
+    const service = { serviceKey: 'termite_spot_treatment', serviceType: 'Termite Spot Treatment Service' };
+    const row = (applicationMethod) => [{ name: 'Navigator SC', applicationMethod }];
+    expect(taurusYearlyNote(FULL, row('spot_treatment'), { service })).toBeNull();
+    expect(taurusYearlyNote(null, row('spot_treatment'), { service })).toBeNull();
+    expect(taurusYearlyNote(FULL, [], { service, mixVisit: true })).toBeNull();
+    expect(taurusYearlyNote(FULL, row('perimeter_spray'), { service })).toMatch(/^Over the label's yearly Taurus limit/);
+    expect(taurusYearlyNote(null, row('perimeter_spray'), { service })).toMatch(/count is unavailable/);
+  });
+});
+
+describe('Navigator SC and Termidor SC share the yearly count', () => {
+  const SHARED = 'Taurus, Navigator and Termidor SC share one yearly count.';
+  const OVER = "Over the label's yearly Taurus limit at this home.";
+
+  it.each([
+    [{ name: 'Navigator SC' }], [{ name: 'Termidor SC' }], [{ name: 'Renamed row', epaRegNumber: '93182-23' }], [{ name: 'Renamed row', epaRegNumber: '7969-210' }],
+  ])('warns about %j over the limit and says why; none is the house Taurus row', (product) => {
+    expect(taurusYearlyNote(FULL, [product], { mixVisit: true })).toBe(`${OVER} ${SHARED}`);
+    expect(taurusYearlyNote(null, [product], { mixVisit: true })).toBe(`${UNKNOWN_SELECTED_WARNING} ${SHARED}`);
+    expect(taurusYearlyNote(ROOM, [product], { mixVisit: true })).toBeNull();
+    expect(isTaurusProduct(product)).toBe(false);
+  });
+
+  it('judges 0.06% Navigator by the 0.06% room, and leaves termite soil work alone', () => {
+    const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
+    expect(taurusOverLimitWarning(threeLow, [{ name: 'Navigator SC', rate: '0.4', rateUnit: 'fl_oz/gal' }])).toBeNull();
+    expect(taurusOverLimitWarning(threeLow, [{ name: 'Navigator SC', rate: '0.8', rateUnit: 'fl_oz/gal' }])).toBe(`${OVER} ${SHARED}`);
+    expect(taurusYearlyNote(FULL, [{ name: 'Termidor SC' }], { service: { serviceKey: 'termite_liquid_perimeter', serviceType: 'Subterranean Termite Liquid Treatment' } })).toBeNull();
+  });
+
+  it('does not take in the other fipronil products', () => {
+    for (const product of [{ name: 'Termidor Foam', epaRegNumber: '499-563' }, { name: 'Termidor HE', epaRegNumber: '7969-329' }, { name: 'Navigator SCX' }, { name: 'x', epaRegNumber: '17969-210' }]) {
+      expect(taurusOverLimitWarning(FULL, [product])).toBeNull();
+    }
   });
 });
 
@@ -210,5 +256,31 @@ describe('isHighTaurusRate (the same rule the server applies to a saved ledger r
     const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
     expect(taurusOverLimitWarning(threeLow, [{ name: 'Taurus SC', rate: '1.6', rateUnit: 'oz' }])).toBeNull();
     expect(taurusOverLimitWarning(threeLow, [{ name: 'Taurus SC', rate: '3.2', rateUnit: 'oz' }])).toBe("Over the label's yearly Taurus limit at this home.");
+  });
+});
+
+describe('termite mix strength', () => {
+  const soil = { serviceType: 'Termite Trenching' };
+  const row = (rate, applicationMethod, name = 'Navigator SC', rateUnit = 'fl_oz/gal') => [{ name, rate, rateUnit, applicationMethod }];
+
+  it('starts spot and foam work at 0.06% by the saved service key alone, and a keyless Liquid Termite Perimeter as soil work', () => {
+    const start = (service) => { const p = productForVisit({ name: 'Taurus SC', default_rate: '0.4-0.8' }, service); return [p.default_rate, p.application_method]; };
+    for (const service_key_snapshot of ['foam_drill', 'foam_recurring', 'termite_spot_treatment']) expect(start({ service_key_snapshot })).toEqual(['0.8', 'spot_treatment']);
+    expect(start({ serviceType: 'Liquid Termite Perimeter' })).toEqual(['0.8-1.6', 'soil_drench']);
+    for (const serviceType of ['Termite Pretreatment Service', 'Slab Pre-Treat Termite Service']) expect(start({ serviceType })).toEqual(['0.8-1.6', 'soil_drench']);
+    expect(start({ serviceKey: 'termite_liquid', serviceType: 'Termite Liquid Treatment + 1-Year Bond' })).toEqual(['0.8-1.6', 'soil_drench']);
+    for (const serviceType of ['Termite Bond Renewal', 'Quarterly Termite Bait Station + Termite Bond Service']) expect(start({ serviceType })).toEqual(['0.4-0.8', undefined]);
+    expect(start({ serviceType: 'Quarterly Pest + Termite Bait Station Service' })).toEqual(['0.4-0.8', undefined]);
+  });
+
+  it('warns above 0.125% on soil and above 0.06% on spot and foam work, by the row\u2019s own method', () => {
+    expect(termiteMixNote(soil, row('1.6', 'soil_drench'))).toBeNull();
+    expect(termiteMixNote(soil, row('1.7', 'soil_drench'))).toMatch(/over 1\.6 fl oz per gallon \(0\.125%\)/);
+    for (const name of ['Taurus SC', 'Navigator SC', 'Termidor SC']) expect(termiteMixNote(soil, row('1.6', 'spot_treatment', name))).toMatch(new RegExp(`^${name} is over 0\\.8 fl oz`));
+    expect(termiteMixNote(soil, row('0.8', 'spot_treatment'))).toBeNull();
+    expect(termiteMixNote(soil, row('10', 'spot_treatment', 'Taurus SC', 'tsp/gal'))).toMatch(/over 0\.8/);
+    expect(termiteMixNote(soil, row('', 'spot_treatment'))).toBeNull();
+    expect(termiteMixNote(soil, row('2', 'spot_treatment', 'Bifen IT'))).toBeNull();
+    expect(termiteMixNote({ serviceType: 'Quarterly Pest Control' }, row('2', 'perimeter_spray'))).toBeNull();
   });
 });

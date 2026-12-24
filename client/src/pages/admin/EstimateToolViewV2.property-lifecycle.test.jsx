@@ -421,7 +421,7 @@ describe('tree & shrub large palms', () => {
   it('sends the large palms with the palm count and keeps them in the saved inputs', async () => {
     await treeShrubWithLookup();
     change('Palms on property', '6');
-    change('Large palms (canopy over ~15 ft)', '2');
+    change('How many of those are large?', '2');
     const saved = await generateAndSave();
     expect(lastBody('/calculate-estimate').profile).toMatchObject({ palmCount: 6, largePalmCount: 2 });
     expect(saved.estimateData.inputs).toMatchObject({ palmCount: '6', largePalmCount: '2' });
@@ -430,7 +430,7 @@ describe('tree & shrub large palms', () => {
   it('refuses more large palms than palms before any pricing request', async () => {
     await treeShrubWithLookup();
     change('Palms on property', '2');
-    change('Large palms (canopy over ~15 ft)', '3');
+    change('How many of those are large?', '3');
     fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
     expect(await screen.findByText('Large palms must be a whole number no greater than the palm count.')).toBeInTheDocument();
     expect(callsTo('/calculate-estimate')).toHaveLength(0);

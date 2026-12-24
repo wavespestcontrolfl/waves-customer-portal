@@ -7,6 +7,7 @@ const { SOCIAL_FLAGS, RSS_FEED_URL, isPausedByAdmin, normalizeUrl, platformEntry
 const linkedin = require('../services/linkedin');
 const SocialContentStudio = require('../services/social-content-studio');
 const youtubeApi = require('../services/youtube-api');
+const { weeklyPosts, WEEKS } = require('../services/social-weekly-posts');
 const { isYouTubeAutoPostLive } = require('../config/feature-gates');
 const logger = require('../services/logger');
 
@@ -430,9 +431,12 @@ router.get('/analytics', async (req, res, next) => {
       .sort((a, b) => a.week.localeCompare(b.week))
       .slice(-12);
 
+    const youtubeUploads = await youtubeApi.listUploadTimes({ days: (WEEKS + 1) * 7 });
+
     res.json({
       byPlatform,
       weeklyTrend,
+      weeklyPosts: weeklyPosts(posts, youtubeUploads),
       topPosts,
       summary: {
         totalPosts,

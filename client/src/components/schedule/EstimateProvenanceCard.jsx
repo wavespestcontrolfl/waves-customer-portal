@@ -328,16 +328,16 @@ function cardOnFileRow(cardsOnFile, { adminActions = true } = {}) {
 }
 
 function buildEstimateRows({ adminActions, payment, deposit, cardsOnFile }) {
-  const rows = adminActions ? paymentRows(payment) : [];
-  const dep = adminActions ? depositRow(deposit) : null;
+  const rows = paymentRows(payment);
+  const dep = depositRow(deposit);
   if (dep) rows.push(dep);
   const cardRow = cardOnFileRow(cardsOnFile, { adminActions });
   if (cardRow) rows.push(cardRow);
   return rows;
 }
 
-function EstimateServiceLinesList({ show, serviceLines, lineStyle }) {
-  if (!show || !serviceLines.length) return null;
+function EstimateServiceLinesList({ serviceLines, lineStyle }) {
+  if (!serviceLines.length) return null;
   return (
     <div style={{ marginTop: 8, borderTop: `1px solid ${BLUE.border}`, paddingTop: 6 }}>
       <div style={{ fontSize: 14, fontWeight: 500, letterSpacing: '0.06em', textTransform: 'uppercase', color: MUTED }}>
@@ -439,7 +439,6 @@ export default function EstimateProvenanceCard({ quotedTotal, currentPrice, onet
   // Backed by summary.payerBilled (always resolved, gate-independent); fall back
   // to the deposit exemptReason for older payloads.
   const payerBilled = !!(deposit && (deposit.payerBilled || deposit.exemptReason === 'payer_billed'));
-  if (!adminActions && !payerBilled && rows.length === 0) return null;
   const showVsQuoted = price != null && quotedComparable != null && quotedComparable >= 0
     && price > 0 && Math.abs(quotedComparable - price) > 0.01;
   const deltaPct = showVsQuoted && quotedComparable > 0
@@ -470,7 +469,7 @@ export default function EstimateProvenanceCard({ quotedTotal, currentPrice, onet
           {/* Wrapping allowed (Codex #3173 r2 P2): a multi-service breakdown
               is wider than a phone-width card — nowrap forced horizontal
               page overflow on the exact surface this targets. */}
-          {adminActions && quotedLabel && (
+          {quotedLabel && (
             <span style={{ fontSize: 14, fontWeight: 500, color: BLUE.ink, fontVariantNumeric: 'tabular-nums', textAlign: 'right', minWidth: 0, overflowWrap: 'anywhere' }}>
               Quoted {quotedLabel}
             </span>
@@ -503,7 +502,7 @@ export default function EstimateProvenanceCard({ quotedTotal, currentPrice, onet
           </div>
         )}
 
-        <EstimateServiceLinesList show={adminActions} serviceLines={serviceLines} lineStyle={lineStyle} />
+        <EstimateServiceLinesList serviceLines={serviceLines} lineStyle={lineStyle} />
 
         {rows.length > 0 && (
           <div style={{ marginTop: 8, borderTop: `1px solid ${BLUE.border}`, paddingTop: 4 }}>
@@ -529,7 +528,7 @@ export default function EstimateProvenanceCard({ quotedTotal, currentPrice, onet
       </div>
 
       <PriceDriftNote
-        show={adminActions && showVsQuoted}
+        show={showVsQuoted}
         price={price}
         quotedComparable={quotedComparable}
         deltaPct={deltaPct}

@@ -47,10 +47,10 @@ async function closedProfiles(req, customerIds) {
 async function clearedByReply(dbi, target) {
   const { messageIds, peerMessageIds = [] } = target;
   const { isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
-  const { isTechnicianHiddenBillingMessage } = require('./tech-visit-texts');
+  const { isTechnicianHiddenText } = require('./tech-visit-texts');
   const { OFFICE_NEEDS_REPLY_READ_MAX_DAYS } = require('./sms-pending-conversations');
   const rows = peerMessageIds.length ? await dbi('messages').whereIn('id', peerMessageIds).select('id', 'created_at', 'body', 'message_type', 'metadata') : [];
-  const hidden = rows.filter((row) => isRecruitingMessageType(row.message_type) || isTechnicianHiddenBillingMessage(row));
+  const hidden = rows.filter((row) => isRecruitingMessageType(row.message_type) || isTechnicianHiddenText(row));
   const hiddenIds = new Set(hidden.map((row) => row.id));
   const since = Date.now() - OFFICE_NEEDS_REPLY_READ_MAX_DAYS * 86400000;
   return { ...target, messageIds: messageIds.filter((id) => !hiddenIds.has(id)), keepPin: hidden.some((row) => new Date(row.created_at) >= since) };
@@ -139,10 +139,13 @@ function callDetailsForLogin(req, intelligence) {
 }
 
 // The follow-up list shows who to answer. Quoted amounts and email addresses stay with the office.
-function followUpsForLogin(req, queue) {
+async function followUpsForLogin(req, queue) {
   if (!isTechnicianRequest(req)) return queue;
-  const rows = (list) => (list || []).map(({ quotedAmount, email, ...row }) => row);
-  return { hotClicks: rows(queue.hotClicks), staleDrafts: rows(queue.staleDrafts), quietCallers: rows(queue.quietCallers) };
+  const lists = [queue.hotClicks, queue.staleDrafts, queue.quietCallers].map((list) => list || []);
+  const closed = await closedProfiles(req, lists.flat().map((row) => row.customerId));
+  const [hotClicks, staleDrafts, quietCallers] = lists.map((list) => list
+    .map(({ quotedAmount, email, ...row }) => ({ ...row, ...(closed.has(String(row.customerId)) ? { profileClosed: true } : {}) })));
+  return { hotClicks, staleDrafts, quietCallers };
 }
 
 module.exports = {

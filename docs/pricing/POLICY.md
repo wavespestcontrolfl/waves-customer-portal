@@ -407,6 +407,13 @@ absolute $ numbers within the SWFL market band. When updating any of
 them, the same playbook applies (re-derive from cost, update DB seed
 and constant, run margin-check).
 
+Trenching quotes start at 1 ft of treatment depth (owner ruling
+2026-12-23, new quotes only; it was 6 in). The label's 4 gal per 10 linear
+ft is per foot of depth. The price counts from the 0.5 ft baseline at +15%
+per half foot, so a 1 ft quote is 15% over a 6 in one. The office can set
+6 in, 1 ft or 1.5 ft on each quote. A quote saved without a depth replays
+the depth its line was priced at (`trenchingRenewalReplay`).
+
 Termite bait hardware is the exception to "update the constant": since
 2026-09-09 the Trelona station cost and the replacement-cartridge cost are
 read from the inventory catalog (`products_catalog` rows named in

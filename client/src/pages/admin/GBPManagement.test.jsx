@@ -374,6 +374,7 @@ describe("Google profile workspace", () => {
     // Select item and fail bulk-reject -> selection is NOT cleared until bulk-reject succeeds.
     fireEvent.click(screen.getByRole("checkbox"));
     fireEvent.click(screen.getByRole("button", { name: "Reject Selected (1)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reject updates" }));
     expect(await screen.findByText(/Bulk reject failed: HTTP 500: reject rejected/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reject Selected (1)" })).toBeInTheDocument();
 

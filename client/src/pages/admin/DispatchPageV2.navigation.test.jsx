@@ -527,7 +527,7 @@ it('shows a held visit above the stops and Book it opens the new-appointment mod
   expect(await screen.findByText('From calls, not on the calendar')).toBeInTheDocument();
   expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits?date=2026-10-14');
   // An off-hour slot is not prefilled: the form must make the person pick a time, and the agreed time rides in the notes.
-  fireEvent.click(screen.getAllByRole('button', { name: 'Book it' })[1]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Book' })[1]);
   await screen.findByRole('dialog');
   expect(appointmentModalState.props).toMatchObject({
     defaultDate: '2026-10-14', requireTimeChoice: true,
@@ -535,7 +535,7 @@ it('shows a held visit above the stops and Book it opens the new-appointment mod
   });
   expect(appointmentModalState.props.defaultWindowStart).toBeUndefined();
   act(() => appointmentModalState.props.onClose());
-  fireEvent.click(screen.getAllByRole('button', { name: 'Book it' })[0]);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Book' })[0]);
   await screen.findByRole('dialog');
   expect(appointmentModalState.props).toMatchObject({
     defaultDate: '2026-10-14', defaultWindowStart: '11:00', defaultCustomer: expect.objectContaining({ id: 'cust-1', firstName: 'Pat', lastName: 'Sample' }),
@@ -560,7 +560,7 @@ it('only the newest Book it click opens the form when an earlier customer lookup
     return { services: [], technicians: [], products: [], types: [] };
   });
   render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
-  const buttons = await screen.findAllByRole('button', { name: 'Book it' });
+  const buttons = await screen.findAllByRole('button', { name: 'Book' });
   fireEvent.click(buttons[0]);
   fireEvent.click(buttons[1]);
   await screen.findByRole('dialog');
@@ -586,7 +586,7 @@ it('a Book it lookup still pending when the day changes does not open the form',
     return { services: [], technicians: [], products: [], types: [] };
   });
   render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-10-14']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Book it' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Book' }));
   fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
   await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/held-visits?date=2026-10-15'));
   await act(async () => { releaseSlow(); await slow; });

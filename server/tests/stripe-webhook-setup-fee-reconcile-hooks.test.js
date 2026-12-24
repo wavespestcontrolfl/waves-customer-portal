@@ -144,7 +144,7 @@ function memQuery(table) {
       const stored = { id: `gen-${rows.length + 1}`, ...row };
       return {
         returning: async () => { rows.push(stored); return [{ ...stored }]; },
-        onConflict: () => ({ ignore: async () => [] }),
+        onConflict: () => ({ ignore: async () => [], merge: async () => [] }),
         then: (res, rej) => { rows.push(stored); return Promise.resolve([stored]).then(res, rej); },
       };
     },
@@ -342,5 +342,24 @@ describe('B-43: webhook setup-fee alert reconcile hooks', () => {
     await handleDisputeClosed({ id: 'dp_2', charge: 'ch_disp_2', payment_intent: 'pi_disp_2', amount: 10000, reason: 'fraudulent', status: 'lost' });
     expect(mockReconcileSetupFee).toHaveBeenCalledTimes(3);
     expect(mockReconcileSetupFee).toHaveBeenLastCalledWith(expect.objectContaining({ id: INV_1 }));
+  });
+
+  test.each([['won', true], ['warning_closed', true], ['lost', false]])('a partial combined dispute that closes as %s is settled: %s; only a lost one rings', async (status, settled) => {
+    const { notifyAdmin } = require('../services/notification-service');
+    mockStripeClient.charges.retrieve.mockResolvedValue({ id: 'ch_part', amount: 10000 });
+    tables.payments = [INV_1, 'inv-part-2'].map((invoice_id, i) => ({ id: `pay-part-${i}`, customer_id: CUST_1, status: 'paid', amount: '50.00', stripe_payment_intent_id: 'pi_part',
+      stripe_charge_id: 'ch_part', metadata: JSON.stringify({ invoice_id, combined_payment: true }) }));
+    const outcomes = async () => {
+      notifyAdmin.mockClear();
+      await handleDisputeClosed({ id: 'dp_part', charge: 'ch_part', payment_intent: 'pi_part', amount: 4000, reason: 'fraudulent', status });
+      expect(notifyAdmin).toHaveBeenCalledTimes(1);
+      return notifyAdmin.mock.calls[0][3].metadata;
+    };
+    const expected = settled ? { feed: 'activity', quiet: true } : undefined;
+    expect(await outcomes()).toEqual(expected);
+    // Closed before the payment settled: no payment rows yet.
+    tables.payments = [];
+    mockStripeClient.paymentIntents.retrieve.mockResolvedValue({ id: 'pi_part', amount: 10000, metadata: { combined_allocation: '1' } });
+    expect(await outcomes()).toEqual(expected);
   });
 });

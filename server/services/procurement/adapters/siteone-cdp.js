@@ -15,8 +15,15 @@
  *   configured()             true only when SITEONE_CDP_URL AND
  *                            SITEONE_APPROVED_STORE_ID AND SITEONE_APPROVED_PICKUP
  *                            AND SITEONE_APPROVED_ACCOUNT are all set
- *   place({ vendorSku, quantity, beforeSubmit, dryRun, poNumber }) →
+ *   place({ lines: [{ vendorSku, quantity }], beforeSubmit, dryRun, poNumber }) →
  *     { externalOrderNumber, amountCents, evidence, dryRun }
+ *     One SiteOne order for all lines ({ vendorSku, quantity } = one line). A
+ *     refusal over one item carries err.vendorSku. beforeSubmit(cents, what).
+ *   quoteOrder({ lines, beforeSubmit }) → { totalCents, inStock, short, evidence }
+ *     The same walk up to the review page. It can never click Place order,
+ *     whatever the dry-run setting says: only place() sets run.buy. `short`: the
+ *     item numbers SiteOne does not show enough of at the branch. They are still
+ *     priced and bought (owner 2026-12-24); "Available by Request" never is.
  *   RefusedError (err.refuse) = parked, nothing submitted.
  *   err.runLevel = Chrome not reachable / not signed in: the claim is released.
  *   err.ambiguous = Place order was clicked and the outcome is unknown. The
@@ -52,8 +59,12 @@
  *   - After every navigation or submit in checkout the sign-out detection of
  *     openPage runs again (run-level, so the claim is released and retried).
  *   - The cart is shared with the owner's phone app: the bot starts only from
- *     an EMPTY cart, and removes only the line it added. It never clicks
+ *     an EMPTY cart, and removes only the lines it added. It never clicks
  *     "remove all".
+ *   - One login has one branch and one cart (walked live 12-23). A run for the
+ *     other branch presses "Make My Branch" on that branch's page, with the
+ *     cart proven empty before and after, and stops unless the page then names
+ *     that branch.
  *   - Payment is Pay at Branch, proven by a checked radio. The bot never
  *     touches a saved card, "Pay with a New Card" or a card iframe.
  *   - The cap check (beforeSubmit) runs on the cart total and again, bound,
@@ -91,15 +102,22 @@
  */
 const logger = require('../../logger');
 
+const { RefusedError, validateArgs } = require('./siteone-cdp-args');
 let chromium;
 try { ({ chromium } = require('playwright')); } catch { chromium = null; }
 
 const SELECTORS = Object.freeze({
   oktaIdentifier: 'input[name="identifier"]',
   searchResult: '.product-item a.name',
+  // Walked live 12-24: each result shows its own item number ("13752", "13752-IPS").
+  resultFor: (sku) => `.product-item:has(.item-number-format:text-is(${JSON.stringify(sku)})) a.name`,
   brandItemNumber: 'div.brand-itemnumber',
   formBrandItemNumber: 'form#addToCartForm input[name="brandItemNumber"]',
   formStoreId: 'form#addToCartForm input[name="storeId"]',
+  // Walked live 12-24. By request: no Add button, and the branch has to source it. Nearby: Add works, the form names the
+  // branch that has it, and SiteOne says the login's own branch will confirm the pickup date.
+  byRequest: '.stock-section-notavail',
+  nearbyNote: '.availability-additional-message',
   uomRow: '.multipleUomItem',
   uomSelected: '.multipleUomItem.selected-uom-item',
   pdpQty: 'input#pdpAddtoCartInput',
@@ -112,10 +130,16 @@ const SELECTORS = Object.freeze({
   // Walked live 11-24: the empty cart shows `.empty-cart` with "Your cart is empty."
   // and no `.js-cart-items-row` or cart total.
   cartEmpty: '.empty-cart',
+  // Walked live 12-23: the branch this login shops at, on every page, three times over ("238").
+  sessionStore: 'input#sessionStore',
+  makeMyStore: (id) => `form[action$="/make-my-store/${id}"] button, form[action$="/make-my-store/${id}"] a, form[action$="/make-my-store/${id}"] input[type="submit"]`,
   // Walked live 11-24: a signed-out Chrome stays on the same URL (no redirect, no
   // Okta box); the only marker is a shown header node reading exactly "Sign In".
-  signInMarker: 'header span, header a, header button',
+  // The text is matched by the browser: reading all 1,000 header nodes one by one took 10 s a check (live 12-24, now under 1 s).
+  signInMarker: 'header span:text-is("Sign In"), header a:text-is("Sign In"), header button:text-is("Sign In")',
   continueCheckout: 'button.js-continue-checkout-button',
+  // Walked live 12-24: with a line only a nearby branch has, Checkout first opens "Potential Order Delay".
+  acceptDelay: '#colorbox.nearby-continue a.accept-delay',
   orderTypeForm: 'form#siteOneOrderTypeForm',
   pickupLocation: '.step-body-form.page-choosePickupDeliveryMethodPage',
   checkoutStoreId: 'input#storeId',
@@ -163,6 +187,7 @@ const PATHS = Object.freeze({
 const URLS = Object.freeze({
   search: (sku) => `${BASE}${PATHS.search}?text=${encodeURIComponent(sku)}`,
   cart: `${BASE}${PATHS.cart}`,
+  store: (id) => `${BASE}/en/store/${id}`,
   checkout: `${BASE}${PATHS.checkout}`,
   // UNVERIFIED: SiteOne is Hybris, whose confirmation page is
   // /checkout/orderConfirmation/<code>. After the click ONLY this path (one
@@ -177,7 +202,6 @@ const EMPTY_CART_WAIT = 10000; // bounded wait for positive evidence of an empty
 const STEP_WAIT = 20000; // bounded wait for the next checkout step
 const CONFIRMATION_WAIT = 30000; // bounded wait for the order number after the click
 const SETTLE_MS = 2500;
-const PO_PATTERN = /^[A-Z0-9-]{1,20}$/;
 // Price check before the buy click (owner 2026-11-27, "build fixes"): a total divided by the package count is
 // the unit price SiteOne shows now. More than this many percent above the price on file parks the order
 // `price_jump` (nothing clicked; the dispatcher retries it on the next daily run). It runs inside `gate`, so
@@ -188,16 +212,6 @@ const PO_PATTERN = /^[A-Z0-9-]{1,20}$/;
 // above the limit through.
 const PRICE_JUMP_LIMIT_PERCENT = 15;
 
-class RefusedError extends Error {
-  // cents: the vendor total a cap refusal was decided on — the dispatcher
-  // parks the ledger row with THIS amount.
-  constructor(reason, message, evidence, cents = null) {
-    super(message || reason);
-    this.refuse = reason;
-    if (evidence) this.evidence = evidence;
-    if (cents != null) this.cents = cents;
-  }
-}
 function runLevel(message) { const e = new Error(message); e.runLevel = true; return e; }
 
 // ---- configuration ----------------------------------------------------------
@@ -330,6 +344,7 @@ async function rowReading(row) {
     sku: String((await row.getAttribute('data-itemnumber').catch(() => '')) || '').trim(),
     entry: String((await row.getAttribute('data-cartentry').catch(() => '')) || '').trim(),
     requested: String((await row.getAttribute('data-requestedqty').catch(() => '')) || '').trim(),
+    stock: String((await row.getAttribute('data-homestoreqty').catch(() => '')) || '').trim(), // on hand at the branch (live 12-23)
     inputQty: await row.locator(SELECTORS.cartQtyInput).count().then(async (n) => {
       if (!n) return null;
       const el = row.locator(SELECTORS.cartQtyInput).nth(0);
@@ -338,30 +353,8 @@ async function rowReading(row) {
   };
 }
 
-// Browser-side readers for the row handles (self-contained: they are serialized).
-const READ_ROW = ([row, qtySel]) => {
-  const q = row.querySelector(qtySel);
-  return {
-    attached: !!row.isConnected,
-    sku: String(row.getAttribute('data-itemnumber') || '').trim(),
-    entry: String(row.getAttribute('data-cartentry') || '').trim(),
-    requested: String(row.getAttribute('data-requestedqty') || '').trim(),
-    inputQty: q ? String(q.value).trim() : null,
-  };
-};
-const READ_ROW_AND_LINK = ([row, link, qtySel]) => {
-  const q = row.querySelector(qtySel);
-  return {
-    linked: !!(row.isConnected && link.isConnected && row.contains(link)),
-    sku: String(row.getAttribute('data-itemnumber') || '').trim(),
-    entry: String(row.getAttribute('data-cartentry') || '').trim(),
-    requested: String(row.getAttribute('data-requestedqty') || '').trim(),
-    inputQty: q ? String(q.value).trim() : null,
-  };
-};
-
-// The row is exactly what this run added: our item, the cart entry verified
-// after the add, and the quantity we set. No verified entry id → never ours.
+// Browser-side (self-contained: it is serialized). The row is exactly what this run added: our item, the cart entry
+// verified after the add, and the quantity we set.
 // Ownership proven and the remove link clicked in ONE browser task: the row cannot change between
 // the check and the click (an in-place quantity edit from the owner's phone app is never removed).
 const REMOVE_IF_OWN = ([row, link, qtySel, want]) => {
@@ -376,55 +369,58 @@ const REMOVE_IF_OWN = ([row, link, qtySel, want]) => {
   return { clicked: true };
 };
 
-function isOwnRow(run, reading) {
+const holdsLine = (line, reading) => {
   const qtys = [reading.requested, reading.inputQty].filter((q) => q != null && q !== '');
-  return !!run.ownEntry && reading.entry === run.ownEntry && reading.sku === run.vendorSku
-    && qtys.length > 0 && qtys.every((q) => Number(q) === run.quantity);
-}
+  return reading.sku === line.sku && qtys.length > 0 && qtys.every((q) => Number(q) === line.qty);
+};
 // The one row with this cart entry: `.js-cart-items-row[data-cartentry="<id>"]`.
 const rowSelectorFor = (entry) => `${SELECTORS.cartRow}[data-cartentry="${entry}"]`;
-const leaveCart = (run, why) => { run.evidence.cleanup = why; run.evidence.cart_left_for_owner = true; };
+const leaveCart = (run, why) => { run.evidence.cleanup = why; run.evidence.cart_left_for_owner = true; return true; };
 
-// Remove ONLY the line this run added, bound to that row's identity: the
+// An add that never landed (the item is sold out) has no cart entry: nothing of it is in the cart.
+async function itemAbsent(page, line) {
+  const readings = await Promise.all((await cartRows(page)).map(rowReading));
+  return readings.length ? readings.every((r) => r.sku && r.sku !== line.sku) : cartShowsEmpty(page);
+}
+
+// SiteOne takes the line out with a request of its own (1.5 s, live 12-23) and then redraws the cart. Leaving the page
+// before that cancels it and the line stays, so the page is given time to answer and the removal is tried twice.
+const REMOVE_WAIT = 15000;
+async function removeOwnRow(run, line) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (await removeOwnRowOnce(run, line)) return;
+  }
+  leaveCart(run, 'cart_left_for_owner');
+}
+
+// Remove ONLY a line this run added, bound to that row's identity: the
 // locator is the verified data-cartentry, the row is checked against the item
-// and quantity, checked AGAIN on the same element just before its own remove
-// link is clicked, and confirmed gone (after a reload) before row_removed is
-// recorded. No verified entry id, or anything else, belongs to the owner now.
-async function removeOwnRow(run) {
+// and quantity in the same browser step that clicks its own remove link, and
+// it is confirmed gone (after a reload) before row_removed is recorded.
+// Anything else belongs to the owner now.
+// Resolves false only when the click went out and the line is still there.
+async function removeOwnRowOnce(run, line) {
   const { page } = run;
-  if (!run.ownEntry || !/^[A-Za-z0-9_-]{1,64}$/.test(run.ownEntry)) { leaveCart(run, 'cart_left_for_owner'); return; }
+  const done = (what) => { if (!run.evidence.cart_left_for_owner) run.evidence.cleanup = what; return true; };
   await openPage(run, URLS.cart, PATHS.cart);
-  if (!(await accountProven(run))) { leaveCart(run, 'cart_left_for_owner'); return; }
-  const bound = (await matches(page, rowSelectorFor(run.ownEntry))).all;
-  if (!bound.length) { run.evidence.cleanup = 'row_absent'; return; }
-  if (!run.cartEmptyBefore || bound.length !== 1) { leaveCart(run, 'cart_left_for_owner'); return; }
+  if (!(await accountProven(run))) return leaveCart(run, 'cart_left_for_owner');
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(line.entry || '')) return (await itemAbsent(page, line)) ? done('row_absent') : leaveCart(run, 'cart_left_for_owner');
+  const bound = (await matches(page, rowSelectorFor(line.entry))).all;
+  if (!bound.length) return done('row_absent');
+  if (bound.length !== 1) return leaveCart(run, 'cart_left_for_owner');
   // The row and its own remove link are resolved to handles ONCE; the click
   // goes to the link handle, never a locator that could re-resolve to another row.
   const links = await shownAll(bound[0], SELECTORS.cartRemoveLine);
   const rowHandle = await bound[0].elementHandle().catch(() => null);
   const linkHandle = links.length === 1 ? await links[0].elementHandle().catch(() => null) : null;
-  if (!rowHandle || !linkHandle) { leaveCart(run, 'remove_link_unreadable'); return; }
-  let before;
-  let now;
-  try {
-    before = await page.evaluate(READ_ROW, [rowHandle, SELECTORS.cartQtyInput]);
-    if (!before.attached || !isOwnRow(run, before)) { leaveCart(run, 'cart_left_for_owner'); return; }
-    // One evaluate: both still attached, the link is inside the row, item / entry / quantity unchanged.
-    now = await page.evaluate(READ_ROW_AND_LINK, [rowHandle, linkHandle, SELECTORS.cartQtyInput]);
-  } catch { leaveCart(run, 'cart_left_for_owner'); return; }
-  if (!now.linked || !isOwnRow(run, now)) { leaveCart(run, 'cart_left_for_owner'); return; }
-  let removed;
-  try {
-    removed = await page.evaluate(REMOVE_IF_OWN, [rowHandle, linkHandle, SELECTORS.cartQtyInput, { entry: run.ownEntry, sku: run.vendorSku, qty: run.quantity }]);
-  } catch { removed = null; }
-  if (!removed || removed.clicked !== true) { leaveCart(run, 'cart_left_for_owner'); return; }
-  await page.waitForTimeout(run.opts.settleMs);
-  const gone = await poll(page, async () => {
-    await openPage(run, URLS.cart, PATHS.cart);
-    return (await accountProven(run)) && (await matches(page, rowSelectorFor(run.ownEntry))).all.length === 0;
-  }, 3 * run.opts.settleMs + 3 * WAIT_STEP, run.opts.settleMs || WAIT_STEP);
-  if (!gone) { leaveCart(run, 'cart_left_for_owner'); return; }
-  run.evidence.cleanup = 'row_removed';
+  if (!rowHandle || !linkHandle) return leaveCart(run, 'remove_link_unreadable');
+  const removed = await page.evaluate(REMOVE_IF_OWN, [rowHandle, linkHandle, SELECTORS.cartQtyInput, { entry: line.entry, sku: line.sku, qty: line.qty }]).catch(() => null);
+  if (removed?.clicked !== true) return leaveCart(run, 'cart_left_for_owner');
+  const rowsLeft = async () => (await matches(page, rowSelectorFor(line.entry))).all.length;
+  await poll(page, async () => (await rowsLeft().catch(() => 1)) === 0, run.opts.settleMs ? REMOVE_WAIT : 0);
+  await openPage(run, URLS.cart, PATHS.cart);
+  if (!(await accountProven(run))) return leaveCart(run, 'cart_left_for_owner');
+  return (await rowsLeft()) === 0 && done('row_removed');
 }
 
 // A live run that typed its PO and then refused: clear it through the checkout
@@ -455,15 +451,16 @@ async function cleanup(run) {
   if (run.submitted) return;
   // After an account mismatch the browser is signed in as someone else: touch nothing.
   if (run.accountMismatch) {
-    if (run.added) leaveCart(run, 'cart_left_for_owner');
+    if (run.lines.some((line) => line.added)) leaveCart(run, 'cart_left_for_owner');
     if (run.poFilled) run.evidence.po_left_for_owner = true;
     return;
   }
   if (run.poFilled) {
     try { await clearPo(run); } catch (e) { run.evidence.po_left_for_owner = true; logger.warn(`[siteone-cdp] PO cleanup failed: ${String(e.message).slice(0, 120)}`); }
   }
-  if (run.added) {
-    try { await removeOwnRow(run); } catch (e) { run.evidence.cleanup = 'failed'; run.evidence.cart_left_for_owner = true; logger.warn(`[siteone-cdp] cart cleanup failed: ${String(e.message).slice(0, 120)}`); }
+  // Newest first: SiteOne may number the entries after a removed one again.
+  for (const line of run.lines.filter(({ added }) => added).reverse()) {
+    try { await removeOwnRow(run, line); } catch (e) { run.evidence.cleanup = 'failed'; run.evidence.cart_left_for_owner = true; logger.warn(`[siteone-cdp] cart cleanup failed: ${String(e.message).slice(0, 120)}`); }
   }
 }
 
@@ -532,7 +529,6 @@ async function assertCartEmpty(run) {
   // owner to empty it — never one parked request after another that stays parked once it is emptied.
   if (state === 'rows') throw Object.assign(runLevel(`siteone cdp: the SiteOne cart already holds ${rowCount} line(s) — never touched: empty it by hand, the next run retries`), { cartNotEmpty: true });
   if (state !== 'empty') throw new RefusedError('cart_state_unreadable', 'SiteOne cart shows no lines and no empty-cart state — not proven empty, nothing added', run.evidence);
-  run.cartEmptyBefore = true;
 }
 
 // The cart's own empty state: a shown `.empty-cart` that says "Your cart is empty."
@@ -542,16 +538,56 @@ async function cartShowsEmpty(page) {
   return false;
 }
 
-async function openProduct(run) {
-  const { page, vendorSku, evidence } = run;
-  await openPage(run, URLS.search(vendorSku));
+// The page repeats this field; the branch is known only when every copy names the same one.
+async function branchNow(run) {
+  const values = await Promise.all((await matches(run.page, SELECTORS.sessionStore)).all.map((field) => field.inputValue().catch(() => '')));
+  return new Set(values).size === 1 ? String(values[0]).trim() : null;
+}
+
+// Called with the cart proven empty, so changing the branch moves nobody's lines.
+async function chooseBranch(run) {
+  const { page, storeId, evidence } = run;
+  const before = await branchNow(run);
+  if (before === storeId) return;
+  run.branchBefore = before;
+  await openPage(run, URLS.store(storeId));
+  await verifyAccount(run);
+  await (await oneShown(page, SELECTORS.makeMyStore(storeId), 'Make My Branch buttons', evidence)).click();
+  await page.waitForTimeout(run.opts.settleMs);
+  await assertCartEmpty(run);
+  const now = await branchNow(run);
+  if (now !== storeId) throw new RefusedError('branch_not_changed', `SiteOne still shops at store ${now || '?'}, not ${storeId}`, evidence);
+  evidence.branchChanged = true;
+}
+
+// The login goes back to the branch it was on. Not needed for the next run, which picks its own; so never an error.
+async function restoreBranch(run) {
+  if (!run.branchBefore || run.evidence.cart_left_for_owner) return;
+  try {
+    await assertCartEmpty(run);
+    await chooseBranch({ ...run, storeId: run.branchBefore });
+  } catch { run.evidence.branchLeftAt = run.storeId; }
+}
+
+async function openProduct(run, line) {
+  const { page, evidence } = run;
+  await openPage(run, URLS.search(line.sku));
   const hits = await shownAll(page, SELECTORS.searchResult);
-  if (hits.length !== 1) throw new RefusedError('sku_not_found', `SiteOne search for the item number shows ${hits.length} result(s) (expected exactly one)`, evidence);
-  const href = await hits[0].getAttribute('href').catch(() => null);
-  if (!href) throw new RefusedError('sku_not_found', 'SiteOne search result has no link', evidence);
+  // A short number also finds other products (ST2000, live 12-23: four), and one number can start another (13752 and
+  // 13752-IPS). checkProduct still proves the number on the page it opens.
+  const own = hits.length > 1 ? await shownAll(page, SELECTORS.resultFor(line.sku)) : hits;
+  const href = own.length === 1 ? await own[0].getAttribute('href').catch(() => null) : null;
+  if (!href) throw new RefusedError('sku_not_found', `SiteOne search for item ${line.sku} shows ${hits.length} result(s), ${own.length} of them this item`, evidence);
   const target = parseUrl(href, BASE);
   if (!target || target.origin !== BASE) throw new RefusedError('page_unrecognized', 'SiteOne search result leaves siteone.com', evidence);
   await openPage(run, target.toString());
+}
+
+// Sold one way only, SiteOne leaves the multiplier out (Navigator SC, live 12-24): one row, "Each", one sellable unit.
+async function soldOneWay(rows) {
+  if (rows.length !== 1) return false;
+  const [multiplier, unit, ways] = await Promise.all(['data-inventorymultiplier', 'data-inventoryuomdesc', 'data-sellableuomscount'].map((name) => rows[0].getAttribute(name).catch(() => 'unreadable')));
+  return multiplier === null && /^(each|bag)$/i.test(String(unit).trim()) && ways === '1';
 }
 
 async function readUom(page, evidence) {
@@ -559,13 +595,26 @@ async function readUom(page, evidence) {
   if (!rows.length) { evidence.uom = 'single_unit'; return; }
   const selected = await shownAll(page, SELECTORS.uomSelected);
   if (selected.length !== 1) throw new RefusedError('uom_mismatch', `SiteOne product shows ${selected.length} selected units of measure (expected exactly one)`, evidence);
+  if (await soldOneWay(rows)) { evidence.uom = 'single_unit'; return; }
   const mult = String((await selected[0].getAttribute('data-inventorymultiplier').catch(() => '')) || '').trim();
   evidence.uom = `multiplier_${mult || 'unreadable'}`;
   if (!/^\d+(?:\.0+)?$/.test(mult) || Number(mult) !== 1) throw new RefusedError('uom_mismatch', `SiteOne product's selected unit of measure has multiplier ${mult || 'unreadable'} (expected 1: Each / Bag)`, evidence);
 }
 
-async function checkProduct(run) {
-  const { page, vendorSku, storeId, evidence } = run;
+async function refuseByRequest(run, line) {
+  const notes = await Promise.all((await shownAll(run.page, SELECTORS.byRequest)).map(textOf));
+  if (notes.some((note) => /available by request/i.test(note))) throw new RefusedError('by_request', `SiteOne sells item ${line.sku} by request only`, run.evidence);
+}
+
+// Not on the shelf at our branch: the page may name the branch that has it, but only while the login still shops at ours and
+// SiteOne says it can be added here. The pickup branch itself is proven in the cart, at checkout and on the review.
+async function orderableHere(run) {
+  const notes = await Promise.all((await shownAll(run.page, SELECTORS.nearbyNote)).map(textOf));
+  return notes.some((note) => /unavailable at your branch but can be found nearby/i.test(normalizeText(note))) && (await branchNow(run)) === run.storeId;
+}
+
+async function checkProduct(run, { sku: vendorSku }) {
+  const { page, storeId, evidence } = run;
   const shownCode = await shownAll(page, SELECTORS.brandItemNumber);
   if (shownCode.length !== 1) throw new RefusedError('sku_mismatch', `SiteOne product page shows ${shownCode.length} item numbers (expected exactly one)`, evidence);
   const shownSku = itemNumberAfterColon(await textOf(shownCode[0]));
@@ -575,35 +624,55 @@ async function checkProduct(run) {
   if (shownSku !== vendorSku || formSku !== vendorSku) throw new RefusedError('sku_mismatch', `SiteOne product page item number (${shownSku || '?'} / ${formSku || '?'}) is not ${vendorSku}`, evidence);
   const formStore = String(await (await oneAttached(page, SELECTORS.formStoreId, 'storeId fields', evidence)).inputValue().catch(() => '')).trim();
   evidence.productStoreId = formStore;
-  if (formStore !== storeId) throw new RefusedError('store_mismatch', `SiteOne product page store ${formStore || '?'} is not the approved store ${storeId}`, evidence);
+  if (formStore !== storeId && !(await orderableHere(run))) throw new RefusedError('store_mismatch', `SiteOne product page store ${formStore || '?'} is not the approved store ${storeId}`, evidence);
   await readUom(page, evidence);
 }
 
-async function addToCart(run) {
-  const { page, quantity, evidence } = run;
-  const qtyBox = await oneShown(page, SELECTORS.pdpQty, 'quantity boxes', evidence);
+async function addToCart(run, line) {
+  const { page, evidence } = run;
+  const buttons = await shownAll(page, SELECTORS.addToCart);
+  if (!buttons.length || !(await buttons[0].isEnabled().catch(() => false))) throw new RefusedError('not_available', `SiteOne does not sell item ${line.sku} at this branch now`, evidence);
   const button = await oneShown(page, SELECTORS.addToCart, 'Add to Cart buttons', evidence);
+  const qtyBox = await oneShown(page, SELECTORS.pdpQty, 'quantity boxes', evidence);
   await verifyAccount(run); // still the approved account on THIS page, right before the add
-  await qtyBox.fill(String(quantity));
-  run.added = true; // from the click on, the line may exist: cleanup looks for it
+  await qtyBox.fill(String(line.qty));
+  line.added = true; // from the click on, the line may exist: cleanup looks for it
   await button.click();
   await page.waitForTimeout(run.opts.settleMs);
 }
 
-async function verifyOwnRow(run) {
-  const { page, vendorSku, quantity, evidence } = run;
+// After each add the cart is exactly the lines added so far, nothing more or less.
+async function verifyOwnRows(run) {
+  const { page, evidence } = run;
+  const added = run.lines.filter((line) => line.added);
   let rows = [];
-  await poll(page, async () => { await openPage(run, URLS.cart, PATHS.cart); rows = await cartRows(page); return rows.length > 0; }, 3 * run.opts.settleMs + 3 * WAIT_STEP, run.opts.settleMs || WAIT_STEP);
+  await poll(page, async () => { await openPage(run, URLS.cart, PATHS.cart); rows = await cartRows(page); return rows.length >= added.length; }, 3 * run.opts.settleMs + 3 * WAIT_STEP, run.opts.settleMs || WAIT_STEP);
   evidence.cartRowsAfter = rows.length;
   const readings = [];
   for (const row of rows) readings.push(await rowReading(row));
-  // The identity cleanup is bound to: this line's own cart entry.
-  const withOurItem = readings.filter((r) => r.sku === vendorSku);
-  if (withOurItem.length === 1) run.ownEntry = withOurItem[0].entry || null;
-  const good = readings.length === 1 && readings[0].sku === vendorSku
-    && [readings[0].requested, readings[0].inputQty].filter((q) => q != null && q !== '').length > 0
-    && [readings[0].requested, readings[0].inputQty].filter((q) => q != null && q !== '').every((q) => Number(q) === quantity);
-  if (!good) throw new RefusedError('cart_mismatch', `SiteOne cart after add is not exactly ${vendorSku} x ${quantity} (${readings.length} line(s))`, evidence);
+  for (const line of added) {
+    // The identity cleanup is bound to: this line's own cart entry, taken once, after its own add. A row someone put in
+    // its place later is never adopted.
+    const withOurItem = readings.filter((r) => r.sku === line.sku);
+    if (withOurItem.length === 1 && !line.entry) line.entry = withOurItem[0].entry || null;
+    if (withOurItem.length === 1 && /^\d+(\.\d+)?$/.test(withOurItem[0].stock)) line.stock = Number(withOurItem[0].stock);
+  }
+  const good = readings.length === added.length && added.every((line) => readings.some((r) => holdsLine(line, r) && r.entry === (line.entry || '')));
+  if (!good) throw new RefusedError('cart_mismatch', `SiteOne cart after add is not exactly ${added.map((line) => `${line.sku} x ${line.qty}`).join(', ')} (${readings.length} line(s))`, evidence);
+}
+
+// A refusal here is about this one item, so it says which.
+async function addLine(run, line) {
+  try {
+    await openProduct(run, line);
+    await refuseByRequest(run, line);
+    await checkProduct(run, line);
+    await addToCart(run, line);
+    await verifyOwnRows(run);
+  } catch (err) {
+    if (err.refuse && !err.vendorSku) err.vendorSku = line.sku;
+    throw err;
+  }
 }
 
 async function verifyPickupTile(run) {
@@ -639,15 +708,22 @@ function checkPriceJump({ priceOnFileMicros, quantity, evidence }, totalCents, w
   throw new RefusedError('price_jump', `SiteOne's ${what} shows ${dollars(seenUnitCents)} a package (total with tax over ${quantity}), more than ${PRICE_JUMP_LIMIT_PERCENT}% above the ${onFile} on file. The robot placed no order; check the SiteOne account before ordering by hand.`, evidence, totalCents);
 }
 
+// Waiting for a nearby branch's stock is allowed, and the cart named the product before Buy (owner 2026-12-24). Pressed once.
+async function acceptDelay({ page, evidence }) {
+  const links = evidence.delayAccepted ? [] : await shownAll(page, SELECTORS.acceptDelay);
+  if (links.length !== 1) return;
+  evidence.delayAccepted = true;
+  await links[0].click();
+}
+
 async function verifyCartAndGate(run) {
   const { page, evidence } = run;
-  await verifyOwnRow(run);
   await verifyPickupTile(run);
   evidence.cartTotalCents = await readTotal(page, SELECTORS.cartTotal, 'cart total', evidence);
   await run.gate(evidence.cartTotalCents, 'cart total');
   const go = await oneShown(page, SELECTORS.continueCheckout, 'checkout buttons', evidence);
   await go.click();
-  const reached = await poll(page, async () => { await assertSignedIn(run); return atSiteOne(page, PATHS.checkout); }, STEP_WAIT);
+  const reached = await poll(page, async () => { await assertSignedIn(run); await acceptDelay(run); return atSiteOne(page, PATHS.checkout); }, STEP_WAIT);
   if (!reached) { assertAt(run, PATHS.checkout, 'checkout'); throw new RefusedError('page_unrecognized', 'SiteOne did not reach the checkout page', evidence); }
   await assertSignedIn(run);
   await page.waitForTimeout(run.opts.settleMs);
@@ -696,20 +772,29 @@ async function choosePayAtBranch(run) {
   await page.waitForTimeout(run.opts.settleMs);
 }
 
-async function readReviewItem(run) {
-  const { page, vendorSku, quantity, evidence } = run;
-  const item = await oneShown(page, SELECTORS.reviewItemCode, 'review item codes', evidence);
-  const code = itemNumberAfterColon(await textOf(item));
-  evidence.reviewItem = code;
-  if (code !== vendorSku) throw new RefusedError('review_item_mismatch', `SiteOne review item ${code || '?'} is not ${vendorSku}`, evidence);
-  const block = item.locator(SELECTORS.reviewItemBlock);
+// Every item on the review page, each with its quantity from its own block: exactly this run's lines.
+async function readReviewItems(run) {
+  const { page, evidence } = run;
+  const shown = await shownAll(page, SELECTORS.reviewItemCode);
+  const items = [];
+  for (const node of shown) items.push(await readReviewItem(run, node));
+  evidence.reviewItems = items.map(({ code, qty }) => ({ code, qty }));
+  if (items.length !== run.lines.length || new Set(items.map(({ code }) => code)).size !== items.length) throw new RefusedError('review_item_mismatch', `SiteOne review shows ${items.length} item(s), not the ${run.lines.length} ordered`, evidence);
+  return items;
+}
+
+async function readReviewItem(run, node) {
+  const { evidence } = run;
+  const code = itemNumberAfterColon(await textOf(node));
+  const line = run.lines.find(({ sku }) => sku === code);
+  if (!line) throw new RefusedError('review_item_mismatch', `SiteOne review item ${code || '?'} is not one of the items ordered`, evidence);
+  const block = node.locator(SELECTORS.reviewItemBlock);
   const qtyNodes = (await block.count().catch(() => 0)) ? await shownAll(block.nth(0), SELECTORS.reviewQty) : [];
   const figures = qtyNodes.length ? (await textOf(qtyNodes[0])).match(/\d+/g) || [] : [];
   if (qtyNodes.length !== 1 || figures.length !== 1) throw new RefusedError('review_qty_unreadable', 'SiteOne review: the item quantity could not be read in the item block', evidence);
   const qty = Number(figures[0]);
-  evidence.reviewQty = qty;
-  if (qty !== quantity) throw new RefusedError('review_qty_mismatch', `SiteOne review quantity ${figures[0]} is not ${quantity}`, evidence);
-  return { code, qty };
+  if (qty !== line.qty) throw new RefusedError('review_qty_mismatch', `SiteOne review quantity ${figures[0]} of ${code} is not ${line.qty}`, evidence);
+  return { code, qty, node, block: block.nth(0), qtyNode: qtyNodes[0] };
 }
 
 // A review field read from its OWN node (never whole-page text): exactly one
@@ -746,12 +831,12 @@ async function readReview(run) {
   if (accountNodes.length === 1) checkAccountText(run, await textOf(accountNodes[0]), 'review account');
   else if (accountNodes.length > 1) throw new RefusedError('account_unreadable', `SiteOne review: ${accountNodes.length} account fields shown (expected exactly one)`, evidence);
   else await verifyAccount(run);
-  const { code, qty } = await readReviewItem(run);
+  const items = await readReviewItems(run);
   const totalCents = await readTotal(page, SELECTORS.reviewTotal, 'review total', evidence);
   evidence.reviewTotalCents = totalCents;
-  return { tender, pickup, code, qty, totalCents, button: await readPlaceButton(run) };
+  return { tender, pickup, items, totalCents, button: await readPlaceButton(run) };
 }
-const reviewKey = (r) => JSON.stringify([r.tender, r.pickup, r.code, r.qty, r.totalCents]);
+const reviewKey = (r) => JSON.stringify([r.tender, r.pickup, r.items.map(({ code, qty }) => [code, qty]), r.totalCents]);
 
 // Order-number-looking strings on a page (a digit, 4-20 characters).
 function numberTokens(text) {
@@ -852,7 +937,7 @@ async function bindToClick(run, first) {
   // Every field the cap check approved — tender, pickup, bill-to account, item, quantity, total — is
   // bound to its exact node and raw text here, proven equal to the approved review, and checked again
   // with the review URL inside the one browser step that clicks (clickPlaceOrder).
-  const fields = await bindReviewFields(run, first);
+  const fields = await bindReviewFields(run, first, again.items);
   return { handle, baseline, totalCents: again.totalCents, fields, href };
 }
 
@@ -861,19 +946,20 @@ const BOUND_FIELDS = [
   ['reviewTender', (run, raw, first) => normalizeText(raw) === first.tender],
   ['reviewPickup', (run, raw, first) => normalizeText(raw) === first.pickup],
   ['reviewAccount', (run, raw) => { checkAccountText(run, raw, 'review account at the click'); return true; }],
-  ['reviewItemCode', (run, raw, first) => itemNumberAfterColon(raw) === first.code],
   ['reviewTotal', (run, raw, first) => parseMoney(raw) === first.totalCents],
 ];
 
-async function bindReviewFields(run, first) {
+async function bindReviewFields(run, first, items) {
   const { page, evidence } = run;
   const fields = [];
-  const bindOne = async (node, selector, ok, { hidden = false } = {}) => {
+  const bindOne = async (node, selector, ok, { hidden = false, block = null } = {}) => {
     const raw = String(hidden ? await node.inputValue() : await node.innerText()).trim();
     if (!ok(raw)) throw new RefusedError('review_changed', 'SiteOne review changed at the click — nothing clicked', evidence);
     const handle = await node.elementHandle();
     if (!handle) throw new RefusedError('review_fields_unreadable', 'SiteOne review: a review field could not be bound at the click', evidence);
-    fields.push({ selector, handle, raw, ...(hidden ? { hidden: true } : {}) });
+    const scope = block && await block.elementHandle();
+    if (block && !scope) throw new RefusedError('review_fields_unreadable', 'SiteOne review: an item block could not be bound at the click', evidence);
+    fields.push({ selector, handle, raw, scope, ...(hidden ? { hidden: true } : {}) });
   };
   for (const [key, check] of BOUND_FIELDS) {
     const nodes = await shownAll(page, SELECTORS[key]);
@@ -886,13 +972,11 @@ async function bindReviewFields(run, first) {
     if (nodes.length !== 1) throw new RefusedError('review_fields_unreadable', `SiteOne review: ${nodes.length} ${key} fields shown at the click (expected exactly one)`, evidence);
     await bindOne(nodes[0], SELECTORS[key], (raw) => check(run, raw, first));
   }
-  const block = (await shownAll(page, SELECTORS.reviewItemCode))[0].locator(SELECTORS.reviewItemBlock);
-  const qtyNodes = (await block.count().catch(() => 0)) ? await shownAll(block.nth(0), SELECTORS.reviewQty) : [];
-  if (qtyNodes.length !== 1) throw new RefusedError('review_qty_unreadable', 'SiteOne review: the item quantity could not be read at the click', evidence);
-  await bindOne(qtyNodes[0], SELECTORS.reviewQty, (raw) => { const f = raw.match(/\d+/g) || []; return f.length === 1 && Number(f[0]) === first.qty; });
-  // The quantity is matched inside its own item block, not the whole page.
-  fields[fields.length - 1].scope = await block.nth(0).elementHandle();
-  if (!fields[fields.length - 1].scope) throw new RefusedError('review_qty_unreadable', 'SiteOne review: the item block could not be bound at the click', evidence);
+  // Each item's code and quantity are matched inside its own block, not the whole page.
+  for (const { code, qty, node, block, qtyNode } of items) {
+    await bindOne(node, SELECTORS.reviewItemCode, (raw) => itemNumberAfterColon(raw) === code, { block });
+    await bindOne(qtyNode, SELECTORS.reviewQty, (raw) => { const f = raw.match(/\d+/g) || []; return f.length === 1 && Number(f[0]) === qty; }, { block });
+  }
   return fields;
 }
 
@@ -932,30 +1016,32 @@ async function provePlacedTotal(run, number, bound) {
 // From the click on, every failure is ambiguous: the order may exist.
 async function clickPlaceOrder(run, bound) {
   const { page, poNumber } = run;
+  if (run.buy !== true) throw runLevel('siteone cdp: this run may not buy');
   // ONE synchronous browser task: the same attached, enabled button, and the exact total and tender
   // text the cap check approved, then the click — nothing can change between the check and the click.
   let fired;
   try {
-    fired = await page.evaluate(([btn, href, placeSel, fields]) => {
-      const doc = btn && btn.ownerDocument;
+    fired = await page.evaluate(([btn, href, placeSel, fields, itemSel, itemCount]) => {
+      const doc = btn.ownerDocument;
       // The ONE shown match of a selector (in a scope) must be this exact node.
       const soleShownIs = (scope, sel, node) => { const shown = [...scope.querySelectorAll(sel)].filter((e) => e.offsetParent !== null); return shown.length === 1 && shown[0] === node; };
-      if (!doc || !btn.isConnected || btn.disabled || !soleShownIs(doc, placeSel, btn)) return { clicked: false, why: 'button' };
       for (const f of fields) {
         if (!f.node || !f.node.isConnected) return { clicked: false, why: 'changed' };
         const cur = String(f.hidden ? f.node.value : f.node.innerText).trim();
         if (cur !== f.raw) return { clicked: false, why: 'changed' };
+        const scope = f.scope || doc;
         const okMatch = f.hidden
-          ? (() => { const all = [...(f.scope || doc).querySelectorAll(f.selector)]; return all.length === 1 && all[0] === f.node; })()
-          : soleShownIs(f.scope || doc, f.selector, f.node);
+          ? (() => { const all = [...scope.querySelectorAll(f.selector)]; return all.length === 1 && all[0] === f.node; })()
+          : soleShownIs(scope, f.selector, f.node);
         if (!okMatch) return { clicked: false, why: 'fields' };
       }
+      if ([...doc.querySelectorAll(itemSel)].filter((e) => e.offsetParent !== null).length !== itemCount) return { clicked: false, why: 'items' };
       if (doc.location.href !== href) return { clicked: false, why: 'url' };
       // Last, right before the click: still the one shown, enabled Place order control.
       if (!btn.isConnected || btn.disabled || !soleShownIs(doc, placeSel, btn)) return { clicked: false, why: 'button' };
       btn.click();
       return { clicked: true };
-    }, [bound.handle, bound.href, SELECTORS.placeOrder, bound.fields.map((f) => ({ node: f.handle, raw: f.raw, selector: f.selector, scope: f.scope || null, hidden: !!f.hidden }))]);
+    }, [bound.handle, bound.href, SELECTORS.placeOrder, bound.fields.map((f) => ({ node: f.handle, raw: f.raw, selector: f.selector, scope: f.scope || null, hidden: !!f.hidden })), SELECTORS.reviewItemCode, run.lines.length]);
   } catch (err) {
     // The task may have run the click before it failed: the order may exist.
     run.submitted = true;
@@ -973,31 +1059,33 @@ async function clickPlaceOrder(run, bound) {
   throw ambiguousError('SiteOne Place order was clicked but no new order number was found on a confirmation page — verify with the vendor', await afterClickEvidence(page, poNumber).catch(() => ({ poNumber: poNumber || null })));
 }
 
-async function walk(run) {
+// Up to the review page: everything a price check does, and all of a buy before its last step.
+async function walkToReview(run) {
   await assertCartEmpty(run);
-  await openProduct(run);
-  await checkProduct(run);
-  await addToCart(run);
+  await chooseBranch(run);
+  for (const line of run.lines) await addLine(run, line);
   await verifyCartAndGate(run);
   await fillOrderType(run);
   await choosePayAtBranch(run);
   const first = await readReview(run);
   await run.gate(first.totalCents, 'order');
-  const bound = await bindToClick(run, first);
-  if (run.dryRun) return { dryRun: true, amountCents: bound.totalCents, externalOrderNumber: null, evidence: run.evidence };
+  return first;
+}
+
+async function walk(run) {
+  const bound = await bindToClick(run, await walkToReview(run));
+  if (!run.buy) return { dryRun: true, amountCents: bound.totalCents, externalOrderNumber: null, evidence: run.evidence };
   return clickPlaceOrder(run, bound);
 }
 
-// ---- place() ----------------------------------------------------------------
-
-function validateArgs({ vendorSku, quantity, poNumber }) {
-  const sku = String(vendorSku || '').trim();
-  if (!sku) throw new RefusedError('no_sku', 'product has no SiteOne SKU');
-  const qty = Number(quantity);
-  if (!Number.isInteger(qty) || qty <= 0) throw new RefusedError('bad_quantity', `quantity ${quantity} is not a positive whole package count`);
-  if (poNumber != null && poNumber !== '' && !PO_PATTERN.test(String(poNumber))) throw new RefusedError('bad_po_number', 'PO number must be 1-20 characters of A-Z, 0-9 and "-"');
-  return { sku, qty, po: poNumber ? String(poNumber) : null };
+// `inStock`: how many of the lines SiteOne shows enough of at the branch; `short`: the others (no count shown is one of them).
+async function walkForQuote(run) {
+  const { totalCents } = await walkToReview(run);
+  const short = run.lines.filter((line) => !(line.stock >= line.qty)).map((line) => line.sku);
+  return { totalCents, inStock: run.lines.length - short.length, short, evidence: run.evidence };
 }
+
+// ---- place() ----------------------------------------------------------------
 
 async function defaultConnect(url) {
   if (!chromium) throw new Error('playwright unavailable');
@@ -1016,22 +1104,25 @@ async function openPageInOwnerChrome(env, connect) {
   return { browser, page };
 }
 
-// A failure that is not already classified: after the click it is ambiguous;
-// before it, a dead Chrome is run-level and anything else passes through.
+// Every failure after the click is ambiguous, whatever it was called before.
+// Any other one says `clicked: false`: the caller gives an order back only on
+// that word. A dead Chrome before the click is run-level.
 function classify(err, run) {
-  if (err.refuse || err.runLevel || err.ambiguous) return err;
+  if (err.ambiguous) return err;
   if (run.submitted) return ambiguousError(`SiteOne order may have been placed: ${String(err.message).slice(0, 120)}`, { poNumber: run.poNumber || null });
-  if (/closed|disconnected|ECONNREFUSED|ECONNRESET/i.test(String(err.message))) return runLevel(`siteone cdp: lost Chrome: ${String(err.message).slice(0, 100)}`);
-  return err;
+  const lost = !err.refuse && !err.runLevel && /closed|disconnected|ECONNREFUSED|ECONNRESET/i.test(String(err.message));
+  return Object.assign(lost ? runLevel(`siteone cdp: lost Chrome: ${String(err.message).slice(0, 100)}`) : err, { clicked: false });
 }
 
-async function place(args, opts = {}) {
+const place = (args, opts = {}) => drive(args, opts, walk, { dryRun: isDryRun(opts.env || process.env, args.dryRun) });
+const quoteOrder = (args, opts = {}) => drive(args, opts, walkForQuote, { dryRun: true });
+
+async function drive(args, opts, steps, { dryRun }) {
   const env = opts.env || process.env;
   const connect = opts.connect || defaultConnect;
-  const { sku, qty, po } = validateArgs(args);
+  const { lines, po } = validateArgs(args);
   if (!configured(env)) throw runLevel('siteone cdp: SITEONE_CDP_URL, SITEONE_APPROVED_STORE_ID, SITEONE_APPROVED_PICKUP and SITEONE_APPROVED_ACCOUNT must all be set');
   if (typeof args.beforeSubmit !== 'function') throw new RefusedError('no_cap_check', 'no cap check was supplied — the bot never orders without one');
-  const dryRun = isDryRun(env, args.dryRun);
   // SiteOne submits (and removes from) its server-side cart, and a cart shared with the owner's phone
   // app can change where this page cannot see it. Every run — a dry run adds and removes a line too —
   // needs the robot's OWN SiteOne login (a separate web user on the account, signed in only in the
@@ -1040,27 +1131,30 @@ async function place(args, opts = {}) {
   const evidence = { adapter: 'siteone-cdp', dryRun };
   // A { ok: false } verdict is an ordinary refusal. The cap check THROWING is
   // the environment's problem (run-level), never a parked order.
-  const priceOnFileMicros = Number(args.priceOnFileMicros) || null;
+  const priceOnFileMicros = lines.length === 1 ? Number(args.priceOnFileMicros) || null : null; // a total over several items has no one price to check
   const gate = async (cents, what) => {
-    checkPriceJump({ priceOnFileMicros, quantity: qty, evidence }, cents, what); // before the cap check: a jump never reserves money
+    checkPriceJump({ priceOnFileMicros, quantity: lines[0].qty, evidence }, cents, what); // before the cap check: a jump never reserves money
     let verdict;
-    try { verdict = await args.beforeSubmit(cents); } catch (e) { throw runLevel(`siteone cdp: cap check failed at the ${what}: ${String(e.message).slice(0, 120)}`); }
+    try { verdict = await args.beforeSubmit(cents, what); } catch (e) { throw Object.assign(runLevel(`siteone cdp: cap check failed at the ${what}: ${String(e.message).slice(0, 120)}`), e.switchChanged ? { switchChanged: true } : {}); }
     if (!verdict || verdict.ok !== true) throw new RefusedError(verdict?.reason || 'over_cap', verdict?.message || `cap check refused the ${what}`, evidence, cents);
   };
   const { browser, page } = await openPageInOwnerChrome(env, connect);
   const run = {
-    page, vendorSku: sku, quantity: qty, poNumber: po, dryRun, evidence, gate, account: String(env.SITEONE_APPROVED_ACCOUNT).trim(), cartEmptyBefore: false, ownEntry: null, accountMismatch: false, added: false, poFilled: false, submitted: false,
+    page, lines, poNumber: po, dryRun, buy: !dryRun, evidence, gate, account: String(env.SITEONE_APPROVED_ACCOUNT).trim(), accountMismatch: false, poFilled: false, submitted: false,
     storeId: String(env.SITEONE_APPROVED_STORE_ID).trim(), pickupTokens: csv(env.SITEONE_APPROVED_PICKUP),
     opts: { settleMs: opts.settleMs ?? SETTLE_MS, confirmStep: opts.confirmStep ?? 1000 },
   };
   try {
     if (typeof page.setDefaultTimeout === 'function') page.setDefaultTimeout(ACTION_TIMEOUT);
     // `await` is load-bearing: the finally reads run.submitted afterwards.
-    return await walk(run);
+    return await steps(run);
   } catch (err) {
-    throw classify(err, run);
+    const known = classify(err, run);
+    if (known.ambiguous) run.branchBefore = null; // the order may still be going through: nothing more is pressed
+    throw known;
   } finally {
     await cleanup(run);
+    await restoreBranch(run);
     // Only our own page is closed; then our connection is dropped.
     try { await page.close(); } catch { /* noop */ }
     // On a connectOverCDP browser close() only drops our WebSocket (see the header).
@@ -1079,6 +1173,7 @@ module.exports = {
   configured,
   quote: () => null,
   place,
+  quoteOrder,
   RefusedError,
   _internals: { PRICE_JUMP_LIMIT_PERCENT, SELECTORS, URLS, PATHS, confirmationCodeOf, parseMoney, itemNumberAfterColon, orderNumberIn, numberTokens, hasToken, hasEveryToken, isDryRun, isLocalCdpUrl },
 };

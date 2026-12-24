@@ -9,7 +9,10 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const draftSvc = require('../services/price-scan/price-match-draft');
 const { runWeeklyScan, throwIfScanFailed } = require('../services/price-scan/weekly-scan');
+const { runInvoiceCheck } = require('../services/price-scan/invoice-check');
+const { runPriceWatch } = require('../services/price-scan/price-watch');
 const { runExclusive } = require('../utils/cron-lock');
+const { formatETDate } = require('../utils/datetime-et');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -35,6 +38,21 @@ router.get('/drafts/:id', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
+// GET /api/admin/price-match/invoice-check?days=30: what we paid SiteOne against the best price we know. Read-only.
+router.get('/invoice-check', async (req, res, next) => {
+  try {
+    const days = Math.min(365, Math.max(1, Math.floor(Number(req.query.days)) || 30));
+    return res.json(await runInvoiceCheck({ days }));
+  } catch (err) { return next(err); }
+});
+
+// GET /api/admin/price-match/price-watch: SiteOne prices that went up since we first bought, last bought or were quoted. Read-only.
+router.get('/price-watch', async (req, res, next) => {
+  try {
+    return res.json(await runPriceWatch());
+  } catch (err) { return next(err); }
+});
+
 // Human-readable copy for a non-ok send result. The machine `reason` is echoed as
 // `code` so the client can tell an ACTIONABLE failure (config/recipient — the email
 // did NOT go out, fix and retry) from a benign state race. `already_*` reasons fall
@@ -49,6 +67,7 @@ const SEND_FAIL_COPY = {
 const sendFailMessage = (result) => {
   const reason = result.reason || 'unknown';
   if (reason === 'rejected' && result.status) return `SendGrid rejected the email (HTTP ${result.status}) — check the sender and recipient, then retry.`;
+  if (reason === 'too_soon') return `Mark was emailed on ${formatETDate(result.lastSentAt)}. Mark is asked once a month, unless one item saves $100 a year or more. You can still forward your own copy.`;
   return SEND_FAIL_COPY[reason]
     || (reason.startsWith('already_') ? 'This draft already changed state — showing the latest.' : `Send failed (${reason}).`);
 };

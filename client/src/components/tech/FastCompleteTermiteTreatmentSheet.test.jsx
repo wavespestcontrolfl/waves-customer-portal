@@ -62,13 +62,27 @@ const accepted = (values) => validateTypedFindings({ type: 'termite_treatment', 
 describe('termite treatment short form', () => {
   test('a trench job completes with a record the server accepts', async () => {
     const { body } = await open();
-    expect(screen.getByRole('button', { name: 'Trench or rod' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Trench' }).getAttribute('aria-pressed')).toBe('true');
     for (const gone of [/activity score/i, /warranty/i, /Evidence observed/i]) expect(screen.queryByText(gone)).toBeNull();
     note('Trenched around the whole house for subterranean termites.');
     tap(/^Termidor SC/);
-    type('Gallons of mix', '64');
     type('Feet treated', '160');
+    expect(screen.getByText('Pick the foundation type.')).toBeTruthy();
+    tap('Slab-on-grade');
+    expect([screen.getByLabelText('Trench width (in)').value, screen.getByLabelText('Trench depth (in)').value]).toEqual(['6', '6']);
+    expect(screen.getByText('Enter the treatment depth.')).toBeTruthy();
+    expect(screen.getByLabelText('Gallons of mix').value).toBe('');
+    type('Treatment depth (ft)', '1');
+    expect(screen.getByLabelText('Gallons of mix').value).toBe('64');
     expect(screen.getByText('51.2 fl oz Termidor SC · 0.06% · EPA 7969-210')).toBeTruthy();
+    // A hard job may go stronger; a spot treatment offers no choice and stays at 0.06%.
+    expect(screen.getByRole('button', { name: '0.06%' }).getAttribute('aria-pressed')).toBe('true');
+    tap('0.125%');
+    expect(screen.getByText('102 fl oz Termidor SC · 0.125% · EPA 7969-210')).toBeTruthy();
+    tap('Spot treatment');
+    expect(screen.queryByRole('button', { name: '0.125%' })).toBeNull();
+    tap('Trench');
+    tap('0.09%');
     tap('Yes');
     await addPhoto('Before');
     await addPhoto('After');
@@ -80,8 +94,8 @@ describe('termite treatment short form', () => {
     const sent = body();
     expect(sent.structuredFindings.type).toBe('termite_treatment');
     expect(accepted(sent.structuredFindings.values)).toEqual({ ok: true, errors: [], missing: [] });
-    expect(sent.structuredFindings.values).toMatchObject({ target_termite: 'Subterranean termites', areas_treated: 'Foundation perimeter', posted_notice: 'Yes' });
-    expect(sent.products).toEqual([expect.objectContaining({ productId: 'sc', totalAmount: 51.2, targets: ['Subterranean termites'], areaValue: 160 })]);
+    expect(sent.structuredFindings.values).toMatchObject({ target_termite: 'Subterranean termites', areas_treated: 'Foundation perimeter', posted_notice: 'Yes', foundation_type: 'Slab-on-grade', percent_solution: '0.09%', treatment_depth_ft: '1', trench_size: '6 in wide × 6 in deep' });
+    expect(sent.products).toEqual([expect.objectContaining({ productId: 'sc', totalAmount: 76.8, rate: 1.2, targets: ['Subterranean termites'], areaValue: 160 })]);
     expect(sent.completionPhotos.map((photo) => [photo.photoType, photo.caption])).toEqual([['before', undefined], ['after', undefined], ['after', 'Posted notice']]);
     expect(sent).not.toHaveProperty('activityScore');
     expect(sent.expectedVisit).toBeTruthy();
@@ -111,8 +125,13 @@ describe('termite treatment short form', () => {
     tap(/^Termidor SC/);
     expect(screen.getByLabelText('Feet treated').value).toBe('160');
     expect(screen.getByText('From your map trace')).toBeTruthy();
+    tap('Slab-on-grade');
+    type('Treatment depth (ft)', '1');
+    type('Gallons of mix', '');
     expect(screen.getByText('Enter the gallons of mix for Termidor SC.')).toBeTruthy();
-    type('Gallons of mix', '64');
+    type('Gallons of mix', '60');
+    type('Treatment depth (ft)', '2');
+    expect(screen.getByLabelText('Gallons of mix').value).toBe('60');
     expect(screen.getByText('Was the notice posted?')).toBeTruthy();
     for (const answer of ['No', 'Not needed']) {
       tap(answer);

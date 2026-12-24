@@ -1467,7 +1467,7 @@ function initScheduledJobs() {
 
   cron.schedule('* * * * *', async () => {
     try {
-      await Promise.all([require('./tech-visit-notifications').flushBundledPushes(), require('./truck-left-stop').askAboutLeftStops()]);
+      await Promise.all([require('./tech-visit-notifications').flushBundledPushes(), require('./truck-left-stop').askAboutLeftStops(), require('./shown-alerts').clearHandledAlerts()]);
     } catch (err) {
       logger.error(`[tech-push-bundle] sweep failed: ${err.message}`);
     }
@@ -2642,16 +2642,13 @@ function initScheduledJobs() {
   // notification from the 04:40 re-plan's close-gaps numbers: the open hours in the next 7 days a new job could
   // fill, the biggest block, and what re-timing booked jobs would free under the rules being measured. Admin bell
   // only; it sends nothing to a customer and changes no visit. runExclusive records the job health.
-  cron.schedule('5 7 * * *', async () => {
-    try {
-      await runExclusive('open-blocks-alert', async () => {
-        const result = await require('./day-replan/open-blocks-alert').runOpenBlocksAlert();
-        logger.info(`[open-blocks] ${result.status}${result.openMin != null ? ` openMin=${result.openMin}` : ''}`);
-      });
-    } catch (err) {
-      logger.error(`[open-blocks] tick failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  const runOpenBlocksAlertTick = () => runExclusive('open-blocks-alert', async () => {
+    const result = await require('./day-replan/open-blocks-alert').runOpenBlocksAlert();
+    logger.info(`[open-blocks] ${result.status}${result.openMin != null ? ` openMin=${result.openMin}` : ''}`);
+  }).catch((err) => logger.error(`[open-blocks] tick failed: ${err.message}`));
+  cron.schedule('5 7 * * *', runOpenBlocksAlertTick, { timezone: 'America/New_York' });
+  // A second run the same morning lands on the same notification (dedupe key open-blocks:<date>).
+  registerDeployKillRetry('open-blocks-alert', runOpenBlocksAlertTick);
 
   // DAILY 8:15 AM ET — Internal termite/WDO quote rescue alerts ($0 spend, zero customer comms).
   cron.schedule('15 8 * * *', async () => {
@@ -5577,7 +5574,8 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // EVERY 10 MIN — Admin alert relevance sweep (owner ruling 2026-09-28,
+  // EVERY 2 MIN (owner 2026-12-24, was 10: "if actions are taken, admin
+  // notifications are cleared") — Admin alert relevance sweep (owner ruling 2026-09-28,
   // "we don't want garbage"). Marks read, with a metadata.retired audit
   // stamp, every unread admin bell whose customer / visit / invoice /
   // estimate / lead has since moved on (admin-alert-relevance.js class
@@ -5586,7 +5584,7 @@ function initScheduledJobs() {
   // sweep). Read-only apart from notification rows. runExclusive: a deploy
   // overlap must not run two sweeps over the same page of rows.
   // =========================================================================
-  cron.schedule('*/10 * * * *', async () => {
+  cron.schedule('*/2 * * * *', async () => {
     try {
       await runExclusive('admin-alert-relevance-sweep', () => require('./admin-alert-relevance').runAdminAlertRelevanceSweep());
     } catch (err) {
@@ -6021,8 +6019,8 @@ function initScheduledJobs() {
   cron.schedule('31 10 * * 2-5', runPayerAndAutoFollowupTick, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // EVERY 10 MIN (:04, :14, …) — Estimate sent ⇒ Waves Assessment closed
-  // (GATE_ESTIMATE_SENT_CLOSES_ASSESSMENT; returns before any read when off).
+  // EVERY 10 MIN (:04, :14, …) — service booked, or estimate sent
+  // (GATE_ESTIMATE_SENT_CLOSES_ASSESSMENT) ⇒ Waves Assessment closed.
   // Owner ruling 2026-10-04. A sweep over durable state — an open assessment
   // visit and a sent estimate for the same customer — instead of a hook on
   // every estimate send path. Reads a handful of rows; off the :00 / :05
@@ -6033,10 +6031,10 @@ function initScheduledJobs() {
     try {
       await runExclusive('assessment-estimate-closeout', async () => {
         const sweep = await require('./assessment-estimate-closeout').closeAssessmentsWithSentEstimates();
-        if (sweep.closed) logger.info(`Assessment closeout on estimate sent: ${sweep.closed} closed of ${sweep.candidates}`);
+        if (sweep.closed) logger.info(`Assessment closeout: ${sweep.closed} closed of ${sweep.candidates}`);
       });
     } catch (err) {
-      logger.error(`Assessment closeout on estimate sent failed: ${err.message}`);
+      logger.error(`Assessment closeout failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 
@@ -9495,12 +9493,13 @@ function initScheduledJobs() {
   // Flips `new` leads to unresponsive after LEAD_STALENESS_DAYS (default 21)
   // with no activity, no future follow-up, and no booked service, so funnel
   // metrics stop counting dead leads as open pipeline. Env 0/empty disables.
+  // First closes contacted leads whose customer booked (lead-booked-close.js).
   // =========================================================================
   cron.schedule('35 6 * * *', async () => {
     logger.info('Running: Lead staleness sweep');
     try {
-      const { runLeadStalenessSweep } = require('./lead-staleness');
-      await runLeadStalenessSweep();
+      await require('./lead-booked-close').closeBookedLeads();
+      await require('./lead-staleness').runLeadStalenessSweep();
     } catch (err) {
       logger.error(`Lead staleness sweep failed: ${err.message}`);
     }
@@ -10523,30 +10522,6 @@ function initScheduledJobs() {
       }
     } catch (err) {
       logger.error(`Stale-visit sweep failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
-  // DAILY 7PM — Tech open-visit nudge (owner ask 2026-09-28: "just do an
-  // afternoon nudge, at 7 pm"). Arrival/on_site is set automatically by the
-  // geofence and en_route is the tech's only tap — nothing today reminds
-  // them to tap Complete, so ~1/3 of visits a week were left open past their
-  // day. ONE text to each technician who still has open visits from today;
-  // no morning repeat. Gated GATE_TECH_OPEN_VISIT_NUDGE. runExclusive: a
-  // deploy overlap must not double-text a tech (the service also claims a
-  // durable per-tech/per-day tech_notifications row before sending, so a
-  // re-run the same ET day is idempotent even without the lock).
-  // =========================================================================
-  cron.schedule('0 19 * * *', async () => {
-    logger.info('Running: tech open-visit nudge');
-    try {
-      await runExclusive('tech-open-visit-nudge', async () => {
-        const { runTechOpenVisitNudge } = require('./tech-open-visit-nudge');
-        const result = await runTechOpenVisitNudge();
-        logger.info(`Tech open-visit nudge done: ${JSON.stringify(result)}`);
-      });
-    } catch (err) {
-      logger.error(`Tech open-visit nudge failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

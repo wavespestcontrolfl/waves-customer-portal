@@ -15,16 +15,15 @@
  * (stockChangeMark). Stock itself is never cached: callers compare their own live count.
  */
 const db = require('../../models/db');
-const logger = require('../logger');
 const { convertInventoryQuantity, normalizeInventoryUnit, unitDefinition } = require('../inventory-units');
 const { buildOrderSize, loadVerifiedPackSizes } = require('../inventory-order-sizes');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { resolveHouseMix } = require('./pest-house-mix');
 const { readUpcomingDemand } = require('./weekly-buy-list');
 const { buildReorderLimitSuggestions } = require('./reorder-limit-suggestions');
+const { heldSnapshot } = require('./held-snapshot');
 
 const LOOKAHEAD_DAYS = 7;
-const MAX_AGE_MS = 60 * 60 * 1000;
 const BAG_MIN_LB = 10;
 const SPOT_FRACTION = 0.25;
 
@@ -98,27 +97,11 @@ async function stockChangeMark(knex = db) {
   return rows.map((row) => `${row.n}@${row.at}`).join('|');
 }
 
-let held = { outlook: null, startedAt: 0, running: false, mark: null };
+const readHeld = heldSnapshot('stock-outlook');
 
-/**
- * The last snapshot, without waiting for a rebuild (null until the first one lands; the schedule asks again every minute).
- * One that is an hour old, or older than the last stock change, is rebuilt in the background. A failed rebuild keeps the
- * last snapshot and is tried again at the next change or hour. The mark is read before the build, so a change made during
- * it starts another.
- */
-async function currentStockOutlook({ build = buildStockOutlook, readMark = stockChangeMark, nowMs = Date.now() } = {}) {
-  const mark = await readMark().catch((err) => {
-    logger.warn(`[stock-outlook] change check failed: ${err.message}`);
-    return held.mark;
-  });
-  if (!held.running && (mark !== held.mark || nowMs - held.startedAt >= MAX_AGE_MS)) {
-    held = { ...held, running: true, startedAt: nowMs, mark };
-    Promise.resolve().then(() => build())
-      .then((outlook) => { held.outlook = outlook; })
-      .catch((err) => logger.warn(`[stock-outlook] not refreshed: ${err.message}`))
-      .finally(() => { held.running = false; });
-  }
-  return held.outlook;
+/** The last snapshot, without waiting for a rebuild (null until the first one lands; the schedule asks again every minute). */
+async function currentStockOutlook({ build = buildStockOutlook, readMark = stockChangeMark, nowMs } = {}) {
+  return (await readHeld({ build, readMark, nowMs })).value;
 }
 
 module.exports = { LOOKAHEAD_DAYS, containerLevel, outlookEntry, lowReason, buildStockOutlook, stockChangeMark, currentStockOutlook };

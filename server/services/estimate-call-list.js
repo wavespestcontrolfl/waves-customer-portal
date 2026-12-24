@@ -1,7 +1,7 @@
 /**
  * Viewed-estimate call list (admin only).
  *
- * The estimates list carries `lastCalledAt` on every VIEWED row:
+ * The estimates list carries `lastCalledAt` on every SENT or VIEWED row (Call today itself lists viewed rows only):
  * the newest outbound call_log row to that estimate's customer phone that the CUSTOMER answered.
  * The admin page uses it to drop an offer from "Call today" once somebody has reached the customer
  * (the click-to-call bridge in call-bridge.js writes `direction = 'outbound'` with `to_phone` in E.164).
@@ -12,6 +12,8 @@
 
 const { toE164 } = require('../utils/phone');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { excludeAssessmentBookings } = require('./assessment-booking');
+const { TERMINAL_UNBOOKED_STATUSES, findBookedSinceSentIds, parseEstimateDataSafe } = require('./accepted-unscheduled-estimates');
 const { CALL_OUTCOMES } = require('../../shared/estimate-call-today.cjs');
 
 // Only a call the customer ANSWERED counts. call_log.status and bridged_at describe the STAFF
@@ -25,7 +27,8 @@ const CUSTOMER_ANSWERED_SQL = 'bridged_at IS NOT NULL AND ('
   + "(metadata->'customer_leg'->>'status' = 'completed' AND CASE WHEN metadata->'customer_leg'->>'duration_seconds' ~ '^[0-9]+$'"
   + " THEN (metadata->'customer_leg'->>'duration_seconds')::numeric > 0 ELSE FALSE END)"
   + " OR (metadata->'customer_leg' IS NULL AND recording_duration_seconds > 0 AND (recording_sid IS NOT NULL OR recording_url IS NOT NULL)))";
-// The list only compares a call with an open of the last 48 h; 30 days bounds the scan.
+// How far back a call is read: 30 days, or back to the send of the oldest open quote on the page. A quote can stay open
+// for months, and the call that answered it must not age out and bring its Follow up button back.
 const CALL_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
 
 // The phone a call_log.to_phone would hold for this estimate's customer, or null.
@@ -41,29 +44,81 @@ function callLogPhoneFor(estimate) {
  * @param {Array} estimates    estimates rows (snake_case columns)
  * @param {number} [nowMs]    clock, for tests
  * @returns {Promise<Map<string, Date|string|null>>} estimate id -> newest connected outbound call
- *   time in the last 30 days; only VIEWED rows with a callable phone are looked up, others are absent.
+ *   time (CALL_LOOKBACK_MS says how far back); only SENT and VIEWED rows with a callable phone are looked up, others are absent.
  */
 async function lastCalledAtByEstimateId(database, estimates, nowMs = Date.now()) {
   const out = new Map();
   const phoneByEstimate = new Map();
   for (const estimate of Array.isArray(estimates) ? estimates : []) {
-    if (estimate?.status !== 'viewed') continue;
+    if (!['sent', 'viewed'].includes(estimate?.status)) continue;
     const phone = callLogPhoneFor(estimate);
     if (phone) phoneByEstimate.set(estimate.id, phone);
   }
   if (!phoneByEstimate.size) return out;
   const phones = [...new Set(phoneByEstimate.values())];
+  const sentTimes = estimates.filter((e) => phoneByEstimate.has(e.id) && e.sent_at).map((e) => new Date(e.sent_at).getTime());
   // A voice-agent sandbox call is a test, never a call to the customer.
   const rows = await whereNotSandboxCall(database('call_log'))
     .where({ direction: 'outbound' })
     .whereIn('to_phone', phones)
     .whereRaw(CUSTOMER_ANSWERED_SQL)
-    .where('created_at', '>=', new Date(nowMs - CALL_LOOKBACK_MS))
+    .where('created_at', '>=', new Date(Math.min(nowMs - CALL_LOOKBACK_MS, ...sentTimes)))
     .groupBy('to_phone')
     .select('to_phone')
     .max({ last_called_at: 'created_at' });
   const lastByPhone = new Map(rows.map((row) => [row.to_phone, row.last_called_at]));
   for (const [id, phone] of phoneByEstimate) out.set(id, lastByPhone.get(phone) || null);
+  return out;
+}
+
+// The two texts staff send from a quote's own buttons (routes/admin-estimates.js). estimates.last_follow_up_at cannot
+// answer "did staff follow up": the automatic nudges stamp it too.
+const STAFF_FOLLOW_UP_ENTRY_POINTS = ['admin_estimate_follow_up', 'admin_estimate_send_booking_link'];
+
+/**
+ * What staff already did about each estimate, for the page's "is this handled" rules (owner 2026-12-23): the newest
+ * follow-up text staff sent from it, whether its customer booked since it went out (off every call list), and whether
+ * its own visit is booked. A booked visit is one that names the
+ * estimate (either link), is on the calendar or done, and is not a Waves Assessment, which sells nothing. A pending
+ * visit with no time is not booked: accepting a quote creates one, and it still needs scheduling.
+ *
+ * @param {Function} database  knex-like handle
+ * @param {Array<{id: string, estimate_data?: object|string}>} estimates  estimates rows
+ * @returns {Promise<Map<string, {lastStaffFollowUpAt: Date|string|null, visitBooked: boolean, bookedSinceSent: boolean}>>} by estimate id
+ */
+async function handledByEstimateId(database, estimates) {
+  const out = new Map(estimates.map((e) => [e.id, { lastStaffFollowUpAt: null, visitBooked: false, bookedSinceSent: false }]));
+  if (!out.size) return out;
+  const ids = [...out.keys()].map(String);
+  const estimateByVisitId = new Map(estimates.map((e) => [parseEstimateDataSafe(e.estimate_data)?.scheduled_service_id, e.id]).filter(([visitId]) => visitId));
+  const [texts, visits, bookedSinceSent] = await Promise.all([
+    database('messaging_audit_log')
+      .where({ channel: 'sms' })
+      .whereIn('estimate_id', ids)
+      .whereNotNull('provider_message_id')
+      .whereNotNull('sent_at')
+      .whereIn('entry_point', STAFF_FOLLOW_UP_ENTRY_POINTS)
+      .groupBy('estimate_id')
+      .select('estimate_id')
+      .max({ last_sent_at: 'sent_at' }),
+    excludeAssessmentBookings(
+      database('scheduled_services as ss')
+        .leftJoin('services as sv', 'sv.id', 'ss.service_id')
+        .where((s) => s.whereNull('ss.status').orWhereNotIn('ss.status', TERMINAL_UNBOOKED_STATUSES))
+        .where((s) => s.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start'))
+        .where((s) => s.whereIn('ss.source_estimate_id', ids).orWhereIn('ss.id', [...estimateByVisitId.keys()])),
+      'ss',
+      'sv',
+    ).select('ss.id', 'ss.source_estimate_id'),
+    findBookedSinceSentIds(database, estimates),
+  ]);
+  for (const id of bookedSinceSent) out.get(id).bookedSinceSent = true;
+  for (const text of texts) out.get(text.estimate_id).lastStaffFollowUpAt = text.last_sent_at;
+  for (const visit of visits) {
+    for (const id of [visit.source_estimate_id, estimateByVisitId.get(visit.id)]) {
+      if (out.has(id)) out.get(id).visitBooked = true;
+    }
+  }
   return out;
 }
 
@@ -249,6 +304,7 @@ function staffReasonOnExpiredAllowed(estimate, body = {}) {
 }
 
 module.exports = {
+  handledByEstimateId,
   ESTIMATE_LIST_LIMIT, SENT_ONLY_DELIVERY_ATTEMPT_STATUSES, estimateListQuery, clickStatsByEstimateId, lastCalledAtByEstimateId,
   CALL_OUTCOME_ACTION, staffFirstName, lastCallOutcomeByEstimateId, stillDecidingByEstimateId, callTodayFields, callLogPhoneFor, staffReasonOnExpiredAllowed,
   CUSTOMER_ANSWERED_SQL,
