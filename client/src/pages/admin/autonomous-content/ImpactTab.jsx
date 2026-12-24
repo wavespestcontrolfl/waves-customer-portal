@@ -1,5 +1,4 @@
 import { cn } from "../../../components/ui";
-import { TrendingUp } from "lucide-react";
 import { Tag, formatDate, KpiRow, Kpi, ListHeader, Empty } from "./shared";
 
 function verdictTone(verdict, measured) {
@@ -11,8 +10,8 @@ function verdictTone(verdict, measured) {
 
 function QueryImpact({ tq }) {
   return (
-    <div key={tq.query} className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-14 text-zinc-600">
-      <span className="truncate font-medium text-zinc-800">“{tq.query}”</span>
+    <div key={tq.query} className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-14 text-ink-secondary">
+      <span className="truncate font-medium text-ink-primary">“{tq.query}”</span>
       {tq.after_position != null || tq.before_position != null ? (
         <span className="tabular-nums">
           {tq.before_position != null ? `#${Math.round(tq.before_position)}` : "not ranking"}
@@ -20,15 +19,15 @@ function QueryImpact({ tq }) {
           {tq.after_position != null ? `#${Math.round(tq.after_position)}` : "not ranking"}
         </span>
       ) : (
-        <span className="text-zinc-400">no query data yet</span>
+        <span className="text-ink-secondary">no query data yet</span>
       )}
       {tq.position_delta != null && tq.position_delta !== 0 && (
-        <span className={cn("tabular-nums", tq.position_delta > 0 ? "text-[#2E7D20]" : "text-[#B42318]")}>
+        <span className={cn("tabular-nums", tq.position_delta > 0 ? "text-[var(--waves-ring-quality)]" : "text-alert-fg")}>
           {tq.position_delta > 0 ? `↑${tq.position_delta}` : `↓${Math.abs(tq.position_delta)}`}
         </span>
       )}
       {tq.clicks != null && (
-        <span className="text-14 text-zinc-500">
+        <span className="text-14 text-ink-secondary">
           {tq.clicks} clicks · {tq.impressions} impr
         </span>
       )}
@@ -41,12 +40,12 @@ function ImpactArticle({ it }) {
     <div key={it.id} className="rounded-2xl border border-zinc-200 bg-white p-3 sm:p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="truncate text-14 font-medium text-zinc-900">{it.title || it.page_url}</div>
+          <div className="truncate text-14 font-medium text-ink-primary">{it.title || it.page_url}</div>
           <a
             href={it.page_url}
             target="_blank"
             rel="noreferrer"
-            className="mt-0.5 block truncate text-14 text-zinc-500 hover:text-zinc-700"
+            className="mt-0.5 block truncate text-14 text-ink-secondary"
           >
             {it.page_url}
           </a>
@@ -62,7 +61,7 @@ function ImpactArticle({ it }) {
         ),
       )}
 
-      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-14 text-zinc-500">
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-14 text-ink-secondary">
         {it.bucket && <Tag>{it.bucket}</Tag>}
         <span>Live {formatDate(it.deployed_at)}</span>
         {it.latest_window && (
@@ -94,13 +93,12 @@ export default function ImpactTab({ impactData, impactLoading }) {
         <Kpi
           label="Improved"
           value={impactTotals.verdicts?.improved || 0}
-          emphasize={(impactTotals.verdicts?.improved || 0) > 0}
         />
         <Kpi label="Regressed" value={impactTotals.verdicts?.regressed || 0} />
         <Kpi label="Clicks (measured windows)" value={impactTotals.window_clicks || 0} />
       </KpiRow>
 
-      <ListHeader icon={TrendingUp} title="Proof of ranking" count={impactItems.length} />
+      <ListHeader title="Proof of ranking" count={impactItems.length} />
       {impactLoading ? (
         <Empty>Loading…</Empty>
       ) : impactItems.length === 0 ? (
@@ -115,7 +113,7 @@ export default function ImpactTab({ impactData, impactLoading }) {
           ))}
         </div>
       )}
-      <p className="mt-3 text-14 leading-relaxed text-zinc-500">
+      <p className="mt-3 text-14 leading-relaxed text-ink-secondary">
         Position before → after is the article’s target query in Search Console (impressions-weighted).
         “Control-adjusted lift” subtracts the movement of similar unoptimized pages, so it credits the article only with
         movement the publish caused — stricter than a raw before/after.
