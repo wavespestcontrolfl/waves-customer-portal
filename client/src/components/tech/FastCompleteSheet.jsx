@@ -74,7 +74,7 @@ import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorT
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
-import { mixFor, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
+import { mixFor, mixRateFor, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
@@ -1011,7 +1011,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     setRows((prev) => {
       const known = new Set(prev.map((row) => row.productId));
       const kept = prev.map((row) => (patches[row.productId] ? patchedRow(row, patches[row.productId], ctx) : row));
-      return [...kept, ...added.filter((row) => !known.has(row.productId))];
+      return [...kept, ...added.filter((row) => !known.has(row.productId)).map((row) => ({ ...row, ...mixFor(row.product, ctx) }))];
     });
   }, [ctx]);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.
@@ -1072,7 +1072,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
   // prop): off, nothing below renders and the sheet is as it always was.
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
-    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service?.serviceType, added: true, ...extras }), ...mixFor(product, ctx) }),
+    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service?.serviceType, added: true, ...extras }), mixRate: mixRateFor(product, ctx) }),
   }), [service?.serviceType, ctx]);
   const voice = useVoiceFillSheet({
     enabled: voiceFillEnabled,
@@ -2363,7 +2363,7 @@ function ReportFlowForm({
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
     ...(mode ? { followsVisitMethod: () => false } : {}),
-    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }), ...mixFor(product, ctx) }),
+    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }), mixRate: mixRateFor(product, ctx) }),
   }), [service.serviceType, mode, productLane, ctx]);
   // One-tap: no AI read of the note for products (the tech picks them); the note's mic and its facts read stay.
   const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode });
