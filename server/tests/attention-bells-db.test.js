@@ -105,6 +105,14 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     expect(await bell(`estimate-viewed:${row.id}`)).toMatchObject({ resolution: reason });
   });
 
+  test('a quote the customer made themselves rings on a view only once staff have sent it', async () => {
+    const row = await estimate({ source: 'plan_start' });
+    await eventBells.ringEstimateViewed(row);
+    expect(await bell(`estimate-viewed:${row.id}`)).toBeUndefined();
+    await eventBells.ringEstimateViewed({ ...row, estimate_data: { deliveryState: { firstDeliveredAt: new Date().toISOString() } } });
+    expect(await bell(`estimate-viewed:${row.id}`)).toMatchObject({ done_at: null });
+  });
+
   test('a declined estimate: done once it is sent again; a second decline rings again', async () => {
     const row = await estimate({ status: 'declined' });
     await eventBells.ringEstimateDeclined(row, 'Price');

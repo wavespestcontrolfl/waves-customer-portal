@@ -311,6 +311,8 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     const handler = (e) => {
       if (bellRef.current && bellRef.current.contains(e.target)) return;
       if (panelRef.current && panelRef.current.contains(e.target)) return;
+      // A sheet opened from the text box (Quick Links) sits outside the panel: closing would lose the words.
+      if (isBellTextOpen() && e.target.closest?.('[role="dialog"]')) return;
       setOpen(false);
     };
     if (open) document.addEventListener('mousedown', handler);

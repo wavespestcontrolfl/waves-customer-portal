@@ -119,6 +119,17 @@ describe('Text on a notification', () => {
     await waitFor(() => expect(sends(smsPath)).toEqual([{ to: '+15555550100', customerId: 'cust-1', body: 'Hi Dana, any questions?', mediaAttachments: [photo] }]));
   });
 
+  it('keeps the bell and the words when a sheet opened from the box is pressed', async () => {
+    await open(row(), { [draftPath]: draft });
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
+    fireEvent.focus(await screen.findByDisplayValue('Hi Dana, any questions?'));
+    fireEvent.click(screen.getByRole('button', { name: /quick links/i }));
+    fireEvent.mouseDown(await screen.findByPlaceholderText('Search'));
+    expect(screen.getByDisplayValue('Hi Dana, any questions?')).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    await waitFor(() => expect(screen.queryByDisplayValue('Hi Dana, any questions?')).not.toBeInTheDocument());
+  });
+
   it('holds Send while spoken words are on their way', async () => {
     await open(row(), { [draftPath]: draft });
     fireEvent.click(screen.getByRole('button', { name: 'Text' }));

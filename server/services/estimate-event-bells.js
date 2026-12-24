@@ -8,6 +8,7 @@
 
 const logger = require('./logger');
 const { raiseBell } = require('./attention-bells');
+const { isUndeliveredSelfServe } = require('./self-serve-estimates');
 const { estimateItem } = require('./attention-bell-kinds');
 
 // Never throws: the page's own work must not fail over a bell.
@@ -23,7 +24,8 @@ async function ring(prefix, estimate, template, detail) {
   }
 }
 
-const ringEstimateViewed = (estimate) => ring('estimate-viewed:', estimate, (who) => `${who} viewed their estimate`, estimate?.address);
+// A quote the customer made themselves and nobody sent promises no follow-up (self-serve-estimates.js).
+const ringEstimateViewed = async (estimate) => (isUndeliveredSelfServe(estimate?.source, estimate?.estimate_data) ? null : ring('estimate-viewed:', estimate, (who) => `${who} viewed their estimate`, estimate?.address));
 const ringEstimateDeclined = (estimate, reason) => ring('estimate-declined:', estimate, (who) => `${who} declined their estimate`, reason);
 
 module.exports = { ringEstimateViewed, ringEstimateDeclined };
