@@ -1082,6 +1082,13 @@ describe('interesting tips (owner 2026-12-24: 50 approved)', () => {
     expect(lawn({ date: '2026-02-10' })[0]).toBe('lawn_early_spring_low_mow');
   });
 
+  test('the termite swarm tips lead in swarm season, and stay listed the rest of the year', () => {
+    const swarm = ['termite_wing_check', 'termite_dropped_wings', 'termite_asian_north'];
+    const termite = (date) => tipsForVisit({ serviceLine: 'termite', date }).groups.find((group) => group.id === 'termite').tips.map((tip) => tip.id);
+    expect(termite('2027-04-10').slice(0, 3)).toEqual(swarm);
+    expect(termite('2026-12-24')).toEqual(expect.arrayContaining(swarm));
+  });
+
   test('bait advice reaches only the visits that place bait', () => {
     for (const serviceKey of ['termite_liquid', 'termite_monitoring', 'termite_inspection']) {
       expect(tipsForVisit({ serviceLine: 'termite', serviceKey, date: '2026-12-24' }).groups.flatMap((group) => group.tips).map((tip) => tip.id).filter((id) => ['tb_few_feed_rest', 'tb_bait_is_slow'].includes(id))).toEqual([]);

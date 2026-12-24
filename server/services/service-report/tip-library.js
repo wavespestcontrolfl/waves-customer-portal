@@ -300,6 +300,8 @@ const NATIVE_ROACH_SERVICES = Object.freeze(['cockroach_control', 'pest_initial_
 
 // Every mosquito identity, and the termite services that place bait.
 const MOSQUITO_SERVICES = Object.freeze(['mosquito_monthly', 'mosquito_recurring', 'mosquito_seasonal', 'mosquito', 'mosquito_one_time', 'mosquito_onetime', 'mosquito_event', 'mosquito_misting_system']);
+// Swarm season (UF/IFAS, March to June): its tips lead then, and stay listed all year.
+const TERMITE_SWARM_MONTHS = Object.freeze([3, 4, 5, 6]);
 const TERMITE_BAIT_SERVICES = Object.freeze(['termite_bait', 'termite_active_bait_quarterly', 'termite_cartridge_replacement', 'pest_termite_bait_quarterly', 'termite_installation_setup', 'termite_active_annual']);
 
 const TIPS = Object.freeze([
@@ -1908,7 +1910,7 @@ const TIPS = Object.freeze([
   // Each fact was read on its live page that day (fact register, verifiedOn).
   {
     id: 'termite_wing_check', group: 'termite', label: 'Termite or flying ant? Check the wings', hook: 'see',
-    keywords: ['flying ant', 'winged', 'swarm', 'wings', 'window sill'], lines: ['termite'], season: 'all',
+    keywords: ['flying ant', 'winged', 'swarm', 'wings', 'window sill'], lines: ['termite'], season: 'all', months: TERMITE_SWARM_MONTHS,
     sourcedOnly: true,
     blog: { path: '/termite/what-do-termites-look-like/' },
     sources: [{ fact: 'fact-tip-termite-wing-check', label: 'EPA', url: 'https://www.epa.gov/safepestcontrol/termites-how-identify-and-control-them' }],
@@ -1916,7 +1918,7 @@ const TIPS = Object.freeze([
   },
   {
     id: 'termite_dropped_wings', group: 'termite', label: 'The wings they leave behind', hook: 'see',
-    keywords: ['wings', 'window sill', 'swarmers', 'spider web'], lines: ['termite'], season: 'all',
+    keywords: ['wings', 'window sill', 'swarmers', 'spider web'], lines: ['termite'], season: 'all', months: TERMITE_SWARM_MONTHS,
     sourcedOnly: true,
     blog: { path: '/termite/termite-swarmers/' },
     sources: [{ fact: 'fact-tip-termite-dropped-wings', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/news/2022/03/30/termite-season-uf-ifas-scientist-answers-common-questions-corrects-misconceptions/' }],
@@ -1966,7 +1968,7 @@ const TIPS = Object.freeze([
   },
   {
     id: 'termite_asian_north', group: 'termite', label: 'A new termite is moving up the coast', hook: 'surprise',
-    keywords: ['asian subterranean', 'new termite', 'swarm', 'spreading'], lines: ['termite'], season: 'all',
+    keywords: ['asian subterranean', 'new termite', 'swarm', 'spreading'], lines: ['termite'], season: 'all', months: TERMITE_SWARM_MONTHS,
     sourcedOnly: true,
     blog: { path: '/termite/termite-swarmers/' },
     sources: [{ fact: 'fact-tip-termite-asian-north', label: 'University of Florida', url: 'https://news.ufl.edu/2026/02/termites/' }],
