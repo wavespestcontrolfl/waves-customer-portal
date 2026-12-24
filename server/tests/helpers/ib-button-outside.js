@@ -50,5 +50,10 @@ const searchConsole = {
   sites: { list: async () => ({ data: { siteEntry: [{ siteUrl: 'sc-domain:wavespestcontrol.com', permissionLevel: 'siteOwner' }] } }) },
   sitemaps: { submit: async ({ siteUrl, feedpath }) => { asked.push(`sitemap ${siteUrl} ${feedpath}`); return {}; } },
 };
+/** The real Twilio client with only "start a call" replaced; anything else it sends meets the harness's network block. */
+const phoneSystem = (twilio) => Object.assign((...args) => {
+  const create = async ({ to, url }) => { asked.push(`rings ${to}, then ${new URL(url).searchParams.get('customerNumber')}`); return { sid: `CA${'c'.repeat(32)}` }; };
+  return Object.defineProperty(twilio(...args), 'calls', { value: { create } });
+}, twilio);
 
-module.exports = { asked, handle, searchConsole, ENV };
+module.exports = { asked, handle, searchConsole, phoneSystem, ENV };

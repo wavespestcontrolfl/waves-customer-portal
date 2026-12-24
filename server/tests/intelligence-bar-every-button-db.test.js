@@ -17,6 +17,7 @@ const mockStripe = require('./helpers/ib-button-stripe');
 const mockOutside = require('./helpers/ib-button-outside');
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
 jest.mock('stripe', () => jest.fn(() => mockStripe.client));
+jest.mock('twilio', () => mockOutside.phoneSystem(jest.requireActual('twilio')));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/email/gmail-client', () => ({ ...jest.requireActual('../services/email/gmail-client'), sendMessage: jest.fn(), getSendAsSignature: jest.fn(async () => '<b>Waves</b>'), getAuthClient: jest.fn(async () => ({})), listAllMessages: jest.fn(async () => ({ messages: [] })) }));
 const mockGmailFilters = { create: jest.fn(async () => ({ data: { id: 'stub-filter' } })), delete: jest.fn(async () => ({})) };

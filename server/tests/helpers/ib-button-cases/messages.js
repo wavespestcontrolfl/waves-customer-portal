@@ -2,6 +2,7 @@
 
 const { person, onCustomer, nameOf, plusDaysET } = require('./common');
 const { uuid } = require('../ib-workflow-fixtures');
+const { asked } = require('../ib-button-outside');
 
 const writable = (cast, over) => person(cast, 'Message', { pipeline_stage: 'active_customer', ...over });
 const outbound = async (h, s) => (await h.db('messaging_audit_log').where({ customer_id: s.customer.id })).length;
@@ -30,7 +31,23 @@ async function email(cast) {
   return s;
 }
 
+// The call goes to a stand-in for Twilio, under an account that does not exist.
+async function callable(cast) {
+  const s = await writable(cast);
+  const { twilio } = require('../../../config');
+  const { accountSid, authToken } = twilio;
+  Object.assign(twilio, { accountSid: `AC${'0'.repeat(32)}`, authToken: 'stub' });
+  cast.onRetire(() => Object.assign(twilio, { accountSid, authToken }));
+  cast.onRetire((db) => db('call_log').where({ customer_id: s.customer.id }).del());
+  return s;
+}
+
 module.exports = {
+  place_call: onCustomer('call them', {
+    gates: ['GATE_IB_PLACE_CALL'], env: { ADAM_PHONE: '+12025550142' }, seed: callable, input: (s) => ({ customer_id: s.customer.id }),
+    read: async (h, s) => ({ calls: [...asked], logged: (await h.db('call_log').where({ customer_id: s.customer.id })).length }),
+    expect: (s) => ({ calls: [`rings +12025550142, then ${s.customer.phone}`], logged: 1 }),
+  }),
   send_sms: onCustomer('text them: are you home Friday morning?', {
     sends: 1, outcome: SENT, seed: (cast) => writable(cast), input: (s) => ({ customer_id: s.customer.id, message: 'Hi, are you home Friday morning?' }),
     read: async (h, s) => ({ sent: await outbound(h, s) }), expect: () => ({ sent: 1 }),
