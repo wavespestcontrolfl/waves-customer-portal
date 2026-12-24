@@ -151,6 +151,7 @@ const { adminAlertRelevanceLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
 const { CALL_REQUEST_BELL_SQL, isCallRequestBell } = require('./admin-alert-retention');
+const smsConsent = require('./admin-alert-sms-consent-relevance');
 // The dedupeKey prefix call-last-name-lookup.js gives its suggestion (its
 // SUGGESTION_KEY_PREFIX). Repeated here, not imported: that module pulls in
 // the county parcel lookup, and this one loads in the scheduler, the triggers
@@ -1108,6 +1109,7 @@ async function loadSubjects(rows, conn = db) {
   }
   await loadLeadPhoneQuotes(rows, data, conn);
   await require('./admin-alert-schedule-relevance').loadScheduleRelevanceData(rows, data, conn, refsFromRow);
+  await smsConsent.loadSmsConsentData(rows, data, conn);
   return data;
 }
 
@@ -1165,6 +1167,8 @@ function subjectFor(row, data, todayET) {
     acceptedVisitBooked: data.acceptedVisitBooked,
     overlapVisits: data.overlapVisits,
     overlapLoaded: data.overlapLoaded,
+    smsRestarted: data.smsRestarted,
+    smsSuppressed: data.smsSuppressed,
   };
 }
 
@@ -1725,6 +1729,12 @@ async function retireNeedsPersonNoticeTitle(bell) {
 // Alert classes: category (+ dedupeKey prefix, looked up in each emitter) → a
 // rule returning null while the alert is still relevant, else a short reason.
 const CLASSES = [
+  { // twilio-webhook.js notifyInboundOptOut — one alert per opt-out text; closes on the customer's own START.
+    key: 'sms_opt_out', categories: ['inbound_sms'], prefix: smsConsent.OPT_OUT_PREFIX, doneWhen: 'opt_out_reviewed', rule: smsConsent.optOutSettled, rearm: false,
+  },
+  { // messaging/unclear-wrong-number.js — one alert per kept text; closes once the number is suppressed.
+    key: 'sms_wrong_number', categories: ['inbound_sms'], prefix: smsConsent.WRONG_NUMBER_PREFIX, doneWhen: 'wrong_number_checked', rule: smsConsent.wrongNumberSettled, rearm: false,
+  },
   { // payment-method-consents.js refuseDeferredConsentRecording — one bell per intent
     key: 'consent_version_stale', categories: ['billing'], prefix: CONSENT_STALE_PREFIX, rule: consentReauthorized,
   },
@@ -1807,6 +1817,9 @@ const CLASSES = [
   },
   { // call-booking-rain-flag.js — one notice per phone-booked visit
     key: 'call_booking_rain', categories: ['schedule'], prefix: 'call-booking-rain:', rule: callBookingRainSettled,
+  },
+  { // station-placement.js — one notice per install visit whose station plan needs a person to know
+    key: 'station_placement', categories: ['schedule'], prefix: 'station-placement:', rule: reserviceVisitClosed,
   },
   { // call-last-name-lookup.js — one suggestion per customer
     key: 'call_last_name_suggestion', categories: ['customer'], prefix: SUGGESTION_KEY_PREFIX, rule: lastNameSaved,

@@ -172,7 +172,9 @@ async function withTermiteBaitWalls(address, result, options = {}, deadline = nu
       wallsFt: walls.wallsFt,
       aroundCageFt: walls.aroundCageFt ?? null,
       photoFt: walls.photoFt ?? null,
-      cageSeen: cageSeenInPhoto(result),
+      // A cage the photo saw, or one an open county permit says the drawing may not have yet. A permit never confirms a
+      // cage the drawing already has: only the photo does.
+      cageSeen: cageSeenInPhoto(result) || (!walls.aroundCageFt && result.propertyRecord._parcel.openPoolPermit === true),
       livingSqFt: home.livingSqFt,
     };
     return { ...result, enriched: { ...result.enriched, termiteBaitWalls } };

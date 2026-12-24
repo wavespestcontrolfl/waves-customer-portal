@@ -224,7 +224,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect(await screen.findByText('No home size on file. These amounts are for a typical home.')).toBeTruthy();
+    expect(await screen.findByText('No home size on file. These amounts are for a typical home until you pick the feet around it.')).toBeTruthy();
     expect(screen.getByText(/Skip Taurus: yearly label limit reached/)).toBeTruthy();
 
     // Its Crosscheck and surfactant stay; the capped Taurus is not on the sheet.

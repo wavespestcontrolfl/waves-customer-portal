@@ -133,7 +133,7 @@ function callsWith(dbi, digits, originCallId, { spoken = false } = {}) {
 // smsDeclinedOnEarlierCall matches caller.phone_e164 for the same reason).
 // Exported on its own for the automated call texts that honour ONLY this
 // hold, not the whole first-touch set above (owner 2026-09-30): the
-// dropped-call address request and the outbound-voicemail missed-you text.
+// dropped-call address request.
 // `includeAllSpokenNumbers`: every place a spoken number lives (SPOKEN_NUMBER_EXPRS), not only the V2 caller phone.
 async function saidNoTextsOnAnyCall(phone, { originCallId = null, dbi = db, includeAllSpokenNumbers = false } = {}) {
   const digits = phoneDigits(phone);

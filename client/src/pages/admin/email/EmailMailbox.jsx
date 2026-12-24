@@ -8,7 +8,7 @@ import useIsMobile from "../../../hooks/useIsMobile";
 import { useAdminDialogs } from "../../../hooks/useAdminDialogs";
 import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 import { Input } from "../../../components/ui/Input";
-import { Select } from "../../../components/ui/Select";
+import { Sheet, SheetBody, SheetHeader } from "../../../components/ui/Sheet";
 import { cn } from "../../../components/ui/cn";
 import { decodeHtmlEntities } from "../../../lib/decodeHtmlEntities";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
@@ -162,7 +162,7 @@ function AskFirstEmailActions({ email, mailbox }) {
   return <>
     {dialog}
     <Button variant="ghost" onClick={trash} disabled={Boolean(pendingAction)} loading={pendingAction === `trash:${email.id}`}>Trash</Button>
-    {email.from_address && handleBlockSender && <Button variant="ghost" onClick={block} disabled={Boolean(pendingAction)} loading={pendingAction === `block:${email.id}`}>Block sender</Button>}
+    {email.from_address && handleBlockSender && <Button variant="ghost" onClick={block} disabled={Boolean(pendingAction)} loading={pendingAction === `block:${email.id}`}>Block</Button>}
   </>;
 }
 
@@ -184,18 +184,28 @@ function EmailDetails({ email }) {
   </div>;
 }
 
+// What kind of email this is: the staff member's own pick, or the AI's second look.
+function LabelSheet({ email, labels, onClose, onPick }) {
+  return <Sheet open onClose={onClose} ariaLabel="Label" width="sm" swipeToClose>
+    <SheetHeader><h2 className="m-0 text-18 font-medium leading-[1.35]">Label</h2><Button variant="ghost" onClick={onClose}>Close</Button></SheetHeader>
+    <SheetBody className="space-y-4">
+      <Button className="w-full" onClick={() => onPick()}>Let AI choose</Button>
+      {labels.length > 0 && <div role="group" aria-label="Labels" className="grid grid-cols-2 gap-2">
+        {labels.map((label) => <Button key={label} aria-pressed={label === email.classification} onClick={() => onPick(label)}>{CATEGORY_LABELS[label] || label}</Button>)}
+      </div>}
+    </SheetBody>
+  </Sheet>;
+}
+
 function EmailActions({ active, email, mailbox }) {
   const { removeEmail, handleReclassify, reclassifyLabels, pendingAction } = mailbox;
+  const [labelsFor, setLabelsFor] = useState(null);
   return <div className="u-scroll-strip -m-1 flex items-center gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
     {!email.is_archived && <Button onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`}>Archive</Button>}
     {active && <AskFirstEmailActions key={email.id} email={email} mailbox={mailbox} />}
-    <Button onClick={() => handleReclassify(email.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `reclassify:${email.id}`}>Reclassify</Button>
-    {reclassifyLabels?.length > 0 && <div className="w-40">
-      <Select aria-label="Set email label" value="" onChange={(event) => { if (event.target.value) handleReclassify(email.id, event.target.value); }} disabled={Boolean(pendingAction)}>
-        <option value="">Set label…</option>
-        {reclassifyLabels.map((label) => <option key={label} value={label}>{CATEGORY_LABELS[label] || label}</option>)}
-      </Select>
-    </div>}
+    <Button aria-haspopup="dialog" onClick={() => setLabelsFor(email.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `reclassify:${email.id}`}>Label</Button>
+    {active && labelsFor === email.id && <LabelSheet email={email} labels={reclassifyLabels || []} onClose={() => setLabelsFor(null)}
+      onPick={(label) => { setLabelsFor(null); handleReclassify(email.id, label); }} />}
   </div>;
 }
 

@@ -2025,6 +2025,7 @@ describe('admin projects routes', () => {
         { id: 'tech-5', name: 'Dana Ortiz', legacyName: 'Dana Ortiz', fdacsId: 'JF555555' },
       ]);
       expect(body.defaultTechnicianId).toBe('tech-1');
+      expect(body.sessionTechnicianId).toBe('tech-1');
 
       const adminRes = await fetch(`${baseUrl}/admin/projects/applicators`, {
         headers: { Authorization: 'Bearer admin' },
@@ -2032,6 +2033,8 @@ describe('admin projects routes', () => {
       const adminBody = await adminRes.json();
       expect(adminRes.status).toBe(200);
       expect(adminBody.defaultTechnicianId).toBe(null);
+      // The certificate has no default for an admin; the WDO signature box still knows who is signing.
+      expect(adminBody.sessionTechnicianId).toBeTruthy();
     });
   });
 

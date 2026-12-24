@@ -1172,6 +1172,17 @@ async function runRescheduleLeftTick() {
   }
 }
 
+// Bait stations planned by AI before an install visit (GATE_STATION_AI_PLACEMENT). Shares the 15-minute reminder tick
+// and runs last, so it can never delay a customer reminder.
+async function runStationPlacementTick() {
+  if (!require('../config/feature-gates').stationAiPlacementLive()) return;
+  try {
+    await runExclusive('station-placement', () => require('./station-placement').runStationPlacement());
+  } catch (err) {
+    logger.error(`Station placement failed: ${err.message}`);
+  }
+}
+
 async function runAppointmentRemindersAndCatcherTick() {
   try {
     await runExclusive('appointment-reminders', async () => {
@@ -1185,6 +1196,7 @@ async function runAppointmentRemindersAndCatcherTick() {
   }
   await runOutboundCommsCatcherCron();
   await runRescheduleLeftTick();
+  await runStationPlacementTick();
 }
 
 async function runThreeMinuteRescueTick() {
@@ -5591,23 +5603,6 @@ function initScheduledJobs() {
       await runExclusive('tech-unreviewed-booking-close', () => require('./tech-unreviewed-booking-alert').closeResolved());
     } catch (err) {
       logger.error(`[tech-unreviewed-booking] close tick failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // EVERY 10 MIN (offset 1) — Alert clear-up agent, SHADOW ONLY (owner 2026-11-26, PR 1 of 2; GATE_ALERT_CLEAR_AGENT=shadow):
-  // decides for each open admin alert about a customer text, email, voicemail or missed call whether the work is done and writes
-  // the verdict to alert_clear_verdicts. Closes, edits and rings no notification; texts no one. Paid model reads are capped per
-  // day. Gate off = no lock, no query. runExclusive: overlapping deploy instances would pay for the same read twice.
-  cron.schedule('5,15,25,35,45,55 * * * *', async () => {
-    // Read at tick time (a flip needs no restart); off = no lock and no job-health row.
-    if (require('../config/feature-gates').alertClearAgentMode() !== 'shadow') return;
-    try {
-      await runExclusive('alert-clear-agent', async () => {
-        const result = await require('./alert-clear-agent').runAlertClearAgent();
-        if (result && !result.skipped && result.alerts) logger.info(`[alert-clear-agent] sweep: ${JSON.stringify(result)}`);
-      });
-    } catch (err) {
-      logger.error(`[alert-clear-agent] tick failed (${err.code || err.name || 'error'})`);
     }
   }, { timezone: 'America/New_York' });
 

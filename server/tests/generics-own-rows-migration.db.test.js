@@ -142,11 +142,14 @@ jest.setTimeout(30000);
     expect(mix('LESCO Bandit 2F', { serviceLine: 'tree_shrub', siteKey: 'tree_drench', dbhIn: 10 })).toMatchObject({ amount: 1 });
     expect(mix('LESCO Bandit 2F', { serviceLine: 'tree_shrub', siteKey: 'shrub_drench', shrubHeightFt: 4 })).toMatchObject({ amount: 0.4 });
     expect(resolveProductUseSites({ ...PRODUCTS.find((entry) => entry.row.name === 'Quali-Pro Abamectin 0.15 EC').row, label_verified_at: '2026-12-23' }, { serviceLine: 'tree_shrub' }).sites).toEqual([]);
-    // Vendra II: a bed amount. A lawn visit gets no amount of its own, only the bed rate marked as not for that visit, and a warning.
+    // Vendra II: a bed amount. A lawn visit gets no amount; the bed rate picked on purpose comes with a warning.
     const vendra = { ...PRODUCTS.find((entry) => entry.row.name === 'Vendra II Herbicide').row, label_verified_at: '2026-12-23' };
     expect(mix('Vendra II Herbicide', { serviceLine: 'tree_shrub', siteKey: 'ornamental_beds', sqft: 2000 })).toMatchObject({ amount: 0.9, unit: 'fl oz' });
     expect(resolveProductUseSites(vendra, { serviceLine: 'lawn' }).sites.map((s) => [s.site, s.matchesServiceLine])).toEqual([['ornamental_beds', false]]);
-    expect(mix('Vendra II Herbicide', { serviceLine: 'lawn', sqft: 2000 }).warnings.join(' ')).toMatch(/never a lawn[\s\S]*outside this visit's lawn service line/);
+    const onLawn = mix('Vendra II Herbicide', { serviceLine: 'lawn', sqft: 2000 });
+    expect(onLawn).toMatchObject({ site: null, rateNote: expect.stringMatching(/No rate on file for this kind of visit/) });
+    expect(onLawn.amount).toBeUndefined();
+    expect(mix('Vendra II Herbicide', { serviceLine: 'lawn', siteKey: 'ornamental_beds', sqft: 2000 }).warnings.join(' ')).toMatch(/never a lawn[\s\S]*outside this visit's lawn service line/);
     expect(vendra.default_rate_per_1000).toBeUndefined();
     expect(mix('Defiance IGR', { serviceLine: 'tree_shrub', gallons: 10 })).toMatchObject({ amount: 0.6, unit: 'fl oz' });
     expect(mix('Quali-Pro Prodiamine 4L', { serviceLine: 'lawn', sqft: 5000 })).toMatchObject({ amount: 2.5 });

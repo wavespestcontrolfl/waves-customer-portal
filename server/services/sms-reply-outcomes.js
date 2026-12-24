@@ -38,7 +38,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-const { detectSmsOptCommand } = require('./messaging/opt-out-detector');
+const { loggedOptCommand } = require('./messaging/unclear-wrong-number');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { internalLineDigits, SKIP_SOURCES } = require('./sms-lead-extraction');
 const { isCourtesyOnly, isSmsReaction, isAffirmativeSmsReaction } = require('./sms-intent');
@@ -236,10 +236,10 @@ async function readInboundPage({ dbh, reply, phone, windowMs, afterId = null, li
   return whereSamePhone(whereCustomerLine(query, 'to_phone'), 'from_phone', phone)
     .orderBy([{ column: 'created_at', order: 'asc' }, { column: 'id', order: 'asc' }])
     .limit(limit)
-    .select('id', 'message_type', 'message_body', 'created_at');
+    .select('id', 'message_type', 'message_body', 'created_at', 'metadata');
 }
 
-const isOptOutRow = (row) => (row.message_type || 'inbound') === 'opt_out' || detectSmsOptCommand(row.message_body).action === 'opt_out';
+const isOptOutRow = (row) => (row.message_type || 'inbound') === 'opt_out' || loggedOptCommand(row).action === 'opt_out';
 
 // The whole 72-hour window, a page at a time: whether any opt-out turns up, and the first text or
 // tapback (however late). A long thread must not hide a STOP behind its first rows, and a customer

@@ -21086,7 +21086,10 @@ function isAdminIp(ip) {
 // they must not recurse through the injection below, which consults them.
 function extractEngineInputs(estData, estimate, now) {
   const base = rawEngineInputs(estData);
-  if (!base) return null;
+  if (!base) {
+    return require('../services/lead-lawn-draft-inputs')
+      .replayLeadLawnDraft(estData, estimate, (data) => extractEngineInputs(data, estimate, now));
+  }
   // Saved floor-state replay (pre-push codex P0, round 9 on #2827): every
   // caller re-runs generateEstimate under the CURRENT mutable globals, so
   // the estimate's saved floor state (pricingMetadata stamps, or legacy row

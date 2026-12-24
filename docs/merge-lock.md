@@ -17,6 +17,17 @@ Adam approved this on 2026-12-23: GitHub refuses a portal merge unless the full 
 
 **After merging `main` into a PR (Adam, 2026-12-24).** Start no new `tests` run when git merged it without a conflict: the earlier green counts. Comment `/ready` and it is checked. A run you start anyway decides, so the PR waits for it, and a re-run on the earlier commit updates the check too. A merge fixed by hand, or any other new commit, needs its own run. What this gives up: a clash between the PR and newer code on `main` shows in `main`'s own full run, after the merge. That was already possible, because GitHub does not ask for a PR to be up to date.
 
+**Batches (off).** Adam asked for this on 2026-12-24. While the repository variable `MERGE_BATCH` is `on`, PRs that Codex has passed share one full `tests` run instead of each having its own.
+
+- Up to 4 PRs that need the same kind of tests go on top of `main` together. At most 3 batches run at once. When it is quiet, a PR goes alone at once.
+- Green: every PR in the batch gets `ready to merge`, and each is merged as before. Nothing merges by itself.
+- Red: each PR in it is tested alone, so one bad PR does not hold the others. To try a red one again without a new commit, re-run its failed jobs in GitHub.
+- Adding or removing `run-ci` still works: it asks for a place in a batch. The label `tests-alone` gives a PR its own run. A PR that changes a workflow file needs it.
+- A batch can hide that one PR needs another PR from the same batch. The run on `main` shows it if only one of them merges.
+- While `main` itself is red, every batch is red too. Fix `main` first.
+
+Try it while it is off: Actions, `merge-batch`, Run workflow, with PR numbers. That tests them together and changes nothing on the PRs. Turn it on: Settings, Secrets and variables, Actions, Variables, `MERGE_BATCH` = `on`. Turn it off: delete the variable, then add or remove `run-ci` on PRs that still wait. The code is in `scripts/merge-batch`.
+
 **Adam's exception.** The label `owner-exception` skips the Codex half, never the tests. Only on Adam's word for that PR, quoted in a comment. Adding any label starts a `tests` run, and the check follows when it ends. The label stays in force until removed.
 
 **What it does not do.** It stops mistakes, not someone set on getting around it: every session uses the same GitHub login. It does not know the restart windows (3:50 to 4:20 AM daily, 6:40 to 7:15 AM Mondays); those stay on Adam's Mac.

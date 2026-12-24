@@ -209,7 +209,7 @@ it("waits for a phone menu to open before building actions and preserves focus o
   expect(trigger).toHaveFocus();
 });
 
-it("omits MapPin and CalendarDays in compact rows while keeping Maps link, date text, and other icons", () => {
+it("omits MapPin in compact rows while keeping the Maps link and other icons", () => {
   const customers = [
     {
       id: "c1",
@@ -234,9 +234,6 @@ it("omits MapPin and CalendarDays in compact rows while keeping Maps link, date 
   const mapsLink = screen.getByRole("link", { name: "9 Lake Rd, Venice, FL 34285" });
   expect(mapsLink.href).toContain(encodeURIComponent("9 Lake Rd, Venice, FL 34285"));
   expect(mapsLink.querySelector("svg")).toBeNull();
-  const nextServiceCell = firstRow.querySelector('td[data-label="Next service"]');
-  expect(nextServiceCell).toHaveTextContent("Next Nov 10");
-  expect(nextServiceCell.querySelector("svg")).toBeNull();
   expect(firstRow.querySelector(".directory-phone svg")).toBeInTheDocument();
   expect(firstRow.querySelector('td[data-label="Attention"] svg')).toBeInTheDocument();
 });
@@ -249,8 +246,15 @@ it.each([true, false])("shows the WaveGuard shield right after the score and lea
   const score = screen.getByRole("img", { name: "Health score: 50/100" });
   expect(score.nextElementSibling).toBe(screen.getByRole("img", { name: "WaveGuard Gold" }));
   expect(screen.getAllByRole("img", { name: /^WaveGuard/ })).toHaveLength(1);
-  expect(container.querySelector('tr[data-place-id="gold"] td[data-label="Next service"]')).toHaveTextContent("Nov 10");
-  expect(container.querySelector('tr[data-place-id="none"] td[data-label="Next service"]')).toBeEmptyDOMElement();
+  if (compact) {
+    const date = screen.getByRole("img", { name: "Next visit Nov 10" });
+    expect(screen.getByRole("img", { name: "WaveGuard Gold" }).nextElementSibling).toBe(date);
+    expect(screen.getAllByRole("img", { name: /^Next visit/ })).toHaveLength(1);
+    expect(container.querySelector('td[data-label="Next service"]')).toBeNull();
+  } else {
+    expect(container.querySelector('tr[data-place-id="gold"] td[data-label="Next service"]')).toHaveTextContent("Nov 10");
+    expect(container.querySelector('tr[data-place-id="none"] td[data-label="Next service"]')).toBeEmptyDOMElement();
+  }
 });
 
 it("names only the street and city on a phone row while the link maps the full address", () => {
