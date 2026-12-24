@@ -30,10 +30,10 @@ const riskyPath = (p) => NEVER_IN_TAIL.test(p) || (!TEST_PATH.test(p) && !isDoc(
 const sameCommit = (a, b) => a.startsWith(b) || b.startsWith(a);
 
 /** The last commit Codex passed with no P0/P1, and how many such rounds in a row led to it. */
-function passStreak({ reviews, threads, clean }) {
+function passStreak({ reviews, threads, passes }) {
   const events = reviews.filter((r) => r.commit?.oid)
     .map((r) => ({ at: r.submittedAt, sha: r.commit.oid, expected: r.comments.totalCount }));
-  if (clean) events.push({ at: clean.at, sha: clean.sha, expected: 0 });
+  events.push(...passes.map((pass) => ({ ...pass, expected: 0 })));
   events.sort((a, b) => a.at.localeCompare(b.at));
   const rounds = [];
   for (const event of events) {

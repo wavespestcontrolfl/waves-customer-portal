@@ -31,14 +31,14 @@ function fetchPr(number) {
   return { ...pulls[0], reviewThreads: { nodes: pulls.flatMap((p) => p.reviewThreads.nodes) } };
 }
 
+/** The list can lag a few seconds behind the event that says a run started or finished, so add the event's own run. */
 function fetchRuns(sha, eventRun) {
-  const finished = eventRun?.status === 'completed' ? eventRun : null;
-  const url = `repos/${REPO}/actions/workflows/${config.testsWorkflowFile}/runs?event=pull_request&per_page=100&head_sha=${sha}`;
-  const runs = api(url).workflow_runs;
-  // The list can lag a few seconds behind the event that says a run finished.
-  if (!finished || finished.head_sha !== sha) return runs;
-  const newer = runs.some((r) => r.id === finished.id && r.run_attempt > finished.run_attempt);
-  return newer ? runs : [...runs.filter((r) => r.id !== finished.id), finished];
+  const runs = api(`repos/${REPO}/actions/workflows/${config.testsWorkflowFile}/runs?event=pull_request&per_page=100&head_sha=${sha}`).workflow_runs;
+  if (eventRun?.head_sha !== sha) return runs;
+  const listed = runs.find((r) => r.id === eventRun.id);
+  const attempt = listed?.run_attempt ?? 0;
+  const eventIsNewer = eventRun.run_attempt > attempt || (eventRun.run_attempt === attempt && eventRun.status === 'completed');
+  return eventIsNewer ? [...runs.filter((r) => r !== listed), eventRun] : runs;
 }
 
 function openGit(pr) {

@@ -52,19 +52,22 @@ function readReview(pr) {
   const reviews = pr.reviews.nodes.filter(byCodex);
   const threads = pr.reviewThreads.nodes.filter((t) => byCodex(t.comments.nodes[0])).map((t) => threadInfo(t, head));
   const tagAt = latest(pr.comments.nodes.filter((c) => !byCodex(c) && /@codex/.test(c.body)).map((c) => c.createdAt));
-  const clean = comments.flatMap(cleanVerdict).sort((a, b) => a.at.localeCompare(b.at)).pop();
+  const passes = comments.flatMap(cleanVerdict).sort((a, b) => a.at.localeCompare(b.at));
+  const clean = passes.at(-1);
   const lastReview = reviews.at(-1);
+  const reviewOnHead = lastReview?.commit?.oid === head;
   const facts = {
     open: threads.filter((t) => !t.resolved && !t.outdated && t.createdAt > (clean?.at || '')),
-    cleanOnHead: Boolean(clean && head.startsWith(clean.sha)),
-    reviewOnHead: lastReview?.commit?.oid === head,
+    // A review with notes after the pass takes the pass back.
+    cleanOnHead: Boolean(clean && head.startsWith(clean.sha) && !(reviewOnHead && lastReview.submittedAt > clean.at)),
+    reviewOnHead,
     landed: threads.filter((t) => lastReview && t.createdAt >= lastReview.submittedAt).length,
     expected: lastReview?.comments.totalCount || 0,
     tagAt,
     limitAt: latest(comments.filter((c) => NO_REVIEW_REPLY.test(c.body)).map((c) => c.createdAt)),
     verdictAt: latest([lastReview?.submittedAt, clean?.at]),
   };
-  return { status: pickStatus(facts), open: facts.open, threads, reviews, clean };
+  return { status: pickStatus(facts), open: facts.open, threads, reviews, passes, clean };
 }
 
 module.exports = { readReview };

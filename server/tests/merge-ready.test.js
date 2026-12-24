@@ -34,7 +34,7 @@ const pull = ({ head = HEAD, comments = [], reviews = [], threads = [], labels =
   comments: { nodes: comments }, reviews: { pageInfo: { hasPreviousPage: moreReviews }, nodes: reviews },
   reviewThreads: { nodes: threads },
 });
-const tests = (conclusion, n = 1, status = 'completed', minute = 10) => ({ id: n, run_number: n, status, conclusion, created_at: at(minute) });
+const tests = (conclusion, n = 1, status = 'completed', minute = 10) => ({ id: n, run_number: n, status, conclusion, created_at: at(minute), run_attempt: 1 });
 const green = [tests('success')];
 const noGit = Object.assign(() => { throw new Error('git was not needed'); }, { base: 'main', try: () => null });
 const answer = (pr, runs = green, git = noGit) => { const { state, code } = decide({ pr: pull(pr), runs, git }); return `${state} ${code}`; };
@@ -66,6 +66,8 @@ describe('Codex half', () => {
     ['open note on this commit', { reviews: [review(HEAD, 5, 1)], threads: [note(HEAD, 5, 2)] }, 'failure FINDINGS'],
     ['notes still arriving', { reviews: [review(HEAD, 5, 2)], threads: [note(HEAD, 5, 2)] }, 'pending DELIVERING'],
     ['a note that came after the pass', { ...passed, reviews: [review(HEAD, 9, 1)], threads: [note(HEAD, 9, 1)] }, 'failure FINDINGS'],
+    ['a review after the pass, its notes still arriving', { ...passed, reviews: [review(HEAD, 9, 1)] }, 'pending DELIVERING'],
+    ['a review after the pass, its note resolved but not re-reviewed', { ...passed, reviews: [review(HEAD, 9, 1)], threads: [note(HEAD, 9, 1, { isResolved: true })] }, 'failure FINDINGS'],
     ['an older note nobody resolved, then a pass', { ...passed, threads: [note(OLD, 2, 1)] }, 'success CLEAN'],
     ['the summary records a pass', { comments: [summary(HEAD, 10, { status: 'completed', has_any_findings: false })] }, 'success CLEAN'],
     ['the summary records findings', { comments: [request(1), summary(HEAD, 10, { status: 'completed', has_any_findings: true })] }, 'pending PENDING'],
@@ -174,8 +176,8 @@ describe('a new commit after the pass', () => {
     const second = commit('server/b.js', lines(501));
     const head = commit('server/b.js', lines(502));
     expect(after(second, head)).toBe('failure STALE');
-    const reviews = [review(first, 3, 0)];
-    expect(after(second, head, { reviews })).toBe('success TAIL_OK');
+    expect(after(second, head, { reviews: [review(first, 3, 0)] })).toBe('success TAIL_OK');
+    expect(after(second, head, { comments: [clean(first, 3), clean(second, 5)] })).toBe('success TAIL_OK');
   });
 });
 
@@ -208,6 +210,19 @@ describe('posting', () => {
     expect(posted).toMatch(new RegExp(`/statuses/${HEAD} -f state=success .*-f context=ready to merge`));
   });
 
+  test('a run or a re-run that just started takes back the old green, even before the list shows it', () => {
+    const started = { ...tests(null, 2, 'queued'), head_sha: HEAD };
+    const rerun = { ...tests(null, 1, 'in_progress'), head_sha: HEAD, run_attempt: 2 };
+    for (const run of [started, rerun]) {
+      expect(post({ event: { workflow_run: run }, pulls: [open()], comments: passed.comments })).toMatch(/state=pending -f description=Full tests are still running/);
+    }
+  });
+
+  test('a late "started" event does not undo a finished run', () => {
+    const late = { ...tests(null, 1, 'queued'), head_sha: HEAD };
+    expect(post({ event: { workflow_run: late }, pulls: [open()], comments: passed.comments })).toMatch(/state=success/);
+  });
+
   test('a comment is checked too, and says why not', () => {
     expect(post({ event: { issue: { number: 1 } }, pulls: [open()] })).toMatch(/state=pending -f description=Codex has not reviewed/);
   });
@@ -225,7 +240,7 @@ describe('workflow', () => {
   test('it runs only from main, where a PR cannot change it', () => {
     expect(workflow.match(/^on:\n([\s\S]+?)\n\n/m)[1].match(/^ {2}\w+/gm)).toEqual(['  issue_comment', '  workflow_run']);
     expect(workflow).toContain('ref: ${{ github.event.repository.default_branch }}');
-    expect(workflow).toContain('persist-credentials: false');
+    expect(workflow).not.toContain('pull_request.head');
   });
 
   test('it follows the tests workflow by its real name', () => {

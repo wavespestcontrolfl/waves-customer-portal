@@ -10,7 +10,7 @@ on:
     types: [created, edited]
   workflow_run:
     workflows: [tests]
-    types: [requested, completed] # requested: an old green must not outlive a new run
+    types: [requested, in_progress, completed] # the first two: an old green must not outlive a new run or a re-run
 
 permissions:
   actions: read
@@ -35,12 +35,12 @@ jobs:
     timeout-minutes: 10
     steps:
       # Full history without file contents: the check compares commits and reads only the files it needs.
+      # The login stays for those later reads; only code from main runs here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           filter: blob:none
-          persist-credentials: false
       - run: node scripts/merge-ready --post
         env:
           GH_TOKEN: ${{ github.token }}
