@@ -2,7 +2,7 @@ import { MakerName } from "../../components/admin/BrandLogo";
 import { Button, Field, Input, Select, Textarea, Card, UiSurface, ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
 import { Fragment, useState, useEffect, useCallback, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
-import { useOutletContext, useSearchParams } from "react-router-dom";
+import { useOutletContext, useSearchParams, useNavigate } from "react-router-dom";
 import { Plus, Wrench } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -443,6 +443,13 @@ function EquipmentTab({
     ["receipt_line", "item_ask", "edit", "new", "name"].forEach(k => params.delete(k));
     setSearchParams(params, { replace: true });
   };
+  const navigate = useNavigate();
+  // An ask goes back to the Order list either way: the item still has to be bought there.
+  const closeEdit = (saved) => {
+    setEditing(null);
+    if (editing.item_ask_id) navigate("/admin/inventory?tab=restock", { replace: true });
+    else if (saved && linkId) clearLink();
+  };
   const vehicles = items.filter(isLiveTruck);
   const categories = [...new Set([...CATEGORIES, ...items.map(e => e.category).filter(Boolean)])];
   const visibleItems = items.filter(e => onTruck(e, vehicleFilter) && matchesEquipmentSearch(e, search, ASSET_SEARCH_FIELDS));
@@ -454,9 +461,7 @@ function EquipmentTab({
       if (!editing.name?.trim()) return setActionError("Name is required");
       setSaving(true);
       try {
-        const payload = {
-          ...editing
-        };
+        const payload = { ...editing };
         ["purchase_price", "current_hours", "next_service_hours", "book_value", "condition_rating"].forEach(k => {
           payload[k] = payload[k] === "" || payload[k] == null ? null : Number(payload[k]);
         });
@@ -468,20 +473,13 @@ function EquipmentTab({
         if (!kitKeys.enabled) delete payload.kit_key;
         if (!payload.receipt_line_id) delete payload.receipt_line_id;
         if (editing.id) {
-          await adminFetch(`/admin/equipment/equipment/${editing.id}`, {
-            method: "PUT",
-            body: JSON.stringify(payload)
-          });
+          await adminFetch(`/admin/equipment/equipment/${editing.id}`, { method: "PUT", body: JSON.stringify(payload) });
           showToast("Equipment updated");
         } else {
-          await adminFetch("/admin/equipment/equipment", {
-            method: "POST",
-            body: JSON.stringify(payload)
-          });
+          await adminFetch("/admin/equipment/equipment", { method: "POST", body: JSON.stringify(payload) });
           showToast("Equipment added");
         }
-        if (linkId) clearLink();
-        setEditing(null);
+        closeEdit(true);
         await reload();
       } catch (e) {
         setActionError(`Failed: ${e.message}`);
@@ -521,7 +519,7 @@ function EquipmentTab({
             </ul>
           </Card>)}
       </div>
-      {editing && <EquipmentEditModal equipment={editing} categories={categories} vehicles={vehicles} technicians={technicians} kitKeys={kitKeys} onChange={setEditing} onClose={() => setEditing(null)} onSave={save} saving={saving} error={actionError} />}
+      {editing && <EquipmentEditModal equipment={editing} categories={categories} vehicles={vehicles} technicians={technicians} kitKeys={kitKeys} onChange={setEditing} onClose={() => closeEdit(false)} onSave={save} saving={saving} error={actionError} />}
     </>;
 }
 function EquipmentEditModal({

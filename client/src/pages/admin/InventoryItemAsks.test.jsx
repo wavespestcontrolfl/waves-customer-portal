@@ -133,8 +133,13 @@ describe('the office', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Synthetic wand/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Add to Equipment' }));
     expect(await screen.findByLabelText('Name *')).toHaveValue('Synthetic wand');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(where).toMatchObject({ pathname: '/admin/inventory', search: '?tab=restock' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Synthetic wand/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Equipment' }));
+    await screen.findByLabelText('Name *');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(where.search).not.toContain('item_ask'));
+    await waitFor(() => expect(where).toMatchObject({ pathname: '/admin/inventory', search: '?tab=restock' }));
     expect(JSON.parse(sent('/equipment/equipment')[0])).toMatchObject({ name: 'Synthetic wand', item_ask_id: ASK });
   });
 });
