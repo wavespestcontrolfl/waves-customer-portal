@@ -63,21 +63,24 @@ export function UnitSelect({ value, ...rest }) {
   );
 }
 
+export const INGREDIENT_MAX = 100; // service_products.active_ingredient: a finished visit copies it there
 const AMOUNT = { type: "number", inputMode: "decimal", step: "0.0001" };
 // The form takes the place of a tall opened product, so its top can start above the screen.
 export const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
 // New product and Edit. A new product picks its default unit; a saved one shows its package size.
-export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) {
+export function ProductForm({ title, form, setForm, saving, onCancel, onSave, children }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const box = (key, label, input) => <Field label={label}><Input value={form[key]} onChange={set(key)} {...input} /></Field>;
+  const longIngredient = (form.activeIngredient || "").length > INGREDIENT_MAX; // said, never cut: a pasted list may lose its end
   return (
     <div ref={showForm} tabIndex={-1} className="inv-product-form">
       <h2 className="inv-detail-title">{title}</h2>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Field label="Product name" required className="col-span-2"><Input value={form.name} onChange={set("name")} /></Field>
+        {children && <div className="col-span-full">{children}</div>}
         {"displayName" in form && <Field label="Short name" className="col-span-2"><Input value={form.displayName} maxLength={80} onChange={(e) => setForm((f) => ({ ...f, displayName: e.target.value.trimStart() }))} /></Field>}
         {box("category", "Category")}
-        {box("activeIngredient", "Active ingredient")}
+        <Field label="Active ingredient" error={longIngredient && `At most ${INGREDIENT_MAX} characters, so it fits on a visit record.`}><Input value={form.activeIngredient} onChange={set("activeIngredient")} /></Field>
         {box("moaGroup", "MOA/FRAC group")}
         {"defaultUnit" in form ? (
           <Field label="Default unit">
@@ -93,7 +96,7 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) 
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" onClick={onSave} disabled={saving}>{saving ? "Saving…" : "Save"}</Button>
+        <Button variant="primary" onClick={onSave} disabled={saving || longIngredient || Boolean(form.lookingUp)}>{saving ? "Saving…" : "Save"}</Button>
       </div>
     </div>
   );
