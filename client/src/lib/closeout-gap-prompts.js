@@ -161,7 +161,7 @@ function findUnitMatch(raw) {
 function hasAmbiguousTrailingUnit(raw, unitEnd) {
   const after = raw.slice(unitEnd).trim();
   if (!after) return false;
-  if (/\b(?:per|each|every|apiece)\b|\/|^an?\b/i.test(after)) return true;
+  if (/\b(?:per|each|every)\b|\//i.test(after)) return true;
   return UNIT_MATCHERS.some(([, re]) => re.test(after));
 }
 
@@ -184,8 +184,8 @@ function extractLeadingQuantityPhrase(raw, unitIndex) {
 
 function parseAmountGapAnswer(promptItem, raw) {
   if (GAP_NEGATION_RE.test(raw)) return { matched: false };
-  // "four stations" says where the bait blocks went, not how many; "blocks" counts nothing else
-  if (/\bblocks?\b/i.test(raw) !== (promptItem.dimension === 'block')) return { matched: false };
+  // bait is answered "eight blocks" and no more: "four stations" is where they went, "two blocks a box" is a rate
+  if (promptItem.dimension === 'block' ? !/\bblocks?\W*$/i.test(raw) : /\bblocks?\b/i.test(raw)) return { matched: false };
   const unitHit = findUnitMatch(raw);
   if (!unitHit || hasAmbiguousTrailingUnit(raw, unitHit.end)) return { matched: false };
   const unit = resolveUnitForSlot(unitHit.code, promptItem);

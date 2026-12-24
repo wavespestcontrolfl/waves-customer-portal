@@ -775,7 +775,7 @@ function isRetracted(tokens, breaks, start, end, stops = []) {
 
 // "four ounces per gallon", "two ounces a gallon", "per thousand square feet": a
 // mixing rate, never the amount used.
-const RATE_BASES = new Set(['gallon', 'gallons', 'gal', 'thousand', 'k', 'square', 'sq', 'acre', 'acres', 'tank', 'liter', 'litre', 'station', 'placement']);
+const RATE_BASES = new Set(['gallon', 'gallons', 'gal', 'thousand', 'k', 'square', 'sq', 'acre', 'acres', 'tank', 'liter', 'litre']);
 // also "for every gallon", "for each gallon", "to the gallon" ("in a gallon" is the tank mix, the amount used)
 // Any "per" after a number is a rate. A transcriber does hear "ounces,
 // perimeter" as "ounces per meter", but "per minute" and "per meter" are also
@@ -1238,10 +1238,16 @@ function heardUnit(spoken, product) {
 
 // Bait goes out so many blocks to a station, and one sentence can hold both numbers. A number is
 // the visit's blocks only when the word is said with it ("eight blocks", "eight Contrac blocks") and
-// the sentence does not also say each, every, apiece, per or "a station"; the tech enters any other.
+// stations are named one way at most: "eight blocks in four stations". Any other mention of a
+// station, or a word like each or per, leaves the count to the tech.
+const BLOCKS_IN_STATIONS = /\bblocks?(?: of(?: \w+){1,4}?)? (?:in|into|across) (\w+) (?:\w+ )?(?:stations|boxes)\b/;
+const STATION_OR_RATE = /\b(?:stations?|box(?:es)?|placements?|each|every|apiece|per|times|x|blocks? an?)\b/;
 function countsBlocks(q, product, world) {
   const { from, to } = sentenceSpan(q, world);
-  if (/\b(each|every|apiece|per|an? (bait )?(station|placement|box|trap))\b/.test(world.tokens.slice(from, to).join(' '))) return false;
+  const sentence = world.tokens.slice(from, to).join(' ');
+  const stations = BLOCKS_IN_STATIONS.exec(sentence)?.[1];
+  if (stations && !(q.value >= readNumber([stations], 0)?.value)) return false; // "two blocks in four stations" is two in each
+  if (STATION_OR_RATE.test(sentence.replace(BLOCKS_IN_STATIONS, ''))) return false;
   return q.unit === 'block'
     || (q.unit === null && world.mentions.some((m) => m.id === product.id && m.start === q.end && world.tokens[m.end] === 'blocks'));
 }

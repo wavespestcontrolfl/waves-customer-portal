@@ -17,10 +17,8 @@ describe('closeout-gap-prompts (Phase 2 deterministic gap prompts & slot answers
   test('an answer about bait counts blocks, never the stations they went into', () => {
     const answer = (dimension, said) => parseDeterministicGapAnswer({ slot: 'amount', productId: 'p1', dimension, units: ['each'] }, said);
     expect(answer('block', 'eight blocks')).toMatchObject({ matched: true, patch: { totalAmount: '8', amountUnit: 'each' } });
-    expect(answer('block', 'four stations')).toEqual({ matched: false });
-    expect(answer('block', 'two blocks each')).toEqual({ matched: false });
-    expect(answer('block', 'two blocks apiece')).toEqual({ matched: false });
-    expect(answer('block', 'two blocks a box')).toEqual({ matched: false });
+    for (const said of ['four stations', 'four stations, two blocks']) expect(answer('block', said)).toEqual({ matched: false });
+    for (const rate of ['each', 'apiece', 'a box', 'to a box', 'times four']) expect(answer('block', `two blocks ${rate}`)).toEqual({ matched: false });
     expect(answer('count', 'four stations')).toMatchObject({ matched: true, patch: { totalAmount: '4', amountUnit: 'each' } });
     expect(answer('count', 'eight blocks')).toEqual({ matched: false });
   });

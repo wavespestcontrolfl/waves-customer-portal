@@ -1699,7 +1699,7 @@ export function ProductsTab({
       setEditing(null);
       return;
     }
-    for (const field of STOCK_AMOUNTS) if (field in changes) changes[field] = storedStock(p, changes[field]);
+    for (const field of STOCK_AMOUNTS) if (field in changes) Object.assign(changes, { [field]: storedStock(p, changes[field]) }, blocksPerStockUnit(p) && { expectedInventoryUnit: p.inventoryUnit });
     if ("inventoryOnHand" in changes) changes.inventoryOnHandBefore = start.held;
     setSaving(true);
     try {

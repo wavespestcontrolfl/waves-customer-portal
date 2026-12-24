@@ -75,7 +75,7 @@ describe('a physical count', () => {
     expect(screen.getByLabelText('On hand (blocks)')).toHaveValue(68);
     fireEvent.change(screen.getByLabelText('On hand (blocks)'), { target: { value: '64' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(bodies('/inventory/product-1')).toEqual([{ inventoryOnHand: 4, inventoryOnHandBefore: 4.25 }]));
+    await waitFor(() => expect(bodies('/inventory/product-1')).toEqual([{ inventoryOnHand: 4, inventoryOnHandBefore: 4.25, expectedInventoryUnit: 'lb' }]));
   });
 
   it('refuses a count below zero before anything is sent', async () => {
