@@ -20,7 +20,6 @@ import { createPortal } from 'react-dom';
 import useIsMobile from '../hooks/useIsMobile';
 import useModalFocus from '../hooks/useModalFocus';
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
-import { isNotForHomes } from '../lib/fast-complete-products';
 import { isMlUnit } from '../lib/measure-units';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../lib/product-rate-prefill';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../lib/pest-default-mix';
@@ -577,7 +576,7 @@ function RecapProducts({ products, catalogLoadFailed, selected, rates, productBy
           : <p className="tech-visit-muted">No products in catalog.</p>
       ) : (
         <div className="tech-visit-products">
-          {products.filter((product) => selected.has(product.id) || !isNotForHomes(product)).map((product) => (
+          {products.map((product) => (
             <Button
               key={product.id}
               className="tech-visit-action tech-visit-product"

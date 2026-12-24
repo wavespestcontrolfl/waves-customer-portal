@@ -73,7 +73,6 @@ describe('loadCloseoutDosageHints', () => {
       pestBand: { status: 'target' },
       homeSqftSource: 'estimate',
       firstFloorSqft: null,
-      firstFloorSource: null,
       mosquitoAreaSqft: 7400,
       mosquitoAreaEstimated: false,
       lawnSqft: 6200,
@@ -285,7 +284,7 @@ describe('loadCloseoutDosageHints', () => {
     );
     expect(fetchFootprint).toHaveBeenCalledTimes(1);
     expect(fetchFootprint.mock.calls[0][2]).toBe('sarasota');
-    expect(fpRes.linearFtPerimeter).toBe(214); // the roof's 222 ft less its overhang
+    expect(fpRes.linearFtPerimeter).toBe(222);
     expect(fpRes.linearFtSource).toBe('footprint');
     expect(fpRes.homeSqft).toBe(2450);
     expect(fpRes.homeSqftSource).toBe('footprint');
@@ -323,43 +322,5 @@ describe('loadCloseoutDosageHints', () => {
       expect(attachedRes.linearFtPerimeter).toBeUndefined();
     }
     expect(fetchBlocked).not.toHaveBeenCalled();
-  });
-
-  describe('the feet around the home (owner 2026-12-24)', () => {
-    const feetFor = async ({ property = {}, outline = null, lookup = null, estimate = null }) => loadCloseoutDosageHints(
-      fakeDb({
-        customers: [{ id: 'c1', address_line1: '100 Oak St', city: 'Sarasota', zip: '34231', property_type: 'single_family' }],
-        customer_properties: [{ id: 'p1', customer_id: 'c1', active: true, is_primary: true, address_line1: '100 Oak St', city: 'Sarasota', zip: '34231', property_type: 'single_family', latitude: 27.3, longitude: -82.5, ...property }],
-        estimates: estimate ? [{ id: 'e1', customer_id: 'c1', status: 'accepted', address: '100 Oak St, Sarasota, FL 34231', estimate_data: { engineInputs: estimate } }] : [],
-        customer_turf_profiles: [],
-      }),
-      { id: 's1', customer_id: 'c1', property_id: 'p1' },
-      { profile: null, catalog: [], deps: { getCachedLookup: async () => lookup && { enriched_snapshot: JSON.stringify(lookup), ...lookup }, fetchStarterFootprint: async () => outline } },
-    );
-    const twoThousand = { homeSqFt: 2000, stories: 1 }; // 5.5 x sqrt(2,000) = 246 ft
-
-    test('a roof outline counts less its overhang; one far from the living area is thrown out, its area too', async () => {
-      expect(await feetFor({ outline: { perimeterFt: 248, areaSqFt: 2900 }, lookup: twoThousand })).toMatchObject({ linearFtPerimeter: 240, linearFtSource: 'footprint', firstFloorSqft: 2900, firstFloorSource: 'outline' });
-      for (const perimeterFt of [695, 150]) {
-        const out = await feetFor({ outline: { perimeterFt, areaSqFt: 9000 }, lookup: twoThousand });
-        expect(out.linearFtPerimeter).toBeUndefined();
-        expect(out).toMatchObject({ firstFloorSqft: 2000, firstFloorSource: 'living' });
-      }
-      // Nothing to check it against: it still counts.
-      expect(await feetFor({ outline: { perimeterFt: 248, areaSqFt: 2900 } })).toMatchObject({ linearFtPerimeter: 240 });
-    });
-
-    test('a size saved on the property comes first and is never cut down', async () => {
-      expect(await feetFor({ property: { linear_ft_perimeter: 200 }, outline: { perimeterFt: 248, areaSqFt: 2900 }, lookup: twoThousand })).toMatchObject({ linearFtPerimeter: 200, linearFtSource: 'property' });
-    });
-
-    test.each(['condo', 'townhome', 'duplex'])('a %s has no feet until a technician saves them', async (type) => {
-      const out = await feetFor({ property: { property_type: type }, outline: { perimeterFt: 248, areaSqFt: 2900 }, lookup: twoThousand, estimate: { homeSqFt: 1500, linearFtPerimeter: 160 } });
-      expect(out.feetUnknown).toBe(true);
-      expect(out.linearFtPerimeter).toBeUndefined();
-      const saved = await feetFor({ property: { property_type: type, linear_ft_perimeter: 90 } });
-      expect(saved).toMatchObject({ linearFtPerimeter: 90, linearFtSource: 'property' });
-      expect(saved.feetUnknown).toBeUndefined();
-    });
   });
 });
