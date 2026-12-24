@@ -73,10 +73,14 @@ const palmSkip = (plan, dose) => (dose?.basis === 'palms' && plan.palms && !Obje
 
 const skipReason = (card, product, dose) => dose?.skip || palmSkip(card.treeShrubPlan, dose) || product.lawnDose?.skip || taurusSkip(card, product);
 
+// What may go down and how often, beside the amount: the same words the Job tab shows.
+const limitsOf = ({ governed, yearUse }, rows) => [...new Set([governed?.limit, ...rows.map((row) => row.limit), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];
+
 const warningsOf = (product, rows) => [...new Set([
+  product.yearUse?.alert,
   product.amountNote,
   product.governed?.rateNote,
-  ...(product.lawnDose?.required || []),
+  ...['required', 'conditions', 'notes'].flatMap((kind) => product.lawnDose?.[kind] || []),
   ['hold', 'caution'].includes(product.verdict) && product.verdictReason,
   ...rows.flatMap((row) => [row.labelRateMissing && 'Label rate not on file', row.labelWarning, ...(row.calibrationWarnings || [])]),
 ].filter(Boolean))];
@@ -92,7 +96,7 @@ function productLine(card, product) {
     // A tree and shrub dose that is due goes down today, though its line is written "if needed".
     only_if_needed: Boolean(dose ? dose.ifNeeded : product.conditional),
     amounts: amounts.length ? amounts : [NO_AMOUNT],
-    limits: [...new Set([product.governed?.limit, ...rows.map((row) => row.limit)].filter(Boolean))],
+    limits: limitsOf(product, rows),
     spreader: product.spreader?.text || null,
     warnings: warningsOf(product, rows),
   };
@@ -118,7 +122,7 @@ async function stopMixSheet(serviceId, { dbh } = {}) {
 }
 
 const sentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? '' : '.'}`;
-const spoken = ({ product, amounts, spreader, warnings }) => [`${product}: ${amounts.join('; ')}`, spreader, ...warnings].filter(Boolean).map(sentence).join(' ');
+const spoken = ({ product, amounts, limits, spreader, warnings }) => [`${product}: ${amounts.join('; ')}`, ...limits, spreader, ...warnings].filter(Boolean).map(sentence).join(' ');
 
 /** The sheet as the quick answer's lines: what goes down today in full. "If needed" products are named only, unless that is all there is. */
 function mixSheetLines(sheet) {

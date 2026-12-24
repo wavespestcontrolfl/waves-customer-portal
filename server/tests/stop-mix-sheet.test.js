@@ -23,7 +23,7 @@ test('a per-gallon rate stays per gallon, with its place, limit and warnings, an
     limits: ['7 days between applications'], spreader: null, warnings: ['Wind 14 mph at 2 PM', 'Label rate changed'],
   }]);
   expect(mixSheetLines(sheet)).toEqual([
-    'Test Spray: 0.625 fl oz per gallon (Outside band). Wind 14 mph at 2 PM. Label rate changed.',
+    'Test Spray: 0.625 fl oz per gallon (Outside band). 7 days between applications. Wind 14 mph at 2 PM. Label rate changed.',
     "Tank amounts for this home are on the stop's Job tab.",
   ]);
   expect(JSON.stringify(sheet)).not.toContain('41');
@@ -50,6 +50,15 @@ test.each([
   }));
   expect(sheet.products[0].amounts).toEqual([text]);
   expect(JSON.stringify(sheet)).not.toContain('0.4');
+});
+
+test('a lawn product picked on the spot keeps its yearly limit, its conditions and its notes beside the rate', async () => {
+  const spot = (over) => ({ id: 's', name: 'Spot Weed', conditional: true, lawnDose: { rate: { ratePer1000: 0.5, unit: 'fl_oz' }, conditions: ['Only on St. Augustine'], notes: ['Keep off beds'] }, ...over });
+  const used = await sheetOf(card({ serviceLine: 'lawn', products: [spot({ yearUse: { text: '3 of 3 used', alert: 'Yearly limit reached.', details: ['At least 30 days between treatments'] } })] }));
+  expect(used.products[0]).toMatchObject({ limits: ['3 of 3 used', 'At least 30 days between treatments'], warnings: ['Yearly limit reached.', 'Only on St. Augustine', 'Keep off beds'] });
+  expect(mixSheetLines(used)[0]).toBe('If needed: Spot Weed: 0.5 fl oz per 1,000 sq ft. 3 of 3 used. At least 30 days between treatments. Yearly limit reached. Only on St. Augustine. Keep off beds.');
+  const unread = await sheetOf(card({ serviceLine: 'lawn', products: [spot({ yearUse: { text: null, alert: 'Yearly limit could not be checked.', details: [] } })] }));
+  expect(mixSheetLines(unread)[0]).toContain('Yearly limit could not be checked.');
 });
 
 test('a tree and shrub product held today shows the reason, another its pounds', async () => {
