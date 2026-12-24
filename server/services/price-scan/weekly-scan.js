@@ -12,7 +12,7 @@
 const dbModule = require('../../models/db');
 const logger = require('../logger');
 const { runScanMany } = require('./scanner');
-const { createDraft } = require('./price-match-draft');
+const { createDraft, retireDrafts, DRAFTS_CHANGED } = require('./price-match-draft');
 const { loadPastAsks, planAsks, withYearlySaving, answerKey } = require('./asks');
 const { selectAdapterKey, getAdapter } = require('./adapters/registry');
 const { quantityToOz } = require('./extract');
@@ -458,9 +458,9 @@ async function runWeeklyScan(opts = {}) {
   }
 }
 
-// The sellers that really answered this run, by product. A fetch that failed, a blocked page or a missing login is no
-// answer, so an open ask from that seller stays on the list.
-const NO_ANSWER_REASONS = new Set([...FETCH_CLASS_SKIP_REASONS, 'blocked', 'login_required']);
+// The sellers that really answered this run, by product. A fetch that failed, a blocked page, a missing login or a price we could
+// not trust is no answer, so an open ask from that seller stays on the list.
+const NO_ANSWER_REASONS = new Set([...FETCH_CLASS_SKIP_REASONS, 'blocked', 'login_required', 'unverified', 'non_usd', 'no_proof_url']);
 function answeredSellers(results) {
   const answered = new Set();
   for (const r of results) {
@@ -470,17 +470,29 @@ function answeredSellers(results) {
   return answered;
 }
 
-// Stage this run's list as THE open draft, replacing the one still waiting. Nothing new worth asking: nothing changes.
+// Stage this run's list as THE open draft, replacing the one still waiting. Nothing new worth asking and nothing
+// outdated on it: nothing changes.
 async function stageAsks({ db, create, matches, results, pastAsks }) {
-  if (!matches.length) return { duplicates: 0, draftId: null, includedCount: 0 };
   const past = pastAsks || await loadPastAsks(db);
-  const { duplicates, top, rest } = planAsks(matches, past, answeredSellers(results));
+  const { duplicates, top, rest, retire } = planAsks(matches, past, answeredSellers(results));
+  const openIds = past.open.map((draft) => draft.id);
+  if (retire) await retireDrafts(db, openIds);
   if (!top.length) {
     logger.info('[price-scan] weekly scan: no new ask worth staging (already asked, or under $50 a year)');
     return { duplicates, draftId: null, includedCount: 0 };
   }
-  const row = await create(db, top, { rest, replaces: past.open.map((draft) => draft.id) });
+  const row = await create(db, top, { rest, replaces: openIds });
   return { duplicates, draftId: row ? row.id : null, includedCount: row ? row.included_count : 0 };
+}
+
+// A draft sent or dismissed while the list was planned: plan once more from what is true now.
+async function stageAsksOnce(args) {
+  try {
+    return await stageAsks(args);
+  } catch (err) {
+    if (err.code !== DRAFTS_CHANGED) throw err;
+    return stageAsks({ ...args, pastAsks: null });
+  }
 }
 
 async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interrupt }) {
@@ -529,7 +541,7 @@ async function scanAndStage({ db, scanMany, create, specs, vendors, opts, interr
   summary.fetchFailed = failedProducts.length;
   const failure = interrupt.signal ? 'interrupted' : (degraded ? 'degraded' : null);
 
-  const { duplicates, draftId, includedCount } = await stageAsks({ db, create, matches, results, pastAsks: opts.pastAsks });
+  const { duplicates, draftId, includedCount } = await stageAsksOnce({ db, create, matches, results, pastAsks: opts.pastAsks });
   summary.duplicates = duplicates;
   logger.info(`[price-scan] weekly scan: ${summary.evaluated} eval, ${summary.scanned} scanned, ${summary.productsMatched} matched, ${summary.opportunities} opps, ${summary.duplicates} dup, ${summary.errors} err, ${summary.fetchFailed} fetch-failed -> draft ${draftId || 'none'} (${includedCount} items)${failure ? ` [${failure}${interrupt.signal ? ` by ${interrupt.signal}` : ''}]` : ''}; per-vendor=${JSON.stringify(summary.vendorBreakdown)}`);
   if (failure) {

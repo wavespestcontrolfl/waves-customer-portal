@@ -12,7 +12,7 @@ describe('planAsks', () => {
   test('a sent ask is not asked again for a corrected shipping note or a small price move', () => {
     const settled = [match('Cyper TC', 80)];
     const again = [match(' cyper tc ', 79), match('Cyper TC', 70, { shipping: { amount: 9, basis: 'estimated' } })];
-    for (const m of again) expect(plan([m], { settled })).toEqual({ duplicates: 1, top: [], rest: [] });
+    for (const m of again) expect(plan([m], { settled })).toEqual({ duplicates: 1, top: [], rest: [], retire: false });
   });
 
   test('it is asked again when the saving grows by 3 cents on the dollar', () => {
@@ -28,7 +28,7 @@ describe('planAsks', () => {
   });
 
   test('a small item alone does not make a new list', () => {
-    expect(plan([match('Tiny', 90, { spend: 490 })])).toEqual({ duplicates: 0, top: [], rest: [] });
+    expect(plan([match('Tiny', 90, { spend: 490 })])).toEqual({ duplicates: 0, top: [], rest: [], retire: false });
   });
 
   test('nothing new: the waiting list stays as it is', () => {
@@ -46,5 +46,33 @@ describe('planAsks', () => {
     const result = plan([match('New', 70), match('Again', 79)], { open }, answered);
     expect(names(result.top)).toEqual(['New', 'Again', 'Unread']);
     expect(result.duplicates).toBe(1);
+  });
+
+  test('an open ask that is no longer true changes the list, also with nothing new', () => {
+    const open = [{ id: 1, matches: [match('Gone', 80), match('Still', 80)] }];
+    const answered = new Set([answerKey('Gone', 'DoMyOwn'), answerKey('Still', 'DoMyOwn')]);
+    expect(plan([match('Still', 80)], { open }, answered)).toMatchObject({ top: [{ product: 'Still' }], retire: false });
+    expect(plan([], { open }, answered)).toMatchObject({ top: [], retire: true });
+    expect(plan([], { open })).toMatchObject({ top: [], retire: false }); // nobody answered: it stays
+    // A seller that went from 20% to 12% cheaper: the list must say 12%.
+    const dearer = plan([match('Still', 88), match('Gone', 80)], { open }, answered);
+    expect(dearer.top.find((m) => m.product === 'Still').competitor.price).toBe(88);
+  });
+
+  test('a better quote waits for its own seller; a weaker one from another seller does not replace it', () => {
+    const open = [{ id: 1, matches: [match('A', 80)] }];
+    const found = [match('A', 90, { vendor: 'Solutions' }), match('New', 70)];
+    const result = plan(found, { open }, new Set([answerKey('A', 'Solutions')]));
+    expect(result.top.map((m) => [m.product, m.competitor.vendor])).toEqual([['New', 'DoMyOwn'], ['A', 'DoMyOwn']]);
+  });
+
+  test('exactly 3 cents more off each dollar is enough to ask again', () => {
+    expect(names(plan([match('A', 71)], { settled: [match('A', 74)] }).top)).toEqual(['A']);
+  });
+
+  test('an open ask from before yearly sums keeps its place', () => {
+    const { yearlySaving, ...old } = match('Old', 80);
+    expect(yearlySaving).toBe(200);
+    expect(names(plan([match('New', 70)], { open: [{ id: 1, matches: [old] }] }).top)).toEqual(['New', 'Old']);
   });
 });

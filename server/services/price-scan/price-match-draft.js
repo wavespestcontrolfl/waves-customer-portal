@@ -8,7 +8,7 @@ const sendgrid = require('../sendgrid-mail');
 const logger = require('../logger');
 const { composeMarkEmail, lineFor, esc } = require('./mark-email');
 const { parseMatches } = require('./asks');
-const { addETDays } = require('../../utils/datetime-et');
+const { addETDaysAtWallClock } = require('../../utils/datetime-et');
 
 // Mark Roczkowski, SiteOne rep. Overridable via env; defaults to the known
 // address so the feature works without extra config.
@@ -61,6 +61,14 @@ const isDefiniteRejection = (err) => {
   return s != null && s >= 400 && s < 500;
 };
 
+const DRAFTS_CHANGED = 'drafts_changed';
+
+/** Takes waiting drafts off the page. Returns how many were still waiting. */
+async function retireDrafts(conn, ids) {
+  if (!ids.length) return 0;
+  return conn('price_match_drafts').whereIn('id', ids).where({ status: 'pending' }).update({ status: 'superseded' });
+}
+
 // Compose + persist a PENDING draft from opportunities. Returns the row, or null
 // when there's nothing proof-backed to ask Mark about (no empty drafts).
 //   matches: see composeMarkEmail — each needs a competitor.source_url (proof).
@@ -71,7 +79,8 @@ async function createDraft(db, matches, opts = {}) {
   if (!composed) return null;
   const replaces = opts.replaces || [];
   const save = async (conn) => {
-    if (replaces.length) await conn('price_match_drafts').whereIn('id', replaces).where({ status: 'pending' }).update({ status: 'superseded' });
+    // Sent or dismissed since the list was planned: nothing is saved, the caller plans again.
+    if (await retireDrafts(conn, replaces) !== replaces.length) throw Object.assign(new Error('a waiting draft changed'), { code: DRAFTS_CHANGED });
     return insertDraft(conn, composed, opts);
   };
   const row = replaces.length ? await db.transaction(save) : await save(db);
@@ -102,11 +111,11 @@ async function insertDraft(conn, composed, opts) {
   return row;
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 function yearly(match) {
   const line = lineFor(match);
   const worth = match.yearlySaving > 0 ? `, about $${Math.round(match.yearlySaving)} a year` : '';
-  return `${line.product}: SiteOne $${line.siteLanded.toFixed(2)}, ${line.compVendor} $${line.compLanded.toFixed(2)} delivered${worth}`;
+  const side = (vendor, landed, size, firm) => `${vendor} $${landed.toFixed(2)}${size ? ` for ${size}` : ''}${firm ? '' : ' (shipping is an estimate)'}`;
+  return `${line.product}: ${side('SiteOne', line.siteLanded, line.siteQty, true)}, ${side(line.compVendor, line.compLanded, line.compQty, line.shippingFirm)} delivered${worth}`;
 }
 
 // The owner's note above the ready-to-forward email: what each item is worth to us (never shown to the rep), the
@@ -154,8 +163,6 @@ async function notifyOwnerOfStagedDraft(row, composed, opts = {}) {
       logger.warn(`[price-scan] owner draft-notify SKIPPED (draft ${row && row.id}) — owner-copy address resolves to the rep; set a distinct PRICE_MATCH_OWNER_EMAIL`);
       return;
     }
-    const total = Math.round(composed.included.reduce((sum, m) => sum + (m.yearlySaving || 0), 0));
-    const subject = `Price match: ${plural(row.included_count, 'item')} to ask SiteOne about${total > 0 ? ` ($${total} a year)` : ''}`;
     const note = ownerNote(composed, opts.rest || []);
     // composed.html is a full document: the note goes just inside <body>, never above the doctype.
     const noteHtml = `<div style="padding:12px 16px;margin:0 0 4px 0;background:#FFFFFF;border-bottom:2px solid #1B2C5B;font-family:Inter,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1B2C5B;">${note.map(esc).join('<br>')}</div>`;
@@ -163,7 +170,7 @@ async function notifyOwnerOfStagedDraft(row, composed, opts = {}) {
       to,
       fromEmail: fromEmail(),
       fromName: FROM_NAME,
-      subject,
+      subject: composed.subject, // Mark sees it when it is forwarded, so it says nothing about what an item is worth to us
       html: composed.html.replace(/<body[^>]*>/i, (body) => `${body}${noteHtml}`),
       text: `${note.join('\n')}\n\n----\n\n${composed.text}`,
       categories: ['price-match', 'price-match-owner-copy'],
@@ -201,7 +208,7 @@ async function tooSoonToAskMark(db, id, now = new Date()) {
   const draft = await getDraft(db, id);
   if (!draft || draft.status !== 'pending') return null; // the claim below answers these
   if (parseMatches(draft.matches).some((m) => m.yearlySaving >= MARK_ANYTIME_YEARLY)) return null;
-  const last = await db('price_match_drafts').where({ status: 'sent' }).where('sent_at', '>', addETDays(now, -MARK_WAIT_DAYS))
+  const last = await db('price_match_drafts').where({ status: 'sent' }).where('sent_at', '>', addETDaysAtWallClock(now, -MARK_WAIT_DAYS))
     .orderBy('sent_at', 'desc').first();
   return last ? last.sent_at : null;
 }
@@ -363,5 +370,5 @@ async function resetStuckDraft(db, id, { nowMs = Date.now() } = {}) {
 }
 
 module.exports = {
-  createDraft, listDrafts, getDraft, sendDraft, dismissDraft, resetStuckDraft, markEmail,
+  createDraft, retireDrafts, DRAFTS_CHANGED, listDrafts, getDraft, sendDraft, dismissDraft, resetStuckDraft, markEmail,
 };

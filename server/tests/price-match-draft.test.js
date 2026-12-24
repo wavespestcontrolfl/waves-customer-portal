@@ -43,7 +43,7 @@ function makeFakeDb() {
         };
       },
       update(data) {
-        // knex update is thenable (runs on await) and also supports .returning().
+        // knex update is thenable (runs on await, gives the row count) and also supports .returning().
         const apply = () => {
           const found = rows.filter(matches);
           found.forEach((r) => Object.assign(r, data));
@@ -51,7 +51,7 @@ function makeFakeDb() {
         };
         return {
           returning: () => Promise.resolve(apply()),
-          then: (resolve, reject) => Promise.resolve(apply()).then(resolve, reject),
+          then: (resolve, reject) => Promise.resolve(apply().length).then(resolve, reject),
         };
       },
       then(resolve, reject) {
@@ -417,11 +417,12 @@ describe('createDraft owner-copy notification (PRICE_MATCH_NOTIFY_OWNER)', () =>
     const arg = sendOne.mock.calls[0][0];
     expect(arg.to).toBe('contact@wavespestcontrol.com'); // owner default, NOT the SiteOne rep
     expect(arg.to).not.toBe(row.recipient);
-    expect(arg.subject).toBe('Price match: 1 item to ask SiteOne about ($62 a year)');
+    expect(arg.subject).toMatch(/^Price-match request: 1 item/); // what Mark reads when it is forwarded
+    expect(arg.subject).not.toMatch(/a year/);
     expect(arg.html).toContain('/admin/price-match'); // where to send it to Mark instead of forwarding
     expect(arg.html.indexOf('<body')).toBeLessThan(arg.html.indexOf('Nothing was sent to SiteOne'));
     expect(arg.text).toContain(row.text_body); // the exact email for Mark, ready to forward
-    expect(arg.text).toContain('Also cheaper elsewhere, not in the email:\nSmall one: SiteOne $95.00, DoMyOwn $89.00 delivered, about $12 a year');
+    expect(arg.text).toContain('Also cheaper elsewhere, not in the email:\nSmall one: SiteOne $95.00 for 78 oz, DoMyOwn $89.00 for 78 oz delivered, about $12 a year');
     expect(row.html).not.toContain('a year'); // what it is worth to us never reaches the rep
     expect(arg.categories).toContain('price-match-owner-copy');
     expect(arg.suppressErrorLog).toBe(true); // PII: sendOne must not log the raw error body for this path
@@ -497,9 +498,11 @@ describe('one open list, and how often Mark is asked', () => {
     const sent = await createDraft(db, [worth(150)]);
     await sendDraft(db, sent.id, {}, { sendgrid: mailer() });
     const waiting = await createDraft(db, [worth(60)]);
-    const next = await createDraft(db, [worth(70)], { replaces: [sent.id, waiting.id], rest: [{ product: 'Small one' }] });
+    const next = await createDraft(db, [worth(70)], { replaces: [waiting.id], rest: [{ product: 'Small one' }] });
     expect(db._rows.map((r) => r.status)).toEqual(['sent', 'superseded', 'pending']);
     expect(JSON.parse(next.other_matches)).toEqual([{ product: 'Small one' }]);
+    await expect(createDraft(db, [worth(80)], { replaces: [sent.id] })).rejects.toMatchObject({ code: 'drafts_changed' });
+    expect(db._rows).toHaveLength(3);
   });
 
   test('Mark is not emailed twice in a month, unless one item is worth $100 a year', async () => {

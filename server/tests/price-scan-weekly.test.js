@@ -221,7 +221,7 @@ describe('runWeeklyScan (injected deps)', () => {
   test('no opportunities -> no draft, but breakdown still explains why', async () => {
     const scanMany = jest.fn(async () => [{ product: specs[0].product, scan: { verified: [{ vendor: 'DoMyOwn' }], skipped: [], opportunity: { isOpportunity: false } } }]);
     const createDraft = jest.fn();
-    const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [specs[0]], scanMany, createDraft });
+    const r = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [specs[0]], scanMany, createDraft, pastAsks: NO_PAST });
     expect(createDraft).not.toHaveBeenCalled();
     expect(r).toMatchObject({ ok: true, opportunities: 0, draftId: null, productsMatched: 1 }); // matched but not cheaper
   });
@@ -247,6 +247,17 @@ describe('runWeeklyScan (injected deps)', () => {
     expect(staged.map((m) => m.product)).toEqual(['B', 'A']); // biggest yearly saving first
     expect(createDraft.mock.calls[0][2]).toEqual({ rest: [], replaces: [4] });
     expect(r).toMatchObject({ ok: true, opportunities: 2, duplicates: 1, draftId: 11 });
+  });
+
+  test('a draft sent while the list was planned: the list is planned once more from what is true now', async () => {
+    const scanMany = async () => [oppResult(specs[0].product, 60, 'https://d/a'), oppResult(specs[1].product, 34, 'https://s/b', 'Solutions Pest & Lawn')];
+    const createDraft = jest.fn().mockRejectedValueOnce(Object.assign(new Error('changed'), { code: 'drafts_changed' })).mockResolvedValue({ id: 12, included_count: 1 });
+    const rows = [{ id: 4, status: 'sent', matches: [askedA()], sent_at: new Date() }];
+    const db = () => ({ whereIn: () => ({ select: async () => rows }) });
+    const pastAsks = { open: [{ id: 4, matches: [askedA()] }], settled: [] };
+    const r = await runWeeklyScan({ db, vendorByName: siteoneOnly, vendors: VENDORS, specs: [specs[0], specs[1]], scanMany, createDraft, pastAsks, attachLoginCredentials: async () => {} });
+    expect(createDraft.mock.calls.map(([, top, { replaces }]) => [top.map((m) => m.product), replaces])).toEqual([[['B', 'A'], [4]], [['B'], []]]);
+    expect(r).toMatchObject({ ok: true, draftId: 12 });
   });
 
   test('a browser-unavailable batch failure is a clean skip, not a throw', async () => {

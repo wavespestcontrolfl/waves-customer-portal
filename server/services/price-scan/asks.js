@@ -4,10 +4,11 @@
 // products until the saving grows by MATERIAL_GAIN: a small price move or a corrected shipping note is not a new ask
 // (drafts 17, 18 and 19 asked for the same five items).
 const { lineFor } = require('./mark-email');
-const { addETDays } = require('../../utils/datetime-et');
+const { addETDaysAtWallClock } = require('../../utils/datetime-et');
 
 const ASKED_DAYS = 90;
 const MATERIAL_GAIN = 0.03; // of the price: 3 cents more off each dollar
+const ROUNDING = 1e-9;
 const TOP_LINES = 5;
 const TOP_MIN_YEARLY = 50;
 
@@ -25,11 +26,11 @@ function parseMatches(m) {
 }
 
 const covers = (past) => (match) => past.some((p) => productKey(p) === productKey(match)
-  && savingsOf(match) < savingsOf(p) + MATERIAL_GAIN);
+  && savingsOf(match) < savingsOf(p) + MATERIAL_GAIN - ROUNDING);
 
 /** The open list ({ id, matches }) and every match already asked, being sent, or turned down in the last ASKED_DAYS. */
 async function loadPastAsks(db, { now = new Date() } = {}) {
-  const since = addETDays(now, -ASKED_DAYS);
+  const since = addETDaysAtWallClock(now, -ASKED_DAYS);
   const rows = await db('price_match_drafts').whereIn('status', ['pending', 'sending', 'sent', 'dismissed'])
     .select('id', 'status', 'matches', 'sent_at', 'dismissed_at');
   const recent = (row) => row.status === 'sending' || new Date(row.sent_at || row.dismissed_at) >= since;
@@ -39,24 +40,34 @@ async function loadPastAsks(db, { now = new Date() } = {}) {
   };
 }
 
+const isWorthAsking = (m) => m.yearlySaving == null || m.yearlySaving >= TOP_MIN_YEARLY; // a list from before the sums has none
+
 /**
  * This run's list. `matches` carry yearlySaving; `answered` holds the answerKey of every seller that really answered,
  * so an open ask leaves the list only when its own seller was read again and is no longer cheaper.
- * @returns {{ duplicates: number, top: object[], rest: object[] }} top is empty when the open list can stay as it is.
+ * @returns {{ duplicates: number, top: object[], rest: object[], retire: boolean }} top is empty when the open list can
+ *   stay as it is; with `retire` nothing on it holds any more.
  */
 function planAsks(matches, { open, settled }, answered) {
   const waiting = open.flatMap((draft) => draft.matches);
+  const wasAnswered = (m) => answered.has(answerKey(m.product, m.competitor?.vendor));
   const unasked = matches.filter((m) => !covers(settled)(m));
   const isNew = (m) => unasked.includes(m) && !covers(waiting)(m);
-  const found = new Set(matches.map(productKey));
-  const kept = new Map(waiting.filter((m) => !found.has(productKey(m)) && !answered.has(answerKey(m.product, m.competitor?.vendor)) && !covers(settled)(m))
-    .map((m) => [productKey(m), m]));
-  const ranked = [...unasked, ...kept.values()].sort((a, b) => (b.yearlySaving || 0) - (a.yearlySaving || 0));
-  const top = ranked.filter((m) => m.yearlySaving >= TOP_MIN_YEARLY).slice(0, TOP_LINES);
+  // One quote a product: the better of this run's and one still waiting on a seller that did not answer.
+  const byProduct = new Map();
+  for (const m of [...unasked, ...waiting.filter((w) => !wasAnswered(w) && !covers(settled)(w))]) {
+    const other = byProduct.get(productKey(m));
+    if (!other || savingsOf(m) > savingsOf(other)) byProduct.set(productKey(m), m);
+  }
+  const ranked = [...byProduct.values()].sort((a, b) => (b.yearlySaving || 0) - (a.yearlySaving || 0));
+  const top = ranked.filter(isWorthAsking).slice(0, TOP_LINES);
   const duplicates = matches.filter((m) => !isNew(m)).length;
+  // An open ask whose seller now charges more: the list must not be sent as it stands.
+  const outdated = waiting.some((w) => wasAnswered(w) && !matches.some((m) => productKey(m) === productKey(w)
+    && savingsOf(m) > savingsOf(w) - MATERIAL_GAIN + ROUNDING));
   // Several open lists (drafts 19 to 21, from before there was one) become one, even with nothing new on it.
-  if (!top.some(isNew) && open.length < 2) return { duplicates, top: [], rest: [] };
-  return { duplicates, top, rest: ranked.filter((m) => !top.includes(m)) };
+  if (!top.some(isNew) && open.length < 2 && !outdated) return { duplicates, top: [], rest: [], retire: false };
+  return { duplicates, top, rest: ranked.filter((m) => !top.includes(m)), retire: outdated && !top.length };
 }
 
 /** What a match is worth a year: its saving on what we spend on the product in 12 months. */

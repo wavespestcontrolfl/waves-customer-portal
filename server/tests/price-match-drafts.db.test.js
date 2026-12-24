@@ -17,12 +17,15 @@ const DAY = 86400000;
 describeDb('price-match drafts through PostgreSQL', () => {
   const schema = `price_match_${randomUUID().replace(/-/g, '')}`;
   let knex;
+  const notify = process.env.PRICE_MATCH_NOTIFY_OWNER;
   beforeAll(async () => {
+    delete process.env.PRICE_MATCH_NOTIFY_OWNER; // no real email from a test
     knex = knexFactory({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema, 'public'], pool: { min: 0, max: 4 } });
     await knex.raw('CREATE SCHEMA ??', [schema]);
     await knex.raw('CREATE TABLE ??.price_match_drafts (LIKE public.price_match_drafts INCLUDING ALL)', [schema]);
   }, 30000);
   afterAll(async () => {
+    if (notify !== undefined) process.env.PRICE_MATCH_NOTIFY_OWNER = notify;
     if (!knex) return;
     await knex.raw('DROP SCHEMA IF EXISTS ?? CASCADE', [schema]);
     await knex.destroy();
@@ -45,6 +48,10 @@ describeDb('price-match drafts through PostgreSQL', () => {
     expect((await knex('price_match_drafts').orderBy('id').select('status')).map((r) => r.status)).toEqual(['sent', 'superseded', 'pending']);
     expect(await sendDraft(knex, next.id, {}, { sendgrid })).toMatchObject({ ok: false, reason: 'too_soon' });
     expect(sendgrid.sendOne).toHaveBeenCalledTimes(1);
+
+    // A list planned from a draft that was sent since is not saved.
+    await expect(createDraft(knex, [match('Cyper TC', 70)], { replaces: [next.id, first.id] })).rejects.toMatchObject({ code: 'drafts_changed' });
+    expect((await knex('price_match_drafts').orderBy('id').select('status')).map((r) => r.status)).toEqual(['sent', 'superseded', 'pending']);
 
     await knex('price_match_drafts').where({ id: first.id }).update({ sent_at: new Date(Date.now() - 91 * DAY) });
     expect((await loadPastAsks(knex)).settled).toEqual([]);
