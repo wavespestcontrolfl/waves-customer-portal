@@ -11,8 +11,8 @@ const ELIGIBLE_INPUT_TYPES = new Set(["", "text", "search"]);
 const EXCLUDED_INPUT_MODES = new Set(["numeric", "decimal", "tel", "email", "url", "none"]);
 
 /**
- * True for a text box the shared mic may serve: a textarea or a single-line
- * plain text or search input that is not disabled, not read-only, and not inside a box
+ * True for a text box the shared mic may serve: a textarea, or a single-line
+ * input people would talk into (`takesSpeech`), that is not disabled, not read-only, and not inside a box
  * that has its own mic (`data-own-mic`) or opts out (`data-no-dictation`).
  * Sensitive/typed inputs (password, email, number, tel, date, etc.) and
  * restricted inputModes (numeric, decimal, tel, email, url, none) never
@@ -35,6 +35,19 @@ export function isSearchBar(el) {
   return el?.tagName === "INPUT" && (el.type === "search" || el.hasAttribute("data-search-bar"));
 }
 
+// What a one-line box asks for when an answer is a sentence or a street address. Names, titles and codes are typed.
+const SPEECH_RE = /\b(?:search|find|messages?|reply|notes?|comments?|reasons?|descriptions?|describe|details|instructions|summary|questions?|ask|why|what|street|address)\b/i;
+const TYPED_RE = /\b(?:e-?mail|web|ip|unit|apt|suite|city|state|zip|line 2|reply-to)\b/i;
+
+/** True for a one-line box worth talking into: a search, a street address, a message, a note, a reason or a question. */
+export function takesSpeech(el) {
+  if (isSearchBar(el) || el.hasAttribute("data-dictation-channel")) return true;
+  // Some older forms put the label just above the box without linking the two.
+  const above = el.previousElementSibling?.tagName === "LABEL" ? [el.previousElementSibling] : [];
+  const asks = [el.getAttribute("aria-label"), el.placeholder, el.name, ...[...(el.labels || []), ...above].map((label) => label.textContent)].join(" ");
+  return SPEECH_RE.test(asks) && (/\bstreet\b/i.test(asks) || !TYPED_RE.test(asks));
+}
+
 export function isBoxOpen(el) {
   if (!el || !el.isConnected) return false;
   if (el.closest("[hidden], [inert], [aria-hidden='true']")) return false;
@@ -52,7 +65,7 @@ export function isBoxOpen(el) {
 
 export function isEligibleBox(el) {
   if (!el) return false;
-  if (el.tagName !== "TEXTAREA" && !isSingleLineInput(el)) return false;
+  if (el.tagName !== "TEXTAREA" && !(isSingleLineInput(el) && takesSpeech(el))) return false;
   if (locked(el)) return false;
   if (el.closest("[data-own-mic], [data-no-dictation]")) return false;
   return isBoxOpen(el);
