@@ -147,7 +147,7 @@ describe('invalidatePdfCacheForServiceRecord', () => {
 
 describe('reportPdfStorageKey: visibilitySignature embedding', () => {
   test('uses the structured-observation content version', () => {
-    expect(reportPdfStorageKey('svc-1')).toContain('p15-whole-technician-report-20261119');
+    expect(reportPdfStorageKey('svc-1')).toContain('p16-no-status-or-next-step-20261224');
   });
 
   test('omits the signature suffix when not supplied (back-compat)', () => {
