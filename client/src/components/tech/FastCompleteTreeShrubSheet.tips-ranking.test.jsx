@@ -100,7 +100,6 @@ describe('the tip picker lists tips only for a search', () => {
     const request = await openSheet(BASE_CONTEXT);
     fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'film' } });
     fireEvent.click(within(document.body).getByRole('button', { name: /^Black film tip/ }));
-    expect(screen.getByText('1 picked')).toBeTruthy();
     expect(tipButtons()).toEqual(['Black film tip']);
     expect(document.querySelector('.tech-visit-tip[aria-pressed="true"]').textContent).toMatch(/^Black film tip/);
     expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(false);

@@ -7,6 +7,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { openLine } from './productLinesTestKit';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
 
 vi.mock('./TechTreatmentZoneModal', () => ({
@@ -211,7 +212,7 @@ async function analyzeOnly() {
 
 const completeButton = () => document.querySelector('.tech-visit-footer .tech-visit-complete');
 const completeCalls = () => requests.filter((r) => r.path.endsWith('/complete'));
-const editorFor = (name) => screen.getByRole('group', { name });
+const editorFor = (name) => openLine(name);
 // The limit warnings on the footer (a yearly limit warns, never holds: owner 2026-10-30).
 // The warning for a place the maps do not take (a take-all card row on an unmapped place): owner 2026-11-26, only warned, never blocked.
 const MAP_WARNING = 'Take-all is treated on mapped take-all areas only. Pick a mapped place, or add the fungicide through Search to map a new one. You can still complete. The visit record keeps the place.';
@@ -284,7 +285,7 @@ const placeContext = ({ troubleAreas = areasBlock(), weedMix = null, planned = [
 const open = (ctx) => openSheet({ request: makeRequest({ ctx }), props: { catalog: CAT } });
 const addons = () => screen.getByRole('group', { name: 'Also in October’s protocol' });
 const sent = (id) => completeCalls()[0].body.products.find((p) => p.productId === id);
-const placeGroup = (name) => screen.getByRole('group', { name });
+const placeGroup = (name) => openLine(name);
 const chipOf = (group, label) => within(group).getByRole('button', { name: label });
 const pressed = (group) => within(group).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent);
 const addFungicide = () => fireEvent.click(within(addons()).getByRole('button', { name: 'Add Spot Fungicide' }));
@@ -660,7 +661,7 @@ describe('Chinch bugs found: the entry is one tap per place', () => {
   test('on the sheet at one place, the row can be moved to a place that takes the other product, with a warning there', async () => {
     await openChinch();
     fireEvent.click(within(addons()).getByRole('button', { name: 'Add chinch bug treatment: Back' }));
-    const where = within(screen.getByRole('group', { name: 'Arena 50 WDG' })).getByRole('group', { name: 'Place for Arena 50 WDG' });
+    const where = within(openLine('Arena 50 WDG')).getByRole('group', { name: 'Place for Arena 50 WDG' });
     expect(limitWarnings()).toEqual([]);
     expect(chipOf(where, 'Front').disabled).toBe(false);
     expect(chipOf(where, 'Right side').disabled).toBe(false);
@@ -755,7 +756,7 @@ describe('reachability: the front is capped, the back is open', () => {
     if (rowNames.includes('Lead WG')) expect(weedCards().map(mixOf)).toEqual(['Mix: Lead, Cert, surfactant']);
     else for (const name of rowNames) expect(screen.getByRole('group', { name })).toBeTruthy();
     const chinch = _label.includes('chinch');
-    const where = chinch ? within(group('Arena 50 WDG')).getByRole('group', { name: 'Place for Arena 50 WDG' }) : group(chipRow ? `Place for ${chipRow}` : 'Weed spots place');
+    const where = chinch ? within(openLine('Arena 50 WDG')).getByRole('group', { name: 'Place for Arena 50 WDG' }) : group(chipRow ? `Place for ${chipRow}` : 'Weed spots place');
     expect(pressed(where)).toEqual(['Back']);
     // A product the front is limited for can still be put on the front: the footer warns, and the back goes back on.
     if (chipRow) {
@@ -850,7 +851,7 @@ describe('reconciliation: a product unreadable at one place stays on the sheet',
     // Reconciliation and the Complete hold read the same "not offered" test: this row is not held either.
     expect(footerNote() + completeButton().textContent).not.toMatch(/Remove Arena 50 WDG/);
     // The place note for a place whose read failed: allowed, recorded, flagged.
-    const where = within(screen.getByRole('group', { name: 'Arena 50 WDG' })).getByRole('group', { name: 'Place for Arena 50 WDG' });
+    const where = within(openLine('Arena 50 WDG')).getByRole('group', { name: 'Place for Arena 50 WDG' });
     expect(chipOf(where, 'Back').disabled).toBe(false);
   });
 
@@ -878,7 +879,7 @@ describe('reconciliation: a product unreadable at one place stays on the sheet',
     expect(screen.getByRole('group', { name: 'Arena 50 WDG' })).toBeTruthy();
     expect(footerNote() + completeButton().textContent).not.toMatch(/Remove Arena 50 WDG/);
     // On an open place the row takes that place's verdict: the guide's lawn-wide limit words are not shown there.
-    const row = screen.getByRole('group', { name: 'Arena 50 WDG' });
+    const row = openLine('Arena 50 WDG');
     fireEvent.click(chipOf(within(row).getByRole('group', { name: 'Place for Arena 50 WDG' }), 'Back'));
     expect(within(row).queryByText(/LIMIT REACHED/)).toBeNull();
     expect(limitWarnings()).toEqual([]);
@@ -1011,7 +1012,7 @@ describe('the guide answer carries the fresh per-place limits, shown as warnings
     const MESSAGE = 'Spot Fungicide: LIMIT REACHED at the front.';
     const mapped = (limitType) => ({ blocked: { [P_FUNG]: { front: MESSAGE } }, blockedTypes: { [P_FUNG]: { front: limitType } } });
     const guideMapped = (limitType) => ({ ...guideWith({ [P_FUNG]: { front: MESSAGE } }), placeBlockedTypes: { [P_FUNG]: { front: limitType } } });
-    const amountBox = () => within(placeGroup('Spot Fungicide')).getByLabelText('Spot Fungicide');
+    const amountBox = () => within(placeGroup('Spot Fungicide')).getByLabelText('Amount');
     const takeFungus = async () => {
       await openSheet({ request: makeRequest({ ctx: placeContext({ treatmentGuide: true, addOns: ADD_ONS, troubleAreas: areasBlock(mapped(limitTypeUnderTest)) }) }), props: { catalog: CAT } });
       await analyze();
@@ -1595,7 +1596,7 @@ describe('a target on a spot fungicide or insecticide row', () => {
     // The front takes the replacement and the back the lead: two mixes, each on its own card at its own place.
     expect(weedCards().map((weed) => [mixOf(weed), pressed(within(weed).getByRole('group', { name: 'Weed spots place' }))])).toEqual([['Mix: Blind', ['Front · known']], ['Mix: Lead', ['Back · known']]]);
 
-    typeArea(chinchRow, '100');
+    typeArea(openLine('Atticus Talak 7.9 F'), '100');
     for (const weed of weedCards()) spray('1', weed);
     fireEvent.click(screen.getByRole('button', { name: 'Clear Front, chinch bugs' }));
     await waitFor(() => expect(completeButton().disabled).toBe(false));

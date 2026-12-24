@@ -586,14 +586,15 @@ export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts 
 // "Edit amounts": every product's amount in its own measure's units, and
 // its rate. A label rate in mL is neither shown nor recorded (owner ruling
 // 2026-09-27): rowRate leaves such a row without a rate unit.
-export function AmountRow({ row, rate, onChange, quickAmounts = false, suggestedDose = null, disabled = false }) {
+// `inLine`: under the product's own line, which already names it, so the labels say only what the box is.
+export function AmountRow({ row, rate, onChange, quickAmounts = false, suggestedDose = null, disabled = false, inLine = false }) {
   const inputId = useId();
   const rateId = useId();
   const overLabel = rate.max != null && parseFloat(rate.rate) > rate.max;
   return (
     <div className="tech-visit-amount-block">
       <div className="tech-visit-amount-row">
-        <label htmlFor={inputId} className="tech-visit-amount-label">{row.name}</label>
+        <label htmlFor={inputId} className="tech-visit-amount-label">{inLine ? 'Amount' : row.name}</label>
         <Input
           id={inputId}
           className="tech-visit-control"
@@ -626,7 +627,7 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false, suggested
       />
       {rate.rateUnit ? (
         <div className="tech-visit-amount-row">
-          <label htmlFor={rateId} className="tech-visit-amount-label">{`${row.name} rate`}</label>
+          <label htmlFor={rateId} className="tech-visit-amount-label">{inLine ? 'Rate' : `${row.name} rate`}</label>
           <Input
             id={rateId}
             className="tech-visit-control"

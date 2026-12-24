@@ -35,7 +35,6 @@
 // /admin/dispatch/:id/lawn-reservice/fast-context (404 {enabled:false} when the
 // gate is off, 409 when the visit is no longer a lawn re-service: this visit
 // then needs the full form).
-import { ProductPhotoById } from '../ProductPhoto';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
 import { customerMessagesFromContext } from './CustomerMessages';
@@ -52,7 +51,7 @@ import { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp'
 import CloseoutExtras from './CloseoutExtras';
 import FastCompleteReserviceAsks, { useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import {
-  UNIT_CHOICES, amountText, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
+  UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import { prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
@@ -645,7 +644,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   const lastVisitCommon = useMemo(() => (Array.isArray(ctx.lastVisit?.products) ? ctx.lastVisit.products : [])
     .map((p) => ({ productId: p.productId, usualUnit: p.amountUnit || null, usualAmount: p.totalAmount ?? null })), [ctx.lastVisit]);
   const picker = useProductPicker({
-    line: 'lawn',
+    // Every product, not lawn ones only: a re-service can put down an ant bait.
     products: ctx.products,
     // The last lawn visit's products lead the picker, with their recorded amount.
     commonProducts: lastVisitCommon,
@@ -845,16 +844,10 @@ function tileDetail(row) {
 // time's amount, labeled), then one section per fact the record needs: how it
 // went down, the rate, what it was for, the area and where.
 function ProductEditor({ row, methods, sqft, targetIssues, rate, locked, quickAmounts = false, onChange, onRemove, fullForm }) {
-  const nameId = useId();
   const amountId = useId();
   const part = { row, locked, onChange };
   return (
-    <div role="group" aria-labelledby={nameId} className="tech-product-editor">
-      <div className="tech-product-editor-head">
-        <ProductPhotoById productId={row.productId} size={44} />
-        <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
-        <span className="tech-visit-muted">{[categoryLabel(row.product), row.added ? 'added by you' : 'last visit'].filter(Boolean).join(' · ')}</span>
-      </div>
+    <div className="tech-product-editor">
       <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} onChange={onChange} />
       {row.fromLast && <p className="tech-visit-muted">last time</p>}
       <RateSection {...part} rate={rate} />

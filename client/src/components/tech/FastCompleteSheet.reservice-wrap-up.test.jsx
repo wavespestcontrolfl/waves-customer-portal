@@ -109,7 +109,7 @@ describe('wrapUp key in the context', () => {
     await openSheet(request);
     expect(await screen.findByRole('heading', { name: 'Wrap-up' })).toBeTruthy();
     expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
-    expect(screen.getByRole('checkbox', { name: 'Send completion text' }).checked).toBe(true);
+    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
     // The fixed text carries no pay link: no row, even on a visit that invoices.
     expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
     tapRequired();
@@ -149,15 +149,6 @@ describe('wrapUp key in the context', () => {
     for (const key of [...WRAP_UP_KEYS, 'wrapUpReviewAsk']) expect(body).not.toHaveProperty(key);
   });
 
-  test('completion text off posts sendCompletionSms false and keeps the fixed-text mode (the server accepts it)', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Send completion text' }));
-    tapRequired();
-    const body = await complete(request);
-    expect(body).toMatchObject({ sendCompletionSms: false, includePayLink: false, customerRecapMode: 'reservice_fixed', requestReview: true, wrapUpReviewAsk: true });
-  });
-
   test('the fixed text off (GATE_FAST_COMPLETE_RECAP): no section at all, and the all-false flags go', async () => {
     const request = makeRequest();
     await openSheet(request, { ...SERVICE, recapEnabled: false });
@@ -187,7 +178,7 @@ describe('while the review send time is being re-checked', () => {
   test('the form, Complete, Close and Esc are inert, a second tap does nothing, and nothing is posted', async () => {
     const onClose = vi.fn();
     const request = await startHeldComplete({ onClose });
-    expect(screen.getByRole('checkbox', { name: 'Send completion text' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(completeButton().disabled).toBe(true);
     const before = previewReads(request);
     fireEvent.click(completeButton());

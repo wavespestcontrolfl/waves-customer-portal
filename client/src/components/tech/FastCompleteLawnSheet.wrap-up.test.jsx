@@ -155,7 +155,7 @@ describe('wrapUp key in the context', () => {
     await openSheet({ request: makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Lawn Care' } }) });
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '35' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Decrease Interior re-entry by 15 minutes' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /Include payment link in the text/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Include payment link' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'tomorrow_8' } });
     await confirmAssessment();
     const body = await complete();
@@ -220,13 +220,6 @@ describe('wrapUp key in the context', () => {
     fireEvent.focus(followUpInput);
     fireEvent.blur(followUpInput);
 
-    // Flipping Completion text OFF surfaces a warning pill in the sticky footer status strip; restoring clears it.
-    const smsBox = screen.getByRole('checkbox', { name: 'Send completion text' });
-    fireEvent.click(smsBox);
-    expect(screen.getByRole('status', { name: 'Wrap-up status' }).textContent).toContain('Completion text is OFF');
-    fireEvent.click(smsBox);
-    expect(screen.queryByRole('status', { name: 'Wrap-up status' })).toBeNull();
-
     await confirmAssessment();
     const body = await complete();
     // Guard: untouched always-mounted Wrap-up + composer posts byte-identical completion SMS & review flags.
@@ -262,7 +255,7 @@ describe('while the review send time is being re-checked', () => {
     const onClose = vi.fn();
     const onViewDetails = vi.fn();
     const request = await startHeldComplete({ onClose, onViewDetails });
-    expect(screen.getByRole('checkbox', { name: 'Send completion text' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(screen.getByRole('button', { name: 'Details' }).disabled).toBe(true);
     expect(completeButton().disabled).toBe(true);
     const before = previewReads();

@@ -18,12 +18,27 @@ export function useOpenProduct(rows) {
   return [openId, setOpenId];
 }
 
-function ProductLine({ row, id, open, locked, detail, notice, suggested, editor, onTap, onRemove }) {
+// Focus back on the line once what was open under it closes and nothing else took it.
+function useFocusBack(open) {
+  const tileRef = useRef(null);
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    // A closed button drops its focus to the page, or to the sheet when that holds it.
+    if (wasOpen.current && !open && document.activeElement?.contains(tileRef.current)) tileRef.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
+  return tileRef;
+}
+
+function ProductLine({ row, id, open, locked, detail, notice, suggested, editor, more, onTap, onRemove }) {
   const active = row.active !== false;
+  const tileRef = useFocusBack(open);
+  const [showMore, setShowMore] = useState(false);
+  useEffect(() => { if (!open) setShowMore(false); }, [open]);
   return (
-    <div className="tech-product-line">
+    <div role="group" aria-label={row.name} className="tech-product-line">
       <ProductTileButton
-        row={row} detail={detail} off={!active} added={!!row.added && active} editing={open} disabled={locked}
+        tileRef={tileRef} row={row} detail={detail} off={!active} added={!!row.added && active} editing={open} disabled={locked}
         ariaProps={{ 'aria-expanded': open, 'aria-controls': open ? id : undefined, 'aria-label': active ? undefined : `${row.name} — ${suggested ? detail : 'not used'}` }}
         onClick={onTap}
       />
@@ -31,7 +46,13 @@ function ProductLine({ row, id, open, locked, detail, notice, suggested, editor,
       {open && (
         <div id={id} className="tech-product-line-editor">
           {editor}
-          {onRemove && <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={onRemove}>Didn’t use</Button>}
+          {showMore && more}
+          {(onRemove || (more && !showMore)) && (
+            <div className="tech-product-line-actions">
+              {more && !showMore && <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => setShowMore(true)}>Different mix</Button>}
+              {onRemove && <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={onRemove}>Didn’t use</Button>}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -40,10 +61,10 @@ function ProductLine({ row, id, open, locked, detail, notice, suggested, editor,
 
 /**
  * `detail(row)`: the line's right side. `editor(row)`: its amount fields. `notice(row)`: what must stay in sight (a label
- * limit). `onActive(row, on)`: on or off the visit; without it a line has only its editor's own Remove. `suggested`: lines
+ * limit). `more(row)`: the exact amount and rate, behind "Different mix". `onActive(row, on)`: on or off the visit; without it a line has only its editor's own Remove. `suggested`: lines
  * start off, waiting for a tap, so they are not struck through.
  */
-export default function ProductList({ rows, locked, openId, onOpen, detail, editor, notice = null, onActive = null, suggested = false }) {
+export default function ProductList({ rows, locked, openId, onOpen, detail, editor, more = null, notice = null, onActive = null, suggested = false }) {
   const editorId = useId();
   const isOpen = (row) => row.active !== false && row.productId === openId;
   const tap = (row) => {
@@ -56,7 +77,7 @@ export default function ProductList({ rows, locked, openId, onOpen, detail, edit
       {rows.map((row) => (
         <ProductLine
           key={row.productId} row={row} id={editorId} open={isOpen(row)} locked={locked} suggested={suggested}
-          detail={detail(row)} notice={notice?.(row)} editor={isOpen(row) ? editor(row) : null} onTap={() => tap(row)}
+          detail={detail(row)} notice={notice?.(row)} editor={isOpen(row) ? editor(row) : null} more={isOpen(row) ? more?.(row) : null} onTap={() => tap(row)}
           onRemove={onActive && !row.added ? () => { onActive(row, false); onOpen(null); } : null}
         />
       ))}

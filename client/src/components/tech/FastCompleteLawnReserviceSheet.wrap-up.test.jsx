@@ -114,7 +114,7 @@ describe('wrapUp key in the context', () => {
     await openSheet(request);
     expect(await screen.findByRole('heading', { name: 'Wrap-up' })).toBeTruthy();
     expect(screen.getByRole('checkbox', { name: 'Send review request' }).checked).toBe(true);
-    expect(screen.getByRole('checkbox', { name: 'Send completion text' }).checked).toBe(true);
+    expect(screen.queryByRole('checkbox', { name: 'Send completion text' })).toBeNull();
     expect(screen.getAllByRole('heading', { name: 'Time on-site' })).toHaveLength(1);
     // A free callback invoices nothing: no pay-link row, and the pay link stays at today's true.
     expect(screen.queryByRole('checkbox', { name: /Include payment link/ })).toBeNull();
@@ -178,7 +178,7 @@ describe('while the review send time is being re-checked', () => {
   test('the form, Complete, Close and Esc are inert, a second tap does nothing, and nothing is posted', async () => {
     const onClose = vi.fn();
     const request = await startHeldComplete({ onClose });
-    expect(screen.getByRole('checkbox', { name: 'Send completion text' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(completeButton().disabled).toBe(true);
     const before = previewReads(request);
     fireEvent.click(completeButton());

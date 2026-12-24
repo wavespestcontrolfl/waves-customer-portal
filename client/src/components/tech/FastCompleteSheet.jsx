@@ -2764,7 +2764,7 @@ function VisitStep({
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
-  stationServicedCount = 0, baitAutoAdded = false, outlineReuse,
+  stationServicedCount = 0, baitAutoAdded, outlineReuse,
   diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
@@ -2790,6 +2790,7 @@ function VisitStep({
   // (heard with the sheet's product names). Off, the mic is as it was.
   const setNoteValue = useCallback((value) => setForm((prev) => ({ ...prev, note: value })), [setForm]);
   const noteClip = useNoteClip({ enabled: noteClipEnabled, request, serviceId: service?.id, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: dictating.note, outcome: noteOutcome });
+  const busy = locked || dictationPending || !!photoHold;
   // The tip's own line is heard by the same transcriber as the note.
   const ownTipRef = useRef(form.customTip);
   ownTipRef.current = form.customTip;
@@ -2804,9 +2805,8 @@ function VisitStep({
     products: ctx.products,
     commonProducts: pickerCommonProducts,
     rows: products.rows,
-    // A photo description's own mic may be recording: the picker never
-    // covers it (codex local r3 on #5624).
-    locked: locked || dictationPending || !!photoHold,
+    // A photo description's own mic may be recording: the picker never covers it (codex local r3 on #5624).
+    locked: busy,
     isMobile,
     onFullForm,
     // The tiles open on the added product, so its amount is the next thing to enter.
@@ -2826,7 +2826,7 @@ function VisitStep({
           {/* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the note's mic
               waits while a photo's description is open or a change is
               saving, so one microphone records at a time. */}
-          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={dictating.note} serviceId={service?.id} locked={locked || !!photoHold} onClip={noteClip.onClip} noteClip={noteClip} micInside addPhoto={noteBoxPhotos ? { onAdd: onPhotos, disabled: locked || dictationPending || !!photoHold } : null} placeholder={diagUi.notePlaceholder}>
+          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={dictating.note} serviceId={service?.id} locked={locked || !!photoHold} onClip={noteClip.onClip} noteClip={noteClip} micInside addPhoto={noteBoxPhotos ? { onAdd: onPhotos, disabled: busy } : null} placeholder={diagUi.notePlaceholder}>
             {noteBoxPhotos ? (
               <TechNoteBoxPhotos
                 serviceId={service.id}
@@ -2834,7 +2834,6 @@ function VisitStep({
                 photos={photos}
                 disabled={locked || dictationPending}
                 readFailed={photosReadFailed}
-                onAdd={onPhotos}
                 onUpdate={onPhotosUpdate}
                 onChanged={onPhotosChanged}
                 onRetry={onPhotosChanged}
@@ -2906,11 +2905,12 @@ function suggestedDoseForRow(row, dosageCtx) {
 }
 
 function ProductsSection({
-  products, heardLines = null, method, editAmounts, locked, onToggleEdit, other, popover, onCollapse,
-  stickyPicks = false, taurusNote = null, quickAmounts = false, dosageCtx = null, search, classic,
+  products, heardLines, method, editAmounts, locked, onToggleEdit, other, popover, onCollapse,
+  stickyPicks = false, taurusNote, quickAmounts = false, dosageCtx = null, search, classic,
 }) {
   const { rows, editingId, setEditingId, updateRow, removeRow, addProtocolPickerProduct, scaleRows } = products;
   const editorId = useId();
+  const sectionRef = useRef(null);
   const tileRefs = useRef(new Map());
   const editing = rows.find((row) => row.added && row.productId === editingId) || null;
   const onTile = (row) => {
@@ -2924,52 +2924,45 @@ function ProductsSection({
     setEditingId(null);
   };
   const removeEditing = () => {
-    other.buttonRef?.current?.focus();
+    (search ? sectionRef : other.buttonRef).current?.focus();
     removeRow(editing.productId);
   };
   const addedEditorFor = (row, id) => (
     <AddedProductEditor
       key={row.productId} id={id} row={row} method={method} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts}
-      suggestedDose={suggestedDoseForRow(row, dosageCtx)} onChange={(patch) => updateRow(row.productId, patch)} onRemove={removeEditing} onDone={closeEditor}
+      suggestedDose={suggestedDoseForRow(row, dosageCtx)} onChange={(patch) => updateRow(row.productId, patch)} onRemove={removeEditing} onDone={classic ? closeEditor : null}
     />
   );
   const amountRowFor = (row) => (
     <AmountRow
-      key={row.productId} row={row} rate={rowRate(row, method)} quickAmounts={quickAmounts} suggestedDose={suggestedDoseForRow(row, dosageCtx)}
+      key={row.productId} inLine={!classic} row={row} rate={rowRate(row, method)} quickAmounts={quickAmounts} suggestedDose={suggestedDoseForRow(row, dosageCtx)}
       onChange={(patch) => updateRow(row.productId, normalizeRowAmountPatch(row, patch, rowMethod(row, method)))}
     />
   );
-  const editAmountsButton = (
-    <Button type="button" variant="ghost" className="tech-visit-action" aria-pressed={editAmounts} onClick={onToggleEdit}>
-      {editAmounts ? 'Done' : 'Edit'}
-    </Button>
-  );
   return (
-    <section className="tech-visit-choice-section">
+    <section ref={sectionRef} tabIndex={-1} className="tech-visit-choice-section tech-focus-target">
       {/* The report flow folds the products back into one line. */}
       <ProductsHead search={search}>
-        {classic && editAmountsButton}
-        {classic && onCollapse && <Button type="button" variant="ghost" className="tech-visit-action" onClick={onCollapse}>Hide</Button>}
+        {classic && (
+          <>
+            <Button type="button" variant="ghost" className="tech-visit-action" aria-pressed={editAmounts} onClick={onToggleEdit}>{editAmounts ? 'Done' : 'Edit'}</Button>
+            {onCollapse && <Button type="button" variant="ghost" className="tech-visit-action" onClick={onCollapse}>Hide</Button>}
+          </>
+        )}
       </ProductsHead>
       <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />
       <ProductSizingControls rows={rows} dosageCtx={dosageCtx} />
-      {classic ? (
-      <div className="tech-visit-tile-grid">
+      {classic ? <div className="tech-visit-tile-grid">
         {rows.map((row) => (
           <ProductTile
-            key={row.productId}
+            key={row.productId} row={row} editorId={row === editing ? editorId : null} locked={locked} onClick={() => onTile(row)}
             tileRef={(node) => {
               if (node) tileRefs.current.set(row.productId, node);
               else tileRefs.current.delete(row.productId);
             }}
-            row={row}
-            editorId={row === editing ? editorId : null}
-            locked={locked}
-            onClick={() => onTile(row)}
           />
         ))}
-      </div>
-      ) : (
+      </div> : (
         <ProductList
           rows={rows} locked={locked} openId={editingId} onOpen={setEditingId} detail={plannedAmountText}
           onActive={(row, active) => updateRow(row.productId, { active })}
@@ -2978,12 +2971,18 @@ function ProductsSection({
             const tank = tankOf(rows, row);
             return tank ? <TankGallons tank={tank} rows={rows} locked={locked} onScale={scaleRows} /> : amountRowFor(row);
           }}
+          // A tank line shows only its gallons, and an added product only its amount: the exact amount and rate are here.
+          more={(row) => (tankOf(rows, row) || (row.added && rowRate(row, method).rateUnit) ? amountRowFor(row) : null)}
         />
       )}
       {taurusNote && <p className="tech-brief-warning" role="status">{taurusNote}</p>}
       {heardLines}
-      {classic && editing && addedEditorFor(editing, editorId)}
-      {classic && editAmounts && rows.filter((row) => row.active).map(amountRowFor)}
+      {classic && (
+        <>
+          {editing && addedEditorFor(editing, editorId)}
+          {editAmounts && rows.filter((row) => row.active).map(amountRowFor)}
+        </>
+      )}
       {!search && <OtherProductButton {...other} popover={popover} />}
     </section>
   );
@@ -3013,6 +3012,7 @@ function ProductTile({ tileRef, row, editorId, locked, onClick }) {
 
 // An added product: how much, in the units its measure allows, and how it
 // went down. Fresh from the picker, the amount is the next thing to enter.
+// `onDone`: only where the editor stands apart from the product's tile (a pretreatment): it names the product and closes itself.
 function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts = false, suggestedDose = null, onChange, onRemove, onDone }) {
   const nameId = useId();
   const amountId = useId();
@@ -3022,18 +3022,20 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts
     if (!hasAmount(row)) amountRef.current?.focus();
   }, []);
   return (
-    <div id={id} role="group" aria-labelledby={nameId} className="tech-product-editor">
-      <div className="tech-product-editor-head">
-        <ProductPhotoById productId={row.productId} size={44} />
-        <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
-        <span className="tech-visit-muted">{[categoryLabel(row.product), 'added by you'].filter(Boolean).join(' · ')}</span>
-      </div>
+    <div id={id} {...(onDone ? { role: 'group', 'aria-labelledby': nameId } : {})} className="tech-product-editor">
+      {onDone && (
+        <div className="tech-product-editor-head">
+          <ProductPhotoById productId={row.productId} size={44} />
+          <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
+          <span className="tech-visit-muted">{[categoryLabel(row.product), 'added by you'].filter(Boolean).join(' · ')}</span>
+        </div>
+      )}
       <SprayGallons row={row} method={rowMethod(row, method)} locked={locked} onChange={onChange} />
       <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
       <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={onChange} />
       <div className="tech-product-editor-actions">
         <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
-        <Button type="button" variant="secondary" className="tech-visit-action tech-visit-primary" disabled={locked} onClick={onDone}>Done</Button>
+        {onDone && <Button type="button" variant="secondary" className="tech-visit-action tech-visit-primary" disabled={locked} onClick={onDone}>Done</Button>}
       </div>
     </div>
   );

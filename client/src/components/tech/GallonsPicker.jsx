@@ -9,7 +9,7 @@ import SlideRow from './SlideRow';
 import { GALLON_CHOICES, gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsText } from '../../lib/pest-tanks';
 
-export default function GallonsPicker({ row, ask = 'How many gallons did you spray?', hint = null, quiet = false, planned = null, locked, onChange, children = null }) {
+export default function GallonsPicker({ row, ask = 'How many gallons did you spray?', hint = null, quiet, planned = null, locked, onChange, children = null }) {
   const askId = useId();
   const { sprayedGallons, gallonsOther = false } = row;
   // The planned gallons are always one tap, never picked in advance.

@@ -257,8 +257,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       nextVisit,
       willReview,
       suppression,
-      // The routine send needs no words; a paused scheduler or a time the tech picked still says so.
-      hint: choice.reviewTiming === 'auto' && review.preview?.schedulerEnabled === true ? '' : hint,
+      hint, preview: review.preview,
       notice,
       // No pay-link row where the text carries no pay link.
       willInvoice: billing.willInvoice && !noPayLink, canSkipCardCharge: billing.canSkipCardCharge, activeCardHold: billing.activeCardHold, showPayLink: wrapUpShowPayLink({ billing, noPayLink, choice, isAdmin }),
@@ -369,7 +368,9 @@ export function SkipCardChargeBlock({ value, isAdmin, onChange }) {
   );
 }
 
-function ReviewTiming({ choice, set, hint }) {
+// The routine send needs no words; a paused scheduler or a time the tech picked still says so.
+function ReviewTiming({ choice, set, hint, preview }) {
+  const routine = choice.reviewTiming === 'auto' && preview?.schedulerEnabled === true;
   return (
     <div className="tech-wrapup-timing tech-wrapup-indent">
       <Select className="tech-visit-control" aria-label="Review request timing" value={choice.reviewTiming} onChange={(e) => set('reviewTiming')(e.target.value)}>
@@ -385,7 +386,7 @@ function ReviewTiming({ choice, set, hint }) {
           onChange={(e) => set('reviewCustomAt')(e.target.value)}
         />
       )}
-      {hint && <p className="tech-visit-muted">{hint}</p>}
+      {hint && !routine && <p className="tech-visit-muted">{hint}</p>}
     </div>
   );
 }
@@ -459,7 +460,7 @@ export function SkipCardChargeSlot({
 
 export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
   if (!wrapUp?.enabled) return null;
-  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, notice, showPayLink, canSkipCardCharge, activeCardHold, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request, confirmDialog } = wrapUp.view;
+  const { choice, set, setReview, reviewLabel, stepper, nextVisit, willReview, suppression, hint, preview, notice, showPayLink, canSkipCardCharge, activeCardHold, payerBanner, visit1TrappingPrompt, composerMeta, composer, previewStatus, onRetryPreview, request, confirmDialog } = wrapUp.view;
   return (
     <section className="tech-visit-choice-section tech-wrapup" aria-label="Wrap-up">
       <h3 className="sr-only">Wrap-up</h3>
@@ -479,7 +480,7 @@ export default function FastCompleteWrapUp({ wrapUp, hideComposer = false }) {
       <Toggle checked={willReview} disabled={!!suppression} onChange={setReview}>
         {reviewLabel}
       </Toggle>
-      {willReview && !composerReplacesReviewTiming(composerMeta) && <ReviewTiming choice={choice} set={set} hint={hint} />}
+      {willReview && !composerReplacesReviewTiming(composerMeta) && <ReviewTiming choice={choice} set={set} hint={hint} preview={preview} />}
       {!hideComposer && (
         <VisitFollowUpComposer
           meta={composerMeta}

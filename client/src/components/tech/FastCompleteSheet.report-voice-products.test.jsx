@@ -14,6 +14,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { dropProduct } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
@@ -84,7 +85,7 @@ const SERVICE = {
 
 async function openSheet(request, props = { voiceFillEnabled: true }) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
-  await screen.findByText('1¾ tsp');
+  await screen.findByText('¾ gal · 1¾ tsp');
 }
 async function generate(label = 'Generate AI report') {
   if (label === 'Generate AI report') {
@@ -199,9 +200,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Advion Ant Bait Gel/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Remove/ }));
+    dropProduct('Advion Ant Bait Gel');
     // removing the row answers its confirm
     expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
     // the same note, read again: the reader may quote other words for it this time
@@ -217,9 +216,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Advion Ant Bait Gel/ }));
-    fireEvent.click(screen.getByRole('button', { name: /Remove/ }));
+    dropProduct('Advion Ant Bait Gel');
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: `${NOTE} Two grams of the Advion gel by the sink.` } });
     request.fill = read([{ ...GEL_FIVE, amount: 2, heard: 'Two grams of the Advion gel' }]);
     await generate('Rewrite');
@@ -313,7 +310,7 @@ describe('report flow, voice fill on: a pest visit that opens with no product (a
   test('Generate reads the note for products first, then writes the report from them', async () => {
     const request = makeRequest();
     await openCleanout(request);
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     await generate();
     const order = request.calls.map((call) => call.path).filter((path) => /voice-facts|voice-fill|generate-report/.test(path)).map((path) => path.split('/').pop());
     expect(order).toEqual(['products', 'voice-facts', 'generate-report']);

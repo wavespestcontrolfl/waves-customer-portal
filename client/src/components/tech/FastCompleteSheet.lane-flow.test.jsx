@@ -11,6 +11,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { pickProduct } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
@@ -92,9 +93,7 @@ async function openSheet(request, service = SERVICE) {
 }
 
 function addProduct(name, amount, how = null) {
-  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-  fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: new RegExp(`^${name}\\b`) }));
+  pickProduct(name);
   const editor = screen.getByRole('group', { name });
   if (how) fireEvent.click(within(within(editor).getByRole('group', { name: 'How' })).getByRole('button', { name: how }));
   fireEvent.change(within(editor).getByLabelText('How much?'), { target: { value: amount } });
@@ -130,7 +129,7 @@ describe('the lane record on the sheet', () => {
     const request = makeRequest();
     await openSheet(request);
     // Never the pest house mix.
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     addProduct('Temprid FX', '1');
     await generate();
     expect(request.bodies('/lane-facts')).toEqual([{ note: NOTE }]);
@@ -584,7 +583,7 @@ describe('the visit the tech tapped', () => {
     const visit = { ...VISIT, serviceType: 'Mud Dauber Removal', serviceKey: 'mud_dauber_removal', isCallback: true };
     const request = makeRequest({ visit, lane: 'mud_dauber_removal' });
     await openSheet(request, { ...SERVICE, serviceType: 'Mud Dauber Removal', laneKey: 'mud_dauber_removal' });
-    expect(screen.getByText('None selected')).toBeTruthy();
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     expect(screen.queryByText(/Taurus SC/)).toBeNull();
   });
 });

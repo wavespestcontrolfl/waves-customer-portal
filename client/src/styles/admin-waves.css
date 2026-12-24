@@ -789,12 +789,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
     border-color: var(--tech-selected-border);
     color: var(--tech-selected-fg);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action.tech-visit-product--stock {
-    background-color: var(--tech-warn-bg);
-    border-color: var(--tech-warn-line);
-    color: var(--tech-warn-text);
-  }
-
   /* Rodent Inspection Mode in Waves Admin V2: preserves low-glare obsidian
      surfaces with tinted Ocean selection and Gold primary CTA in both themes. */
   .admin-shell-v2.tech-visit-surface.tech-visit-surface--dark, .admin-shell-v2 .tech-visit-surface.tech-visit-surface--dark, html.admin-app[data-admin-theme="dark"] .admin-shell-v2.tech-visit-surface.tech-visit-surface--dark, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .tech-visit-surface.tech-visit-surface--dark, .admin-shell-v2.tech-visit-surface.tech-visit-surface--dark .tech-wrapup, html.admin-app[data-admin-theme="dark"] .admin-shell-v2.tech-visit-surface.tech-visit-surface--dark .tech-wrapup {

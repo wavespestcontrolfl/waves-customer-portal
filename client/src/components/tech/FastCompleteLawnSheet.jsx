@@ -103,7 +103,6 @@
 // is handed to the parent once through `onFullForm`; the sheet shows a Full
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
-import { ProductPhotoById } from '../ProductPhoto';
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -134,7 +133,7 @@ import { LAWN_DEFAULT_AREAS, recordedLawnArea } from '../../lib/lawn-completion'
 import { normalizeApplicationMethod } from '@application-method';
 import { defaultApplicationMethodForLine, isPerBasisUnit, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
-  UNIT_CHOICES, amountText, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
+  UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
 } from '../../lib/fast-complete-products';
 import { isMlUnit, submittedAmount } from '../../lib/measure-units';
 import {
@@ -2857,7 +2856,6 @@ function SpotAreaControl({ value, locked, onChange }) {
 // A product: its name, how it goes down (the method chips, and the area it will
 // submit when the method needs one), the amount, and Remove.
 function ProductEditor({ row, methods, lawnSqft, locked, quickAmounts, onChange, onRemove, children = null }) {
-  const nameId = useId();
   // The area this row will submit, named for what it is: "whole lawn" only when it
   // is the whole-lawn figure; a planned product's own smaller (or unchecked) area
   // is "planned area". Only a method that needs square feet shows one.
@@ -2865,19 +2863,14 @@ function ProductEditor({ row, methods, lawnSqft, locked, quickAmounts, onChange,
   const areaText = area ? `${area === lawnSqft ? 'Whole lawn' : 'Planned area'}, ${area.toLocaleString('en-US')} sq ft` : null;
   const amountBlock = (
     <>
-      <AmountRow row={row} rate={NO_RATE} quickAmounts={quickAmounts} onChange={onChange} />
+      <AmountRow inLine row={row} rate={NO_RATE} quickAmounts={quickAmounts} onChange={onChange} />
       {/* A weed-mix row is measured in gallons on its card; any other spot row asks for its own, here, after the amount. */}
       {row.spotRule && !row.weedGroup && !row.spotExempt && <SpotAreaControl value={row.spotSqft} locked={locked} onChange={(value) => onChange({ spotSqft: value })} />}
       {row.derivedNote && <p className="tech-visit-muted">{row.derivedNote}</p>}
     </>
   );
   return (
-    <div role="group" aria-labelledby={nameId} className="tech-product-editor">
-      <div className="tech-product-editor-head">
-        <ProductPhotoById productId={row.productId} size={44} />
-        <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
-        <span className="tech-visit-muted">{[categoryLabel(row.product), row.fromProtocol ? 'from the protocol' : row.added ? 'added by you' : 'planned'].filter(Boolean).join(' · ')}</span>
-      </div>
+    <div className="tech-product-editor">
       <MethodSection row={row} methods={fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method])} locked={locked} onChange={onChange} layout="select" />
       {/* Spot rules: the amount used comes first, right under How; the area is optional. */}
       {row.spotRule && amountBlock}

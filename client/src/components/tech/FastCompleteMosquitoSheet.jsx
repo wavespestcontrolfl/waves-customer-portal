@@ -10,13 +10,12 @@
 // server rule still runs. The mosquito level is not asked, and what is read from
 // the note (lib/mosquito-short-form.js) is not shown (both owner 2026-12-23).
 import React, { useCallback, useId, useMemo, useState } from 'react';
-import { amountText, categoryLabel, productUnits } from '../../lib/fast-complete-products';
+import { amountText, productUnits } from '../../lib/fast-complete-products';
 import { MOSQUITO_SHORT_FORM, WATER_CHOICES, isCounted, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, tankGallons } from '../../lib/mosquito-short-form';
 import { AmountEntry, OtherProductButton, useProductPicker } from './FastCompleteParts';
 import ProductList, { useOpenProduct } from './ProductList';
 import ProductsHead from './ProductsHead';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
-import { ProductPhotoById } from '../ProductPhoto';
 import { Button, Input } from '../ui';
 
 const WORK = 'mosquito visit';
@@ -134,15 +133,9 @@ function AmountBox({ label, mode, value, locked, onChange }) {
 }
 
 function OtherProduct({ row, locked, onChange, onRemove }) {
-  const nameId = useId();
   const amountId = useId();
   return (
-    <div role="group" aria-labelledby={nameId} className="tech-product-editor">
-      <div className="tech-product-editor-head">
-        <ProductPhotoById productId={row.productId} size={44} />
-        <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
-        <span className="tech-visit-muted">{categoryLabel(row.product)}</span>
-      </div>
+    <div className="tech-product-editor">
       <AmountEntry id={amountId} row={row} locked={locked} onChange={onChange} />
       <div className="tech-product-editor-actions">
         <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>

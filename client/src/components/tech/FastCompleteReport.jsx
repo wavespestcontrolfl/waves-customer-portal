@@ -8,9 +8,7 @@
 // FastCompleteSheet.jsx composes them with the products and the /complete
 // submit it shares with the re-service sheet.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import {
-  PROMISE_MARKS, STILL_LEFT_MAX, currentMark, promiseSourceLabel, toggledMarks,
-} from '../schedule/PromiseCheck';
+import { promiseSourceLabel } from '../schedule/PromiseCheck';
 import TapBar from './TapBar';
 import { Chip, ChoiceSection } from './FastCompleteParts';
 import { blogPostPath, useBlogPostSearch } from '../schedule/BlogPostPicker';
@@ -251,7 +249,7 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
 }
 
 export function TechNoteBoxPhotos({
-  serviceId, request, photos, disabled, readFailed, onAdd, onUpdate, onChanged, onRetry, onHold,
+  serviceId, request, photos, disabled, readFailed, onUpdate, onChanged, onRetry, onHold,
   captionPresets = [], inlineCaptions,
 }) {
   const [describing, setDescribing] = useState(false);
@@ -286,10 +284,11 @@ export function TechNoteBoxPhotos({
   };
   return (
     <>
-      <NoteBoxPhotos
-        photos={photos} max={10} addInNote inlineCaptions={Boolean(inlineCaptions)} disabled={globalBusy || !!removing}
+      {/* The note's own plus adds photos, so with none yet there is nothing to show. */}
+      {photos.length > 0 && <NoteBoxPhotos
+        photos={photos} max={10} inlineCaptions={Boolean(inlineCaptions)} disabled={globalBusy || !!removing}
         savingKeys={inlineCaptions ? savingCounts : null} palette={NOTE_PHOTO_PALETTE}
-        dictationServiceId={serviceId} addLockedWhileEditing onAdd={onAdd} onEditingChange={setDescribing}
+        dictationServiceId={serviceId} onEditingChange={setDescribing}
         onDescribeWithAi={aiDraft.onDescribeWithAi} describing={aiDraft.describing} describeError={aiDraft.describeError}
         captionPresets={captionPresets}
         onCaption={(index, caption) => {
@@ -301,7 +300,7 @@ export function TechNoteBoxPhotos({
           )));
         }}
         onRemove={(index) => { setError(''); setRemoving(photos[index] || null); }}
-      />
+      />}
       <TechNoteBoxPhotoFooter
         readFailed={readFailed}
         removing={removing}

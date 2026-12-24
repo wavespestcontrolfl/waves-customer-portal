@@ -7,6 +7,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { amountBox, openLine } from './productLinesTestKit';
 import FastCompleteLawnSheet from './FastCompleteLawnSheet';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
@@ -344,7 +345,7 @@ describe('the rooted tick', () => {
       await tickIt();
       expect(heldGroup()).toBeNull();
       expect(bagRow()).toHaveLength(1);
-      expect(within(bagRow()[0]).getByRole('spinbutton').value).toBe('12.5');
+      expect(within(openLine('Test 24-0-11 Bag')).getByRole('spinbutton').value).toBe('12.5');
       await analyzeAndComplete();
       expect(completeCalls()[0].body.products.map((p) => p.productId)).toEqual([P_NUTRA, P_BAG24]);
     });
@@ -434,8 +435,7 @@ describe('the rooted tick', () => {
       await openSheet(context({ ...DAY31, lines: { [P_BAG24]: HELD_BAG } }), context(NOW_HELD, { items: [item(P_BAG24, 'Test 24-0-11 Bag', { amount: 9 }), item(P_NUTRA, 'Test Nutra Mix', { applicationMethod: 'broadcast_spray', amountUnit: 'fl_oz', amount: 30 })] }));
       await tickIt();
       expect(within(heldGroup()).getByText('Test Nutra Mix')).toBeTruthy();
-      const bag = screen.getAllByRole('group', { name: 'Test 24-0-11 Bag' }).filter((el) => !el.classList.contains('tech-sod-held'));
-      expect(within(bag[0]).getByRole('spinbutton').value).toBe('9');
+      expect(amountBox('Test 24-0-11 Bag').value).toBe('9');
       await analyzeAndComplete();
       expect(rowNames()).toEqual([P_BAG24]);
     });
@@ -529,7 +529,7 @@ describe('the rooted tick', () => {
 
     test('a row the technician changed himself stays as he left it', async () => {
       await openSheet(context({ ...DAY31, lines: { [P_BAG24]: HELD_BAG } }), context(AFTER, { items: [item(P_BAG24, 'Test 24-0-11 Bag')] }));
-      const nutra = () => screen.getAllByRole('group', { name: 'Test Nutra Mix' })[0];
+      const nutra = () => openLine('Test Nutra Mix');
       fireEvent.change(within(nutra()).getByRole('spinbutton'), { target: { value: '22' } });
       await tickIt();
       expect(within(nutra()).getByRole('spinbutton').value).toBe('22');
@@ -609,7 +609,7 @@ describe('the October bag swap and the all-held message', () => {
 
     test('Complete is enabled with zero rows, and the record carries the server\'s sentence after the technician\'s own note', async () => {
       await openSheet(context(FLAGGED, onlyBag));
-      fireEvent.change(screen.getByPlaceholderText('What you treated, where, and what you saw'), { target: { value: 'Gate was locked.' } });
+      fireEvent.change(screen.getByPlaceholderText('What you treated and saw'), { target: { value: 'Gate was locked.' } });
       await analyzeAndComplete();
       const body = completeCalls()[0].body;
       expect(body.products).toEqual([]);

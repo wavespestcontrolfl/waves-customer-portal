@@ -7,7 +7,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 vi.mock('../../lib/service-photo-recovery', async (original) => ({
   ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
 }));
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { dropProduct, openLine } from './productLinesTestKit';
 import FastCompleteMosquitoSheet from './FastCompleteMosquitoSheet';
 import { forgetProductPhotos } from '../../lib/productPhotos';
 import activityIndicators from '../../../../server/services/service-report/activity-indicators.js';
@@ -49,7 +50,6 @@ const finish = async () => { expect(footer().disabled).toBe(false); fireEvent.cl
 
 test('a plan visit needs only the standing water answer; amounts come from the yard and nothing read is shown', async () => {
   const { body } = await open();
-  expect(page()).toContain('From the property: 6,500 sq ft of yard, 4.3 gallons');
   expect(page()).toContain('4.7 fl oz');
   expect(page()).toContain('Any standing water?');
   expect(footer().disabled).toBe(true);
@@ -70,11 +70,12 @@ test('a one-time spray with a changed amount and a dunk sends a typed record the
   tap(/Summit Mosquito Dunk/);
   expect(page()).toContain('You used a dunk, but standing water says None found.');
   tap('Found it, couldn’t dump it');
-  tap('Used a different amount');
+  tap(/^Suspend Polyzone/);
   type('Gallons sprayed', '');
   expect(page()).toContain('How many gallons did you spray?');
   type('Gallons sprayed', '2');
   expect(page()).not.toContain('From the property');
+  tap(/^Summit Mosquito Dunk/);
   type('Dunks', '0');
   expect(page()).toContain('How many dunks did you use?');
   type('Dunks', '2');
@@ -89,9 +90,9 @@ test('with no size the tech types the gallons; a visit with no spray needs none'
   const { body } = await open({ yardSqft: null });
   tap('None found');
   expect(page()).toContain('How many gallons did you spray?');
-  expect(screen.getByLabelText('Gallons sprayed').value).toBe('');
-  tap(/Suspend Polyzone/);
-  tap(/Tekko Pro/);
+  expect(within(openLine('Suspend Polyzone')).getByLabelText('Gallons sprayed').value).toBe('');
+  dropProduct('Suspend Polyzone');
+  dropProduct('Tekko Pro IGR');
   await finish();
   expect(body()).toMatchObject({ products: [], protocolActionsCompleted: ['Inspection and source assessment only'] });
 });

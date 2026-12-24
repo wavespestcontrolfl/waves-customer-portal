@@ -14,7 +14,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import useModalFocus from '../../hooks/useModalFocus';
 import { Button, SearchInput, cn } from '../ui';
 import {
-  byName, categoryLabel, isOutOfStock, lawnProductGroup, productGroup, rankProducts, usualAmountText,
+  byName, categoryLabel, lawnProductGroup, productGroup, rankProducts, usualAmountText,
 } from '../../lib/fast-complete-products';
 import { ProductPhotoById } from '../ProductPhoto';
 
@@ -76,7 +76,6 @@ function ProductOption({ product, common, onSheet, onPick, waitingNote = null })
         {' '}
         <span className="tech-product-option-detail">{onSheet ? 'Already on the sheet' : waiting ? waitingNote : optionDetail(product, common)}</span>
       </span>
-      {!onSheet && !waiting && isOutOfStock(product) && <span className="tech-product-pill"><WarningIcon />0 in stock</span>}
       {onSheet && <CheckIcon />}
     </Button>
   );

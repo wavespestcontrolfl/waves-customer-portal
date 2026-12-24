@@ -18,9 +18,8 @@
 // Context, visit identity and the catalog come from GET
 // /admin/dispatch/:id/termite-treatment/fast-context. The sheet itself is shared
 // with the termite inspection (FastCompleteTermiteParts.jsx).
-import { ProductPhotoById } from '../ProductPhoto';
 import React, { useCallback, useId, useMemo, useState } from 'react';
-import { amountText, categoryLabel, productUnits } from '../../lib/fast-complete-products';
+import { amountText, productUnits } from '../../lib/fast-complete-products';
 import {
   FOUNDATIONS, PROTOCOL_PRODUCTS, SOIL_MIXES, TERMITE_FINDINGS_TYPE, WORK_CHOICES, epaOf, hasSoilMixes, isSoilRun, labelGallons, readTermiteNote,
   rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, trenchSize, withSoilMix,
@@ -230,17 +229,11 @@ function recordLine(row) {
 }
 
 function ProductEditor({ row, soilMixes, locked, onChange, onRemove }) {
-  const nameId = useId();
   const amountId = useId();
   const mix = row.info.kind === 'mix';
   const line = recordLine(row);
   return (
-    <div role="group" aria-labelledby={nameId} className="tech-product-editor">
-      <div className="tech-product-editor-head">
-        <ProductPhotoById productId={row.productId} size={44} />
-        <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
-        <span className="tech-visit-muted">{categoryLabel(row.product)}</span>
-      </div>
+    <div className="tech-product-editor">
       {mix ? (
         <NumberBox label="Gallons of mix" value={row.gallons} locked={locked} onChange={(gallons) => onChange({ gallons })} />
       ) : (

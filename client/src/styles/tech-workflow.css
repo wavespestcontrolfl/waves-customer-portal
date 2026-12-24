@@ -379,8 +379,6 @@
 .ui-action.tech-visit-action.tech-visit-product--added { background: var(--tech-selected-bg); border-color: var(--tech-selected-border); color: var(--tech-selected-fg); }
 .ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-card); color: var(--tech-text); border-color: var(--tech-focus); box-shadow: inset 0 0 0 1px var(--tech-focus); }
 /* A tracked stock at zero: /complete would refuse the whole visit. */
-.ui-action.tech-visit-action.tech-visit-product--stock { flex-direction: column; gap: 2px; border-color: var(--tech-warn-line); background: var(--tech-warn-bg); color: var(--tech-warn-text); }
-.tech-visit-stock-flag { display: inline-flex; align-items: center; gap: 4px; color: var(--tech-warn-text); font-size: 14px; font-weight: 500; }
 .tech-product-other { position: relative; margin-top: 8px; }
 
 /* An added product's editor, under the product grid. */
@@ -443,7 +441,6 @@
 .tech-product-option-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .tech-product-option-name { font-size: 14px; font-weight: 500; line-height: 1.25; overflow-wrap: anywhere; }
 .tech-product-option-detail { color: var(--tech-muted); font-size: 14px; font-weight: 400; }
-.tech-product-pill { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 0.5px solid var(--tech-warn-line); border-radius: 3px; background: var(--tech-warn-bg); color: var(--tech-warn-text); font-size: 14px; font-weight: 500; line-height: 1.3; }
 .tech-product-picker-foot { flex-shrink: 0; padding: 8px 18px 10px; border-top: 0.5px solid var(--tech-border); background: var(--tech-bg); }
 
 /* Fast Complete's footer stacks the reason above full-width actions (the
@@ -1051,6 +1048,9 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 /* The line above already names the product. */
 .tech-product-line-editor .tech-product-editor { padding: 0; border: 0; background: none; box-shadow: none; }
 .tech-product-line-editor .tech-product-editor-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* Holds the focus after a product is removed; nothing to press, so no ring. */
+.tech-focus-target:focus { outline: none; }
+.tech-product-line-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .tech-product-line-editor { display: grid; gap: 4px; justify-items: start; padding: 0 0 6px; }
 .tech-product-line-editor > :first-child { width: 100%; min-width: 0; }
 .tech-product-lines .ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-selected-bg); color: var(--tech-selected-text); }

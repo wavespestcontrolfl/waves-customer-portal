@@ -175,7 +175,6 @@ export default function NoteBoxPhotos({
   photos, max, disabled, savingKeys,
   palette,
   dictationServiceId,
-  addLockedWhileEditing = false,
   inlineCaptions,
   onAdd,
   onRemove,
@@ -190,7 +189,6 @@ export default function NoteBoxPhotos({
   onSummary,
   onAddSummaryToNotes,
   captionPresets = [],
-  addInNote = false,
 }) {
   // The open description: which photo, and a session count that remounts
   // its editor (and the editor's own mic) for every photo opened.
@@ -234,8 +232,6 @@ export default function NoteBoxPhotos({
     opacity: disabled ? 0.5 : 1,
   };
 
-  // `addInNote`: the note's own plus adds photos, so with none yet there is nothing to show.
-  if (addInNote && !photos.length && !describeError && !summary) return null;
   return (
     <div style={{ display: 'grid', gap: 10, padding: '10px 12px 12px', borderTop: `1px solid ${palette.border}` }}>
       <PhotoListGrid
@@ -275,10 +271,9 @@ export default function NoteBoxPhotos({
         disabled={disabled}
         editing={editing != null}
         inlineCaptions={inlineCaptions}
-        addLocked={addLockedWhileEditing && editing != null}
         button={button}
         palette={palette}
-        onAdd={addInNote ? null : onAdd}
+        onAdd={onAdd}
         onDescribeWithAi={onDescribeWithAi}
         describing={describing}
       />
@@ -532,11 +527,11 @@ function PhotoSummary({ summary, label, disabled, palette, button, onSummary, on
   );
 }
 
-// The notes box's photo actions: Add photo (up to the visit's limit),
+// The notes box's photo actions: Add photo (up to the visit's limit; none without `onAdd`),
 // "Describe with AI" once there are photos, and the tap-to-describe hint.
-function PhotoActions({ count, max, disabled, editing, inlineCaptions, addLocked, button, palette, onAdd, onDescribeWithAi, describing }) {
+function PhotoActions({ count, max, disabled, editing, inlineCaptions, button, palette, onAdd, onDescribeWithAi, describing }) {
   const limited = Number.isFinite(max);
-  const addOff = disabled || addLocked || (limited && count >= max);
+  const addOff = disabled || (limited && count >= max);
   const describeOff = disabled || describing;
   const hint = photoActionHint(count, editing, inlineCaptions);
   return (

@@ -24,7 +24,12 @@ export default function WeedMixCard({ rows, notes = [], locked, onChange, onRemo
       </GallonsPicker>
       {notes.map((note) => <p key={note} className="tech-visit-muted" role="status">{note}</p>)}
       {children}
-      {(mixOpen || mustType) && editors}
+      {(mixOpen || mustType) && rows.map((row, index) => (
+        <div key={row.productId} role="group" aria-label={row.name}>
+          <h4 className="tech-product-editor-name">{row.name}</h4>
+          {editors[index]}
+        </div>
+      ))}
       <div className="tech-product-editor-actions">
         <Button type="button" variant="secondary" className="tech-visit-action" aria-expanded={!!(mixOpen || mustType)} disabled={locked} onClick={() => onChange({ mixOpen: !mixOpen })}>Different mix</Button>
         <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>

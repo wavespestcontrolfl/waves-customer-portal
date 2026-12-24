@@ -7,6 +7,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { pickProduct } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 import { keepExtrasOpen } from './openExtrasInTests';
 
@@ -185,13 +186,13 @@ describe('the recurring pest visit with the Wrap-up on', () => {
     const request = makeRequest({ nextVisit: { id: 'svc-2', date: '2026-11-05', serviceType: 'Quarterly Pest Control' } });
     await openSheet(request);
     await expandWrapUp();
-    fireEvent.click(await screen.findByRole('checkbox', { name: /Include payment link in the text/ }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Include payment link' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'customer_requested' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Needs adjustment?' }));
     fireEvent.change(screen.getByLabelText('Next visit adjustment note'), { target: { value: 'Gate code changed' } });
     await generate();
     await expandWrapUp();
-    expect(screen.getByRole('checkbox', { name: /Include payment link in the text/ }).checked).toBe(false);
+    expect(screen.getByRole('checkbox', { name: 'Include payment link' }).checked).toBe(false);
     expect(screen.getByLabelText('Review request timing').value).toBe('customer_requested');
     expect(screen.getByLabelText('Next visit adjustment note').value).toBe('Gate code changed');
     const body = await send(request);
@@ -208,7 +209,7 @@ describe('the recurring pest visit with the Wrap-up on', () => {
     await expandWrapUp();
     fireEvent.change(await screen.findByLabelText('Adjust time on site (minutes)'), { target: { value: '40' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Increase Exterior (dry-down) by 5 minutes' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: /Include payment link in the text/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Include payment link' }));
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'customer_requested' } });
     expect(await screen.findByText('Thu, Nov 5')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Needs adjustment?' })).toBeTruthy();
@@ -293,9 +294,8 @@ describe('a re-service in the report flow (owner 2026-10-10: the review request 
     await generate();
     await expandWrapUp();
     fireEvent.change(screen.getByLabelText('Review request timing'), { target: { value: 'customer_requested' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Send completion text' }));
     const body = await send(request);
-    expect(body).toMatchObject({ sendCompletionSms: false, includePayLink: false, requestReview: true, wrapUpReviewAsk: true, reviewTiming: 'customer_requested', reviewDelayMinutes: 0 });
+    expect(body).toMatchObject({ sendCompletionSms: true, includePayLink: false, requestReview: true, wrapUpReviewAsk: true, reviewTiming: 'customer_requested', reviewDelayMinutes: 0 });
   });
 
   test('review turned off: requestReview false and no marker', async () => {
@@ -333,7 +333,7 @@ describe('while the review send time is being re-checked', () => {
   test('the form, Complete, Close and Esc are inert, a second tap does nothing, and nothing is posted until the answer lands', async () => {
     const onClose = vi.fn();
     const request = await startHeldComplete({ onClose });
-    expect(screen.getByRole('checkbox', { name: 'Send completion text' }).matches(':disabled')).toBe(true);
+    expect(screen.getByRole('checkbox', { name: 'Send review request' }).matches(':disabled')).toBe(true);
     expect(screen.getByRole('button', { name: 'Back' }).disabled).toBe(true);
     const complete = document.querySelector('.tech-visit-footer .tech-visit-complete');
     expect(complete.disabled).toBe(true);
@@ -360,9 +360,7 @@ describe('while the review send time is being re-checked', () => {
 describe('the re-entry steppers are asked for with the same spray evidence the full form uses', () => {
   const seedReads = (request) => request.reads(/reentry-defaults/).map((call) => call.path.split('?')[1]);
   function addProduct(name, amount) {
-    if (!screen.queryByRole('button', { name: '+ Other product' })) fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: new RegExp(`^${name}\\b`) }));
+    pickProduct(name);
     fireEvent.change(within(screen.getByRole('group', { name })).getByLabelText('How much?'), { target: { value: amount } });
   }
 

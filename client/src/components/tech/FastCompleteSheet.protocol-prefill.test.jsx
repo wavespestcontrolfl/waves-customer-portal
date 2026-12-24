@@ -2,6 +2,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { amountBox, openLine, rateBox, unitBox } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
@@ -85,17 +86,19 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    const polyInput = await screen.findByLabelText('Suspend Polyzone');
+    const polyInput = await screen.findByRole('group', { name: 'Suspend Polyzone' }).then(() => amountBox('Suspend Polyzone'));
     expect(polyInput.value).toBe('');
-    expect(screen.getByLabelText('Tekko Pro IGR').value).toBe('');
+    expect(amountBox('Tekko Pro IGR').value).toBe('');
 
+    openLine('Suspend Polyzone');
     const polyChip = screen.getByRole('button', { name: 'Use 2.2 fl oz · ~2 gal · 3,000 sq ft (Estimated)' });
     fireEvent.click(polyChip);
-    expect(screen.getByLabelText('Suspend Polyzone').value).toBe('2.2');
-    expect(screen.getByLabelText('Unit for Suspend Polyzone').value).toBe('fl_oz');
+    expect(amountBox('Suspend Polyzone').value).toBe('2.2');
+    expect(unitBox('Suspend Polyzone').value).toBe('fl_oz');
 
+    openLine('Tekko Pro IGR');
     fireEvent.click(screen.getByRole('button', { name: 'Use 2 fl oz · ~2 gal · 3,000 sq ft (Estimated)' }));
-    expect(screen.getByLabelText('Tekko Pro IGR').value).toBe('2');
+    expect(amountBox('Tekko Pro IGR').value).toBe('2');
   });
 
   test('Fire Ant (pest v5) seeds Topchoice Granular with blank amount and 1-tap lawn dosage chip', async () => {
@@ -118,38 +121,11 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    const topInput = await screen.findByLabelText('Topchoice Granular Insecticide');
+    const topInput = await screen.findByRole('group', { name: 'Topchoice Granular Insecticide' }).then(() => amountBox('Topchoice Granular Insecticide'));
     expect(topInput.value).toBe('');
     fireEvent.click(screen.getByRole('button', { name: 'Use 10 lb · 2 lb/1k · 5,000 sq ft' }));
-    expect(screen.getByLabelText('Topchoice Granular Insecticide').value).toBe('10');
-    expect(screen.getByLabelText('Unit for Topchoice Granular Insecticide').value).toBe('lb');
-  });
-
-  test('General Pest on an unsized sheet takes the two tanks for its home in one tap, and another size in one more', async () => {
-    const svc = {
-      id: 'svc-gp', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest',
-      reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed',
-    };
-    const request = mockSheetRequest({
-      service: svc,
-      dosageHints: { homeSqft: 3900 },
-    });
-
-    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'This home, 275 ft' }));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.getByLabelText('Taurus SC').value).toBe('1.75');
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
-    expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('1.4');
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.75');
-
-    fireEvent.click(screen.getByRole('button', { name: '400 ft' }));
-    expect(screen.getByLabelText('Taurus SC').value).toBe('3');
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('1.25');
+    expect(amountBox('Topchoice Granular Insecticide').value).toBe('10');
+    expect(unitBox('Topchoice Granular Insecticide').value).toBe('lb');
   });
 
   test('Bee/Wasp shows 1-tap protocol picker pills with blank seeded products', async () => {
@@ -204,8 +180,8 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    await screen.findByLabelText('Atticus Antapex WSG');
-    expect(screen.getByLabelText('Atticus Antapex WSG rate').value).toBe('');
+    await screen.findByRole('group', { name: 'Atticus Antapex WSG' }).then(() => amountBox('Atticus Antapex WSG'));
+    expect(rateBox('Atticus Antapex WSG').value).toBe('');
   });
 
   test('Bait station auto-adds stationBait once on serviced/activity and respects manual removal', async () => {

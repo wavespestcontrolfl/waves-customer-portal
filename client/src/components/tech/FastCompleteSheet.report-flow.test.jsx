@@ -8,6 +8,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { openLine, pickProduct, productLine, rateBox } from './productLinesTestKit';
 import { IDBFactory } from 'fake-indexeddb';
 
 vi.mock('./TechTreatmentZoneModal', () => ({
@@ -105,7 +106,7 @@ const SERVICE = {
 
 async function openSheet(request, service = SERVICE) {
   render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
-  await screen.findByText('1¾ tsp');
+  await screen.findByText('¾ gal · 1¾ tsp');
 }
 
 // The schedule row a phone cached can predate GATE_FAST_COMPLETE_REPORT going
@@ -194,15 +195,15 @@ describe('the visit step', () => {
     expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Activity found' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
-    // One product per line with its amount, under a search box that is always there; the tiles open on Edit.
-    const lineOf = (name) => screen.getByText(name).closest('li').textContent;
-    expect(lineOf('Taurus SC')).toBe('Taurus SC1¾ tsp');
-    expect(lineOf('LESCO Crosscheck Plus')).toBe('LESCO Crosscheck Plus1.25 fl oz');
+    // One product per line with its amount, under a search box that is always there; a tap opens its gallons.
     expect(screen.getByLabelText('Search products')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.getByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
-    expect(screen.queryByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /^LESCO Crosscheck Plus — .+ gal · 1.25 fl oz$/ })).toBeTruthy();
+    const taurus = screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 1¾ tsp' });
+    expect(taurus.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(taurus);
+    expect(within(productLine('Taurus SC')).getByRole('group', { name: 'Gallons sprayed' })).toBeTruthy();
+    fireEvent.click(taurus);
+    expect(screen.queryByRole('group', { name: 'Gallons sprayed' })).toBeNull();
   });
 
   test('a product tapped in the folded section\'s search opens on its amount', async () => {
@@ -234,7 +235,7 @@ describe('the visit step', () => {
     const request = makeRequest({ service: { ...REGULAR, serviceType: 'Initial Pest Cleanout', serviceKey: 'pest_initial_cleanout' } });
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Initial Pest Cleanout' }} request={request} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: 'Generate AI report' });
-    expect(screen.queryByText('1¾ tsp')).toBeNull();
+    expect(screen.queryByText('¾ gal · 1¾ tsp')).toBeNull();
     expect(screen.queryByText(/LESCO Crosscheck/)).toBeNull();
   });
 
@@ -297,16 +298,14 @@ describe('the visit step', () => {
 
   // Owner 2026-10-20, "dont block": the context says /complete takes this visit's stock
   // below zero, so nothing holds, a line names each product at 0, and the office gets the alert (server side).
-  test('stockAdvisory: a stock at zero holds nothing, the line shows on both steps, and the visit goes out', async () => {
+  test('stockAdvisory: a stock at zero holds nothing and says nothing, and the visit goes out', async () => {
     const products = () => CATALOG.map((p) => (p.id === 'taurus' ? { ...p, inventory_unit: 'fl_oz', inventory_on_hand: '0.0000' } : p));
     const request = makeRequest({ products, context: { stockAdvisory: true } });
     await openSheet(request);
-    const line = 'Taurus SC shows 0 in stock. You can still send. The office will restock it.';
-    expect(screen.getByText(line)).toBeTruthy();
-    expect(screen.queryByText(/Update inventory or remove it/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Check stock' })).toBeTruthy();
+    expect(screen.queryByText(/in stock/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check stock' })).toBeNull();
     await generate();
-    expect(screen.getByText(line)).toBeTruthy();
+    expect(screen.queryByText(/in stock/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')).toHaveLength(1);
@@ -411,7 +410,7 @@ describe('generate and read', () => {
   test('a report the writer could not write offers the Full form, so an outage leaves a way to complete', async () => {
     const onFullForm = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={makeRequest({ report: Object.assign(new Error('Writer is busy.'), { status: 503 }) })} onClose={() => {}} onCompleted={() => {}} onFullForm={onFullForm} />);
-    await screen.findByText('1¾ tsp');
+    await screen.findByText('¾ gal · 1¾ tsp');
     expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
@@ -517,9 +516,8 @@ describe('generate and read', () => {
       trace: { enabled: true, treatmentZone: { linear_ft: 150, capture_mode: 'perimeter' } },
     });
     await openSheet(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.change(screen.getByLabelText('Taurus SC rate'), { target: { value: '0.5' } });
+    openLine('Taurus SC', { mix: true });
+    fireEvent.change(rateBox('Taurus SC'), { target: { value: '0.5' } });
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
@@ -533,9 +531,8 @@ describe('generate and read', () => {
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.getByRole('button', { name: 'Back to the report' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.change(screen.getByLabelText('Taurus SC rate'), { target: { value: '0.5' } });
+    openLine('Taurus SC', { mix: true });
+    fireEvent.change(rateBox('Taurus SC'), { target: { value: '0.5' } });
     expect(screen.getByRole('button', { name: 'Rewrite' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Back to the report' })).toBeNull();
   });
@@ -719,7 +716,6 @@ describe('generate and read', () => {
     );
     expect(await screen.findByText('Ghost Ants in Sarasota Kitchens')).toBeTruthy();
     expect(screen.queryByText('Paired from tip')).toBeNull();
-    expect(within(screen.getByRole('region', { name: 'Blog post' })).getByText('1 picked')).toBeTruthy();
     unmount();
 
     // Undo preserves saved blogPostId immediately even if the blog lookup fails
@@ -854,9 +850,8 @@ describe('the swept eaves and webs, read from the note', () => {
     const cleanout = { ...REGULAR, serviceType: 'Pest Initial Cleanout', serviceKey: 'pest_initial_cleanout' };
     const request = makeRequest({ service: cleanout, products, facts: SWEPT_FACTS });
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Pest Initial Cleanout' }} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: /^TriTek\b/ }));
+    await screen.findByLabelText('Search products');
+    pickProduct(/^TriTek\b/);
     fireEvent.change(within(screen.getByRole('group', { name: 'TriTek' })).getByLabelText('How much?'), { target: { value: '1' } });
     expect(sweepBox()).toBeNull();
     await generate();
@@ -948,32 +943,16 @@ describe('complete and send', () => {
     expect(screen.getByText('No phone on file, so no text or app message went out. The report is in the customer’s portal.')).toBeTruthy();
   });
 
-  test('a promise marked Done shows as closed only when the server closed it', async () => {
-    const OPEN = [
-      { id: 'p-1', description: 'Check under the dishwasher', source: 'call', madeAt: '2026-09-29T15:00:00.000Z', version: 'v1' },
-      { id: 'p-2', description: 'Look at the garage door seal', source: 'text', madeAt: '2026-09-29T15:00:00.000Z', version: 'v1' },
-    ];
-    let completed = false;
-    // After the completion the open list no longer has p-1 (closed); p-2's
-    // mark did not hold (reworded meanwhile), so it is still open.
-    const promises = () => (completed ? { available: true, promises: [OPEN[1]], total: 1 } : { available: true, promises: OPEN, total: 2 });
-    const request = makeRequest({ promises, complete: [{ success: true, completionSmsStatus: 'sent' }] });
-    const original = request.getMockImplementation();
-    request.mockImplementation(async (path, options) => {
-      if (path.endsWith('/complete')) completed = true;
-      return original(path, options);
-    });
+  test('an open promise is a reminder: nothing to tap, and the completion says nothing about it', async () => {
+    const promises = { available: true, promises: [{ id: 'p-1', description: 'Check under the dishwasher', source: 'call', madeAt: '2026-09-29T15:00:00.000Z', version: 'v1' }], total: 1 };
+    const request = makeRequest({ promises: () => promises });
     await openSheet(request);
-    for (const description of ['Check under the dishwasher', 'Look at the garage door seal']) {
-      const group = await screen.findByRole('group', { name: `Mark: ${description}` });
-      fireEvent.click(within(group).getByRole('button', { name: 'Done' }));
-    }
+    const reminder = (await screen.findByText(/Check under the dishwasher/)).closest('section, li, div');
+    expect(within(reminder).queryByRole('button')).toBeNull();
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
-    expect(await screen.findByText('Off the customer’s open list: Check under the dishwasher')).toBeTruthy();
-    expect(screen.getByText('Still open: Look at the garage door seal. The office will settle it.')).toBeTruthy();
-    const reread = request.calls.map((call) => call.path).filter((path) => path.includes('/promises?include='));
-    expect(reread).toEqual(['/admin/dispatch/svc-1/promises?include=p-1%2Cp-2']);
+    await screen.findByTestId('fast-complete-sent');
+    expect(request.bodies('/complete')[0]).not.toHaveProperty('promiseMarks');
   });
 
   test('one place heard goes on each product, as the full form fills it', async () => {
@@ -1243,10 +1222,7 @@ describe('complete and send', () => {
   test('a product set to Perimeter spray by hand gets the optional trace step even when the note says spots', async () => {
     const products = [...CATALOG, { id: 'gentrol', name: 'Gentrol IGR', category: 'Insecticide' }];
     await openSheet(makeRequest({ products }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    const picker = screen.getByRole('dialog', { name: 'Add a product' });
-    fireEvent.click(within(picker).getByRole('button', { name: /^Gentrol IGR\b/ }));
+    pickProduct(/^Gentrol IGR\b/);
     const editor = screen.getByRole('group', { name: 'Gentrol IGR' });
     fireEvent.click(within(within(editor).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.change(within(editor).getByLabelText('How much?'), { target: { value: '1' } });
@@ -1280,9 +1256,7 @@ describe('complete and send', () => {
       trace: { enabled: true, treatmentZone: { linear_ft: 150, capture_mode: 'perimeter' } },
     });
     await openSheet(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: /^Gentrol IGR\b/ }));
+    pickProduct(/^Gentrol IGR\b/);
     const editor = screen.getByRole('group', { name: 'Gentrol IGR' });
     fireEvent.click(within(within(editor).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Spot treatment' }));
     fireEvent.change(within(editor).getByLabelText('How much?'), { target: { value: '1' } });
@@ -1421,7 +1395,7 @@ describe('complete and send', () => {
     test('a Go back that cannot discard the saved attempt says so on the heads-up (pre-push P1 on 5f95bc558d)', async () => {
       const request = makeRequest({ complete: [conflict('report_rules_review', 'Refused words: "safe"'), { success: true }] });
       render(<FastCompleteSheet service={SERVICE} operatorId="tech-a" request={request} onClose={() => {}} onCompleted={() => {}} />);
-      await screen.findByText('1¾ tsp');
+      await screen.findByText('¾ gal · 1¾ tsp');
       await generate();
       fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
       const back = await screen.findByRole('button', { name: 'Go back' });
@@ -1458,7 +1432,6 @@ describe('the Waves blog post', () => {
     if (editExtras) fireEvent.click(editExtras);
     fireEvent.change(await screen.findByLabelText('Search the Waves blog'), { target: { value: 'ghost ants' } });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(POST.title) }));
-    expect(screen.getByText('1 picked')).toBeTruthy();
     expect(request.calls.some((call) => call.path.endsWith('/blog-posts?q=ghost%20ants'))).toBe(true);
     await generate();
     expect(screen.getByText(`At the bottom, from the Waves blog: ${POST.title}`)).toBeTruthy();
@@ -1672,7 +1645,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     // The manager adds a photo; the read after it fails.
     staged.stored.push({ id: 'ph-3', url: PIXEL, caption: 'Kitchen counter' });
     online = false;
-    fireEvent.click(screen.getByRole('button', { name: /^Add photo/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add a photo' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Done with photos' }));
     expect(await screen.findByText('Couldn’t read the visit’s photos. Check the connection.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to the report' }));
@@ -1732,7 +1705,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
     const staged = stagedPhotos();
     await openSheet(makeRequest({ photos: staged.photos, photoChange: staged.photoChange }), NOTE_BOX);
     await screen.findByText('Counter edge');
-    const addPhoto = () => screen.getByRole('button', { name: /^Add photo/ });
+    const addPhoto = () => screen.getByRole('button', { name: 'Add a photo' });
     expect(addPhoto().disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Describe photo 1' }));
     expect(addPhoto().disabled).toBe(true);
@@ -1743,10 +1716,9 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
   test('the product picker waits while a description is open, and a plain visit shows no Full form (codex local r3 on #5624)', async () => {
     const staged = stagedPhotos();
     render(<FastCompleteSheet service={NOTE_BOX} request={makeRequest({ photos: staged.photos, photoChange: staged.photoChange })} onClose={() => {}} onCompleted={() => {}} onFullForm={() => {}} />);
-    await screen.findByText('1¾ tsp');
+    await screen.findByText('¾ gal · 1¾ tsp');
     await screen.findByText('Counter edge');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    const otherProduct = () => screen.getByRole('button', { name: '+ Other product' });
+    const otherProduct = () => screen.getByLabelText('Search products');
     expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
     expect(otherProduct().disabled).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Describe photo 1' }));
@@ -1814,7 +1786,7 @@ describe('a visit already invoiced from the payment flow', () => {
     const onCompleted = vi.fn();
     const request = makeRequest({ complete: [response] });
     render(<FastCompleteSheet service={{ ...SERVICE, checkoutInvoiceId: 'inv-fixture' }} request={request} onClose={() => {}} onCompleted={onCompleted} />);
-    await screen.findByText('1¾ tsp');
+    await screen.findByText('¾ gal · 1¾ tsp');
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');

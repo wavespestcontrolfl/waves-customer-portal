@@ -11,6 +11,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
   ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
 }));
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { dropProduct } from './productLinesTestKit';
 import FastCompleteLawnReserviceSheet from './FastCompleteLawnReserviceSheet';
 
 vi.setConfig({ testTimeout: 30000 });
@@ -75,7 +76,7 @@ function makeRequest({ asks = { enabled: true, lane: 'lawn', window: { from: 'a'
 
 async function openSheet(request, service = FLAGGED) {
   render(<FastCompleteLawnReserviceSheet service={service} request={request} onClose={() => {}} />);
-  await screen.findByRole('heading', { name: 'Products used' });
+  await screen.findByRole('heading', { name: 'Products' });
 }
 const issue = (name) => within(screen.getByRole('heading', { name: 'Treating for' }).closest('section')).getByRole('button', { name });
 // The lawn sheet's own required taps, with Celsius on.
@@ -112,7 +113,7 @@ describe('flag on', () => {
     expect(await screen.findByText('They told us · 3 items')).toBeTruthy();
     // The block sits above the products.
     const block = screen.getByRole('region', { name: 'They told us' });
-    const products = screen.getByRole('heading', { name: 'Products used' }).closest('section');
+    const products = screen.getByRole('heading', { name: 'Products' }).closest('section');
     expect(block.compareDocumentPosition(products) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(card('Request form · Oct 6')).getByText('“Brown patches by the mailbox”')).toBeTruthy();
     // 9:30 PM Eastern on Oct 6 (01:30 UTC on the 7th): the label is the Eastern day.
@@ -210,12 +211,12 @@ describe('flag on', () => {
     tap(within(first).getByRole('group', { name: 'Products used for this item' }), 'Celsius WG');
     expect(completeButton().disabled).toBe(false);
     // Turn the product off again on the sheet.
-    fireEvent.click(within(screen.getByRole('heading', { name: 'Products used' }).closest('section')).getByRole('button', { name: /^Celsius WG/ }));
+    dropProduct('Celsius WG');
     expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeTruthy();
     expect(within(first).getByRole('button', { name: 'Treated' }).disabled).toBe(true);
     expect(screen.getByText(/Select at least one product|Answer each item/)).toBeTruthy();
     // Back on: the old pick is gone, so the item needs a product again.
-    fireEvent.click(within(screen.getByRole('heading', { name: 'Products used' }).closest('section')).getByRole('button', { name: /^Celsius WG/ }));
+    fireEvent.click(within(screen.getByRole('heading', { name: 'Products' }).closest('section')).getByRole('button', { name: /^Celsius WG/ }));
     expect(within(within(first).getByRole('group', { name: 'Products used for this item' })).getByRole('button', { name: 'Celsius WG' }).getAttribute('aria-pressed')).toBe('false');
   });
 
