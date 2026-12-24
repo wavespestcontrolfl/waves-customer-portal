@@ -710,13 +710,17 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         Task { _ = try? await Wearables.shared.handleUrl(url) }
     }
 
-    func startRegistration() async throws {
+    // Answers what to tell him when they were paired before; nil after a new pairing.
+    func startRegistration() async throws -> String? {
         guard isSDKConfigured || configureSDK() else {
             throw NSError(domain: "WavesAdminGlasses", code: 10, userInfo: [NSLocalizedDescriptionKey: "Meta glasses toolkit is not configured in this build."])
         }
         healthMonitor.markGlassesEnrolled()
-        try await Wearables.shared.startRegistration()
-        healthMonitor.refreshLeaveReminder(authorized: isSessionAuthorized)
+        defer { healthMonitor.refreshLeaveReminder(authorized: isSessionAuthorized) }
+        do { try await Wearables.shared.startRegistration() } catch RegistrationError.alreadyRegistered {
+            return isConnected ? "The glasses are paired and connected." : "The glasses are already paired. Take them out of the case and put them on."
+        }
+        return nil
     }
 
     #if DEBUG

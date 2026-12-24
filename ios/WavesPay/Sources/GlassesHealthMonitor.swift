@@ -106,6 +106,8 @@ final class GlassesHealthMonitor {
     var lastKnownBattery: Int? { memory.level }
     var lastKnownBatteryAt: Date? { memory.levelAt }
     var chargePlannedAt: Date? { memory.chargePlannedAt }
+    // False right after a start: the glasses have not answered yet, so nothing is known about them.
+    private var sawGlasses = false
     private(set) var inTruckCase = false
     private(set) var thermalCooldownRequired = false
     private(set) var driveAwayAlarmEnabled = false
@@ -168,7 +170,7 @@ final class GlassesHealthMonitor {
     func evaluate(_ next: GlassesHealthSnapshot, now: Date = Date(), location: CLLocation? = nil, stopLabel: String? = nil, mayAlert: Bool = true) -> [GlassesHealthEvent] {
         let prev = lastSnapshot; lastSnapshot = next
         var evs: [GlassesHealthEvent] = []
-        if next.connected { markGlassesEnrolled() }
+        if next.connected { markGlassesEnrolled(); sawGlasses = true }
         if let b = next.batteryLevel { memory.level = b; memory.levelAt = now }
         if next.connected && next.donState == "donned" && inTruckCase { inTruckCase = false }
         if !prev.connected && next.connected && disconnectedAt != nil {
@@ -269,6 +271,7 @@ final class GlassesHealthMonitor {
         if let planned = memory.chargePlannedAt, planned <= now {
             memory.chargeSentAt = planned; memory.chargePlannedAt = nil; memory.chargeMayAsk = false
         }
+        if authorized, !HandoffLock.shared.isActive, !sawGlasses { return }
         let s = lastSnapshot, center = UNUserNotificationCenter.current()
         let isCharging = s.chargingState == "charging"
         if s.connected, isCharging || s.donState == "donned" {

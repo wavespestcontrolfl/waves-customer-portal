@@ -105,7 +105,11 @@ final class NativeBridge {
             var d = glasses.statusPayload(); d["status"] = "ok"; d["action"] = type; reply(d)
         case "glassesPair":
             Task {
-                do { try await glasses.startRegistration(); reply(["status": "ok", "action": type]) }
+                do {
+                    var answer: [String: Any] = ["status": "ok", "action": type]
+                    answer["message"] = try await glasses.startRegistration()
+                    reply(answer)
+                }
                 catch { reply(["status": "failed", "action": type, "message": error.localizedDescription]) }
             }
         case "glassesAllowNotes":
