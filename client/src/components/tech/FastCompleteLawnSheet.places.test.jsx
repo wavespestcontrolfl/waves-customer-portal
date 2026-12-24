@@ -1275,7 +1275,7 @@ describe('take-all: the card offers only the mapped places, Search maps a new on
     await waitFor(() => expect(pressed(chips())).toEqual([]));
     expect(chipOf(chips(), /^Back/).disabled).toBe(false);
     // The stale card row comes off; the same fungicide is added through Search, the path that may map a new area.
-    fireEvent.click(within(placeGroup('Spot Fungicide')).getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(placeGroup('Spot Fungicide')).getByRole('button', { name: 'Didn’t use' }));
     fireEvent.change(await screen.findByLabelText('Search products'), { target: { value: 'Spot Fungicide' } });
     fireEvent.click(await screen.findByRole('button', { name: /Spot Fungicide/ }));
     const method = within(placeGroup('Spot Fungicide')).getByRole('combobox', { name: /^Method for / });

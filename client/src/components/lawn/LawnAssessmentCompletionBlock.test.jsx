@@ -343,7 +343,7 @@ describe('LawnAssessmentCompletionBlock', () => {
     const thumbBtn = await screen.findByTestId('lawn-baseline-front-thumb');
     expect(thumbBtn.textContent).toContain('Visit 1');
     expect(thumbBtn.querySelector('img')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Add photo for Front' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add today Front photo' }));
     fireEvent.change(screen.getByLabelText('Add turf photos'), { target: { files: [new File(['x'], 'front.jpg', { type: 'image/jpeg' })] } });
     await screen.findByAltText('Today Front');
     expect(screen.getByTestId('lawn-side-by-side-front').textContent).toContain('Today');

@@ -67,7 +67,7 @@ describe('the note', () => {
 
 describe('the record', () => {
   const heard = readMosquitoNote('Sprayed the shrubs and the entryway. Dumped a bucket.');
-  const base = { water: 'dumped', rows: [POLY, TEKKO], gallons: '4.3', dunks: '1', yardSqft: 6500, heard };
+  const base = { rows: [POLY, TEKKO], gallons: '4.3', dunks: '1', yardSqft: 6500, heard };
 
   test('a plan visit records the lane’s own findings, work and places', () => {
     const record = mosquitoRecord({ ...base, typed: false });
@@ -84,7 +84,7 @@ describe('the record', () => {
   });
 
   test('typed gallons record no yard size; a dunk is a larvicide in the water', () => {
-    const { products, protocolActionsCompleted } = mosquitoRecord({ ...base, typed: false, water: 'left', rows: [POLY, DUNK], gallons: '2', gallonsTyped: true, yardSqft: null });
+    const { products, protocolActionsCompleted } = mosquitoRecord({ ...base, typed: false, rows: [POLY, DUNK], heard: { ...heard, water: '' }, gallons: '2', gallonsTyped: true, yardSqft: null });
     expect(products[0]).not.toHaveProperty('areaValue');
     expect(products[0].sprayedGallons).toBe(2);
     expect(products[1]).not.toHaveProperty('sprayedGallons');
@@ -97,7 +97,7 @@ describe('the record', () => {
   });
 
   test('nothing sprayed or dumped is an inspection on either form', () => {
-    const none = { ...base, water: 'none', rows: [] };
+    const none = { ...base, rows: [], heard: { ...heard, water: 'none', sources: [] } };
     expect(mosquitoRecord({ ...none, typed: false })).toMatchObject({ products: [], areasServiced: [], protocolActionsCompleted: ['Inspection and source assessment only'], structuredObservations: ['No standing-water source found'] });
     expect(mosquitoRecord({ ...none, typed: true }).structuredFindings.values).toMatchObject({ standing_water: 'No', treatment_completed: 'Inspection only' });
   });
@@ -106,6 +106,23 @@ describe('the record', () => {
     expect(mosquitoRecord({ ...base, typed: true }).structuredFindings).toEqual({ type: 'mosquito_event', quoted: ['recommendations'], values: {
       standing_water: 'Yes', treatment_completed: 'Barrier treatment, Source reduction', treatment_zones: 'Shrubs & ornamentals, Entryways', breeding_sources: 'Buckets', source_reduction: 'Emptied standing water',
     } });
-    expect(mosquitoRecord({ ...base, typed: true, water: 'none' }).structuredFindings.values).not.toHaveProperty('breeding_sources');
+    expect(mosquitoRecord({ ...base, typed: true, heard: { ...heard, water: '', sources: [] } }).structuredFindings.values).not.toHaveProperty('standing_water');
   });
+});
+
+test.each([
+  ['Dumped a bucket and sprayed the shrubs.', 'dumped'],
+  ['Standing water by the shed.', 'found'],
+  ['No standing water today.', 'none'],
+  ['Sprayed the shrubs.', ''],
+  ['Dumped nothing.', ''],
+])('standing water is what the note says, never a question: %s', (note, water) => {
+  expect(readMosquitoNote(note).water).toBe(water);
+});
+
+test('a dunk beside "no standing water" claims neither', () => {
+  const heard = readMosquitoNote('No standing water today.');
+  const record = { rows: [POLY, DUNK], gallons: '4', dunks: '1', yardSqft: 6500, heard };
+  expect(mosquitoRecord({ ...record, typed: true }).structuredFindings.values).not.toHaveProperty('standing_water');
+  expect(mosquitoRecord({ ...record, typed: false }).structuredObservations).toEqual([]);
 });

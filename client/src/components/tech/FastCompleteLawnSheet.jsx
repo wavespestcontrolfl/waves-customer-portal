@@ -2853,34 +2853,25 @@ function SpotAreaControl({ value, locked, onChange }) {
   );
 }
 
-// A product: its name, how it goes down (the method chips, and the area it will
-// submit when the method needs one), the amount, and Remove.
+// Under an open product line: the amount, how it goes down, and Didn't use.
 function ProductEditor({ row, methods, lawnSqft, locked, quickAmounts, onChange, onRemove, children = null }) {
-  // The area this row will submit, named for what it is: "whole lawn" only when it
-  // is the whole-lawn figure; a planned product's own smaller (or unchecked) area
-  // is "planned area". Only a method that needs square feet shows one.
+  // The whole lawn on file says nothing here (a missing one is flagged in the footer and by the property areas card);
+  // a planned product's own different area does. Only a method that needs square feet has one.
   const area = requirementOf(row)?.unit === 'sqft' ? areaOf(row, lawnSqft) : null;
-  const areaText = area ? `${area === lawnSqft ? 'Whole lawn' : 'Planned area'}, ${area.toLocaleString('en-US')} sq ft` : null;
-  const amountBlock = (
-    <>
+  const areaText = area && area !== lawnSqft ? `Planned area, ${area.toLocaleString('en-US')} sq ft` : null;
+  return (
+    <div className="tech-product-editor">
       <AmountRow inLine row={row} rate={NO_RATE} quickAmounts={quickAmounts} onChange={onChange} />
       {/* A weed-mix row is measured in gallons on its card; any other spot row asks for its own, here, after the amount. */}
       {row.spotRule && !row.weedGroup && !row.spotExempt && <SpotAreaControl value={row.spotSqft} locked={locked} onChange={(value) => onChange({ spotSqft: value })} />}
       {row.derivedNote && <p className="tech-visit-muted">{row.derivedNote}</p>}
-    </>
-  );
-  return (
-    <div className="tech-product-editor">
       <MethodSection row={row} methods={fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method])} locked={locked} onChange={onChange} layout="select" />
-      {/* Spot rules: the amount used comes first, right under How; the area is optional. */}
-      {row.spotRule && amountBlock}
       {areaText && <p className="tech-visit-muted">{areaText}</p>}
       {/* GATE_LAWN_TROUBLE_AREAS: where the spot went (the caller's place control; a weed mix's place is on its card). */}
       {children}
       {row.protocolNote && <p className="tech-visit-muted">{row.protocolNote}</p>}
-      {!row.spotRule && amountBlock}
-      <div className="tech-product-editor-actions">
-        <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
+      <div className="tech-product-line-actions">
+        <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={onRemove}>Didn’t use</Button>
       </div>
     </div>
   );

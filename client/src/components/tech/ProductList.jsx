@@ -62,13 +62,15 @@ function ProductLine({ row, id, open, locked, detail, notice, suggested, editor,
 /**
  * `detail(row)`: the line's right side. `editor(row)`: its amount fields. `notice(row)`: what must stay in sight (a label
  * limit). `more(row)`: the exact amount and rate, behind "Different mix". `onActive(row, on)`: on or off the visit; without it a line has only its editor's own Remove. `suggested`: lines
- * start off, waiting for a tap, so they are not struck through.
+ * start off, waiting for a tap, so they are not struck through. A row with `toggles` (an optional extra) comes off with a tap on
+ * its open line, so it has no "Didn't use".
  */
 export default function ProductList({ rows, locked, openId, onOpen, detail, editor, more = null, notice = null, onActive = null, suggested = false }) {
   const editorId = useId();
   const isOpen = (row) => row.active !== false && row.productId === openId;
   const tap = (row) => {
-    if (row.active === false) onActive?.(row, true);
+    const off = row.toggles && isOpen(row);
+    if (row.active === false || off) onActive?.(row, !off);
     onOpen(isOpen(row) ? null : row.productId);
   };
   if (!rows.length) return null;
@@ -78,7 +80,7 @@ export default function ProductList({ rows, locked, openId, onOpen, detail, edit
         <ProductLine
           key={row.productId} row={row} id={editorId} open={isOpen(row)} locked={locked} suggested={suggested}
           detail={detail(row)} notice={notice?.(row)} editor={isOpen(row) ? editor(row) : null} more={isOpen(row) ? more?.(row) : null} onTap={() => tap(row)}
-          onRemove={onActive && !row.added ? () => { onActive(row, false); onOpen(null); } : null}
+          onRemove={onActive && !row.added && !row.toggles ? () => { onActive(row, false); onOpen(null); } : null}
         />
       ))}
     </div>

@@ -45,6 +45,15 @@ test('a failed trace read leaves the feet for the tech', async () => {
   expect(await build({ treatment_zone_maps: new Error('down') })).toMatchObject({ eligible: true, tracedFeet: null });
 });
 
+test('the feet on file and the quoted depth come along; two quoted depths are neither', async () => {
+  loadCloseoutDosageHints.mockResolvedValueOnce({ linearFtPerimeter: 182 });
+  const visit = { source_estimate_id: 'est-1' };
+  expect(await build({ visit, estimates: { estimate_data: { result: { lineItems: [{ trenchDepthFt: 1.5 }] } } } })).toMatchObject({ tracedFeet: null, homeFeet: 182, quotedDepthFt: 1.5 });
+  const two = JSON.stringify([{ trenchDepthFt: 1 }, { trenchDepthFt: 2 }]);
+  expect(await build({ visit, estimates: { estimate_data: two } })).toMatchObject({ homeFeet: null, quotedDepthFt: null });
+  expect(await build({ visit, estimates: new Error('down') })).toMatchObject({ eligible: true, quotedDepthFt: null });
+});
+
 test('every termite treatment type but the new-construction pre-treat', async () => {
   const keys = VISIT_FACTS_CONTRACT.termite_treatment.catalogKeys.filter((key) => key !== 'termite_pretreatment');
   expect(Object.keys(serviceKeys).sort()).toEqual([...keys].sort());

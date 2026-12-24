@@ -12,7 +12,7 @@
 - Anything that throws work away: Discard saved retry, Discard & close, Remove the trace.
 - "Write again" on the report card: once the visit changes, the main button below it reads "Rewrite", and two buttons would read the same.
 - Names a message tells the technician to tap: Show the code, Write with AI, Other product, Full form, Check stock, Check the trace again.
-- "Generate AI report" is the main step of the form, and "Can't take the photos?" is a question. "Next stop" can sit under "Next: [customer]".
+- "Generate AI report" is the main step of the form. "Next stop" can sit under "Next: [customer]".
 - Set outline, Play spray, Close loop and Reopen loop on the trace screen, where Close and Play alone could mean the window or a video.
 
 **Not covered:** "AI draft" and "Fill from customer" on the project report and "Undo point" on the trace screen sit in very large functions the complexity check guards, so they wait for a change that splits those. The older full completion form in Schedule, and the lawn diagnostic page are also as before.

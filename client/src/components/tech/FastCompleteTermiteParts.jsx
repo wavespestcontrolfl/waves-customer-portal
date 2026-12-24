@@ -20,6 +20,7 @@ import {
   useFastCompleteCloseGuard, useTipLibrary, visitChangedSinceSchedule,
   SEND_LABEL,
 } from './FastCompleteParts';
+import { useSuggestedTip } from './useTipBlogPairing';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
@@ -33,7 +34,6 @@ import { reviewFieldsFor } from '../../lib/visit-outcome-choice';
 import { Button, ActionFeedback } from '../ui';
 import '../../styles/tech-workflow.css';
 
-const ADD_PHOTOS = 'Add the 2 required photos';
 const CUSTOMER_TEXT_FLAGS = { sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'auto' };
 
 // Why the live context can't be completed here, or '' when it can.
@@ -185,8 +185,6 @@ export function useTermiteForm({ service, initial, readNote }) {
   return { form, setForm, setField, appendNote, said, heard, off, toggleHeard };
 }
 
-const hasRequiredPhotos = (slots, photos) => slots.every((slot) => !slot.required || photos.some((photo) => photo.slotKey === slot.key));
-
 function completionPhotosOf(slots, list) {
   return list.map((photo, index) => {
     const slot = slots.find((item) => item.key === photo.slotKey);
@@ -206,13 +204,11 @@ function completionPhotosOf(slots, list) {
 function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, visitOutcome = 'completed', applicationsRecorded = false, tips }) {
   const base = `/admin/dispatch/${service?.id}`;
   const photos = usePhotoSlotState({ base, slots });
-  const [skipPhotos, setSkipPhotos] = useState(false);
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
-  const needsPhotos = !skipPhotos && visitOutcome !== 'customer_declined' && !hasRequiredPhotos(slots, photos.list);
   // The first thing Complete still waits for, or ''.
   const hold = [
-    dictationPending && 'Finish dictating before you complete.', photos.busy && 'Wait for the photo to finish loading.', missing, needsPhotos && ADD_PHOTOS,
+    dictationPending && 'Finish dictating before you complete.', photos.busy && 'Wait for the photo to finish loading.', missing,
   ].find(Boolean) || '';
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(hold));
   const wrapUp = useWrapUp({
@@ -239,7 +235,7 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
       summary,
     );
   };
-  return { photos, needsPhotos, skipPhotos: () => setSkipPhotos(true), previewGuard, addonCheck, wrapUp, missingReason, submit };
+  return { photos, previewGuard, addonCheck, wrapUp, missingReason, submit };
 }
 
 /**
@@ -255,7 +251,8 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
   const { form, setField, off, toggleHeard } = state;
   const dictating = useDictationSources(props.onDictationPending);
   const tips = useTipLibrary({ base: `/admin/dispatch/${service?.id}`, request });
-  const { photos, needsPhotos, skipPhotos, previewGuard, addonCheck, wrapUp, missingReason, submit } = useTermiteCompletion({ ...props, form, tips });
+  useSuggestedTip({ library: tips, setForm: state.setForm });
+  const { photos, previewGuard, addonCheck, wrapUp, missingReason, submit } = useTermiteCompletion({ ...props, form, tips });
 
   return (
     <div className="tech-visit-form-area">
@@ -269,9 +266,6 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
           <HeardSection title="The report will say" columns={1} names={reportLines} off={off} locked={locked} onToggle={toggleHeard} />
           <VisitPhotoReview visit={service} locked={locked} />
           <PhotosSection slots={slots} photos={photos} locked={locked || dictationPending} />
-          {needsPhotos && (
-            <button type="button" className="tech-visit-header-link tech-ts-skip" disabled={locked} onClick={skipPhotos}>Can’t take the photos?</button>
-          )}
           {children}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
@@ -285,7 +279,6 @@ export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, 
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        reasonInButton={missingReason === ADD_PHOTOS}
         // Only once the visit is otherwise ready: a reminder, never a hold.
         warnings={[!missingReason && !submission.retryPending && reminder].filter(Boolean)}
         statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}

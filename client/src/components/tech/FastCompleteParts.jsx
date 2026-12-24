@@ -720,8 +720,8 @@ export function MethodSection({ row, methods, locked, onChange, footnote = null,
     const ordered = [...methods.filter((choice) => choice.common), ...methods.filter((choice) => !choice.common)];
     const known = ordered.some((choice) => choice.value === row.method);
     return (
-      <div>
-        <label htmlFor={methodId} className="tech-product-editor-label">How</label>
+      <div className="tech-visit-amount-row tech-visit-method-row">
+        <label htmlFor={methodId} className="tech-visit-amount-label">How</label>
         <Select
           id={methodId}
           aria-label={`Method for ${row.name}`}

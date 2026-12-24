@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Tree & Shrub Fast Complete: the tip picker lists no tip until the tech
-// searches (owner 2026-10-12, the way the blog post is found). A search reads
-// every tip, and a pick is always the tech's. Synthetic data only.
+// takes off the one picked for the service (owner 2026-12-24) and searches. A
+// search reads every tip. Synthetic data only.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -70,7 +70,8 @@ async function openSheet(context) {
   await screen.findByRole('button', { name: /^Chelated Iron Plus/ });
   const editTip = screen.queryByRole('button', { name: 'Edit Tip for the customer' });
   if (editTip) fireEvent.click(editTip);
-  await screen.findByLabelText('Search tips');
+  // The sheet opens with a tip for the service; taking it off brings the search.
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove tip' }));
   return request;
 }
 

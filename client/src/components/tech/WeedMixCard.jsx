@@ -30,9 +30,9 @@ export default function WeedMixCard({ rows, notes = [], locked, onChange, onRemo
           {editors[index]}
         </div>
       ))}
-      <div className="tech-product-editor-actions">
-        <Button type="button" variant="secondary" className="tech-visit-action" aria-expanded={!!(mixOpen || mustType)} disabled={locked} onClick={() => onChange({ mixOpen: !mixOpen })}>Different mix</Button>
-        <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
+      <div className="tech-product-line-actions">
+        <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded={!!(mixOpen || mustType)} disabled={locked} onClick={() => onChange({ mixOpen: !mixOpen })}>Different mix</Button>
+        <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={onRemove}>Didn’t use</Button>
       </div>
     </div>
   );

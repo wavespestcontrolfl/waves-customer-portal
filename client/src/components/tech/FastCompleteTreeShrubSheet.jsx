@@ -18,7 +18,7 @@
 //
 // The screen mirrors the lawn sheet (owner 2026-12-22: "way too many fields"):
 //  1. the note, with the mic inside the box;
-//  2. photos: Front beds and Palm or feature plant (required), Problem spot
+//  2. photos: Front beds and Palm or feature plant , Problem spot
 //     (optional). They go in the body as completionPhotos, never through the
 //     staged photo manager. "Analyze photos" is an optional, paid read
 //     (assess-preview): it runs only on a tap, and shows what it flagged as
@@ -66,6 +66,7 @@ import {
   visitChangedSinceSchedule, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
+import { useSuggestedTip } from './useTipBlogPairing';
 import ProductList, { useOpenProduct } from './ProductList';
 import ProductsHead from './ProductsHead';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
@@ -101,7 +102,7 @@ const DEFAULT_METHOD = 'foliar_spray';
 // The four customer-text flags the sheet posts while the Wrap-up is off.
 const CUSTOMER_TEXT_FLAGS = { sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'auto' };
 
-// The shots, as the lawn sheet lays them out: two required, one optional. The
+// The shots, as the lawn sheet lays them out, all optional (owner 2026-12-24); `required` marks the two the photo review reads. The
 // keys are the server's (config/tree-shrub-photo-slots.js), so last visit's
 // photo still shows beside the same shot.
 const PHOTO_SLOTS = [
@@ -114,7 +115,6 @@ const PHOTO_SLOTS = [
   { key: 'oldest_fronds', label: 'Oldest fronds', retired: true, caption: 'Taken earlier on this visit.' },
 ];
 const REQUIRED_SLOTS = PHOTO_SLOTS.filter((slot) => slot.required);
-const ADD_PHOTOS = 'Add the 2 required photos';
 const SLOT_KEYS = new Set(PHOTO_SLOTS.map((slot) => slot.key));
 
 // Last visit's photo per slot, as the server signed it: only a known slot with
@@ -442,7 +442,7 @@ function awayWatchPhotoMissingReason(awayWatch, photos) {
 
 const hasRequiredPhotos = (photos) => REQUIRED_SLOTS.every((slot) => photos.some((photo) => photo.slotKey === slot.key));
 
-function missingRequirement({ skipPhotos, rows, photos, photoBusy, ctx, dictationPending }) {
+function missingRequirement({ rows, photos, photoBusy, ctx, dictationPending }) {
   const active = rows.filter((row) => row.active);
   const outOfStock = stockState(rows, ctx).hold;
   const missingAmount = active.find((row) => !hasAmount(row));
@@ -456,15 +456,12 @@ function missingRequirement({ skipPhotos, rows, photos, photoBusy, ctx, dictatio
     [outOfStock, outOfStock && `${outOfStock.name} shows 0 in stock. Update inventory, then tap Check stock.`],
     [missingAmount, missingAmount && `Enter the amount for ${missingAmount.name}.`],
     [missingArea, missingArea && `Enter the treated square feet for ${missingArea.name}.`],
-    [!skipPhotos && !hasRequiredPhotos(photos), ADD_PHOTOS],
   ].find(([missing]) => missing) || [];
   return reason;
 }
 
-function closeoutWarnings({ skipPhotos, rows, photos, ctx, pestCheck, neonicCap }) {
+function closeoutWarnings({ rows, ctx, pestCheck, neonicCap }) {
   const warnings = [];
-  const hasAwayWatch = (Number(ctx.awayWatch?.requiredPhotos) || 0) > 0;
-  if (skipPhotos && !hasAwayWatch && !hasRequiredPhotos(photos)) warnings.push('This visit has fewer than 2 photos.');
   if (rows.some((row) => row.active && row.npBlackout)) warnings.push(NP_BLACKOUT_TEXT);
   if (pestCheck.evaluation.blockMessage) warnings.push(pestCheck.evaluation.blockMessage);
   warnings.push(...(neonicCap.holds || []).filter(Boolean));
@@ -653,9 +650,9 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
   }, []);
   const tips = useTipLibrary({ base, request });
+  useSuggestedTip({ library: tips, setForm });
   const tipsAvailable = !!tips;
   const photos = usePhotoSlots({ base, request });
-  const [skipPhotos, setSkipPhotos] = useState(false);
   const picker = useProductPicker({
     products: ctx.products,
     commonProducts: [],
@@ -676,8 +673,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const insect = rows.some((row) => row.active && flagsOf(row.product).insectFamily);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
-  const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ skipPhotos, rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
-  const advisoryWarnings = closeoutWarnings({ skipPhotos, rows, photos: photoList, ctx, pestCheck, neonicCap });
+  const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
+  const advisoryWarnings = closeoutWarnings({ rows, ctx, pestCheck, neonicCap });
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the photos and note.
   const { hold: stockRow } = stockState(rows, ctx);
@@ -720,9 +717,6 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <VisitPhotoReview visit={service} locked={locked} />
           <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} />
-          {!skipPhotos && !hasRequiredPhotos(photoList) && (
-            <button type="button" className="tech-visit-header-link tech-ts-skip" disabled={locked} onClick={() => setSkipPhotos(true)}>Can’t take the photos?</button>
-          )}
           <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
           {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
@@ -754,7 +748,6 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        reasonInButton={missingReason === ADD_PHOTOS}
         warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
         label={SEND_LABEL}
         onSubmit={submit}
@@ -1038,7 +1031,6 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
           {bedFeedLine(row) && <p className="tech-visit-muted" role="status">{bedFeedLine(row)}</p>}
         </div>
       )}
-      {row.fromLast && <p className="tech-visit-muted">last time</p>}
       {row.added ? (
         <div>
           <span id={methodId} className="tech-product-editor-label">How</span>
@@ -1049,7 +1041,7 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
           </div>
         </div>
       ) : (
-        <p className="tech-visit-muted">{`How: ${methodLabel(row.method)}`}</p>
+        <p className="tech-visit-muted">{[row.fromLast && 'Same as last time', methodLabel(row.method)].filter(Boolean).join(' · ')}</p>
       )}
       {row.added && (
         <div className="tech-product-editor-actions">

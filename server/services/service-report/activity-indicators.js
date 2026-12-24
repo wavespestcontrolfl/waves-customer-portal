@@ -1100,13 +1100,13 @@ function validateRodentTrappingSetup(values, errors) {
 }
 
 // What a termite treatment's method makes required: the strength for a liquid
-// dilution, the feet for work with a length, the foundation and treatment depth
-// for soil treated along it (owner 2026-12-23).
+// dilution, the feet for work with a length, the treatment depth for soil
+// treated along the foundation (owner 2026-12-23). The foundation itself is
+// optional (owner 2026-12-24).
 function termiteMethodMissing(values, method) {
   const needs = {
     percent_solution: TERMITE_LIQUID_DILUTION_METHODS.includes(method),
     linear_feet_or_stations: !!method && !TERMITE_NO_LENGTH_METHODS.includes(method),
-    foundation_type: TERMITE_PERIMETER_METHODS.includes(method),
     treatment_depth_ft: TERMITE_PERIMETER_METHODS.includes(method),
   };
   return Object.keys(needs).filter((key) => needs[key] && String(values[key] ?? '').trim() === '');

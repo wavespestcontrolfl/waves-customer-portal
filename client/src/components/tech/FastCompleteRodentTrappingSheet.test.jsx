@@ -91,7 +91,9 @@ describe('rodent trapping short form', () => {
     holds('How active is it?');
     answer('How active?', 'Medium');
     expect(screen.queryByRole('button', { name: 'Traps reset' })).toBeNull(); // not work a setup can record
-    expect(footer().textContent).toBe('Add the 2 required photos');
+    // Photos are optional (owner 2026-12-24).
+    expect(footer().disabled).toBe(false);
+    expect(screen.queryByText(/take the photos/)).toBeNull();
     await addPhoto('Traps');
     await addPhoto('Signs or way in');
     await finish();
@@ -113,7 +115,6 @@ describe('rodent trapping short form', () => {
     note('Reset the attic traps.');
     answer('Which rodent?', 'More than one');
     answer('How active?', 'None');
-    tap('Can’t take the photos?');
     expect(page()).toContain('No trap count yet.');
     type('Traps checked', '8');
     type('Caught', '2');
@@ -132,7 +133,6 @@ describe('rodent trapping short form', () => {
     answer('Traps', 'Taking traps out');
     answer('Which rodent?', 'Not sure');
     answer('How active?', 'None');
-    tap('Can’t take the photos?');
     type('Traps taken out', '0');
     expect(footer().disabled).toBe(true);
     type('Traps taken out', '6');
@@ -149,7 +149,7 @@ describe('rodent trapping short form', () => {
 
 describe('the trap map on the form', () => {
   const trapCard = () => within(screen.getByRole('region', { name: 'Trap map' }));
-  const rest = () => { answer('Which rodent?', 'Roof rat'); answer('How active?', 'Low'); tap('Can’t take the photos?'); };
+  const rest = () => { answer('Which rodent?', 'Roof rat'); answer('How active?', 'Low'); };
   const value = (label) => screen.getByLabelText(label).value;
 
   test('traps placed on a first visit are saved, counted as set, and sent as set', async () => {
@@ -242,7 +242,6 @@ describe('how a trapping visit ended', () => {
     expect(screen.queryByLabelText('Traps checked')).toBeNull();
     answer('Which rodent?', 'Not sure');
     answer('How active?', 'None');
-    tap('Can’t take the photos?');
     await finish();
     expect(body()).toMatchObject({ visitOutcome: 'inspection_only', requestReview: true, termiteStations: [{ id: 't2', status: 'ok', touched: true }] });
     expect(body().structuredFindings.values).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check', traps_checked: '1' });

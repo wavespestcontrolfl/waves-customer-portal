@@ -251,7 +251,8 @@ describe('the visit step', () => {
     expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Edit Tip & blog post' })).toBeNull();
-    expect(await screen.findByLabelText('Search tips')).toBeTruthy();
+    // The tip for the service is already on (owner 2026-12-24).
+    expect(await screen.findByRole('button', { name: 'Remove tip' })).toBeTruthy();
     expect(await screen.findByLabelText('Search the Waves blog')).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
     await generate();
@@ -368,6 +369,7 @@ describe('generate and read', () => {
     await openSheet(request);
     const editExtras = screen.queryByRole('button', { name: 'Edit Tip & blog post' });
     if (editExtras) fireEvent.click(editExtras);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove tip' }));
     fireEvent.change(await screen.findByLabelText('Search tips'), { target: { value: 'porch' } });
     fireEvent.click(screen.getByRole('button', { name: /Warm porch bulbs/ }));
     await generate({ note: 'Treated the kitchen and around the outside of the house.' });
@@ -629,6 +631,7 @@ describe('generate and read', () => {
     // Search-only Tips shows zero quick-pick chips before typing; search pick shows full copy and auto-pairs linked Waves blog post.
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
     expect(screen.queryByText('Pick 1 (optional)')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove tip' }));
     expect(screen.queryByRole('button', { name: /Warm porch bulbs/ })).toBeNull();
     fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'porch' } });
     fireEvent.click(screen.getByRole('button', { name: /Warm porch bulbs/ }));
@@ -665,12 +668,8 @@ describe('generate and read', () => {
       blog: () => blogPromise,
     });
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    const tipSearch = await screen.findByLabelText('Search tips');
-    expect(screen.queryByRole('button', { name: /Warm porch bulbs/ })).toBeNull();
-
-    // Pick tip via search BEFORE /blog-posts resolves
-    fireEvent.change(tipSearch, { target: { value: 'porch' } });
-    fireEvent.click(screen.getByRole('button', { name: /Warm porch bulbs/ }));
+    // The service's tip is on BEFORE /blog-posts resolves
+    expect((await screen.findByRole('button', { name: /Warm porch bulbs/ })).getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByText('Paired from tip')).toBeNull();
 
     // Now resolve /blog-posts -> paired post appears automatically

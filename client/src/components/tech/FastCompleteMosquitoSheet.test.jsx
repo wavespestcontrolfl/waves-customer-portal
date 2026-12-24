@@ -48,14 +48,13 @@ const footer = () => document.querySelector('.tech-visit-complete');
 const page = () => document.querySelector('.tech-visit-form-area').textContent;
 const finish = async () => { expect(footer().disabled).toBe(false); fireEvent.click(footer()); await screen.findByText('Mosquito visit complete'); };
 
-test('a plan visit needs only the standing water answer; amounts come from the yard and nothing read is shown', async () => {
+test('a plan visit asks nothing; amounts come from the yard and nothing read is shown', async () => {
   const { body } = await open();
   expect(page()).toContain('4.7 fl oz');
-  expect(page()).toContain('Any standing water?');
-  expect(footer().disabled).toBe(true);
+  expect(page()).not.toMatch(/standing water\?|None found/i);
+  expect(footer().disabled).toBe(false);
   note('Sprayed the shrubs. Dumped a bucket. Recommend cleaning the gutters.');
   expect(page()).not.toMatch(/From your note|The report will say|How many mosquitoes|Can’t take the photos/);
-  tap('Found it, dumped it');
   await finish();
   const sent = body();
   expect(sent.products.map((row) => [row.productId, row.totalAmount, row.areaValue])).toEqual([['poly', 4.7, 6500], ['tekko', 4.3, 6500]]);
@@ -66,10 +65,13 @@ test('a plan visit needs only the standing water answer; amounts come from the y
 
 test('a one-time spray with a changed amount and a dunk sends a typed record the server accepts', async () => {
   const { body } = await open({ typed: true });
-  tap('None found');
+  note('Standing water by the shed.');
   tap(/Summit Mosquito Dunk/);
-  expect(page()).toContain('You used a dunk, but standing water says None found.');
-  tap('Found it, couldn’t dump it');
+  // An optional extra: a tap on its open line takes it off, so it has no "Didn't use".
+  expect(within(openLine('Summit Mosquito Dunk Tablets')).queryByRole('button', { name: /Didn.t use/ })).toBeNull();
+  tap(/^Summit Mosquito Dunk/);
+  expect(screen.queryByLabelText('Dunks')).toBeNull();
+  tap(/^Summit Mosquito Dunk/);
   tap(/^Suspend Polyzone/);
   type('Gallons sprayed', '');
   expect(page()).toContain('How many gallons did you spray?');
@@ -88,7 +90,6 @@ test('a one-time spray with a changed amount and a dunk sends a typed record the
 
 test('with no size the tech types the gallons; a visit with no spray needs none', async () => {
   const { body } = await open({ yardSqft: null });
-  tap('None found');
   expect(page()).toContain('How many gallons did you spray?');
   expect(within(openLine('Suspend Polyzone')).getByLabelText('Gallons sprayed').value).toBe('');
   dropProduct('Suspend Polyzone');

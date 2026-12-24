@@ -16,14 +16,14 @@ const optionsOf = (key) => PROJECT_TYPES.termite_treatment.findingsFields.find((
 
 describe('the record', () => {
   test('a trench job: ounces, strength, EPA number and feet are worked out', () => {
-    const visit = { work: 'trench', rows: [row(TERMIDOR, { gallons: '64' })], feet: '160', foundation: 'Slab-on-grade', depth: '1', notice: 'Yes', heard: NOTHING };
+    const visit = { work: 'trench', rows: [row(TERMIDOR, { gallons: '64' })], feet: '160', depth: '1', notice: 'Yes', heard: NOTHING };
     expect(termiteProducts(visit)).toEqual([{
       productId: 'sc', applicationMethod: 'soil_drench', totalAmount: 51.2, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal',
       applicationArea: '', targets: [], areaValue: 160, areaUnit: 'linear_ft',
     }]);
     expect(termiteFindings(visit)).toEqual({
       products_used: 'Termidor SC', epa_registration: '7969-210', gallons_or_amount: '64 gal', linear_feet_or_stations: '160 ft',
-      treatment_method: 'Trenching', foundation_type: 'Slab-on-grade', treatment_depth_ft: '1', trench_size: '6 in wide × 6 in deep', percent_solution: '0.06%', posted_notice: 'Yes',
+      treatment_method: 'Trenching', treatment_depth_ft: '1', trench_size: '6 in wide × 6 in deep', percent_solution: '0.06%', posted_notice: 'Yes',
     });
   });
 
@@ -31,7 +31,7 @@ describe('the record', () => {
     const NAVIGATOR = { id: 'nav', name: 'Navigator SC', epa_reg_number: '93182-23' };
     const at = (product, work, soilStrength) => {
       const rows = [withSoilMix(row(product, { gallons: '10', soilStrength }), work)];
-      const visit = { work, rows, feet: '25', foundation: 'Slab-on-grade', depth: '1', notice: 'Yes', heard: NOTHING };
+      const visit = { work, rows, feet: '25', depth: '1', notice: 'Yes', heard: NOTHING };
       return [termiteProducts(visit)[0].rate, termiteProducts(visit)[0].totalAmount, termiteFindings(visit).percent_solution];
     };
     expect(at(NAVIGATOR, 'trench', undefined)).toEqual([0.8, 8, '0.06%']);
@@ -42,11 +42,11 @@ describe('the record', () => {
     expect(at({ id: 'p', name: 'Talstar P' }, 'trench', '0.125%')).toEqual([1, 10, '0.06%']);
   });
 
-  test('gallons are 4 per 10 ft for each foot of depth, and wait for the foundation and the depth', () => {
-    const visit = { work: 'trench', feet: '160', foundation: 'Slab-on-grade', depth: '1' };
+  test('gallons are 4 per 10 ft for each foot of depth, and wait for the feet and the depth', () => {
+    const visit = { work: 'trench', feet: '160', depth: '1' };
     expect(labelGallons(visit)).toBe(64);
     expect(labelGallons({ ...visit, depth: '2', trenchDepth: '6' })).toBe(128);
-    for (const gap of [{ depth: '' }, { foundation: '' }, { feet: '' }, { work: 'drill' }]) expect(labelGallons({ ...visit, ...gap })).toBeNull();
+    for (const gap of [{ depth: '' }, { feet: '' }, { work: 'drill' }]) expect(labelGallons({ ...visit, ...gap })).toBeNull();
   });
 
   test('two products each keep their own numbers, and foam in a trench job is recorded as foam', () => {

@@ -25,9 +25,9 @@ import { Input } from '../ui';
 
 const WORK = 'rodent trapping';
 const PHOTO_SLOTS = [
-  { key: 'trapping_traps', label: 'Traps', required: true, caption: 'A trap where you set it', photoType: 'progress', reportCaption: 'Traps' },
-  { key: 'trapping_signs', label: 'Signs or way in', required: true, caption: 'Droppings, gnawing or a gap', photoType: 'progress', reportCaption: 'What we found' },
-  { key: 'trapping_other', label: 'Anything else', required: false, caption: 'A catch, damage or a sealed gap', photoType: 'progress', reportCaption: 'Also from today' },
+  { key: 'trapping_traps', label: 'Traps', caption: 'A trap where you set it', photoType: 'progress', reportCaption: 'Traps' },
+  { key: 'trapping_signs', label: 'Signs or way in', caption: 'Droppings, gnawing or a gap', photoType: 'progress', reportCaption: 'What we found' },
+  { key: 'trapping_other', label: 'Anything else', caption: 'A catch, damage or a sealed gap', photoType: 'progress', reportCaption: 'Also from today' },
 ];
 const NO_ANSWERS = { outcome: 'completed', visit: '', counts: {}, rodent: '', level: null };
 

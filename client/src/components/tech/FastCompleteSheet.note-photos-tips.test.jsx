@@ -299,11 +299,13 @@ describe('FastCompleteSheet Tips', () => {
 
   const searchTips = (value) => fireEvent.change(screen.getByLabelText('Search tips'), { target: { value } });
   const tipButton = (name) => screen.getByRole('button', { name });
+  const takeOffTip = async () => fireEvent.click(await screen.findByRole('button', { name: 'Remove tip' }));
 
   test('Tips shows ONLY the search bar before typing (zero pre-listed chips, zero Write your own), and a pick shows full wording (owner 2026-10-12 & 2026-12-19)', async () => {
     const request = makeRequest({ tips: TIP_LIBRARY });
     await openSheet(request);
     await screen.findByRole('heading', { name: 'Tips' });
+    await takeOffTip();
 
     expect(screen.queryByText('Tip for the customer')).toBeNull();
     expect(screen.queryByText('Pick 1 (optional)')).toBeNull();
@@ -337,6 +339,7 @@ describe('FastCompleteSheet Tips', () => {
     const request = makeRequest({ tips: TIP_LIBRARY });
     await openSheet(request);
     await screen.findByRole('heading', { name: 'Tips' });
+    await takeOffTip();
     searchTips('hose');
     fireEvent.click(tipButton(/Fix drips at hose bibs/));
     fireEvent.click(tipButton('Remove tip'));
@@ -356,6 +359,7 @@ describe('FastCompleteSheet Tips', () => {
     const request = makeRequest({ tips: library });
     await openSheet(request);
     await screen.findByRole('heading', { name: 'Tips' });
+    await takeOffTip();
 
     searchTips('ghost ants');
     expect(tipButton(/Fix drips at hose bibs/)).toBeTruthy();

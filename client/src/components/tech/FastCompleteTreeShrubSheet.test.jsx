@@ -174,22 +174,21 @@ describe('products', () => {
     const merit = editorFor('Merit 2F');
     expect(within(merit).getByLabelText('How much?').value).toBe('2');
     expect(within(within(merit).getByRole('group', { name: 'Unit' })).getByRole('button', { name: 'fl oz' }).getAttribute('aria-pressed')).toBe('true');
-    expect(within(merit).getByText('last time')).toBeTruthy();
-    // The month row's own method, not a chip.
-    expect(within(merit).getByText('How: Foliar spray')).toBeTruthy();
+    // With the month row's own method, not a chip.
+    expect(within(merit).getByText('Same as last time · Foliar spray')).toBeTruthy();
 
     // The last visit's recorded products cover a product with no month amount of its own.
     fireEvent.click(tile('Chelated Iron Plus'));
     expect(within(editorFor('Chelated Iron Plus')).getByLabelText('How much?').value).toBe('1');
-    expect(within(editorFor('Chelated Iron Plus')).getByText('last time')).toBeTruthy();
+    expect(within(editorFor('Chelated Iron Plus')).getByText(/^Same as last time/)).toBeTruthy();
 
     // No last amount: blank, and typing one clears the label.
     fireEvent.click(tile('Heritage G'));
     const heritage = editorFor('Heritage G');
     expect(within(heritage).getByLabelText('How much?').value).toBe('');
-    expect(within(heritage).queryByText('last time')).toBeNull();
+    expect(within(heritage).queryByText(/last time/)).toBeNull();
     fireEvent.change(within(editorFor('Merit 2F')).getByLabelText('How much?'), { target: { value: '3' } });
-    expect(within(editorFor('Merit 2F')).queryByText('last time')).toBeNull();
+    expect(within(editorFor('Merit 2F')).queryByText(/last time/)).toBeNull();
   });
 
   test('a blank amount blocks Complete and names the product', async () => {
@@ -367,26 +366,19 @@ describe('questions the tech is no longer asked (owner 2026-12-22)', () => {
 });
 
 describe('photos and the photo read', () => {
-  test('three slots; the first two are required and the problem spot is not', async () => {
+  test('three slots, none required (owner 2026-12-24); the photos taken are sent', async () => {
     const request = await openSheet();
     const inputs = screen.getAllByLabelText(/ photo file$/).map((el) => el.getAttribute('aria-label'));
     expect(inputs).toEqual(['Front beds photo file', 'Palm or feature plant photo file', 'Problem spot photo file']);
-    const waiting = () => screen.getByRole('button', { name: 'Add the 2 required photos' });
-    expect(waiting().disabled).toBe(true);
-    await addPhoto('Front beds', 'front.jpg');
-    await addPhoto('Problem spot', 'spot.jpg');
-    expect(waiting().disabled).toBe(true);
-    await addPhoto('Palm or feature plant', 'palm.jpg');
     expect(completeButton().disabled).toBe(false);
+    await addPhoto('Problem spot', 'spot.jpg');
     const body = await completeBody(request);
-    expect(body.completionPhotos).toHaveLength(3);
+    expect(body.completionPhotos).toHaveLength(1);
   });
 
-  test('"Can’t take the photos?" lets the visit finish without them, with a warning', async () => {
+  test('a visit with no photos completes, with no question and no warning', async () => {
     const request = await openSheet();
-    fireEvent.click(screen.getByRole('button', { name: 'Can’t take the photos?' }));
-    expect(screen.getByText('This visit has fewer than 2 photos.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
+    expect(screen.queryByText(/take the photos|fewer than 2 photos/)).toBeNull();
     const body = await completeBody(request);
     expect(body.completionPhotos || []).toEqual([]);
     expect(request.calls.some((c) => c.path.endsWith('/assess-preview'))).toBe(false);
@@ -925,7 +917,7 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     await ready(context);
     const field = within(editorFor('LESCO 13-0-13 60% PolyPlus Landscape')).getByLabelText('How much?');
     expect(field.value).toBe('');
-    expect(within(editorFor('LESCO 13-0-13 60% PolyPlus Landscape')).queryByText('last time')).toBeNull();
+    expect(within(editorFor('LESCO 13-0-13 60% PolyPlus Landscape')).queryByText(/last time/)).toBeNull();
   });
 
   test('a 13-0-13 the tech adds by hand gets the same area field, prefilled', async () => {

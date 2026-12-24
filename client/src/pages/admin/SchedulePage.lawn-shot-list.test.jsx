@@ -301,13 +301,14 @@ describe('gate on', () => {
     expect(pending.className).toContain('text-14');
   });
 
-  it('the shot rows and the Add buttons render at 14px or larger', async () => {
+  it('the shot rows and the Add buttons render at 14px or larger, and the hint is for screen readers', async () => {
     mount();
     const row = await screen.findByTestId('lawn-shot-front');
-    for (const el of [row.querySelector('div > div'), row.querySelector('div > div + div'), screen.getByRole('button', { name: 'Add photo for Front' })]) {
+    for (const el of [row.querySelector('div > div'), screen.getByRole('button', { name: 'Add photo for Front' })]) {
       expect(el.className).not.toMatch(/(^|\s)text-(11|12|13)(\s|$)/);
       expect(el.className).toMatch(/text-14|ui-action/);
     }
+    expect(row.querySelector('div > div + div').className).toBe('sr-only');
   });
 
   it('holds a shot while its photo is still being read, so a second tap cannot queue a duplicate', async () => {

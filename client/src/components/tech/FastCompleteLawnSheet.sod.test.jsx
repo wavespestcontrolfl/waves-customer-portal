@@ -370,7 +370,7 @@ describe('the rooted tick', () => {
     test('a line the technician added and then removed stays removed (and is not offered again)', async () => {
       await openSheet(context(BAG_DAY31), context(AFTER));
       fireEvent.click(within(heldGroup()).getByRole('button', { name: 'Add Test 24-0-11 Bag anyway' }));
-      fireEvent.click(within(bagRow()[0]).getByRole('button', { name: /remove/i }));
+      fireEvent.click(within(bagRow()[0]).getByRole('button', { name: 'Didn’t use' }));
       expect(bagRow()).toHaveLength(0);
       await tickIt();
       expect(bagRow()).toHaveLength(0);

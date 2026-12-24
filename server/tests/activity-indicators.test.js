@@ -239,7 +239,9 @@ describe('validateTypedFindings', () => {
       enforceRequired: true,
     });
     expect(liquidBlank.ok).toBe(false);
-    expect(liquidBlank.missing).toEqual(expect.arrayContaining(['epa_registration', 'posted_notice', 'percent_solution', 'foundation_type', 'treatment_depth_ft']));
+    expect(liquidBlank.missing).toEqual(expect.arrayContaining(['epa_registration', 'posted_notice', 'percent_solution', 'treatment_depth_ft']));
+    // The foundation is optional (owner 2026-12-24).
+    expect(liquidBlank.missing).not.toContain('foundation_type');
 
     // Bait work has no dilution to report — % solution stays optional there.
     const baitVisit = validateTypedFindings({

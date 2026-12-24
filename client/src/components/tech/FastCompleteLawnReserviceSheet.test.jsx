@@ -216,7 +216,7 @@ describe('products', () => {
     enterAmount('Empty Jug Surfactant', 2);
     expect(screen.getByText('Empty Jug Surfactant shows 0 in stock. Update inventory, then tap Check stock.')).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
-    fireEvent.click(within(editor).getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(editor).getByRole('button', { name: 'Didn’t use' }));
     expect(screen.queryByRole('group', { name: 'Empty Jug Surfactant' })).toBeNull();
     expect(completeButton().disabled).toBe(false);
   });
@@ -821,7 +821,7 @@ describe('the /complete body', () => {
     // Picking Dollarweed again does not revive Celsius's old Dollarweed target.
     fireEvent.click(issue('Dollarweed'));
     expect(within(within(editorFor('Celsius WG')).getByRole('group', { name: 'For' })).getByRole('button', { name: 'Dollarweed' }).getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(within(editorFor('Empty Jug Surfactant')).getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(editorFor('Empty Jug Surfactant')).getByRole('button', { name: 'Didn’t use' }));
     fireEvent.click(issue('Sedge'));
     expect(screen.getByText('Pick what Celsius WG was for.')).toBeTruthy();
     expect(completeButton().disabled).toBe(true);

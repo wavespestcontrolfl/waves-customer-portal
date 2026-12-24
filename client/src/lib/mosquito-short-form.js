@@ -16,12 +16,6 @@ export const MOSQUITO_EVENT_TYPE = 'mosquito_event';
 export const isMosquitoShortFormProfile = (profile) => shortForm.serviceKeys.includes(String(profile?.serviceKey || ''))
   && [undefined, null, '', MOSQUITO_EVENT_TYPE].includes(profile.findingsType);
 
-export const WATER_CHOICES = [
-  { value: 'none', label: 'None found' },
-  { value: 'dumped', label: 'Found it, dumped it' },
-  { value: 'left', label: 'Found it, couldn’t dump it' },
-];
-
 // ── the products ────────────────────────────────────────────────────────────
 const round1 = (value) => Math.round(value * 10) / 10;
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
@@ -116,21 +110,33 @@ function waterSources(note) {
   return WATER_SOURCES.map(([name]) => name).filter((name) => named.includes(name));
 }
 
+// Standing water is not asked (owner 2026-12-24): the record holds only what the note says. '' when it says nothing plain.
+const DUMPED = [['dumped', /\b(?:dumped|tipped|emptied|drained|flipped|poured)\b/i]];
+const NO_WATER = /\bno\s+standing\s+water\b/i;
+const STANDING_WATER = [['found', /\bstanding\s+water\b|\blarva[el]?\b|\bwigglers?\b/i]];
+function waterIn(note, sources) {
+  const statements = sentencesOf(note).flatMap(statementsOf).map((parts) => parts.join(', '));
+  const found = sources.length > 0 || namesStated(statements, STANDING_WATER).length > 0;
+  if (found) return namesStated(statements, DUMPED).length ? 'dumped' : 'found';
+  return NO_WATER.test(note) ? 'none' : '';
+}
+
 /** What the note plainly says. `zones` are the one-time form's places and `areas` the plan's. */
 export function readMosquitoNote(note) {
   const places = namesStated(placeClauses(note, { did: SPRAYED, areas: PLACE_PHRASES }), PLACE_PHRASES).map((name) => name.split('|'));
   const named = (index) => [...new Set(places.map((place) => place[index]).filter(Boolean))];
   const { advice, refused } = reportLines(note, () => false);
-  return { zones: named(0), areas: named(1), sources: waterSources(note), advice, refused };
+  const sources = waterSources(note);
+  return { zones: named(0), areas: named(1), sources, water: waterIn(note, sources), advice, refused };
 }
 
 // ── the record ──────────────────────────────────────────────────────────────
 const TARGETS = ['Mosquitoes'];
 const SOURCE_AREA = 'Standing-water source';
+const TYPED_WATER = { none: 'No', dumped: 'Yes', found: 'Yes' };
 const PLAN_WATER = {
   none: 'No standing-water source found',
   dumped: 'Removable standing water found',
-  left: 'Breeding source could not be removed',
 };
 const PLAN_WORK = { barrier: 'Directed barrier treatment', water: 'Larvicide applied to labeled water source', station: 'Mosquito stations installed or serviced' };
 const PLAN_DUMPED = 'Standing water removed where practical';
@@ -161,17 +167,19 @@ function productRecords({ rows, gallons, gallonsTyped, dunks, yardSqft, places, 
  * records the mosquito lane's own findings, work and places, as the full form does.
  * `yardSqft` is null once the tech typed the gallons. Nothing the tech did not say is added.
  */
-export function mosquitoRecord({ typed, water, rows, gallons, gallonsTyped = false, dunks, yardSqft, heard }) {
+export function mosquitoRecord({ typed, rows, gallons, gallonsTyped = false, dunks, yardSqft, heard }) {
   const work = [...new Set(rows.map(workOf))];
+  // "No standing water" beside a larvicide contradicts itself, so neither is claimed.
+  const water = heard.water === 'none' && work.includes('water') ? '' : heard.water;
   const dumped = water === 'dumped';
   const products = productRecords({ rows, gallons, gallonsTyped, dunks, yardSqft, places: typed ? heard.zones : heard.areas, sourceArea: typed ? '' : SOURCE_AREA });
   if (typed) {
     const treated = [...work.map((key) => EVENT_WORK[key]).filter(Boolean), ...(dumped ? ['Source reduction'] : [])];
     const values = {
-      standing_water: water === 'none' ? 'No' : 'Yes',
+      standing_water: TYPED_WATER[water],
       treatment_completed: joined(treated) || (rows.length ? '' : 'Inspection only'),
       treatment_zones: joined(heard.zones),
-      breeding_sources: water === 'none' ? '' : joined(heard.sources),
+      breeding_sources: joined(heard.sources),
       source_reduction: dumped ? 'Emptied standing water' : '',
     };
     return {
@@ -185,7 +193,7 @@ export function mosquitoRecord({ typed, water, rows, gallons, gallonsTyped = fal
   return {
     products,
     recommendations: heard.advice,
-    structuredObservations: [PLAN_WATER[water]],
+    structuredObservations: [PLAN_WATER[water]].filter(Boolean),
     protocolActionsCompleted: actions.length ? actions : [PLAN_NOTHING],
     areasServiced: work.includes('barrier') ? heard.areas : [],
   };

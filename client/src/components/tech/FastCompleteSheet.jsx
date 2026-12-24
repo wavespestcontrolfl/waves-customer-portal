@@ -118,7 +118,7 @@ import TechServicePhotosModal from './TechServicePhotosModal';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
 import InspectionPdfPreviewButton from './InspectionPdfPreviewButton';
 import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
-import useTipBlogPairing from './useTipBlogPairing';
+import useTipBlogPairing, { useSuggestedTip } from './useTipBlogPairing';
 import {
   CollectPayment, CustomerTextResult, ConfirmPrompt, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
   BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, PromiseReminders, ReportCard, SentSummary, StepFooter, SweepChip,
@@ -1023,6 +1023,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
   }, []);
   const tips = useTipLibrary({ base: `/admin/dispatch/${service?.id}`, request });
+  useSuggestedTip({ library: tips, setForm });
   const tipsAvailable = !!tips;
   const dictating = useDictationSources(onDictationPending);
   const serviceId = service?.id;

@@ -102,3 +102,27 @@ export function techTipSourceLabels(tip) {
   return [...new Set((tip?.citations || []).map((citation) => citation?.label).filter(Boolean))].join(", ");
 }
 
+// The tips a sheet may start with, best first (owner 2026-12-24): this service's own (one with a blog post leads), then its line's own group, then the
+// rest in the picker's order. Never one whose words claim work this visit may not have done (`namesWork`) or one covered
+// by the customer's settings (`condition`). Ones this customer had lately go last.
+function tipsForService(library) {
+  const groups = rotatedTipGroups(library);
+  const tipsIn = (pick) => groups.filter(pick).flatMap((group) => group.tips || []);
+  const service = tipsIn((group) => group.id === 'for_service');
+  const hasPost = (tip) => Boolean(library?.blogPosts?.[tip.id]);
+  const isLine = (group) => group.id === library?.line;
+  const tips = [
+    ...service.filter(hasPost), ...service.filter((tip) => !hasPost(tip)),
+    ...tipsIn(isLine), ...tipsIn((group) => group.id !== 'for_service' && !isLine(group)),
+  ].filter((tip) => !tip.namesWork && !tip.condition);
+  return unsentTipsFirst(tips, library?.lastSent);
+}
+
+/** The tip a sheet starts with, or ''. */
+export const suggestedTipId = (library) => tipsForService(library)[0]?.id || '';
+
+/** The post that goes with the starting tip: its own, else the first one this service's tips link to. */
+export function suggestedPost(library) {
+  const tip = tipsForService(library).find(({ id }) => library?.blogPosts?.[id]);
+  return library?.blogPosts?.[suggestedTipId(library)] || (tip && library.blogPosts[tip.id]) || null;
+}
