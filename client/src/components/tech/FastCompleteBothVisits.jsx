@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { isRodentBait, splitBothBodies, stationObservations } from '../../lib/finish-with-pest';
+import { wrapUpBilling } from '../../lib/fast-complete-wrap-up';
 import { rodentBaitNoPesticideExtra } from '../../lib/typed-findings-rules';
 import { ActionFeedback, Button } from '../ui';
 import { CollectPayment, SentSummary } from './FastCompleteReport';
@@ -34,6 +35,9 @@ function contextForBoth({ own, bait, baitCtx, submission, included, setIncluded 
   };
 }
 
+// What the device's saved copy keeps of the bait station visit, to finish it without the schedule row.
+const savedVisit = ({ id, serviceType, customerName, completionInvoiceAlreadySent }) => ({ id, serviceType, customerName, completionInvoiceAlreadySent });
+
 /** The sheet's context for both visits, and the bait station visit's own send. */
 export function useBothVisits({ service, request, operatorId, useContext }) {
   // As the sheet opened: a schedule refresh that closes the visit must not take it out of a send under way.
@@ -41,9 +45,12 @@ export function useBothVisits({ service, request, operatorId, useContext }) {
   const own = useContext(service, request);
   const baitCtx = useContext(bait, request);
   const [included, setIncluded] = useState(true);
+  // The bait station visit a saved send names: the schedule no longer offers it once the pest visit is finished.
+  const [saved, setSaved] = useState(null);
+  const visit = saved || bait;
   const submission = useFastCompleteSubmit({
-    base: `/admin/dispatch/${bait?.id}`, request, serviceId: bait?.id, operatorId, confirmable: true,
-    invoiceFields: bait && completionInvoiceFields(bait),
+    base: `/admin/dispatch/${visit?.id}`, request, serviceId: visit?.id, operatorId, confirmable: true,
+    invoiceFields: visit && completionInvoiceFields(visit),
   });
   // What this sheet saves on the device for the pest visit also holds the bait station visit's completion, so a retry
   // after a reload still finishes both. It is taken off here, before the pest visit's own request.
@@ -51,14 +58,15 @@ export function useBothVisits({ service, request, operatorId, useContext }) {
   const send = useCallback((path, options) => {
     if (!options?.body?.includes?.('"alsoFinish"')) return request(path, options);
     const { alsoFinish, ...body } = JSON.parse(options.body);
-    bodyRef.current = alsoFinish?.id === bait?.id ? alsoFinish : null;
+    bodyRef.current = alsoFinish;
+    if (alsoFinish.visit.id !== bait?.id) setSaved(alsoFinish.visit);
     return request(path, { ...options, body: JSON.stringify(body) });
   }, [request, bait]);
-  return { bait, submission, bodyRef, send, ctx: contextForBoth({ own, bait, baitCtx, submission, included, setIncluded }) };
+  return { visit, submission, bodyRef, send, ctx: contextForBoth({ own, bait, baitCtx, submission, included, setIncluded }) };
 }
 
 /** The pest visit's submission, which then sends the bait station visit. */
-export function useBothSubmissions({ bait, submission: second, bodyRef }, own) {
+export function useBothSubmissions({ visit, submission: second, bodyRef }, own) {
   const secondRef = useRef(second);
   secondRef.current = second;
   // Once the pest visit is saved and this device's saved copy of the other was looked for.
@@ -68,17 +76,36 @@ export function useBothSubmissions({ bait, submission: second, bodyRef }, own) {
     const { body } = bodyRef.current;
     void secondRef.current.submit(() => body, '');
   }, [next, bodyRef]);
-  if (!bait) return own;
+  if (!visit) return own;
   return {
     ...own,
     submitting: own.submitting || second.submitting,
     submit: (buildBody, ...rest) => own.submit(() => {
       bodyRef.current = null;
       const bodies = splitBothBodies(buildBody());
-      return bodies.bait ? { ...bodies.own, alsoFinish: bodies.bait } : bodies.own;
+      return bodies.bait ? { ...bodies.own, alsoFinish: { visit: savedVisit(visit), body: bodies.bait } } : bodies.own;
     }, ...rest),
-    bait: { visit: bait, submission: second, sent: !!bodyRef.current },
+    bait: { visit, submission: second, sent: !!bodyRef.current },
   };
+}
+
+const canSkipCard = (visit) => wrapUpBilling(visit).canSkipCardCharge === true;
+
+/** The visit the Wrap-up asks about: its one saved-card choice covers whichever of the two would charge a card. */
+export function useWrapUpService({ both }, service) {
+  const bait = both?.on ? both.bait : null;
+  return useMemo(() => {
+    if (!bait) return service;
+    const lane = service.billingLane || {};
+    return {
+      ...service,
+      billingLane: {
+        ...lane,
+        activeCardHold: [lane, bait.billingLane].some((one) => one?.activeCardHold === true),
+        canSkipCardCharge: [service, bait].some(canSkipCard),
+      },
+    };
+  }, [bait, service]);
 }
 
 export const baitVisitOn = (ctx) => (ctx?.both?.on ? ctx.both.bait : null);
@@ -103,7 +130,7 @@ export function useSheetRows({ both }, rows) {
  * The bait station visit's record beside a pest visit's facts. `state` is that visit's typed record; the pest visit
  * keeps its own mode (none), its own note read and its own outcome.
  */
-export function withBaitVisit(state, { ctx, active, hostId, request, factsOf, holdsOf }) {
+export function withBaitVisit(state, { ctx, active, service, request, factsOf, holdsOf }) {
   const { bait, visitIdentity } = ctx.both;
   const rows = active.filter((row) => row.forBaitVisit);
   const { record, schema, stationRead } = state;
@@ -136,8 +163,8 @@ export function withBaitVisit(state, { ctx, active, hostId, request, factsOf, ho
     },
     textFields: {
       alsoFinish: {
-        id: bait.id,
-        hostId,
+        hostId: service.id,
+        canSkipCard: { own: canSkipCard(service), bait: canSkipCard(bait) },
         visitIdentity,
         baitIds: rows.map((row) => String(row.productId)),
         noPesticide: rodentBaitNoPesticideExtra(recorded.completionExtras.structuredFindings, rows),

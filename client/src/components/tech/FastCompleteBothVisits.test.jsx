@@ -58,10 +58,10 @@ const answer = (value) => {
   if (next instanceof Error) throw next;
   return next;
 };
-function makeRequest({ pestComplete = [{ success: true }], baitComplete = [{ success: true }], products, baitContext = {}, stations = STATIONS_READ } = {}) {
+function makeRequest({ pestComplete = [{ success: true }], baitComplete = [{ success: true }], products, baitContext = {}, pestContext = {}, stations = STATIONS_READ } = {}) {
   const calls = [];
   const replies = [
-    ['svc-pest/pest-recap/context', () => ({ ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: PEST, products: CATALOG })],
+    ['svc-pest/pest-recap/context', () => ({ ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: PEST, products: CATALOG, ...pestContext })],
     ['svc-bait/pest-recap/context', () => ({
       ok: true, eligible: false, lane: null, typedType: 'rodent_bait_station', service: BAIT, products: CATALOG,
       dosageHints: { stationBait: { productId: 'contrac', name: 'Contrac Blox', perStation: null, unit: 'each' } }, ...baitContext,
@@ -133,8 +133,11 @@ describe('pest and bait stations on one sheet', () => {
     expect(bait.body).toMatchObject({
       finishedWith: 'svc-pest', requestReview: false, technicianNotes: REPORT,
       structuredFindings: { type: 'rodent_bait_station', values: { bait_consumption: 'Light', stations_checked: '3' } },
-      products: [{ productId: 'contrac', totalAmount: 2, applicationMethod: 'bait_placement' }],
+      products: [{ productId: 'contrac', totalAmount: 2, applicationMethod: 'bait_placement', targets: [] }],
     });
+    // Where and what the pest was is the pest visit's own.
+    expect(pest.body.products[0]).toMatchObject({ targets: ['ghost ants'], applicationArea: 'Outside' });
+    expect(bait.body.products[0]).not.toHaveProperty('applicationArea');
     expect(bait.body.expectedVisit).not.toEqual(pest.body.expectedVisit);
     expect(bait.body.termiteStations).toHaveLength(3);
     expect(bait.body.idempotencyKey).not.toBe(pest.body.idempotencyKey);
@@ -154,7 +157,10 @@ describe('pest and bait stations on one sheet', () => {
     expect(second).toEqual(first);
   });
 
-  test('the sheet is closed before the pest visit is confirmed: Retry on the reopened sheet still finishes both', async () => {
+  test.each([
+    ['still offers the bait station visit', SERVICE],
+    ['no longer does, the pest visit being saved', { ...SERVICE, alsoFinish: undefined }],
+  ])('the sheet is closed before the pest visit is confirmed: Retry finishes both when the schedule %s', async (_, reopened) => {
     const lost = Object.assign(new Error('Network down'), { status: 503 });
     const request = makeRequest({ pestComplete: [lost, { success: true }] });
     await toReport(request, { operatorId: 'tech-a' });
@@ -164,7 +170,7 @@ describe('pest and bait stations on one sheet', () => {
     await screen.findByText(/We couldn't confirm it saved/, {}, { timeout: 5000 });
     expect(request.completes().map((call) => call.path)).toEqual(['/admin/dispatch/svc-pest/complete']);
     cleanup();
-    render(<FastCompleteSheet service={SERVICE} operatorId="tech-a" request={request} onClose={() => {}} onCompleted={() => {}} />);
+    render(<FastCompleteSheet service={reopened} operatorId="tech-a" request={request} onClose={() => {}} onCompleted={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: /^Retry/ }, { timeout: 5000 }));
     await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
     const [first, again, bait] = request.completes();
@@ -192,6 +198,23 @@ describe('pest and bait stations on one sheet', () => {
     await press('Retry');
     await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
     expect(request.completes()).toHaveLength(2);
+  });
+
+  test.each([
+    ['both visits', true, ['check', 'check']],
+    ['only the bait station visit', false, [undefined, 'check']],
+  ])('paid by check: the saved card is skipped where %s would charge it', async (_, pestCharges, expected) => {
+    const charges = { billingLane: { canSkipCardCharge: true } };
+    const service = { ...SERVICE, ...(pestCharges ? charges : {}), alsoFinish: { ...SERVICE.alsoFinish, ...charges } };
+    const request = makeRequest({ pestContext: { wrapUp: true } });
+    await toReport(request, { service });
+    await generate();
+    setBaitAmount();
+    fireEvent.click(await screen.findByLabelText(/charge saved card/, {}, { timeout: 5000 }));
+    await press('Send and finish both');
+    await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
+    expect(request.completes().map((call) => call.body.skipCardCharge)).toEqual(expected);
+    expect(request.completes().map((call) => call.body.includePayLink)).toEqual([false, false]);
   });
 
   test('no bait eaten: the pest report still stands, and both visits finish', async () => {

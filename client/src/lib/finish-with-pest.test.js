@@ -56,17 +56,27 @@ test('stationObservations says what was flagged and how many were fine', () => {
 
 describe('splitBothBodies', () => {
   const body = { technicianNotes: 'Report.', products: [{ productId: 'taurus' }, { productId: 'contrac' }], sendCompletionSms: false, visitOutcome: 'completed' };
-  const alsoFinish = { id: 'bait', hostId: 'pest', visitIdentity: null, baitIds: ['contrac'], noPesticide: {}, fields: {}, outcomeTextFields: {} };
+  const alsoFinish = { hostId: 'pest', canSkipCard: { own: true, bait: true }, visitIdentity: null, baitIds: ['contrac'], noPesticide: {}, fields: {}, outcomeTextFields: {} };
   test('a sheet with one visit sends its body as it was', () => expect(splitBothBodies(body)).toEqual({ own: body, bait: null }));
   test('each visit gets its own product, and a text turned off is off for both', () => {
     const { own, bait } = splitBothBodies({ ...body, alsoFinish });
     expect(own.products).toEqual([{ productId: 'taurus' }]);
     expect(own).not.toHaveProperty('alsoFinish');
-    expect(bait.body).toMatchObject({ products: [{ productId: 'contrac' }], sendCompletionSms: false, finishedWith: 'pest', requestReview: false });
+    expect(bait).toMatchObject({ products: [{ productId: 'contrac' }], sendCompletionSms: false, finishedWith: 'pest', requestReview: false });
   });
   test('a declined check does not join the pest report', () => {
     const { bait } = splitBothBodies({ ...body, alsoFinish: { ...alsoFinish, fields: { visitOutcome: 'customer_declined' } } });
-    expect(bait.body.visitOutcome).toBe('customer_declined');
-    expect(bait.body).not.toHaveProperty('finishedWith');
+    expect(bait.visitOutcome).toBe('customer_declined');
+    expect(bait).not.toHaveProperty('finishedWith');
+  });
+  test.each([
+    ['both cards', { own: true, bait: true }, {}, ['check', 'check']],
+    ['the pest visit alone', { own: true, bait: false }, {}, ['check', undefined]],
+    ['the bait station visit alone', { own: false, bait: true }, {}, [undefined, 'check']],
+    ['no declined check', { own: true, bait: true }, { visitOutcome: 'customer_declined' }, ['check', undefined]],
+  ])('payment by check skips the saved card on %s', (_, canSkipCard, fields, expected) => {
+    const { own, bait } = splitBothBodies({ ...body, skipCardCharge: 'check', includePayLink: false, alsoFinish: { ...alsoFinish, canSkipCard, fields } });
+    expect([own.skipCardCharge, bait.skipCardCharge]).toEqual(expected);
+    expect(bait.includePayLink).toBe(false);
   });
 });

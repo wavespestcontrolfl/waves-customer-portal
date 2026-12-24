@@ -7,6 +7,7 @@
 import { fastCompleteSheetFor } from './dispatchCompletionRouting';
 import { wrapUpSheetFields } from './completion-billing-facts';
 import { isFastCompleteReportEligible, reportFlowFields } from './pest-fast-complete';
+import { isChargeableSkipOutcome } from './fast-complete-wrap-up';
 import { stationStatusLabel } from './station-checks';
 
 const pick = (row, ...keys) => keys.map((key) => row?.[key]).find((value) => value != null) ?? null;
@@ -74,27 +75,28 @@ const SHARED_FIELDS = ['sendCompletionSms', 'includePayLink', 'customerInteracti
  */
 export function splitBothBodies({ alsoFinish, ...own }) {
   if (!alsoFinish) return { own, bait: null };
-  const { id, hostId, visitIdentity, baitIds, noPesticide, fields, outcomeTextFields } = alsoFinish;
+  const { hostId, canSkipCard, visitIdentity, baitIds, noPesticide, fields, outcomeTextFields } = alsoFinish;
   const isBait = (product) => baitIds.includes(String(product.productId));
   const text = own.reportNote?.text || own.technicianNotes;
+  // The one saved-card choice goes to each visit that would charge a card; the server refuses it on one that would not.
+  const { skipCardCharge, ...rest } = own;
+  const skip = (can) => (can && skipCardCharge ? { skipCardCharge } : {});
   return {
-    own: { ...own, products: own.products.filter((product) => !isBait(product)) },
+    own: { ...rest, ...skip(canSkipCard.own), products: own.products.filter((product) => !isBait(product)) },
     bait: {
-      id,
-      body: {
-        ...Object.fromEntries(SHARED_FIELDS.filter((key) => key in own).map((key) => [key, own[key]])),
-        ...(visitIdentity ? { expectedVisit: visitIdentity } : {}),
-        products: own.products.filter(isBait),
-        areasServiced: [],
-        technicianNotes: text,
-        reportDraftBase: text,
-        requestReview: false,
-        ...noPesticide,
-        ...fields,
-        ...outcomeTextFields,
-        // A declined check has no results to put on the pest report.
-        ...(fields.visitOutcome === 'customer_declined' ? {} : { finishedWith: hostId }),
-      },
+      ...Object.fromEntries(SHARED_FIELDS.filter((key) => key in own).map((key) => [key, own[key]])),
+      ...skip(canSkipCard.bait && isChargeableSkipOutcome(fields.visitOutcome || 'completed')),
+      ...(visitIdentity ? { expectedVisit: visitIdentity } : {}),
+      products: own.products.filter(isBait),
+      areasServiced: [],
+      technicianNotes: text,
+      reportDraftBase: text,
+      requestReview: false,
+      ...noPesticide,
+      ...fields,
+      ...outcomeTextFields,
+      // A declined check has no results to put on the pest report.
+      ...(fields.visitOutcome === 'customer_declined' ? {} : { finishedWith: hostId }),
     },
   };
 }

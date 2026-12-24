@@ -147,7 +147,7 @@ import {
   OfficeNote, ProductHeardLines, VisitHeardLine, VoiceFillMicBar, VoiceFillReview, useNoteClip, useProductVoiceFill, useVoiceFillSheet,
 } from './FastCompleteVoiceFill';
 import {
-  BaitVisitResult, BothVisitsCard, baitVisitOn, sendLabelOf, sheetRowsOf, useBothSubmissions, useBothVisits, useSheetRows, withBaitVisit,
+  BaitVisitResult, BothVisitsCard, baitVisitOn, sendLabelOf, sheetRowsOf, useBothSubmissions, useBothVisits, useSheetRows, useWrapUpService, withBaitVisit,
 } from './FastCompleteBothVisits';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
@@ -1214,11 +1214,12 @@ const reportSprayMethod = (facts) => (facts?.spray === 'perimeter' ? 'perimeter_
 function recordedApplication(row, facts) {
   const sprayMethod = reportSprayMethod(facts);
   const { rate, rateUnit } = rowRate(row, sprayMethod);
-  const areas = facts?.areas || [];
+  // What the pest read heard is not what the bait station visit's bait was for, nor where it went.
+  const { areas = [], pests = [] } = (row.forBaitVisit ? null : facts) || {};
   return {
     applicationMethod: rowMethod(row, sprayMethod),
-    targets: facts?.pests || [],
-    ...(areas.length === 1 ? { applicationArea: areas[0] } : {}),
+    targets: pests || [],
+    ...(areas?.length === 1 ? { applicationArea: areas[0] } : {}),
     ...(Number(rate) > 0 && rateUnit ? { rate: Number(rate), rateUnit } : {}),
   };
 }
@@ -2171,7 +2172,7 @@ function useVisitRecord(service, request, note, { ctx, active }) {
   const bait = baitVisitOn(ctx);
   const laneState = useLaneRecord(service);
   const typedState = useTypedRecord(bait || service, request, note);
-  if (bait) return withBaitVisit(typedState, { ctx, active, hostId: service.id, request, factsOf: typedFactsOf, holdsOf: typedRecordHolds });
+  if (bait) return withBaitVisit(typedState, { ctx, active, service, request, factsOf: typedFactsOf, holdsOf: typedRecordHolds });
   return laneState.lane ? laneState : typedState;
 }
 
@@ -2312,7 +2313,7 @@ function ReportFlowForm({
   // The Wrap-up: the full form's bottom section, on the visit step and the report step (one state). The report flow posted no
   // `reviewTiming` before, so the key stays absent while the timing is Automatic. A re-service
   // (not in ctx.wrapUp) keeps its fixed text.
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: [isReservice, recordState.inspectionOnly].some(Boolean), notBilled: recordState.inspectionOnly, visitOutcome: recordState.visitOutcome, reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(ctx, service), request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: [isReservice, recordState.inspectionOnly].some(Boolean), notBilled: recordState.inspectionOnly, visitOutcome: recordState.visitOutcome, reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
   const [step, setStep] = useState('visit');
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL): the products the note names are
   // read when the report is written and land as rows the tech confirms. On a
