@@ -42,10 +42,10 @@ async function searchEpa(name, registration) {
   return { reason: candidates.length ? null : found.reason || found.status, candidates };
 }
 
-// "Fipronil 9.1% + Other 0.5%" as a comparable key, whatever the order. null when any part has no plain strength.
+// "Fipronil 9.1% + Other 0.5%", or with commas as the form writes it, as a comparable key, whatever the order. null when any part has no plain strength.
 const activeKey = (name, percent) => `${name.toLowerCase().replace(/[^a-z0-9]/g, '')}@${Number(percent)}`;
 function activesOfText(text) {
-  const parts = String(text || '').split(' + ').map((part) => /^([^%]*[^%\s])\s+(\d+(?:\.\d+)?)%$/.exec(part.trim()));
+  const parts = String(text || '').split(/ \+ |, /).map((part) => /^([^%]*[^%\s])\s+(\d+(?:\.\d+)?)%$/.exec(part.trim()));
   return parts.every(Boolean) ? parts.map(([, name, percent]) => activeKey(name, percent)).sort().join('+') : null;
 }
 function activesOfRecord({ ingredients, partial }) {

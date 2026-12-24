@@ -4,12 +4,13 @@ const { findOnWeb, readAnswer } = require('../services/item-web-finder');
 const item = { kind: 'equipment', name: 'Echo PB-2520 handheld blower' };
 const fact = (rest = {}) => ({ kind: 'store_page', value: 'Store', url: 'https://store.example/pb', ...rest });
 const find = (facts, pages) => findOnWeb(item, { ask: async () => facts, open: async (url) => { if (pages[url] instanceof Error) throw pages[url]; return pages[url] || null; } });
-const offers = (...rows) => `PB-2520 <script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name: 'PB-2520', offers: rows.map((row) => ({ '@type': 'Offer', priceCurrency: 'USD', ...row })) })}</script>`;
+const offers = (...rows) => named('Echo PB-2520 Blower', ...rows);
+const named = (name, ...rows) => `PB-2520 <script type="application/ld+json">${JSON.stringify({ '@type': 'Product', name, offers: rows.map((row) => ({ '@type': 'Offer', priceCurrency: 'USD', ...row })) })}</script>`;
 
 test('keeps a page that names the model, and drops one that does not, does not open, or fails', async () => {
   const urls = ['a', 'b', 'c', 'd'].map((id) => `https://${id}.example/`);
   const result = await find(urls.map((url) => fact({ url })), { [urls[0]]: '<h1>ECHO PB 2520</h1>', [urls[1]]: 'Echo PB-2620', [urls[3]]: new Error('reset') });
-  expect(result).toEqual({ facts: [{ ...fact({ url: urls[0] }), namesItem: 'yes', priceUsd: null }], dropped: 3 });
+  expect(result).toEqual({ facts: [{ ...fact({ url: urls[0] }), namesItem: 'yes', priceUsd: null, soldAs: null }], dropped: 3 });
 });
 
 test('a maker must be on its page; a PDF is offered to open, never as proof', async () => {
@@ -25,8 +26,9 @@ test('a maker must be on its page; a PDF is offered to open, never as proof', as
 test.each([
   ['its one price', offers({ price: 199.99 }), 199.99], ['two prices', offers({ price: 199.99 }, { price: 20 }), null],
   ['another currency', offers({ price: 199.99, priceCurrency: 'CAD' }), null], ['no price', 'PB-2520 now $5', null],
+  ['a part for it', named('Replacement carburetor for Echo PB-2520', { price: 12.99 }), null], ['another item', named('Shoulder strap', { price: 12.99 }), null],
 ])('a tool\'s store page with %s', async (_what, page, priceUsd) => {
-  expect((await find([fact()], { [fact().url]: page })).facts[0]).toMatchObject({ namesItem: 'yes', priceUsd });
+  expect((await find([fact()], { [fact().url]: page })).facts[0]).toMatchObject({ namesItem: 'yes', priceUsd, soldAs: priceUsd && 'Echo PB-2520 Blower' });
 });
 
 test('a product takes no price from the web half: its pack was not checked', async () => {

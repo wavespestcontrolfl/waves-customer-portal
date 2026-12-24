@@ -101,14 +101,19 @@ function namesItem(fact, name, page) {
   return words.every((word) => word && said.includes(word)) ? 'yes' : 'no';
 }
 
-// The one price a tool's store page states for itself. Two prices, another currency or none: no price.
-function statedPrice(page) {
+const NO_OFFER = { priceUsd: null, soldAs: null };
+const PART_FOR = /\b(for|fits?|compatible|replacement|replaces|accessory)\b/i;
+// The one price a tool's store page states, with the store's own name for what it sells at that price. That name must carry the
+// model and not call the thing a part for it. Two prices, another currency or none: no price.
+function statedOffer(page, name) {
   const blocks = [...page.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)].map((match) => match[1]);
   const offers = collectJsonLdOffers(blocks);
   const prices = new Set(offers.map((offer) => Number(offer.price)));
   const plain = offers.every((offer) => (offer.currency || 'USD') === 'USD' && !offer.aggregate);
   const [price] = prices;
-  return prices.size === 1 && plain && price > 0 ? price : null;
+  const sold = offers[0]?.name || '';
+  const isItem = mustSay(name).every((word) => squash(sold).includes(word)) && !PART_FOR.test(sold);
+  return prices.size === 1 && plain && isItem && price > 0 ? { priceUsd: price, soldAs: sold.slice(0, 200) } : NO_OFFER;
 }
 
 async function findOnWeb({ kind, name }, { ask = askHelper, open = openPage } = {}) {
@@ -117,7 +122,7 @@ async function findOnWeb({ kind, name }, { ask = askHelper, open = openPage } = 
     const page = await Promise.resolve(open(url)).catch(() => null); // a page that does not answer proves nothing
     const says = namesItem({ kind: what, value }, name, page);
     const priced = kind === 'equipment' && what === 'store_page' && says === 'yes';
-    return { kind: what, value, url, namesItem: says, priceUsd: priced ? statedPrice(page) : null };
+    return { kind: what, value, url, namesItem: says, ...(priced ? statedOffer(page, name) : NO_OFFER) };
   }));
   return { facts: checked.filter((fact) => fact.namesItem !== 'no'), dropped: checked.filter((fact) => fact.namesItem === 'no').length };
 }

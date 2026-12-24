@@ -113,10 +113,11 @@ describeDb('a lookup for a new product', () => {
     epa.epaFacts.mockImplementation(async (registration) => ({ ...facts(registration), ingredients: actives }));
     const add = (suffix, activeIngredient) => post('/', { name: `${name} ${suffix}`, activeIngredient });
     await add('same', `Other one 0.5% + Synthetic ${tag} 5.0%`);
+    await add('same by commas', `Synthetic ${tag} 5%, Other one 0.5%`);
     await add('weaker', `Synthetic ${tag} 4% + Other one 0.5%`);
     await add('half', `Synthetic ${tag} 5%`);
     await add('no strength', `Synthetic ${tag} + Other one`);
-    expect((await lookUp()).candidates[0].sameActive).toEqual([`${name} same`]);
+    expect((await lookUp()).candidates[0].sameActive).toEqual([`${name} same`, `${name} same by commas`]);
     epa.epaFacts.mockImplementation(async (registration) => ({ ...facts(registration), ingredients: actives, partial: true }));
     expect((await lookUp()).candidates[0].sameActive).toEqual([]);
   });

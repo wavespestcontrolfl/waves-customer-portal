@@ -17,8 +17,8 @@ const NAMED = new Set(["maker", "model"]);
 const usd = (value) => `$${Number(value).toFixed(2)}`;
 
 const siteOf = (href) => new URL(href).hostname.replace(/^www\./, "");
-// Lowest known delivered price first, then prices with an unknown delivery cost, then links to open.
-const rank = ({ offer }) => (offer ? offer.deliveredUsd ?? 1e6 + offer.priceUsd : Infinity);
+// Lowest known delivered price per ounce first, as the server picks the best, then prices with an unknown delivery cost, then links to open.
+const rank = ({ offer }) => (offer ? offer.deliveredPerOz ?? 1e6 + offer.priceUsd : Infinity);
 const byPrice = (a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b));
 
 function PageLink({ href, children }) {
@@ -40,18 +40,19 @@ function WebPage({ label, fact }) {
   return <Row label={label}><PageLink href={fact.url}>{NAMED.has(fact.kind) ? fact.value : siteOf(fact.url)}</PageLink>{fact.namesItem === "opens" && <div className="text-ink-secondary">A PDF. Open it to check it is the right one.</div>}</Row>;
 }
 
-function offerText({ priceUsd, pack, shippingUsd, shippingEstimated, deliveredUsd, availability }) {
+function offerText({ priceUsd, pack, shippingUsd, shippingEstimated, deliveredUsd, deliveredPerOz, availability }) {
   const delivery = shippingEstimated ? "delivery cost not known" : shippingUsd ? `${usd(deliveredUsd)} delivered` : "free delivery";
-  return [`${usd(priceUsd)}${pack ? ` for ${pack.replace(/\bounces?\b/i, "oz")}` : ""}`, delivery, NOT_NOW[availability]].filter(Boolean).join(" \u00b7 ");
+  const perOunce = deliveredPerOz ? `${usd(deliveredPerOz)} per oz` : "";
+  return [`${usd(priceUsd)}${pack ? ` for ${pack.replace(/\bounces?\b/i, "oz")}` : ""}`, delivery, perOunce, NOT_NOW[availability]].filter(Boolean).join(" \u00b7 ");
 }
 
 function StoreRow({ row, best }) {
   if (row.status === "unproven") return <Row label={row.store}><PageLink href={row.url}>Same name, not confirmed</PageLink></Row>;
-  return <Row label={row.store}><PageLink href={row.url}>{offerText(row.offer)}</PageLink>{best && <div className="font-semibold">Lowest known delivered price</div>}</Row>;
+  return <Row label={row.store}><PageLink href={row.url}>{offerText(row.offer)}</PageLink>{best && <div className="font-semibold">Lowest known price per ounce, delivered</div>}</Row>;
 }
 
 function ToolStore({ fact }) {
-  return <Row label={siteOf(fact.url)}><PageLink href={fact.url}>{fact.priceUsd ? `${usd(fact.priceUsd)} \u00b7 delivery not checked` : "Open to see the price"}</PageLink></Row>;
+  return <Row label={siteOf(fact.url)}><PageLink href={fact.url}>{fact.priceUsd ? `${usd(fact.priceUsd)} \u00b7 delivery not checked` : "Open to see the price"}</PageLink>{fact.soldAs && <div className="text-ink-secondary">{fact.soldAs}</div>}</Row>;
 }
 
 function Finds({ kind, finds }) {
@@ -78,17 +79,17 @@ function Finds({ kind, finds }) {
   );
 }
 
-// Asks, then checks every few seconds until the office Mac has answered. A closed form or another name stops it.
+// Asks, then checks every few seconds until the office Mac has answered. A closed form or a changed request stops it.
 function useFinds(request) {
   const [finds, setFinds] = useState(null);
   const [error, setError] = useState("");
   const turn = useRef(0);
-  const { name } = request;
+  const asked = JSON.stringify(request); // another name, size or EPA number is another lookup
   useEffect(() => {
     setFinds(null);
     setError("");
     return () => { turn.current += 1; };
-  }, [name]);
+  }, [asked]);
   const ask = async () => {
     turn.current += 1;
     const mine = turn.current;
@@ -96,7 +97,7 @@ function useFinds(request) {
     setError("");
     setFinds({ status: "waiting" });
     try {
-      let next = await adminFetch("/admin/inventory/item-finds", { method: "POST", body: JSON.stringify(request) });
+      let next = await adminFetch("/admin/inventory/item-finds", { method: "POST", body: asked });
       while (current() && ["waiting", "working"].includes(next.status)) {
         await new Promise((resolve) => { setTimeout(resolve, POLL_MS); });
         if (current()) next = await adminFetch(`/admin/inventory/item-finds/${next.id}`);
