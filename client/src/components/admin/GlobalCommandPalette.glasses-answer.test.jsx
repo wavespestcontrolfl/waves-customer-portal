@@ -20,6 +20,8 @@ const task = () => ({ taskId: TASK, response: 'Shakedown Test moves to Tuesday, 
 
 let last;
 let slow;
+let slowTask;
+let resumed; // what /threads/latest gives
 let go;
 function Address() {
   const location = useLocation();
@@ -42,12 +44,14 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   slow = null;
+  slowTask = null;
+  resumed = null;
   last = { taskId: TASK, sessionId: SPOKEN, cardId: CARD, threadId: 'thread-1', outcome: 'card' };
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     const path = String(url);
     if (path.endsWith('/admin/glasses/last')) { await slow; return ok({ last }); }
-    if (path.includes(`/tasks/${TASK}`)) return path.includes(SPOKEN) ? ok(task()) : { ok: false, status: 404, json: async () => ({ error: 'Task not found' }) };
-    if (path.includes('/threads/latest')) return ok({ thread: null });
+    if (path.includes(`/tasks/${TASK}`)) { await slowTask; return path.includes(SPOKEN) ? ok(task()) : { ok: false, status: 404, json: async () => ({ error: 'Task not found' }) }; }
+    if (path.includes('/threads/latest')) return ok({ thread: resumed });
     return ok({ actions: [], tasks: [], threads: [], waiting: [] });
   }));
 });
@@ -95,6 +99,18 @@ it.each(['while the answer is on its way', 'after the answer is shown'])('the pa
   await act(async () => { answer?.(); await new Promise((resolve) => { setTimeout(resolve, 30); }); });
   expect(await screen.findByRole('button', { name: /confirm/i })).toBeInTheDocument();
   expect(asked('/admin/glasses/last')).toHaveLength(1);
+});
+
+it('the last conversation, which the box loads by itself when it opens, does not come over the answer', async () => {
+  let answer;
+  slowTask = new Promise((resolve) => { answer = resolve; });
+  resumed = { id: 'old', messages: [{ role: 'user', content: 'Old question' }, { role: 'assistant', content: 'Old answer' }] };
+  open('/admin/schedule?ask=latest');
+  await waitFor(() => expect(asked(`/tasks/${TASK}`)).toHaveLength(1));
+  fireEvent.focus(screen.getByLabelText('Ask Waves AI'));
+  await act(async () => { answer(); await new Promise((resolve) => { setTimeout(resolve, 30); }); });
+  expect(await screen.findByRole('button', { name: /confirm/i })).toBeInTheDocument();
+  expect(asked('/threads/latest')).toHaveLength(0);
 });
 
 it('New chat puts the answer away for good, also when the page changes after it', async () => {

@@ -534,7 +534,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     resetAttachments();
   }, [location.pathname, location.search, context, ibPageData?.customer_id, ibPageData?.property_id, ibPageData?.estimate_id, ibPageData?.appointment_id, ibPageData?.product_id, ibPageData?.invoice_id, ibPageData?.lead_id, ibPageData?.viewed_date, resetAttachments, renewMics]);
   const sessionOf = useGlassesAnswer(sessionId, threadEpochRef, pageResetsRef,
-    (taskId, words) => { setPanelOpen(true); if (taskId) void refreshTask(taskId); else setResponse(words); });
+    (taskId, words) => { resumeAttemptedRef.current = true; setPanelOpen(true); if (taskId) void refreshTask(taskId); else setResponse(words); });
 
   // Load a server thread into the palette (resume-on-open and the picker
   // share this). The automatic resume keeps the reply folded; the box offers
