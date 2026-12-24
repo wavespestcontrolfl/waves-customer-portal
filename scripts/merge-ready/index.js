@@ -113,26 +113,28 @@ function unstamped(main) {
   return new Set(waiting.map((p) => p.headRefOid));
 }
 
-/** The newest stamp on this commit that is not a pass. */
-const lastNo = (sha) => api(`repos/${REPO}/commits/${sha}/statuses?per_page=100`)
-  .find((s) => s.context === config.statusContext && s.state !== 'success');
+const BY_ANOTHER = " Stamped by another PR's check.";
+
+/** The newest stamp this PR's own check gave its commit. */
+const ownStamp = (sha) => api(`repos/${REPO}/commits/${sha}/statuses?per_page=100`)
+  .find((s) => s.context === config.statusContext && !s.description.endsWith(BY_ANOTHER));
 
 /**
  * On a full night a PR's own check waits 45 minutes for a machine, while some PR's check runs every minute. So each
- * check also stamps the other PRs that are ready, in place of a check that still waits. A "no" newer than the last
- * event is that PR's own answer: it stands, because it can know of a test run the list does not show yet. When it
- * comes in the same moment as this pass, it is put back.
+ * check also stamps the other PRs that are ready, in place of a check that still waits. When that PR's own check has
+ * answered since the last event, its answer stands: it can know of a test run the list does not show yet. A "no" that
+ * comes in the same moment as this pass is put back.
  */
 function stampOthers(event, ownSha) {
   for (const sha of unstamped(event.repository.default_branch)) {
     if (sha === ownSha) continue;
     const answer = answerOn(subject({ ...event, workflow_run: { head_sha: sha } }));
     if (answer?.state !== 'success') continue;
-    const before = lastNo(sha);
+    const before = ownStamp(sha);
     if (before?.created_at >= answer.lastEvent) continue;
-    post(sha, answer);
-    const after = lastNo(sha);
-    if (after && after.id !== before?.id) post(sha, after);
+    post(sha, { ...answer, description: answer.description + BY_ANOTHER });
+    const after = ownStamp(sha);
+    if (after && after.id !== before?.id && after.state !== 'success') post(sha, after);
   }
 }
 

@@ -196,7 +196,7 @@ describe('a new commit after the pass', () => {
 describe('posting', () => {
   // The real script against a stand-in `gh`: what does it stamp, and on which commit?
   // `others`: open PRs this event is not about, with green tests that ended at minute 25. `stamps`: what their commit has,
-  // newest first. `meanwhile`: the stamp their own check posts in the same moment as this one.
+  // newest first. `meanwhile`: the stamps other checks post in the same moment as this one.
   const post = ({ event, pulls, comments = [], early = [], runs = green, others = [] }) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-ready-post-'));
     const file = (name, text, mode) => { fs.writeFileSync(path.join(dir, name), text, { mode }); return path.join(dir, name); };
@@ -213,11 +213,11 @@ describe('posting', () => {
     file('gh', `#!/usr/bin/env node
       const fs = require('fs'); const a = process.argv.slice(2).join(' '); const d = JSON.parse(fs.readFileSync(__dirname + '/data.json'));
       const other = d.others.find((o) => a.endsWith('pr=' + o.number) || a.includes(o.sha));
-      const stamped = other && fs.existsSync(__dirname + '/posted') && fs.readFileSync(__dirname + '/posted', 'utf8').includes(other.sha);
+      const stamped = other && fs.existsSync(__dirname + '/posted') && fs.readFileSync(__dirname + '/posted', 'utf8').split('\\n').find((l) => l.includes(other.sha));
       if (a.includes('/statuses/')) fs.appendFileSync(__dirname + '/posted', a + '\\n');
       const read = other ? { ...other, pulls: [other.pull] } : d;
-      const mine = { id: 99, context: 'ready to merge', state: 'success' };
-      const out = a.includes('/statuses?') ? [...(stamped ? [mine, other.meanwhile] : []), ...(other.stamps || [])].filter(Boolean)
+      const mine = () => ({ id: 99, context: 'ready to merge', state: 'success', description: stamped.match(/description=(.*) -f context/)[1] });
+      const out = a.includes('/statuses?') ? [...(stamped ? [mine(), ...(other.meanwhile || [])] : []), ...(other.stamps || [])]
         : a.includes('pullRequests(') ? d.open : a.includes('graphql') ? read.page
         : a.includes('status=success') ? { workflow_runs: d.others.map((o) => ({ head_sha: o.sha })) }
         : a.includes('/runs?') ? { workflow_runs: read.runs } : a.includes('/commits/') ? read.pulls : d.pulls[0];
@@ -283,8 +283,13 @@ describe('posting', () => {
       expect(stamps([{ ...ready, ...change }])).toEqual(['a pending']);
     });
 
-    test('get the "no" of their own check back when it came in the same moment', () => {
-      expect(stamps([{ ...ready, stamps: [stamp('pending', 12)], meanwhile: stamp('failure', 26) }])).toEqual(['a pending', 'c success', 'c failure']);
+    const byAnother = { ...stamp('success', 27), description: "Codex and the full tests passed on this commit. Stamped by another PR's check." };
+    test.each([
+      ['a "no" is put back', [stamp('failure', 26)], ['c failure']],
+      ['also when a third PR stamped after it', [byAnother, stamp('failure', 26)], ['c failure']],
+      ['a "no" its own check already took back stays gone', [stamp('success', 27), stamp('failure', 26)], []],
+    ])('when their own check answers in the same moment, %s', (_name, meanwhile, back) => {
+      expect(stamps([{ ...ready, stamps: [stamp('pending', 12)], meanwhile }])).toEqual(['a pending', 'c success', ...back]);
     });
   });
 
