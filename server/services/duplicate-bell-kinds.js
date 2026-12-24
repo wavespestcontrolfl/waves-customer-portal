@@ -128,11 +128,11 @@ async function loadHomeTwice() {
   }));
 }
 
-// Never names the code.
+// Never names the code. A one-visit code is left out: two visits may use the same one, and it ends by itself.
 async function loadCodeTwice() {
   const rows = await repeats({
     table: 'customer_access_codes', same: ['t.customer_id', 't.property_id', 't.kind', "lower(regexp_replace(t.code, '\\s', '', 'g'))"],
-    keep: { sql: "t.status = 'active' AND COALESCE(btrim(t.code), '') <> ''" },
+    keep: { sql: "t.status = 'active' AND t.life = 'standing' AND COALESCE(btrim(t.code), '') <> ''" },
   });
   return rows.map((row) => item({
     id: row.pairId, area: 'Customers', name: row.name, templates: [(who) => `${possessive(who)} access code is saved twice`],

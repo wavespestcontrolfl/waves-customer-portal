@@ -238,8 +238,30 @@ maybeDescribe('bells for something entered twice (live Postgres)', () => {
       expect((await run('code-saved-twice:', 'visit-booked-twice:')).raised).toBe(0);
       expect(await count()).toBe(10);
       // The next day.
-      await db('notifications').whereRaw("metadata->>'dedupeKey' ~ '^(code-saved-twice|visit-booked-twice):'").update({ created_at: addETDays(new Date(), -1) });
+      const { value } = await db('system_settings').where({ key: BACKLOG_KEY }).first('value');
+      const kept = JSON.parse(value);
+      expect(kept.rings_today).toEqual({ day: etDateString(), count: 10 });
+      await setBacklog({ ...kept, rings_today: { ...kept.rings_today, day: etDateString(addETDays(new Date(), -1)) } });
       expect((await run('code-saved-twice:', 'visit-booked-twice:')).raised).toBe(5);
+    });
+
+    test('a counted bell that rings again uses up one more of the ten', async () => {
+      const six = (from) => Promise.all(Array.from({ length: 6 }, async (_, i) => { await code({ code: `burst-${from}-${i}` }); await code({ code: `burst-${from}-${i}` }); }));
+      const tally = async () => JSON.parse((await db('system_settings').where({ key: BACKLOG_KEY }).first('value')).value).rings_today.count;
+      await six('a');
+      await run('code-saved-twice:');
+      expect(await tally()).toBe(1);
+      await run('code-saved-twice:');
+      expect(await tally()).toBe(1);
+      await six('b');
+      await run('code-saved-twice:');
+      expect(await tally()).toBe(2);
+    });
+
+    test('a one-visit code used for two visits is not a duplicate', async () => {
+      await code({ life: 'visit' });
+      await code({ life: 'visit' });
+      expect((await run('code-saved-twice:')).raised).toBe(0);
     });
   });
 });
