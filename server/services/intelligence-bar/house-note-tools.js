@@ -29,10 +29,7 @@ Use for: "house note for Jane Doe: the dog is friendly", "note about her home: t
 
 // A code or a password has its own fields, which are kept from screens and models. The note has no such lock. So three digits
 // in a row, said or typed, are a code wherever they stand, unless they plainly measure something ("1200 square feet").
-const MEASURES = new RegExp([
-  "\\b(?:\\d{1,2}\\s*(?:-|to|or|and)\\s*)?\\d{1,2}(?:[.:]\\d{1,2})?\\s*(?:am|pm|o'?clock|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|degrees?|percent)\\b",
-  '\\b(?:\\d{1,2}\\s*(?:-|to|or|and)\\s*)?(?:\\d{1,3}(?:,\\d{3})+|\\d+(?:\\.\\d{1,2})?)\\s*(?:feet|foot|ft|inch(?:es)?|yards?|miles?|gallons?|gal|ounces?|oz|pounds|lbs?|pound (?=dog|bag|weight|limit)|sq(?:uare)?|acres?|dollars?)\\b',
-  '\\b\\d{1,3}(?:st|nd|rd|th)\\b', '\\b(?:since|built(?: in)?) (?:19|20)\\d\\d\\b'].join('|'), 'gi');
+const MEASURES = /\b\d+(?:[.,:]\d+)*(?:\s*(?:-|to|or|and)\s*\d+(?:[.:]\d+)?)?\s*(?:am|pm|o'?clock|feet|foot|ft|inch(?:es)?|yards?|miles?|gallons?|gal|ounces?|oz|pounds|lbs?|pound (?=dog|bag|weight|limit)|sq(?:uare)?|acres?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|degrees?|percent|dollars?)\b|\b\d+(?:st|nd|rd|th)\b|\bbetween \d+ and \d+\b|\b(?:since|built(?: in)?) (?:19|20)\d\d\b/gi;
 const NO_CODE = /\b(?:no|without(?: a| the)?) (?:[a-z]+ )?(?:codes?|pin|password)\b(?: (?:is |are )?(?:needed|required|necessary))?|\b(?:codes?|pin|password)(?: is| are)?(?: not|n[’']?t) (?:needed|required|necessary)\b/gi;
 const KEY_SAID = /(?<=\d)\s*\b(?:pound|star|hash|asterisk)\b|\b(?:pound|star|hash|asterisk)\s*(?=\d)/gi;
 const BETWEEN_DIGITS = /(?<=\d)[\s,.#*/-]*(?:(?:and )?then|followed by|dash)?[\s,.#*/-]*(?=\d)/gi;
@@ -46,7 +43,7 @@ function holdsCode(words) {
   if (SECRET_SAID.test(said) || SAID_TWICE.test(said) || (WAY_IN.test(said) && KEY_OR_MIXED.test(said))) return true;
   if (digitRuns(said.replace(BETWEEN_DIGITS, ' ')).some((run) => run.length >= 3)) return true;
   const { redactFreeTextAccessCodes } = require('../technician-visit-scope'); // what a visit screen masks is a code here too
-  const shown = words.replace(NO_CODE, ' ').replace(MEASURES, ' ');
+  const shown = words.replace(NO_CODE, ' ');
   return redactFreeTextAccessCodes(shown) !== shown;
 }
 

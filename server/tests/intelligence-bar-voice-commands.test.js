@@ -283,11 +283,22 @@ test('a monthly visit is not a bi-monthly one', async () => {
   for (const often of ['bimonthly', 'bi-monthly']) expect((await cancel(often)).toolUse.input.appointment_id).toBe('robert-lawn');
 });
 
+test('a callback is not the regular visit', async () => {
+  expect((await check("cancel Jane Doe's pest callback visit", { action: 'cancel_visit', person: 'Jane Doe', service: 'pest callback' })).kind).not.toBe('action');
+});
+
+test('Alex Adam or Alex Adams: a question, whichever the model wrote', async () => {
+  const jane = World.customers.find((c) => c.id === 'jane');
+  const both = [{ ...jane, id: 'alex', first_name: 'Alex', last_name: 'Adam', address_line1: '1 Test St' }, { ...jane, id: 'alexs', first_name: 'Alex', last_name: 'Adams', address_line1: '2 Test St' }];
+  const find = { ...World.find, allCustomers: async () => [...World.customers, ...both] };
+  for (const person of ['Alex Adam', 'Alex Adams']) expect(await check('cancel Alex Adams visit', { action: 'cancel_visit', person }, { find })).toMatchObject({ kind: 'ask', reason: 'two_people' });
+});
+
 test('a message keeps the point of a number', async () => {
   expect((await check('text Jane Doe .5 inches of water is enough', { action: 'text_customer', person: 'Jane Doe', message: '.5 inches of water is enough' })).toolUse.input.message).toBe('.5 inches of water is enough');
 });
 
-test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour', 'the dog can go out after thirty minutes', 'the kids can play in 2 hours'])('what the label decides goes to the usual path: %s', async (message) => {
+test.each(['the spray is safe for pets', 'keep the dog inside for 30 minutes', 'stay off the lawn for an hour', 'the dog can go out after thirty minutes', 'the kids can play in 2 hours', 'you can reenter the treated area in 30 minutes'])('what the label decides goes to the usual path: %s', async (message) => {
   expect(await check(`text Jane Doe ${message}`, { action: 'text_customer', person: 'Jane Doe', message })).toMatchObject({ kind: 'full_bar', reason: 'label_facts_first' });
 });
 
@@ -298,7 +309,7 @@ test('"my visit" with her, and the home he named, are the visit that is canceled
   const { address_line1: home, city } = World.customers.find((c) => c.id === 'jane');
   const words = `cancel Jane Doe on ${home} her visit`;
   expect((await cancel(words, { service_address_line1: home, service_address_city: city }, home)).kind).toBe('action');
-  expect(await cancel(words, { service_address_line1: '9 Rental Row', service_address_city: city }, home)).toMatchObject({ kind: 'full_bar', reason: 'visit_at_another_home' });
+  for (const other of ['9 Rental Row', home.replace(/ \w+$/, ' Terrace')]) expect(await cancel(words, { service_address_line1: other, service_address_city: city }, home)).toMatchObject({ kind: 'full_bar', reason: 'visit_at_another_home' });
 });
 
 test('"please tell him" after the name is for the customer: never cut off', async () => {

@@ -120,12 +120,16 @@ const asCustomer = (c) => ({ customer: { id: c.id, name: nameOf(c), city: norm(c
 
 const POINTS_AT_SCREEN = /^(?:this|that|the|her|him|them|his|their)(?: (?:customer|one|house|home|client|person|lady|guy|visit|stop))?$/;
 
+const homeKey = (address) => norm(address).split(' ').map((word) => streetType(word) || word).join(' '); // "12 Oak St" is 12 Oak Street, not 12 Oak Avenue
 const streetKey = (address) => (/^(?:\d+ )?[a-z0-9]+/.exec(norm(address)) || [''])[0];
 
 /** The customers with that name, and the ones whose name sounds like it. */
 function namedAs(everyone, fields, words) {
-  const asSaid = namedLike(everyone, norm(fields.person));
-  return !asSaid.exact.length && ownsIt(fields, words) ? namedLike(everyone, withoutS(norm(fields.person))) : asSaid;
+  const said = norm(fields.person);
+  // "Cancel Alex Adams visit" can be Alex Adam's or Alex Adams': both, when both are customers.
+  const spellings = [said, ownsIt(fields, words) && withoutS(said), !saidIn(said, words) && `${said}s`].filter(Boolean).map((name) => namedLike(everyone, name));
+  const exact = [...new Set(spellings.flatMap((found) => found.exact))];
+  return { exact, alike: [...new Set(spellings.flatMap((found) => found.alike))].filter((c) => !exact.includes(c)) };
 }
 
 /** "Mary Smith at 88 Lake Drive": the house number and the street's first word, both said. "Mary Smith in Bradenton": the city. */
@@ -201,7 +205,8 @@ function visitNotFollowed(action, words) {
 }
 
 // The same kind of service (pest, lawn, mosquito); a service with no kind of its own is matched by its name.
-const howOften = (service) => norm(service).replace(/\b(bi|semi) (?=[a-z])/g, '$1').match(/\b(?:weekly|biweekly|monthly|bimonthly|quarterly|semiannual|annual|yearly|one time)\b/g) || [];
+// How often, and what makes a visit another one than the regular one ("her pest callback").
+const howOften = (service) => norm(service).replace(/\b(bi|semi) (?=[a-z])/g, '$1').match(/\b(?:weekly|biweekly|monthly|bimonthly|quarterly|semiannual|annual|yearly|one time|call ?back|re ?service|re ?treat(?:ment)?|follow ?up|initial|first|inspection|estimate|warranty|free|extra)\b/g) || [];
 function sameService(visit, service) {
   const { tag } = classifyAppointmentType(service);
   if (!howOften(service).every((word) => howOften(visit.service_type).includes(word))) return false; // her monthly visit is not the bi-monthly one
@@ -368,7 +373,7 @@ const knownWords = (fields, { customer }) => [fields.person, `${norm(fields.pers
 // "Safe once dry" is our own way to say it (AGENTS.md).
 const A_WHILE = '(?:\\w+ )?(?:\\d+|an?|few|couple(?: of)?) (?:minutes?|hours?|days?)';
 const WHO_OR_WHERE = '(?:dogs?|cats?|pets?|puppy|kids?|children|baby|people|every(?:one|body)|lawn|grass|yard|walk|play|go (?:back )?(?:in|out|on)|back (?:in|out|on)(?:side)?)';
-const ABOUT_SAFETY = new RegExp([/\b(?:safe(?:ly)?(?! (?:once|when|as soon as) (?:\w+ ){0,3}dr(?:y|ies|ied)\b)|harmless|(?:non ?)?toxic|poison(?:ous)?|re ?entry|epa)\b/.source, `\\b(?:keep|stay|wait|dry|dries|leave|let)\\b.*\\b${A_WHILE}\\b`,
+const ABOUT_SAFETY = new RegExp([/\b(?:safe(?:ly)?(?! (?:once|when|as soon as) (?:\w+ ){0,3}dr(?:y|ies|ied)\b)|harmless|(?:non ?)?toxic|poison(?:ous)?|re ?ent(?:ry|er\w*)|treated (?:area|lawn|yard|room|spot)s?|epa)\b/.source, `\\b(?:keep|stay|wait|dry|dries|leave|let)\\b.*\\b${A_WHILE}\\b`,
   `\\b${WHO_OR_WHERE}\\b.*\\b(?:after|for|until|at least|within) ${A_WHILE}\\b`, `\\b(?:after|for|at least) ${A_WHILE}\\b.*\\b${WHO_OR_WHERE}\\b`,
   `\\b(?:can|ok|okay|fine|may)\\b.*\\b${WHO_OR_WHERE}\\b.*\\bin ${A_WHILE}\\b`].join('|'));
 // "When is MY next stop at Tom's": another technician's visit is no answer.
@@ -455,7 +460,7 @@ const WITH_A_DAY = new Set([...ON_A_VISIT, 'book_visit']);
 /** He said the street or the city, and a visit is at another home of this customer. */
 function atAnotherHome({ customer, visits, exact }, street) {
   if (!customer.address || !(street || (customer.city && ` ${norm(exact)} `.includes(` ${customer.city} `)))) return false;
-  return visits.some((v) => norm(v.service_address_line1) && (streetKey(v.service_address_line1) !== streetKey(customer.address) || (v.service_address_city && norm(v.service_address_city) !== customer.city)));
+  return visits.some((v) => norm(v.service_address_line1) && (homeKey(v.service_address_line1) !== homeKey(customer.address) || (v.service_address_city && norm(v.service_address_city) !== customer.city)));
 }
 
 // The customer's visits on ctx, and for a move or a technician the one visit meant. Returns a question, today's path, or null.
