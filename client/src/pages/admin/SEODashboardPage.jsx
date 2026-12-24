@@ -12,6 +12,7 @@ import {
   UiSurface,
 } from "../../components/ui";
 import { SourceLabel } from "../../components/admin/brandMarks";
+import { AiAnswersExhibit, GoogleClicksExhibit, RankingsExhibit } from "./seo/SeoExhibits";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   const body =
@@ -361,7 +362,6 @@ export default function WavesSEODashboard() {
     if (!aiData) return null;
     const total = aiData.total || 0;
     const withAIO = aiData.withAIO || 0;
-    const wavesCited = aiData.wavesCited || 0;
 
     // Build keyword tracking from results
     const keywordTracking = (aiData.results || []).map((r) => ({
@@ -394,15 +394,7 @@ export default function WavesSEODashboard() {
 
     // LLM provider visibility from backlink data
     const llmStats = backlinkData?.llmStats || {};
-    const sourceCoverage =
-      total > 0 ? ((wavesCited / total) * 100).toFixed(1) : 0;
     return {
-      sourceCoverage,
-      recommendRate: aiData.geoScore || 0,
-      sourceRate:
-        total > 0 ? ((wavesCited / Math.max(withAIO, 1)) * 100).toFixed(1) : 0,
-      citations: wavesCited,
-      gaps: (aiData.quickWins || []).length,
       llmSample: `${llmStats.measured || 0} measured of ${llmStats.total || 0} recent LLM observations`,
       providerVisibility: [
         {
@@ -438,8 +430,6 @@ export default function WavesSEODashboard() {
         : "--";
     return {
       avgPosition: avg,
-      top3Count: positions.filter((p) => p <= 3).length,
-      top10Count: positions.filter((p) => p <= 10).length,
       mapPackCount: s.inMapPack || 0,
       improvingCount: s.improving || 0,
       decliningCount: s.declining || 0,
@@ -558,40 +548,7 @@ export default function WavesSEODashboard() {
       {/* ============= AI VISIBILITY TAB ============= */}
       {activeTab === "ai" && aiOverview && (
         <div>
-          {/* KPI Row */}
-          <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
-            {" "}
-            <MetricCard
-              value={`${aiOverview.sourceCoverage}%`}
-              label="Source Coverage"
-              sublabel="across tracked keywords"
-              color={"var(--text-primary)"}
-            />{" "}
-            <MetricCard
-              value={`${aiOverview.recommendRate}%`}
-              label="Legacy GEO Score"
-              sublabel="SERP source signal"
-              color={"var(--waves-ring-quality)"}
-            />{" "}
-            <MetricCard
-              value={`${aiOverview.sourceRate}%`}
-              label="AIO Source Rate"
-              sublabel="of AIO results"
-              color={"var(--text-primary)"}
-            />{" "}
-            <MetricCard
-              value={aiOverview.citations}
-              label="Source Appearances"
-              sublabel="legacy SERP source flags"
-              color={"var(--text-primary)"}
-            />{" "}
-            <MetricCard
-              value={aiOverview.gaps}
-              label="Gaps"
-              sublabel="missing opportunities"
-              color={"var(--waves-ring-alert)"}
-            />{" "}
-          </div>
+          <AiAnswersExhibit total={aiData.total} withAIO={aiData.withAIO} wavesCited={aiData.wavesCited} />
           {/* Provider Visibility + Competitor Mentions */}
           <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
             {" "}
@@ -788,38 +745,11 @@ export default function WavesSEODashboard() {
       {/* ============= ORGANIC RANKINGS TAB ============= */}
       {activeTab === "organic" && rankSummary && (
         <div>
-          {/* KPI Row */}
-          <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
-            {" "}
-            <MetricCard
-              value={rankSummary.avgPosition}
-              label="Avg Position"
-              color={"var(--text-primary)"}
-            />{" "}
-            <MetricCard
-              value={rankSummary.top3Count}
-              label="Top 3"
-              sublabel="keywords in top 3"
-              color={"var(--text-primary)"}
-            />{" "}
-            <MetricCard
-              value={rankSummary.top10Count}
-              label="Top 10"
-              sublabel="page 1 rankings"
-              color={"var(--waves-ring-quality)"}
-            />{" "}
-            <MetricCard
-              value={rankSummary.mapPackCount}
-              label="Map Pack"
-              sublabel="in local 3-pack"
-              color={"var(--text-primary)"}
-            />{" "}
-            <MetricCard
-              value={`${rankSummary.improvingCount}/${rankSummary.total}`}
-              label="Improving"
-              sublabel={`${rankSummary.decliningCount} declining`}
-              color={"var(--text-primary)"}
-            />{" "}
+          <GoogleClicksExhibit />
+          <RankingsExhibit positions={keywords.map((k) => k.organic)} up={rankSummary.improvingCount} down={rankSummary.decliningCount} />
+          <div className="mb-5 grid grid-cols-2 gap-3">
+            <MetricCard value={rankSummary.avgPosition} label="Avg Position" />
+            <MetricCard value={rankSummary.mapPackCount} label="Map Pack" sublabel="in local 3-pack" />
           </div>
           {/* Movement Summary + Filters */}
           <UiCard className="p-5 [margin-bottom:20px]">

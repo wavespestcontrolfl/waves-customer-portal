@@ -63,11 +63,10 @@ it("shows a retryable error instead of zero metrics when a dashboard read fails"
   expect(alert).toHaveTextContent(
     "SEO dashboard unavailable: Search data is temporarily unavailable",
   );
-  expect(screen.queryByText("Source Coverage")).not.toBeInTheDocument();
+  expect(screen.queryByText("Names Waves")).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(await screen.findByText("Source Coverage")).toBeInTheDocument();
-  expect(screen.getAllByText("50.0%")).toHaveLength(2);
+  expect(await screen.findByText("Google’s AI names Waves in 1 of 2 answers")).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledTimes(6);
 });
 
@@ -94,12 +93,12 @@ it("prevents an older retry from replacing a newer dashboard response", async ()
     </React.StrictMode>,
   );
 
-  expect((await screen.findAllByText("75.0%")).length).toBeGreaterThan(0);
+  expect(await screen.findByText("Google’s AI names Waves in 3 of 4 answers")).toBeInTheDocument();
   await act(async () => {
     older[0].resolve(reply({ total: 1, withAIO: 1, wavesCited: 0 }));
     older[1].resolve(reply({ summary: {}, rankings: [] }));
     older[2].resolve(reply({ llmStats: {} }));
   });
-  await waitFor(() => expect(screen.getAllByText("75.0%").length).toBeGreaterThan(0));
-  expect(screen.queryByText("0.0%")).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText("Google’s AI names Waves in 3 of 4 answers")).toBeInTheDocument());
+  expect(screen.queryByText(/leaves us out of/)).not.toBeInTheDocument();
 });
