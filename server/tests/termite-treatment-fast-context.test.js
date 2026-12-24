@@ -4,6 +4,9 @@ jest.mock('../services/service-completion-profiles', () => ({ resolveCompletionP
 
 jest.mock('../services/closeout-dosage-hints', () => ({ loadCloseoutDosageHints: jest.fn() }));
 
+jest.mock('../services/rodent-trap-visits', () => ({ trapsLeftOut: jest.fn() }));
+
+const { trapsLeftOut } = require('../services/rodent-trap-visits');
 const { loadCloseoutDosageHints } = require('../services/closeout-dosage-hints');
 const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
 const { buildTermiteTreatmentFastContext, buildTermiteInspectionFastContext, buildRodentTrappingFastContext, buildMosquitoFastContext } = require('../services/termite-treatment-fast-context');
@@ -103,6 +106,10 @@ test('rodent trapping: every trapping type but the ones with sealing or cleanup,
     if (combined) expect(ctx).toEqual({ ok: false, reason: 'not_rodent_trapping' });
     else expect(ctx).toMatchObject({ ok: true, eligible: true, wrapUp: true, service: { serviceKey } });
   }
+  trapsLeftOut.mockResolvedValue(true);
+  expect(await trap('rodent_trapping')).toMatchObject({ eligible: true, trapsOut: true });
+  trapsLeftOut.mockRejectedValue(new Error('down'));
+  expect(await trap('rodent_trapping')).toMatchObject({ eligible: true, trapsOut: false });
   expect(await trap('rodent_trapping', { status: 'completed' })).toMatchObject({ eligible: false, reason: 'terminal_status' });
 });
 

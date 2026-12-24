@@ -11865,8 +11865,8 @@ export function StationMarkingStep({
       <div style={{ position: "relative", borderRadius: 10, overflow: "hidden", border: `1px solid ${hairline}` }}>
         <svg
           ref={svgRef}
-          tabIndex={0}
-          aria-label={`${programUi.title} editor`}
+          tabIndex={0} aria-label={`${programUi.title} editor`}
+          data-in-use={[addMode, armedMoveKey, selected].some(Boolean)}
           viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
           style={{ display: "block", width: "100%", touchAction: "none", cursor: disabled ? "default" : dragPreview ? "grabbing" : "crosshair" }}
           onPointerDown={handlePointerDown}
@@ -24686,7 +24686,7 @@ export const ALL_TARGET_LINES = ["pest", "lawn", "tree_shrub", "termite", "mosqu
 // substring-loose because catalog target_pests values are free text pulled
 // from labels ("Southern Chinch Bugs", "sod webworm", "chinch bug (southern)").
 const LAWN_ONLY_TARGET_RE =
-  /chinch|sod webworm|armyworm|white grub|\bgrubs?\b|mole cricket|billbug|spittlebug|nematode|crabgrass|goosegrass|torpedograss|bahiagrass|foxtail|kyllinga|dollarweed|doveweed|chamberbitter|chickweed|burweed|pusley|buttonweed|spurge|clover|nutsedge|\bsedge\b|flatsedge|broadleaf weed|\bweeds?\b|poa annua|bluegrass|brown patch|large patch|dollar spot|leaf spot|anthracnose|summer patch|take-?all|fairy ring|pythium|yellow tuft|turf/i;
+  /chinch|sod webworm|armyworm|white grub|\bgrubs?\b|mole cricket|billbug|spittlebug|nematode|crabgrass|goosegrass|torpedograss|bahiagrass|foxtail|kyllinga|dollarweed|doveweed|chamberbitter|chickweed|burweed|pusley|buttonweed|spurge|clover|dandelion|plantain|oxalis|matchweed|pennywort|nutsedge|\bsedge\b|flatsedge|broadleaf weed|\bweeds?\b|poa annua|bluegrass|brown patch|large patch|dollar spot|leaf spot|anthracnose|summer patch|take-?all|fairy ring|pythium|yellow tuft|turf/i;
 
 // Bed/hardscape work happens on lawn AND tree & shrub visits — the quarterly
 // T&S protocol applies Snapshot for bed pre-emergence, and the bed-only
@@ -24702,7 +24702,7 @@ const BED_WORK_TARGET_RE =
 // borers, and foliar issues. Checked BEFORE the structural set so "Spider
 // mites" classifies as ornamental instead of matching the spider pattern.
 const ORNAMENTAL_ONLY_TARGET_RE =
-  /whitefl|spiraling|scale insect|soft scale|mealybug|aphid|thrips|\bmites?\b|leafminer|\bborer|weevil|sooty mold|powdery mildew|fungal leaf spot/i;
+  /whitefl|spiraling|scale insect|soft scale|mealybug|aphid|thrips|\bmites?\b|leafminer|\bborer|weevil|sooty mold|powdery mildew|fungal leaf spot|oleander\s+caterpillar/i;
 
 // Targets NOTHING controls. UF/IFAS is explicit that Ganoderma butt rot has no
 // chemical control and Thielaviopsis trunk rot has no prevention or cure, so
@@ -24783,8 +24783,9 @@ export function labelTargetLines(target) {
   if (ORNAMENTAL_DISEASE_RE.test(target)) return ["tree_shrub"];
   if (BED_WORK_TARGET_RE.test(target)) return ["lawn", "tree_shrub"];
   if (LAWN_ONLY_TARGET_RE.test(target)) return ["lawn"];
-  if (CATERPILLAR_TARGET_RE.test(target)) return ["tree_shrub", "lawn"];
+  // Before the caterpillars: the oleander caterpillar is a shrub pest only.
   if (ORNAMENTAL_ONLY_TARGET_RE.test(target)) return ["tree_shrub"];
+  if (CATERPILLAR_TARGET_RE.test(target)) return ["tree_shrub", "lawn"];
   if (TERMITE_TARGET_RE.test(target)) return ["termite"];
   if (CARPENTER_ANT_RE.test(target)) return ["termite", "pest"];
   if (MOSQUITO_TARGET_RE.test(target)) return ["mosquito"];

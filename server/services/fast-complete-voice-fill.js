@@ -2014,6 +2014,7 @@ module.exports = {
   PEST_SHEET_PRODUCT_METHODS,
   UNITS_BY_MEASURE,
   productMeasure,
+  sheetUnit,
   loadPestReserviceContext,
   loadPestContext,
   loadLawnReserviceContext,

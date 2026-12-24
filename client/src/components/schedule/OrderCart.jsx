@@ -79,19 +79,25 @@ const GROUPS = ['Needed for visits', 'Running low', 'Not in a protocol'];
 // product in Inventory, where "Don't restock" keeps it out of Running low.
 export function LowGroup({ alone, stockOrders }) {
   const { data, error, reload } = useCart('/admin/inventory/order-cart/low', true, stockOrders.refused);
+  const [adding, setAdding] = useState(false);
   // The list shown is the last one worked out; ask again until the newer one the server is working on is in.
   useEffect(() => {
-    if (!data?.refreshing) return undefined;
+    if (!data?.refreshing || adding) return undefined;
     const timer = setTimeout(reload, 3000);
     return () => clearTimeout(timer);
-  }, [data, reload]);
+  }, [data, adding, reload]);
   if (error) return <ReadFailed error={error} onRetry={reload} />;
   if (!data) return <ActionFeedback>Checking stock...</ActionFeedback>;
   const waiting = data.low.map((item) => ({ ...item, ordersReadAt: data.readAt })).filter((item) => !stockOrders.stateOf(item).order?.onList);
   if (!waiting.length) return alone ? <div className="text-ink-secondary">Nothing to buy.</div> : null;
   const add = (item) => stockOrders.setCount(item, stockOrders.stateOf(item).order, item.count);
   const groups = GROUPS.map((title) => [title, waiting.filter((item) => groupOf(item) === title)]);
-  return groups.filter(([, items]) => items.length).map(([title, items]) => (
+  const addAll = async () => {
+    setAdding(true);
+    for (const item of waiting) await add(item);
+    setAdding(false);
+  };
+  const lists = groups.filter(([, items]) => items.length).map(([title, items]) => (
     <section key={title} aria-label={title} className="order-cart-store">
       <h3 className="order-cart-title">{title}</h3>
       <ul className="m-0 list-none p-0">{items.map((item) => {
@@ -100,12 +106,13 @@ export function LowGroup({ alone, stockOrders }) {
           <ProductRow key={item.productId} photo={<ProductPhoto url={item.order.photoUrl} size={64} />} name={item.name} error={state.error}
             url={`/admin/inventory?tab=products&productId=${encodeURIComponent(item.productId)}`}
             note={<>{item.note}<br />{`Buy ${item.count} \u00d7 ${item.order.orderSize.label}`}{item.services && servicesText(item.services) && <><br />{servicesText(item.services)}</>}</>}>
-            <Button variant="primary" loading={state.busy} aria-label={`Add ${item.name}`} onClick={() => add(item)}>Add</Button>
+            <Button variant="primary" loading={state.busy} disabled={adding} aria-label={`Add ${item.name}`} onClick={() => add(item)}>Add</Button>
           </ProductRow>
         );
       })}</ul>
     </section>
   ));
+  return <>{lists}{waiting.length > 1 && <Button variant="primary" className="mt-2 w-full" loading={adding} onClick={addAll}>Add all</Button>}</>;
 }
 
 function CartDialog({ cart, stockOrders, onClose }) {

@@ -33,6 +33,7 @@ import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
 import VisitReviewCode from './VisitReviewCode';
 import { usePaidByTap } from '../../lib/tap-paid-visits';
+import { completionAdvisoriesOf, finishedVisitNeeds } from '../../lib/finished-visit-needs';
 
 // Tips shown before the tech searches or opens the whole list.
 // Mirrors MAX_CUSTOM_TIP_CHARS (server tip-library.js): the server rejects a
@@ -386,16 +387,6 @@ export function SheetHeader({ titleId, title, service, visit, contact, done, loc
   );
 }
 
-// What the tech sees once the visit is saved; `children` carries a sheet's
-// own line under the summary (the pest sheet's sent-text result).
-// The server's completion warnings (a flagged over-ceiling amount, a product
-// not allowed on this lawn, a stock shortfall): warned, never blocked (owner
-// 2026-11-26). The full form lists the same strings on its saved screen.
-export function completionAdvisoriesOf(response) {
-  const list = Array.isArray(response?.completionAdvisories) ? response.completionAdvisories : [];
-  return [...new Set(list.filter((text) => typeof text === 'string' && text.trim()))];
-}
-
 function SpotFlagReviewLink({ response }) {
   const flag = response?.fieldSpotFlag?.status === 'created' && getAdminUser()?.role === 'admin' ? response.fieldSpotFlag : null;
   if (!flag) return null;
@@ -408,8 +399,20 @@ function SpotFlagReviewLink({ response }) {
   );
 }
 
+// With nothing left to do there is no finished screen: straight to the next service at this home, else the next visit.
+function useStraightToNext(leaving, { service, onCompleted }) {
+  const goneRef = useRef(false);
+  useEffect(() => {
+    if (!leaving || goneRef.current) return;
+    goneRef.current = true;
+    if (service?.driveway?.nextLabel && service.driveway.onOpenNextAfterSave) service.driveway.onOpenNextAfterSave();
+    else onCompleted?.();
+  }, [leaving]);
+}
+
 // Only what still needs someone (owner 2026-12-23): the header already names the visit, so with nothing left there is no card.
-export function SavedView({ service, notice, response, onCompleted, reviewCode = true, children }) {
+// `children` is the sheet's own lines.
+function FinishedScreen({ service, notice, response, onCompleted, reviewCode = true, doneLabel = 'Next stop', children }) {
   const advisories = completionAdvisoriesOf(response);
   const paidByTap = usePaidByTap(service?.id);
   const [texting, setTexting] = useState(false);
@@ -429,10 +432,19 @@ export function SavedView({ service, notice, response, onCompleted, reviewCode =
             {`Next: ${service.driveway.nextLabel} →`}
           </Button>
         )}
-        <Button {...nextStop} className={cn('tech-visit-action tech-visit-wide', nextStop.className)} onClick={() => onCompleted?.()}>Next stop</Button>
+        <Button {...nextStop} className={cn('tech-visit-action tech-visit-wide', nextStop.className)} onClick={() => onCompleted?.()}>{doneLabel}</Button>
       </div>
     </div>
   );
+}
+
+// `stay`: opened on purpose, so it waits to be closed. `collects` and `followupBooking`: what this sheet offers here.
+export function SavedView({ stay = false, collects = true, followupBooking = false, ...view }) {
+  usePaidByTap(view.service?.id); // a tap can land while this is open, and then the review code is left to do
+  const leaving = !stay && !view.notice && !finishedVisitNeeds(view.response, { visitId: view.service?.id, collects, followupBooking });
+  useStraightToNext(leaving, view);
+  if (leaving) return <div hidden data-testid="fast-complete-sent">{view.children}</div>;
+  return <FinishedScreen {...view} />;
 }
 
 // "Time on-site", as the full form's Complete service page shows it: a small

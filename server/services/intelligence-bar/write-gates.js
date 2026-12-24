@@ -146,6 +146,10 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'schedule_sms',
   // mark_en_route (owner ruling 2026-12-24): the Schedule page's En route button behind a card on every login; it messages the customer.
   'mark_en_route',
+  // split_visit (owner ruling 2026-12-24): the day board's Separate button behind a card on every login; it can't be put back.
+  'split_visit',
+  // complete_visit (owner ruling 2026-12-24): the pest Complete sheet behind a card on every login; it messages and can bill.
+  'complete_visit',
   // The Invoices page's edit-type handlers (owner ruling 2026-10-12), each run in process behind its own card: edit an unpaid
   // invoice's title, notes or due date, archive / unarchive a voided invoice, unvoid. None sends or moves money.
   'edit_invoice',

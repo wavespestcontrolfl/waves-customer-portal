@@ -5,7 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { Link, MemoryRouter, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DispatchStagedHoldStrip, {
-  confirmEnRouteWithOpenOnSiteStop,
+  confirmEnRoute,
+  enRouteQuestion,
   findOtherOpenOnSiteStop,
   parseCompleteServiceDeepLink,
   shouldMarkCompletionStatusDone,
@@ -22,7 +23,7 @@ afterEach(() => {
 });
 
 describe("Schedule closeout, drive-off, and chemical review hold guards", () => {
-  it("confirmEnRouteWithOpenOnSiteStop blocks drive-off when cancelled and ignores same-premise or other-tech stops", async () => {
+  it("confirmEnRoute blocks drive-off when cancelled and ignores same-premise or other-tech stops", async () => {
     const stops = [
       {
         id: "stop-1",
@@ -58,17 +59,56 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
     ];
 
     const cancelConfirm = vi.fn(async () => false);
-    expect(await confirmEnRouteWithOpenOnSiteStop(stops, stops[1], cancelConfirm)).toBe(false);
+    expect(await confirmEnRoute(stops, stops[1], cancelConfirm)).toBe(false);
     expect(cancelConfirm).toHaveBeenCalledTimes(1);
-    expect(cancelConfirm.mock.calls[0][0]).toContain("Open Home (Pest Control) is still marked On site");
+    expect(cancelConfirm.mock.calls[0][0]).toBe("Leave Open Home?");
 
     const sameHomeConfirm = vi.fn(() => false);
-    expect(await confirmEnRouteWithOpenOnSiteStop(stops, stops[2], sameHomeConfirm)).toBe(true);
+    expect(await confirmEnRoute(stops, stops[2], sameHomeConfirm)).toBe(true);
     expect(sameHomeConfirm).not.toHaveBeenCalled();
 
     const otherTechConfirm = vi.fn(() => false);
-    expect(await confirmEnRouteWithOpenOnSiteStop(stops, stops[3], otherTechConfirm)).toBe(true);
+    expect(await confirmEnRoute(stops, stops[3], otherTechConfirm)).toBe(true);
     expect(otherTechConfirm).not.toHaveBeenCalled();
+  });
+
+  describe("asks before a stop goes en route out of turn", () => {
+    const stop = (id, windowStart, extra = {}) => ({
+      id, windowStart, status: "confirmed", technicianId: "tech-1", customerName: `Home ${id}`,
+      address: `${id} Sample St`, scheduledDate: "2026-12-24", ...extra,
+    });
+    const day = (extra = {}) => [stop("1", "08:00", extra), stop("2", "09:00"), stop("3", "10:00"), stop("4", "12:00")];
+
+    it("asks for the fourth stop while three are open, and not for the next one", async () => {
+      const stops = day();
+      const confirmFn = vi.fn(async () => false);
+      expect(await confirmEnRoute(stops, stops[3], confirmFn)).toBe(false);
+      expect(confirmFn.mock.calls[0][0]).toBe("Skip 3 stops?");
+      expect(await confirmEnRoute(stops, stops[0], confirmFn)).toBe(true);
+      expect(confirmFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks while another stop is en route, whichever comes first in the day", () => {
+      const stops = day({ status: "completed" });
+      stops[3].status = "en_route";
+      expect(enRouteQuestion(stops, stops[1])).toBe("Leave Home 4?");
+    });
+
+    it("goes straight through once the earlier stops are finished, skipped or cancelled", () => {
+      const stops = day({ status: "completed" });
+      stops[1].status = "skipped";
+      stops[2].status = "cancelled";
+      expect(enRouteQuestion(stops, stops[3])).toBeNull();
+    });
+
+    it("ignores another technician, another day, the same home and a closeout being sent", () => {
+      const target = stop("4", "12:00");
+      const others = [
+        stop("a", "08:00", { technicianId: "tech-2", status: "en_route" }), stop("b", "08:00", { scheduledDate: "2026-12-23" }),
+        stop("c", "08:00", { address: target.address }), stop("d", "08:00", { status: "en_route", activeStagedHold: { status: "pending" } }),
+      ];
+      expect(enRouteQuestion([...others, target], target)).toBeNull();
+    });
   });
 
   it("parses cross-day ?completeService deep links and preserves non-completed status during 60s staged holds", () => {
@@ -255,12 +295,11 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
       expect(api.holds.day[0].status).toBe("on_site");
     });
 
-    it("closes the sheet as soon as the send is held, except on a visit collected at the door", async () => {
+    it("closes the sheet as soon as the send is held, a visit that will be invoiced too", async () => {
       const closeSheets = vi.fn();
       const onRefresh = vi.fn();
-      const services = [visit("v1"), visit("v2", { estimatedPrice: 90, createInvoiceOnComplete: true })];
+      const services = [visit("v1", { estimatedPrice: 90, createInvoiceOnComplete: true })];
       render(<Harness services={services} closeSheets={closeSheets} onRefresh={onRefresh} />);
-      expect(api.holds.sheetFields(services[1]).driveway.onOneTapStaged).toBeUndefined();
       const { driveway } = api.holds.sheetFields(services[0]);
       expect(driveway.closeOnHold).toBe(true);
       act(() => driveway.onOneTapStaged(stage()));
