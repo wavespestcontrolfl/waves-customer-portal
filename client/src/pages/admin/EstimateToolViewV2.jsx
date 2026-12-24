@@ -5608,7 +5608,7 @@ function EstimateToolViewV2({
         treeShrubDensity: formIsCommercial ? form.treeShrubDensity || "" : "",
         // Tree & shrub program + access ride the service line (server
         // translator builds services.treeShrub from these — audit INP-004).
-        // Only the two sold programs are sent. A reopened estimate still
+        // Only programs staff can sell are sent. A reopened estimate still
         // holding a retired tsTier (light, 4x — retired 2026-09-24) shows
         // 6x in the Program picker, so it submits 6x too instead of a tier
         // the builder now rejects.
@@ -5677,16 +5677,14 @@ function EstimateToolViewV2({
         delete profile.estimatedPalmCount;
         if (profile.palmInventory) delete profile.palmInventory.palmCount;
       } else {
-        Object.assign(profile, (() => {
-          const value = propertyPalmCount ?? profilePalmCount(baseProfile);
-          return value
-            ? {
-                palmCount: value,
-                estimatedPalmCount: value,
-                palmInventory: { ...(baseProfile.palmInventory || {}), palmCount: value },
-              }
-            : {};
-        })());
+        const palmCount = propertyPalmCount ?? profilePalmCount(baseProfile);
+        if (palmCount) {
+          Object.assign(profile, {
+            palmCount,
+            estimatedPalmCount: palmCount,
+            palmInventory: { ...(baseProfile.palmInventory || {}), palmCount },
+          });
+        }
         // The profile spread above still carries the RAW baseProfile fields —
         // when the verdict rejected the AI count and nothing explicit
         // replaced it, strip the estimate so the server translator (which
