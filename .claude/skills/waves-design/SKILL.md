@@ -21,6 +21,12 @@ Authoritative specs (this skill is the map, those are the law):
   principles; `docs/design/customer-doc-style-guide.md` holds the sizes, colors
   and components (do NOT apply the admin spec to customer surfaces)
 
+## No explanatory text (admin and technician screens, owner 2026-12-24)
+
+Never put a sentence, subtitle, caption or list of examples under or beside a title, button, switch, row or option. If a label needs explaining, rename the label. The only sentences allowed are errors, warnings, safety information, money owed and confirmation steps. Before showing a screen, delete every other sentence.
+
+This covers mockups and any screen you change. Customer-facing pages keep their own rules.
+
 ## The two style systems (never mix in one component)
 
 **Tier 1 V2 (now-default admin — Waves Admin V2)** — `import { Button, Badge, Card, UiSurface, ... }
