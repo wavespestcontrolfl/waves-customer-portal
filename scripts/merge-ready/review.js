@@ -70,4 +70,4 @@ function readReview(pr) {
   return { status: pickStatus(facts), open: facts.open, threads, reviews, passes, clean };
 }
 
-module.exports = { readReview };
+module.exports = { readReview, byCodex, latest };
