@@ -7,8 +7,8 @@
  *   match     one reading, and none of its checks could be another deposit; or as many deposits as same-amount checks: paired in date
  *             order, so no question is left hanging once every deposit has arrived.
  *   question  anything else that has a reading: a person says which check it is.
- *   explained a check payment with no check record (an old one, a payer statement, an account credit) accounts for the deposit:
- *             nothing to match, ask or suggest. Such payments compete for deposits like any check, so a tie with a waiting check is asked.
+ *   explained a check payment with no check record (an old one, a payer statement, an account credit) accounts for the deposit, alone or
+ *             added to waiting checks: nothing to match, ask or suggest. Such payments compete like any check: a tie is asked.
  */
 const { etDateString, parseETDateTime, addETDays, dateOnlyString } = require('../utils/datetime-et');
 const { validDateOnly } = require('../utils/date-only');
@@ -51,18 +51,16 @@ function readingsFor(deposit, checks) {
   const byCustomer = new Map();
   for (const check of near) {
     if (check.source === RECORD_CHECK_SOURCE || !check.invoice_id || !check.customer_id) continue;
-    const key = `${check.customer_id}:${Boolean(check.unrecorded)}`;
-    byCustomer.set(key, [...(byCustomer.get(key) || []), check]);
+    byCustomer.set(check.customer_id, [...(byCustomer.get(check.customer_id) || []), check]);
   }
   const sums = [...byCustomer.values()].filter((list) => list.length <= MAX_CHECKS_FOR_SUMS).flatMap((list) => sumsTo(list, cents));
   return [...near.filter((check) => centsOf(check) === cents).map((check) => [check]), ...sums];
 }
 
-// Payments without a check record, where no waiting check competes: each accounts for the nearest deposit it could be.
+// Payments without a check record, where no waiting check alone competes. Oldest deposit with oldest payment: that pairs the most deposits.
 function explainedByPayments(group) {
-  const daysApart = (deposit, checks) => Math.abs(Date.parse(toDay(deposit.txn_date)) - Date.parse(toDay(checks[0].received_date)));
   const options = group.flatMap(({ deposit, readings }) => readings.map((checks) => ({ deposit, checks })))
-    .sort((a, b) => a.checks.length - b.checks.length || daysApart(a.deposit, a.checks) - daysApart(b.deposit, b.checks) || byDate('txn_date')(a.deposit, b.deposit));
+    .sort((a, b) => a.checks.length - b.checks.length || byDate('txn_date')(a.deposit, b.deposit) || byDate('received_date')(a.checks[0], b.checks[0]));
   const explained = new Set();
   const used = new Set();
   for (const { deposit, checks } of options) {
@@ -101,22 +99,22 @@ function certainPairs(group) {
  * deposits    open mobile deposits; checks: waiting check records { id, customer_id, invoice_id, amount_cents, received_date, source }
  * unrecorded  check payments without a check record, same shape
  * notThese    Map deposit id -> Set of check ids a person already said it is not
- * claimable   false for a deposit something else may own: it still counts as a deposit, but is never matched or asked about
+ * claimable   false for a deposit something else may own: never matched or asked about, and nothing it competes with is certain
  */
 function planDeposits({ deposits, checks, unrecorded = [], notThese = new Map(), claimable = () => true }) {
   const pool = [...checks, ...unrecorded.map((payment) => ({ ...payment, unrecorded: true }))];
   const entries = deposits
     .map((deposit) => ({ deposit, readings: readingsFor(deposit, pool.filter((check) => !notThese.get(depositId(deposit))?.has(String(check.id)))) }))
     .filter((entry) => entry.readings.length);
-  const recorded = (reading) => !reading[0].unrecorded;
+  const recorded = (reading) => reading.every((check) => !check.unrecorded);
   const plan = { matches: [], questions: [], explained: new Set() };
   for (const group of connectedGroups(entries)) {
     if (!group.some((entry) => entry.readings.some(recorded))) { explainedByPayments(group).forEach((id) => plan.explained.add(id)); continue; }
-    const pairs = certainPairs(group);
+    const pairs = group.every((entry) => claimable(entry.deposit)) ? certainPairs(group) : null;
     // Asked: only the waiting checks can be picked. A deposit that only a payment without a record fits is explained by it.
     const answers = pairs || group.map((entry) => ({ deposit: entry.deposit, readings: entry.readings.filter(recorded) }));
     for (const answer of answers) {
-      if (pairs ? answer.checks[0].unrecorded : !answer.readings.length) plan.explained.add(depositId(answer.deposit));
+      if (pairs ? !recorded(answer.checks) : !answer.readings.length) plan.explained.add(depositId(answer.deposit));
       else if (claimable(answer.deposit)) plan[pairs ? 'matches' : 'questions'].push(answer);
     }
   }

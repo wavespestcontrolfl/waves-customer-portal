@@ -350,6 +350,7 @@ describe('recordCheckDeposit (atomic settlement, privacy, & money/comms guards)'
     expect(listed.checks[0].photo_s3_key).toBeUndefined();
     expect(listed.orphans).toHaveLength(1);
 
+    db.raw = (sql) => sql;
     const dismissed = await dismissOrphanDeposit('orp-1', { techId: 'tech-1', database: db });
     expect(dismissed).toEqual({ ok: true, id: 'orp-1' });
     expect(db._state.check_deposit_orphans[0].status).toBe('dismissed');

@@ -455,7 +455,10 @@ async function listCheckDeposits({ limit = 50, database = db } = {}) {
 async function dismissOrphanDeposit(orphanId, { techId = null, database = db } = {}) {
   const [row] = await database('check_deposit_orphans')
     .where({ id: orphanId, status: 'open' })
-    .update({ status: 'dismissed', resolved_by_tech_id: techId, resolved_at: database.fn.now(), updated_at: database.fn.now() })
+    .update({
+      status: 'dismissed', resolved_by_tech_id: techId, resolved_at: database.fn.now(), updated_at: database.fn.now(),
+      not_these_check_ids: database.raw("not_these_check_ids || jsonb_path_query_array(candidates, '$[*].check_deposit_ids[*]')"),
+    })
     .returning('*');
   if (!row) throw serviceError(404, 'Open check deposit review card not found');
   await closeAdminAlertKeys(database, depositAlertKeys(row.plaid_transaction_id), 'check deposit dismissed', {

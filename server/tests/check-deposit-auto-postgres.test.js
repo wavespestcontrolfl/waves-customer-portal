@@ -210,6 +210,24 @@ jest.setTimeout(60000);
     await knex('check_deposits').update({ received_date: day(-9) });
     expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 0, notDepositedAlerts: 2 });
     expect(raised.map((r) => r.why)).toContain("Avery Example's $117.00 check has not shown up in Capital One after five business days.");
+    // Two newer checks fit it: asked about those two only, and dismissing again keeps all four out.
+    await pay(await makeBill(117, { first: 'Casey', last: 'Newer' }));
+    await pay(await makeBill(117, { first: 'Riley', last: 'Newer' }));
+    expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 1 });
+    expect((await orphans())[0].candidates.map((c) => c.customer_name).sort()).toEqual(['Casey Newer', 'Riley Newer']);
+    await dismissOrphanDeposit((await orphans())[0].id, { database: knex });
+    expect((await orphans())[0].not_these_check_ids).toHaveLength(4);
+    expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 0 });
+  });
+
+  test('a deposit something else may own makes nothing certain: the clean one is asked', async () => {
+    await pay(await makeBill(117));
+    await pay(await makeBill(117, { first: 'Jordan', last: 'Sample' }));
+    const clean = await deposit(117);
+    const contested = await deposit(117);
+    await knex('bank_transactions').where({ id: contested.id }).update({ suggestion: JSON.stringify({ payoutCandidates: [randomUUID()] }) });
+    expect(await reconcile()).toMatchObject({ matched: 0, ambiguousAlerts: 1 });
+    expect((await orphans()).map((o) => o.plaid_transaction_id)).toEqual([clean.plaid_transaction_id]);
   });
 
   test('a question whose checks were both undone goes back to open bills and its own alert closes', async () => {
@@ -275,12 +293,13 @@ jest.setTimeout(60000);
   });
 
   describe('a check payment from before this shipped (no check record)', () => {
-    async function payOldWay(total) {
-      const bill = await makeBill(total);
+    async function payOldWay(total, over = {}) {
+      const bill = await makeBill(total, over);
       await pay(bill);
       await knex('check_deposit_invoices').where({ invoice_id: bill.id }).del();
       await knex('check_deposits').where({ customer_id: bill.customer_id }).del();
       await knex('payments').where({ customer_id: bill.customer_id }).update({ metadata: knex.raw("metadata - 'check_deposit_id'") });
+      return bill;
     }
 
     test('no open bill is suggested for its deposit, and a suggestion already on the page closes itself', async () => {
@@ -305,6 +324,39 @@ jest.setTimeout(60000);
       await makeBill(55, { first: 'Riley', last: 'Openbill' });
       await deposit(55);
       expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(2);
+    });
+
+    test('it adds up with a waiting check of the same customer: held, never offered to or settled on another bill', async () => {
+      const { recordCheckDeposit } = require('../services/check-deposits');
+      const open = await makeBill(100, { first: 'Casey', last: 'Openbill' });
+      await deposit(100);
+      await reconcile({ selfPayFn: async () => true });
+      const [card] = await orphans();
+      const old = await payOldWay(60);
+      await pay(await makeBill(40, { customerId: old.customer_id }));
+      await expect(recordCheckDeposit({ invoiceIds: [open.id], amountCents: 10000, orphanId: card.id, receivedDate: day(0), database: knex })).rejects.toThrow(/already recorded directly/);
+      expect(await reconcile({ selfPayFn: async () => true })).toMatchObject({ matched: 0, orphansCreated: 0, ambiguousAlerts: 0 });
+      expect((await orphans()).map((o) => o.status)).toEqual(['resolved']);
+      expect((await checks()).map((c) => [c.status, c.amount_cents])).toEqual([['received', 4000]]);
+    });
+
+    test('an annual prepay or prepaid visit paid by check covers its deposit', async () => {
+      const bill = await makeBill(300, { status: 'paid' });
+      await knex('payments').insert({ id: randomUUID(), customer_id: bill.customer_id, status: 'paid', amount: 300, payment_date: day(0), description: 'Invoice WPC-TEST-9 - annual prepay (check)', metadata: JSON.stringify({ invoice_id: bill.id, source: 'customer360_annual_prepay', method: 'check' }) });
+      await makeBill(300, { first: 'Casey', last: 'Openbill' });
+      await deposit(300);
+      expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(0);
+    });
+
+    test('two payments explain two deposits whenever a full pairing exists', async () => {
+      for (const paidOn of [-17, -6]) {
+        const bill = await payOldWay(117);
+        await knex('payments').where({ customer_id: bill.customer_id }).update({ payment_date: day(paidOn) });
+      }
+      await deposit(117, -5);
+      await deposit(117, 0);
+      await makeBill(117, { first: 'Casey', last: 'Openbill' });
+      expect((await reconcile({ selfPayFn: async () => true })).orphansCreated).toBe(0);
     });
 
     test('it competes with a waiting check: asked, never matched on a guess', async () => {
