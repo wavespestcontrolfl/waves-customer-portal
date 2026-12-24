@@ -147,25 +147,11 @@ function ReviewDialog({ data, catalog, changes, laneChanged, effectiveLeg, unver
   );
 }
 
-export default function useModelChanges() {
-  const { lane: laneParam, set: setHubParams } = useHubParams();
+// The registry read. `invalidate` drops an answer still on its way, so it cannot land under a draft.
+function useRegistry() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  // Draft = what the owner has picked but not yet copied out. Keyed by the
-  // env var the change would set, so a selector and a lane pin never collide.
-  const [draft, setDraft] = useState({});
-  const [review, setReview] = useState(false);
-  // Models found through live search, merged into the catalog for labels.
-  const [discovered, setDiscovered] = useState({});
-  // Picker dialog target: { envs, accepts, title, subtitle, current, canUnpin, unpinLabel }.
-  const [find, setFind] = useState(null);
-  // Model being moved off of, while its dialog is open.
-  const [migrating, setMigrating] = useState(null);
-  // env → model label for drafts whose provider check could not run here
-  // (no key on this server). Per env: cleared only when THAT draft is
-  // replaced or discarded, so an earlier unverified line keeps its warning.
-  const [unverified, setUnverified] = useState({});
   const loadSeq = useRef(0);
 
   const load = useCallback(async ({ background = false } = {}) => {
@@ -192,30 +178,30 @@ export default function useModelChanges() {
     return () => { loadSeq.current += 1; };
   }, [load]);
 
-  useVisiblePageRefresh(() => load({ background: true }), {
-    intervalMs: 60_000,
-    enabled: !loading && Object.keys(draft).length === 0 && !find && !review && !migrating,
-  });
-
-  const catalog = useMemo(() => ({ ...(data?.models || {}), ...discovered }), [data, discovered]);
-  const selectorByKey = useMemo(() => Object.fromEntries((data?.selectors || []).map((s) => [s.key, s])), [data]);
-  const selectorDraft = useMemo(() => selectorDraftFor(selectorByKey, draft), [selectorByKey, draft]);
-  const effectiveLeg = useMemo(() => effectiveLegFor(draft, selectorDraft), [draft, selectorDraft]);
-  const envForLeg = useCallback((leg) => envForLegIn(leg, selectorByKey), [selectorByKey]);
-  const laneChanged = useCallback((lane) => legsOf(lane).some((leg) => effectiveLeg(leg) !== leg.model), [effectiveLeg]);
-  const siblingsOf = (lane, leg) => {
-    if (leg.pinEnv || !leg.selector) return [];
-    return data.lanes.filter((l) => l.id !== lane.id && movesOnEnv(l) && legsOf(l).some((g) => g.selector === leg.selector && !g.pinned)).map((l) => l.name);
-  };
-
-  const changes = useMemo(() => computeChanges({ data, draft, selectorDraft }), [data, draft, selectorDraft]);
-  const invalidateRead = () => {
+  const invalidate = () => {
     loadSeq.current += 1;
     setLoading(false);
   };
+  return { data, loading, error, load, invalidate };
+}
+
+// Draft = what the owner has picked but not yet copied out. Keyed by the
+// env var the change would set, so a selector and a lane pin never collide.
+function useDraft(data, invalidate) {
+  const [draft, setDraft] = useState({});
+  // env → model label for drafts whose provider check could not run here
+  // (no key on this server). Per env: cleared only when THAT draft is
+  // replaced or discarded, so an earlier unverified line keeps its warning.
+  const [unverified, setUnverified] = useState({});
+  const selectorByKey = useMemo(() => Object.fromEntries((data?.selectors || []).map((s) => [s.key, s])), [data]);
+  const selectorDraft = useMemo(() => selectorDraftFor(selectorByKey, draft), [selectorByKey, draft]);
+  const effectiveLeg = useMemo(() => effectiveLegFor(draft, selectorDraft), [draft, selectorDraft]);
+  const laneChanged = useCallback((lane) => legsOf(lane).some((leg) => effectiveLeg(leg) !== leg.model), [effectiveLeg]);
+  const changes = useMemo(() => computeChanges({ data, draft, selectorDraft }), [data, draft, selectorDraft]);
+  const unverifiedDrafts = Object.entries(unverified).filter(([env]) => draft[env]).map(([env, label]) => `${label} (${env})`).join(", ");
 
   const setDraftValue = (env, value, unverifiedLabel = null) => {
-    invalidateRead();
+    invalidate();
     setDraft((prev) => {
       const next = { ...prev };
       if (value) next[env] = value;
@@ -229,15 +215,17 @@ export default function useModelChanges() {
       return next;
     });
   };
-  const unverifiedDrafts = Object.entries(unverified).filter(([env]) => draft[env]).map(([env, label]) => `${label} (${env})`).join(", ");
+  // The pins that keep locked followers of this selector where they are.
+  const holdsOf = (env) => {
+    const selector = (data?.selectors || []).find((s) => s.env === env);
+    return selector ? Object.entries(holdsFor(data, selector.key)) : [];
+  };
   // Discarding a selector draft also drops the holds it generated (a locked
   // follower pinned at its current model), so a hold never outlives the
   // change it was meant to accompany — the locked card has no discard of its own.
   const discardEnv = (env) => {
     setDraftValue(env, "");
-    const selector = (data?.selectors || []).find((s) => s.env === env);
-    if (!selector) return;
-    for (const [pinEnv, current] of Object.entries(holdsFor(data, selector.key))) {
+    for (const [pinEnv, current] of holdsOf(env)) {
       if (draft[pinEnv] === current) setDraftValue(pinEnv, "");
     }
   };
@@ -245,37 +233,72 @@ export default function useModelChanges() {
     setDraft({});
     setUnverified({});
   };
+  return { draft, changes, laneChanged, effectiveLeg, selectorByKey, unverifiedDrafts, setDraftValue, holdsOf, discardEnv, discardAll };
+}
+
+// What removing this leg's env var would go back to, in words; null when there is nothing to remove.
+function unpinLabelFor(leg, selectorByKey, catalog) {
+  // Unpin deletes THIS lane's own env var, so it is offered whenever that var
+  // is set — including a value the server rejected (`pinned` is false then) —
+  // and not when only a lower env in the chain pins the leg (`pinned` true).
+  const ownPinSet = leg.setEnv !== undefined ? !!leg.setEnv : !!leg.pinned;
+  if (ownPinSet) {
+    const next = leg.chain?.slice(1).find((link) => link.accepted)?.env || leg.selector || "code default";
+    return `Unpin · follow ${next} (${modelLabel(catalog, leg.unpinnedModel)})`;
+  }
+  // For a leg on an OVERRIDDEN selector it returns the whole selector to the
+  // registry default (every follower moves).
+  const selector = !leg.pinEnv && leg.selector ? selectorByKey[leg.selector] : null;
+  const back = selector?.overridden ? selectorUnpinnedModel(selector, selectorByKey) : null;
+  if (!back) return null;
+  const to = selector.derivesFrom ? `following ${selector.derivesFrom}` : "the registry default";
+  return `Remove the ${leg.selector} override · back to ${to} (${modelLabel(catalog, back)})`;
+}
+
+// What the picker needs to know to change one leg of a lane.
+function pickerTarget({ data, catalog, selectorByKey, lane, leg, which, env }) {
+  const siblings = leg.pinEnv || !leg.selector ? []
+    : data.lanes.filter((l) => l.id !== lane.id && movesOnEnv(l) && legsOf(l).some((g) => g.selector === leg.selector && !g.pinned));
+  const unpinLabel = unpinLabelFor(leg, selectorByKey, catalog);
+  return {
+    envs: [env],
+    accepts: leg.accepts,
+    current: leg.model,
+    title: which === "primary" ? lane.name : `${lane.name} · ${which}`,
+    subtitle: siblings.length
+      ? `This lane shares its model with ${siblings.length} other${siblings.length === 1 ? "" : "s"}. A change moves all of them.`
+      : lane.describe,
+    canUnpin: !!unpinLabel,
+    unpinLabel,
+  };
+}
+
+export default function useModelChanges() {
+  const { lane: laneParam, set: setHubParams } = useHubParams();
+  const { data, loading, error, load, invalidate } = useRegistry();
+  const { draft, changes, laneChanged, effectiveLeg, selectorByKey, unverifiedDrafts, setDraftValue, holdsOf, discardEnv, discardAll } = useDraft(data, invalidate);
+  const [review, setReview] = useState(false);
+  // Models found through live search, merged into the catalog for labels.
+  const [discovered, setDiscovered] = useState({});
+  // Picker dialog target (pickerTarget).
+  const [find, setFind] = useState(null);
+  // Model being moved off of, while its dialog is open.
+  const [migrating, setMigrating] = useState(null);
+
+  useVisiblePageRefresh(() => load({ background: true }), {
+    intervalMs: 60_000,
+    enabled: !loading && Object.keys(draft).length === 0 && !find && !review && !migrating,
+  });
+
+  const catalog = useMemo(() => ({ ...(data?.models || {}), ...discovered }), [data, discovered]);
+  const envForLeg = useCallback((leg) => envForLegIn(leg, selectorByKey), [selectorByKey]);
 
   // Open the picker for a leg. The dialog probes the pick before it lands.
   const openPicker = (lane, leg, which) => {
     const env = envForLeg(leg);
     if (!env) return;
-    invalidateRead();
-    const siblings = siblingsOf(lane, leg);
-    // Unpin = delete the env var. For a lane pin that returns the leg to its
-    // selector / code default; for a leg on an OVERRIDDEN selector it returns
-    // the whole selector to the registry default (every follower moves).
-    const selector = !leg.pinEnv && leg.selector ? selectorByKey[leg.selector] : null;
-    const selectorUnpin = selector?.overridden ? selectorUnpinnedModel(selector, selectorByKey) : null;
-    // Unpin deletes THIS lane's own env var, so it is offered whenever that var
-    // is set — including a value the server rejected (`pinned` is false then) —
-    // and not when only a lower env in the chain pins the leg (`pinned` true).
-    const ownPinSet = leg.setEnv !== undefined ? !!leg.setEnv : !!leg.pinned;
-    setFind({
-      envs: [env],
-      accepts: leg.accepts,
-      current: leg.model,
-      title: which === "primary" ? lane.name : `${lane.name} · ${which}`,
-      subtitle: siblings.length
-        ? `This lane shares its model with ${siblings.length} other${siblings.length === 1 ? "" : "s"}. A change moves all of them.`
-        : lane.describe,
-      canUnpin: ownPinSet || !!selectorUnpin,
-      unpinLabel: ownPinSet
-        ? `Unpin · follow ${leg.chain?.slice(1).find((link) => link.accepted)?.env || leg.selector || "code default"} (${modelLabel(catalog, leg.unpinnedModel)})`
-        : selectorUnpin
-          ? `Remove the ${leg.selector} override · back to ${selector.derivesFrom ? `following ${selector.derivesFrom}` : "the registry default"} (${modelLabel(catalog, selectorUnpin)})`
-          : null,
-    });
+    invalidate();
+    setFind(pickerTarget({ data, catalog, selectorByKey, lane, leg, which, env }));
   };
 
   // ?lane=<id>: open that lane's picker once, drop the param.
@@ -293,17 +316,13 @@ export default function useModelChanges() {
     envs.forEach((env) => setDraftValue(env, model.id, model.unverified ? model.label || model.id : null));
     // A locked lane that follows a drafted selector through its own unset env
     // is held where it is (the hold is a pin line in the env block).
-    for (const env of envs) {
-      const selector = (data?.selectors || []).find((s) => s.env === env);
-      if (!selector) continue;
-      for (const [pinEnv, current] of Object.entries(holdsFor(data, selector.key))) setDraftValue(pinEnv, current);
-    }
+    for (const [pinEnv, current] of envs.flatMap(holdsOf)) setDraftValue(pinEnv, current);
     setFind(null);
     setReview(true);
   };
 
   const startMove = (fromId) => {
-    invalidateRead();
+    invalidate();
     setMigrating(fromId);
   };
 
