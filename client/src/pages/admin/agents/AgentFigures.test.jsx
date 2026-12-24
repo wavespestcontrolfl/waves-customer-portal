@@ -15,13 +15,13 @@ describe("Agents charts with little or nothing recorded", () => {
   it("says so by area and by lane", () => {
     render(<AreaFigures usage={usage} areas={[]} areaOf={new Map()} costed onOpen={none} />);
     render(<LaneFigures usage={usage} lane={{ id: "a", area: "sms" }} areaOf={new Map()} costed />);
-    expect(screen.getAllByText("No calls in 7 days.")).toHaveLength(2);
+    expect(screen.getAllByText("No calls in the last 7 days.")).toHaveLength(2);
   });
 
   it("draws zeros, not an error, for measures and models", () => {
     render(<MeasureFigures usage={usage} pick={() => true} costed />);
     render(<ModelFigures usage={usage} pick={() => true} costed start="usd" catalog={{}} models={[]} laneName={String} onModel={none} onLane={none} />);
-    expect(screen.getAllByText("$0.00")).toHaveLength(2);
+    expect(screen.getAllByRole("heading", { name: "$0.00 spent" })).toHaveLength(2);
   });
 
   it("still lists the models lanes are set to use, so each can be opened and moved", () => {
@@ -31,10 +31,18 @@ describe("Agents charts with little or nothing recorded", () => {
     expect(opened).toEqual(["m1"]);
   });
 
+  it("counts a lane whose calls all failed as one that uses the model", () => {
+    const call = { model: "m1", t: "2026-12-24", calls: 4, errors: 0, usd: null, unpricedCalls: 0 };
+    const rows = [{ ...call, lane: "Drafts", tokens: 9 }, { ...call, lane: "Triage", tokens: 0, errors: 4 }];
+    render(<ModelFigures usage={{ ...usage, rows }} pick={() => true} costed={false} start="tokens" catalog={{}} models={[]} laneName={String} onModel={none} onLane={none} />);
+    expect(screen.getByRole("heading", { name: "Drafts uses it most" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Triage/ })).toBeNull();
+  });
+
   it("leaves cost out by area when no call has a price", () => {
     const rows = [{ lane: "a", model: "m1", t: "2026-12-24", calls: 4, errors: 0, tokens: 9, usd: null, unpricedCalls: 4 }];
     render(<AreaFigures usage={{ ...usage, rows }} areas={[{ key: "sms", label: "SMS" }]} areaOf={new Map([["a", "sms"]])} costed onOpen={none} />);
-    expect(screen.getByRole("heading", { name: "Tokens by area" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Cost by area" })).toBeNull();
+    expect(screen.getByText(/^Tokens by area/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Cost by area/)).toBeNull();
   });
 });

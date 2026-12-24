@@ -1,12 +1,13 @@
 // admin-ui-standard: v1
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useId, useLayoutEffect, useRef, useState } from "react";
 import { Button, Card, CardBody, cn } from "../../../components/ui";
 import { MEASURES, bucketLabel } from "./usage";
 
-// The Agents charts: a card with one figure, one line saying what it is, and the marks under it. Colors and motion
+// The Agents charts: a card that opens with what the chart shows (`say`), one gray line on what it is (`sub`), then the marks. Days and
+// hours are a line; things compared are bars. Colors and motion
 // are the .waves-fig rules in admin-waves.css.
 
-// Marks grow in when the card comes on screen, and again each time it is swiped back to. The figure and the labels
+// Marks grow in when the card comes on screen, and again each time it is swiped back to. The words and the labels
 // never wait for it. Reduced motion, print and old browsers get the finished chart.
 function useGrow() {
   const ref = useRef(null);
@@ -25,53 +26,103 @@ function useGrow() {
   return [ref, grow];
 }
 
-export function Fig({ name, value, note, bad = false, children }) {
+// `name` goes over the headline only where the card needs a name of its own, such as a model.
+export function Fig({ name, say, sub, bad = false, children }) {
   const [ref, grow] = useGrow();
   return (
     <div ref={ref} data-grow={grow} className="waves-fig flex w-full min-w-0">
       <Card className="w-full min-w-0"><CardBody>
-        <h3 className="m-0 text-16 font-semibold text-ink-secondary">{name}</h3>
-        <div className={cn("text-28 font-semibold leading-tight u-nums", bad ? "text-alert-fg" : "text-zinc-900")}>{value}</div>
-        <p className="m-0 mb-4 text-16 text-ink-secondary">{note}</p>
+        {name && <div className="mb-2 text-16 font-medium">{name}</div>}
+        <h3 className={cn("m-0 text-22 font-semibold leading-tight u-nums", bad ? "text-alert-fg" : "text-[var(--waves-navy)]")}>{say}</h3>
+        <p className="m-0 mb-4 mt-1 text-14 text-ink-secondary">{sub}</p>
         {children}
       </CardBody></Card>
     </div>
   );
 }
 
-// A number over every column only while each has room for one.
-const FEW = 8;
+// A smooth line through the points that never swings past them: each bend is flat where the run turns.
+export function curve(spots) {
+  const slope = (i) => {
+    const [before, at, after] = [spots[i - 1], spots[i], spots[i + 1]];
+    if (!before || !after || (at.y - before.y) * (after.y - at.y) <= 0) return 0;
+    const [a, b] = [at.y - before.y, after.y - at.y];
+    return (2 * a * b) / (a + b);
+  };
+  return spots.slice(1).reduce((path, to, i) => {
+    const from = spots[i];
+    const third = (to.x - from.x) / 3;
+    return `${path} C${from.x + third},${from.y + slope(i) / 3} ${to.x - third},${to.y - slope(i + 1) / 3} ${to.x},${to.y}`;
+  }, `M${spots[0].x},${spots[0].y}`);
+}
 
-// One column per day (or hour). On calls, the red foot of a column is the calls that failed.
-export function Columns({ points, unit, measure }) {
+// The points that carry their number: the last, the highest and the lowest, where they do not crowd each other.
+export function named(values) {
+  const room = Math.ceil(values.length / 7);
+  return [values.length - 1, values.lastIndexOf(Math.max(...values)), values.lastIndexOf(Math.min(...values))]
+    .reduce((kept, i) => (kept.every((k) => Math.abs(k - i) >= room) ? [...kept, i] : kept), []);
+}
+
+const FEW = 8;
+const FLOOR = 82; // percent down the chart where zero sits; the room under it is for a low point's number
+
+// How something went over days or hours. A tap on a day shows its number. On calls, the red line is the calls that failed.
+export function Line({ points, unit, measure }) {
+  const fade = useId();
+  const [tapped, setTapped] = useState(null); // the day itself: its place moves when the period changes
   const { short, format } = MEASURES[measure];
-  const most = Math.max(...points.map((p) => p[measure])) || 1;
+  const at = points.findIndex((p) => p.t === tapped);
+  const picked = at < 0 ? null : at;
+  const values = points.map((p) => p[measure]);
+  const most = Math.max(...values) || 1;
   const few = points.length <= FEW;
   const label = (p, brief) => bucketLabel(p.t, unit, brief);
-  const ends = few ? points : [points[0], points.at(-1)];
   const failed = (p) => (measure === "calls" ? p.errors : 0);
+  const spots = (list) => list.map((value, i) => ({ x: ((i + 0.5) / points.length) * 100, y: FLOOR - (value / most) * (FLOOR - 18) }));
+  const main = spots(values);
+  const path = curve(main);
+  const shown = picked === null ? named(values) : [picked];
+  // A number sits outside the bend, so the line never runs through it.
+  const under = (i) => main[i].y > ((main[i - 1] ?? main[i]).y + (main[i + 1] ?? main[i]).y) / 2;
   return (
     <div>
-      <ol className={cn("waves-fig-columns", few && "waves-fig-few")}>
-        {points.map((p, i) => (
-          <li key={p.t} aria-label={`${label(p)}: ${format(p[measure])}${failed(p) ? `, ${failed(p)} failed` : ""}`}>
-            {few && <span aria-hidden="true">{short(p[measure])}</span>}
-            <i style={{ height: `${(p[measure] / most) * 82}%`, "--delay": `${Math.round((i / points.length) * 250)}ms` }}>
-              {failed(p) > 0 && <b style={{ height: `${(failed(p) / p.calls) * 100}%` }} />}
-            </i>
-          </li>
+      <div className="relative h-40">
+        <div aria-hidden="true" className="waves-fig-line absolute inset-0">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
+            <linearGradient id={fade} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="var(--waves-bar)" stopOpacity="0.28" />
+              <stop offset="1" stopColor="var(--waves-bar)" stopOpacity="0" />
+            </linearGradient>
+            <path d={`${path} L${main.at(-1).x},${FLOOR} L${main[0].x},${FLOOR} Z`} fill={`url(#${fade})`} />
+            <path d={path} className="waves-fig-stroke" />
+            {points.some(failed) && <path d={curve(spots(points.map(failed)))} className="waves-fig-stroke waves-fig-failed" />}
+          </svg>
+          {shown.map((i) => <i key={points[i].t} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }} />)}
+        </div>
+        {shown.map((i) => (
+          <span key={points[i].t} aria-hidden="true" className={cn("absolute -translate-x-1/2 whitespace-nowrap text-14 font-semibold leading-none u-nums", under(i) ? "mt-2.5" : "-mt-2.5 -translate-y-full")} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }}>
+            {short(values[i])}
+          </span>
         ))}
-      </ol>
-      <div aria-hidden="true" className={cn("flex justify-between pt-1.5 text-14 text-ink-secondary", few && "[&>span]:flex-1 [&>span]:text-center")}>
-        {ends.map((p) => <span key={p.t}>{label(p, few)}</span>)}
+        <ol className="absolute inset-0 m-0 flex list-none p-0">
+          {points.map((p, i) => (
+            <li key={p.t} className="min-w-0 flex-1">
+              <button type="button" aria-pressed={picked === i} aria-label={`${label(p)}: ${format(p[measure])}${failed(p) ? `, ${failed(p)} failed` : ""}`}
+                onClick={() => setTapped(picked === i ? null : p.t)} className="u-focus-ring h-full w-full cursor-pointer rounded-xs border-0 bg-transparent p-0" />
+            </li>
+          ))}
+        </ol>
+      </div>
+      <div aria-hidden="true" className={cn("flex justify-between text-14 text-ink-secondary", few && "[&>span]:flex-1 [&>span]:text-center")}>
+        {(few ? points : [points[0], ...(picked === null ? [] : [points[picked]]), points.at(-1)]).map((p, i) => <span key={`${p.t}${i}`}>{label(p, few)}</span>)}
       </div>
     </div>
   );
 }
 
-const SHOWN = 8;
+const SHOWN = 5;
 
-// Things compared with each other, longest first; a row opens what it names. More than ten start as eight and Load.
+// Things compared with each other, longest first; a row opens what it names. More than seven start as five and Load.
 export function Bars({ rows }) {
   const [all, setAll] = useState(false);
   const shown = all || rows.length <= SHOWN + 2 ? rows : rows.slice(0, SHOWN);

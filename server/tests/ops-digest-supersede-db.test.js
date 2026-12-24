@@ -3,8 +3,7 @@
  * after its row lands. A new owner-visible row closes every older OPEN row of
  * the same key; a quiet row never takes the slot from a standing bell row;
  * rows of other keys, ops-crons rows and rows a person closed stay as they
- * were. The unit shape of the callers is in unworked-comms-watcher.test.js and
- * parked-run-digest.test.js.
+ * were. The unit shape of a caller is in parked-run-digest.test.js.
  */
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
