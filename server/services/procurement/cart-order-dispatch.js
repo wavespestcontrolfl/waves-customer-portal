@@ -37,6 +37,8 @@ function shareOut(total, weights) {
   return weights.map((_, i) => upTo(i + 1) - upTo(i));
 }
 
+// Fail closed, like the adapters: only an exact 'false' buys. Kept on every approval, because one given for a test never buys.
+const isTestRun = (env) => env.SITEONE_BOT_DRY_RUN !== 'false';
 const cartOf = (request) => restockMeta(request.metadata).cart || {};
 const orderRows = (conn, orderId) => conn('product_restock_requests').where({ status: 'open', source: SOURCE_CART_ORDER })
   .whereRaw("metadata->'cart'->'order'->>'id' = ?", [orderId]);
@@ -118,6 +120,7 @@ async function claimOrder(trx, orderId, { registry, env, now, onlyAdapters }) {
   const requests = await orderRows(trx, orderId).orderBy('id').forUpdate();
   if (!requests.length) throw Object.assign(new Error('nothing to order'), { leave: true });
   if (requests.length !== cartOf(requests[0]).order.count) throw stopped('cart_changed');
+  if (cartOf(requests[0]).testRun !== isTestRun(env)) throw stopped('switch_changed');
   const lines = [];
   for (const request of requests) {
     const claim = await dispatch.claimRequest(trx, { requestId: request.id, registry, now, onlyAdapters, env, cartOrder: true });
@@ -272,4 +275,4 @@ async function dispatchCartOrders({ conn = db, registry, notify = null, env = pr
   return results;
 }
 
-module.exports = { newOrder, shareOut, waitingOrders, dispatchCartOrders, returnDeadOrders };
+module.exports = { newOrder, isTestRun, shareOut, waitingOrders, dispatchCartOrders, returnDeadOrders };
