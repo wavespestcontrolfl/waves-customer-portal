@@ -18,3 +18,5 @@ waves-customer-portal.tar.gz
 .vscode
 .DS_Store
 **/*.log
+# Review screenshots kept for old pull requests; nothing reads them at run time.
+assets/pr-*
