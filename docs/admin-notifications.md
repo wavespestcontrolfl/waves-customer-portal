@@ -543,7 +543,7 @@ customers, at most 3 notes about the house, and an earlier report still open. `s
 
 - It is its own push, sent after the text's own alert and never part of it: `interruption-level` passive with
   `content-available`, no sound, one collapse id (`waves-spoken`). The screen shows counts only ("1 text, 2 house notes").
-- Only to an iPhone that signed up with `speaks: true`, only while that person's switch is on (Today > More > Alert settings,
+- Only to an iPhone that signed up with `speaks: true`, only while that person's switch is on (the bell's gear,
   `notification_preferences` key `spoken_alert`, off without a row, read at every send).
 - `speak`: `{ v: 1, id, sentAt (ms), exp (s), atStop, offAt? (s), items: [{ ids, say, more? }] }`. `id` is the `spoken_alerts` row,
   `exp` is 90 s after the trip-end's own time (or after the text came in), `atStop` is true only when the truck was seen within 250 m of the house he has just reached.
@@ -585,7 +585,8 @@ kind off the phone. An event that reaches both roles plays the same sound for bo
 
 ### What each person picks (owner 2026-12-24)
 
-Today → More shows the alert settings, with no tap to open them: an Office lane and a Tech lane. Each alert is **Ring** (sound and banner), **List** (waits in the
+The gear in the bell opens the alert settings in the same panel, for the office and technicians alike (`?bell=settings` opens it from a link;
+Today → More still shows them until that screen is removed): an Office lane and a Tech lane. Each alert is **Ring** (sound and banner), **List** (waits in the
 bell as read, no count) or **Off** (not shown to that person, important or not). Kinds that never ring sit under "Bell only" as groups:
 **All**, **Main** (the default: only what the bell policy allows) or **Off**. A tap saves at once. One switch at the top turns every phone
 and browser alert off for that person, on every device; the bell still fills and the picks come back with it. A technician login gets the Tech lane

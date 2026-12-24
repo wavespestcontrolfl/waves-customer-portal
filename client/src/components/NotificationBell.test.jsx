@@ -23,6 +23,8 @@ vi.mock('../native/nativePush.js', () => ({
   nativePushConnectionState: native.connection,
   nativePushPermissionState: native.permission,
 }));
+// Its own tests: admin/PushSettingsV2.test.jsx.
+vi.mock('./admin/PushSettingsV2', () => ({ default: () => <p>Alert settings fixture</p> }));
 vi.mock('./BiometricGate', () => ({ useBiometricLock: () => native.locked }));
 
 vi.mock('../lib/push-subscribe.js', () => ({
@@ -84,28 +86,37 @@ describe('NotificationBell panel', () => {
     expect(_test.linkFor(old)).toBe(old.link);
   });
 
-  it('opens the shared Today alert settings for staff only', async () => {
+  it('the gear opens the alert settings in the same panel, for staff only, and Back reads the list again', async () => {
     const staffToken = (role) => `h.${btoa(JSON.stringify({ role })).replace(/=+$/, '')}.s`;
+    const listReads = () => global.fetch.mock.calls.filter(([url]) => String(url).includes('/api/admin/notifications?limit=')).length;
     try {
-      localStorage.setItem('waves_admin_token', staffToken('admin'));
-      render(<NotificationBell type="admin" />);
-      fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-      const link = await screen.findByRole('link', { name: /notification settings/i });
-      expect(link).toHaveAttribute('href', '/admin/today/more#notifications');
-      expect(screen.getByRole('button', { name: 'Schedule follow-ups' })).toBeVisible();
-      cleanup();
       // AdminLayoutV2 mounts the same bell (type 'admin') for technicians.
-      localStorage.setItem('waves_admin_token', staffToken('technician'));
-      render(<NotificationBell type="admin" />);
-      fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-      expect(await screen.findByRole('link', { name: /notification settings/i })).toHaveAttribute('href', '/admin/today/more#notifications');
-      expect(screen.queryByRole('button', { name: 'Schedule follow-ups' })).toBeNull();
-      expect(screen.queryByText('Schedule follow-ups')).toBeNull();
-      cleanup();
+      for (const role of ['admin', 'technician']) {
+        localStorage.setItem('waves_admin_token', staffToken(role));
+        render(<NotificationBell type="admin" />);
+        fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+        expect(await screen.findByText('Visit completed')).toBeInTheDocument();
+        const reads = listReads();
+        fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+        expect(await screen.findByText('Alert settings fixture')).toBeInTheDocument();
+        expect(screen.queryByText('Visit completed')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Mark all read' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Back' })).toHaveFocus();
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        expect(await screen.findByText('Visit completed')).toBeInTheDocument();
+        await waitFor(() => expect(listReads()).toBe(reads + 1));
+        // Closed from the settings, the bell opens on the list again.
+        fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Close notifications' }));
+        fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+        expect(await screen.findByText('Visit completed')).toBeInTheDocument();
+        expect(screen.queryByText('Alert settings fixture')).toBeNull();
+        cleanup();
+      }
       render(<NotificationBell type="customer" customerId="cust-1" />);
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
       await screen.findByRole('dialog');
-      expect(screen.queryByRole('link', { name: /notification settings/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull();
     } finally {
       localStorage.removeItem('waves_admin_token');
     }
@@ -1855,6 +1866,17 @@ describe('NotificationBell 8 AM banner link (?bell=open)', () => {
     } finally {
       window.removeEventListener('wavesadmin:openlink', layout);
     }
+  });
+
+  it('?bell=settings opens the alert settings, from the address and from a tapped link', async () => {
+    localStorage.setItem('waves_admin_token', `h.${btoa(JSON.stringify({ role: 'technician' })).replace(/=+$/, '')}.s`);
+    window.history.replaceState(null, '', '/admin/dispatch?tab=schedule&bell=settings');
+    render(<NotificationBell type="admin" />);
+    expect(await screen.findByText('Alert settings fixture')).toBeInTheDocument();
+    expect(window.location.search).toBe('?tab=schedule');
+    fireEvent.click(screen.getByRole('button', { name: 'Close notifications' }));
+    act(() => { window.dispatchEvent(new CustomEvent('wavesadmin:openlink', { detail: { url: `${window.location.origin}/admin/dispatch?bell=settings` }, cancelable: true })); });
+    expect(await screen.findByText('Alert settings fixture')).toBeInTheDocument();
   });
 
   it('a tapped link without bell=open, or with another value, leaves the panel shut', async () => {
