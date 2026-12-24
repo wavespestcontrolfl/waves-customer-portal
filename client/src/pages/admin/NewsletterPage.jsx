@@ -3,14 +3,13 @@
 //
 // Top-level newsletter dashboard — first-class admin page under the
 // Marketing sidebar group. Four tabs:
-//   - History       subscriber, open-rate and queue figures, then every send and its results
+//   - History       every send and its results
 //   - Subscribers   list + manage
-//   - Events        upcoming events, inbox + sources
+//   - Events        inbox + sources
 //   - Automations   drip + trigger flows
 //
-// There is no manual composer or editorial calendar: the weekly issue is
-// drafted by the Wednesday autopilot and sent through the proof flow. Retired
-// ?tab=dashboard, compose and calendar links open History (RETIRED_TABS).
+// There is no manual composer or editorial calendar. Retired ?tab=dashboard,
+// compose and calendar links open History (RETIRED_TABS).
 //
 // Per-tab URL state via ?tab=history|subscribers|events|automations
 // so a refresh or a shared link lands on the right view. Default = history.
@@ -26,8 +25,6 @@ import { AdminMobileActionSlot } from "../../components/admin/AdminMobileActionS
 import {
   Badge,
   Button,
-  Card,
-  CardBody,
   Select,
   SearchInput,
   Table,
@@ -38,11 +35,8 @@ import {
   TBody,
   TD,
   UiSurface,
-  ActionFeedback,
 } from "../../components/ui";
-import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 import {
-  MapPin,
   MailPlus,
   Check,
   X,
@@ -70,69 +64,15 @@ function adminFetch(path, options = {}) {
   });
 }
 const TABS = [
-  {
-    key: "history",
-    label: "History",
-    desc: "Performance",
-  },
-  {
-    key: "subscribers",
-    label: "Subscribers",
-    desc: "Audience",
-  },
-  {
-    key: "events",
-    label: "Events",
-    desc: "Inbox",
-  },
-  {
-    key: "automations",
-    label: "Automations",
-    desc: "Drips",
-  },
+  { key: "history", label: "History" },
+  { key: "subscribers", label: "Subscribers" },
+  { key: "events", label: "Events" },
+  { key: "automations", label: "Automations" },
 ];
-const TAB_BY_KEY = Object.fromEntries(TABS.map((t) => [t.key, t]));
 
 // Tabs that no longer exist. Old bookmarks, notification links and emailed
 // links to them open History, where the weekly issue and its results are.
 const RETIRED_TABS = { dashboard: "history", compose: "history", calendar: "history" };
-
-// The 4-tab bar is grouped into parent sections, each revealing its leaf
-// tabs in a sub-row. `tab` still holds the LEAF key (URL ?tab=…), so every
-// {tab === "..."} render block below is unchanged. Default/primary tab
-// (history) is the first group.
-const NEWSLETTER_TAB_GROUPS = [
-  {
-    key: "history",
-    label: "History",
-    tabs: ["history"],
-  },
-  {
-    key: "automation",
-    label: "Automation",
-    tabs: ["automations", "events"],
-  },
-  {
-    key: "audience",
-    label: "Audience",
-    tabs: ["subscribers"],
-  },
-];
-function SectionHeader({ title, hint, action }) {
-  return (
-    <div className="flex items-start justify-between gap-3 mb-3">
-      {" "}
-      <div className="min-w-0">
-        {" "}
-        <h2 className="text-14 font-medium text-ink-primary">{title}</h2>
-        {hint && (
-          <div className="text-ui-body text-ink-tertiary mt-0.5">{hint}</div>
-        )}
-      </div>
-      {action}
-    </div>
-  );
-}
 // Allowlist URL protocols on the render side too — events_raw rows
 // pre-dating the ingestion-side validation could still contain a
 // `javascript:` URL, and rendering that into <a href>would execute
@@ -147,199 +87,6 @@ function safeHttpUrl(raw) {
   } catch {
     return null;
   }
-}
-
-// Renders one ingested event from /admin/newsletter/events. Shape:
-//   { id, title, description, startAt, endAt, venueName, venueAddress,
-//     city, geoLat, geoLng, eventUrl, imageUrl, categories, sourceName }
-// startAt + city + sourceName + description + venue fields may be
-// null for some feeds — render gracefully.
-function EventCard({ event }) {
-  const dateLabel = event.startAt
-    ? new Date(event.startAt).toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      })
-    : "Ongoing";
-  const cityLabel = event.city
-    ? event.city.replace(/(?:^|\s)\S/g, (s) => s.toUpperCase())
-    : null;
-  const sourceLabel =
-    (event.sourceName || "").split("·")[0].trim().slice(0, 18) || "Source";
-  const safeUrl = safeHttpUrl(event.eventUrl);
-
-  // Map deep-link. Prefer geocoded lat/lng (precise) over the raw
-  // venue_address string fallback (Google still resolves it server-side
-  // but precision is better with coords). Only render the link when at
-  // least one of those is present.
-  const mapUrl =
-    event.geoLat != null && event.geoLng != null
-      ? `https://www.google.com/maps?q=${encodeURIComponent(`${event.geoLat},${event.geoLng}`)}`
-      : event.venueAddress
-        ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(event.venueAddress)}`
-        : null;
-  return (
-    <div className="bg-white border-hairline border-zinc-200 rounded-sm p-3 flex flex-col gap-2">
-      {" "}
-      <div className="flex items-start justify-between gap-2">
-        {" "}
-        <div className="flex-1 min-w-0">
-          {" "}
-          <div className="text-ui-body font-medium text-ink-primary truncate">
-            {event.title}
-          </div>{" "}
-          <div className="text-ui-body text-ink-tertiary mt-0.5 u-nums">
-            {dateLabel}
-            {cityLabel ? ` · ${cityLabel}` : ""}
-          </div>{" "}
-        </div>{" "}
-        <Badge tone="neutral">{sourceLabel}</Badge>{" "}
-      </div>
-      {(event.venueName || event.venueAddress) && (
-        <div className="flex items-start gap-1.5 text-ui-body text-ink-tertiary leading-snug">
-          {" "}
-          <MapPin
-            size={11}
-            strokeWidth={1.75}
-            aria-hidden
-            className="mt-0.5 flex-shrink-0"
-          />{" "}
-          <div className="min-w-0">
-            {event.venueName && (
-              <div className="text-ink-secondary truncate">
-                {event.venueName}
-              </div>
-            )}
-            {event.venueAddress && (
-              <div className="truncate">{event.venueAddress}</div>
-            )}
-          </div>{" "}
-        </div>
-      )}
-      {event.description && (
-        <div className="text-ui-body text-ink-secondary leading-snug line-clamp-2">
-          {event.description}
-        </div>
-      )}
-      <div className="flex justify-end gap-2 mt-1">
-        {mapUrl && (
-          <a
-            href={mapUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center text-ui-body font-medium text-zinc-700 hover:text-zinc-900 underline underline-offset-2"
-          >
-            View on map
-          </a>
-        )}
-        {safeUrl && (
-          <a
-            href={safeUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center text-ui-body font-medium text-zinc-700 hover:text-zinc-900 underline underline-offset-2"
-          >
-            View source
-          </a>
-        )}
-      </div>{" "}
-    </div>
-  );
-}
-// Subscribers, the latest open rate and what is queued, above the campaigns they describe. The figures come from the
-// page's own reads, so they move with the list.
-function HistorySummary({ sendsData, subscribersActive }) {
-  // The latest sent row, even one nobody received: its rate then reads "—" rather than an older issue's.
-  const lastSent = (sendsData?.sends || []).find((s) => s.status === "sent");
-  const openRate = lastSent?.delivered_count > 0
-    ? `${((lastSent.opened_count / lastSent.delivered_count) * 100).toFixed(0)}%`
-    : "—";
-  return (
-    <CompactStatSummary columns={3}>
-      <CompactStatItem label="Subscribers" value={subscribersActive != null ? subscribersActive.toLocaleString() : "—"} sub="active list" />
-      <CompactStatItem label="Last open rate" value={openRate} sub="most recent send" />
-      <CompactStatItem label="Scheduled" value={sendsData ? (sendsData.counts?.scheduled ?? 0) : "—"} sub="queued sends" />
-    </CompactStatSummary>
-  );
-}
-
-// The next 14 days from the event feeds, under the inbox where they are approved.
-function UpcomingEvents() {
-  const [events, setEvents] = useState([]);
-  const [loadingEvents, setLoadingEvents] = useState(true);
-  const [eventsError, setEventsError] = useState("");
-  const eventsRequest = useRef(0);
-  const loadEvents = useCallback((background = false) => {
-    const request = ++eventsRequest.current;
-    if (!background) setLoadingEvents(true);
-    return adminFetch("/admin/newsletter/events?days=14&limit=12")
-      .then((d) => {
-        if (request !== eventsRequest.current) return;
-        setEvents(d.events || []);
-        setEventsError("");
-      })
-      .catch((error) => {
-        if (request !== eventsRequest.current) return;
-        setEventsError(error.message || "Upcoming events could not be loaded.");
-      })
-      .finally(() => {
-        if (request === eventsRequest.current) setLoadingEvents(false);
-      });
-  }, []);
-  useEffect(() => {
-    void loadEvents();
-    return () => {
-      eventsRequest.current += 1;
-    };
-  }, [loadEvents]);
-  useVisiblePageRefresh(
-    () => (loadingEvents ? undefined : loadEvents(true)),
-    { intervalMs: 120_000 },
-  );
-  return (
-      <div>
-        {" "}
-        <SectionHeader
-          title="Upcoming events"
-          hint="Pulled from local SWFL feeds (Tampa.gov, Bay News 9, Manatee Chamber, Sarasota Magazine, The Gabber, Lakewood Ranch). Refreshes daily 4am ET."
-        />
-        {eventsError && (
-          <ActionFeedback
-            error
-            onRetry={loadingEvents ? undefined : () => loadEvents()}
-            className="mb-3"
-          >
-            {eventsError}
-          </ActionFeedback>
-        )}
-        {loadingEvents && events.length === 0 ? (
-          <div className="text-ui-body text-ink-tertiary p-3">
-            Loading events…
-          </div>
-        ) : events.length === 0 && !eventsError ? (
-          <Card>
-            {" "}
-            <CardBody className="text-center">
-              {" "}
-              <div className="text-14 text-ink-primary mb-1">
-                No upcoming events
-              </div>{" "}
-              <div className="text-ui-body text-ink-tertiary">
-                The next ingestion run is at 4am ET. Sources can be inspected in
-                the event_sources table.
-              </div>{" "}
-            </CardBody>{" "}
-          </Card>
-        ) : events.length > 0 ? (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-            {events.map((e) => (
-              <EventCard key={e.id} event={e} />
-            ))}
-          </div>
-        ) : null}
-      </div>
-  );
 }
 
 // ── Event Inbox ──────────────────────────────────────────────────────
@@ -1033,20 +780,14 @@ export default function NewsletterPage() {
   // assertions instead.
   useRenderedTabBeacon("/admin/newsletter", tab, [searchParams]);
 
-  // Sends + subscribers are fetched once at the page level and shared with
-  // History. Tab counts and History's figures are derived from the same payloads.
-  //   - sendsLoading=true   → badges hidden, History shows "Loading…"
-  //   - sendsData present   → counts.sent ?? 0 (empty bucket → "(0)")
-  //   - fetch failed        → loading clears, sendsData stays null, badges hidden
-  // /sends and /subscribers group rows by status, so absent keys mean zero —
-  // coalesce missing keys to 0 on success rather than null, otherwise a
-  // brand-new install with no sent campaigns would silently drop the badge.
+  // The campaigns are read at the page level and handed to History.
+  //   - sendsLoading=true   → History shows "Loading…"
+  //   - fetch failed        → loading clears, sendsData is null
   const [sendsData, setSendsData] = useState(null);
   const [sendsLoading, setSendsLoading] = useState(true);
   // Completed /sends reads (success or failure). History shows only rows
   // from a read that finished after it opened.
   const [sendsReads, setSendsReads] = useState(0);
-  const [subscribersActive, setSubscribersActive] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const summaryRequest = useRef(0);
   useEffect(() => {
@@ -1065,25 +806,14 @@ export default function NewsletterPage() {
           setSendsReads((n) => n + 1);
         }
       })
-      // Clear sendsData on error so a failed refresh doesn't silently keep
-      // showing stale History counts and figures — the badge/stats
-      // disappearance signals to the admin that the refresh didn't land.
+      // Clear sendsData on error, so History says the read failed and never
+      // shows an older list as current.
       .catch(() => {
         if (request === summaryRequest.current) {
           setSendsData(null);
           setSendsLoading(false);
           setSendsReads((n) => n + 1);
         }
-      });
-    adminFetch("/admin/newsletter/subscribers?limit=1")
-      .then((d) => {
-        if (request === summaryRequest.current) setSubscribersActive(d.counts?.active ?? 0);
-      })
-      // Clear on error for the same reason as /sends — a failed refresh
-      // would otherwise keep the prior count in both the stats tile and
-      // the Subscribers tab badge with no signal that the refresh failed.
-      .catch(() => {
-        if (request === summaryRequest.current) setSubscribersActive(null);
       });
     return () => {
       if (request === summaryRequest.current) summaryRequest.current += 1;
@@ -1096,8 +826,7 @@ export default function NewsletterPage() {
       const request = ++summaryRequest.current;
       return Promise.allSettled([
         adminFetch("/admin/newsletter/sends"),
-        adminFetch("/admin/newsletter/subscribers?limit=1"),
-      ]).then(([sends, subscribers]) => {
+      ]).then(([sends]) => {
         if (request !== summaryRequest.current) return;
         setSendsLoading(false);
         setSendsData(
@@ -1106,19 +835,13 @@ export default function NewsletterPage() {
             : null,
         );
         setSendsReads((n) => n + 1);
-        setSubscribersActive(
-          subscribers.status === "fulfilled"
-            ? subscribers.value.counts?.active ?? 0
-            : null,
-        );
       });
     },
     { intervalMs: 120_000 },
   );
 
-  // Refetch on History entry — mirrors the prior per-tab remounts so a send that changed state, or a subscriber added in
-  // Subscribers, is reflected when the user lands there. Skips refetch on
-  // tab switches that land elsewhere (e.g. Events → Subscribers).
+  // Refetch on History entry, so a send that changed state while another
+  // section was open is current when the user lands there.
   const prevTabRef = useRef(tab);
   useEffect(() => {
     if (tab === "history" && prevTabRef.current !== tab) {
@@ -1127,13 +850,6 @@ export default function NewsletterPage() {
     prevTabRef.current = tab;
   }, [tab]);
 
-  // History badge is null while loading AND on fetch error — only show
-  // (0) when /sends actually succeeded with no sent rows, so an outage
-  // isn't read as "no sent campaigns".
-  const tabCounts = {
-    history: sendsData ? (sendsData.counts?.sent ?? 0) : null,
-    subscribers: subscribersActive,
-  };
   const setTab = (next) => {
     const newParams = new URLSearchParams(searchParams);
     if (next === "history") newParams.delete("tab");
@@ -1146,62 +862,29 @@ export default function NewsletterPage() {
     });
   };
 
-  // `tab` holds the LEAF key; resolve its parent group for the top-level nav.
-  const activeGroup =
-    NEWSLETTER_TAB_GROUPS.find((g) => g.tabs.includes(tab)) ||
-    NEWSLETTER_TAB_GROUPS[0];
-
-  // Dynamic header badges (history "sent" count, subscribers "active" count)
-  // live on leaves — surface them on their owning parent group's label.
-  const groupBadgeLabel = (g) => {
-    const badged = g.tabs.find((k) => tabCounts[k] != null);
-    return badged != null ? `${g.label} (${Number(tabCounts[badged]).toLocaleString()})`
-      : g.label;
-  };
   return (
     <UiSurface density="comfortable" className="space-y-4">
-      <div className="space-y-0">
+      <div>
         <AdminMobileActionSlot slotRef={setMobileActionSlot} />
         <AdminCommandHeader
           title="Newsletter"
           icon={MailPlus}
-          sections={NEWSLETTER_TAB_GROUPS.map((g) => ({
-            key: g.key,
-            label: groupBadgeLabel(g),
-          }))}
-          activeKey={activeGroup.key}
-          onSectionChange={(key) => {
-            const g = NEWSLETTER_TAB_GROUPS.find((x) => x.key === key);
-            if (g) setTab(g.tabs[0]);
-          }}
+          sections={TABS}
+          activeKey={tab}
+          onSectionChange={setTab}
           ariaLabel="Newsletter section"
-          secondarySections={
-            activeGroup.tabs.length > 1
-              ? activeGroup.tabs.filter((leafKey) => TAB_BY_KEY[leafKey]).map((leafKey) => ({
-                  key: leafKey,
-                  label: tabCounts[leafKey] != null
-                    ? `${TAB_BY_KEY[leafKey].label} (${Number(tabCounts[leafKey]).toLocaleString()})`
-                    : TAB_BY_KEY[leafKey].label,
-                }))
-              : []
-          }
-          secondaryActiveKey={tab}
-          onSecondaryChange={setTab}
-          navGridClassName="grid-cols-2 md:grid-cols-4"
-          variant="workspace"
         />
         {/* Tab content */}
-        {tab === "history" && <div className="space-y-4">
-          <HistorySummary sendsData={sendsData} subscribersActive={subscribersActive} />
+        {tab === "history" && (
           <HistoryView
             sendsData={sendsData}
             sendsLoading={sendsLoading}
             sendsReads={sendsReads}
             onRefresh={() => setRefreshKey((k) => k + 1)}
           />
-        </div>}
+        )}
         {tab === "subscribers" && <SubscribersView mobileActionTarget={mobileActionSlot} />}
-        {tab === "events" && <div className="space-y-6"><EventInboxView /><UpcomingEvents /></div>}
+        {tab === "events" && <EventInboxView />}
         {tab === "automations" && <EmailAutomationsPanelV2 />}
       </div>
     </UiSurface>
