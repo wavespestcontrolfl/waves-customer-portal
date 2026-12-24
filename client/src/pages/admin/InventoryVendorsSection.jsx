@@ -305,11 +305,18 @@ function NeedsMappingTable({ products }) {
   );
 }
 
-// One price change to decide. The vendor heads the card, then the product and pack the price is for, the
-// old and new price, and Reject or Approve. `select` is the tick box of a list that decides several at once.
+const priceAndPack = (price, pack) => [`$${Number(price).toFixed(2)}`, pack].filter(Boolean).join(" · ");
+function unitChangeText({ percent, unit }) {
+  if (!percent) return `Same per ${unit} as the saved price`;
+  return `${Math.abs(percent)}% ${percent > 0 ? "more" : "less"} per ${unit} than the saved price`;
+}
+
+// One price change to decide. The vendor heads the card, then the product, the saved price and the new one, and
+// Reject or Approve. A percentage shows only when the two packs can be compared per unit. `select` is the tick
+// box of a list that decides several at once.
 export function PriceChangeCard({ change, select, disabled, onDecide }) {
   const source = safeExternalHref(change.sourceUrl);
-  const { percent } = change;
+  const { unitChange } = change;
   return (
     <Card className="grid content-start gap-3 p-4 text-ui-body text-zinc-900">
       <div className="flex items-center gap-3">
@@ -319,19 +326,19 @@ export function PriceChangeCard({ change, select, disabled, onDecide }) {
       </div>
       <div>
         <div className="font-medium">{change.productName}</div>
-        <div className="text-ink-secondary">{[change.category, change.pack].filter(Boolean).join(" · ")}</div>
+        <div className="text-ink-secondary">{change.category}</div>
         {change.notes && <div className="text-ink-secondary">{change.notes}</div>}
       </div>
-      <div className="flex min-h-11 flex-wrap items-center gap-x-3 u-nums">
-        {Number(change.oldPrice) > 0 && <span className="text-ink-secondary line-through">${Number(change.oldPrice).toFixed(2)}</span>}
-        <span className="text-18 font-semibold">${Number(change.newPrice).toFixed(2)}</span>
-        {percent != null && <Badge tone={percent > 0 ? "warn" : "neutral"}>{percent > 0 ? "+" : ""}{percent}%</Badge>}
-        {source && (
-          <a href={source} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex min-h-11 items-center text-zinc-900 underline underline-offset-2">
-            Price page ↗
-          </a>
-        )}
+      <div className="u-nums">
+        {change.savedPrice != null && <div className="text-ink-secondary line-through">{priceAndPack(change.savedPrice, change.savedPack)}</div>}
+        <div className="text-18 font-semibold">{priceAndPack(change.newPrice, change.pack)}</div>
+        {unitChange && <Badge tone={unitChange.percent > 0 ? "warn" : "neutral"}>{unitChangeText(unitChange)}</Badge>}
       </div>
+      {source && (
+        <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center justify-self-start text-zinc-900 underline underline-offset-2">
+          Price page ↗
+        </a>
+      )}
       <div className="grid grid-cols-2 gap-2">
         <Button variant="ghost" className="w-full" disabled={disabled} onClick={() => onDecide("reject")}>Reject</Button>
         <Button variant="primary" className="w-full" disabled={disabled} onClick={() => onDecide("approve")}>Approve</Button>
@@ -364,7 +371,7 @@ export function VendorPriceUpdates({ updates, onReload, showToast, onUpdate }) {
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3">
         {updates.map((update) => (
           <PriceChangeCard key={update.id} disabled={deciding} onDecide={(action) => decide(update.id, action)}
-            change={{ ...update, notes: update.approvalReason, percent: update.oldPrice > 0 && update.changePercent != null ? update.changePercent.toFixed(1) : null }} />
+            change={{ ...update, notes: update.approvalReason }} />
         ))}
       </div>
     </section>

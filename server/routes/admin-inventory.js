@@ -25,6 +25,7 @@ const {
   costLineWithBlockWeight,
   countUnitsCompatible,
   normalizeQuantityToOz,
+  packPriceChange,
   parsePackCount,
   parsePackSize,
   unitPriceBreakdown,
@@ -2168,12 +2169,16 @@ router.get('/price-sync/review-queue', async (req, res, next) => {
       .join('products_catalog as pc', 'pc.id', 'pae.product_id')
       .join('vendors as v', 'v.id', 'pae.vendor_id')
       .leftJoin('price_snapshots as ps', 'ps.id', 'pae.snapshot_id')
+      .leftJoin('vendor_pricing as saved', { 'saved.product_id': 'pae.product_id', 'saved.vendor_id': 'pae.vendor_id' })
       .where('pae.approval_status', req.query.status || 'pending')
       .select(
         'pae.*',
         'pc.name as product_name',
         'pc.category',
+        'pc.subcategory',
+        'pc.formulation',
         'v.name as vendor_name',
+        SAVED_PRICE_COLUMNS,
         'ps.quantity',
         'ps.source_url',
         'ps.source_type',
@@ -2199,6 +2204,7 @@ router.get('/price-sync/review-queue', async (req, res, next) => {
         category: row.category,
         // Approving applies the snapshot's pack too, so the person deciding sees it.
         pack: row.quantity,
+        ...comparedWithSaved(row, { price: row.new_price_amount, quantity: row.quantity }, { ...row, name: row.product_name }),
         sourceUrl: row.source_url,
         sourceType: row.source_type,
         confidence: row.price_confidence != null ? Number(row.price_confidence) : null,
@@ -2492,6 +2498,26 @@ router.put('/:productId/pricing', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// The price saved now for the same product and vendor, which an approval replaces, and how the
+// new one compares with it per unit. The query joins vendor_pricing as `saved`.
+const SAVED_PRICE_COLUMNS = {
+  saved_price: 'saved.price', saved_quantity: 'saved.quantity',
+  saved_unit_price: 'saved.normalized_unit_price', saved_unit: 'saved.unit_normalized',
+};
+function comparedWithSaved(row, offered, product) {
+  const price = numberOrNull(row.saved_price);
+  if (!(price > 0)) return { savedPrice: null, savedPack: null, unitChange: null };
+  return {
+    savedPrice: price,
+    savedPack: row.saved_quantity,
+    unitChange: packPriceChange(
+      { price, quantity: row.saved_quantity, referencePerOz: storedUnitCostPerOz(row.saved_unit_price, row.saved_unit) },
+      offered,
+      { isLiquid: looksLiquidProduct(product) },
+    ),
+  };
+}
+
 // =========================================================================
 // GET /approvals — pending price approvals queue
 // =========================================================================
@@ -2503,8 +2529,9 @@ router.get('/approvals', async (req, res, next) => {
     let query = db('price_approvals')
       .join('products_catalog', 'price_approvals.product_id', 'products_catalog.id')
       .join('vendors', 'price_approvals.vendor_id', 'vendors.id')
-      .select('price_approvals.*', 'products_catalog.name as product_name',
-        'products_catalog.category', 'vendors.name as vendor_name')
+      .leftJoin('vendor_pricing as saved', { 'saved.product_id': 'price_approvals.product_id', 'saved.vendor_id': 'price_approvals.vendor_id' })
+      .select('price_approvals.*', 'products_catalog.name as product_name', 'products_catalog.category',
+        'products_catalog.subcategory', 'products_catalog.formulation', 'vendors.name as vendor_name', SAVED_PRICE_COLUMNS)
       .orderBy('price_approvals.created_at', 'desc');
 
     if (status !== 'all') query = query.where('price_approvals.status', status);
@@ -2513,7 +2540,14 @@ router.get('/approvals', async (req, res, next) => {
     const [{ count: total }] = await db('price_approvals')
       .where(status !== 'all' ? { status } : {}).count('* as count');
 
-    res.json({ approvals, total: parseInt(total), page: parseInt(page) });
+    res.json({
+      approvals: approvals.map((row) => ({
+        ...row,
+        ...comparedWithSaved(row, { price: row.new_price, quantity: row.new_quantity }, { ...row, name: row.product_name }),
+      })),
+      total: parseInt(total),
+      page: parseInt(page),
+    });
   } catch (err) { next(err); }
 });
 
