@@ -104,9 +104,10 @@ function publicCards(contract) {
   };
 }
 
-/** What a card report adds to the public payload; {} for any other. */
-function cardFields(contract) {
-  const cards = publicCards(contract);
+/** What a card report adds to the public payload; {} for any other, and for any assessment staff did not create. */
+function cardFields(source, contract) {
+  const { isStaffSource } = require('../lawn-assessment-background');
+  const cards = isStaffSource(source) ? publicCards(contract) : null;
   return cards ? { cards, seasonal_context: null } : {};
 }
 

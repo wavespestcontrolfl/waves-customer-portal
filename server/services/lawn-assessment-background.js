@@ -27,6 +27,7 @@ const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 
 const STAFF_SOURCES = new Set(['admin', 'visit']);
+const isStaffSource = (source) => STAFF_SOURCES.has(source);
 
 /** The background for one assessment, or null when its source is not staff. */
 function staffBackground({ source, note, sod }) {
@@ -163,5 +164,6 @@ function withoutBackground(summary, background) {
 }
 
 module.exports = {
+  isStaffSource,
   staffBackground, resolveAssessmentSod, backgroundPrompt, withoutBackground, repeatsNote,
 };

@@ -17,6 +17,7 @@ const FINDINGS = [
 ];
 const row = ({ cards = {}, sod = SOD, edits = null } = {}) => ({
   id: 'diag-1',
+  source: 'admin',
   created_at: '2026-12-24T18:00:00Z',
   overall_score: null,
   contact_snapshot: { first_name: 'Dana' },
@@ -74,6 +75,16 @@ test('stored cards of the wrong shape never read as a healthy lawn or break the 
   expect(pageOf({ cards: { findings: undefined } })).toBeUndefined();
   expect(pageOf({ cards: { headline: { a: 1 }, findings: [{ ...FINDINGS[1], action_ids: [['treat_weeds'], ['feed']] }] } })).toMatchObject({ headline: null, findings: [{ visit: null }] });
   expect(pageOf({ cards: { findings: [{ ...FINDINGS[0], action_ids: 'feed' }, { ...FINDINGS[1], photos: null }, null] } })).toMatchObject({ findings: [], healthy: false });
+});
+
+test('only an assessment our staff created prints cards', () => {
+  const cardsFrom = (source) => buildPublicLawnReport({ ...row(), source });
+  expect(cardsFrom('visit').cards.findings.length).toBeGreaterThan(0);
+  ['public_funnel', 'auto_triage', undefined].forEach((source) => {
+    const plain = buildPublicLawnReport({ ...row(), source, report_contract: { ...row().report_contract, cards: undefined } });
+    expect(cardsFrom(source)).toEqual(plain);
+    expect(plain).not.toHaveProperty('cards');
+  });
 });
 
 test('only a report with no finding says the lawn is healthy', () => {

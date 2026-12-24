@@ -20,10 +20,12 @@ const RULES = Object.freeze([
   // What we do comes from the action list, never from a sentence.
   ['service_promise', /\b(?:we|our (?:tech\w*|team|crew)|your technician|waves)\b[^.!?]{0,40}\b(?:will|can|['’]ll|treat|apply|spray|fertili[sz]e|feed|inspect|check|test|return|come back|visit|recommend|repair|replace|install)\w*\b|\bwe['’]ll\b/i],
   ['treatment', /\b(?:herbicide|fungicide|insecticide|pesticide|pre-?emergent|post-?emergent|fertili[sz]\w*|weed[- ]and[- ]feed|treatments?|re-?sod(?:ding)?|aerat\w+|nitrogen|dethatch\w*)\b/i],
-  // Advice about watering can conflict with new sod or a county rule, so no line gives any.
-  ['watering_advice', /\b(?:water|irrigate|soak|run)\s+(?:it|them|your|the|this|more|less|deeply|daily|twice|once|every|only|early|in the)\b|\b(?:more|less|extra|lighter|deeper|frequent|daily)\s+(?:water(?:ing)?|irrigation)\b|\b(?:over|under)-?water\w*|\b(?:increase|reduce|cut back|adjust|stop)\b[^.!?]{0,20}\b(?:water|irrigat|sprinkler)\w*/i],
+  // Said in any voice: "the weeds will be treated" promises as much as "we will treat them".
+  ['promise', /\bwill\b|\bgoing to\b|\btreat(?:s|ed|ing)?\b/i],
+  // Advice about watering can conflict with new sod or a county rule, so water is only ever named as something seen or a cause.
+  ['watering_advice', /\b(?:over|under)?-?watering\b|\birrigat\w*|(?<!\b(?:too little|too much|standing|pooled|pooling)\s)\bwater\b(?!\s+(?:stress|damage|spots?|may|can|could|might)\b)|\b(?:increase|reduce|cut back|adjust|stop)\b[^.!?]{0,20}\bsprinkler\w*/i],
   // Advice comes from the tip list, never from a sentence.
-  ['advice', /\byou\s+(?:can|could|should|may|might|must|need|will|want|have to)\b|(?:^|[.!?;:]\s*|\b(?:and|then|please|should|must|need to|try to)\s+)(?:water|irrigate|soak|sprinkle|turn|run|set|spray|apply|use|put|mow|pull|remove|rake|keep|avoid|stop|start|try|add|feed|treat|call|buy|skip)\b(?!\s+(?:stress|damage|spots?|is|was|may|can|could|might|does|from)\b)/i],
+  ['advice', /\byou\s+(?:can|could|should|may|might|must|need|want|have to)\b|\bshould\b|\b(?:is|are|works?)\s+best\b|\bbest\s+(?:to|way|time)\b|\b(?:make sure|be sure to|recommend\w*)\b|(?:^|[.!?;:]\s*|\b(?:and|then|please|must|need to|try to)\s+|(?:^|[.!?;:]\s*)(?:for now|until then|meanwhile|in the meantime|today|first|next|also|if|when|to|at|each|every)\b[^,.!?]{0,60},\s*)(?:soak|sprinkle|turn|run|set|spray|apply|use|put|mow|pull|remove|rake|keep|avoid|stop|start|try|add|feed|call|buy|skip)\b(?!\s+(?:is|was|may|can|could|might|does|from)\b)/i],
   ['treatment_words', /\bweed[- ]?killers?\b|\bspray(?:s|ed|ing)?\b/i],
   ['blame', /\b(?:your fault|neglect\w*|poorly|badly (?:installed|laid|mowed)|careless\w*|installer)\b/i],
 ]);
@@ -34,8 +36,9 @@ const NAMED_PLANTS = /\b(?:bermuda(?:grass)?|zoysia|bahia(?:grass)?|centipede(?:
 const HEDGE = /\b(?:could|may|might|can|possibl\w*|perhaps|sometimes|often|not sure|hard to tell)\b/i;
 const MENTIONS_SOD = /\b(?:re)?sod(?:ded)?\b(?!\s*webworm)/i;
 
-// Words that make what came before the hedge a statement: "Chinch bugs are present and may spread", "Large patch is here and can spread".
-const STATED_BEFORE = /\b(?:is|are|was|were|has|have|had)\b|['’](?:s|re|ve)\b|\b(?:and|or|but|also|then)\s*$/i;
+// Words that state something. "Chinch bugs are present and may spread" and "it could be dry soil, and chinch bugs are present" both state a cause.
+const STATES = /\b(?:is|are|was|were|has|have|had|attack(?:s|ed)?|(?<!\bthe\s)caus(?:e|es|ed)|kill(?:s|ed)?|eats?|lives?|feeds?|spreads?|damages?\s+(?:the|your|this|it))\b|['’](?:s|re|ve)\b/i;
+const JOINS_HEDGE = /\b(?:and|or|but|also|then)\s*$/i;
 // A new thought inside a sentence: ", which can spread" does not hedge what came before it.
 const CLAUSE_BREAK = /(?<=[.!?;])\s+|,?\s+(?=(?:which|but|so|because|and\s+(?:it|they|this|that|these|you|we))\b)/i;
 
@@ -57,12 +60,14 @@ function lineViolations(field, value, ctx = {}) {
   return [...found, ...causeViolations(field, line, ctx)];
 }
 
-// A cause is hedged when the hedge comes before its name ("it could be large patch") or is its own verb ("insects can look the same").
+// A cause is hedged when the hedge comes before its name ("it could be large patch") or is its own verb ("insects can look the
+// same"), and nothing else in the clause states anything about one. The word after the hedge is the hedge's own verb.
 function statesIt(clause, names) {
-  const hedge = clause.search(HEDGE);
-  if (hedge < 0) return true;
-  const before = clause.slice(0, hedge);
-  return names(before) && STATED_BEFORE.test(before);
+  const hedge = clause.match(HEDGE);
+  if (!hedge) return true;
+  const before = clause.slice(0, hedge.index);
+  const after = clause.slice(hedge.index + hedge[0].length).replace(/^\s+\w+/, '');
+  return (names(before) && (STATES.test(before) || JOINS_HEDGE.test(before))) || (names(after) && STATES.test(after));
 }
 
 // Every cause on a card is a possibility, however sure the read was, so none needs the confidence gate that naming a finding does.

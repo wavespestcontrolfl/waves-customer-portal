@@ -218,7 +218,7 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
     // tech-sent reports have no snapshot and emit null). Re-clamped at egress.
     pricing: sanitizePricingSnapshot(parseJson(diagnostic.pricing_snapshot, null)),
     // A staff-created card report (lawn-cards/): the page shows its cards in place of the lines above. Nothing on any other.
-    ...cardFields(contract),
+    ...cardFields(diagnostic.source, contract),
   };
 }
 
