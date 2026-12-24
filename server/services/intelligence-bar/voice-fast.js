@@ -397,7 +397,7 @@ const BUILD = {
     return reply(nextVisit(customer, visits, fields.service, (v) => sameService(v, fields.service)));
   },
   async move_visit(fields, { said, visit }) {
-    if (!said.day && !said.time) return ask('no_day', 'What day and time should it move to?');
+    if (!said.day && !said.time) return { ...ask('no_day', 'What day and time should it move to?'), visitId: visit.id };
     return call('reschedule_appointment', { appointment_id: visit.id, new_date: said.day || visit.date, new_time_window: said.time });
   },
   async book_visit(fields, { said, customer, words, now, find }) {
@@ -409,7 +409,7 @@ const BUILD = {
     return await alreadyBooked(fields, words, await find.openVisits(customer.id, now)) || call('create_appointment', { customer_id: customer.id, scheduled_date: said.day, service_type: fields.service, time_window: said.time });
   },
   async assign_technician(fields, { visit, words }) {
-    if (!fields.technician) return ask('no_technician', 'Which technician?');
+    if (!fields.technician) return { ...ask('no_technician', 'Which technician?'), visitId: visit.id };
     if (!saidIn(fields.technician, words)) return bar('technician_not_in_words');
     return call('assign_technician', { service_ids: [visit.id], technician_name: fields.technician });
   },
@@ -620,8 +620,7 @@ async function ground(heard, { words, exact = words, answer, customerId, visitId
     const stop = await addVisits(fields, ctx, find);
     if (stop) return stop;
   }
-  const built = await BUILD[fields.action](fields, ctx);
-  return built.kind === 'ask' ? { ...built, visitId: ctx.visit?.id } : built;
+  return BUILD[fields.action](fields, ctx);
 }
 
 /** The customer and visit open on the operator's screen, read by id: { customerId, visitId, name } or {}. */
