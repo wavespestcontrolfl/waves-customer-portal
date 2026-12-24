@@ -16,7 +16,7 @@ function settingSections(step2) {
     ]],
     ...(step2 ? [["Step 2 member credit", [
       money("step2_referrer_reward_cents", "Member credit"),
-      number("step2_annual_credit_cap", "Member credits per year"),
+      { ...number("step2_annual_credit_cap", "Member credits per year"), min: 1 },
     ]]] : []),
     ["Tier bonuses", [
       money("bonus_silver_cents", "Silver bonus"),
@@ -48,12 +48,12 @@ function settingSections(step2) {
 }
 
 // Shows dollars, saves whole cents. The typed text stays as typed ("25.") until Edit closes; only a real edit
-// calls onCents, so an untouched amount is sent back exactly as it was read.
+// calls onCents, so an untouched amount stays as it was read. An emptied box is null, which Save refuses: it never means $0.
 function MoneyInput({ cents, onCents, ...rest }) {
   const [text, setText] = useState(cents == null ? "" : (cents / 100).toFixed(2));
   return <Input {...rest} type="number" inputMode="decimal" min={0} step="0.01" value={text} onChange={(e) => {
     setText(e.target.value);
-    onCents(Math.max(0, Math.round(parseFloat(e.target.value) * 100) || 0));
+    onCents(e.target.value === "" ? null : Math.max(0, Math.round(parseFloat(e.target.value) * 100) || 0));
   }} />;
 }
 
@@ -61,29 +61,30 @@ function SettingControl({ field: f, value, disabled, onChange }) {
   if (f.type === "boolean") return <Checkbox label={f.label} checked={Boolean(value)} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />;
   const control = {
     money: () => <MoneyInput cents={value} disabled={disabled} onCents={onChange} />,
-    number: () => <Input type="number" min={0} step={1} value={value ?? ""} disabled={disabled} onChange={(e) => onChange(Math.max(0, parseInt(e.target.value) || 0))} />,
+    number: () => <Input type="number" min={f.min || 0} step={1} value={value ?? ""} disabled={disabled}
+      onChange={(e) => onChange(e.target.value === "" ? null : Math.max(f.min || 0, parseInt(e.target.value) || 0))} />,
     text: () => <Input value={value ?? ""} disabled={disabled} onChange={(e) => onChange(e.target.value)} />,
     textarea: () => <Textarea rows={3} value={value || ""} disabled={disabled} onChange={(e) => onChange(e.target.value)} />,
   }[f.type];
   return <Field label={f.label}>{control()}</Field>;
 }
 
-export function SettingsTab({ settings, step2, draft, onDraft, onSave, failed, onRetry }) {
+export function SettingsTab({ settings, step2, draft, saving, onDraft, onSave, failed, onRetry }) {
   if (!settings) return failed ? <ErrorRow what="settings" onRetry={onRetry} /> : <Empty>Loading settings...</Empty>;
   const editing = Boolean(draft);
   const values = draft || settings;
   return <div className="space-y-4">
     {editing
       ? <ActionSlider label="Settings actions" actions={[
-        { key: "save", label: "Save", onClick: onSave },
-        { key: "cancel", label: "Cancel", quiet: true, onClick: () => onDraft(null) },
+        { key: "save", label: "Save", loading: saving, onClick: onSave },
+        { key: "cancel", label: "Cancel", quiet: true, disabled: saving, onClick: () => onDraft(null) },
       ]} />
       : <Button onClick={() => onDraft({ ...settings })}>Edit settings</Button>}
     {settingSections(step2).map(([title, items]) => (
       <Section key={title} title={title}>
         <CardBody className={cn("grid grid-cols-1 gap-4", items[0].type !== "textarea" && "sm:grid-cols-2 lg:grid-cols-3")}>
           {items.map((f) => (
-            <SettingControl key={`${f.key}-${editing}`} field={f} value={values[f.key]} disabled={!editing}
+            <SettingControl key={`${f.key}-${editing}`} field={f} value={values[f.key]} disabled={!editing || saving}
               onChange={(value) => onDraft({ ...values, [f.key]: value })} />
           ))}
         </CardBody>

@@ -14,9 +14,11 @@ import { PayoutsTab } from "./referrals/PayoutsTab";
 import { PromotersTab } from "./referrals/PromotersTab";
 import { QueueSection, SubmitAction, SubmitDialog, payoutQuestion, rejectQuestion, submitQuestion } from "./referrals/ReferralQueue";
 import { SettingsTab } from "./referrals/SettingsTab";
+import { convertedNotice, enrolledNotice, submittedNotice } from "./referrals/results";
 import { useCustomerSearch } from "./referrals/useCustomerSearch";
 import { useNotice } from "./referrals/useNotice";
 import { useReferralDraft } from "./referrals/useReferralDraft";
+import { useReferralSettings } from "./referrals/useReferralSettings";
 import { useReferralsData } from "./referrals/useReferralsData";
 
 const API = import.meta.env.VITE_API_URL || "/api";
@@ -102,19 +104,19 @@ function inboundEvidenceLine(evidence) {
 
 function inboundConfirmedMessage(result) {
   if (result.error === "convert_failed")
-    return "Error: referral saved, but the conversion failed. Use Convert on it in the queue below.";
+    return "Referral saved, but the conversion failed. Use Convert on it in the queue below.";
   // result.step2: the amount varies (the yearly limit), so the words come from what posted.
   if (result.error === "credit_failed")
     return result.step2
       ? "Referral confirmed, but the credits did not post. They post at the next plan visit."
       : "Referral confirmed, but the $25 credits did not post. They post at the next plan visit.";
-  if (result.credited && result.step2) {
+  if (result.credited) {
     const { referrerDollars, refereeDollars, referrerReason } = result.credited;
     const limit = referrerReason === "cap_reached" ? " The member is at the yearly limit." : "";
     const cents = (n) => (Number.isInteger(Number(n)) ? `$${Number(n)}` : `$${Number(n).toFixed(2)}`);
-    return `Referral confirmed. ${cents(referrerDollars)} credited to the member and ${cents(refereeDollars)} to the friend.${limit}`;
+    const who = result.step2 ? "member" : "referrer";
+    return `Referral confirmed. ${cents(referrerDollars)} credited to the ${who} and ${cents(refereeDollars)} to the friend.${limit}`;
   }
-  if (result.credited) return "Referral confirmed. $25 credited to both accounts.";
   if (!result.creditsNow)
     return result.step2
       ? "Referral confirmed. The credits post at the next completed plan visit."
@@ -430,7 +432,6 @@ export default function ReferralsPageV2() {
   const data = useReferralsData(af);
   const { stats, promoters, queue, inbound, payouts, loading, load } = data;
   const loadErrors = data.errors;
-  const [settings, setSettings] = useState(null);
   const [search, setSearch] = useState("");
   // Promoters tab rows. `promoters` stays the unsearched first page (the
   // Overview's Top promoters reads it); `promoterRows` follows the search box
@@ -449,7 +450,6 @@ export default function ReferralsPageV2() {
   // Modals
   const [convertModal, setConvertModal] = useState(null);
   const [enrollModal, setEnrollModal] = useState(false);
-  const [settingsEditing, setSettingsEditing] = useState(null);
 
   const { custSearch, setCustSearch, custResults, setCustResults, custReq, resetCustSearch } = useCustomerSearch();
 
@@ -533,21 +533,7 @@ export default function ReferralsPageV2() {
     return () => clearTimeout(t);
   }, [search, fetchPromoters]);
 
-  const [settingsError, setSettingsError] = useState(false);
-  const [settingsStep2, setSettingsStep2] = useState(false);
-  const loadSettings = useCallback(() => {
-    setSettingsError(false);
-    af("/admin/referrals/settings")
-      .then((r) => {
-        setSettings(r.settings);
-        setSettingsStep2(r.step2 === true);
-      })
-      .catch(() => setSettingsError(true));
-  }, []);
-
-  useEffect(() => {
-    if (tab === "settings" && !settings) loadSettings();
-  }, [tab]);
+  const settingsTab = useReferralSettings({ request: af, open: tab === "settings", flash, onSaved: load });
 
   // Editing the text also drops the convert dialog's picked customer, so the
   // field can never show one name while Convert sends another customer's id.
@@ -562,7 +548,7 @@ export default function ReferralsPageV2() {
         `/admin/customers?search=${encodeURIComponent(q)}&limit=8`,
       );
       if (req !== custReq.current) return;
-      setCustResults(r.customers || []);
+      setCustResults(r.customers?.length ? r.customers : "none");
     } catch {
       if (req !== custReq.current) return;
       setCustResults(null); // null = the search failed
@@ -587,13 +573,13 @@ export default function ReferralsPageV2() {
     setEnrollPending(true);
     setEnrollError("");
     try {
-      await af("/admin/referrals/enroll", {
+      const r = await af("/admin/referrals/enroll", {
         method: "POST",
         body: JSON.stringify({ customerId }),
       });
       inFlight.current.delete("enroll");
       setEnrollPending(false);
-      flash("Promoter enrolled");
+      flash(...enrolledNotice(r));
       closeEnroll();
       load();
     } catch (e) {
@@ -646,11 +632,15 @@ export default function ReferralsPageV2() {
       );
       return;
     }
+    if (convertModal.monthlyValue !== "" && !(Number(convertModal.monthlyValue) >= 0)) {
+      setConvertError("Monthly value must be 0 or more.");
+      return;
+    }
     inFlight.current.add("convert");
     setConvertPending(true);
     setConvertError("");
     try {
-      await af(`/admin/referrals/${convertModal.id}/convert`, {
+      const r = await af(`/admin/referrals/${convertModal.id}/convert`, {
         method: "POST",
         body: JSON.stringify({
           customerId: convertModal.customerId,
@@ -660,7 +650,7 @@ export default function ReferralsPageV2() {
       });
       inFlight.current.delete("convert");
       setConvertPending(false);
-      flash("Referral converted");
+      flash(...convertedNotice(r));
       closeConvert();
       load();
     } catch (e) {
@@ -669,26 +659,6 @@ export default function ReferralsPageV2() {
       setConvertPending(false);
       setConvertError(e.message || "Could not convert this referral.");
     }
-  };
-
-  const handleSaveSettings = async () => {
-    if (!settingsEditing) return;
-    try {
-      const r = await af("/admin/referrals/settings", {
-        method: "PUT",
-        body: JSON.stringify(settingsEditing),
-      });
-      setSettings(r.settings);
-      setSettingsEditing(null);
-      flash("Settings saved");
-    } catch (e) {
-      flash(e.message, true);
-    }
-  };
-
-  const copyLink = (link) => {
-    navigator.clipboard.writeText(link);
-    flash("Copied");
   };
 
   // Submit referral dialog. The draft stays when it closes; a failure shows inside it.
@@ -704,23 +674,31 @@ export default function ReferralsPageV2() {
     resetCustSearch();
   };
   const handleSubmitRef = async () => {
-    if (submitting || !draft.referrer || !refForm.name || !refForm.phone) return;
-    if (!(await confirm(...submitQuestion(draft)))) return;
-    setSubmitting(true);
-    setSubmitError("");
-    try {
-      await af("/admin/referrals/submit", {
-        method: "POST",
-        body: JSON.stringify(refForm),
-      });
-      draft.reset();
-      setSubmitOpen(false);
-      flash("Referral submitted");
-      load();
-    } catch (e) {
-      setSubmitError(e.message || "Could not submit this referral.");
+    if (inFlight.current.has("submit") || !draft.referrer || !refForm.name || !refForm.phone) return;
+    // The server refuses a number under ten digits. Say so before the question names it as the number to text.
+    if (refForm.phone.replace(/\D/g, "").length < 10) {
+      setSubmitError("Enter a valid phone number");
+      return;
     }
-    setSubmitting(false);
+    inFlight.current.add("submit");
+    setSubmitError("");
+    if (await confirm(...submitQuestion(draft))) {
+      setSubmitting(true);
+      try {
+        const r = await af("/admin/referrals/submit", {
+          method: "POST",
+          body: JSON.stringify(refForm),
+        });
+        draft.reset();
+        setSubmitOpen(false);
+        flash(...submittedNotice(r));
+        load();
+      } catch (e) {
+        setSubmitError(e.message || "Could not submit this referral.");
+      }
+      setSubmitting(false);
+    }
+    inFlight.current.delete("submit");
   };
 
   // Editing after a pick is handled in searchCustomers. The picked result unmounts, so focus moves to the next field.
@@ -778,14 +756,13 @@ export default function ReferralsPageV2() {
             onStatus={handleStatusChange} onReject={async (r) => { if (await confirm(...rejectQuestion(r))) handleStatusChange(r.id, "rejected"); }}
             onConvert={(r) => setConvertModal({ id: r.id, name: r.referee_name || r.referral_first_name, customerId: "", tier: "", monthlyValue: "" })} />,
           promoters: () => <PromotersTab rows={promoterRows} search={search} onSearch={setSearch} busy={promoterBusy} error={promoterError}
-            firstPageError={firstPageFailed} hasMore={promoterHasMore} onReload={load} onCopy={copyLink}
+            firstPageError={firstPageFailed} hasMore={promoterHasMore} onReload={load}
           onEnroll={() => setEnrollModal(true)}
             onRetry={() => fetchPromoters(...promoterLast.current)}
             onMore={() => fetchPromoters(searchSeen.current, promoterPage + 1)} />,
           payouts: () => <PayoutsTab payouts={payouts} failed={loadErrors.payouts} onRetry={load} rows={rowState}
             onApprove={async (p) => { if (await confirm(...payoutQuestion(p))) handleApprovePayout(p.id); }} />,
-          settings: () => <SettingsTab settings={settings} step2={settingsStep2} draft={settingsEditing} onDraft={setSettingsEditing}
-            onSave={handleSaveSettings} failed={settingsError} onRetry={loadSettings} />,
+          settings: () => <SettingsTab {...settingsTab} />,
         }[tab]()}
       </div>
       {convertModal && <ConvertDialog draft={convertModal} onDraft={(change) => setConvertModal((m) => ({ ...m, ...change }))}

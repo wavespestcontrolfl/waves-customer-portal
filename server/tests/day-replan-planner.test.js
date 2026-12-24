@@ -758,8 +758,8 @@ describe('lawn-morning priority on mixed days (owner 2026-12-14)', () => {
     expect(r.best.endMin).toBe(9 * 60 + 30);
 
     const sharedStops = [
-      stop('f_fixed', 27.4, 8, { lng: -82.5, movable: false, workMin: 20 }),
-      stop('a_pest', 27.4, 10, { lng: -82.5, pref: DRY_SHORT, dryMorningClass: 'short', workMin: 20 }),
+      stop('f_fixed', 27.4, 8, { customerId: 'one', lng: -82.5, movable: false, workMin: 20 }),
+      stop('a_pest', 27.4, 10, { customerId: 'one', lng: -82.5, pref: DRY_SHORT, dryMorningClass: 'short', workMin: 20 }),
       stop('b_lawn', 27.4, 9, { lng: -82.5, pref: DRY_LONG, dryMorningClass: 'long', slotWidthMin: 90, workMin: 30 }),
     ];
     const rShared = planDay(input(sharedStops, { origin: { lat: 27.4, lng: -82.5 }, options: { minSavingMin: 0, maxPerHour: 2 } }));

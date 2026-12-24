@@ -311,7 +311,7 @@ export default function GBPManagement({ view: subTab = "overview" }) {
               {l.rating && (
                 <span className="text-ui-body font-medium">{l.rating}</span>
               )}
-              <span className="text-ui-body">({l.totalReviews || 0})</span>
+              {l.totalReviews != null && <span className="text-ui-body">({l.totalReviews})</span>}
               {l.pendingUpdates > 0 && (
                 <Badge tone="warn">{l.pendingUpdates} pending</Badge>
               )}
@@ -512,13 +512,13 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
         {" "}
         <Card className="p-5 mb-3 text-center">
           {" "}
-          <div className="text-[48px] font-medium text-zinc-900">
-            {loc.rating || "—"}
-          </div>{" "}
-          <div className="text-ui-body text-ink-secondary mt-[4px]">
-            {loc.totalReviews || 0} reviews on Google
-          </div>{" "}
-          <div className="flex gap-[8px] mt-[16px] justify-center flex-wrap">
+          {loc.rating && (
+            <>
+              <div className="text-[48px] font-medium text-zinc-900">{loc.rating}</div>
+              <div className="text-ui-body text-ink-secondary mt-[4px]">{loc.totalReviews ?? 0} reviews on Google</div>
+            </>
+          )}
+          <div className="flex gap-[8px] mt-[16px] first:mt-0 justify-center flex-wrap">
             {loc.mapsUrl && (
               <a
                 href={loc.mapsUrl}
