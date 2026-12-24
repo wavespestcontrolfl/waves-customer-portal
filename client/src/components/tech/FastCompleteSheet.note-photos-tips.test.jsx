@@ -165,22 +165,19 @@ describe('FastCompleteSheet recorded dictation', () => {
     ['still starting', { starting: true }],
     ['recording', { listening: true }],
     ['being transcribed', { uploading: true }],
-  ])('Full form and + Other product wait while a clip is %s', async (_, clipState) => {
+  ])('Full form and the product search wait while a clip is %s', async (_, clipState) => {
     dictation.state = { listening: false, mode: 'upload', starting: false, uploading: false, ...clipState };
     const onFullForm = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={makeRequest()} onClose={() => {}} onFullForm={onFullForm} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
     const fullForm = screen.getByRole('button', { name: 'Full form' });
-    const otherProduct = screen.getByRole('button', { name: '+ Other product' });
+    const otherProduct = screen.getByLabelText('Search products');
     // The mic reports the clip from an effect after the form mounts, so the
     // hold lands a render later.
     await waitFor(() => expect(fullForm.disabled).toBe(true));
     expect(otherProduct.disabled).toBe(true);
     fireEvent.click(fullForm);
-    fireEvent.click(otherProduct);
     expect(onFullForm).not.toHaveBeenCalled();
-    // With the catalog loaded, + Other product opens the picker, not the full form.
-    expect(screen.queryByRole('dialog', { name: 'Add a product' })).toBeNull();
   });
 
   test('live speech recognition never holds the completion', async () => {
@@ -189,7 +186,7 @@ describe('FastCompleteSheet recorded dictation', () => {
     expect(submit.disabled).toBe(false);
     expect(screen.getByRole('button', { name: 'Photos' }).disabled).toBe(false);
     expect(screen.getByRole('button', { name: 'Full form' }).disabled).toBe(false);
-    expect(screen.getByRole('button', { name: '+ Other product' }).disabled).toBe(false);
+    expect(screen.getByLabelText('Search products').disabled).toBe(false);
   });
 });
 
@@ -302,11 +299,13 @@ describe('FastCompleteSheet Tips', () => {
 
   const searchTips = (value) => fireEvent.change(screen.getByLabelText('Search tips'), { target: { value } });
   const tipButton = (name) => screen.getByRole('button', { name });
+  const takeOffTip = async () => fireEvent.click(await screen.findByRole('button', { name: 'Remove tip' }));
 
   test('Tips shows ONLY the search bar before typing (zero pre-listed chips, zero Write your own), and a pick shows full wording (owner 2026-10-12 & 2026-12-19)', async () => {
     const request = makeRequest({ tips: TIP_LIBRARY });
     await openSheet(request);
     await screen.findByRole('heading', { name: 'Tips' });
+    await takeOffTip();
 
     expect(screen.queryByText('Tip for the customer')).toBeNull();
     expect(screen.queryByText('Pick 1 (optional)')).toBeNull();
@@ -331,7 +330,6 @@ describe('FastCompleteSheet Tips', () => {
     expect(pickedBtn.getAttribute('aria-pressed')).toBe('true');
     expect(pickedBtn.textContent).toContain('Check under the kitchen sink copy. More detail.');
     expect(screen.queryByLabelText('Search tips')).toBeNull();
-    expect(screen.getByText('1 picked')).toBeTruthy();
 
     const body = await completeAndReadBody(request);
     expect(body.techTips).toEqual({ ids: ['under_sink'], custom: null });
@@ -341,6 +339,7 @@ describe('FastCompleteSheet Tips', () => {
     const request = makeRequest({ tips: TIP_LIBRARY });
     await openSheet(request);
     await screen.findByRole('heading', { name: 'Tips' });
+    await takeOffTip();
     searchTips('hose');
     fireEvent.click(tipButton(/Fix drips at hose bibs/));
     fireEvent.click(tipButton('Remove tip'));
@@ -360,6 +359,7 @@ describe('FastCompleteSheet Tips', () => {
     const request = makeRequest({ tips: library });
     await openSheet(request);
     await screen.findByRole('heading', { name: 'Tips' });
+    await takeOffTip();
 
     searchTips('ghost ants');
     expect(tipButton(/Fix drips at hose bibs/)).toBeTruthy();

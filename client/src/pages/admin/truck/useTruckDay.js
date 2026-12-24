@@ -52,5 +52,5 @@ export default function useTruckDay() {
   // Another day's things never stand under the day just picked.
   const day = picked || state.date;
   const ready = !picked || state.date === picked;
-  return { rows: ready ? rows : null, day, later: Boolean(day) && !isETToday(day), pickDay: setPicked, error: state.error, reload: load, recheck };
+  return { rows: ready ? rows : null, day, later: Boolean(day) && !isETToday(day), gasPrices: state.truckDay?.gasPrices === true, pickDay: setPicked, error: state.error, reload: load, recheck };
 }

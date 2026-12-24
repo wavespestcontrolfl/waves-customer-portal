@@ -12,6 +12,7 @@ const { whereNotSandboxCall } = require('../services/voice-agent/relay-protocol'
 const { computeOpsScoreboard } = require('../services/ops-scoreboard');
 const { bookedWinSql } = require('../services/estimate-disposition');
 const { whereNotInternalTestCustomer } = require('../services/internal-test-customers');
+const { classifyServiceLine } = require('../services/service-line');
 const {
   executeDashboardTool,
   INTERNAL_TEST_CUSTOMERS,
@@ -2407,6 +2408,29 @@ router.get('/revenue-by-month', dashboardCache, async (_req, res, next) => {
       byMonth.set(month, (byMonth.get(month) || 0) + total);
     }
     res.json({ today, months: [...byMonth].map(([month, total]) => ({ month, total: Math.round(total * 100) / 100 })) });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/dashboard/revenue-by-service
+// Completed-visit revenue by service in each of the last 12 ET months: the same visits and service names as
+// /admin/revenue/overview. This is work done, not money collected. `unpriced` counts visits with no revenue recorded.
+router.get('/revenue-by-service', dashboardCache, async (_req, res, next) => {
+  try {
+    const today = etDateString();
+    const months = Array.from({ length: 12 }, (_, i) => ({ month: etMonthStart(new Date(), i - 11), services: {}, unpriced: 0 }));
+    const rows = await db('service_records').modify(whereNotInternalTestCustomer, 'service_records.customer_id')
+      .where({ status: 'completed' })
+      .where('service_date', '>=', months[0].month)
+      .where('service_date', '<=', today)
+      .select(db.raw("to_char(service_date, 'YYYY-MM-01') as month"), 'service_type', db.raw('COALESCE(SUM(revenue), 0) as revenue'), db.raw('COUNT(*) FILTER (WHERE revenue IS NULL) as unpriced'))
+      .groupByRaw("to_char(service_date, 'YYYY-MM-01'), service_type");
+    for (const row of rows) {
+      const entry = months.find(({ month }) => month === row.month);
+      const service = classifyServiceLine(row.service_type);
+      entry.services[service] = Math.round(((entry.services[service] || 0) + Number(row.revenue)) * 100) / 100;
+      entry.unpriced += Number(row.unpriced);
+    }
+    res.json({ today, months });
   } catch (err) { next(err); }
 });
 

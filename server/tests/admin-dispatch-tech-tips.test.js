@@ -191,7 +191,7 @@ describe('GET /:serviceId/tech-tips', () => {
     mockDbCurrent = scriptedDb({ service: SERVICE, calls: [] });
     const res = await invoke({ serviceId: 'svc-1' });
     expect(res.body.groups[0]).toMatchObject({ id: 'for_service', label: 'For this service', primary: true });
-    expect(res.body.groups[0].tips.map((tip) => tip.id)).toEqual(['mq_pool', 'mq_tree_holes', 'mq_thin_hedges', 'mq_lanai_fan', 'mq_downspout_pipe']);
+    expect(res.body.groups[0].tips.map((tip) => tip.id)).toEqual(['mq_eggs_wait', 'mq_colors', 'mq_citronella_plant', 'mq_females_bite', 'mq_ninety_kinds', 'mq_pool', 'mq_tree_holes', 'mq_thin_hedges', 'mq_lanai_fan', 'mq_downspout_pipe']);
     expect(mockResolveProfile).toHaveBeenCalledWith(expect.objectContaining({ id: 'svc-1' }));
     mockResolveProfile.mockRejectedValue(new Error('catalog down'));
     const fallback = await invoke({ serviceId: 'svc-1' });
@@ -206,7 +206,7 @@ describe('GET /:serviceId/tech-tips', () => {
     mockDbCurrent = scriptedDb({ service: SERVICE, calls: [], addons: [{ key_snapshot: 'flea_tick', catalog_key: 'tick_control' }, { key_snapshot: null, catalog_key: 'bora_care' }] });
     const res = await invoke({ serviceId: 'svc-1' });
     expect(res.body.groups[0].tips.map((tip) => tip.id).sort())
-      .toEqual(['bc_find_the_water', 'bc_keep_dry', 'flea_keep_vacuuming', 'flea_pet_prevention', 'flea_shady_spots', 'flea_the_car', 'flea_white_towel', 'mq_downspout_pipe', 'mq_lanai_fan', 'mq_pool', 'mq_thin_hedges', 'mq_tree_holes']);
+      .toEqual(['bc_find_the_water', 'bc_keep_dry', 'flea_cocoon_wait', 'flea_keep_vacuuming', 'flea_pet_prevention', 'flea_shady_spots', 'flea_the_car', 'flea_white_towel', 'mq_citronella_plant', 'mq_colors', 'mq_downspout_pipe', 'mq_eggs_wait', 'mq_females_bite', 'mq_lanai_fan', 'mq_ninety_kinds', 'mq_pool', 'mq_thin_hedges', 'mq_tree_holes']);
   });
 
   test('a tree & shrub visit\'s picker payload carries watchKeys on the tips that have them', async () => {
@@ -959,10 +959,10 @@ describe('route wiring contracts', () => {
     // "sent" = a report the customer could open: undelivered postures are excluded
     expect(block).toContain("COALESCE(structured_notes->>'typedReportDelivery', 'auto_send') = 'auto_send'");
     expect(block).toContain("COALESCE(structured_notes->>'visitOutcome', '') <> 'incomplete'");
-    // the 90-day window is an ET calendar day bound from the shared helpers,
-    // never the session-zone CURRENT_DATE
+    // every tip ever sent counts (owner 2026-12-24: no repeats until all were
+    // seen), so the read has no date cut-off, in any time zone
     expect(block).not.toMatch(/CURRENT_DATE|now\(\)/i);
-    expect(block).toContain('etDateString(addETDays(new Date(), -90))');
+    expect(block).not.toMatch(/where\('service_date'/);
   });
 
   test('prior recommendation history is date-bounded and never mines raw technician notes', () => {

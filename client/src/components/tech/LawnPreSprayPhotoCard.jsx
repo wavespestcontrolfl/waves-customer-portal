@@ -164,7 +164,7 @@ function PhotoUploaderPanel({ photos, reading, analyzing, error, fileRef, onCanc
           Cancel
         </button>
       </div>
-      <p style={S.muted}>Add Front + Close-up photos (plus Problem spot if needed). AI compares against last visit and saves for closeout.</p>
+      <p style={S.muted}>Add the Front photo (plus Close-up and Problem spot if needed). AI compares against last visit and saves for closeout.</p>
       <input ref={fileRef} type="file" aria-label="Add arrival lawn photos" accept="image/*" multiple onChange={onFiles} style={{ display: 'none' }} />
       <div style={S.wrap}>
         {SLOTS.map((slot) => {

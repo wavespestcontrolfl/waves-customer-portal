@@ -7,6 +7,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { amountBox, openLine, productLine, rateBox, unitBox } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
@@ -81,10 +82,8 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
       const svc = { id: 'svc-picked', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest', reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed' };
       const request = mockSheetRequest({ service: svc, propertySizedAutofill, dosageHints: { homeSqft: 3200, homeSqftSource: 'lookup' } });
       render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
-      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-      expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('2.15');
-      expect(screen.getByRole('button', { name: '400 ft' }).getAttribute('aria-pressed')).toBe('true');
+      await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' });
+      expect(amountBox('LESCO Crosscheck Plus').value).toBe('2.15');
     } finally {
       shownFeetByStop.clear();
     }
@@ -104,42 +103,31 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Sized for Home 3,200 sq ft · about 250 ft around · check the size if two-story');
-    expect(screen.getByText('Tank').closest('li').textContent).toBe('TankTaurus ¾ gal, then Crosscheck 2¼ gal');
+    expect(await screen.findByRole('button', { name: /^Taurus SC — ¾ gal/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^LESCO Crosscheck Plus — 2¼ gal/ })).toBeTruthy();
     // Must NOT falsely warn over-limit because rateInput='0.4' classifies the tank as 0.03%.
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.getByLabelText('Taurus SC').value).toBe('1.75');
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
-    expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('1.4');
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.75');
+    openLine('Taurus SC', { mix: true });
+    expect(amountBox('Taurus SC').value).toBe('1.75');
+    expect(rateBox('Taurus SC').value).toBe('0.4');
+    expect(amountBox('LESCO Crosscheck Plus').value).toBe('1.4');
+    expect(amountBox('LESCO 90/10 Nonionic Surfactant').value).toBe('0.75');
 
-    // 1-tap switch to a 400 ft home keeps Taurus stamped at 0.4 fl oz/gal (still 0.03%, no false over-limit warning).
-    fireEvent.click(screen.getByRole('button', { name: '400 ft' }));
-    expect(screen.getByLabelText('Taurus SC').value).toBe('3');
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
-    expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('2.15');
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('1.25');
-    expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
-
-    // P0: Changing unit to gal clears auto-stamped 0.4 rate (128x volume -> 0.06% warning) AND
-    // tapping the home's own size MUST reset amountUnit back to fl_oz (never 0.292 gal).
-    fireEvent.change(screen.getByLabelText('Unit for Taurus SC'), { target: { value: 'gal' } });
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('');
+    // P0: Changing unit to gal clears auto-stamped 0.4 rate (128x volume -> 0.06% warning).
+    fireEvent.change(unitBox('Taurus SC'), { target: { value: 'gal' } });
+    expect(rateBox('Taurus SC').value).toBe('');
     expect(await screen.findByText(/Over the label's yearly Taurus limit/i)).toBeTruthy();
-    expect(screen.getByTestId('product-sizing-badge').textContent).toBe('Custom · Home 3,200 sq ft · about 250 ft around · check the size if two-story');
 
-    fireEvent.click(screen.getByRole('button', { name: 'This home, 250 ft' }));
-    expect(screen.getByLabelText('Taurus SC').value).toBe('0.292');
-    expect(screen.getByLabelText('Unit for Taurus SC').value).toBe('fl_oz');
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
+    // One tap on its gallons puts the mix, its unit and its rate back.
+    fireEvent.click(within(within(productLine('Taurus SC')).getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name: '¾' }));
+    expect(unitBox('Taurus SC').value).toBe('fl_oz');
+    expect(rateBox('Taurus SC').value).toBe('0.4');
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
 
     // Manually raising Taurus amount clears auto-stamped 0.4 rate so 0.06% over-limit warning fires immediately.
-    fireEvent.change(screen.getByLabelText('Taurus SC'), { target: { value: '4.8' } });
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('');
+    fireEvent.change(amountBox('Taurus SC'), { target: { value: '4.8' } });
+    expect(rateBox('Taurus SC').value).toBe('');
     expect(await screen.findByText(/Over the label's yearly Taurus limit/i)).toBeTruthy();
   });
 
@@ -164,7 +152,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Auto · Taurus ¾ gal, then Crosscheck 2¼ gal · Home 3,200 sq ft · about 250 ft around · check the size if two-story');
+    expect(await screen.findByRole('button', { name: /^Taurus SC — ¾ gal/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
     // Even under perimeter_spray (where catalog prefill falls back to bare 'oz'), 0.4 fl_oz/gal MUST hold (no false over-limit warning).
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
@@ -207,10 +195,10 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
       })(path, opts);
     });
     render(<FastCompleteSheet service={svc} request={editReq} onClose={() => {}} onCompleted={() => {}} />);
-    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Auto · Taurus ¾ gal, then Crosscheck 2¼ gal · Home 3,200 sq ft · about 250 ft around · check the size if two-story');
+    expect(await screen.findByRole('button', { name: /^Taurus SC — ¾ gal/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.change(screen.getByLabelText('Taurus SC rate'), { target: { value: '0.8' } });
+    openLine('Taurus SC', { mix: true });
+    fireEvent.change(rateBox('Taurus SC'), { target: { value: '0.8' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'None' }));
@@ -223,7 +211,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     });
   });
 
-  test('General Pest with unknown home size is clearly labeled "Default · size unknown" and respects Taurus 4x/yr cap', async () => {
+  test('General Pest with unknown home size says so once and respects Taurus 4x/yr cap', async () => {
     const svc = {
       id: 'svc-gp-unk', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest',
       reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed',
@@ -236,16 +224,13 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Default · size unknown');
+    expect(await screen.findByText('No home size on file. These amounts are for a typical home.')).toBeTruthy();
     expect(screen.getByText(/Skip Taurus: yearly label limit reached/)).toBeTruthy();
 
-    // Picking 300 ft still scales Crosscheck & Surfactant cleanly without re-adding capped Taurus SC.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: '300 ft' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.queryByLabelText('Taurus SC')).toBeNull();
-    expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('1.55');
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.875');
+    // Its Crosscheck and surfactant stay; the capped Taurus is not on the sheet.
+    expect(screen.queryByRole('group', { name: 'Taurus SC' })).toBeNull();
+    expect(Number(amountBox('LESCO Crosscheck Plus').value)).toBeGreaterThan(0);
+    expect(Number(amountBox('LESCO 90/10 Nonionic Surfactant').value)).toBeGreaterThan(0);
   });
 
   test('Mosquito auto-fills editable Polyzone + Tekko Pro from treatable area; unknown area stays blank with clear label', async () => {
@@ -271,16 +256,16 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect((await screen.findByLabelText('Suspend Polyzone')).value).toBe('2.2');
-    expect(screen.getByLabelText('Tekko Pro IGR').value).toBe('2');
+    expect((await screen.findByRole('group', { name: 'Suspend Polyzone' }).then(() => amountBox('Suspend Polyzone'))).value).toBe('2.2');
+    expect(amountBox('Tekko Pro IGR').value).toBe('2');
     expect(screen.getByTestId('product-sizing-badge').textContent).toContain('Auto · ~2 gal · 3,000 sq ft');
 
     // Editable in 1 tap: editing switches Auto badge to Custom, clearing removes Auto badge.
-    fireEvent.change(screen.getByLabelText('Suspend Polyzone'), { target: { value: '3' } });
-    expect(screen.getByLabelText('Suspend Polyzone').value).toBe('3');
+    fireEvent.change(amountBox('Suspend Polyzone'), { target: { value: '3' } });
+    expect(amountBox('Suspend Polyzone').value).toBe('3');
     expect(screen.getByTestId('product-sizing-badge').textContent).toContain('Custom · ~2 gal · 3,000 sq ft');
-    fireEvent.change(screen.getByLabelText('Suspend Polyzone'), { target: { value: '' } });
-    fireEvent.change(screen.getByLabelText('Tekko Pro IGR'), { target: { value: '' } });
+    fireEvent.change(amountBox('Suspend Polyzone'), { target: { value: '' } });
+    fireEvent.change(amountBox('Tekko Pro IGR'), { target: { value: '' } });
     expect(screen.queryByTestId('product-sizing-badge')).toBeNull();
     cleanup();
 
@@ -307,8 +292,8 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         onCompleted={() => {}}
       />,
     );
-    expect((await screen.findByLabelText('Suspend Polyzone')).value).toBe('1.2');
-    expect(screen.getByLabelText('Tekko Pro IGR').value).toBe('1.1');
+    expect((await screen.findByRole('group', { name: 'Suspend Polyzone' }).then(() => amountBox('Suspend Polyzone'))).value).toBe('1.2');
+    expect(amountBox('Tekko Pro IGR').value).toBe('1.1');
     expect(screen.getByTestId('product-sizing-badge').textContent).toContain('Auto · ~1.1 gal · 1,680 sq ft');
   });
 
@@ -340,7 +325,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         onCompleted={() => {}}
       />,
     );
-    expect((await screen.findByLabelText('Topchoice Granular Insecticide')).value).toBe('10');
+    expect((await screen.findByRole('group', { name: 'Topchoice Granular Insecticide' }).then(() => amountBox('Topchoice Granular Insecticide'))).value).toBe('10');
     expect(screen.queryByTestId('topchoice-limit-notice')).toBeNull();
     cleanup();
 
@@ -360,7 +345,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         onCompleted={() => {}}
       />,
     );
-    expect((await screen.findByLabelText('Topchoice Granular Insecticide')).value).toBe('');
+    expect((await screen.findByRole('group', { name: 'Topchoice Granular Insecticide' }).then(() => amountBox('Topchoice Granular Insecticide'))).value).toBe('');
     expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('2026-06-15');
     expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('EPA 432-1217');
     expect(screen.queryByRole('button', { name: /Use 10 lb/i })).toBeNull();
@@ -382,7 +367,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         onCompleted={() => {}}
       />,
     );
-    expect((await screen.findByLabelText('Topchoice Granular Insecticide')).value).toBe('');
+    expect((await screen.findByRole('group', { name: 'Topchoice Granular Insecticide' }).then(() => amountBox('Topchoice Granular Insecticide'))).value).toBe('');
     expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('12-month history is unavailable');
     expect(screen.queryByRole('button', { name: /Use 10 lb/i })).toBeNull();
     cleanup();
@@ -403,7 +388,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         onCompleted={() => {}}
       />,
     );
-    expect((await screen.findByLabelText('Topchoice Granular Insecticide')).value).toBe('0.2');
+    expect((await screen.findByRole('group', { name: 'Topchoice Granular Insecticide' }).then(() => amountBox('Topchoice Granular Insecticide'))).value).toBe('0.2');
     cleanup();
 
     // Tick autofill on small/intermediate lawns MUST floor from treated area (never exceed 1.0 fl oz / 1,000 sq ft).
@@ -431,7 +416,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         onCompleted={() => {}}
       />,
     );
-    expect((await screen.findByLabelText('LESCO Crosscheck Plus')).value).toBe('0.1');
+    expect((await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' }).then(() => amountBox('LESCO Crosscheck Plus'))).value).toBe('0.1');
     cleanup();
 
     render(
@@ -448,7 +433,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         onCompleted={() => {}}
       />,
     );
-    expect((await screen.findByLabelText('LESCO Crosscheck Plus')).value).toBe('0.7');
+    expect((await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' }).then(() => amountBox('LESCO Crosscheck Plus'))).value).toBe('0.7');
   });
 
   test('Termite bait station cartridges NEVER auto-fill even when propertySizedAutofill is ON', async () => {

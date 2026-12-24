@@ -32,7 +32,7 @@ describe('time-balanced CI sharding', () => {
   test.each([
     ['unit lanes (no DATABASE_URL)', undefined, 4],
     ['DB-gated lanes (DATABASE_URL set)', 'postgresql://ci/waves_test', 4],
-    ['unit lanes (6 shards)', undefined, 6],
+    ['unit lanes (5 shards)', undefined, 5],
     ['DB-gated lanes (6 shards)', 'postgresql://ci/waves_test', 6],
   ])('%s: every test file lands in exactly one of %i shards', (_label, url, shardCount) => {
     if (url === undefined) delete process.env.DATABASE_URL;

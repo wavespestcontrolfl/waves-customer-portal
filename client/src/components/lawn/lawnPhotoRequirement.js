@@ -1,12 +1,12 @@
 // client/src/components/lawn/lawnPhotoRequirement.js
 //
-// Owner ruling 2026-12-18: Lawn Care Complete Service requires 2 turf photos
-// (Front + Close-up), with Problem spot kept optional. A one-time lawn service
-// asks for none (owner 2026-12-24): `photosOptional`.
+// Lawn Care Complete Service requires the Front photo; Close-up and Problem spot are
+// optional (owner 2026-12-24, replacing the two-photo rule of 2026-12-18). A one-time
+// lawn service asks for none (owner 2026-12-24): `photosOptional`.
 
 export const LAWN_QUICK_SLOTS = [
   { key: 'front', keys: ['front'], label: 'Front', required: true, instruction: 'Whole front lawn from the mailbox or driveway.' },
-  { key: 'close_up', keys: ['close_up', 'canopy', 'blade_crown'], label: 'Close-up', required: true, instruction: '12-inch close-up of grass blades, weeds, or spots.' },
+  { key: 'close_up', keys: ['close_up', 'canopy', 'blade_crown'], label: 'Close-up', required: false, instruction: '12-inch close-up of grass blades, weeds, or spots.' },
   { key: 'trouble', keys: ['trouble'], label: 'Problem spot', required: false, instruction: 'Only when something looks wrong.' },
 ];
 
@@ -29,7 +29,6 @@ export function hasRequiredLawnPhotos(photos = []) {
 
 export function missingLawnPhotosLabel(missingSlots = []) {
   if (!Array.isArray(missingSlots) || !missingSlots.length) return '';
-  if (missingSlots.length >= 2) return 'Add Front & Close-up photos';
   return `Add ${missingSlots[0].label} photo`;
 }
 
@@ -47,8 +46,7 @@ export function lawnPhotoReadiness(photos = [], { compact = false, hasResult = f
 }
 
 // When a tech uses the generic "Add turf photos" button without tapping a slot,
-// assign the first open required slot (Front -> Close-up -> Problem spot) so
-// picking two photos at once satisfies the 2-photo rule without extra dropdown taps.
+// assign the first open slot (Front -> Close-up -> Problem spot), without extra dropdown taps.
 export function assignMissingRequiredZones(existingPhotos = [], addedPhotos = [], explicitShot = null, enabled = true) {
   if (!enabled || explicitShot || !Array.isArray(addedPhotos) || !addedPhotos.length) return addedPhotos;
   const taken = new Set((existingPhotos || []).map((p) => p?.zone).filter(Boolean));

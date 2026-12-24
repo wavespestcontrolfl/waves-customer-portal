@@ -111,13 +111,12 @@ export function PhotoSlot({ slot, photo, last, busy, error, locked, onFile, onCl
   // An expired or broken link shows nothing rather than a broken image.
   const [lastBroken, setLastBroken] = useState(false);
   const captionId = useId();
-  const when = slot.required ? 'Required' : 'Optional';
   return (
     <div className="tech-ts-slot">
       <div className="tech-ts-slot-row">
         <div className="tech-ts-slot-text">
-          <p className="tech-ts-slot-label">{`${slot.label} · ${photo ? 'Added' : when}`}</p>
-          <p id={captionId} className="tech-visit-muted">{slot.caption}</p>
+          <p className="tech-ts-slot-label">{photo ? `${slot.label} · Added` : slot.label}</p>
+          <p id={captionId} className="sr-only">{slot.caption}</p>
         </div>
         <Button
           type="button"

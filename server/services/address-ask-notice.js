@@ -27,6 +27,8 @@ const {
 const KIND_ORDER = ['differs', 'other_customer', 'unit', 'incomplete', 'other_home', 'which_home', 'unconfirmed'];
 const OTHER_HOME_REASONS = ['second_service_address', 'multi_property_call'];
 const READBACK_REASONS = ['address_recovered', 'address_readback', 'low_confidence_address'];
+// Cards that need a fix, not a yes: Confirm never closes a call that has one.
+const NEEDS_A_FIX = ['missing_unit_number', 'on_file_house_number_conflict', 'on_file_proof_customer_mismatch'];
 const ACCEPTED_AV = ['validated_accept', 'corrected'];
 const MOVE_TEXT = /\b(?:mov(?:e|ed|ing) (?:in|into|out)|(?:is|are|was) moving(?! (?:the|a|an|his|her|their) )|relocat(?:ed|ing)|(?:new|another|other|second|different) (?:home|house|property|address))\b/i;
 const ORDINAL_WORDS = {
@@ -268,7 +270,7 @@ function groupByCall(cards, calls, siblings) {
     const key = card.call_log_id || `card:${card.id}`;
     groups.set(key, [...(groups.get(key) || []), { ...card, payload: parseJson(card.payload) }]);
   }
-  return [...groups].map(([key, all]) => ({ key, cards: liveCards(all) })).filter((g) => g.cards.length).map((g) => {
+  return [...groups].map(([key, all]) => ({ key, all, cards: liveCards(all) })).filter((g) => g.cards.length).map((g) => {
     const call = calls.find((c) => c.id === g.key);
     return {
       ...g,
@@ -280,20 +282,35 @@ function groupByCall(cards, calls, siblings) {
   });
 }
 
+/** The cards one yes answers: every call that heard this address, or the one call that may mean another home. */
+function confirmableCards(verdicts, selected) {
+  const [top] = verdicts;
+  if (!['unconfirmed', 'other_home'].includes(top.kind)) return null;
+  const answered = top.kind === 'unconfirmed' ? verdicts.filter((v) => v.kind === 'unconfirmed') : [top];
+  const groups = answered.map((v) => v.group).filter((g) => !g.all.some((c) => NEEDS_A_FIX.includes(c.reason_code)));
+  if (!groups.includes(top.group)) return null;
+  // Call order: every writer that locks several calls takes them sorted.
+  const cards = groups.sort((a, b) => (a.key < b.key ? -1 : 1)).flatMap((g) => g.all);
+  return { address: formatAddress(selected), cards: cards.map((c) => ({ id: c.id, updated_at: c.updated_at })) };
+}
+
 /**
  * Pure. `cards` newest first; `selected` {line1,line2,city,zip}; `homes` the
  * customer's active homes in the same shape; `picked` = staff chose this
- * address; `belongs` = the customer typed it, accepted a quote showing it, or
+ * address; `saved` = it is one of the customer's saved addresses; `belongs` = the customer typed it, accepted a quote showing it, or
  * a visit was completed there; `source` names where `selected` came from. Returns { kind, cardId, callId, heading,
- * message } or null.
+ * message, confirm } or null; `confirm` = the cards a staff yes to this address closes, or null.
  */
-function addressAskNotice({ cards = [], calls = [], siblings = [], selected = {}, homes = [], picked = false, belongs = false, source = 'On file' }) {
+function addressAskNotice({ cards = [], calls = [], siblings = [], selected = {}, homes = [], picked = false, saved = false, belongs = false, source = 'On file' }) {
   const verdicts = groupByCall(cards, calls, siblings).map((group) => {
     const verdict = callVerdict(group, { selected, homes, picked, belongs, source });
-    return verdict && { ...verdict, cardId: group.cards[0].id ?? null, callId: group.cards[0].call_log_id ?? null };
+    return verdict && { ...verdict, cardId: group.cards[0].id ?? null, callId: group.cards[0].call_log_id ?? null, group };
   }).filter(Boolean);
   verdicts.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
-  return verdicts[0] || null;
+  if (!verdicts.length) return null;
+  const { group: _group, ...notice } = verdicts[0];
+  const oneAddress = saved && (picked || homes.length < 2);
+  return { ...notice, confirm: oneAddress ? confirmableCards(verdicts, selected) : null };
 }
 
 const fromRow = (r) => ({ label: r?.label, line1: r?.address_line1, line2: r?.address_line2, city: r?.city, zip: r?.zip });
@@ -349,8 +366,10 @@ async function loadAddressAskNotice(conn, { customerId, propertyId, serviceAddre
   ]);
   const { selected, picked } = selectAddress({ customer, properties, propertyId, serviceAddress });
   const belongs = await customerBelongs(conn, customerId, selected);
+  // A yes to an address typed on an estimate says nothing about a different one on file.
+  const saved = [customer, ...properties].some((row) => sameHome(fromRow(row), selected));
   const source = serviceAddress === undefined ? 'On file' : 'On this estimate';
-  return addressAskNotice({ cards, calls, siblings, selected, homes: properties.map(fromRow), picked, belongs, source });
+  return addressAskNotice({ cards, calls, siblings, selected, homes: properties.map(fromRow), picked, saved, belongs, source });
 }
 
 /**

@@ -773,7 +773,29 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "UONBuWijtFrHX1IqWuA4ZDPC6zkm0xccY8GDcUgpgJA",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "UONBuWijtFrHX1IqWuA4ZDPC6zkm0xccY8GDcUgpgJA",
+      "tools": [
+        "send_contract"
+      ],
+      "domainOperation": "services/document-contract-delivery.js deliverDocumentRequestChannels, the delivery behind POST /admin/contracts/:id/send, and the same checks as /send-email, /send-sms and /remind",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_SEND_CONTRACT, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The document, its last change, the recipient and the message are pinned and derived again at Confirm.",
+      "inputsAndEffects": "customer_id, contract_id, send or remind, and email or sms. Emails or texts the customer a new link to the document; the earlier link stops working, as with the buttons.",
+      "review": "Owner 2026-12-24. Request traced for the customer page's document buttons.",
+      "verifiedScopes": [
+        "administrator: send or remind about one existing document, to the customer's own email or phone on file"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "documents addressed to anyone other than the customer, and making a new document",
+          "reason": "Refused, or not offered; those are handled on the Contracts page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-send-contract-postgres.test.js",
+        "server/tests/intelligence-bar-send-contract.test.js"
+      ]
     },
     {
       "id": "03c3e552cf47c4338ea3947b",
@@ -40934,7 +40956,29 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "C21Sxcwk6x-tgS-6NWQ20KMwTnw8zPBmXo8v-XbYCHA",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "C21Sxcwk6x-tgS-6NWQ20KMwTnw8zPBmXo8v-XbYCHA",
+      "tools": [
+        "send_contract"
+      ],
+      "domainOperation": "services/document-contract-delivery.js deliverDocumentRequestChannels, the delivery behind POST /admin/contracts/:id/send, and the same checks as /send-email, /send-sms and /remind",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_SEND_CONTRACT, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The document, its last change, the recipient and the message are pinned and derived again at Confirm.",
+      "inputsAndEffects": "customer_id, contract_id, send or remind, and email or sms. Emails or texts the customer a new link to the document; the earlier link stops working, as with the buttons.",
+      "review": "Owner 2026-12-24. Request traced for the Requests list's document buttons.",
+      "verifiedScopes": [
+        "administrator: send or remind about one existing document, to the customer's own email or phone on file"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "documents addressed to anyone other than the customer, and making a new document",
+          "reason": "Refused, or not offered; those are handled on the Contracts page."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-send-contract-postgres.test.js",
+        "server/tests/intelligence-bar-send-contract.test.js"
+      ]
     },
     {
       "id": "f2d9936a4e61adf9f3851420",

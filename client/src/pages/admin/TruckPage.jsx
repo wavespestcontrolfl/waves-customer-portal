@@ -42,7 +42,7 @@ function TruckTitle({ row, messageHref, onBack }) {
 // The truck the office is looking at: the one opened, the only one, or on a wide screen the first.
 const officeRow = (rows, openId, wide) => rows.find((row) => row.technicianId === openId) || (wide || rows.length === 1 ? rows[0] : null) || null;
 
-function OfficeTrucks({ rows, openId, onOpen, wide, later }) {
+function OfficeTrucks({ rows, openId, onOpen, wide, later, plan }) {
   const messageLink = useMessageLink(true);
   const row = officeRow(rows, openId, wide);
   const only = rows.length === 1;
@@ -50,7 +50,7 @@ function OfficeTrucks({ rows, openId, onOpen, wide, later }) {
   const list = !only && <TruckList rows={rows} selectedId={row?.technicianId} onSelect={onOpen} />;
   if (!row) return list;
   const title = <TruckTitle row={row} messageHref={messageLink(row.technicianId)} onBack={wide || only ? null : () => onOpen(null)} />;
-  const first = <TruckFirst row={row} isAdmin />;
+  const first = <TruckFirst row={row} isAdmin plan={plan} />;
   const needs = <TruckNeeds row={row} isAdmin later={later} />;
   if (!wide) return <div className="space-y-4">{title}{first}{needs}</div>;
   return (
@@ -61,12 +61,12 @@ function OfficeTrucks({ rows, openId, onOpen, wide, later }) {
   );
 }
 
-function TechnicianTruck({ row, later }) {
+function TechnicianTruck({ row, later, plan }) {
   if (!row) return <div className="text-ink-secondary">No stops.</div>;
   return (
     <div className="space-y-4">
       <TruckTitle row={{ ...row, name: null }} />
-      <TruckFirst row={row} />
+      <TruckFirst row={row} plan={plan} />
       <TruckNeeds row={row} later={later} />
     </div>
   );
@@ -82,7 +82,8 @@ export default function TruckPage({ renderHubHeader }) {
   const isAdmin = role === 'admin';
   const wide = !useIsMobile(1024);
   const [params, setParams] = useSearchParams();
-  const { rows, day, later, pickDay, error, reload, recheck } = useTruckDay();
+  const { rows, day, later, gasPrices, pickDay, error, reload, recheck } = useTruckDay();
+  const plan = { date: day, gasPrices, onChange: reload };
   const change = (changes) => setParams((had) => withParams(had, changes), { replace: true });
 
   return (
@@ -91,8 +92,8 @@ export default function TruckPage({ renderHubHeader }) {
       <StockOrdersProvider isAdmin={isAdmin} onStale={recheck}>
         {day && <MobileDayStrip date={day} min={etDateString()} onSelect={pickDay} />}
         <LoadState rows={rows} error={error} reload={reload} />
-        {rows && isAdmin && <OfficeTrucks rows={rows} openId={params.get('tech')} onOpen={(tech) => change({ tech })} wide={wide} later={later} />}
-        {rows && !isAdmin && <TechnicianTruck row={rows[0]} later={later} />}
+        {rows && isAdmin && <OfficeTrucks rows={rows} openId={params.get('tech')} onOpen={(tech) => change({ tech })} wide={wide} later={later} plan={plan} />}
+        {rows && !isAdmin && <TechnicianTruck row={rows[0]} later={later} plan={plan} />}
         <OrderCart />
       </StockOrdersProvider>
     </UiSurface>

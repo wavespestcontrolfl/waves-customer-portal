@@ -111,7 +111,7 @@ describe('the short re-service form', () => {
     await openShort(request);
     expect(await screen.findByText('They told us · 2 items')).toBeTruthy();
     const block = screen.getByRole('region', { name: 'They told us' });
-    const products = screen.getByRole('heading', { name: 'Products used' }).closest('section');
+    const products = screen.getByRole('heading', { name: 'Products' }).closest('section');
     expect(block.compareDocumentPosition(products) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(card('Request form · Oct 6')).getByText('“Ants are back in the kitchen”')).toBeTruthy();
     tapRequired();
@@ -177,7 +177,7 @@ describe('the report flow', () => {
   const FLAGGED = { ...REPORT_SERVICE, reserviceAsksEnabled: true };
   async function openReport(request, service = FLAGGED) {
     render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByText('1¾ tsp');
+    await screen.findByText('¾ gal · 1¾ tsp');
   }
   async function generate() {
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Ghost ants on the counter, light. Baited the counter edge.' } });

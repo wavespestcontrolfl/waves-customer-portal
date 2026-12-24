@@ -121,7 +121,6 @@ const SELECTORS = [
   { key: 'ADS_ADVISOR', env: 'MODEL_ADS_ADVISOR', description: 'Google Ads advisor, runs only from its button (owner 2026-10-01; 2026-11-27: Fable 5.1, effort high)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'SMS_SONNET', env: 'MODEL_SMS_SONNET', description: 'Every SMS draft route', accepts: { providers: ['anthropic'], cap: 'text', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
   { key: 'CALL_EXTRACTION_ANTHROPIC', env: 'MODEL_CALL_EXTRACTION_ANTHROPIC', description: 'Call extraction Claude fallback leg', accepts: { providers: ['anthropic'], cap: 'text' }, lock: { kind: 'benchmark', label: 'Bake-off pinned', detail: 'fallback leg of the 25-call bake-off route; run a new bake-off to move it' } },
-  { key: 'CALL_RESEARCH_ANTHROPIC', env: 'MODEL_CALL_RESEARCH_ANTHROPIC', description: 'Call-research miner Claude fallback leg', accepts: { providers: ['anthropic'], cap: 'text' }, lock: { kind: 'benchmark', label: 'Bake-off pinned', detail: 'fallback leg of the 7-arm bake-off route' } },
   { key: 'OPENAI_REPORT_WRITER', env: 'MODEL_OPENAI_REPORT_WRITER', description: 'Reports + high-stakes backup (Sol)', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_BALANCED', env: 'MODEL_OPENAI_BALANCED', description: 'Q&A + customer-copy backup; OpenAI leg of the vision route (Terra)', accepts: { providers: ['openai'], cap: 'vision' } },
   { key: 'OPENAI_FRONTIER', env: 'MODEL_OPENAI_FRONTIER', description: 'Frontier OpenAI vision — the pest identifier\'s second look (Astra)', accepts: { providers: ['openai'], cap: 'vision' } },
@@ -264,14 +263,11 @@ const E = (env, ref, opts = {}) => ({ kind: 'env', env, ref, live: !!opts.live, 
 //                      fall back to the literal exactly as the call site does.
 const D = (env, literal, opts = {}) => ({ kind: 'env', env, literal, live: !!opts.live, accepts: opts.accepts, parse: opts.parse || null });
 //   S(providerEnv, legs) provider switch, exactly as call-recording-processor.js
-//                      and call-research-miner.js build their route: primary =
+//                      builds its route: primary =
 //                      legs[process.env[providerEnv] || 'openai']; fallback =
 //                      legs.openai when the primary is anthropic, else legs.anthropic.
 //                      A lane whose primary is S() derives its fallback from it.
-//                      `fallbackLegs` overrides the fallback refs where the call
-//                      site's fallback ignores the primary override (research
-//                      miner: CALL_RESEARCH_MODEL moves the primary only).
-const S = (providerEnv, legs, fallbackLegs = null) => ({ kind: 'switch', env: providerEnv, legs, fallbackLegs });
+const S = (providerEnv, legs) => ({ kind: 'switch', env: providerEnv, legs });
 //   LIT(model)         a model id the call site hardcodes with no env at all
 const LIT = (model, accepts) => ({ kind: 'literal', model, accepts });
 
@@ -645,12 +641,6 @@ const LANES = [
     S('CALL_EXTRACTION_PROVIDER', { openai: D('CALL_EXTRACTION_MODEL', 'gpt-5.6-sol'), anthropic: T('CALL_EXTRACTION_ANTHROPIC'), gemini: D('GEMINI_EXTRACTION_MODEL', 'gemini-2.5-pro') }),
     null, { inbound: true, geminiFoldsSystem: () => require('../config/feature-gates').callExtractionSystemPromptLive() !== true, lock: LOCK.benchmark('25-call bake-off 2026-07-18 · run a new bake-off to move it'), note: 'CALL_EXTRACTION_PROVIDER=openai|anthropic|gemini picks the primary; kill = gemini' }),
   L('call_extraction_v1', 'Call extraction V1 (runs first; V2 above is the gated shadow)', 'call-recording-processor.js', 'locked', D('GEMINI_EXTRACTION_V1_MODEL', 'gemini-3.5-flash', { accepts: { providers: ['gemini'], cap: 'text' } }), T('CALL_EXTRACTION_ANTHROPIC'), { inbound: true, geminiFoldsSystem: true, lock: LOCK.benchmark('authoritative extractor until V2 is promoted'), note: 'A Gemini provider failure retries the same prompt on Claude (this fallback), then OpenAI (CALL_EXTRACTION_MODEL)' }),
-  L('call_research', 'Call-research corpus miner', 'call-research-miner.js', 'locked',
-    S('CALL_RESEARCH_PROVIDER',
-      { openai: D('CALL_RESEARCH_MODEL', 'gpt-5.6-sol'), anthropic: E('CALL_RESEARCH_MODEL', T('CALL_RESEARCH_ANTHROPIC')), gemini: D('CALL_RESEARCH_MODEL', 'gemini-2.5-pro') },
-      // call-research-miner.js:70-72 — the fallback never takes CALL_RESEARCH_MODEL
-      { openai: LIT('gpt-5.6-sol', { providers: ['openai'], cap: 'text' }), anthropic: T('CALL_RESEARCH_ANTHROPIC') }),
-    null, { inbound: true, geminiFoldsSystem: true, lock: LOCK.benchmark('7-arm bake-off 2026-07-18'), note: 'CALL_RESEARCH_PROVIDER=openai|anthropic|gemini picks the primary; CALL_RESEARCH_MODEL overrides the primary only' }),
   L('transcription', 'Call transcription (primary + long-call verifier)', 'call-recording-processor.js', 'locked', D('OPENAI_TRANSCRIPTION_MODEL', 'gpt-transcribe'), D('GEMINI_TRANSCRIPTION_MODEL', 'gemini-3.5-flash'), { inbound: true, geminiFoldsSystem: true, lock: LOCK.provider('audio pipeline with its own validation') }),
   L('transcript_label', 'Transcript speaker relabeling', 'call-recording-processor.js', 'locked', D(['OPENAI_TRANSCRIPT_LABEL_MODEL', 'OPENAI_MODEL'], 'gpt-5-mini'), null, { lock: LOCK.provider('audio pipeline') }),
   L('contact_pass', 'Second contact-pass STT (spelled emails, addresses)', 'call-contact-pass.js', 'locked', D('OPENAI_CONTACT_PASS_MODEL', 'gemini-transcribe-1', { live: true }), LIT('gpt-transcribe'), { inbound: true, lock: LOCK.benchmark('30-call replay 2026-12-22: Google corrected 4 details the first listen got wrong, gpt-4o-transcribe 3, gpt-transcribe 0'), note: 'OPENAI_CONTACT_PASS_MODEL=gpt-transcribe moves it off Google without a deploy' }),
@@ -718,7 +708,6 @@ const LANE_AREA = {
   quarantine_arbiter: 'sms',
   call_extraction: 'calls',
   call_extraction_v1: 'calls',
-  call_research: 'calls',
   transcription: 'calls',
   transcript_label: 'calls',
   contact_pass: 'calls',
@@ -897,7 +886,6 @@ const LANE_DESCRIBE = {
   quarantine_arbiter: 'Decides whether a suspicious contact record is real',
   call_extraction: 'Turns a call into structured facts (V2, shadow)',
   call_extraction_v1: 'Turns a call into structured facts (live extractor)',
-  call_research: 'Mines calls for voice-of-customer themes',
   transcription: 'Transcribes recordings, with a long-call verifier',
   transcript_label: 'Labels who is speaking',
   contact_pass: 'Second listen for spelled emails and addresses',
@@ -1052,7 +1040,7 @@ const LANE_DESCRIBE = {
 //   verified  a deterministic checker gates the output (report safe-copy gate,
 //             estimator floors, transcription validation)
 //   unchecked nothing but the owner notices
-const JUDGED_LANES = new Set(["blog_draft", "call_extraction", "call_extraction_v1", "call_research", "estimate_followup", "sealed_eval", "sms_draft", "sms_save_sale", "sms_tone", "social_copy"]);
+const JUDGED_LANES = new Set(["blog_draft", "call_extraction", "call_extraction_v1", "estimate_followup", "sealed_eval", "sms_draft", "sms_save_sale", "sms_tone", "social_copy"]);
 // fact_check_gate is NOT verified: fact-check-gate.js accepts any truthy JSON
 // and treats a missing findings array as "no findings", so `{}` passes.
 const VERIFIED_LANES = new Set(["commercial_proposal", "completion_recap", "compliance_gate", "fast_complete_voice_fill", "image_screen", "intent_composer", "lawn_visit_narratives", "photo_scoring", "project_report", "report_copy", "report_own_note", "rodent_narrative", "siteone_deal_end_date", "transcription", "treatment_narrative", "turf_ocr"]);
@@ -1212,8 +1200,7 @@ function resolveSwitch(ref) {
   const raw = process.env[ref.env];
   const provider = raw && ref.legs[raw] ? raw : 'openai';
   const primary = resolveRef(ref.legs[provider]);
-  const fallbackLegs = ref.fallbackLegs || ref.legs;
-  const fallbackRef = provider === 'anthropic' ? fallbackLegs.openai : fallbackLegs.anthropic;
+  const fallbackRef = provider === 'anthropic' ? ref.legs.openai : ref.legs.anthropic;
   const fallback = resolveRef(fallbackRef);
   const tag = (leg) => ({ ...leg, via: `${ref.env}=${provider}${raw ? '' : ' (default)'} → ${leg.via}` });
   return { primary: tag(primary), fallback: fallback ? tag(fallback) : null };

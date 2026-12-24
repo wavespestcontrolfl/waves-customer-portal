@@ -264,6 +264,13 @@ WORDS.place_call = ({ preview, contract }) => preview.preview === true && {
   lines: contract.effects.filter((e) => ['comms', 'operational'].includes(e.kind) && !CONTACTED.test(e.label)).map((e) => e.label),
   button: 'Call', done: 'The call is starting. Answer the phone and press 1.', not_done: 'Nobody was called.', says: ['contact', 'undo'],
 };
+WORDS.send_contract = ({ preview, contract }) => preview.preview === true && {
+  title: preview.action === 'remind' ? `Remind ${preview.name} about this document?` : `Send ${preview.name} this document?`,
+  rows: [{ label: 'Document', value: preview.title }, { label: preview.channel === 'sms' ? 'Text to' : 'Email to', value: preview.recipient }, { label: 'Subject', value: preview.subject || null }],
+  quote: preview.message,
+  lines: contract.effects.filter((e) => e.kind === 'operational').map((e) => e.label),
+  button: preview.action === 'remind' ? 'Send reminder' : 'Send', done: 'It went to the customer.', not_done: 'Nothing was sent.', says: ['contact', 'undo'],
+};
 WORDS.enter_expense = ({ preview, contract }) => preview.preview === true && {
   title: `Record a ${preview.amount_text} expense?`,
   rows: [{ label: 'For', value: preview.description }, { label: 'Paid to', value: preview.vendor || null }, { label: 'Date', value: plainDay(preview.expense_date) },

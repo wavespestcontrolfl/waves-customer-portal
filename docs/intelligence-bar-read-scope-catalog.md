@@ -106,8 +106,7 @@ old list).
 - Operations and provider readers whose text can echo customer identifiers
   (`get_twilio_alerts`, `get_scheduled_job_health`, `get_railway_logs`, the
   three Sentry readers, the two GrowthBook readers, `get_managed_agent_runs`,
-  `get_truck_trips`) and `search_call_research` (call quotes keyed by
-  `call_log_id`) are `broad`: unavailable inside a customer-scoped task, open
+  `get_truck_trips`) are `broad`: unavailable inside a customer-scoped task, open
   otherwise.
 
 - `get_customer_invoices` and `get_invoice_detail` (`billing-reader-tools.js`,
@@ -178,7 +177,7 @@ old list).
 - `search_field_intelligence`, `search_knowledge_base`, `get_restock_queue`,
   `recent_pricing_changes`, `get_estimate_funnel` and `get_lost_analysis` are `broad` (self-sweep of
   every `none` reader after round 11): each returns operator free text
-  verbatim — technician notes, call-research snippets and knowledge-entry
+  verbatim — technician notes and knowledge-entry
   summaries and content snippets (heuristically redacted only; both search
   tools return them), restock request reasons, pricing
   changelog summaries and rationale, the estimate `service_interest` group

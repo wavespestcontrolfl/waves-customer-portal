@@ -5,15 +5,13 @@
  * relay-transcript.js writes the pipeline's `Agent:` / `Caller:` line labels
  * onto `call_log.transcription`, which is exactly what every downstream miner
  * uses to decide a transcript is a real two-sided human conversation
- * (`hasAgentCallerLabels`). Left alone, that closes three loops:
+ * (`hasAgentCallerLabels`). Left alone, that closes two loops:
  *
  *   1. sms-voice-corpus-miner → voice_corpus_examples → voice-profile-distiller
  *      → the APPROVED profile is injected back into the agent's own system
  *      prompt (relay-conversation composeSystemPrompt). Sandy learns to sound
  *      like Sandy, and the human brand voice drifts toward the model's.
- *   2. call-research-miner → research chunks presented as things real callers
- *      said.
- *   3. content/customer-insights-miner → the content engine treats generated
+ *   2. content/customer-insights-miner → the content engine treats generated
  *      agent dialogue as CUSTOMER insight and writes public copy from it.
  *
  * The discriminator is `transcription_provider = 'conversation_relay'`, which
@@ -23,7 +21,7 @@
  * NULL-SAFETY IS THE TRAP: the column post-dates most rows, so a bare
  * `whereNot('transcription_provider', 'conversation_relay')` renders
  * `NOT (col = ...)`, which evaluates UNKNOWN on NULL and would silently drop
- * EVERY legacy human call from all three corpora. Each assertion below pins the
+ * EVERY legacy human call from both corpora. Each assertion below pins the
  * NULL-safe form.
  */
 
@@ -33,7 +31,7 @@ const { TRANSCRIPTION_PROVIDER } = require('../services/voice-agent/relay-transc
 
 // The exact value the relay stamps — if this ever changes, every exclusion
 // below is silently defeated, so pin it here too.
-test('the relay stamps the discriminator all three miners filter on', () => {
+test('the relay stamps the discriminator both miners filter on', () => {
   expect(TRANSCRIPTION_PROVIDER).toBe('conversation_relay');
 });
 
@@ -60,28 +58,7 @@ describe('1. brand-voice corpus (sms-voice-corpus-miner)', () => {
   });
 });
 
-describe('2. call research (call-research-miner)', () => {
-  const { eligibleCallsQuery } = require('../services/call-research-miner');
-
-  test('excludes conversation_relay transcripts, NULL-safely', () => {
-    const { sql, bindings } = eligibleCallsQuery().toSQL();
-    expect(sql).toContain('"transcription_provider" is null or not "transcription_provider" =');
-    expect(bindings).toContain('conversation_relay');
-  });
-
-  test('the exclusion survives the bake-off path too (onlyUnmined: false)', () => {
-    const { sql } = eligibleCallsQuery({ onlyUnmined: false }).toSQL();
-    expect(sql).toContain('"transcription_provider" is null or not "transcription_provider" =');
-  });
-
-  test('a transferred call\'s COMPOSITE is excluded too (PR 2A)', () => {
-    for (const opts of [undefined, { onlyUnmined: false }]) {
-      expect(eligibleCallsQuery(opts).toSQL().sql).toContain("COALESCE(transcription, '') NOT LIKE '[AI segment]%'");
-    }
-  });
-});
-
-describe('3. content insights (content/customer-insights-miner)', () => {
+describe('2. content insights (content/customer-insights-miner)', () => {
   const { gateCallRecord } = require('../services/content/customer-insights-miner')._internals;
   const base = {
     call_recording_consent_disclaimer_played: true,

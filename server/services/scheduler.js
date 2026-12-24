@@ -4819,46 +4819,6 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // DAILY 3:05AM ET — Call-research miner (voice-of-customer corpus).
-  // Extracts verbatim (double-redacted) quote chunks from call transcripts
-  // into call_research_chunks, tagged with the fixed research taxonomy.
-  // Runs after the 2:40 knowledge sync + 2:45 voice-corpus miner; chunks
-  // embed via the NEXT night's knowledge-index sync. Claims via
-  // call_log.research_mined_at — a prompt-version bump re-mines the whole
-  // corpus over successive nights; failed extractions retry nightly.
-  // =========================================================================
-  cron.schedule('5 3 * * *', async () => {
-    if (!isEnabled('callResearchMiner')) return;
-    logger.info('Running: Call-research miner');
-    try {
-      const { runExclusive } = require('../utils/cron-lock');
-      const { mineCallResearch } = require('./call-research-miner');
-      await runExclusive('call-research-miner', () => mineCallResearch({ limit: 150 }));
-    } catch (err) {
-      logger.error(`Call-research miner failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
-  // DAILY 4:05AM ET — Lead "why" filler (no LLM). Fills leads.previous_company /
-  // switch_reason / not_booked_reason from call_research_chunks with fixed
-  // keyword rules; the job owns the fields and recomputes them (it replaces or
-  // clears a stale value). Runs an hour
-  // after the 3:05 call-research miner. Kill switch: LEAD_WHY_FILL=off (not a gate).
-  // =========================================================================
-  cron.schedule('5 4 * * *', async () => {
-    if (process.env.LEAD_WHY_FILL === 'off') return;
-    logger.info('Running: Lead why filler');
-    try {
-      const { runExclusive } = require('../utils/cron-lock');
-      const { fillLeadWhy } = require('./lead-why-fill');
-      await runExclusive('lead-why-fill', () => fillLeadWhy());
-    } catch (err) {
-      logger.error(`Lead why filler failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
   // MONDAYS 8:15AM ET — last week's risky call claims (call-risky-claim-weekly.js). Kill switch: CALL_RISKY_CLAIM_WEEKLY=off.
   // =========================================================================
   cron.schedule('15 8 * * 1', runMondayRiskyClaimTick, { timezone: 'America/New_York' });

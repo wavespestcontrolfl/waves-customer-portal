@@ -4656,7 +4656,7 @@ function EstimatesWorkspace() {
         ))}
       {activeTab === "new" && (
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading estimator…</div>}>
-          <EstimateSendProvider onSent={() => selectTab("leads")}><EstimateToolViewV2
+          <EstimateSendProvider onSent={() => selectTab("leads")}><EstimateToolViewV2 sayIt
             initialLeadId={prefill.leadId}
             initialCustomerId={prefill.customerId}
             initialAddress={prefill.address}
