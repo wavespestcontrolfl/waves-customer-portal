@@ -27,7 +27,7 @@ export default function PhotoEditor({ url, name, path, size = 72, showToast, onS
   };
   return (
     <div className="flex flex-wrap items-center gap-3 pb-3">
-      <ProductPhoto url={url} size={size} />
+      <ProductPhoto url={url} size={size} enlarge={name} />
       <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={savePhoto} aria-label={`Photo of ${name}`} className="hidden" />
       <Button onClick={() => input.current?.click()} disabled={saving}>
         {saving ? "Saving…" : url ? "Replace photo" : "Add photo"}
