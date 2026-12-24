@@ -16,16 +16,14 @@ const { plannedWorkMinutes } = require('./planning-minutes');
 const { loadTechStartPoints, homeFromMap } = require('./tech-start-point');
 const { normalizeRampMinutes, rampFromMap, annotateStopsWithRamp } = require('./tech-ramp');
 const {
-  sharedArrivalWindowsLive, filterVerifiedDoubleBookedPairs, arrivalsKeepMargin,
+  sharedArrivalWindowsLive, filterVerifiedDoubleBookedPairs,
 } = require('./shared-arrival-windows');
 
-function resolveDoubleBookedVisits(stops, simulation, { ordered = [], origin, departureMin, RouteOptimizer } = {}) {
+function resolveDoubleBookedVisits(stops, simulation, { origin, departureMin, RouteOptimizer } = {}) {
   const pairs = doubleBookedPairs(stops);
   if (!sharedArrivalWindowsLive()) return pairs;
   return filterVerifiedDoubleBookedPairs({
     pairs, stops, simulation, origin: origin || RouteOptimizer?.HQ || null, departureMin,
-    // Two far stops in one hour are no double booking while the day keeps every arrival (owner 2026-12-24).
-    ...(arrivalsKeepMargin(simulation, ordered) ? { maxPairMiles: null } : {}),
   });
 }
 
@@ -291,7 +289,7 @@ function measureDayQuality(RouteOptimizer, stops, {
   // simulation; an overloaded route still needs measurable lateness here.
   const simulation = !missingCoordinates.length && !grouped
     ? simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, { startMin: modeledDeparture, reportLate: true, origin: home, end: home }) : null;
-  const doubleBookedVisits = resolveDoubleBookedVisits(stops, simulation, { ordered, origin: home, departureMin: modeledDeparture, RouteOptimizer });
+  const doubleBookedVisits = resolveDoubleBookedVisits(stops, simulation, { origin: home, departureMin: modeledDeparture, RouteOptimizer });
   const budget = !unknown.length && simulation
     ? targetReturnMinutes - departureMinutes - serviceMinutes - simulation.travelMin - breakMinutes : null;
   return {
@@ -346,6 +344,24 @@ function dayStopSelect(conn) {
     // planned minutes under GATE_SCHEDULING_CAPACITY (Codex r1 P2).
     'scheduled_services.service_type', 'scheduled_services.is_recurring', 'scheduled_services.is_callback', 'scheduled_services.followup_included', 'scheduled_services.notes',
     ...guardedCoordSelects(conn)];
+}
+
+// A pair the office put in one hour is no double booking while the technician's day fits, even over the distance cap
+// (owner 2026-12-24). A pair whose history cannot be read stays listed.
+async function dropFittingOfficePairs(conn, date, stops, byTech) {
+  if (!sharedArrivalWindowsLive()) return;
+  const { farPairVerdict } = require('../auto-dispatch/current-conflict');
+  const byId = new Map(stops.map((s) => [String(s.id), s]));
+  for (const tech of byTech) {
+    const kept = [];
+    for (const pair of tech.doubleBookedVisits) {
+      const members = pair.ids.map((id) => byId.get(String(id)));
+      const sameStart = new Set(members.map((s) => parseHHMM(s.window_start))).size === 1;
+      const verdict = sameStart ? await farPairVerdict(conn, members[0], date).catch(() => null) : null;
+      if (!verdict?.fits) kept.push(pair);
+    }
+    tech.doubleBookedVisits = kept;
+  }
 }
 
 async function getScheduleQualityMeasurements(input = {}, conn = require('../../models/db'), now = new Date()) {
@@ -423,6 +439,7 @@ async function getScheduleQualityMeasurements(input = {}, conn = require('../../
           coVisitOnSiteMinutes: coVisitOnSiteMinutes(techStops),
           allocationModelMismatch: allocationModelMismatch(techStops) } : {}) };
     });
+    await dropFittingOfficePairs(conn, date, stops, byTech);
     days.push({ date, closed, ...unallocatedSummary(unallocated, input.includeStopExtras), byTech });
   }
   const result = { range: { from, to }, units: 'minutes', days,

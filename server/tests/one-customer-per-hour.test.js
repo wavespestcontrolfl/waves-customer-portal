@@ -7,7 +7,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const RouteOptimizer = require('../services/route-optimizer');
 const { isPersonPlacedVisit } = require('../services/auto-dispatch/eligibility');
-const { currentConflict } = require('../services/auto-dispatch/current-conflict');
+const { currentConflict, farPairVerdict } = require('../services/auto-dispatch/current-conflict');
 const { _internals: slots } = require('../services/auto-dispatch/candidate-slots');
 const { planDay } = require('../services/day-replan/planner');
 const { _internals: replan } = require('../services/day-replan');
@@ -55,7 +55,6 @@ function fakeDb({ visits, log = [], assigned = [], fail = null }) {
         else rows = rows.filter((r) => String(r[a]) === String(b));
         return q;
       },
-      whereNot(k, v) { rows = rows.filter((r) => String(r[k]) !== String(v)); return q; },
       whereNotNull(k) { rows = rows.filter((r) => r[k] != null); return q; },
       whereNull(k) { rows = rows.filter((r) => r[k.split('.').pop()] == null); return q; },
       whereNotIn(k, v) { rows = rows.filter((r) => !v.includes(r[k])); return q; },
@@ -138,6 +137,12 @@ describe('an hour the office gave two customers is left alone', () => {
     delete process.env.GATE_VISIT_HOLD;
   });
 
+  test('a customer\'s two visits beside another customer are held together, whichever of them the office placed', async () => {
+    const visits = [visit('a1', 9, { customer_id: 'cust-a' }), visit('a2', 9, { customer_id: 'cust-a' }), visit('b', 9)];
+    const db = fakeDb({ visits, log: [move('a1', 9, 'auto_dispatch'), move('a2', 9, 'admin'), move('b', 9, 'auto_dispatch')] });
+    for (const v of visits) expect(await isPersonPlacedVisit(v, db)).toMatchObject(HELD);
+  });
+
   test('in a two-way swap the partner that just took the hour is not a pair', async () => {
     const visits = [visit('a', 9), visit('b', 9)];
     const db = fakeDb({ visits, log: [move('a', 9, 'auto_dispatch')] });
@@ -173,6 +178,14 @@ describe('a far pair in one hour', () => {
     const log = [move('a', 9, 'admin'), move('b', 9, 'auto_dispatch')];
     expect(await conflictOf({ log, fits: true })).toBeNull();
     expect(await conflictOf({ log, fits: false })).toMatchObject({ kind: 'overlap', with: ['b'], alertOnly: true });
+  });
+
+  test('of one customer\'s two homes, put there by the office, only alerts; the night tools may clear their own', async () => {
+    const homes = [visit('a', 9, { customer_id: 'one' }), visit('b', 9, { customer_id: 'one', ...FAR })];
+    jest.spyOn(shared, 'verifyTechDaySharedHours').mockResolvedValue({ fits: false });
+    expect(await farPairVerdict(fakeDb({ visits: homes, log: [move('a', 9, 'admin')] }), homes[0], DAY)).toEqual({ office: true, fits: false });
+    const night = [move('a', 9, 'auto_dispatch'), move('b', 9, 'day_replan')];
+    expect(await farPairVerdict(fakeDb({ visits: homes, log: night }), homes[0], DAY)).toEqual({ office: false, fits: false });
   });
 
   test('the night tools made is a conflict they may clear', async () => {

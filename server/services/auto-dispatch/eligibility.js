@@ -350,8 +350,8 @@ async function isNightPlaced(db, service) {
   return !(await wasReassignedByStaff(db, service, owners[0]));
 }
 
-// Other customers' live visits that start in the same clock hour of the same date on the same technician (isOtherStop,
-// the night tool's own overlap rule). An unclaimed estimate hold has no customer and is no visit.
+// The other live visits that start in the same clock hour of the same date on the same technician (isOtherStop, the
+// night tool's own overlap rule). An unclaimed estimate hold has no customer and is no visit.
 async function sameHourVisits(db, service, excludeIds) {
   const hour = Number((startOf(service.window_start) || '').split(':')[0]);
   const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
@@ -359,23 +359,22 @@ async function sameHourVisits(db, service, excludeIds) {
     .where('scheduled_date', toDateStr(service.scheduled_date))
     .whereNotIn('id', [service.id, ...excludeIds].map(String))
     .whereNotNull('customer_id')
-    .whereNot('customer_id', service.customer_id)
     .whereNotIn('status', [...NOT_A_ROUTE_STOP_STATUSES, 'completed'])
     .whereRaw('EXTRACT(HOUR FROM window_start) = ?', [hour]), 'scheduled_services')
-    .select('id', 'scheduled_date', 'window_start', 'technician_id');
+    .select('id', 'customer_id', 'scheduled_date', 'window_start', 'technician_id');
   const { isOtherStop } = require('./current-conflict');
   return rows.filter((r) => isOtherStop(r, service));
 }
 
 /**
  * Does the visit share its hour with another customer's visit because a PERSON put one of them there? True unless night
- * tools placed every visit in the hour. `excludeIds`: visits moving in the same transaction (a two-way swap). Throws on
- * a failed read.
+ * tools placed every visit in the hour. `excludeIds`: visits moving in the same transaction (a two-way swap). `ownHomes`:
+ * one customer's homes in one hour count as a pair too (the far-apart check). Throws on a failed read.
  */
-async function sharesOfficeMadeHour(db, service, { excludeIds = [] } = {}) {
+async function sharesOfficeMadeHour(db, service, { excludeIds = [], ownHomes = false } = {}) {
   if (!service.window_start || service.customer_id == null) return false;
   const others = await sameHourVisits(db, service, excludeIds);
-  if (!others.length) return false;
+  if (!others.some((o) => ownHomes || String(o.customer_id) !== String(service.customer_id))) return false;
   for (const visit of [service, ...others]) {
     if (!(await isNightPlaced(db, visit))) return true;
   }

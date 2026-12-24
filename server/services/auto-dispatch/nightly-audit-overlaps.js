@@ -390,9 +390,7 @@ async function clearFittingOfficePairs(conn, rows) {
     const startUs = parseTimeUs(r.start_a);
     const farCandidate = r.physical_hour_ok === false && r.tech_id_a != null && String(r.tech_id_a) === String(r.tech_id_b)
       && startUs != null && startUs === parseTimeUs(r.start_b) && startUs % US_PER_HOUR === 0;
-    const dateStr = fmtDate(r.scheduled_date);
-    const hour = farCandidate ? await sharedWindows.verifyTechDaySharedHour(conn, { dateStr, techId: r.tech_id_a, hour: startUs / US_PER_HOUR }) : null;
-    const pair = hour?.reason === 'shared_pair_too_far' ? await farPairVerdict(conn, toSharedOverlapStop(r, 'a'), dateStr).catch(() => null) : null;
+    const pair = farCandidate ? await farPairVerdict(conn, toSharedOverlapStop(r, 'a'), fmtDate(r.scheduled_date)).catch(() => null) : null;
     out.push(pair?.fits ? { ...r, physical_hour_ok: true } : r);
   }
   return out;

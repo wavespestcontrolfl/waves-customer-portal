@@ -148,7 +148,7 @@ async function samePlaceIdsAt(db, place, rows) {
 // sharesOfficeMadeHour), so it only alerts, and it is no fault at all while the technician's day still keeps every
 // arrival (owner 2026-12-24).
 async function farPairVerdict(db, service, dateStr) {
-  const office = await require('./eligibility').sharesOfficeMadeHour(db, { ...service, scheduled_date: dateStr });
+  const office = await require('./eligibility').sharesOfficeMadeHour(db, { ...service, scheduled_date: dateStr }, { ownHomes: true });
   if (!office) return { office, fits: false };
   const day = await require('../scheduling/shared-arrival-windows').verifyTechDaySharedHours(db, {
     dateStr, techId: service.technician_id, maxPairMiles: null,
