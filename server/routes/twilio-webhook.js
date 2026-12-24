@@ -2322,7 +2322,7 @@ async function ringInboundNotifications(ctx) {
   noteTextForSpeech(MessageSid);
 }
 
-// What Waves would say in the glasses about this text (services/spoken-alerts.js, dry run: only written down). After
+// What Waves says in the glasses about this text (services/spoken-alerts.js): its own push, never part of this one. After
 // the text's own alert was handed off, never waited for, and a failure never reaches the alert. Every alerted text
 // comes through ringInboundNotifications except a loud tapback, which is never spoken.
 function noteTextForSpeech(messageSid) {
