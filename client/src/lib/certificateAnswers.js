@@ -1,13 +1,14 @@
 // What the slab certificate form can work out by itself (owner 2026-12-24). The licensed applicator checks it and signs.
 import { lookupPretreatProduct } from './termitePretreatRates';
 import { warrantyRenewalDate } from './pretreatWarrantyValues';
+import { pestHomeSize, pickerFeet } from './pest-tanks';
 
 const METHODS = {
   soil_liquid: 'Soil barrier (chemical)',
   wood_treatment: 'Wood treatment (borate)',
   bait: 'Bait system',
 };
-export const TRENCH_KEYS = ['linear_feet', 'foundation_type', 'trench_depth_ft'];
+const TRENCH_KEYS = ['linear_feet', 'foundation_type', 'trench_depth_ft'];
 const FINAL_EXTERIOR = /^final_exterior_/;
 
 export const has = (value) => value != null && String(value).trim() !== '';
@@ -20,10 +21,19 @@ export function methodAnswer(key, value) {
   return method ? { treatment_method: method } : {};
 }
 
+// The feet around a slab of this size, with other sizes to pick from. Null until its square feet are known.
+export function slabFeet(squareFootage) {
+  const homeSqft = Number(String(squareFootage || '').replace(/,/g, '').match(/^\s*\d+(\.\d+)?/)?.[0]);
+  if (!(homeSqft > 0)) return null;
+  const { feet } = pestHomeSize({ homeSqft });
+  return { feet, choices: pickerFeet(feet), note: `About ${feet} ft, worked out from the slab’s ${homeSqft.toLocaleString('en-US')} sq ft. Tap another size or type it if it’s off.` };
+}
+
 // The usual start for a trench around a slab. "No" clears all three: the certificate prints what these boxes hold.
 export function trenchAnswers(findings, answer) {
   if (answer === 'No') return { linear_feet: '', foundation_type: '', trench_depth_ft: '' };
-  return { foundation_type: findings.foundation_type || 'Slab-on-grade', trench_depth_ft: findings.trench_depth_ft || '1' };
+  const feet = findings.linear_feet || slabFeet(findings.square_footage)?.feet;
+  return { linear_feet: feet ? String(feet) : '', foundation_type: findings.foundation_type || 'Slab-on-grade', trench_depth_ft: findings.trench_depth_ft || '1' };
 }
 
 function borateBoxes(findings) {

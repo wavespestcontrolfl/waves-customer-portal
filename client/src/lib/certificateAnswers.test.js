@@ -23,7 +23,9 @@ describe('slab certificate boxes', () => {
   });
 
   it('keeps answers already in the trench boxes', () => {
-    expect(trenchAnswers({ trench_depth_ft: '2' }, 'Yes')).toEqual({ foundation_type: 'Slab-on-grade', trench_depth_ft: '2' });
+    expect(trenchAnswers({ trench_depth_ft: '2' }, 'Yes')).toEqual({ linear_feet: '', foundation_type: 'Slab-on-grade', trench_depth_ft: '2' });
+    expect(trenchAnswers({ square_footage: '2,400 sq ft' }, 'Yes').linear_feet).toBe('215');
+    expect(trenchAnswers({ square_footage: '2400', linear_feet: '190' }, 'Yes').linear_feet).toBe('190');
     expect(certificateIssue({ trench_depth_ft: '2' })).toMatch(/feet around the slab/);
     expect(certificateIssue({ trench_depth_ft: '2', linear_feet: '200' })).toBe('');
   });

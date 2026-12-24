@@ -7,7 +7,7 @@ import { Button } from '../ui';
 import { Checkbox } from '../ui/Checkbox';
 import { ReportBox, TwoAnswers } from './ReportBox';
 import StickerButton from './StickerButton';
-import { TRENCH_KEYS, certificateBoxes, gallonsLine, has, trenchAnswers } from '../../lib/certificateAnswers';
+import { certificateBoxes, gallonsLine, has, slabFeet, trenchAnswers } from '../../lib/certificateAnswers';
 
 const CHEMISTRY_KEYS = ['epa_registration', 'active_ingredient', 'concentration_pct'];
 const BORATE_KEYS = ['framing_inspection_date', 'wood_base_plate_pct', 'borate_treatment_date'];
@@ -31,6 +31,23 @@ function ChemistryLine({ findings, onChange }) {
     <div className={`${FULL} flex items-center justify-between gap-2`}>
       <p className="m-0 text-ink-secondary">{facts.join(' · ')}</p>
       <Button variant="ghost" className="shrink-0" onClick={onChange}>Change</Button>
+    </div>
+  );
+}
+
+function FeetChoices({ squareFootage, value, onPick }) {
+  const slab = slabFeet(squareFootage);
+  if (!slab) return null;
+  return (
+    <div className={`${FULL} grid gap-2`}>
+      <div className="report-box">
+        <div role="group" aria-label="Feet around the slab, sizes" className="grid grid-flow-col gap-2">
+          {slab.choices.map((feet) => (
+            <Button key={feet} className="report-answer !px-0" aria-pressed={String(value) === String(feet)} onClick={() => onPick(String(feet))}>{feet}</Button>
+          ))}
+        </div>
+      </div>
+      <p className="m-0 text-ink-secondary">{slab.note}</p>
     </div>
   );
 }
@@ -87,7 +104,9 @@ export default function CertificateFields({ fields, findings, chemistry, dateBox
             </ReportBox>
           </div>
         )}
-        {TRENCH_KEYS.map((key, index) => boxIf(key, index ? HALF : FULL, { placeholder: '' }))}
+        {boxIf('linear_feet', FULL, { placeholder: '' })}
+        {trenched && asksTrench && <FeetChoices squareFootage={findings.square_footage} value={findings.linear_feet} onPick={(feet) => onAnswer('linear_feet', feet)} />}
+        {['foundation_type', 'trench_depth_ft'].map((key) => boxIf(key, HALF, { placeholder: '' }))}
         {box('additional_applications', FULL, { addLabel: 'Add another product' })}
       </Section>
       {BORATE_KEYS.some(shows) && <Section title="Bora-Care">{BORATE_KEYS.map((key) => boxIf(key))}</Section>}

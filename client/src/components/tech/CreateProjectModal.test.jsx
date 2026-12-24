@@ -1335,6 +1335,12 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
     const { input, saved } = openCertificate();
     await waitFor(() => expect(input('gallons_applied')?.value).toBe('240'));
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    // Worked out from the slab's size, with other sizes one tap away.
+    await waitFor(() => expect(input('gallons_applied').value).toBe('326'));
+    expect(screen.getByRole('button', { name: '215', pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '300' }));
+    await waitFor(() => expect(input('gallons_applied').value).toBe('360'));
+    fireEvent.change(input('linear_feet'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save and send certificate' }));
     expect(await screen.findByText(/Enter the feet around the slab/)).toBeTruthy();
     expect(saved).toEqual([]);
