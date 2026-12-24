@@ -170,21 +170,11 @@ describe('Tech field workspace uses the existing route workflow', () => {
     expect(screen.queryByTestId('job-card-panel')).not.toBeInTheDocument();
   });
 
-  it('keeps the alert settings closed on More until opened, and opens them at the bell link (#notifications)', async () => {
+  it('shows the alert settings on More without a tap, and no line explaining the page', async () => {
     mount('/admin/today/more');
-    fireEvent.click(await screen.findByRole('button', { name: 'Alert settings' }));
     expect(await screen.findByText('Push settings fixture')).toBeInTheDocument();
-    cleanup();
-    mount('/admin/today/more');
-    expect(screen.queryByText('Push settings fixture')).not.toBeInTheDocument();
-    cleanup();
-    window.location.hash = '#notifications';
-    try {
-      mount('/admin/today/more');
-      expect(await screen.findByText('Push settings fixture')).toBeInTheDocument();
-    } finally {
-      window.location.hash = '';
-    }
+    expect(screen.queryByRole('button', { name: /alert settings/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/shift and field resources/i)).not.toBeInTheDocument();
   });
 
   it('opens a selected stop and sends arrival and photos to that service, even when it is not first', async () => {
