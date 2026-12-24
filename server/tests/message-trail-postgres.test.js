@@ -25,7 +25,7 @@ jest.setTimeout(60000);
     for (const { id, email } of made) {
       await db('email_suppressions').where({ email }).del();
       await db('email_messages').where({ recipient_id: id }).del();
-      for (const table of ['service_report_deliveries', 'estimates', 'service_records', 'sms_log', 'messaging_audit_log', 'invoices', 'scheduled_services', 'property_notification_prefs', 'customer_properties', 'notification_prefs', 'property_preferences']) await db(table).where({ customer_id: id }).del();
+      for (const table of ['service_report_deliveries', 'estimates', 'service_records', 'sms_log', 'messaging_audit_log', 'invoices', 'appointment_reminders', 'scheduled_services', 'property_notification_prefs', 'customer_properties', 'notification_prefs', 'property_preferences']) await db(table).where({ customer_id: id }).del();
       await db('customers').where({ id }).del();
     }
     await db.destroy();
@@ -91,7 +91,7 @@ jest.setTimeout(60000);
     const c = await person();
     const { etDateString, addETDays } = require('../utils/datetime-et');
     const [older, newer] = [randomUUID(), randomUUID()];
-    for (const [id, back] of [[older, 5], [newer, 1]]) await db('service_records').insert({ id, customer_id: c.id, service_date: etDateString(addETDays(new Date(), -back)), service_type: 'Pest Control', report_generated_at: new Date() });
+    for (const [id, back] of [[older, 5], [newer, 1]]) await db('service_records').insert({ id, customer_id: c.id, service_date: etDateString(addETDays(new Date(), -back)), service_type: 'Pest Control', report_generated_at: new Date(), report_view_token: randomUUID(), report_template_version: 'service_report_v1' });
     await db('service_report_deliveries').insert({ service_record_id: older, customer_id: c.id, channel: 'email', status: 'failed', last_error: 'SendGrid not configured' });
     const trail = await trace(c, 'report');
     expect(trail.records.map((r) => Boolean(r.send_again))).toEqual([true, false]);
@@ -126,6 +126,39 @@ jest.setTimeout(60000);
       ['not delivered', 'The phone carrier refused it (code 30034).'], ['delivered', null],
     ]));
     expect(said).toHaveLength(4);
+  });
+
+  test('an app notice is not a text and is listed once, and a report text that carries the receipt counts for both', async () => {
+    const c = await person();
+    const row = { customer_id: c.id, to_hash: 'x', to_last4: '0000', audience: 'customer', channel: 'sms', body_hash: 'x', sent_at: new Date() };
+    await db('messaging_audit_log').insert({ ...row, purpose: 'appointment_reminder_24h', provider: 'push', provider_message_id: `push:${randomUUID()}` });
+    await db('sms_log').insert({ customer_id: c.id, direction: 'outbound', from_phone: 'push', to_phone: c.phone, message_type: 'appointment_reminder', status: 'sent', metadata: JSON.stringify({ channel: 'push' }) });
+    expect((await trace(c, 'reminder')).tries).toEqual([expect.objectContaining({ by: 'app notice', result: 'sent to their phone' })]);
+    await db('messaging_audit_log').insert({ ...row, purpose: 'service_completion', provider: 'twilio', provider_message_id: 'SMx', metadata: JSON.stringify({ original_message_type: 'service_complete_paid_receipt' }) });
+    expect((await trace(c, 'receipt')).tries).toHaveLength(1);
+    expect((await trace(c, 'report')).tries).toHaveLength(1);
+    expect((await trace(c, 'bill')).tries).toHaveLength(0);
+  });
+
+  test("the visit link is offered for the next visit only, and a payer's receipt is not judged by the customer's settings", async () => {
+    const c = await person();
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    for (const days of [9, 5]) {
+      const [visit] = await db('scheduled_services').insert({ customer_id: c.id, scheduled_date: etDateString(addETDays(new Date(), days)), window_start: '09:00', window_end: '10:00', service_type: 'Pest Control', status: 'confirmed' }).returning('id');
+      await db('appointment_reminders').where({ scheduled_service_id: visit.id }).del();
+      await db('appointment_reminders').insert({ customer_id: c.id, source: 'admin', scheduled_service_id: visit.id, service_type: 'Pest Control', appointment_time: addETDays(new Date(), days) });
+    }
+    const { records } = await trace(c, 'reminder');
+    expect(records.map((r) => Boolean(r.send_again))).toEqual([true, false]);
+    expect(records[1].note).toMatch(/only the next visit/);
+    const [payer] = await db('payers').insert({ display_name: 'Fixture Payer' }).returning('id');
+    await db('invoices').insert({ customer_id: c.id, payer_id: payer.id, invoice_number: `T-${randomUUID().slice(0, 8)}`, token: randomUUID(), status: 'paid', paid_at: new Date(), total: 10, subtotal: 10 });
+    const paid = await trace(c, 'receipt');
+    expect(paid.records[0]).toMatchObject({ to_payer: true });
+    expect(paid.would_it_go_today.note).toMatch(/goes to that payer/);
+    expect(paid.reason_on_file).toBe(true);
+    await db('invoices').where({ customer_id: c.id }).del();
+    await db('payers').where({ id: payer.id }).del();
   });
 
   test('with only the 3-day reminder switched off, each reminder gets its own answer', async () => {

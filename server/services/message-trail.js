@@ -17,18 +17,27 @@ const MAX_DAYS = 90;
 const MAX_TRIES = 12;
 const MAX_RECORDS = 4;
 
-const TEXT_LINK = (kind) => ({ first: 'create_customer_link', with: { kind }, then: 'send_sms' });
+// The bar's link tool takes no record: it always opens the one it picks. So it is offered only for that one, asked of its own picker.
+const LINKS = {
+  appointment: { note: "The bar can text only the next visit's page. Send this one from the schedule.", pick: (ids) => require('../routes/admin-communications').soonestAppointmentPageVisit(ids) },
+  service_report: { note: 'The bar can send only the newest report. Send this one from its visit.', pick: (ids) => require('./composer-customer-links').latestPublicReport(ids) },
+  estimate: { note: 'The bar can text only the newest open estimate. Send this one from the Estimates page.', pick: async (ids) => (await require('./composer-customer-links').findLatestOpenEstimate(ids)).estimate },
+};
+async function linkFor(kind, customer) {
+  const picked = await LINKS[kind].pick(await require('../routes/admin-communications').customerIdsForAccount(customer.account_id || customer.id));
+  return (id) => (picked?.id === id ? { send_again: { first: 'create_customer_link', with: { kind }, then: 'send_sms' } } : { note: LINKS[kind].note });
+}
 
-// purposes: messaging_audit_log. texts: sms_log.message_type for a text with no audit row. emails: template keys.
+// purposes: messaging_audit_log. texts: the message type, on its log row or its audit row (one text can be a report and a receipt). emails: template keys.
 // app: the notice's title. setting: the text type (or types) whose switch decides it. template: the email whose stop rules apply today.
 const KINDS = {
   confirmation: { purposes: ['appointment_confirmation', 'appointment', 'call_booking_confirmation'], texts: /^(appointment_)?confirmation$/, emails: ['appointment.confirmation'], app: /confirmed/i, setting: 'appointment_confirmation', template: 'appointment.confirmation' },
-  reminder: { purposes: ['appointment_reminder_72h', 'appointment_reminder_24h'], texts: /reminder_72h|appointment_reminder/, emails: ['appointment.reminder'], app: /appointment reminder/i, setting: ['appointment_reminder_72h', 'appointment_reminder_24h'], template: 'appointment.reminder_24h' },
-  on_the_way: { purposes: ['tech_en_route', 'tech_arrived'], texts: /^tech_/, emails: ['appointment.en_route', 'appointment.tech_arrived'], app: /en route|on the way|arrived/i, setting: 'tech_en_route', template: 'appointment.en_route' },
+  reminder: { purposes: ['appointment_reminder_72h', 'appointment_reminder_24h'], texts: /reminder_72h|^appointment_reminder/, emails: ['appointment.reminder'], app: /appointment reminder/i, setting: ['appointment_reminder_72h', 'appointment_reminder_24h'], template: 'appointment.reminder_24h' },
+  on_the_way: { purposes: ['tech_en_route', 'tech_arrived'], texts: /^tech_/, emails: ['appointment.en_route', 'appointment.tech_arrived'], app: /en route|on the way|arrived/i, setting: ['tech_en_route', 'tech_arrived'], template: 'appointment.en_route' },
   report: { purposes: ['service_completion'], texts: /^service_(complete|report)/, emails: ['service.report', 'service.visit_summary'], app: /report is ready/i, setting: 'service_completion', template: 'service.report_ready' },
   receipt: { purposes: ['payment_receipt'], texts: /receipt/, emails: ['invoice.receipt'], app: /receipt/i, setting: 'payment_receipt', template: 'invoice.receipt' },
-  // A completion text can carry the bill's pay link.
-  bill: { purposes: ['service_completion', 'payment_link', 'billing', 'late_payment', 'balance_reminder', 'payer_payment_link'], texts: /invoice/, emails: ['invoice.sent', 'invoice.followup'], app: /invoice|bill/i, setting: 'payment_link', template: 'invoice.sent' },
+  // A visit's report text that carries the bill is named for it ("service_report_v1_with_invoice").
+  bill: { purposes: ['payment_link', 'billing', 'late_payment', 'balance_reminder', 'payer_payment_link'], texts: /invoice/, emails: ['invoice.sent', 'invoice.followup'], app: /invoice|bill/i, setting: 'payment_link', template: 'invoice.sent' },
   estimate: { purposes: ['estimate_send', 'estimate_followup', 'estimate_followup_manual', 'estimate_extended', 'estimate_second_look'], texts: /^estimate/, emails: ['estimate.'], app: /estimate/i, setting: 'conversational', template: 'estimate.delivery' },
 };
 
@@ -86,11 +95,12 @@ function carrierReason(row) {
 const UNSURE = 'The text service gave no clear answer, so it may or may not have gone.';
 
 function textResult(row) {
-  if (row.blocked_code) return { result: row.blocked_code === HELD ? 'held' : 'stopped', because: TEXT_STOPPED[row.blocked_code] || row.blocked_reason || null };
+  const unsent = row.blocked_code === 'PROVIDER_FAILURE';
+  if (row.blocked_code && !unsent) return { result: row.blocked_code === HELD ? 'held' : 'stopped', because: TEXT_STOPPED[row.blocked_code] || row.blocked_reason };
   if (row.status === 'delivered') return { result: 'delivered' };
   if (['failed', 'undelivered'].includes(row.status) || /Twilio (?:21|30)\d{3}/.test(row.provider_error || '')) return { result: 'not delivered', because: carrierReason(row) };
   // A timeout after the hand-off saves an error although the text may have gone; one that was accepted keeps its send time.
-  if (row.provider_error && !row.sent_at) return { result: 'cannot tell', note: UNSURE };
+  if ((row.provider_error || unsent) && !row.sent_at) return { result: 'cannot tell', note: UNSURE };
   if (['sent', 'queued', 'accepted'].includes(row.status) || row.sent_at) return { result: 'sent, delivery not confirmed' };
   return { result: row.status || 'unknown' };
 }
@@ -101,16 +111,20 @@ async function texts(customerId, since, kind, missing) {
   const audited = await read('text send log', missing, () => {
     const q = db('messaging_audit_log').leftJoin('sms_log', 'sms_log.twilio_sid', 'messaging_audit_log.provider_message_id')
       .where({ 'messaging_audit_log.customer_id': customerId, 'messaging_audit_log.channel': 'sms' }).where('messaging_audit_log.created_at', '>=', since);
-    if (kind) q.whereIn('messaging_audit_log.purpose', KINDS[kind].purposes);
-    return q.orderBy('messaging_audit_log.created_at', 'desc').limit(MAX_TRIES).select('messaging_audit_log.created_at', 'messaging_audit_log.purpose', 'sms_log.message_type', 'messaging_audit_log.to_last4',
+    if (kind) q.where((either) => either.whereIn('messaging_audit_log.purpose', KINDS[kind].purposes).orWhereRaw("messaging_audit_log.metadata->>'original_message_type' ~ ?", [KINDS[kind].texts.source]));
+    return q.orderBy('messaging_audit_log.created_at', 'desc').limit(MAX_TRIES).select('messaging_audit_log.created_at', 'messaging_audit_log.purpose', 'messaging_audit_log.provider', 'sms_log.message_type', 'messaging_audit_log.to_last4',
       'messaging_audit_log.blocked_code', 'messaging_audit_log.blocked_reason', 'messaging_audit_log.provider_error', 'messaging_audit_log.sent_at', 'sms_log.status', db.raw("sms_log.metadata->>'twilio_error_code' as carrier_code"));
   });
   const unaudited = await read('text log', missing, () => excludeRecruitingSmsLog(excludeUnresolvedSendReservations(db('sms_log')))
     .where({ 'sms_log.customer_id': customerId, 'sms_log.direction': 'outbound' }).where('sms_log.created_at', '>=', since)
+    // An app notice sent in place of a text is logged here too; the audit row above already has it.
+    .whereRaw("COALESCE(sms_log.metadata->>'channel', '') <> 'push'")
     .whereNotExists(db('messaging_audit_log').select(db.raw('1')).whereRaw(joined))
     .orderBy('sms_log.created_at', 'desc').limit(60).select('sms_log.created_at', 'sms_log.message_type as purpose', 'sms_log.to_phone', 'sms_log.status', db.raw("sms_log.metadata->>'twilio_error_code' as carrier_code")));
   return [...audited, ...unaudited.filter((row) => !kind || KINDS[kind].texts.test(row.purpose || ''))]
-    .map((row) => ({ at: row.created_at, by: 'text', what: purposeWords(row.message_type || row.purpose), to_number_ending: row.to_last4 || last4(row.to_phone), ...textResult(row) }));
+    .map((row) => (row.provider === 'push' && row.sent_at
+      ? { at: row.created_at, by: 'app notice', what: purposeWords(row.purpose), result: 'sent to their phone' }
+      : { at: row.created_at, by: 'text', what: purposeWords(row.message_type || row.purpose), to_number_ending: row.to_last4 || last4(row.to_phone), ...textResult(row) }));
 }
 
 /** The other mail server's own words (they start with a number). Anything else is our own system's fault, not a reason to quote. */
@@ -157,31 +171,29 @@ const closedReminder = (sent, sentAt) => {
   return `closed ${when(sentAt) || 'with no time saved'}; look for it in tries`;
 };
 
-function estimateAgain(row, linked) {
-  if (!row.sent_at) return { send_again: { first: 'send_estimate', with: { estimate_id: row.id } } };
-  return row.id === linked?.id ? { send_again: TEXT_LINK('estimate') } : { note: 'The bar can text only the newest open estimate. Send this one from the Estimates page.' };
-}
+const TO_PAYER = { to_payer: true, note: 'Another payer is billed, so this goes to the payer and not to the customer.' };
 
 const RECORDS = {
-  async reminder(customerId, since) {
+  async reminder(customer, since) {
+    const link = await linkFor('appointment', customer);
     const rows = await db('scheduled_services as s').leftJoin('appointment_reminders as r', 'r.scheduled_service_id', 's.id')
-      .where('s.customer_id', customerId).where('s.scheduled_date', '>=', since.slice(0, 10)).orderByRaw('ABS(s.scheduled_date - CURRENT_DATE)').limit(MAX_RECORDS)
-      .select('s.id', 's.scheduled_date', 's.service_type', 's.status', 's.created_at', 'r.id as reminder_id', 'r.appointment_time', 'r.cancelled', 'r.windows_preclosed', 'r.suppressed_by_sibling',
+      .where('s.customer_id', customer.id).where('s.scheduled_date', '>=', etDateString(new Date(since))).orderByRaw('ABS(s.scheduled_date - ?::date)', [etDateString()]).limit(MAX_RECORDS)
+      .select('s.id', 's.scheduled_date', 's.service_type', 's.status', 's.created_at', 'r.id as reminder_id', 'r.created_at as set_up_at', 'r.appointment_time', 'r.cancelled', 'r.windows_preclosed', 'r.suppressed_by_sibling',
         'r.confirmation_sent', 'r.confirmation_sent_at', 'r.reminder_72h_sent', 'r.reminder_72h_sent_at', 'r.reminder_24h_sent', 'r.reminder_24h_sent_at');
     return rows.map((r) => {
       const base = { record: `${r.service_type} on ${dateOnlyString(r.scheduled_date)} (${r.status})`, booked: when(r.created_at) };
       if (!r.reminder_id) return { ...base, due: 'no', because: 'No reminders were set up for this visit.' };
       if (r.suppressed_by_sibling) return { ...base, due: 'no', because: 'Another visit at the same stop carries the reminder.' };
-      const late = r.appointment_time && new Date(r.appointment_time) - new Date(r.created_at) < 72 * 3600000;
+      const late = r.appointment_time && new Date(r.appointment_time) - new Date(r.set_up_at) < 72 * 3600000;
       return {
         ...base, due: r.cancelled || r.windows_preclosed ? 'closed' : 'yes', confirmation: closedReminder(r.confirmation_sent, r.confirmation_sent_at),
         three_day_reminder: late ? 'not due: booked less than 3 days ahead' : closedReminder(r.reminder_72h_sent, r.reminder_72h_sent_at),
-        day_before_reminder: closedReminder(r.reminder_24h_sent, r.reminder_24h_sent_at), send_again: TEXT_LINK('appointment'),
+        day_before_reminder: closedReminder(r.reminder_24h_sent, r.reminder_24h_sent_at), ...link(r.id),
       };
     });
   },
-  async on_the_way(customerId, since) {
-    const rows = await db('scheduled_services').where({ customer_id: customerId }).where('scheduled_date', '>=', since.slice(0, 10)).where('scheduled_date', '<=', etDateString())
+  async on_the_way(customer, since) {
+    const rows = await db('scheduled_services').where({ customer_id: customer.id }).where('scheduled_date', '>=', etDateString(new Date(since))).where('scheduled_date', '<=', etDateString())
       .orderBy('scheduled_date', 'desc').limit(MAX_RECORDS).select('scheduled_date', 'service_type', 'status', 'en_route_at', 'arrived_at', 'track_sms_sent_at', 'arrival_sms_sent_at');
     return rows.map((r) => ({
       record: `${r.service_type} on ${dateOnlyString(r.scheduled_date)} (${r.status})`,
@@ -190,51 +202,48 @@ const RECORDS = {
       en_route: when(r.en_route_at), arrived: when(r.arrived_at),
     }));
   },
-  async report(customerId, since) {
-    const rows = await db('service_records as s').where('s.customer_id', customerId).where('s.service_date', '>=', since.slice(0, 10)).orderBy('s.service_date', 'desc').limit(MAX_RECORDS)
+  async report(customer, since) {
+    const link = await linkFor('service_report', customer);
+    const rows = await db('service_records as s').where('s.customer_id', customer.id).where('s.service_date', '>=', etDateString(new Date(since))).orderBy('s.service_date', 'desc').limit(MAX_RECORDS)
       .select('s.id', 's.service_date', 's.service_type', 's.report_generated_at', 's.report_viewed_at');
     const sends = await db('service_report_deliveries').whereIn('service_record_id', rows.map((r) => r.id)).orderBy('created_at', 'desc').select('service_record_id', 'status', 'last_error', 'sent_at');
-    // The link tool always sends the newest report, so it is offered for that visit only.
-    const newest = rows.find((r) => r.report_generated_at);
     return rows.map((r) => {
       const send = sends.find((d) => d.service_record_id === r.id);
       const failed = send?.last_error && !send.sent_at ? `The report email did not go: ${emailReason(send.last_error)}` : null;
       return {
         record: `${r.service_type} on ${dateOnlyString(r.service_date)}`, due: r.report_generated_at ? 'yes' : 'no',
         ...(!r.report_generated_at ? { because: 'No report has been made for this visit.' } : failed ? { because: failed } : {}),
-        ...(r === newest ? { send_again: TEXT_LINK('service_report') } : {}),
-        ...(r.report_generated_at && r !== newest ? { note: 'The bar can send only the newest report. Send this one from its visit.' } : {}),
+        ...(r.report_generated_at ? link(r.id) : {}),
         report_email: send ? `${send.status}${send.sent_at ? ` ${when(send.sent_at)}` : ''}` : 'none queued', opened: when(r.report_viewed_at),
       };
     });
   },
-  async receipt(customerId, since) {
-    const rows = await db('invoices').where({ customer_id: customerId }).where('paid_at', '>=', since).orderBy('paid_at', 'desc').limit(MAX_RECORDS)
+  async receipt(customer, since) {
+    const rows = await db('invoices').where({ customer_id: customer.id }).where('paid_at', '>=', since).orderBy('paid_at', 'desc').limit(MAX_RECORDS)
       .select('id', 'invoice_number', 'paid_at', 'payer_id', 'receipt_sent_at', 'receipt_sms_sent_at');
     return rows.map((r) => ({
-      record: `Invoice ${r.invoice_number}, paid ${when(r.paid_at)}`, due: 'yes', ...(r.payer_id ? { note: 'Another payer is billed, so the receipt goes to the payer.' } : {}),
+      record: `Invoice ${r.invoice_number}, paid ${when(r.paid_at)}`, due: 'yes', ...(r.payer_id ? TO_PAYER : {}),
       receipt_sent: when(r.receipt_sent_at) || 'no send recorded', receipt_texted: when(r.receipt_sms_sent_at), send_again: { first: 'resend_receipt', with: { invoice_id: r.id } },
     }));
   },
-  async bill(customerId, since) {
-    const rows = await db('invoices').where({ customer_id: customerId }).whereNull('archived_at').where('created_at', '>=', since).orderBy('created_at', 'desc').limit(MAX_RECORDS)
+  async bill(customer, since) {
+    const rows = await db('invoices').where({ customer_id: customer.id }).whereNull('archived_at').where('created_at', '>=', since).orderBy('created_at', 'desc').limit(MAX_RECORDS)
       .select('id', 'invoice_number', 'status', 'created_at', 'payer_id', 'sent_at', 'sms_sent_at', 'email_sent_at', 'viewed_at', 'scheduled_send_at');
     return rows.map((r) => ({
       record: `Invoice ${r.invoice_number} (${r.status}), made ${when(r.created_at)}`, due: r.status === 'draft' ? 'no' : 'yes', ...(r.status === 'draft' ? { because: 'It is still a draft, so nobody sent it.' } : {}),
-      ...(r.payer_id ? { note: 'Another payer is billed, so the bill goes to the payer.' } : {}),
+      ...(r.payer_id ? TO_PAYER : {}),
       sent: when(r.sent_at) || 'no send recorded', texted: when(r.sms_sent_at), emailed: when(r.email_sent_at), opened: when(r.viewed_at), waiting_to_send: when(r.scheduled_send_at),
       ...(['paid', 'void', 'refunded', 'canceled', 'cancelled'].includes(r.status) || r.payer_id ? {} : { send_again: { first: 'send_invoice', with: { invoice_id: r.id } } }),
     }));
   },
-  async estimate(customerId, since) {
-    const rows = await db('estimates').where({ customer_id: customerId }).whereNull('archived_at').where('created_at', '>=', since).orderBy('created_at', 'desc').limit(MAX_RECORDS)
+  async estimate(customer, since) {
+    const link = await linkFor('estimate', customer);
+    const rows = await db('estimates').where({ customer_id: customer.id }).whereNull('archived_at').where('created_at', '>=', since).orderBy('created_at', 'desc').limit(MAX_RECORDS)
       .select('id', 'status', 'created_at', 'sent_at', 'viewed_at', 'scheduled_at');
-    // The link tool always takes the newest open estimate, so it is offered for that one only.
-    const { estimate: linked } = await require('./composer-customer-links').findLatestOpenEstimate([customerId]);
     return rows.map((r) => ({
       record: `Estimate made ${when(r.created_at)} (${r.status})`, due: r.sent_at ? 'yes' : 'no', ...(r.sent_at ? {} : { because: 'It has not been sent.' }),
       sent: when(r.sent_at), opened: when(r.viewed_at), waiting_to_send: when(r.scheduled_at),
-      ...estimateAgain(r, linked),
+      ...(r.sent_at ? link(r.id) : { send_again: { first: 'send_estimate', with: { estimate_id: r.id } } }),
     }));
   },
 };
@@ -273,7 +282,7 @@ async function stoppedNow(customer, kind, missing) {
 
 /** Is there a reason on file? Only a try that says why, a record that was not due, or a stop in force counts. */
 function reasonOnFile(tries, records, now) {
-  return tries.some((t) => t.because) || records.some((r) => r.because) || [false, 'some'].includes(now.text?.allowed) || now.email?.allowed === false;
+  return tries.some((t) => t.because) || records.some((r) => r.to_payer) || records.some((r) => r.because) || [false, 'some'].includes(now.text?.allowed) || now.email?.allowed === false;
 }
 
 /**
@@ -286,13 +295,15 @@ async function messageTrail(customer, { kind = null, days = 14 } = {}) {
   const missing = [];
   const [sentTexts, sentEmails, notices, records, now] = await Promise.all([
     texts(customer.id, since, kind, missing), emails(customer, since, kind, missing), appNotices(customer.id, since, kind, missing),
-    kind ? read(`${purposeWords(kind)} records`, missing, () => RECORDS[kind](customer.id, since)) : [], stoppedNow(customer, kind, missing),
+    kind ? read(`${purposeWords(kind)} records`, missing, () => RECORDS[kind](customer, since)) : [], stoppedNow(customer, kind, missing),
   ]);
-  const tries = [...sentTexts, ...sentEmails, ...notices].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, MAX_TRIES).map(({ at, ...rest }) => ({ time: when(at), ...rest }));
+  // The same app notice is on file twice: the message log and the app's own list, which knows more.
+  const listed = (t) => t.by === 'app notice' && notices.some((n) => Math.abs(new Date(n.at) - new Date(t.at)) < 120000);
+  const tries = [...sentTexts.filter((t) => !listed(t)), ...sentEmails, ...notices].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, MAX_TRIES).map(({ at, ...rest }) => ({ time: when(at), ...rest }));
   return {
     customer_id: customer.id, customer_name: [customer.first_name, customer.last_name].filter(Boolean).join(' '),
     looked_for: kind || 'every message', days: span,
-    records, tries, would_it_go_today: now,
+    records, tries, would_it_go_today: records.some((r) => r.to_payer) ? { ...now, note: "This is the customer's own phone and email. What another payer is billed for goes to that payer." } : now,
     reason_on_file: reasonOnFile(tries, records, now),
     ...(missing.length ? { could_not_read: missing } : {}),
   };
