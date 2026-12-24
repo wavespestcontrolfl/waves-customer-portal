@@ -117,7 +117,7 @@ function serverSeasonalNote(createdAt) {
 // no raw AI text, brand/active-ingredient name, or confirmed-pest claim escapes.
 // Findings that read the same to the customer are listed once (groupByReading).
 function publicFindings(diagnosis, evidenceLive) {
-  const stored = Array.isArray(diagnosis.findings) ? diagnosis.findings.slice(0, 12) : [];
+  const stored = Array.isArray(diagnosis.findings) ? diagnosis.findings.filter(Boolean) : [];
   const labeled = stored.map((finding) => ({
     // Allowlisted, confidence-gated label — never the raw stored name, and never a
     // named cause for a low/unknown finding.
@@ -125,7 +125,7 @@ function publicFindings(diagnosis, evidenceLive) {
     confidence: clampEnum(finding.confidence, CONFIDENCE_VALUES),
     severity: clampEnum(finding.severity, SEVERITY_VALUES),
   })).filter((finding) => finding.label);
-  return groupByReading(labeled).map(({ lead: { label: name, confidence, severity } }) => {
+  return groupByReading(labeled).slice(0, 12).map(({ lead: { label: name, confidence, severity } }) => {
     // Fixed copy selected by the label and confidence — never the stored
     // observed_evidence / inferred_context / confirmation_step free text.
     const evidence = evidenceLive ? publicFindingEvidence(name, confidence) : null;

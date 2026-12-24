@@ -72,6 +72,33 @@ describe('findings that read the same are listed once', () => {
     const page = buildPublicLawnReport({ ...row, staff_edits: { released: planned.draft } });
     expect(page.findings.map((f) => f.name)).toEqual(['color and nutrient stress']);
   });
+
+  test('a line some of whose findings are already hidden is named as the customer reads it', () => {
+    const draft = { hidden_findings: ['Yellowing turf'] };
+    const row = rowOf(contractOf(FOUR), { staff_edits: { draft, released: draft } });
+    const [color] = describeEdits('lawn', row).findings;
+    expect(color).toMatchObject({ label: 'color stress', names: ['Yellowing turf', 'Turf color stress'] });
+    expect(buildPublicLawnReport(row).findings.map((f) => f.name)).toContain('color stress');
+  });
+
+  test('two lines that share one stored name are one box, since hiding is by name', () => {
+    const { findings } = describeEdits('lawn', rowOf(contractOf([
+      { name: 'Chinch bugs', confidence: 'low', severity: 'mild' },
+      { name: 'Broadleaf weeds', confidence: 'high', severity: 'mild' },
+      { name: 'Chinch bugs', confidence: 'high', severity: 'severe' },
+    ])));
+    expect(findings).toHaveLength(2);
+    expect(findings.find((f) => f.names.includes('Chinch bugs'))).toEqual({
+      name: 'Chinch bugs', label: 'general lawn stress, chinch bug activity', names: ['Chinch bugs'],
+    });
+  });
+
+  test('a severe finding past the first twelve still speaks for its line', () => {
+    const contract = contractOf(FOUR);
+    const mild = Array.from({ length: 12 }, () => ({ name: 'Turf color stress', confidence: 'low', severity: 'mild' }));
+    contract.diagnosis.findings = [...mild, { name: 'Yellowing turf', confidence: 'low', severity: 'severe' }];
+    expect(buildPublicLawnReport(rowOf(contract)).findings).toMatchObject([{ name: 'color and nutrient stress', severity: 'severe' }]);
+  });
 });
 
 describe('the watering line', () => {
