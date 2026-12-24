@@ -9,7 +9,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const PhotoService = require('./photos');
-const { storePhotos, discardPhotos, assertPhotos } = require('./staff-chat');
+const { storePhotos, discardPhotos, assertPhotos, holdSamePerson } = require('./staff-chat');
 const { cleanAlertWord, firstNameOf } = require('./inventory-operations');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -21,7 +21,7 @@ const ANSWER_DAYS = 14; // how long an answered ask stays on the technician's sh
 const HOME = { product: 'Inventory', equipment: 'Equipment' };
 const OUTCOMES = { bought: 'bought', decline: 'declined' };
 
-const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode });
+const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode, isOperational: true });
 const bellKey = (id) => `item-ask:${id}`;
 const oneLine = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
 
@@ -30,7 +30,7 @@ function readAsk(body = {}) {
   if (!UUID_RE.test(ask.clientId)) throw refuse(400, 'clientId must be a UUID');
   if (!ask.name) throw refuse(400, 'Say what it is.');
   if (ask.name.length > NAME_MAX) throw refuse(400, `The name can be up to ${NAME_MAX} characters.`);
-  if (!HOME[ask.kind]) throw refuse(400, 'Pick product or equipment.');
+  if (!Object.keys(HOME).includes(ask.kind)) throw refuse(400, 'Pick product or equipment.');
   if (!Number.isInteger(ask.quantity) || ask.quantity < 1 || ask.quantity > QUANTITY_MAX) throw refuse(400, `Pick a number from 1 to ${QUANTITY_MAX}.`);
   if (ask.reason?.length > REASON_MAX) throw refuse(400, `The reason can be up to ${REASON_MAX} characters.`);
   return ask;
@@ -79,14 +79,19 @@ async function createAsk({ login, body, files = [] }) {
   const sent = await findSent(ask.clientId, login.id);
   if (sent) return { id: sent.id };
   const photos = await storePhotos(login.id, files);
-  // An insert that throws may still have been saved, so its photos stay.
   const saved = await db.transaction(async (trx) => {
+    // A staff row renamed into a new person while the photos went up must not get this ask (staff-chat.js saveMessage).
+    await holdSamePerson(trx, { ...login, changed: 'Your sign-in changed. Sign in again and resend this ask.' });
     const [row] = await trx('item_asks').insert({
       technician_id: login.id, technician_name: login.name || null, client_id: ask.clientId, kind: ask.kind,
       name: ask.name, quantity: ask.quantity, reason: ask.reason, photos: JSON.stringify(photos),
     }).onConflict('client_id').ignore().returning('*');
     if (row) await tellOffice(trx, row);
     return row;
+  }).catch(async (err) => {
+    // Refused, so never saved. Any other failure may still have been saved, and its photos stay.
+    if (err.statusCode) await discardPhotos(photos);
+    throw err;
   });
   if (saved) return { id: saved.id };
   await discardPhotos(photos);
@@ -153,14 +158,19 @@ async function closeAsk({ id, action, adminId }) {
   });
 }
 
-// The office saved an item from an ask. The item is already saved, so a failure here is logged and never undoes it.
-async function recordAdded(askId, added) {
-  if (!UUID_RE.test(String(askId || ''))) return;
-  try {
-    await db('item_asks').where({ id: askId }).update(added);
-  } catch (err) {
-    logger.error(`[item-asks] could not note the added item: ${err.message}`);
-  }
+// The office's Save on the usual form, when it was opened from an ask: the item and its place on the ask are written
+// together. create(trx) returns the new row, or a refusal of its own. An ask that was answered or already has an item
+// refuses, so two open tabs never add the same thing twice.
+async function addForAsk(askId, kind, create) {
+  return db.transaction(async (trx) => {
+    if (!askId) return create(trx);
+    const link = `${kind}_id`;
+    const ask = UUID_RE.test(String(askId)) && await trx('item_asks').where({ id: askId, kind, status: 'open' }).whereNull(link).forUpdate().first('id');
+    if (!ask) throw refuse(409, 'This ask was already handled. Go back to the Order list and reload it.');
+    const item = await create(trx);
+    if (item?.id) await trx('item_asks').where({ id: ask.id }).update({ [link]: item.id });
+    return item;
+  });
 }
 
-module.exports = { createAsk, listAsks, countOpenAsks, closeAsk, recordAdded };
+module.exports = { createAsk, listAsks, countOpenAsks, closeAsk, addForAsk };

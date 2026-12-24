@@ -3363,7 +3363,7 @@ const itemAskRoute = (work) => async (req, res, next) => {
 };
 const technicianOnly = (req, res, next) => (req.techRole === 'technician' ? next() : res.status(403).json({ error: 'Only a technician asks here.' }));
 router.post('/item-asks', technicianOnly, require('../middleware/staff-chat-upload'),
-  itemAskRoute((req) => itemAsks.createAsk({ login: { id: req.technicianId, name: req.technician?.name }, body: req.body, files: req.files })));
+  itemAskRoute((req) => itemAsks.createAsk({ login: req.technician, body: req.body, files: req.files })));
 // POST /item-asks/:id/action — { action: bought | decline } (admin-only). Buys nothing.
 router.post('/item-asks/:id/action', requireAdmin,
   itemAskRoute((req) => itemAsks.closeAsk({ id: req.params.id, action: req.body?.action, adminId: req.technicianId })));
@@ -4103,12 +4103,11 @@ router.post('/', async (req, res, next) => {
     }
     assertSupportedInventoryUnit(inventoryUnit);
 
-    const product = await inventoryOperations.createCatalogProduct({
+    const product = await itemAsks.addForAsk(req.body.itemAskId, 'product', (trx) => inventoryOperations.createCatalogProduct({
       name, category, subcategory, activeIngredient, epaRegNumber, formulation, moaGroup,
       defaultUnit, unitSize, inventoryOnHand, inventoryUnit, lowStockThreshold,
-    }, { actorId: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null });
+    }, { trx, actorId: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null }));
     if (!product) return res.status(409).json({ error: 'An active product with this name already exists' });
-    await itemAsks.recordAdded(req.body.itemAskId, { product_id: product.id });
 
     res.status(201).json(product);
   } catch (err) { next(err); }

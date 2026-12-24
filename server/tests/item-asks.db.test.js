@@ -64,11 +64,15 @@ describeDb('asks for something not listed', () => {
 
   beforeAll(async () => {
     db = require('../models/db');
+    for (const login of [staff.matt, staff.other]) {
+      const [row] = await db('technicians').insert({ id: login.id, name: login.name, role: 'technician', active: true }).returning('auth_token_version');
+      login.auth_token_version = row.auth_token_version;
+    }
     const app = express();
     app.use(express.json());
     app.use('/inventory', require('../routes/admin-inventory'));
     app.use('/equipment', require('../routes/admin-equipment'));
-    app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
+    app.use((err, _req, res, _next) => res.status(err.statusCode || 500).json({ error: err.message }));
     server = app.listen(0);
   });
   beforeEach(() => jest.clearAllMocks());
@@ -76,6 +80,7 @@ describeDb('asks for something not listed', () => {
     const ids = await db('item_asks').whereIn('technician_id', techIds).pluck('id');
     await db('notifications').whereRaw("metadata->>'dedupeKey' = ANY(?::text[])", [ids.map((id) => `item-ask:${id}`)]).del();
     await db('item_asks').whereIn('technician_id', techIds).del();
+    await db('technicians').whereIn('id', techIds).del();
     await db('products_catalog').where('name', 'like', `%${tag}%`).del();
     await db('equipment').where('name', 'like', `%${tag}%`).del();
     await new Promise((resolve) => server.close(resolve));
@@ -110,10 +115,11 @@ describeDb('asks for something not listed', () => {
   });
 
   test.each([
-    ['no name', { name: '  ' }], ['another kind', { kind: 'vendor' }], ['none', { quantity: '0' }], ['half of one', { quantity: '1.5' }],
+    ['no name', { name: '  ' }], ['another kind', { kind: 'vendor' }], ['a kind every object has', { kind: 'constructor' }], ['none', { quantity: '0' }], ['half of one', { quantity: '1.5' }],
     ['too many', { quantity: '101' }], ['no id', { clientId: 'x' }],
   ])('refuses %s', async (_label, fields) => {
-    expect((await ask('matt', fields)).status).toBe(400);
+    expect((await ask('matt', fields, [PNG])).status).toBe(400);
+    expect(photos.putPhotoBuffer).not.toHaveBeenCalled();
   });
 
   test('refuses a file that is not a photo, and stores nothing', async () => {
@@ -149,11 +155,34 @@ describeDb('asks for something not listed', () => {
 
   test('adding the item notes it on the ask and leaves the ask open', async () => {
     const { body: { id } } = await ask('matt', { name: `New gel ${tag}`, kind: 'product' });
+    expect((await call('office', 'POST', '/equipment/equipment', { name: `Fixture gel ${tag}`, item_ask_id: id })).status).toBe(409);
     const product = await call('office', 'POST', '/inventory', { name: `New gel ${tag}`, itemAskId: id });
     expect(product.status).toBe(201);
     expect(await mine('office', id)).toMatchObject({ status: 'open', added: true, onFile: null });
+    expect((await call('office', 'POST', '/inventory', { name: `New gel two ${tag}`, itemAskId: id })).status).toBe(409);
     const tool = await ask('matt');
     expect((await call('office', 'POST', '/equipment/equipment', { name: `Fixture wand ${tag}`, category: 'tool', item_ask_id: tool.body.id })).status).toBe(201);
     expect(await mine('office', tool.body.id)).toMatchObject({ status: 'open', added: true });
+  });
+
+  test('two tabs saving the same ask add one tool, and an answered ask adds nothing', async () => {
+    const { body: { id } } = await ask('matt');
+    const name = `Twice ${tag}`;
+    const save = () => call('office', 'POST', '/equipment/equipment', { name, category: 'tool', item_ask_id: id });
+    expect((await Promise.all([save(), save()])).map((res) => res.status).sort()).toEqual([201, 409]);
+    expect(await db('equipment').where({ name })).toHaveLength(1);
+    const { body: { id: declined } } = await ask('matt');
+    await answer('office', declined, 'decline');
+    expect((await call('office', 'POST', '/equipment/equipment', { name: `Late ${tag}`, item_ask_id: declined })).status).toBe(409);
+    expect(await db('equipment').where({ name: `Late ${tag}` })).toHaveLength(0);
+  });
+
+  test('a staff row renamed into a new person during the upload does not get the ask', async () => {
+    photos.putPhotoBuffer.mockImplementationOnce(async () => { await db('technicians').where({ id: staff.other.id }).update({ name: 'New Person' }); });
+    const { status } = await ask('other', {}, [PNG]);
+    await db('technicians').where({ id: staff.other.id }).update({ name: staff.other.name });
+    expect(status).toBe(409);
+    expect(await db('item_asks').where({ technician_id: staff.other.id })).toHaveLength(0);
+    expect(photos.deletePhoto).toHaveBeenCalledTimes(1);
   });
 });

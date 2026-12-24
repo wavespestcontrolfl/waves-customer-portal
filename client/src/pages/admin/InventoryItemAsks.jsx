@@ -1,105 +1,16 @@
 // admin-ui-standard: v1
-// "Not listed? Ask for it" (owner 2026-12-23): a technician asks for something that is not in Inventory or Equipment, and
-// the office's side of that ask, as its own kind of line on the Order list. Nothing here buys or adds anything by itself.
-import { useEffect, useRef, useState } from "react";
+// Asks for something that is not in Inventory or Equipment (owner 2026-12-23), as their own kind of line on the Order list:
+// the technician's own, and the office's side of them. Nothing here buys or adds anything by itself.
+import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Camera, Package, Wrench } from "lucide-react";
-import { PhotoTray, StaffChatPhotos, useDraftPhotos } from "../../components/admin/StaffChat";
-import { ActionFeedback, Button, Field, Input, Radio } from "../../components/ui";
+import { Package, Wrench } from "lucide-react";
+import { StaffChatPhotos } from "../../components/admin/StaffChat";
+import { Button } from "../../components/ui";
 import { formatETDate } from "../../lib/timezone";
-import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
-import { uuid } from "../../utils/ibSession";
-import { CountStepper, adminFetch } from "./inventoryCompactHelpers";
+import { adminFetch } from "./inventoryCompactHelpers";
 
-const KINDS = [["product", "Product"], ["equipment", "Equipment"]];
 const HOME = { product: "Inventory", equipment: "Equipment" };
 const STATE = { open: "Asked", bought: "Bought", declined: "Not buying" };
-const MAX_PHOTOS = 4;
-
-function KindPicker({ value, onChange, disabled }) {
-  return (
-    <div role="radiogroup" aria-label="Product or equipment" className="flex gap-6">
-      {KINDS.map(([kind, label]) => (
-        <label key={kind} className="flex min-h-11 items-center gap-2">
-          <Radio name="item-ask-kind" value={kind} checked={value === kind} disabled={disabled} onChange={() => onChange(kind)} />
-          {label}
-        </label>
-      ))}
-    </div>
-  );
-}
-
-function AddPhotos({ draft, disabled }) {
-  const input = useRef(null);
-  const pick = (event) => {
-    const files = [...event.target.files];
-    event.target.value = "";
-    if (files.length) draft.add(files);
-  };
-  return (
-    <div>
-      <input ref={input} type="file" accept="image/*" multiple aria-label="Photos" className="hidden" onChange={pick} />
-      <Button variant="ghost" disabled={disabled || draft.preparing || draft.photos.length >= MAX_PHOTOS} onClick={() => input.current?.click()}>
-        <Camera size={18} aria-hidden="true" /> {draft.preparing ? "Adding photo…" : "Add a photo"}
-      </Button>
-      <PhotoTray photos={draft.photos} disabled={disabled} onRemove={draft.remove} />
-    </div>
-  );
-}
-
-// A failed send keeps everything. Sent again unchanged it keeps its id, so the office never gets it twice.
-function useSendAsk(onSent, setError) {
-  const [sending, setSending] = useState(false);
-  const attempt = useRef({});
-  const send = async (fields, photos) => {
-    const words = JSON.stringify(fields);
-    if (attempt.current.words !== words || attempt.current.photos !== photos) attempt.current = { id: uuid(), words, photos };
-    const form = new FormData();
-    form.append("clientId", attempt.current.id);
-    Object.entries(fields).forEach(([key, value]) => form.append(key, value));
-    photos.forEach((photo) => form.append("photos", photo.file));
-    setSending(true);
-    setError("");
-    try {
-      await adminFetchFile("/admin/inventory/item-asks", { method: "POST", body: form });
-      onSent();
-    } catch (err) {
-      setError(err?.status < 500 ? err.message : "Not sent. Check your signal and tap Ask again.");
-      setSending(false);
-    }
-  };
-  return { sending, send };
-}
-
-// typed: the words in the search box, so nobody types them twice.
-export function AskForm({ typed, onCancel, onSent }) {
-  const [name, setName] = useState(typed);
-  const [kind, setKind] = useState(""); // no default: a tool sent as a product would open the wrong form for the office
-  const [count, setCount] = useState("1");
-  const [reason, setReason] = useState("");
-  const [error, setError] = useState("");
-  const draft = useDraftPhotos(setError);
-  const { sending, send } = useSendAsk(onSent, setError);
-  const ready = name.trim() && kind && Number(count) >= 1 && !draft.preparing;
-  return (
-    <form className="grid gap-3" aria-label="Ask for something not listed"
-      onSubmit={(e) => { e.preventDefault(); if (ready && !sending) send({ name: name.trim(), kind, quantity: count, reason: reason.trim() }, draft.photos); }}>
-      <Field label="What is it?"><Input value={name} maxLength={120} disabled={sending} onChange={(e) => setName(e.target.value)} /></Field>
-      <KindPicker value={kind} onChange={setKind} disabled={sending} />
-      <div className="flex items-center justify-between gap-3">
-        <span>How many</span>
-        <CountStepper value={count} onChange={setCount} disabled={sending} />
-      </div>
-      <Field label="Why (optional)"><Input value={reason} maxLength={500} disabled={sending} onChange={(e) => setReason(e.target.value)} /></Field>
-      <AddPhotos draft={draft} disabled={sending} />
-      {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="grid grid-cols-2 gap-2">
-        <Button variant="ghost" disabled={sending} onClick={onCancel}>Cancel</Button>
-        <Button type="submit" variant="primary" disabled={sending || !ready}>{sending ? "Asking…" : "Ask"}</Button>
-      </div>
-    </form>
-  );
-}
 
 const day = (value) => formatETDate(value, { month: "short", day: "numeric" });
 

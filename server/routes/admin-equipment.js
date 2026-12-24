@@ -204,12 +204,11 @@ router.post('/equipment', requireAdmin, async (req, res, next) => {
     if (receipt.error) return res.status(400).json({ error: receipt.error });
     // A vehicle given to a technician: the one-live-truck check and the
     // insert serialize on that technician's lock (createAsset).
-    const record = await db.transaction((trx) => createAsset(trx, { body: req.body, custody, receiptLineId: receipt.value }));
+    const record = await require('../services/item-asks').addForAsk(req.body.item_ask_id, 'equipment', (trx) => createAsset(trx, { body: req.body, custody, receiptLineId: receipt.value }));
     if (record === 'second-truck') return res.status(409).json({ error: SECOND_TRUCK_ERROR });
     if (record === 'target-gone') return res.status(409).json({ error: 'That truck is no longer a live vehicle. Reload and pick another.' });
     if (RECEIPT_REFUSALS[record]) return res.status(409).json({ error: RECEIPT_REFUSALS[record] });
 
-    await require('../services/item-asks').recordAdded(req.body.item_ask_id, { equipment_id: record.id });
     logger.info(`Equipment added: ${record.name} (${record.id})`);
     res.status(201).json({ equipment: record });
   } catch (err) {

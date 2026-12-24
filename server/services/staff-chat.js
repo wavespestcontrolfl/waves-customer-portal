@@ -135,15 +135,17 @@ async function findSent(clientId, { technicianId, senderId }) {
   return row;
 }
 
+async function holdSamePerson(trx, person) {
+  const now = await trx('technicians').where({ id: person.id }).forKeyShare().first('name', 'auth_token_version');
+  if (now?.name !== person.name || now.auth_token_version !== person.auth_token_version) throw refuse(409, person.changed);
+}
+
 // A message that can be a thread's first is saved under a lock on the technician's staff row. Renaming that row into a new
 // person locks it too (admin-timetracking.js technicianHasHistory), so the rename sees this message, or this sees the new
 // person and stops. person: the row as it was when the message was written, with `changed`, the words of that refusal.
 async function saveMessage(message, person) {
   return db.transaction(async (trx) => {
-    if (person) {
-      const now = await trx('technicians').where({ id: person.id }).forKeyShare().first('name', 'auth_token_version');
-      if (now?.name !== person.name || now.auth_token_version !== person.auth_token_version) throw refuse(409, person.changed);
-    }
+    if (person) await holdSamePerson(trx, person);
     return trx('staff_chat_messages').insert(message).onConflict('client_id').ignore().returning('id');
   });
 }
@@ -288,5 +290,5 @@ async function markRead(technicianId, messageIds) {
 
 module.exports = {
   MAX_PHOTOS, technicianThread, askOwner, answerTechnician, messageTechnician, gotIt, listThreads, listTechnicians, getThread, markRead,
-  assertPhotos, storePhotos, discardPhotos,
+  assertPhotos, storePhotos, discardPhotos, holdSamePerson,
 };

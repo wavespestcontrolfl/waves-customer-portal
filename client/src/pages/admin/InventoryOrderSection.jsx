@@ -1,10 +1,13 @@
 // admin-ui-standard: v1
 // The Order tab's "add" half: search, then the products people usually need. The office adds; a technician asks.
 import { ProductPhotoById } from "../../components/ProductPhoto";
-import { useEffect, useState } from "react";
-import { ActionFeedback, Button, Card, SearchInput, cn } from "../../components/ui";
-import { AskForm } from "./InventoryItemAsks";
-import { CountStepper, LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
+import { useEffect, useRef, useState } from "react";
+import { Camera, Minus, Plus } from "lucide-react";
+import { PhotoTray, useDraftPhotos } from "../../components/admin/StaffChat";
+import { ActionFeedback, Button, Card, Field, Input, Radio, SearchInput, cn } from "../../components/ui";
+import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
+import { uuid } from "../../utils/ibSession";
+import { LoadRetry, adminFetch, unitText } from "./inventoryCompactHelpers";
 
 const SEARCH_PAUSE_MS = 180;
 
@@ -16,6 +19,23 @@ function StockLeft({ product }) {
   return (
     <div className={cn("u-nums", product.low ? "text-alert-fg font-semibold" : "text-ink-secondary")}>
       {product.low ? "Low: " : ""}{left} {unitText(product.inventoryUnit)} left
+    </div>
+  );
+}
+
+// How many containers: one less, the number (tap it to type a big one), one more.
+function CountStepper({ value, onChange, disabled }) {
+  const step = (by) => onChange(String(Math.max(1, (Number(value) || 0) + by)));
+  return (
+    <div className="flex items-center gap-1">
+      <Button variant="ghost" className="min-w-11 !px-0" aria-label="One less" disabled={disabled || !(Number(value) > 1)} onClick={() => step(-1)}>
+        <Minus size={18} aria-hidden="true" />
+      </Button>
+      <Input type="number" inputMode="numeric" min="1" step="1" aria-label="How many" className="!w-14 !px-1 text-center"
+        value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+      <Button variant="ghost" className="min-w-11 !px-0" aria-label="One more" disabled={disabled} onClick={() => step(1)}>
+        <Plus size={18} aria-hidden="true" />
+      </Button>
     </div>
   );
 }
@@ -71,6 +91,95 @@ function OrderProductRow({ product, canAuthor, onAdded, showToast }) {
       )}
       {error && <ActionFeedback error className="col-span-full">{error}</ActionFeedback>}
     </li>
+  );
+}
+
+// ── "Not listed? Ask for it": a technician asks for something that is not in Inventory or Equipment. ──
+const KINDS = [["product", "Product"], ["equipment", "Equipment"]];
+const MAX_PHOTOS = 4;
+
+function KindPicker({ value, onChange, disabled }) {
+  return (
+    <div role="radiogroup" aria-label="Product or equipment" className="flex gap-6">
+      {KINDS.map(([kind, label]) => (
+        <label key={kind} className="flex min-h-11 items-center gap-2">
+          <Radio name="item-ask-kind" value={kind} checked={value === kind} disabled={disabled} onChange={() => onChange(kind)} />
+          {label}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function AddPhotos({ draft, disabled }) {
+  const input = useRef(null);
+  const pick = (event) => {
+    const files = [...event.target.files];
+    event.target.value = "";
+    if (files.length) draft.add(files);
+  };
+  return (
+    <div>
+      <input ref={input} type="file" accept="image/*" multiple aria-label="Photos" className="hidden" onChange={pick} />
+      <Button variant="ghost" disabled={disabled || draft.preparing || draft.photos.length >= MAX_PHOTOS} onClick={() => input.current?.click()}>
+        <Camera size={18} aria-hidden="true" /> {draft.preparing ? "Adding photo…" : "Add a photo"}
+      </Button>
+      <PhotoTray photos={draft.photos} disabled={disabled} onRemove={draft.remove} />
+    </div>
+  );
+}
+
+// A failed send keeps everything. Sent again unchanged it keeps its id, so the office never gets it twice.
+function useSendAsk(onSent, setError) {
+  const [sending, setSending] = useState(false);
+  const attempt = useRef({});
+  const send = async (fields, photos) => {
+    const words = JSON.stringify(fields);
+    if (attempt.current.words !== words || attempt.current.photos !== photos) attempt.current = { id: uuid(), words, photos };
+    const form = new FormData();
+    form.append("clientId", attempt.current.id);
+    Object.entries(fields).forEach(([key, value]) => form.append(key, value));
+    photos.forEach((photo) => form.append("photos", photo.file));
+    setSending(true);
+    setError("");
+    try {
+      await adminFetchFile("/admin/inventory/item-asks", { method: "POST", body: form });
+      onSent();
+    } catch (err) {
+      setError(err?.status < 500 ? err.message : "Not sent. Check your signal and tap Ask again.");
+      setSending(false);
+    }
+  };
+  return { sending, send };
+}
+
+// typed: the words in the search box, so nobody types them twice.
+function AskForm({ typed, onCancel, onSent }) {
+  const [name, setName] = useState(typed);
+  const [kind, setKind] = useState(""); // no default: a tool sent as a product would open the wrong form for the office
+  const [count, setCount] = useState("1");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const draft = useDraftPhotos(setError);
+  const { sending, send } = useSendAsk(onSent, setError);
+  const ready = name.trim() && kind && Number(count) >= 1 && !draft.preparing;
+  return (
+    <form className="grid gap-3" aria-label="Ask for something not listed"
+      onSubmit={(e) => { e.preventDefault(); if (ready && !sending) send({ name: name.trim(), kind, quantity: count, reason: reason.trim() }, draft.photos); }}>
+      <Field label="What is it?"><Input value={name} maxLength={120} disabled={sending} onChange={(e) => setName(e.target.value)} /></Field>
+      <KindPicker value={kind} onChange={setKind} disabled={sending} />
+      <div className="flex items-center justify-between gap-3">
+        <span>How many</span>
+        <CountStepper value={count} onChange={setCount} disabled={sending} />
+      </div>
+      <Field label="Why (optional)"><Input value={reason} maxLength={500} disabled={sending} onChange={(e) => setReason(e.target.value)} /></Field>
+      <AddPhotos draft={draft} disabled={sending} />
+      {error && <ActionFeedback error>{error}</ActionFeedback>}
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" disabled={sending} onClick={onCancel}>Cancel</Button>
+        <Button type="submit" variant="primary" disabled={sending || !ready}>{sending ? "Asking…" : "Ask"}</Button>
+      </div>
+    </form>
   );
 }
 
