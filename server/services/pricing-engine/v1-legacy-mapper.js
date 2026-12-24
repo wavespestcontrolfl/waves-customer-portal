@@ -12,6 +12,8 @@
 // ============================================================
 
 const { priceTopDressing, priceTreeShrub, assertFinitePriceFields } = require('./service-pricing');
+const { TREE_SHRUB } = require('./constants');
+const { pricedTreeShrubPalmCount } = require('./tree-shrub-palm-priced');
 const { isOfficeOnlyTreeShrubTier } = require('./retired-sale-catalog');
 const { hasIncludedReentryGuarantee, includedReentryGuaranteeFields } = require('../../../shared/estimate-purchased-warranty.cjs');
 const { roofStyleRowFields } = require('../estimate-roof-style-replay');
@@ -179,6 +181,23 @@ function roundedTreeShrubTierQuote(v1Result = {}, tsLI = {}, tier = 'standard') 
     ann: annual,
     mo: monthly,
   };
+}
+
+// What the priced palms add to ONE visit of the selected program: its price
+// minus the same quote with no palms, both on the quote's stamped rates.
+// Display only. 0 means the monthly minimum sets both prices. The field is
+// left out when there is nothing true to say (no priced palms, or taking them
+// out brings back density-guessed trees that cost as much).
+function treeShrubPalmAddFields(v1Result, tsLI, rows) {
+  if (!pricedTreeShrubPalmCount(tsLI)) return {};
+  const { tier } = rows.find((row) => row.selected);
+  // A price raise is the same on both sides, so it is left out.
+  const line = { ...tsLI, priceRaised: false };
+  const withPalms = roundedTreeShrubTierQuote(v1Result, line, tier);
+  const without = roundedTreeShrubTierQuote(v1Result, { ...line, palmCount: 0, largePalmCount: 0 }, tier);
+  const add = roundMoney(withPalms.pa - without.pa);
+  const atMinimum = add === 0 && withPalms.ann === Math.round(TREE_SHRUB.tiers[tier].monthlyFloor * 12);
+  return add > 0 || atMinimum ? { palmAddPerVisit: add } : {};
 }
 
 function treeShrubLegacyTierRows(v1Result = {}, tsLI = {}) {
@@ -997,7 +1016,7 @@ function mapV1ToLegacyShape(v1Result) {
       // beds and trees only).
       palmCount: tsLI.palmCount ?? 0,
       palmCountSource: tsLI.palmCountSource || 'none',
-      treeCountSource: tsLI.treeCountSource || null,
+      treeCountSource: tsLI.treeCountSource || null, ...treeShrubPalmAddFields(v1Result, tsLI, R.ts),
     };
   }
 

@@ -256,6 +256,29 @@ describe('EstimateProposalDocument', () => {
     expect(text).not.toContain('$376.00');
   });
 
+  it('lists the priced palms with the Tree & Shrub inclusions, and only there', () => {
+    const PALM_LINE = 'Includes care for your 4 palms — slow-release palm fertilizer, plus insect treatment when needed';
+    const line = (description) => ({ description, quantity: 1, unitPrice: 95.83, amount: 95.83, frequency: 'per_application', frequencyLabel: 'Per application', visitsPerYear: 6, taxable: false });
+    const doc = (lines, pricing, synthesized = true) => ({
+      ...BASE_DATA,
+      estimate: { ...BASE_DATA.estimate, category: 'RESIDENTIAL' },
+      proposal: { ...BASE_DATA.proposal, enabled: !synthesized, synthesized, buildings: [{ name: 'Home', note: null, lineItems: lines }] },
+      cta: { commercialProposal: false, commercialAutoPriced: false },
+      pricing,
+    });
+    const text = (data) => render(<EstimateProposalDocument data={data} token="tok-123" />).container.textContent;
+    const shrub = line('Tree & Shrub Care — per application');
+    const rows = { frequencies: [{ key: 'standard', perServiceTreatments: [{ service: 'tree_shrub', palmCount: 4 }] }] };
+    const split = { services: [{ key: 'tree_shrub', frequencies: [{ key: 'standard', palmCount: 4 }] }] };
+    expect(text(doc([shrub], rows))).toContain(PALM_LINE);
+    expect(text(doc([shrub], split))).toContain(PALM_LINE);
+    expect(text(doc([shrub], { serviceCadenceCombos: [{ selection: {}, ...rows.frequencies[0] }] }))).toContain(PALM_LINE);
+    expect(text(doc([shrub], { frequencies: [{ perServiceTreatments: [{ service: 'palm_injection', palmCount: 9 }, { service: 'tree_shrub', palmCount: 4 }] }] }))).toContain(PALM_LINE);
+    expect(text(doc([shrub], { frequencies: [{ perServiceTreatments: [{ service: 'tree_shrub' }] }] }))).not.toContain('Includes care for your');
+    expect(text(doc([line('Lawn Care — per application')], rows))).not.toContain(PALM_LINE);
+    expect(text(doc([shrub], rows, false))).not.toContain(PALM_LINE);
+  });
+
   it('follows the CTA state in next steps — accepted documents never say approve online', () => {
     const accepted = {
       ...BASE_DATA,

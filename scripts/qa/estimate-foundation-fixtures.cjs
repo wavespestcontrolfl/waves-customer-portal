@@ -37,7 +37,7 @@ function createFixtures({ baseUrl, pendingCreate, pendingCalculation }) {
     [`/api/admin/estimates/customer-spend/${source.customerId}`]: { services: [] },
   };
   for (const key of ['lawn_pricing_v2', 'mosquito_misting_pricing', 'onetime_boracare', 'onetime_flea', 'palm_pricing', 'rodent_bait_brackets',
-    'rodent_dead_animal_removal', 'rodent_setup_fee', 'rodent_waveguard', 'termite_annual_plan', 'termite_rental']) {
+    'rodent_dead_animal_removal', 'rodent_setup_fee', 'rodent_waveguard', 'termite_annual_plan', 'termite_rental', 'ts_material_rates']) {
     staticReads[`/api/admin/pricing-config/${key}`] = { data: null, featureAvailable: false, subFeaturesAvailable: {} };
   }
   for (const [endpoint, body] of Object.entries(staticReads)) handlers.set(`GET ${endpoint}`, () => reply(structuredClone(body)));
