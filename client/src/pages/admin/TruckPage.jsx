@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// What each truck needs for a day (owner 2026-12-24), as the Truck tab of Schedule: errands, what is low, what to bring and what to load.
+// What each truck needs for a day (owner 2026-12-24), as the Truck tab of Schedule: stops for gas and orders, what is low, what to bring and what to load.
 // A technician sees their own truck; the office sees every one and opens one. With one truck out there is nothing to pick, so it is open.
 import { useEffect } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router-dom';

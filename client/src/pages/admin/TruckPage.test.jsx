@@ -53,7 +53,7 @@ describe('TruckPage', () => {
     expect(screen.getByText('Get gas (22% left)')).toBeTruthy();
     expect(screen.getByText('Stop at SiteOne')).toBeTruthy();
     // One at a time, gas and the store first.
-    expect(screen.getAllByRole('list')[0].getAttribute('aria-label')).toBe('Errands');
+    expect(screen.getAllByRole('list')[0].getAttribute('aria-label')).toBe('Stops');
     expect(screen.getByText('1 of 2')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(await screen.findByRole('button', { name: /Alex, Truck B.*Ready/ })).toBeTruthy();
@@ -92,7 +92,7 @@ describe('TruckPage', () => {
     expect(screen.getAllByText('Product A (0.6 oz)')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     expect(screen.queryByText('Load')).toBeNull();
-    expect(screen.queryByText('Errands')).toBeNull();
+    expect(screen.queryByText('Stops')).toBeNull();
     fireEvent.click(screen.getByRole('option', { name: 'Saturday, January 3, 2099' }));
     expect(screen.queryByText('Product A (0.6 oz)')).toBeNull();
     expect(await screen.findByText('Load')).toBeTruthy();

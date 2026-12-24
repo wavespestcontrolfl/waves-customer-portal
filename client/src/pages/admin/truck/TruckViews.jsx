@@ -84,7 +84,7 @@ const gearName = ({ key, name }, later) => (later && CHARGED.has(key) ? `Charge 
 export function TruckFirst({ row, isAdmin }) {
   return (
     <>
-      {row.errands.length > 0 && <Section title="Errands">{row.errands.map((errand) => <ErrandTile key={errand.key} errand={errand} />)}</Section>}
+      {row.errands.length > 0 && <Section title="Stops">{row.errands.map((errand) => <ErrandTile key={errand.key} errand={errand} />)}</Section>}
       {row.stock.length > 0 && <Low row={row} isAdmin={isAdmin} />}
     </>
   );
