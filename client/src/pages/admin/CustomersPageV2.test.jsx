@@ -5,7 +5,8 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { BrowserRouter, MemoryRouter, Outlet, Route, Routes, useNavigate, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import CustomersPageV2 from './CustomersPageV2';
+import CustomersPageV2, { warmTab } from './CustomersPageV2';
+import { forgetLastLists } from '../../lib/adminReadCache';
 import { CustomerSmsProvider } from '../../components/admin/customer360/CustomerSmsPanel';
 
 vi.mock('../../components/admin/Customer360ProfileV2', () => ({
@@ -1155,4 +1156,27 @@ it('keeps phone search focused during first load and ignores late results while 
     vi.unstubAllGlobals();
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
   }
+});
+
+it.each(['admin', 'technician'])('opens on the customers loaded ahead, locked until the fresh ones arrive (%s)', async (role) => {
+  vi.stubGlobal('innerWidth', 390);
+  localStorage.setItem('waves_admin_token', 'test-token');
+  localStorage.setItem('waves_admin_user', JSON.stringify({ role }));
+  const isList = (url) => String(url).includes('/admin/customers?');
+  vi.stubGlobal('fetch', vi.fn((url) => isList(url) ? response(list) : response({})));
+  forgetLastLists();
+  await warmTab();
+  const ahead = String(fetch.mock.calls[0][0]);
+  let answer;
+  fetch.mockImplementation((url) => isList(url) ? new Promise((resolve) => { answer = resolve; }) : response({}));
+  render(<MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory role={role} /></MemoryRouter>);
+  const open = { name: 'Open Avery Customer customer profile' };
+  expect(await screen.findByRole('button', open)).toBeDisabled();
+  await waitFor(() => expect(answer).toBeDefined());
+  expect(String(fetch.mock.calls.filter(([url]) => isList(url)).at(-1)[0])).toBe(ahead);
+  await act(async () => answer(await response(list)));
+  await waitFor(() => expect(screen.getByRole('button', open)).toBeEnabled());
+  cleanup();
+  forgetLastLists();
+  localStorage.clear();
 });

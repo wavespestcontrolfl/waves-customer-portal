@@ -43,10 +43,12 @@ describeDb('quiet and off admin alerts', () => {
     expect(await stored(id)).toMatchObject({ title: 'QA changed', read_at: expect.any(Date), done_at: null });
   });
 
-  test('an accepted estimate rings when there is a next step and waits in the list when there is none', async () => {
+  test('an accepted estimate rings with or without a next step; other finished news waits in the list', async () => {
     const next = await raise({ metadata: { doneWhen: 'visit_booked' } });
+    const booked = await raise({ metadata: { triggerKey: 'estimate_accepted', doneWhen: 'already_done' } });
     const nothing = await raise({ metadata: { doneWhen: 'already_done' } });
     expect((await stored(next.id)).read_at).toBeNull();
+    expect((await stored(booked.id)).read_at).toBeNull();
     expect((await stored(nothing.id)).read_at).toEqual(expect.any(Date));
   });
 

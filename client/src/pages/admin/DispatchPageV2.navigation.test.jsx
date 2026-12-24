@@ -8,6 +8,7 @@ import DispatchPageV2 from './DispatchPageV2';
 import VisitDetailsButton from '../../components/schedule/VisitDetailsButton';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from '../../components/schedule/ScheduleSaveNotice';
 import { adminFetch } from '../../utils/admin-fetch';
+import { forgetLastLists } from '../../lib/adminReadCache';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 const enabledVisit = { id: 'service-one', visitId: 'visit-one', visitCloseoutEnabled: true, visitCloseoutPacket: null };
@@ -36,8 +37,8 @@ vi.mock('../../components/schedule/CreateAppointmentModal', () => ({
     return <div role="dialog">New booking for {props.defaultDate}</div>;
   },
 }));
-vi.mock('../../components/schedule/MobileDispatchList', () => ({ default: ({ mode, services = [], onEdit, onProtocol }) => <div>
-  {services.map((service) => <button key={service.id} aria-label={`Open mobile ${service.customerName}`} onClick={() => onEdit(service)}>Mobile visit</button>)}
+vi.mock('../../components/schedule/MobileDispatchList', () => ({ default: ({ mode, held, services = [], onEdit, onProtocol }) => <div>
+  {services.map((service) => <button key={service.id} data-list-held={held} aria-label={`Open mobile ${service.customerName}`} onClick={() => onEdit(service)}>Mobile visit</button>)}
   {onProtocol && <button onClick={() => onProtocol({ id: `${mode}-visit` })}>Protocol from {mode} list</button>}
 </div> }));
 const projectModalState = vi.hoisted(() => ({ props: null }));
@@ -862,4 +863,25 @@ it.each([
   expect(screen.queryByText('Editing service service-standalone')).toBeNull();
   fireEvent.click(appointment);
   expect(await screen.findByText('Editing service service-standalone')).toBeInTheDocument();
+});
+
+it('shows the last copy of today with its visits, says it is held, and reports an error in place of it', async () => {
+  localStorage.setItem('waves_admin_token', 'sample');
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role: 'admin' }));
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const show = () => render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  const isDay = (url) => url.includes('/schedule?');
+  vi.mocked(adminFetch).mockImplementation(async (url) => isDay(url) ? schedulePayload('2026-09-30', 'Old Fixture') : {});
+  const first = show();
+  await screen.findByRole('button', { name: 'Open mobile Old Fixture' });
+  first.unmount();
+  let fail;
+  vi.mocked(adminFetch).mockImplementation((url) => isDay(url) ? new Promise((_, reject) => { fail = reject; }) : Promise.resolve({}));
+  show();
+  expect(screen.getByRole('button', { name: 'Open mobile Old Fixture' })).toHaveAttribute('data-list-held', 'true');
+  await act(async () => fail(new Error('Sample failure')));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Open mobile Old Fixture' })).toBeNull());
+  forgetLastLists();
+  localStorage.removeItem('waves_admin_token');
 });

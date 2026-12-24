@@ -110,20 +110,15 @@ export default function SpokenAlertsCard() {
 
   if (!state?.available) return null;
   return (
-    <section aria-label="Spoken alerts" className="p-3 mb-4 bg-[var(--surface-hover)] border-hairline border-[color:var(--border-default)] rounded-md">
-      <div className="flex items-center justify-between gap-3">
+    <section aria-label="Spoken alerts" className="text-14">
+      <div className="flex min-h-11 items-center justify-between gap-3">
         <div className="text-14 font-medium text-ink-primary">Spoken alerts in the glasses</div>
         <Switch aria-label="Spoken alerts in the glasses" checked={state.on} disabled={busy}
           className="aria-checked:!bg-[var(--waves-ocean)] aria-checked:[&>span]:!bg-[var(--surface-primary)]"
           onChange={turn} />
       </div>
-      <p className="text-14 text-ink-secondary mt-1">
-        Texts and missed calls from today&apos;s customers, house notes and open reports. Only while the truck is parked.
-      </p>
       {error && <p role="alert" className="mt-2 text-14 text-alert-fg">{error}</p>}
-      {(state.on || state.today.length > 0) && <div className="mt-3 text-14 font-medium text-ink-primary">Today</div>}
-      {state.on && !state.today.length && <p className="mt-1 text-14 text-ink-secondary">Nothing yet.</p>}
-      <ul className="mt-2 p-0 list-none">{state.today.map((alert) => (
+      <ul className="m-0 p-0 list-none">{state.today.map((alert) => (
         <SpokenRow key={alert.id} alert={alert} busy={busy} onMark={mark} />
       ))}</ul>
     </section>

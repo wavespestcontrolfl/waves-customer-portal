@@ -5,7 +5,7 @@ import {
   ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, cn,
 } from "../../../components/ui";
 import { CustomerResults, customerDisplayName } from "./CustomerDialogs";
-import { Empty, ErrorRow, ROW, Section, StatusTag, fc, friendName, promoterName } from "./parts";
+import { Empty, ErrorRow, ROW, Section, StatusTag, fc, friendName, opening, promoterName } from "./parts";
 
 const REJECT_HIDDEN = ["signed_up", "credited", "rejected"];
 
@@ -18,9 +18,9 @@ function QueueRow({ referral: r, isAdmin, rows, onStatus, onReject, onConvert })
   const actions = [
     isAdmin && ["pending", "sms_failed"].includes(r.status)
       && { key: "contacted", label: "Contacted", ...off, loading: rows.busy === `${r.id}:contacted`, onClick: () => onStatus(r.id, "contacted") },
-    CONVERT_FROM.includes(r.status) && { key: "convert", label: "Convert", ...off, onClick: () => onConvert(r) },
+    CONVERT_FROM.includes(r.status) && { key: "convert", label: "Convert", ...off, onClick: opening(() => onConvert(r)) },
     isAdmin && !REJECT_HIDDEN.includes(r.status)
-      && { key: "reject", label: "Reject", quiet: true, ...off, loading: rows.busy === `${r.id}:rejected`, onClick: () => onReject(r) },
+      && { key: "reject", label: "Reject", quiet: true, ...off, loading: rows.busy === `${r.id}:rejected`, onClick: opening(() => onReject(r)) },
   ];
   return <div className={cn(ROW, "space-y-2 md:flex md:items-center md:justify-between md:gap-4 md:space-y-0")}>
     <div className="min-w-0">
@@ -34,7 +34,7 @@ function QueueRow({ referral: r, isAdmin, rows, onStatus, onReject, onConvert })
 }
 
 export function SubmitAction({ onClick }) {
-  return <MobileCreateAction onClick={onClick}>Submit referral</MobileCreateAction>;
+  return <MobileCreateAction onClick={opening(onClick)}>Submit referral</MobileCreateAction>;
 }
 
 export function QueueSection({ queue, failed, isAdmin, rows, onRetry, onStatus, onReject, onConvert }) {
@@ -76,13 +76,12 @@ export function SubmitDialog({ draft, search, onSearch, results, onPick, submitt
       {input("phone", "Phone", { required: true, type: "tel" })}
       {input("email", "Email", { type: "email" })}
       {input("address", "Address")}
-      {input("notes", "Notes")}
       <p className="m-0 text-ink-secondary sm:col-span-2">Submitting texts the friend an invite from Waves.</p>
       {error && <ActionFeedback error className="sm:col-span-2">{error}</ActionFeedback>}
     </DialogBody>
     <DialogFooter>
       <Button variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
-      <Button onClick={onSubmit} disabled={submitting || !ready}>{submitting ? "Submitting..." : "Submit"}</Button>
+      <Button onClick={opening(onSubmit)} disabled={submitting || !ready}>{submitting ? "Submitting..." : "Submit"}</Button>
     </DialogFooter>
   </Dialog>;
 }

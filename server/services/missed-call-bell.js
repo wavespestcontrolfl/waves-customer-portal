@@ -905,7 +905,8 @@ const QUIET_RULES = [
 // The stamps one pass writes: the quiet marker and each gated rule's shadow.
 const PASS_STAMP_KEYS = ['missed_call_spam_wave', ...QUIET_RULES.filter((rule) => rule.shadow).map((rule) => rule.shadow)];
 
-async function quietRobodialerPush(row, fenced) {
+// The rules one call matches, and what they leave on it. A read alone: the technician's own-number alert asks it too.
+async function quietVerdict(row) {
   const meta = parseMeta(row.metadata);
   const flags = {
     ...(await classifySpamWave(row)), // fails open inside
@@ -924,6 +925,11 @@ async function quietRobodialerPush(row, fenced) {
     else quietAs = quietAs || rule.quiet;
   }
   if (quietAs) stamps.missed_call_spam_wave = quietAs;
+  return { flags, stamps, quietAs };
+}
+
+async function quietRobodialerPush(row, fenced) {
+  const { flags, stamps, quietAs } = await quietVerdict(row);
   // This pass's result replaces the stamps an earlier pass of the call left
   // (its delivery failed, or it died before its bell): the quiet marker, so
   // the call carries the latest decision (pre-push audit r16), and every
@@ -1458,6 +1464,8 @@ module.exports = {
   isRobodialerBurst,
   isRepeatSilentCaller,
   quietRobodialerPush,
+  quietVerdict,
+  unknownCallerAllowed,
   classifySpamWave,
   sweepMissedCalls,
   outcomeUnanswered,

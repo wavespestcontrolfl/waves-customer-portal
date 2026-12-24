@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { useRef, useState } from "react";
 
-const EMPTY_REFERRAL = { customerId: "", name: "", phone: "", email: "", address: "", notes: "" };
+const EMPTY_REFERRAL = { customerId: "", name: "", phone: "", email: "", address: "" };
 
 // The Submit referral draft. `form` is what the page sends; `referrer` is the customer
 // behind form.customerId, shown by name and never sent. pick(null) clears the choice.

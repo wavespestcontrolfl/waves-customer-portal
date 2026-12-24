@@ -27,11 +27,11 @@ function planDb(data) {
 
 test('annual program prices approved setup and annual brackets with one visit', () => {
   const quote = (sqft) => priceTermiteBait({ homeSqFt: sqft, lotSqFt: 8000 }, { system: 'trelona', plan: 'annual_protection' });
-  const fifteen = quote(2000);
-  expect(fifteen).toMatchObject({ plan: 'annual_protection', stations: 15, annual: 299, perApp: 299, visitsPerYear: 1, ownership: 'plan', stationsOwnedBy: 'waves' });
-  expect(fifteen.installation).toMatchObject({ kind: 'setup', price: 450, retailValue: 653 });
-  expect(fifteen.setup).toMatchObject({ price: 450, tierDiscountable: false });
-  expect(quote(2117)).toMatchObject({ stations: 16, annual: 349, installation: { price: 480 } });
+  const twelve = quote(2000);
+  expect(twelve).toMatchObject({ plan: 'annual_protection', stations: 12, annual: 299, perApp: 299, visitsPerYear: 1, ownership: 'plan', stationsOwnedBy: 'waves' });
+  expect(twelve.installation).toMatchObject({ kind: 'setup', price: 360, retailValue: 522 });
+  expect(twelve.setup).toMatchObject({ price: 360, tierDiscountable: false });
+  expect(quote(3500)).toMatchObject({ stations: 16, annual: 349, installation: { price: 480 } });
   expect(termiteAnnualPlanFeeForStations(10)).toBe(249);
   expect(termiteAnnualPlanFeeForStations(21)).toBe(399);
 });
@@ -45,7 +45,7 @@ test('a posted annual option remains quarterly with the gate unset in this prici
       services: { termite: { system: 'trelona', plan: 'annual_protection' } },
     });
     const line = result.lineItems.find((item) => item.service === 'termite_bait');
-    expect(line).toMatchObject({ plan: 'quarterly', visitsPerYear: 4, annual: 288, installation: { kind: 'install', price: 653 } });
+    expect(line).toMatchObject({ plan: 'quarterly', visitsPerYear: 4, annual: 288, installation: { kind: 'install', price: 522 } });
   } finally {
     if (priorGate === undefined) delete process.env.GATE_TERMITE_ANNUAL_PLAN;
     else process.env.GATE_TERMITE_ANNUAL_PLAN = priorGate;

@@ -8,10 +8,10 @@
  *      (the 8 AM summary banner covers them).
  *   B. new_lead_email (a lead created from an email, or an email that completed a quote request) pushes at any hour, like
  *      a text (owner 2026-11-04, "ring new"). Its
- *      writer names the kind with notifyAdmin's `bannerKind` option, which is never stored on the row.
+ *      writer names the kind with notifyAdmin's `bannerKind` option, kept on the row as `choiceKey` for that alert's own setting.
  *   C. new_lead_quote (a website quote: the public quote wizard's new-lead bell) pushes at any hour, like a web form
  *      lead (owner 2026-11-19, "do phase 1 first": the lead plan's "missing push for website quotes"). Its writer
- *      (routes/public-quote.js) names the kind with `bannerKind`; the bell row is written exactly as before.
+ *      (routes/public-quote.js) names the kind with `bannerKind` too.
  *
  * NotificationService.notifyAdmin calls bannerAfterWrite(result, { metadata, trx }) once per write. The banner goes
  * out only after the bell row is durable: a write on the caller's transaction waits for the OUTERMOST commit (a
@@ -52,6 +52,9 @@ const BELL_BANNER_KINDS = Object.freeze({
   // Booked lead callback 15-minute reminder (lead-callback-scheduler.js, owner 2026-12-21):
   // office hours only (7 AM–9 PM ET; covers 7:45 AM for an 8:00 AM callback through 7:45 PM).
   lead_callback_reminder: Object.freeze({ nightQuiet: true }),
+  // A customer accepted an estimate online (routes/estimate-public.js, owner 2026-12-24): good news keeps until morning,
+  // when its own banner goes out (nextMorning: the 8 AM summary counts only work, so it would never mention a finished sale).
+  estimate_accepted: Object.freeze({ nightQuiet: true, nextMorning: true }),
   // A chargeback opened (routes/stripe-webhook.js, owner 2026-12-24): days to answer it, so no banner at night.
   dispute_opened: Object.freeze({ nightQuiet: true }),
 });
@@ -195,4 +198,26 @@ function bannerAfterWrite(result, { metadata = null, trx = null } = {}) {
   }
 }
 
-module.exports = { BELL_BANNER_KINDS, isNightQuiet, bannerAfterWrite, __private: { skipReason, ringedRow, outermostTransaction, committedRing } };
+const NEXT_MORNING_KINDS = Object.keys(BELL_BANNER_KINDS).filter((kind) => BELL_BANNER_KINDS[kind].nextMorning);
+
+/**
+ * The banners last night held back for the nextMorning kinds, sent with the 8 AM summary (morning-banner.js): one per row
+ * still unread and open, once (a claim per row, so a second instance sends nothing). Never throws.
+ */
+async function sendOvernightBanners(now = new Date()) {
+  try {
+    const rows = await db('notifications').where({ recipient_type: 'admin' }).whereNull('read_at').whereNull('done_at')
+      .whereRaw("metadata->>'triggerKey' = ANY(?::text[])", [NEXT_MORNING_KINDS])
+      .whereBetween('created_at', [new Date(now.getTime() - 12 * 3600e3), now]).orderBy('created_at').select('id', 'created_at', 'metadata');
+    for (const row of rows.filter((r) => isNightQuiet(new Date(r.created_at)))) {
+      const meta = metaOf(row.metadata);
+      if (await require('./sms-send-claims').takeSendClaim(`overnight_banner:${row.id}`)) {
+        await sendBanner({ id: row.id, rungAt: ringStamp(row) }, meta.triggerKey, meta);
+      }
+    }
+  } catch (err) {
+    logger.warn(`[bell-banners] overnight banners failed: ${err?.code || err?.name || 'error'}`);
+  }
+}
+
+module.exports = { BELL_BANNER_KINDS, isNightQuiet, bannerAfterWrite, sendOvernightBanners, __private: { skipReason, ringedRow, outermostTransaction, committedRing } };
