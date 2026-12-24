@@ -15768,10 +15768,10 @@
       },
       "baselineFingerprint": "6uU-vawYCk2S_J-EhhdS_yRkGPw4SzUZIpiFSLWwMIU",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "dGJCULT0hoySoYrn7QfbgV03MSo0njlRsTZilgAIegQ",
+      "reviewedFingerprint": "AX56Pq4LeuQFa1x5AXMNwJBhRPCpqkmn9n3UcTLUsho",
       "exception": {
-        "review": "2026-09-12 subscriber dialog presentation migration; endpoint, method, and email-only payload semantics retained.",
-        "reason": "The existing add-subscriber mutation remains unsupported by Intelligence Bar; this change only replaces its native prompt with a reviewed dialog."
+        "review": "2026-09-12 subscriber dialog presentation migration; endpoint, method, and email-only payload semantics retained. 2026-12-24: the same request adds confirmResubscribe: true only on the second press, after the server answered that the address unsubscribed; endpoint and method unchanged.",
+        "reason": "The existing add-subscriber mutation remains unsupported by Intelligence Bar; the 2026-12-24 change only adds the operator's second yes for an address that unsubscribed."
       }
     },
     {
