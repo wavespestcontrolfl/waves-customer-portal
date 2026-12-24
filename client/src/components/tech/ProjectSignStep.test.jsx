@@ -31,6 +31,14 @@ describe('signStepActions', () => {
     expect(labels({ invoiceDelivery: { sent: true } }, card)).toEqual(['Finish service']);
   });
 
+  it('offers a technician the signed report alone, once, and never a charge or an invoice', () => {
+    const technician = { ...card, officeCompletes: false };
+    expect(labels({}, technician)).toEqual(['Send report']);
+    expect(labels({ signature: null }, technician)).toEqual([]);
+    expect(labels({ reportOnlyDelivery: { sent: true } }, technician)).toEqual([]);
+    expect(labels({ heldSendStopped: true }, technician)).toEqual([]);
+  });
+
   it('locks the charge when its result is unknown', () => {
     expect(signStepActions({ ...signed, cardCompletion: { blocked: true, charged: false } }, card)).toEqual([
       ['card', 'Payment needs verification — do not retry'],

@@ -170,10 +170,17 @@ describe("Reports Tier 2 token pass", () => {
     expect(sendCalls.map(([, options]) => JSON.parse(options.body))).toEqual([{ dry_run: true }, { expected_hold: "none", expected_sent: false }]);
   });
 
-  it("keeps admin-only delivery and close actions hidden from technicians", async () => {
+  it("lets a technician send the report alone, and keeps invoices and closing with the office", async () => {
     mount("/admin/projects?projectId=project-1", "technician");
     await screen.findByRole("button", { name: "Preview report" });
-    expect(screen.queryByRole("button", { name: "Send report" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /invoice/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Send report" }));
+    const question = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(question).toHaveTextContent("Email to: customer@example.invalid");
+    expect(question).not.toHaveTextContent("finish this service");
+    fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
+    await screen.findByText(/Report delivered/);
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/close"))).toBe(false);
     expect(screen.queryByRole("button", { name: "Close project" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Portal invite" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save changes" })).toBeInTheDocument();

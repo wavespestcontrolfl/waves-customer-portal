@@ -424,6 +424,14 @@ async function requireProjectAccess(req, res, project) {
   return true;
 }
 
+// Sending the report. Releasing one that is held until its invoice is paid is a billing choice, so it stays with the office.
+async function requireProjectSendAccess(req, res, project) {
+  if (!(await requireProjectAccess(req, res, project))) return false;
+  if (isAdmin(req) || !isReportHeld(project)) return true;
+  res.status(403).json({ error: 'This report is held until its invoice is paid. Only the office can send it sooner.', code: 'report_held' });
+  return false;
+}
+
 function detectedImageMime(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
@@ -3894,21 +3902,22 @@ function normalizeInvoiceLineItemsForPdf(lineItems) {
 
 // ---------------------------------------------------------------------------
 // POST /api/admin/projects/:id/send — generate token, mark sent, notify customer
-// Admin-only (prevents accidental send by tech before review).
+// The office, or the technician whose own visit the report is for (owner 2026-12-24: "He can send them and customers
+// get them right away"). Billing stays with the office: a technician cannot send a report that is held for payment.
 //
 // Notifies the customer via SMS (Twilio) and email (SendGrid) with the
 // public report link. For WDO inspections, the filled FDACS-13645 PDF is
 // attached to the email. The public token can be generated before delivery,
 // but status only moves to 'sent' after at least one customer channel works.
 // ---------------------------------------------------------------------------
-router.post('/:id/send', requireAdmin, async (req, res, next) => {
+router.post('/:id/send', async (req, res, next) => {
   // Hoisted so the outer catch can release the send claim on an unexpected
   // throw — otherwise a crash mid-send would 409 every later attempt for
   // 10 minutes (the claim's stale-recovery window).
   let revertSendClaimOnError = null;
   try {
     const project = await db('projects').where({ id: req.params.id }).first();
-    if (!project) return res.status(404).json({ error: 'Project not found' });
+    if (!(await requireProjectSendAccess(req, res, project))) return;
 
     // A WDO report is an official FDACS-13645 filing — it must carry the
     // licensee signature, and the signature must still match the content it

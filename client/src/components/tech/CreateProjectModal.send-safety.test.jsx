@@ -235,10 +235,16 @@ describe('what the sign step says and offers', () => {
     expect(hits('POST /admin/projects')).toHaveLength(1);
   });
 
-  it('a technician signs without the billing, and is never sent for saved cards', async () => {
+  it('a technician sends the report once, without the billing, saved cards or closing the visit', async () => {
     server.load = failure();
     await saveAndSign({ allowInvoiceCompletion: false });
-    expect(await screen.findByText(/saved for office review/)).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Send report' }));
+    expect(await screen.findByText(/report was delivered\. The office bills and finishes the visit\./)).toBeTruthy();
+    expect(buttons()).toEqual(expect.arrayContaining(['Done']));
+    expect(screen.queryByRole('button', { name: /Send/ })).toBeNull();
+    expect(realSends(SEND).map(([, opts]) => bodyOf(opts))).toEqual([{ expected_sent: false }]);
+    expect(hits(SEND_WITH_INVOICE)).toHaveLength(0);
+    expect(hits(CLOSE)).toHaveLength(0);
     expect(hits('GET /admin/customers/9/cards')).toHaveLength(0);
   });
 

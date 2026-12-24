@@ -51,8 +51,15 @@ function invoiceAction(signStep) {
   return isReady(signStep) ? ['invoice', `Send invoice & ${nounOf(signStep)}`, 'Sending invoice…'] : null;
 }
 
-// What the office can do now, in order: a card on file is charged first, without one the hold comes first.
-export function signStepActions(signStep, { reportOnly, savedCardLabel }) {
+// A technician sends the document alone: billing and closing the visit stay with the office.
+function technicianActions(signStep) {
+  const canSend = isReady(signStep) && !signStep.reportOnlyDelivery && !signStep.heldSendStopped;
+  return canSend ? [['report', `Send ${nounOf(signStep)}`, `Sending ${nounOf(signStep)}…`]] : [];
+}
+
+// What this person can do now. The office, in order: a card on file is charged first, without one the hold comes first.
+export function signStepActions(signStep, { officeCompletes = true, reportOnly, savedCardLabel }) {
+  if (!officeCompletes) return technicianActions(signStep);
   if (signStep.heldSendStopped) return [];
   if (reportOnly) return [reportAction(signStep)].filter(Boolean);
   const card = cardAction(signStep, savedCardLabel);
@@ -69,13 +76,14 @@ function signStepSummary(signStep, { reportOnly, officeCompletes }) {
     [heldSendStopped && card?.charged, `Card payment received. Check on the Forms page whether the customer got the ${noun} before it is sent again.`],
     [heldSendStopped, `Check on the Forms page whether the customer got the ${noun} before it is sent again.`],
     [invoiceDelivery, invoiceSentLine(invoiceDelivery, noun)],
+    [!officeCompletes && signStep.reportOnlyDelivery, `The customer’s ${noun} was delivered. The office bills and finishes the visit.`],
     [signStep.reportOnlyDelivery, `The customer’s ${noun} was delivered; finish the service without sending anything again.`],
     [card?.reportSent, `Card payment received and the customer’s ${noun} delivered. Finish the service without charging or sending again.`],
     [card?.charged, `Card payment received. Deliver the customer’s ${noun} and finish—this retry will not charge the card again.`],
     [reportOnly, `This visit is already paid or has no invoice balance. Send the ${noun} and finish the service.`],
     [!officeCompletes && isReady(signStep), isCertificate(signStep)
-      ? 'Applicator attestation saved — ready for office invoice delivery.'
-      : 'Signed — saved for office review and invoice delivery.'],
+      ? 'Applicator attestation saved. Send the certificate now; the office bills and finishes the visit.'
+      : 'Signed. Send the report now; the office bills and finishes the visit.'],
   ];
   return lines.find(([applies]) => applies)?.[1];
 }
@@ -136,7 +144,9 @@ export default function ProjectSignStep({
   const busy = signBusy || Boolean(running);
   const ready = isReady(signStep);
   const summary = signStepSummary(signStep, { reportOnly, officeCompletes });
-  const offered = officeCompletes ? signStepActions(signStep, { reportOnly, savedCardLabel }) : [];
+  const offered = signStepActions(signStep, { officeCompletes, reportOnly, savedCardLabel });
+  const sentByTechnician = !officeCompletes && signStep.reportOnlyDelivery;
+  const leaveLabel = signBusy ? 'Saving…' : sentByTechnician ? 'Done' : ready ? 'Save for later' : 'Sign later';
   const holdReason = officeCompletes && !reportOnly && holdUnavailableReason(signStep);
   return (
     <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col text-14">
@@ -154,7 +164,7 @@ export default function ProjectSignStep({
           <Button key={key} onClick={actions[key]} disabled={busy || !runningLabel}>{running === key ? runningLabel : label}</Button>
         ))}
         {holdReason && <p className="m-0 text-ink-secondary">{holdReason}</p>}
-        <Button variant="ghost" onClick={onLeave} disabled={busy}>{signBusy ? 'Saving…' : ready ? 'Save for later' : 'Sign later'}</Button>
+        <Button variant="ghost" onClick={onLeave} disabled={busy}>{leaveLabel}</Button>
       </SheetFooter>
     </UiSurface>
   );

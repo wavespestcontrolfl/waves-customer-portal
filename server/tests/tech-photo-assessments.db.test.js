@@ -20,6 +20,8 @@ jest.mock('../middleware/admin-auth', () => ({
   ...jest.requireActual('../middleware/admin-auth'),
   adminAuthenticate: (req, _res, next) => { Object.assign(req, mockLogin); next(); },
 }));
+const mockEmail = jest.fn(async () => ({ ok: true }));
+jest.mock('../services/assessment-report-email', () => ({ sendAssessmentReportEmail: (...args) => mockEmail(...args) }));
 let mockJpeg;
 const mockGetPhotoBuffer = jest.fn(async () => ({ buffer: mockJpeg, contentType: 'image/jpeg' }));
 jest.mock('../services/photos', () => ({
@@ -106,6 +108,7 @@ describeDb('photo assessments for a technician (PostgreSQL)', () => {
     mockPg = await database.transaction();
     [{ id: techId }] = await mockPg('technicians').insert({ name: 'QA Synthetic Tech' }).returning('id');
     signIn('technician');
+    mockEmail.mockClear();
     mockGetPhotoBuffer.mockClear();
     mockLadder.mockReset().mockResolvedValue({
       findings: [{ name: 'Chinch bug damage', confidence: 'high', severity: 'severe' }],
@@ -122,7 +125,7 @@ describeDb('photo assessments for a technician (PostgreSQL)', () => {
     if (database) await database.destroy();
   });
 
-  test('analyzes a photo from a customer on their route, and reads the result with nothing to send', async () => {
+  test('analyzes a photo from a customer on their route, and reads the result, offered to send but with no link or edits', async () => {
     const customerId = await addCustomer({ onRoute: true });
     const made = await analyze({ message_photos: [await addTextedPhoto(customerId)], customer_id: customerId });
     expect(made.status).toBe(201);
@@ -130,7 +133,7 @@ describeDb('photo assessments for a technician (PostgreSQL)', () => {
     const read = await call('GET', `/lawn/${made.body.id}`);
     expect(read.status).toBe(200);
     expect(read.body.customer_preview).toBeTruthy();
-    expect(read.body).toMatchObject({ lead: null, edits: null, assessment: { can_release: false, can_text_report: false, report_url: null } });
+    expect(read.body).toMatchObject({ lead: null, edits: null, assessment: { can_release: true, report_url: null } });
 
     signIn('admin');
     expect((await call('GET', `/lawn/${made.body.id}`)).body.assessment.can_release).toBe(true);
@@ -170,13 +173,40 @@ describeDb('photo assessments for a technician (PostgreSQL)', () => {
     expect((await call('GET', `/lawn/${unlinked}`)).status).toBe(404);
   });
 
+  test('sends the report to a customer on their route, only at the address on file', async () => {
+    const customerId = await addCustomer({ onRoute: true });
+    const { email } = await mockPg('customers').where({ id: customerId }).first('email');
+    const { body: { id } } = await analyze({ message_photos: [await addTextedPhoto(customerId)], customer_id: customerId });
+
+    expect((await call('POST', `/lawn/${id}/send-report`, { email: 'someone-else@example.test' })).status).toBe(400);
+    expect(mockEmail).not.toHaveBeenCalled();
+    expect((await mockPg('lawn_diagnostics').where({ id }).first('report_token')).report_token).toBeNull();
+
+    expect(await call('POST', `/lawn/${id}/send-report`, { email })).toMatchObject({ status: 200, body: { sent: true } });
+    expect(mockEmail).toHaveBeenCalledTimes(1);
+    expect(mockEmail.mock.calls[0][0]).toMatchObject({ to: email, recipientType: 'customer', recipientId: customerId });
+
+    signIn('admin');
+    expect((await call('POST', `/lawn/${id}/send-report`, { email: 'someone-else@example.test' })).status).toBe(200);
+    expect(mockEmail.mock.calls[1][0].to).toBe('someone-else@example.test');
+  });
+
+  test('sends nothing for a customer off their route, even with office messages on', async () => {
+    const customerId = await addCustomer({ onRoute: false });
+    signIn('technician', true);
+    const { body: { id } } = await analyze({ message_photos: [await addTextedPhoto(customerId)] });
+    expect((await call('GET', `/lawn/${id}`)).body.assessment.can_release).toBe(false);
+    expect((await call('POST', `/lawn/${id}/send-report`, {})).status).toBe(404);
+    expect(mockEmail).not.toHaveBeenCalled();
+  });
+
   test('every other route stays with the office, even with office messages on', async () => {
     const customerId = await addCustomer({ onRoute: true });
     const { body: { id } } = await analyze({ message_photos: [await addTextedPhoto(customerId)] });
     signIn('technician', true);
     for (const [method, path] of [
       ['GET', '/'], ['GET', '/funnel'], ['GET', `/visit/${randomUUID()}/photos`], ['GET', `/customer/lawn/${id}`],
-      ['POST', `/lawn/${id}/send-report`], ['POST', `/lawn/${id}/generate-link`], ['POST', `/lawn/${id}/edits`], ['POST', `/lawn/${id}/link`],
+      ['POST', `/lawn/${id}/generate-link`], ['POST', `/lawn/${id}/edits`], ['POST', `/lawn/${id}/link`],
       ['POST', `/lawn/${id}/estimate`], ['DELETE', `/lawn/${id}/estimate/${randomUUID()}`],
     ]) {
       expect([method, path, (await call(method, path, method === 'POST' ? {} : undefined)).status]).toEqual([method, path, 403]);

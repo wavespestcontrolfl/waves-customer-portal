@@ -1711,10 +1711,6 @@ export function ProjectDetail({
 
   // The checks both sends run first. Returns { overrideReason }, or null when the send stops here.
   async function readyToSend() {
-    if (!canAdminActions) {
-      setError("Admin access required to send project reports.");
-      return null;
-    }
     if (blockedByUnsavedCaption()) return null;
     // Non-overridable compliance blockers (the server's hardMissing 422): stop here instead of
     // walking the admin into the override prompt and a dead-end rejection (Codex P3 r4).
@@ -1740,7 +1736,7 @@ export function ProjectDetail({
       return null;
     if (!readiness.missing.length) return { overrideReason: "" };
     const overrideReason = await confirmAsk(
-      "Enter the admin override reason for sending this incomplete report:",
+      "Enter the reason for sending this incomplete report:",
       { input: "Override reason", confirmLabel: "Continue" },
     );
     return overrideReason ? { overrideReason } : null;
@@ -1793,9 +1789,10 @@ export function ProjectDetail({
       ]
         .filter(Boolean)
         .join("\n");
-      const confirmedAutoClose = saved.project.status !== "sent" && willAutoCloseBeforeSend({ ...saved, willResolveBilling: false });
+      const confirmedAutoClose = canAdminActions && saved.project.status !== "sent" && willAutoCloseBeforeSend({ ...saved, willResolveBilling: false });
       const actionLabel =
-        reportOnlyConfirmHeadline(saved) +
+        // Only the office's send also finishes the service.
+        reportOnlyConfirmHeadline(canAdminActions ? saved : { project: saved.project }) +
         heldSendNote(pv) +
         unclearSendNote(saved.project) +
         `\n\n${routingLines}`;
@@ -2232,7 +2229,7 @@ export function ProjectDetail({
   const isOfficialTermiteDocument = OFFICIAL_TERMITE_DOCUMENT_TYPES.has(project.project_type);
   // No AI text on the two state documents (AGENTS.md).
   const aiWriteOffered = canAdminActions && !isOfficialTermiteDocument;
-  const sends = canAdminActions ? sendActions(project) : [];
+  const sends = sendActions(project, canAdminActions);
   const sendHandlers = { hold: () => handleSendWithInvoice({ holdReport: true }), invoice: () => handleSendWithInvoice(), report: handleSend };
   const blockedReason = dictationPending
     ? "Finish dictating first. The words are still being typed in."
@@ -2271,7 +2268,7 @@ export function ProjectDetail({
           <Badge tone={status.tone}>{status.label}</Badge>
           {facts.map((fact) => <span key={fact}>{fact}</span>)}
         </div>
-        <ReportHoldBanner project={project} />
+        <ReportHoldBanner project={project} canRelease={canAdminActions} />
         {delivery && (
           <DeliveryPanel channels={delivery} status={project.delivery_status} />
         )}
@@ -2666,7 +2663,7 @@ function ReadinessPanel({ readiness }) {
 // Send with invoice, "Invoice now, report after payment" (GATE_WDO_REPORT_HOLD): the body flag,
 // the confirm text and the result line, kept out of the click handler.
 // The held banner: the report waits for its invoice, or the paid release failed and says why.
-function ReportHoldBanner({ project }) {
+function ReportHoldBanner({ project, canRelease }) {
   if (!["held", "releasing"].includes(project.report_hold_status)) return null;
   const failure = project.report_hold_last_error;
   // "Paid" only when the linked invoice's status says paid (not processing, partial or open).
@@ -2674,15 +2671,18 @@ function ReportHoldBanner({ project }) {
   return (
     <Alert tone={failure ? "error" : "success"}>
       {failure
-        ? `${paid ? "The invoice is paid, but the report" : "The report"} did not send: ${failure}. It tries again by itself. Fix the cause, or press Send report to send it now.`
-        : "Report held until the invoice is paid. It is emailed to the customer by itself once payment arrives. Press Send report to send it now."}
+        ? `${paid ? "The invoice is paid, but the report" : "The report"} did not send: ${failure}. It tries again by itself. ${canRelease ? "Fix the cause, or press Send report to send it now." : "The office can send it sooner."}`
+        : `Report held until the invoice is paid. It is emailed to the customer by itself once payment arrives. ${canRelease ? "Press Send report to send it now." : "The office can send it sooner."}`}
     </Alert>
   );
 }
 
 // What can go out now, the safest for the money first. The server checks each of these again.
-function sendActions(project) {
+// A technician sends the report alone: invoices, and a report held for payment, stay with the office.
+function sendActions(project, canBill) {
   const hold = project.report_hold_status;
+  const report = ["report", project.status === "sent" ? "Resend report" : "Send report"];
+  if (!canBill) return project.status === "closed" || ["held", "releasing"].includes(hold) ? [] : [report];
   // A held report keeps its manual release after the project closes.
   if (project.status === "closed") return hold === "held" ? [["report", "Send report now"]] : [];
   const billable = OFFICIAL_TERMITE_DOCUMENT_TYPES.has(project.project_type) || project.service_record_id;
@@ -2690,7 +2690,7 @@ function sendActions(project) {
     project.report_payment_hold_available && ["hold", "Invoice now, report after payment"],
     // A held report goes out through Send report only (the server refuses a plain report + invoice send).
     billable && !["held", "releasing"].includes(hold) && ["invoice", "Send report + invoice"],
-    ["report", project.status === "sent" ? "Resend report" : "Send report"],
+    report,
   ].filter(Boolean);
 }
 

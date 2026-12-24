@@ -36,11 +36,11 @@
  *                               only sender of assessment.report_link (email
  *                               template) and assessment_report_link (text
  *                               template), fired exclusively by the admin's
- *                               click (owner sends all comms).
+ *                               click, or a technician's for their own route.
  *
  * Admin only, except that a technician may POST /:type with photos a customer
- * texted and GET /:type/:id, for a customer they may text
- * (services/tech-photo-assessments.js).
+ * texted and GET /:type/:id, for a customer they may text, and send the report
+ * to a customer on their own route (services/tech-photo-assessments.js).
  *
  * Assessments are standalone-but-linkable: unlock auto-links the lead the
  * public claim created; this API adds the manual link path and admin-created
@@ -76,8 +76,9 @@ const {
 } = require('../services/photo-assessment-create');
 const staffEdits = require('../services/assessment-staff-edits');
 const {
-  technicianAssessmentRoutes, assessmentRequestFor, mayReadAssessment, assessmentDetailFor,
+  technicianAssessmentRoutes, assessmentRequestFor, mayReadAssessment, maySendAssessment, assessmentDetailFor,
 } = require('../services/tech-photo-assessments');
+const { isTechnicianRequest } = require('../services/technician-visit-scope');
 
 let PhotoService;
 try { PhotoService = require('../services/photos'); } catch { PhotoService = null; }
@@ -326,7 +327,7 @@ router.get('/:type/:id', async (req, res, next) => {
         : null,
     ]);
 
-    res.json(assessmentDetailFor(req, {
+    res.json(await assessmentDetailFor(req, stored, {
       assessment: {
         ...listRowShape(type, { ...row, photo_count: photos.length }),
         address: parseJson(row.address_snapshot, null),
@@ -639,6 +640,16 @@ async function resolveReportRecipients(row, body, legs) {
   return { recipients };
 }
 
+// Who this login may send to. The office may type another address or number; a technician sends to the contact on file.
+async function reportRecipientsFor(req, row, body, legs) {
+  if (!isTechnicianRequest(req)) return resolveReportRecipients(row, body, legs);
+  const own = await resolveReportRecipients(row, {}, legs);
+  const typed = (leg) => body[REPORT_CHANNELS[leg].field];
+  const changed = !own.error && legs.some((leg) => typed(leg) !== undefined
+    && REPORT_CHANNELS[leg].accept(cleanString(typed(leg), 254)) !== own.recipients[leg].to);
+  return changed ? { error: 'You can send this only to the email and phone number on file. Ask the office to send it anywhere else.' } : own;
+}
+
 // One channel of a report send. The senders contain their own failures
 // (ok:false), but a truly unexpected throw must not swallow the minted link.
 // Logged by code: a provider error can echo the recipient's address or number.
@@ -659,7 +670,8 @@ async function deliverReport(leg, message) {
 // POST /api/admin/photo-assessments/:type/:id/send-report  { method?, email?, phone? }
 //
 // The ONLY dispatcher of the assessment report email and text, and it only
-// ever runs on this authenticated admin click — never from unlock, link,
+// ever runs on this authenticated staff click (the office, or a technician for
+// a customer on their own route: services/tech-photo-assessments.js) — never from unlock, link,
 // cron, or any automated path (owner-sends-all-comms rule). method is
 // 'email' (the default), 'sms' or 'both'; a text needs
 // GATE_ASSESSMENT_ESTIMATE_PAGE.
@@ -668,7 +680,7 @@ router.post('/:type/:id/send-report', async (req, res, next) => {
     const config = typeConfig(req, res);
     if (!config) return undefined;
     const row = await loadRow(config, req.params.id);
-    if (!row) return res.status(404).json({ error: 'Assessment not found' });
+    if (!(await maySendAssessment(req, row))) return res.status(404).json({ error: 'Assessment not found' });
     const refusal = releaseRefusal(config, row, 'send a report');
     if (refusal) return res.status(409).json({ error: refusal });
 
@@ -680,7 +692,7 @@ router.post('/:type/:id/send-report', async (req, res, next) => {
     if (legs.includes('sms') && !featureGates.assessmentEstimatePageLive()) {
       return res.status(403).json({ error: 'Texting the report is not turned on yet — email it or copy the link.', code: 'GATE_DARK' });
     }
-    const { recipients, error } = await resolveReportRecipients(row, body, legs);
+    const { recipients, error } = await reportRecipientsFor(req, row, body, legs);
     if (error) return res.status(400).json({ error });
 
     const { reportToken, expiresAt } = await mintReportToken(config, row.id);

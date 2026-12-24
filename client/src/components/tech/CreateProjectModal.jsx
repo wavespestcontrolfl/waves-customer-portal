@@ -376,9 +376,8 @@ export default function CreateProjectModal({
   defaultProjectType = '',
   allowedProjectTypes = null,
   allowAiDraft = false,
-  // Invoice delivery + project close endpoints are admin-only. Dispatch sets
-  // this true; the technician portal keeps the signed draft for office review
-  // instead of exposing an action that would inevitably 403.
+  // Invoice delivery + project close endpoints are admin-only, so only the office
+  // gets them. A technician sends the signed report alone; the office bills and closes.
   allowInvoiceCompletion = false,
   // 'modal' = the floating ad-hoc dialog. 'sheet' = the Complete Service
   // frame (owner ask 2026-07-13): full-height edge-docked sheet, visit
@@ -1862,8 +1861,7 @@ export default function CreateProjectModal({
 
   async function sendReportAndFinish() {
     const requiresSignature = signStep?.requiresSignature !== false;
-    if (!allowInvoiceCompletion
-      || !signStep?.project?.id
+    if (!signStep?.project?.id
       || (requiresSignature && !signStep.signature?.signed && !signStep.reportOnlyDelivery)) return;
     const isCertificate = signStep.project.project_type === PRE_TREATMENT_CERTIFICATE_TYPE;
     const documentLabel = isCertificate ? 'pre-treatment certificate' : 'WDO report';
@@ -1881,6 +1879,7 @@ export default function CreateProjectModal({
         reportOnlyDelivery = sent;
         setSignStep(prev => (prev ? { ...prev, reportOnlyDelivery: sent } : prev));
       }
+      if (!allowInvoiceCompletion) return;
 
       const closeResponse = await adminFetch(`/admin/projects/${signStep.project.id}/close`, {
         method: 'POST',

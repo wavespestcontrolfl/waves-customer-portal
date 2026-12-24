@@ -228,6 +228,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | DELETE | `/api/admin/projects/:id/photos/:photoId` | admin-projects |
 | PUT | `/api/admin/projects/:id/photos/:photoId` | admin-projects |
 | GET | `/api/admin/projects/:id/photos/:photoId/url` | admin-projects |
+| POST | `/api/admin/projects/:id/send` | admin-projects |
 | DELETE | `/api/admin/projects/:id/wdo-signature` | admin-projects |
 | POST | `/api/admin/projects/:id/wdo-signature` | admin-projects |
 | GET | `/api/admin/projects/applicators` | admin-projects |

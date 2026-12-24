@@ -45,7 +45,7 @@ const baseProject = {
 
 // newInvoice: the preview finds no invoice yet (a brand-new WDO) until a prepare call creates the draft.
 // emailOutcome: what the send reports for the email leg.
-function stubProject(project, { newInvoice = false, emailOutcome = { ok: true } } = {}) {
+function stubProject(project, { newInvoice = false, emailOutcome = { ok: true }, canAdminActions = true } = {}) {
   let prepared = !newInvoice;
   vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
     const path = String(url).replace(/^\/api/, "");
@@ -62,7 +62,7 @@ function stubProject(project, { newInvoice = false, emailOutcome = { ok: true } 
   }));
   render(
     <MemoryRouter>
-      <ProjectDetail projectId="project-1" typesRegistry={typesRegistry} onClose={() => {}} canAdminActions />
+      <ProjectDetail projectId="project-1" typesRegistry={typesRegistry} onClose={() => {}} canAdminActions={canAdminActions} />
     </MemoryRouter>,
   );
 }
@@ -115,6 +115,12 @@ describe("WDO report hold on the project page", () => {
     expect(await screen.findByRole("button", { name: "Send report now" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Send report + invoice" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Send report" })).not.toBeInTheDocument();
+  });
+
+  it("a technician cannot send a held report, and is told the office can", async () => {
+    stubProject({ ...baseProject, report_hold_status: "held" }, { canAdminActions: false });
+    expect(await screen.findByText(/The office can send it sooner\./)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Send/ })).not.toBeInTheDocument();
   });
 
   it("an open project with a held report offers Send report, and no plain Send report + invoice", async () => {

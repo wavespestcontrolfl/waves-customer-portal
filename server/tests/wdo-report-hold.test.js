@@ -43,6 +43,10 @@ jest.mock('../services/admin-alert-episodes', () => ({
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => {
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    if (token === 'tech') {
+      Object.assign(req, { technician: { id: 'tech-1', role: 'technician' }, technicianId: 'tech-1', techRole: 'technician' });
+      return next();
+    }
     if (token !== 'admin') return res.status(401).json({ error: 'Admin authentication required' });
     req.technician = { id: 'admin-1', role: 'admin' };
     req.technicianId = 'admin-1';
@@ -50,7 +54,7 @@ jest.mock('../middleware/admin-auth', () => ({
     return next();
   },
   requireTechOrAdmin: (req, res, next) => next(),
-  requireAdmin: (req, res, next) => next(),
+  requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
   isStaffAccessToken: () => false,
   staffTokenVersionMatches: () => false,
 }));
@@ -820,6 +824,55 @@ describe('releaseHeldProjectReport', () => {
     expect(result.reason).toMatch(/No email/);
     expect((updates.projects || []).some((u) => u.report_hold_status === 'held')).toBe(true);
     expect(ProjectEmail.sendProjectReportReady).not.toHaveBeenCalled();
+  });
+});
+
+describe('a technician sends the report for their own visit', () => {
+  const sendAs = async (project, path = 'send', body = { expected_sent: false }) => {
+    mockTables({ project });
+    const base = db.getMockImplementation();
+    // The visit is on tech-1's route only.
+    db.mockImplementation((table) => {
+      if (table !== 'scheduled_services') return base(table);
+      let asked = {};
+      const query = { where: jest.fn((filter) => { asked = { ...asked, ...filter }; return query; }) };
+      query.first = jest.fn(async () => (asked.technician_id === 'tech-1' && asked.id === 'visit-mine' ? { id: 'visit-mine', technician_id: 'tech-1' } : null));
+      return query;
+    });
+    return withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/projects/project-1/${path}`, {
+        method: 'POST', headers: { authorization: 'Bearer tech', 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      return { status: res.status, body: await res.json() };
+    });
+  };
+  const expectNothingSent = () => {
+    expect(ProjectEmail.sendProjectReportReady).not.toHaveBeenCalled();
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+  };
+  const mine = (overrides = {}) => wdoProject({ created_by_tech_id: 'office-1', scheduled_service_id: 'visit-mine', ...overrides });
+
+  test('a signed WDO report goes straight to the customer', async () => {
+    const res = await sendAs(mine());
+    expect(res).toMatchObject({ status: 200, body: { sent: true } });
+    expect(ProjectEmail.sendProjectReportReady).toHaveBeenCalled();
+  });
+
+  test.each([
+    ['another technician\'s report', () => mine({ scheduled_service_id: 'visit-other' }), 403, undefined],
+    ['an unsigned WDO report', () => mine({ wdo_signature: null }), 422, 'signature_required'],
+    ['a report held until its invoice is paid', () => mine({ report_hold_status: 'held' }), 403, 'report_held'],
+    ['a report being released by a payment', () => mine({ report_hold_status: 'releasing' }), 403, 'report_held'],
+  ])('%s is refused and nothing goes out', async (_name, project, status, code) => {
+    const res = await sendAs(project(), 'send', { expected_hold: 'held' });
+    expect(res.status).toBe(status);
+    expect(res.body.code).toBe(code);
+    expectNothingSent();
+  });
+
+  test.each(['send-with-invoice', 'close'])('/%s stays with the office', async (path) => {
+    expect((await sendAs(mine(), path, {})).status).toBe(403);
+    expectNothingSent();
   });
 });
 
