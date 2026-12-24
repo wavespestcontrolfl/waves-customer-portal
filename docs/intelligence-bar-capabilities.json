@@ -2428,10 +2428,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "aPRKBdt4chOcu_3Uzd-O8d4RyGXC-TzhKadTAmGhuS8",
+      "reviewedFingerprint": "Ms8sarLFBzfKphifRn1fyrYoQa-vGGX9ihGR74_sNtY",
       "exception": {
         "review": "PR #4469 round3, 2026-09-12; focused initial/submit lookup tests and synthetic desktop/mobile submit-recheck checks",
-        "reason": "Read-only selected-customer address-confirmation triage GET shared by initial warning load and a fresh pre-submit check. The server-side filter limits the response to address-confirmation reasons before ordering/limit; failures and a ten-second timeout remain fail-open. A changed notice stops the current submit for operator review and performs no write. No Intelligence Bar parity is claimed."
+        "reason": "Read-only selected-customer address-confirmation triage GET shared by initial warning load and a fresh pre-submit check. The server-side filter limits the response to address-confirmation reasons before ordering/limit; failures and a ten-second timeout remain fail-open. A changed notice stops the current submit for operator review and performs no write. The server now also answers address_notice for the selected saved home (services/address-ask-notice.js, 2026-12-24). No Intelligence Bar parity is claimed."
       }
     },
     {
@@ -14096,10 +14096,10 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "1YMGp_OL42zDeoywXv0ZRQKifA9NiZBeDG0oGWPmkJQ",
+      "reviewedFingerprint": "f04a8DG4sGvUW8JEpUPPAiOROX08fFId68RgWQ059dM",
       "exception": {
         "review": "PR #4469 round3, 2026-09-12; address-notice ranking tests and synthetic warning checks",
-        "reason": "Existing read-only estimate address-warning GET adds the server-side address_confirmation filter so unrelated triage volume cannot push relevant cards past the response limit. The endpoint, customer input, admin permission and advisory rendering are unchanged; the request has no write or side effect. No Intelligence Bar parity is claimed."
+        "reason": "Existing read-only estimate address-warning GET adds the server-side address_confirmation filter so unrelated triage volume cannot push relevant cards past the response limit. The request sends the address typed on the estimate and shows the server's address_notice (services/address-ask-notice.js, 2026-12-24); it has no write or side effect. No Intelligence Bar parity is claimed."
       }
     },
     {

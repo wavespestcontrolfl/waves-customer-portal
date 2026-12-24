@@ -1149,11 +1149,14 @@ const TERMITE = {
     // TERMITE.linkStationCostsToCatalog. stationCostSource is stamped
     // 'catalog' or 'config' by the bridge and rides the priced line as
     // materialCostSource so a stale catalog never silently prices a quote.
-    // Spacing per LABEL: Advance/Sentricon-class ~10 ft; Trelona ATBS is the
-    // wide-spacing annual system (label 10-15 ft, 20 max) — 15 ft is what
-    // keeps a ~224 LF home at 15 stations / ~$653 install instead of
-    // 23 / ~$1,000 (owner 2026-07-28, competitive review vs $375 Sentricon
-    // installs).
+    // Spacing per system: Advance 10 ft; Trelona 20 ft for every NEW quote,
+    // whatever its length came from (owner 2026-12-24, "do 20 feet for all";
+    // EPA label 499-557: no gap over 20 ft where the soil is open). Stations
+    // stand 1 to 2 ft off the wall, so the line they stand on is about 12 ft
+    // longer than the house (lineAllowanceFt). A quote stamps both numbers in
+    // pricingKnobs; one saved without them was counted at unstampedSpacingFt.
+    // The quote is a count, not a limit: the tech places as many stations as
+    // it takes to keep every gap at or under 20 ft (config/protocols.json).
     advance: { stationCost: 13.16, laborMaterial: 5.25, misc: 0.75, label: 'Advance (Active)', spacingFt: 10 },
     trelona: {
       stationCost: 24.00,
@@ -1162,7 +1165,9 @@ const TERMITE = {
       laborMaterial: 5.25,
       misc: 0.75,
       label: 'Trelona (Termite)',
-      spacingFt: 15,
+      spacingFt: 20,
+      lineAllowanceFt: 12,
+      unstampedSpacingFt: 15,
     },
   },
   // Inventory link for the station and cartridge costs (owner 2026-09-03:

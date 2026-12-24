@@ -28,6 +28,7 @@ import VendorCancellationDialog from "../../components/admin/VendorCancellationD
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { ItemAskList, NO_ASK, useAskToAdd } from "./InventoryItemAsks";
+import ItemLookup from "./InventoryItemLookup";
 import { OrderAddCard } from "./InventoryOrderSection";
 import MissedStockTab from "./InventoryMissedStock";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
@@ -1530,7 +1531,7 @@ const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing
 const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
   "inventoryOnHand", "inventoryUnit", "lowStockThreshold"];
 const NEW_PRODUCT = {
-  name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "oz",
+  name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "",
   inventoryOnHand: "", inventoryUnit: "", lowStockThreshold: "",
 };
 export function ProductsTab({
@@ -1764,7 +1765,7 @@ export function ProductsTab({
       {canAuthor && showAddForm && (
         <Card className="mb-4">
           <ProductForm title="New product" form={newProduct} setForm={setNewProduct} saving={saving}
-            onCancel={() => { setShowAddForm(false); ask.backToList(); }} onSave={addProduct} />
+            onCancel={() => { setShowAddForm(false); ask.backToList(); }} onSave={addProduct}><ItemLookup form={newProduct} setForm={setNewProduct} /></ProductForm>
         </Card>
       )}
       <div className="inv-products-table-wrap">

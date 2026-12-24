@@ -206,7 +206,7 @@ describe('notifyPortfolioSpend (real composeAdminAlert validation)', () => {
       'lead',
       'Leads — Monthly ad spend cap reached',
       expect.stringContaining('auto-pause is off'),
-      expect.objectContaining({ dedupeKey: 'ads-portfolio:monthly-cap:2026-12' }),
+      expect.objectContaining({ dedupeKey: 'ads-spend:2026-12' }),
     );
 
     // 3) 100% cap with gate ON and Route Fill paused
@@ -218,6 +218,20 @@ describe('notifyPortfolioSpend (real composeAdminAlert validation)', () => {
       expect.stringContaining('Route Fill paused, LSA and Meta continue separately'),
       expect.any(Object),
     );
+
+    // The cap and two campaigns at once: still one alert, with every reason in its detail
+    mockNotifyAdmin.mockClear();
+    const issue = (key, short) => ({ key, short, action: 'Route Fill ad hit CPA guard', why: `Reason ${key}.` });
+    await portfolioWatch.notifyPortfolioSpend({ ...basePortfolio, monthSpend: 4550, tripped: true, alertableStaleJobs: [] }, {
+      liveGateOn: true, pauseSummary: { paused: 2, failed: 0 }, now: NOW, issues: [issue('cost:a', 'a campaign over its cost limit'), issue('no-wins:b', 'a campaign with no wins')],
+    });
+    expect(mockNotifyAdmin).toHaveBeenCalledTimes(1);
+    const [, title, body, opts] = mockNotifyAdmin.mock.calls[0];
+    expect(title).toBe('Leads — Ad spend: 3 problems');
+    expect(body).toBe('Check the monthly cap, a campaign over its cost limit, a campaign with no wins.');
+    expect(opts).toMatchObject({ dedupeKey: 'ads-spend:2026-12', detail: expect.stringContaining('Reason no-wins:b.') });
+    expect(opts.ringOnRefresh({}, { 'shown:cap:paused': true, 'shown:cost:a': true })).toBe(true);
+    expect(opts.ringOnRefresh({}, { 'shown:cap:paused': true, 'shown:cost:a': true, 'shown:no-wins:b': true, 'shown:cost:c': true })).toBe(false);
 
     // 4) 100% cap with pause failure + stale sync alert
     mockNotifyAdmin.mockClear();
@@ -240,11 +254,11 @@ describe('notifyPortfolioSpend (real composeAdminAlert validation)', () => {
     expect(capOpts).toMatchObject({
       refreshOnDedupe: true,
       bumpOnRefresh: true,
-      metadata: expect.objectContaining({ pauseOutcome: 'pause_failed' }),
+      metadata: expect.objectContaining({ itemKeys: ['cap:pause_failed'] }),
     });
     expect(typeof capOpts.ringOnRefresh).toBe('function');
-    expect(capOpts.ringOnRefresh({}, { pauseOutcome: 'paused' })).toBe(true);
-    expect(capOpts.ringOnRefresh({}, { pauseOutcome: 'pause_failed' })).toBe(false);
+    expect(capOpts.ringOnRefresh({}, { 'shown:cap:paused': true })).toBe(true);
+    expect(capOpts.ringOnRefresh({}, { 'shown:cap:pause_failed': true })).toBe(false);
   });
 });
 

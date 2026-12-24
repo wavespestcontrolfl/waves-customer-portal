@@ -16,14 +16,14 @@ const bait = (estimate) => estimate.lineItems.find((l) => /termite_bait$/.test(l
 const yearly = (estimate, service) => estimate.lineItems.find((l) => l.service === service).annualAfterDiscount;
 
 describe('what the plan costs', () => {
-  test.each([[1500, 390, 299], [2000, 450, 299], [2500, 510, 349], [3200, 570, 349]])('%i sq ft: $%i setup, then $%i a year on one visit', (sqFt, setup, fee) => {
+  test.each([[1500, 330, 299], [2000, 360, 299], [2500, 420, 299], [3200, 450, 299], [4000, 510, 349]])('%i sq ft: $%i setup, then $%i a year on one visit', (sqFt, setup, fee) => {
     expect(bait(home(sqFt, { termite: { ...OFFER } }))).toMatchObject({
       plan: 'annual_monitoring', perApp: fee, visitsPerYear: 1, annual: fee, installation: { price: setup, kind: 'setup' },
     });
   });
 
   test('no plan on the request is still the quarterly program at its old price', () => {
-    expect(bait(home(2000, { termite: OLD_REQUEST }))).toMatchObject({ plan: 'quarterly', perApp: 72, visitsPerYear: 4, annual: 288, installation: { price: 653 } });
+    expect(bait(home(2000, { termite: OLD_REQUEST }))).toMatchObject({ plan: 'quarterly', perApp: 72, visitsPerYear: 4, annual: 288, installation: { price: 522 } });
   });
 
   test('pest, lawn and the bundle tier are the same beside either plan', () => {
@@ -80,7 +80,7 @@ describe('the other places that start a quote', () => {
     const { mapServiceInterestToEstimateServices, compactLineItem } = require('../services/lead-estimate-automation');
     expect(mapServiceInterestToEstimateServices('Termite Bait Stations').services.termite).toEqual(OFFER);
     const line = bait(home(2000, { termite: { ...OFFER } }));
-    expect(compactLineItem(line)).toMatchObject({ plan: 'annual_monitoring', stationsOwnedBy: 'waves', annualFee: 299, setup: { price: 450 } });
+    expect(compactLineItem(line)).toMatchObject({ plan: 'annual_monitoring', stationsOwnedBy: 'waves', annualFee: 299, setup: { price: 360 } });
   });
 
   test('a web lead draft counts the station setup as upfront money', async () => {
@@ -92,7 +92,7 @@ describe('the other places that start a quote', () => {
     const body = { propertyType: 'Single Family', stories: 1 };
     const readiness = evaluateLeadEstimateAutomationReadiness({ intake, customer, body, phone: '+19415550101', serviceInterest });
     const draft = await buildAutomatedLeadDraftEstimate({ intake, customer, body, readiness, measurements: { homeSqFt: 2000, lotSqFt: 8000, stories: 1, source: 'county_assessed' } });
-    expect(draft).toMatchObject({ annual: 299, oneTimeTotal: 450 });
+    expect(draft).toMatchObject({ annual: 299, oneTimeTotal: 360 });
   });
 
   test('a customer adding it to a saved quote, and the customer app', () => {

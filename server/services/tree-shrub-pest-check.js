@@ -15,8 +15,12 @@ const INSECT_TYPE_KEYS = PEST_CHECK.insectTypes.map((type) => type.key);
 const LIFE_STAGE_KEYS = PEST_CHECK.lifeStages.map((stage) => stage.key);
 const INSECT_TYPE_BY_LABEL = new Map(PEST_CHECK.insectTypes.map((type) => [type.label, type.key]));
 const LIFE_STAGE_BY_LABEL = new Map(PEST_CHECK.lifeStages.map((stage) => [stage.label, stage.key]));
-const LIVE_FINDS_ONLY_PRODUCT = /\b(tristar|distance|dipel|conserve|mainspring|acelepryn(?!\s+xtra\b)|floramite|bifenamite|tritek)\b/i;
-const DISTANCE_PRODUCT = /\bdistance\s+igr\b/i;
+const LIVE_FINDS_ONLY_PRODUCT = /\b(tristar|distance|defiance|dipel|conserve|mainspring|acelepryn(?!\s+xtra\b)|asenra|floramite|bifenamite|tritek)\b/i;
+// Defiance is Distance's generic, so the same hold covers it.
+const SCALE_HOLDS = [
+  { product: /\bdistance\s+igr\b/i, message: 'Distance IGR scale use is on hold. Remove Distance or record a non-scale target supported by the label.' },
+  { product: /\bdefiance\b/i, message: 'Defiance scale use is on hold. Remove Defiance or record a non-scale target supported by the label.' },
+];
 const SCALE_TARGETS = new Set(['armored_scale', 'soft_scale']);
 
 function tsPestCheckLive() {
@@ -66,19 +70,21 @@ function typedPestCheck(values) {
 function validatePestTreatmentEvidence(review, { hasInsectProduct = false, productNames = [], fallbackValues = null } = {}) {
   if (!tsPestCheckLive() || !hasInsectProduct) return [];
   const fallback = typedPestCheck(fallbackValues);
-  const answer = normalizePestCheck(review && review.pestCheck) || normalizePestCheck(fallback);
+  const recorded = review?.pestCheck;
+  const answer = normalizePestCheck(recorded) || normalizePestCheck(fallback);
   const block = (code, message) => ({ code, message, field: 'treeShrubReview.pestCheck' });
   if (!answer) {
     return [block('tree_shrub_treatment_evidence_required', 'Record the live target and stage, or a label-supported preventive reason. A scout-only visit needs no insect treatment.')];
   }
   if (answer.liveInsectsFound) {
-    if (fallback?.preventiveReason && !(review && review.pestCheck)) {
+    if (fallback?.preventiveReason && !recorded) {
       return [block('tree_shrub_treatment_evidence_contradiction', 'Record either a live target and stage or a label-supported preventive reason, not both.')];
     }
     if (!answer.insectTypes.length) return [block('tree_shrub_target_required', 'Select the live target before recording an insect treatment.')];
     if (!answer.lifeStage) return [block('tree_shrub_life_stage_required', 'Select the live stage before recording an insect treatment.')];
-    if (productNames.some((name) => DISTANCE_PRODUCT.test(String(name || ''))) && answer.insectTypes.some((type) => SCALE_TARGETS.has(type))) {
-      return [block('tree_shrub_distance_scale_hold', 'Distance IGR scale use is on hold. Remove Distance or record a non-scale target supported by the label.')];
+    const hold = SCALE_HOLDS.find(({ product }) => productNames.some((name) => product.test(String(name || ''))));
+    if (hold && answer.insectTypes.some((type) => SCALE_TARGETS.has(type))) {
+      return [block('tree_shrub_distance_scale_hold', hold.message)];
     }
     return [];
   }

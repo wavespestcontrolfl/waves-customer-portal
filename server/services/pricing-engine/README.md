@@ -304,7 +304,7 @@ anchor at their top edge. The terminal ACRE anchor location is derived by
 **Install formula:** `stationCount × (stationCost + laborMaterial + misc) × installMultiplier` (code-default 1.45x) × `perimeterMultiplier`
 
 - Standard perimeter 1.25, complex 1.35
-- Station spacing: Trelona 15 ft; legacy Advance replay compatibility 10 ft; min 8 stations
+- Station count: new Trelona quotes `ceil((perimeter + 12) / 20)` (owner 2026-12-24, every length source; 12 ft because stations stand 1 to 2 ft off the wall), min 8. Both numbers are stamped in `pricingKnobs`; a Trelona quote saved without them keeps `ceil(perimeter / 15)`, and Advance replays at 10 ft
 - **Advance compatibility default:** $13.16/station, $5.25 labor/material, $0.75 misc
 - **Trelona config fallback:** $24/station, same labor/misc. Fresh quotes may use an approved catalog-linked cost, and saved estimates may replay a stamped pricing snapshot.
 

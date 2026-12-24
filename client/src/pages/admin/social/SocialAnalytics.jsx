@@ -1,11 +1,12 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useState } from "react";
 import { SourceLabel } from "../../../components/admin/brandMarks";
-import {
-  BarRow, CHART_ALERT, CHART_PRIMARY, CHART_PRIOR, CHART_WAITING, ChartCard, SplitBar,
-} from "../../../components/dashboard/chartPrimitives";
+import { BarRow, CHART_PRIMARY, ChartCard } from "../../../components/dashboard/chartPrimitives";
+import { BarRows, Exhibit, TONE } from "../../../components/dashboard/exhibits";
 import YouTubeShortsCard from "../../../components/social/YouTubeShortsCard";
 import { ActionFeedback, UiSurface } from "../../../components/ui";
+import { MIN_BASE } from "../../../lib/chartHeadlines";
+import { socialHeadline } from "../../../lib/teamHeadlines";
 import { formatETDate, formatETDateOnly } from "../../../lib/timezone";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { platformLabel } from "./labels";
@@ -14,36 +15,35 @@ const LIST = "m-0 grid list-none grid-cols-1 gap-4 p-0";
 const counted = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 const weekLabel = (week) => formatETDateOnly(week, { month: "short", day: "numeric" });
 
-function totals({ totalPosts = 0, published = 0, successRate = 0, postsPerWeek = 0, mostActivePlatform }) {
-  const busiest = mostActivePlatform ? `, most on ${platformLabel(mostActivePlatform)}` : "";
-  return `${counted(totalPosts, "post")}, ${published} published (${successRate}%), ${postsPerWeek} a week${busiest}`;
+// What became of each platform's posts, on one scale so a busy platform shows as a longer bar.
+function outcomes({ total, success, failed = 0, scheduled, draft, skipped }) {
+  const tried = (success || 0) + failed;
+  const share = tried >= MIN_BASE ? ` (${Math.round((failed / tried) * 100)}%)` : "";
+  const said = [[success, "posted"], [failed, `failed${share}`], [scheduled, "scheduled"], [draft, "draft"], [skipped, "skipped"]]
+    .filter(([amount]) => amount > 0)
+    .map(([amount, word]) => `${amount} ${word}`);
+  return said.join(", ") || `${total}`;
 }
 
-// Every platform's posts are split by how they ended, so each bar is one whole.
-function PlatformResults({ byPlatform, summary }) {
-  const rows = Object.entries(byPlatform).sort((a, b) => b[1].total - a[1].total);
+function PlatformResults({ byPlatform }) {
+  const rows = Object.entries(byPlatform)
+    .map(([key, counts]) => ({ key, counts, label: platformLabel(key), posted: counts.success || 0, failed: counts.failed || 0 }))
+    .sort((a, b) => b.failed - a.failed || b.counts.total - a.counts.total);
   return (
-    <ChartCard animate title="Platforms" sub={totals(summary)}>
-      <ul className={LIST}>
-        {rows.map(([platform, { total, success, failed, skipped, draft, scheduled }]) => (
-          <li key={platform}>
-            <div className="mb-1 flex justify-between gap-3 text-14">
-              <SourceLabel kind={platform}>{platformLabel(platform)}</SourceLabel>
-              <span className="u-nums text-ink-secondary">{total}</span>
-            </div>
-            <SplitBar
-              parts={[
-                { label: "Posted", amount: success, color: CHART_PRIMARY },
-                { label: "Failed", amount: failed, color: CHART_ALERT },
-                { label: "Scheduled", amount: scheduled, color: CHART_WAITING },
-                { label: "Draft", amount: draft, color: "var(--border-strong)" },
-                { label: "Skipped", amount: skipped, color: CHART_PRIOR },
-              ].filter(({ amount }) => amount > 0)}
-            />
-          </li>
-        ))}
-      </ul>
-    </ChartCard>
+    <Exhibit label="Social posts" headline={socialHeadline(rows)}>
+      <BarRows
+        rows={rows.map(({ key, counts, label, posted, failed }) => ({
+          key,
+          label: <SourceLabel kind={key}>{label}</SourceLabel>,
+          value: outcomes(counts),
+          parts: [
+            { key: "posted", amount: posted, color: TONE.main },
+            { key: "failed", amount: failed, color: TONE.bad },
+            { key: "other", amount: (counts.scheduled || 0) + (counts.draft || 0) + (counts.skipped || 0), color: TONE.soft },
+          ],
+        }))}
+      />
+    </Exhibit>
   );
 }
 
@@ -102,7 +102,7 @@ function ChannelWeeks({ channel, weeks }) {
 
 function WeeklyPosts({ weeks }) {
   return (
-    <ChartCard animate title="Posts each week" sub="Sent from the portal in the last 12 weeks">
+    <ChartCard animate title="Posts each week">
       <WeeklyLine weeks={weeks} />
       <div className="mb-4 mt-2 flex justify-between text-14 text-ink-secondary">
         <span>{weekLabel(weeks[0].week)}</span>
@@ -128,7 +128,7 @@ function PostRanking({ posts, measured }) {
   const ranked = measured > 0;
   const best = Math.max(1, ...posts.map(({ engagement }) => engagement?.score || 0));
   return (
-    <ChartCard animate title={ranked ? "Top posts" : "Recent posts"} sub={ranked ? `${counted(measured, "post")} with data. A like scores 1, a comment 3, a share 5.` : "No likes or comments collected yet"}>
+    <ChartCard animate title={ranked ? "Top posts" : "Recent posts"}>
       <ul className={LIST}>
         {posts.map(({ id, title, publishedAt, engagement }) => {
           const label = title || "Untitled";
@@ -156,7 +156,7 @@ function Charts({ data }) {
   const { byPlatform = {}, weeklyPosts = [], summary = {}, topPosts = [] } = data;
   return (
     <>
-      {Object.keys(byPlatform).length > 0 && <PlatformResults byPlatform={byPlatform} summary={summary} />}
+      {Object.keys(byPlatform).length > 0 && <PlatformResults byPlatform={byPlatform} />}
       {weeklyPosts.length > 0 && <WeeklyPosts weeks={weeklyPosts} />}
       {topPosts.length > 0 && <PostRanking posts={topPosts} measured={summary.engagementSyncedPosts || 0} />}
       <YouTubeShortsCard />

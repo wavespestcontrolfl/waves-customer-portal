@@ -2391,6 +2391,17 @@ function LawnStatusCard({ data, mode, layout, compact = false }) {
   return <ServiceStatusCard data={props.data} mode={mode} resultOverride={props.override} compact={compact} />;
 }
 
+// "Quarterly Pest Control Service" → "Quarterly Pest Control" so the headline never reads "... Service service is
+// complete". Two visits on one report ("A Service and B Service") read "your A and B services are complete".
+export function serviceHeadline(heading, serviceLabel) {
+  const label = String(serviceLabel || '').replace(/\s+service$/i, '').trim();
+  if (!label) return heading;
+  const text = String(heading || '');
+  return / service and /i.test(label)
+    ? text.replace(/^your service is\b/, `your ${label.replace(/ service and /gi, ' and ')} services are`)
+    : text.replace(/^your service\b/, `your ${label} service`);
+}
+
 // compact (the lawn layout's status card). The headline names the lawn service plainly, the technician line steps aside
 // when the technician's note prints right below.
 function ServiceStatusCard({ data, mode, resultOverride = null, compact = false }) {
@@ -2400,12 +2411,7 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
   const smartStatus = smartStatusSummary(data, mode, nowMs);
   const firstName = greetingFirstName(data);
   const serviceLabel = serviceDisplayName(data);
-  // "Quarterly Pest Control Service" → "Quarterly Pest Control" so the
-  // headline never reads "... Service service is complete".
-  const headlineServiceLabel = compact ? 'lawn care' : String(serviceLabel || '').replace(/\s+service$/i, '').trim();
-  const headline = headlineServiceLabel
-    ? String(smartStatus.heading || '').replace(/^your service\b/, `your ${headlineServiceLabel} service`)
-    : smartStatus.heading;
+  const headline = serviceHeadline(smartStatus.heading, compact ? 'lawn care' : serviceLabel);
   const serviceDateTime = serviceReportDateTimeLabel(data);
   // Left out when the plan card already lists that visit (owner 2026-10-22:
   // the next service is named once on the report).

@@ -483,7 +483,7 @@ router.get('/diagnose', requireAdmin, async (req, res, next) => {
     }
 
     // 5. notification_preferences — rows with bell/push disabled silently suppress.
-    // Exclude 'category:*' bell-policy keys written by PushSettingsV2 (which default
+    // Exclude 'category:*' bell-policy keys the settings page writes (which default
     // bell_enabled=false for opt-in bell categories and are not trigger mute rows).
     try {
       const prefs = await db('notification_preferences').where({ admin_user_id: userId });

@@ -6387,7 +6387,7 @@ async function loadProjectCompletionContextByServiceId(services) {
       // two bait station forms (a trap check keeps the full form) and never a
       // combined visit. The client also needs the map known on
       // (pest-fast-complete.js isTypedReportEligible).
-      stationFastCompleteEnabled: require('../services/visit-station-facts').stationFastCompleteEnabled(completionProfile),
+      stationFastCompleteEnabled: require('../services/visit-station-facts').stationFastCompleteEnabled(completionProfile), finishWithPestEnabled: require('../services/finished-together').finishWithPestOffered(completionProfile),
       // Every tech opens the one-screen lawn re-service sheet (instead of the
       // typed Dispatch form); constant true for pre-deploy client tabs.
       lawnReserviceFastCompleteEnabled: true,
@@ -7908,7 +7908,7 @@ router.get('/', async (req, res, next) => {
         typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
         typedReportFlowEnabled: projectCompletionContext.typedReportFlowEnabled === true, boraCareFastCompleteEnabled: projectCompletionContext.boraCareFastCompleteEnabled === true,
         // GATE_STATION_FAST_COMPLETE — see loadProjectCompletionContextByServiceId.
-        stationFastCompleteEnabled: projectCompletionContext.stationFastCompleteEnabled === true,
+        stationFastCompleteEnabled: projectCompletionContext.stationFastCompleteEnabled === true, finishWithPestEnabled: projectCompletionContext.finishWithPestEnabled === true,
         // A resolver OUTAGE must reach the client's omit-the-field guard
         // (Codex #3178 r34 P2, mirroring the dispatch feed) — without it a
         // hidden credit toggle falls through to a fabricated default
@@ -8552,7 +8552,7 @@ router.get('/week', async (req, res, next) => {
           laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
           typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
           typedReportFlowEnabled: projectCompletionContext.typedReportFlowEnabled === true, boraCareFastCompleteEnabled: projectCompletionContext.boraCareFastCompleteEnabled === true,
-          stationFastCompleteEnabled: projectCompletionContext.stationFastCompleteEnabled === true,
+          stationFastCompleteEnabled: projectCompletionContext.stationFastCompleteEnabled === true, finishWithPestEnabled: projectCompletionContext.finishWithPestEnabled === true,
           // Resolver-outage marker — same contract as the day view (r34 P2).
           completionProfileLookupFailed: projectCompletionContext.completionProfileLookupFailed === true,
           findingsSchema: projectCompletionContext.findingsSchema || null,

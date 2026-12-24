@@ -39,7 +39,7 @@ function errTag(err) {
  * The card row carries a unique dedupe_key, so a re-run never doubles it.
  * Returns true when something was delivered.
  */
-async function sendStaffNotice(tech, { type, dedupeKey, headline, message, payload = {}, expiresAt }) {
+async function sendStaffNotice(tech, { type, dedupeKey, headline, message, payload = {}, expiresAt, techAlert }) {
   if (tech.phone && TwilioService.isKnownOwnerPhone(tech.phone)) {
     const cell = usableCell(tech) || usableCell({ id: tech.id, phone: process.env.ADAM_PHONE });
     if (!cell) return false;
@@ -67,6 +67,7 @@ async function sendStaffNotice(tech, { type, dedupeKey, headline, message, paylo
       tag: dedupeKey,
       alertRef: require('./shown-alerts').alertRef('card', inserted[0].id),
       expiresAt,
+      techAlert,
     });
   } catch (err) {
     logger.warn(`[time-tracking-cron] push failed for ${tech.id} (card already written): ${errTag(err)}`);
@@ -78,10 +79,13 @@ async function sendStaffNotice(tech, { type, dedupeKey, headline, message, paylo
 async function remindToClockOut(shift, hoursIn) {
   if (hoursIn < 8) return;
   try {
+    // The evening open-visits card already said it: one card, not two (owner 2026-12-24).
+    if (await require('./tech-open-visit-nudge').toldToClockOut(shift.technician_id, etDateString(new Date()))) return;
     const delivered = await sendStaffNotice(
       { id: shift.technician_id, name: shift.tech_name, phone: shift.tech_phone },
       {
         type: REMINDER_CARD_TYPE,
+        techAlert: 'tech_evening',
         dedupeKey: `${REMINDER_CARD_TYPE}:${shift.technician_id}:${etDateString(new Date())}`,
         headline: 'Clock out when you are done',
         // The card drops the sentence that is its headline (TechNoticeCards.jsx); the owner's text has no headline.
@@ -165,6 +169,7 @@ async function sendClockNotices(now = new Date()) {
       headline: tech.applied_action === 'clocked_in' ? `The truck clocked you in at ${at}` : `Your clock-in is now ${at}`,
       message: 'The time comes from the truck. Tell the office if it is wrong.',
       payload: { kind: 'truck_start' },
+      techAlert: 'tech_truck_clock',
       expiresAt,
     });
   }
@@ -179,6 +184,7 @@ async function sendClockNotices(now = new Date()) {
       headline: 'You are not clocked in',
       message: 'Tap Clock in to start your shift.',
       payload: { kind: 'not_clocked_in' },
+      techAlert: 'tech_clock_in',
       expiresAt,
     });
   }
@@ -388,7 +394,7 @@ function initTimeTrackingCrons() {
               await sendStaffNotice(
                 { id: shift.technician_id, name: shift.tech_name, phone: shift.tech_phone },
                 {
-                  type: AUTO_CLOSE_CARD_TYPE,
+                  type: AUTO_CLOSE_CARD_TYPE, techAlert: 'tech_evening',
                   dedupeKey: `${AUTO_CLOSE_CARD_TYPE}:${shift.id}`,
                   headline: 'Your shift was closed automatically',
                   message,
