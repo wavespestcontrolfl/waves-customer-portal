@@ -385,9 +385,9 @@ suite('the glasses pass and the money of a long answer', () => {
       await inWallet(async () => {
         await spent(24);
         expect(recordToolOutcome(breaker, await drafted())).toBe('refusal');
+        expect(breaker.recordFailure).not.toHaveBeenCalled();
+        expect(recordToolOutcome(breaker, { error: 'connect ETIMEDOUT' })).toBe('failure'); // the next tool, really broken
       });
-      expect(breaker.recordFailure).not.toHaveBeenCalled();
-      Wallet.within({ state: 'open' }, () => expect(recordToolOutcome(breaker, { error: 'really broken' })).toBe('failure'));
       expect(recordToolOutcome(breaker, { failed: true })).toBe('failure'); // as the route does for a tool that threw
     });
 

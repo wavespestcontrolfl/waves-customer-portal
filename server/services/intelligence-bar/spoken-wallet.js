@@ -19,10 +19,18 @@ const within = (wallet, work) => store.run(wallet, work);
 // Its state is none, 'opening', 'open', then 'closed'; only 'open' pays.
 const current = () => store.getStore() || null;
 // Nothing was sent, so no cost row is written either (`notSent`): one with no usage would switch off its lane's spike check for a week.
-// A tool may catch it and answer with a plain error: `saidNo` tells recordToolOutcome() (outcomes.js) that the tool is not broken.
+// A tool may catch it and answer with a plain error: takeNo() tells recordToolOutcome() (outcomes.js) that this tool is not broken.
 function unpaid(why, code = 'SPOKEN_CALL_UNPAID') {
   if (current()) current().saidNo = true;
   return Object.assign(new Error(why), { code, notSent: true });
+}
+
+/** True when a call was refused since this was last asked: one refusal excuses one tool. */
+function takeNo() {
+  const wallet = current();
+  const saidNo = Boolean(wallet?.saidNo);
+  if (saidNo) wallet.saidNo = false;
+  return saidNo;
 }
 
 /** What a web search reads is billed too, and nobody knows it before: such a call is for the phone. */
@@ -41,4 +49,4 @@ function beforeCall(route, payload) {
   wallet.left -= cost; // a wallet that ended before it opened has no `left`, and pays for nothing
 }
 
-module.exports = { PAID_AHEAD_USD, within, current, beforeCall, searchesWeb, unpaid };
+module.exports = { PAID_AHEAD_USD, within, current, beforeCall, searchesWeb, unpaid, takeNo };

@@ -47,7 +47,7 @@ function isPolicyRefusal(result) {
 function recordToolOutcome(breaker, result) {
   if (isPolicyRefusal(result)) return 'refusal';
   if (isToolFailure(result)) {
-    if (SpokenWallet.current()?.saidNo) return 'refusal'; // a long answer from the glasses ran out of money
+    if (SpokenWallet.takeNo()) return 'refusal'; // a long answer from the glasses ran out of money
     breaker.recordFailure();
     return 'failure';
   }
