@@ -112,6 +112,10 @@ router.get('/', async (req, res) => {
   }
 });
 
+// The merge refusals a person can act on: answered 409, not 500.
+const CONFLICT_CODES = new Set(['inactive_primary_property_conflict', 'duplicate_series_conflict', 'billing_delivery_channels_conflict',
+  'running_automation_conflict']);
+
 async function handleMerge(req, res, { linkAsProperty }) {
   const { winnerId, loserId } = req.body || {};
   if (!UUID_RE.test(String(winnerId)) || !UUID_RE.test(String(loserId))) {
@@ -229,10 +233,7 @@ async function handleMerge(req, res, { linkAsProperty }) {
       const status = /\(dismissals_unreadable\)/.test(err.message) ? 503 : 409;
       return res.status(status).json({ error: err.message });
     }
-    const conflict = err.mergeConflictCode === 'inactive_primary_property_conflict'
-      || err.mergeConflictCode === 'duplicate_series_conflict'
-      || err.mergeConflictCode === 'running_automation_conflict'
-      || err.mergeConflictCode === 'billing_delivery_channels_conflict'
+    const conflict = CONFLICT_CODES.has(err.mergeConflictCode)
       || /Stripe profile|third-party payers|billing modes|per-application fees|multi-property account|not found|deleted customer|refresh the queue|recurring series/.test(err.message);
     res.status(conflict ? 409 : 500).json({ error: err.message });
   }
