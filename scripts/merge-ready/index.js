@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
 const config = require('./config');
 const { decide } = require('./decide');
+const { byCodex, latest } = require('./review');
 
 const REPO = process.env.GITHUB_REPOSITORY || 'wavespestcontrolfl/waves-customer-portal';
 const AUTHOR = 'author{__typename login}';
@@ -56,9 +57,16 @@ function openGit(pr) {
   return git;
 }
 
+/** When something last happened that starts this PR's own check (the triggers in merge-ready.yml). */
+function lastEvent(pr, runs) {
+  const comments = pr.comments.nodes.filter((c) => byCodex(c) || c.body.startsWith('/ready'));
+  return latest([...runs.map((r) => r.updated_at), ...comments.map((c) => c.lastEditedAt || c.createdAt)]);
+}
+
 function check(number, finished) {
   const pr = fetchPr(number);
-  return { pr, answer: decide({ pr, runs: fetchRuns(pr.headRefOid, finished), git: openGit(pr) }) };
+  const runs = fetchRuns(pr.headRefOid, finished);
+  return { pr, answer: { ...decide({ pr, runs, git: openGit(pr) }), lastEvent: lastEvent(pr, runs) } };
 }
 
 function post(sha, { state, description }) {
@@ -105,20 +113,26 @@ function unstamped(main) {
   return new Set(waiting.map((p) => p.headRefOid));
 }
 
+/** The newest stamp on this commit that is not a pass. */
+const lastNo = (sha) => api(`repos/${REPO}/commits/${sha}/statuses?per_page=100`)
+  .find((s) => s.context === config.statusContext && s.state !== 'success');
+
 /**
  * On a full night a PR's own check waits 45 minutes for a machine, while some PR's check runs every minute. So each
- * check also stamps the other PRs that are ready. It posts only a pass, then looks again: that PR's own check can say
- * no in the same moment, and the last word must never be the older answer.
+ * check also stamps the other PRs that are ready, in place of a check that still waits. A "no" newer than the last
+ * event is that PR's own answer: it stands, because it can know of a test run the list does not show yet. When it
+ * comes in the same moment as this pass, it is put back.
  */
 function stampOthers(event, ownSha) {
   for (const sha of unstamped(event.repository.default_branch)) {
     if (sha === ownSha) continue;
-    const commit = subject({ ...event, workflow_run: { head_sha: sha } });
-    const answer = answerOn(commit);
+    const answer = answerOn(subject({ ...event, workflow_run: { head_sha: sha } }));
     if (answer?.state !== 'success') continue;
+    const before = lastNo(sha);
+    if (before?.created_at >= answer.lastEvent) continue;
     post(sha, answer);
-    const again = answerOn(commit);
-    if (again && again.state !== 'success') post(sha, again);
+    const after = lastNo(sha);
+    if (after && after.id !== before?.id) post(sha, after);
   }
 }
 
