@@ -1,5 +1,7 @@
 // The feet a technician taps on the close-out are saved on the visit's own home, once, with the size before (real Postgres, rolled back).
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+// CI's DB-gated step selects suites by this exact line (.github/workflows/tests.yml).
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 
 describeDb('saving the feet around a home (real PG)', () => {
   let db; let saveHomeFeet;
