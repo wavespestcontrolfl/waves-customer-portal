@@ -5,32 +5,33 @@
 import React from 'react';
 import { CertificateOfCompliance, StickerBlank, TermiteNoticeSticker, stickerDate } from '../../pages/ProjectReportViewPage';
 import { CUSTOMER_SURFACE } from '../../theme-customer';
-import { WAVES_ADDRESS_LINE, WAVES_FDACS_LICENSE_NUMBER } from '../../constants/business';
+import { COLORS } from '../../theme-brand';
+import { WAVES_ADDRESS_LINE, WAVES_FDACS_LICENSE_NUMBER, WAVES_SUPPORT_PHONE_DISPLAY } from '../../constants/business';
 import { Button, Sheet, SheetBody, SheetHeader, UiSurface } from '../ui';
 
-// Paper: the same in dark mode.
+// Paper: the same in dark mode. White on the van blue is readable only in large bold type, so the small print is below.
 const { surface, text: navy, softBorder } = CUSTOMER_SURFACE;
 const PAPER = { background: surface, color: navy, borderColor: softBorder };
-const BAR = { background: navy, color: surface };
+const BAR = { background: COLORS.wavesBlue, color: surface };
 
-// Section 482.226, F.S.: the inspection notice posted at the home. It says inspected, never treated.
+// Section 482.226(4), F.S.: the notice posted after an inspection carries the licensee's name and address and the date.
+// It is a different notice from the treatment sticker (WV-001), so it says inspected, never treated.
 function WdoInspectionNotice({ findings, inspector, date }) {
   return (
     <div data-testid="wdo-inspection-notice" className="overflow-hidden rounded-[16px] border border-solid" style={PAPER}>
-      <div className="p-5" style={BAR}>
-        <p className="m-0 font-semibold">Waves Pest Control, LLC</p>
-        <p className="m-0 mt-1 text-22 font-medium">Notice of WDO Inspection</p>
-        <p className="m-0 mt-2">FDACS Lic. {WAVES_FDACS_LICENSE_NUMBER}</p>
+      <div className="flex items-center justify-between gap-4 p-5" style={BAR}>
+        <p className="m-0 text-22 font-bold leading-tight">Notice of WDO Inspection</p>
+        <img src="/waves-logo.png" alt="Waves" className="h-14 shrink-0" />
       </div>
       <div className="grid gap-5 p-5">
         <StickerBlank label="Date of WDO inspection" value={date} />
         <StickerBlank label="Inspector" value={inspector} />
-        <StickerBlank label="Property" value={findings.property_address} />
-        <StickerBlank label="Posted at" value={findings.notice_location} />
+        <StickerBlank label="Property address" value={findings.property_address} />
         <p className="m-0">This property was inspected for wood-destroying organisms. This notice is not a record of treatment.</p>
-        <p className="m-0 font-semibold">Only the property owner may remove this notice.</p>
+        <p className="m-0 font-semibold">Florida law (s. 482.226, F.S.): only the property owner may remove this notice.</p>
+        <p className="m-0"><strong>Waves Pest Control, LLC</strong><br />{WAVES_ADDRESS_LINE}<br />FDACS Lic. {WAVES_FDACS_LICENSE_NUMBER}</p>
       </div>
-      <div className="p-5" style={BAR}>{WAVES_ADDRESS_LINE}</div>
+      <div className="p-4 text-center text-22 font-bold" style={BAR}>{WAVES_SUPPORT_PHONE_DISPLAY}</div>
     </div>
   );
 }
