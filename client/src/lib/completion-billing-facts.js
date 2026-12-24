@@ -26,12 +26,13 @@ export function completionBillingFacts(row) {
 
 /**
  * Everything the Fast Complete Wrap-up reads of a schedule row beyond the sheet's own routing: the
- * billing facts, the customer (for the next visit) and the Time on-site clock's check-in time.
+ * billing facts, the customer (for the next visit) and their phone (the contact row) and the Time on-site clock's check-in time.
  */
 export function wrapUpSheetFields(row) {
   return {
     ...completionBillingFacts(row),
     customerId: row.customerId || row.customer_id || null,
+    customerPhone: row.customerPhone || row.customer_phone || '',
     onSiteAt: onSiteTimeOf(row) || null,
   };
 }

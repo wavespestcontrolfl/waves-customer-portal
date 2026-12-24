@@ -312,3 +312,25 @@ describe('GET /api/tech/knowledge/species-photos/:id', () => {
     });
   });
 });
+
+describe('GET /api/tech/knowledge/species/:slug', () => {
+  const get = (base, slug, role = 'technician') => fetch(`${base}/api/tech/knowledge/species/${slug}`, { headers: { 'x-role': role } });
+
+  test('gives staff one approved entry, as the list shows it, with its look-alikes', async () => {
+    await withServer(async (base) => {
+      const { entry } = await (await get(base, 'chinch-bug')).json();
+      const list = await (await fetch(`${base}/api/tech/knowledge/reference?section=species`)).json();
+      const { lookAlikes, ...same } = entry;
+      expect(same).toEqual(list.species.find((item) => item.id === 'chinch-bug'));
+      expect(lookAlikes).toEqual([expect.objectContaining({ id: 'big-eyed-bug' })]);
+    });
+  });
+
+  test('refuses a signed-out request, a draft and an unknown entry', async () => {
+    await withServer(async (base) => {
+      expect((await get(base, 'chinch-bug', 'signed-out')).status).toBe(401);
+      expect((await get(base, 'laurel-wilt')).status).toBe(404);
+      expect((await get(base, 'nope')).status).toBe(404);
+    });
+  });
+});

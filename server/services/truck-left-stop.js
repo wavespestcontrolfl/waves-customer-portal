@@ -167,4 +167,4 @@ async function askAboutLeftStops({ now = Date.now() } = {}) {
   }
 }
 
-module.exports = { noteTruckPosition, askAboutLeftStops };
+module.exports = { TYPE, LEFT_M, loadVisit, noteTruckPosition, askAboutLeftStops };

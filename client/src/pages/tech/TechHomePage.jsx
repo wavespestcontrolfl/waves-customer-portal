@@ -78,8 +78,7 @@ import {
 } from '../../lib/dispatchCompletionRouting';
 import { lawnSheetService } from './lawnSheetService';
 import { carriesAreaAddOnWork } from '../../lib/areaAddOns';
-import { onSiteTimeOf } from '../../lib/on-site-time';
-import { completionBillingFacts, wrapUpSheetFields } from '../../lib/completion-billing-facts';
+import { wrapUpSheetFields } from '../../lib/completion-billing-facts';
 import { accessSheetFields } from '../../lib/schedule-access';
 import ConsultationOutcomeSheet from '../../components/ConsultationOutcomeSheet';
 import MobilePaymentSheet from '../../components/schedule/MobilePaymentSheet';
@@ -1570,9 +1569,7 @@ export default function TechHomePage({ section = 'today' }) {
             address: shortAddress(treeShrubFastService.address) || treeShrubFastService.address || '',
             timeLabel: serviceWindowLabel(treeShrubFastService) || '',
             // The Wrap-up: the customer for the next visit, the Time on-site clock, and the billing keys.
-            customerId: treeShrubFastService.customerId || treeShrubFastService.customer_id || null,
-            onSiteAt: onSiteTimeOf(treeShrubFastService) || null,
-            ...completionBillingFacts(treeShrubFastService),
+            ...wrapUpSheetFields(treeShrubFastService),
             // The stop's gate and access codes for the sheet header.
             ...accessSheetFields(treeShrubFastService),
             ...drivewayBridge.fieldsFor(treeShrubFastService),
