@@ -139,7 +139,7 @@ const WORDS = {
       lines: [price && sentence(price.label), notice],
       warnings: [busy && (other ? `${[other.customer, other.service, other.window].filter(Boolean).join(', ')} is already booked at this time. Both stay on the calendar.` : 'Another visit is already booked at this time. Both stay on the calendar.')],
       button: busy ? 'Book anyway' : 'Book visit',
-      done: 'The visit is booked.', not_done: 'Not booked.', says: ['undo', busy && 'overlap', notice && 'contact', price && 'price'],
+      done: 'The visit is booked.', not_done: 'Not booked.', says: ['undo', busy && 'overlap', notice && 'contact', 'price'],
     };
   },
   cancel_appointment({ preview, contract }) {
