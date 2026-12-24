@@ -1,0 +1,113 @@
+// An install visit's planned stations on the technician's sheet and through the completion's own station steps, against real
+// PostgreSQL (each test rolls back). Sends, charges and calls nothing.
+// CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const { randomUUID } = require('crypto');
+const { etDateString } = require('../utils/datetime-et');
+const StationPlan = require('../services/station-plan');
+const Facts = require('../services/visit-station-facts');
+const { buildStationMapCurrentContext } = require('../services/termite-stations');
+
+const ref = { lat: 27.44, lng: -82.46, zoom: 20, width: 640, height: 340, photo: 'manatee_2026_rgb' };
+const spot = (cx, over = {}) => ({ type: 'circle', cx, cy: 0.5, r: 0.035, ref: { ...ref, ...over } });
+const image = { center: { lat: 27.44, lng: -82.46 }, zoom: 20, width: 640, height: 340 };
+const profile = { findingsType: 'rodent_bait_station', companions: [] };
+
+postgres('the planned stations of an install visit (live Postgres)', () => {
+  let database;
+  let trx;
+  let customerId;
+  let visitId;
+  beforeAll(() => { database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL }); });
+  afterAll(async () => { if (database) await database.destroy(); });
+  beforeEach(async () => {
+    process.env.GATE_STATION_AI_PLACEMENT = 'true';
+    trx = await database.transaction();
+    const service = await trx('services').where({ service_key: 'rodent_bait_quarterly' }).first('id', 'name');
+    [{ id: customerId }] = await trx('customers').insert({ first_name: 'Sample', last_name: 'Customer', phone: '+19415550100' }).returning('id');
+    [{ id: visitId }] = await trx('scheduled_services').insert({ customer_id: customerId, scheduled_date: etDateString(new Date()), status: 'on_site', service_id: service.id, service_type: service.name }).returning('id');
+    await trx('station_placement_plans').insert({ scheduled_service_id: visitId, program: 'rodent', status: 'planned', spots: JSON.stringify([spot(0.3), spot(0.6)]) });
+  });
+  afterEach(async () => { delete process.env.GATE_STATION_AI_PLACEMENT; await trx.rollback(); });
+
+  const payload = (over = {}) => ({ available: true, stationsLoaded: true, stations: [], nextStationNumberByProgram: { termite: 1, rodent: 1, trapping: 1 }, image, ...over });
+  const mapped = (over) => StationPlan.planForMap(trx, { visitId, payload: payload(over) });
+  const record = async () => (await trx('service_records').insert({ customer_id: customerId, service_date: etDateString(new Date()), service_type: 'Rodent Bait Stations' }).returning('id'))[0].id;
+  const stations = () => trx('termite_stations').where({ customer_id: customerId }).orderBy('station_number');
+  const plan = () => trx('station_placement_plans').where({ scheduled_service_id: visitId }).first();
+  const entries = (...xs) => xs.map((cx) => ({ shape: spot(cx), status: 'ok' }));
+  // The two station steps of a completion, in its order.
+  const finish = async (sent, { visitOutcome = 'completed', seen = [] } = {}) => {
+    const body = { customerId, visitId, visitOutcome, profile, stationRosterSeen: seen, termiteStations: sent };
+    await Facts.assertStationRosterUnderLock(trx, body);
+    return Facts.writeSheetStationChecksInCompletion(trx, { ...body, serviceRecordId: await record() });
+  };
+
+  test('the map shows the plan on its county photo, and nothing is on record', async () => {
+    const map = await mapped();
+    expect(map.stationPlan).toMatchObject({ program: 'rodent', shapes: [{ cx: 0.3 }, { cx: 0.6 }] });
+    expect(map.stationPhoto).toMatchObject({ photo: 'manatee_2026_rgb', attributionText: 'Photo © Manatee County 2026 (3-inch)' });
+    const url = new URL(map.stationPhoto.url);
+    expect(url.searchParams.get('size')).toBe('1280,680');
+    const [x0, y0, x1, y1] = url.searchParams.get('bbox').split(',').map(Number);
+    expect((x1 - x0) / (y1 - y0)).toBeCloseTo(640 / 340, 2);
+    expect(await stations()).toEqual([]);
+  });
+
+  test('no plan is shown when the switch is off, the home ever had a station, or the visit moved to another home', async () => {
+    expect((await mapped({ nextStationNumberByProgram: { termite: 1, rodent: 4, trapping: 1 } })).stationPlan).toBeNull();
+    expect((await mapped({ image: { ...image, center: { lat: 27.5, lng: -82.46 } } })).stationPlan).toBeNull();
+    delete process.env.GATE_STATION_AI_PLACEMENT;
+    expect((await mapped()).stationPlan).toBeNull();
+  });
+
+  test('the technician\'s arrangement replaces the plan and keeps its photo', async () => {
+    expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.2, 0.4, 0.8) })).toBe(true);
+    expect((await plan()).spots.map((s) => [s.cx, s.ref.photo])).toEqual([[0.2, ref.photo], [0.4, ref.photo], [0.8, ref.photo]]);
+    expect(await stations()).toEqual([]);
+    await trx('station_placement_plans').update({ status: 'recorded' });
+    expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.2) })).toBe(false);
+  });
+
+  test('a completed visit records every planned station once, each with its check', async () => {
+    await finish(entries(0.3, 0.6));
+    expect((await stations()).map((s) => [s.station_number, s.program, s.is_active, s.geometry_image.cx])).toEqual([[1, 'rodent', true, 0.3], [2, 'rodent', true, 0.6]]);
+    expect(await trx('termite_station_checks').whereIn('station_id', (await stations()).map((s) => s.id))).toHaveLength(2);
+    expect((await plan()).status).toBe('recorded');
+    await expect(finish(entries(0.3, 0.6))).rejects.toMatchObject({ code: 'station_roster_changed' });
+  });
+
+  test('nothing is recorded for another outcome, a changed plan, a home that has stations, or a visit with no plan', async () => {
+    await expect(finish(entries(0.3, 0.6), { visitOutcome: 'inspection_only' })).rejects.toMatchObject({ code: 'station_checks_incomplete' });
+    await expect(finish(entries(0.3, 0.6), { visitOutcome: 'customer_declined' })).rejects.toMatchObject({ code: 'station_checks_incomplete' });
+    await expect(finish(entries(0.3))).rejects.toMatchObject({ code: 'station_roster_changed' });
+    await expect(finish(entries(0.3, 0.6), { seen: [randomUUID()] })).rejects.toMatchObject({ code: 'station_checks_incomplete' });
+    expect(await stations()).toEqual([]);
+    await trx('termite_stations').insert({ customer_id: customerId, program: 'rodent', station_number: 1, geometry_image: JSON.stringify(spot(0.1)) });
+    await expect(finish(entries(0.3, 0.6))).rejects.toMatchObject({ code: 'station_roster_changed' });
+    await trx('termite_stations').del();
+    await trx('station_placement_plans').del();
+    await expect(finish(entries(0.3, 0.6))).rejects.toMatchObject({ code: 'station_roster_changed' });
+    expect(await stations()).toEqual([]);
+  });
+
+  test('the report writer is told the stations were installed, never that they were checked', async () => {
+    const lines = () => Facts.stationChecksWriterLinesForVisit(trx, { scheduledServiceId: visitId, structuredFindings: { type: 'rodent_bait_station' }, stationChecks: [] });
+    expect((await lines()).completed).toMatch(/2 rodent bait stations installed on this visit/);
+    expect((await lines()).observed).toBe('');
+    await trx('station_placement_plans').del();
+    expect((await lines()).completed).toBe('');
+  });
+});
+
+test('a customer map shows the county photo only when the stations were placed on it', () => {
+  const satelliteMap = { available: true, live: { url: 'live.png' }, attributionText: 'Google' };
+  const context = (row) => buildStationMapCurrentContext({ stationRows: [{ id: 1, program: 'rodent', station_number: 1, is_active: true, geometry_image: row }], satelliteMap, imageContext: image, program: 'rodent' });
+  expect(context(spot(0.4))).toMatchObject({ available: true, attributionText: 'Photo © Manatee County 2026 (3-inch)' });
+  expect(context(spot(0.4)).image.url).toMatch(/^https:\/\/.*mymanatee/);
+  expect(context(spot(0.4, { photo: undefined }))).toMatchObject({ image: { url: 'live.png' }, attributionText: 'Google' });
+});

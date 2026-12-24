@@ -10,6 +10,11 @@ const NOT_LOADED = Object.freeze({ state: 'loading', ...NO_MAP });
 const FAILED = Object.freeze({ state: 'failed', ...NO_MAP });
 const circleOf = (station) => (station.geometryImage?.type === 'circle' ? station.geometryImage : null);
 
+// An install visit's stations as AI planned them (server/services/station-plan.js): shown and arranged like stations, but
+// none is on record until the visit is finished, so their ids are this sheet's own.
+const plannedStations = (res, program) => (res.stationPlan?.program === program ? res.stationPlan.shapes : [])
+  .map((shape, i) => ({ id: `plan-${i + 1}`, number: i + 1, label: null, shape, pinned: true, stale: false }));
+
 export function registryOf(res, program) {
   // An unavailable map, or a station query that failed, is not "no stations":
   // the full form fails closed on both, and so does the sheet.
@@ -25,10 +30,13 @@ export function registryOf(res, program) {
       stale: station.staleMark === true,
     }))
     .sort((a, b) => Number(a.number) - Number(b.number));
+  const planned = stations.length ? [] : plannedStations(res, program);
   return {
     state: 'ready',
-    stations,
-    image: res.image || null,
+    stations: planned.length ? planned : stations,
+    planned: planned.length > 0,
+    // The county photo the stations were placed on, cut to the same frame as the map's own picture.
+    image: res.image ? { ...res.image, ...res.stationPhoto } : null,
     nextNumber: Number(res.nextStationNumberByProgram?.[program]) || 1,
     cap: Number(res.stationCap) || NO_MAP.cap,
   };

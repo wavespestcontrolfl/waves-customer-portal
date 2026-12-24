@@ -714,6 +714,17 @@ function stationRowsOnVisitDay(stationRows, serviceDate, visitCompletedAt = null
   });
 }
 
+// The picture under a customer's station map: the live one, or the county photo when AI placed the stations on it
+// (station-plan.js countyMapPhoto), so each pin stays where it was planned.
+function mapPicture(satelliteMap, rows, imageContext) {
+  const { url, width = 640, height = 340 } = satelliteMap.live;
+  const shapes = rows.map((row) => {
+    try { return typeof row.geometry_image === 'string' ? JSON.parse(row.geometry_image) : row.geometry_image; } catch { return null; }
+  });
+  const county = require('./station-plan').countyMapPhoto(shapes, { ...imageContext, width, height });
+  return { image: { url: county?.url || url, width, height }, attributionText: county?.attributionText || satelliteMap.attributionText || '' };
+}
+
 /**
  * Customer-report context for the station map. Pure given its inputs —
  * report-data supplies the rows (ACTIVE AND RETIRED — visit scoping happens
@@ -869,12 +880,7 @@ function buildStationMapReportContext({
         setupCountVerified: typedTrapCount == null || typedTrapCount === summary.checked,
       }
       : {}),
-    image: {
-      url: satelliteMap.live.url,
-      width: satelliteMap.live.width || 640,
-      height: satelliteMap.live.height || 340,
-    },
-    attributionText: satelliteMap.attributionText || '',
+    ...mapPicture(satelliteMap, resolved, imageContext),
     stations: pins,
     summary,
   };
@@ -946,12 +952,7 @@ function buildStationMapCurrentContext({
   return {
     available: true,
     program: normalizedProgram,
-    image: {
-      url: satelliteMap.live.url,
-      width: satelliteMap.live.width || 640,
-      height: satelliteMap.live.height || 340,
-    },
-    attributionText: satelliteMap.attributionText || '',
+    ...mapPicture(satelliteMap, resolved, imageContext),
     stations: pins,
     summary,
   };

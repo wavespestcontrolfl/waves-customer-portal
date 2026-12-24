@@ -45,10 +45,10 @@ export default function StationMapEditor({ map, locked = false }) {
         />
       </Suspense>
       {map.error && <ActionFeedback error className="tech-visit-feedback">{map.error}</ActionFeedback>}
-      {map.retiring ? <RetireQuestion noun={pinNoun(map.program)} station={map.retiring} onAnswer={map.answerRetire} /> : (
+      {map.retiring ? <RetireQuestion noun={pinNoun(map.program)} station={map.retiring} onAnswer={map.answerRetire} /> : (!map.planned || map.count > 0) && (
         <div className="tech-station-map-actions">
           <Button type="button" variant="ghost" className="tech-visit-action" disabled={busy} onClick={map.cancel}>Cancel</Button>
-          <Button aria-label="Save map" type="button" className="tech-visit-action" loading={map.saving} disabled={busy || !map.count} onClick={map.save}>Save</Button>
+          <Button aria-label="Save map" type="button" className="tech-visit-action" loading={map.saving} disabled={busy || !map.canSave} onClick={map.save}>Save</Button>
         </div>
       )}
     </div>
