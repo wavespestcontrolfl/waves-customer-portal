@@ -232,7 +232,6 @@ describe("CallLogTabV2 voicemail view", () => {
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: "Nora Open" }));
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Call intelligence/ }));
     fireEvent.click(screen.getByRole("button", { name: "Wrong" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Save feedback" }));
     await waitFor(() => expect(saved).toHaveLength(1));

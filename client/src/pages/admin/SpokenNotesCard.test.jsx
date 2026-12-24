@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -76,11 +76,10 @@ describe("Calls tab row", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows the notes directly after the transcription block", async () => {
+  it("shows the notes in the opened call", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "(941) 555-0123" }));
     const card = await screen.findByTestId("spoken-notes-card");
-    const transcription = screen.getByText("Transcription", { exact: false }).closest("div.bg-zinc-50");
-    expect(transcription.nextElementSibling).toBe(card);
     expect(card).toHaveTextContent("Gate code is on the lockbox.");
   });
 });
