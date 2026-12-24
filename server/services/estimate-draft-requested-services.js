@@ -94,11 +94,6 @@ function applyServiceSubtypes(key, val, flags) {
     flags.otLawnType = 'PEST';
     return;
   }
-  // The cleanup sold with a dead rodent removal: lose it and a regenerated draft drops the sanitation price.
-  if (key === 'rodentdeadanimalsanitation' || val?.sanitation === 'light') {
-    flags.deadAnimalSanitation = true;
-    return;
-  }
   if (!val || typeof val !== 'object') return;
   if (key === 'onetimelawn') {
     const mapped = ONE_TIME_LAWN_TYPE_MAP[canonicalKey(val.treatmentType || val.type)];
@@ -123,6 +118,13 @@ function applyServiceSubtypes(key, val, flags) {
     const sev = GERMAN_SEVERITY_MAP[canonicalKey(val.severity)];
     if (sev) flags.germanRoachSeverity = sev;
   }
+}
+
+function markService(cb, key, val, flags) {
+  flags[cb] = true;
+  // The cleanup sold with a dead rodent removal: lose it and a regenerated draft drops the sanitation price.
+  if (key === 'rodentdeadanimalsanitation' || val?.sanitation === 'light') flags.deadAnimalSanitation = true;
+  applyServiceSubtypes(key, val, flags);
 }
 
 function applyPestInitialRoach(val, flags, { fromRequestMap = false } = {}) {
@@ -155,10 +157,7 @@ function collectFromServiceMap(obj, flags) {
       continue;
     }
     const cb = STRUCTURED_SERVICE_KEY_MAP[key];
-    if (cb) {
-      flags[cb] = true;
-      applyServiceSubtypes(key, val, flags);
-    }
+    if (cb) markService(cb, key, val, flags);
   }
 }
 
@@ -188,10 +187,7 @@ function collectFromLineArray(arr, flags) {
       continue;
     }
     const cb = STRUCTURED_SERVICE_KEY_MAP[key];
-    if (cb) {
-      flags[cb] = true;
-      applyServiceSubtypes(key, item, flags);
-    }
+    if (cb) markService(cb, key, item, flags);
   }
 }
 
