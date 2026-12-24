@@ -13,7 +13,8 @@ const {
 } = require('./invoice-check');
 const { quantityToOz } = require('./extract');
 const { SOURCE } = require('./keep-prices');
-const { newestByItem, READING_MAX_AGE_DAYS } = require('./price-watch');
+const { newestByItem } = require('./price-watch');
+const { isUnavailable } = require('./compare');
 
 const KEPT_MAX_AGE_DAYS = 45; // the check gets round to every product in about four weeks
 const LISTED_FOR_DAYS = 730; // a price list row this old still names the listing a newer SiteOne reading is of
@@ -53,12 +54,12 @@ async function loadKept(conn, now) {
 
 const isSameSize = (a, b) => a > 0 && b > 0 && Math.abs(a - b) <= b * 0.02;
 
-// A saved number can be another item's, or cover two sizes: the listing we read must name the row's own product, begin like
-// the row's own link, and be one container of its size.
+// A saved number can be another item's, or cover two sizes: the listing we read must be one container of the row's size,
+// and begin like the row's own link, or name its product when the row has no link.
 function isSameItem(row, { title, uom }, lookup) {
   const [ounces, link] = [ouncesIn(title), listingKey(row.vendor_product_url)];
   return isSameSize(ounces, quantityToOz(row.quantity)) && isOneContainer({ title, uom, ounces })
-    && productOf(title, lookup)?.id === row.product_id && (!link || link.slice(0, SAME_START) === itemKey(title).slice(0, SAME_START));
+    && (link ? link.slice(0, SAME_START) === itemKey(title).slice(0, SAME_START) : productOf(title, lookup)?.id === row.product_id);
 }
 
 // SiteOne's price as we last read it signed in, when that is newer than the saved one. One it no longer sells to us is left out.
@@ -77,11 +78,7 @@ async function loadAllPrices(conn, now) {
     loadPrices(conn, now, { maxAgeDays: LISTED_FOR_DAYS }), loadKept(conn, now), newestByItem(conn, 'account', etDateString(now)), loadMatchCatalog(conn), loadListingKeys(conn, now),
   ]);
   const lookup = { catalog, listingKeys, byId: new Map(catalog.products.map((product) => [product.id, product])) };
-  const oldest = etDateString(addETDays(now, -READING_MAX_AGE_DAYS));
-  const readingOf = (row) => {
-    const reading = String(row.vendor_name).toLowerCase() === 'siteone' ? readings.get(String(row.vendor_sku || '').trim()) : null;
-    return reading?.read_on >= oldest ? reading : null;
-  };
+  const readingOf = (row) => (String(row.vendor_name).toLowerCase() === 'siteone' ? readings.get(String(row.vendor_sku || '').trim()) : null);
   const isRecent = (row) => row && new Date(row.price_read_at) >= addETDays(now, -PRICE_MAX_AGE_DAYS);
   const prices = new Map([...saved].map(([id, rows]) => [id, rows.map((row) => withReading(row, readingOf(row), lookup)).filter(isRecent)]));
   for (const row of kept) prices.set(row.product_id, [...(prices.get(row.product_id) || []), row]);
@@ -111,8 +108,8 @@ function deliveredTotal({ price, perOz, perUnit, statedPackTotal }, { shipping, 
   const sticker = perOz ?? perUnit;
   return cents(rate != null && sticker > 0 ? price * (rate / sticker) : statedPackTotal + (shipping?.amount || 0));
 }
-// Without a rate the scorer works out no delivery: then only a cost the row states itself is known.
-const isDeliveryKnown = ({ row, price }, { shipping, rate }) => Boolean(shipping) || rate != null || row.shipping_cost != null || Number(row.landed_cost) > price;
+// Without a rate the scorer works out no delivery: then only a delivery cost the row states itself is known.
+const isDeliveryKnown = ({ row }, { shipping, rate }) => Boolean(shipping) || rate != null || row.shipping_cost != null;
 
 function offerOf(scored, { mode, advice, byId }) {
   const { row, price } = scored;
@@ -123,17 +120,18 @@ function offerOf(scored, { mode, advice, byId }) {
     branch: row.branch_name || null, seller: otherSeller(row), price: cents(price), delivered: deliveredTotal(scored, { shipping, rate }), deliveryKnown: isDeliveryKnown(scored, { shipping, rate }), pack: row.quantity || null,
     shipping: shipping ? { amount: cents(shipping.amount), estimated: shipping.basis === 'estimated' } : null,
     rate, per: mode === 'oz' ? 'oz' : 'each', url: row.vendor_product_url || null, checkedOn: etDateString(new Date(row.price_read_at)), readAt: new Date(row.price_read_at).getTime(), found: Boolean(row.kept),
+    soldOut: isUnavailable(row),
   };
 }
 
-// What one store asks for one size of one thing is the price read last: an older one is out of date, also when it was lower.
-// The same listing can be saved under the brand and under its generic.
+// What one store asks for one size of one thing is the price read last: an older one is out of date, also when it was lower or
+// the store has sold out since. The same listing can be saved under the brand and under its generic.
 function newestOfEach(offers) {
   const seen = new Set();
   return [...offers].sort((a, b) => b.readAt - a.readAt).filter((offer) => {
     const key = [offer.name, offer.action, offer.store, offer.seller, quantityToOz(offer.pack) ?? offer.pack].join('|');
     return !seen.has(key) && seen.add(key);
-  });
+  }).filter((offer) => !offer.soldOut);
 }
 
 const canWin = (offer) => offer.rate != null && !offer.shipping?.estimated && !offer.seller && offer.action === 'buy';

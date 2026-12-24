@@ -155,6 +155,27 @@ describeDb('finding a better price', () => {
     expect(offer(await find({ q: 'Zorvex SC' }), 50)).toMatchObject({ approvedOn: null, action: 'ask_match' });
   });
 
+  test('a store the later check found sold out is not shown at its earlier price, until it is in stock again', async () => {
+    await price(ids.brand, ids.store, 60);
+    await keep(ids.brand, ids.store, 60, { availability: 'out_of_stock' });
+    expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([86, 99]);
+    await knex('price_snapshots').update({ captured_at: new Date('2026-12-24T12:00:00Z') });
+    await keep(ids.brand, ids.store, 60);
+    expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([60, 86, 99]);
+  });
+
+  test('a reading from weeks ago still replaces an older price, and takes down every copy of the listing', async () => {
+    const url = 'https://www.siteone.com/en/70002-quillmark-sc-78-oz/p/2';
+    await knex('vendor_pricing').whereIn('product_id', [ids.brand, ids.generic]).del();
+    await price(ids.brand, ids.store, 99);
+    const saved = { vendor_sku: '70002', vendor_product_url: url, last_checked_at: new Date('2026-11-08T12:00:00Z') };
+    await price(ids.generic, ids.siteone, 80, saved);
+    await price(ids.brand, ids.siteone, 80, saved);
+    expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([80, 99]);
+    await saveReadings(new Map([['70002', { status: 'by_request', title: 'Quillmark SC 78 oz.', uom: 'EA' }]]), { conn: knex, now: new Date('2026-11-18T15:00:00Z') });
+    expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([99]);
+  });
+
   test('a listing SiteOne took down, read without a name, is not something to buy', async () => {
     await saveReadings(new Map([['70001', { status: 'missing' }]]), { conn: knex, now });
     expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([86]);
@@ -180,6 +201,8 @@ describeDb('finding a better price', () => {
     const found = await find({ q: 'Zorvex SC Plus' });
     expect(offer(found, 55)).toMatchObject({ delivered: 65, deliveryKnown: true });
     expect(offer(found, 50)).toMatchObject({ delivered: 50, deliveryKnown: false });
+    await price(ids.plus, ids.market, 45, { quantity: null, shipping_cost: null, landed_cost: 60 }); // a total with no delivery cost beside it
+    expect(offer(await find({ q: 'Zorvex SC Plus' }), 45)).toMatchObject({ delivered: 45, deliveryKnown: false });
     expect(found.result.best).toBeNull();
   });
 

@@ -66,9 +66,9 @@ d('keeping the prices of the weekly check', () => {
     expect(row.metadata.shipping).toBe('estimated');
   }));
 
-  test('sold out, no size and no page are not kept', () => seeded(async ({ other, run, kept }) => {
+  test('no size and no page are not kept; sold out is kept as sold out, and is not counted as a price', () => seeded(async ({ other, run, kept }) => {
     expect(await run([offer(other.id, { availability: 'out_of_stock' }), offer(other.id, { quantity: null }), offer(other.id, { source_url: null })])).toBe(0);
-    expect(await kept()).toEqual([]);
+    expect((await kept()).map((row) => [Number(row.price), row.availability_status, row.requires_approval])).toEqual([[50, 'out_of_stock', true]]);
   }));
 
   test('the check run again on Tuesday adds only what changed; the next Monday keeps the price again', () => seeded(async ({ other, run, kept }) => {
