@@ -101,8 +101,10 @@ import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
 import StopLookFor from "../../components/admin/StopLookFor";
+import StopDocuments from "../../components/admin/StopDocument";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
 import { shownTanks } from "../../lib/pest-tanks";
+import { pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
@@ -7412,7 +7414,6 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
       {pending && <span style={{ fontSize: 14, color: D.muted }}>Checking the amounts…</span>}
     </>
   );
-  const docLink = { ...D.action, flex: 1, boxSizing: "border-box", display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
   return (
     <Frame title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
       <div style={{ fontSize: 16, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
@@ -7432,12 +7433,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
         )}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
         {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
-        {(p.labelUrl || p.sdsUrl) && (
-          <div style={{ display: "flex", gap: 8 }}>
-            {p.labelUrl && <a href={p.labelUrl} target="_blank" rel="noreferrer" style={docLink}>Label</a>}
-            {p.sdsUrl && <a href={p.sdsUrl} target="_blank" rel="noreferrer" style={docLink}>Safety sheet</a>}
-          </div>
-        )}
+        <StopDocuments product={p} D={D} />
         {/* While a tick is re-read the order is sized for the old selection, so there is no order button; it comes
             back idle (any open confirmation gone) with the new quantity. */}
         {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} />}
@@ -14057,7 +14053,7 @@ export function CompletionPanel({
       return;
     }
     pestDefaultMixSeededRef.current = true;
-    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id)), taurusYearly)
+    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id, protocolCompletionDefaults?.pestBand)), taurusYearly)
       .filter(({ product }) => !protocolCompletionDefaultsRemovedIds.includes(String(product.id)))
       .map(({ product, totalAmount }) => ({
       // A regular pest visit's seeded rows start on their area (owner
@@ -14077,7 +14073,7 @@ export function CompletionPanel({
     if (!rows.length) return;
     pestDefaultMixSnapshotRef.current = JSON.stringify(rows);
     setSelectedProducts(rows);
-  }, [products, service, selectedProducts, isTypedFindings, isBedBugVisit, isRegularPestVisit, visitOutcome, protocolCompletionDefaultsRemovedIds, protocolCompletionDefaultsSettled, taurusYearly, protocolActionsLoaded, protocolActionError, noCardConfirmed]);
+  }, [products, service, selectedProducts, isTypedFindings, isBedBugVisit, isRegularPestVisit, visitOutcome, protocolCompletionDefaultsRemovedIds, protocolCompletionDefaultsSettled, protocolCompletionDefaults, taurusYearly, protocolActionsLoaded, protocolActionError, noCardConfirmed]);
   // Server-curated protocol/default-products prefill (owner ruling
   // 2026-09-26) for every non-lawn, non-pest program the server has a
   // curated product list for — cockroach today (Alpine WSG + Gentrol IGR +
@@ -19856,11 +19852,11 @@ export function CompletionPanel({
   );
   // Taurus SC's yearly label limit at this home, shown in both layouts. Warns only, never blocks the save.
   // Subterranean termite visits are governed by the separate termite label section, not the exterior perimeter pest cap.
-  const taurusNoteText = taurusYearlyNote(taurusYearly, selectedProducts, {
+  const mixNotes = [taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled,
     service,
-  });
+  }), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";
@@ -21308,7 +21304,7 @@ export function CompletionPanel({
             {/* Products applied */}
             <Field label="Products applied">
               {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-              {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
+              {mixNotes.map((text) => <p key={text} role="status" className="tech-brief-warning">{text}</p>)}
               {quickComplete ? (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {(products || []).slice(0, 8).map((p) => {
@@ -23715,7 +23711,7 @@ export function CompletionPanel({
           {/* Products Applied */}
           <label style={labelStyle}>Products Applied</label>
           {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-          {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
+          {mixNotes.map((text) => <p key={text} role="status" className="tech-brief-warning">{text}</p>)}
           {quickComplete ? (
             <div
               style={{

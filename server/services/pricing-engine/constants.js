@@ -718,6 +718,11 @@ const TREE_SHRUB = {
     light:     { label: 'Light', frequency: 4, monthlyFloor: r(22), hidden: true },
     standard:  { label: '6x applications/yr', frequency: 6, monthlyFloor: r(35) },
     enhanced:  { label: '9x applications/yr', frequency: 9, monthlyFloor: r(48) },
+    // 4 visits a year, sold by the office only (owner 2026-12-22). Its own key,
+    // not a revival of `light`: it carries the full product budget (no
+    // lightFactor). officeOnly: staff quoting accepts it, and every public,
+    // phone and AI surface keeps refusing it because it stays hidden.
+    four_x:    { label: '4x applications/yr', frequency: 4, monthlyFloor: r(22), hidden: true, officeOnly: true },
   },
   defaultTier: 'standard',
   recommendedTier: 'standard',

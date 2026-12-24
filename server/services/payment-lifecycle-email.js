@@ -1235,14 +1235,19 @@ async function sendRefundIssued({
   const method = await loadPaymentMethod(payment.payment_method_id);
   const effectiveCustomerId = customerId || payment.customer_id;
   const effectiveRefundId = refundId || payment.stripe_refund_id || `payment-${payment.id}`;
+  const amount = refundAmount || payment.refund_amount;
   const payload = {
-    refund_amount: money(refundAmount || payment.refund_amount),
+    refund_amount: money(amount),
     refund_date: displayDate(refundDate || payment.refunded_at || new Date()),
     refund_reason: displayReason(refundReason || payment.refund_reason, 'Account adjustment'),
     original_payment_date: displayDate(payment.payment_date),
     receipt_url: clean(payment.receipt_url),
   };
   assignMethodPayload(payload, method || paymentTenderSnapshot(payment));
+  // The text (GATE_REFUND_TEXT) is its own send: a failure there never stops the email.
+  await require('./refund-text').queueRefundText({
+    customerId: effectiveCustomerId, paymentId: payment.id, refundId: effectiveRefundId, amount, refundDate: payload.refund_date,
+  }).catch((err) => logger.error(`[payment-lifecycle-email] refund text not queued for payment ${payment.id}: ${err.code || err.name || 'error'}`));
   return sendLifecycleTemplate({
     customerId: effectiveCustomerId,
     templateKey: 'payment.refund_issued',

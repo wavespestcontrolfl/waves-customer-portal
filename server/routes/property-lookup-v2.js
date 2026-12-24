@@ -85,7 +85,7 @@ const {
     hasPartBuildingEvidence: shadowHasPartBuildingEvidence,
   },
 } = require('../services/estimator-engine/property-facts-shadow');
-const { isSellableTreeShrubTier } = require('../services/pricing-engine/retired-sale-catalog');
+const { isStaffTreeShrubTier } = require('../services/pricing-engine/retired-sale-catalog');
 const { normalizePropertyType: normalizePricingPropertyType } = require('../services/pricing-engine/commercial-helpers');
 const { hasStructuredCommercialAiSignal } = require('../services/property-lookup/commercial-ai-signal');
 const { lookupPalmCountIsTrustworthy, structuralFactIsRecordBacked, structuralTrustVerdicts } = require('../services/lookup-confidence');
@@ -5839,7 +5839,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     const enumInput = (value, fallback) => (isBlankInput(value) ? fallback
       : (typeof value === 'string' ? value.trim().toLowerCase() : value));
     const tsTier = enumInput(o.treeShrubTier, 'standard');
-    if (!isSellableTreeShrubTier(tsTier)) throw treeShrubInputError('Tree & Shrub program must be standard or enhanced.');
+    if (!isStaffTreeShrubTier(tsTier)) throw treeShrubInputError('Tree & Shrub program must be 6x, 9x or 4x.');
     const tsAccess = enumInput(o.treeShrubAccess, 'easy');
     if (!TREE_SHRUB_ACCESS.has(tsAccess)) throw treeShrubInputError('Tree & Shrub access must be easy, moderate, or difficult.');
     // Palms: the same resolution the property block uses below — the
@@ -6496,7 +6496,18 @@ async function resolveCalculateQualifyingEvidence(options = {}, resolver = null)
   };
 }
 
-router.post('/calculate-estimate', async (req, res) => {
+// The technician walk-up wrapper refuses the office-only 4x shrub program before it calls the handler below; this
+// refuses it for a technician who posts here directly.
+function refuseOfficeOnlyProgramForTechnician(req, res, next) {
+  try {
+    if (req.techRole !== 'admin') require('../services/pricing-engine/operator-price-adjustments').assertNoOfficeOnlyProgram(req.body);
+    return next();
+  } catch (err) {
+    return res.status(err.status || 403).json({ error: err.message, code: err.code });
+  }
+}
+
+router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (req, res) => {
   try {
     const { profile, selectedServices, options, lead, operatorSetupFeeWaiver, operatorFirstVisitDiscount } = req.body;
     if (!profile) return res.status(400).json({ error: 'Profile required' });

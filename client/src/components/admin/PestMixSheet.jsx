@@ -53,6 +53,7 @@ function TankStep({ title, tank, card, aside, above }) {
       <Row>
         {tank.rinseFirst && <div style={{ fontWeight: 500 }}>Rinse the tank or switch tanks.</div>}
         <div style={{ fontWeight: 500 }}>{fillText(tank.gallons)}</div>
+        {tank.note && <div style={MUTED}>{tank.note}</div>}
       </Row>
       {tank.products.map((row) => (
         <TankRow key={row.product} row={row} product={card.products.find((product) => !product.addOnKey && String(product.id) === String(row.productId))} protocol={card.protocol} gallons={tank.gallons} />
