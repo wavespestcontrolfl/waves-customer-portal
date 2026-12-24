@@ -159,7 +159,6 @@ function EstimatePanel({ view }) {
     <section className="tech-visit-choice-section" aria-label="Send an estimate">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Send an estimate</h3>
-        <span className="tech-visit-muted">Office reviews first</span>
       </div>
       <ChipGroup name="estimate services" options={availableServicesFor(view.fieldFindingContext)} selectedKey={selectedKey} onSelect={selectService} />
       <ChipGroup name="grass types" label="Grass type note (optional)" options={grassOptions} selectedKey={spotFlag.grassType || ''} onSelect={toggle('grassType')} />

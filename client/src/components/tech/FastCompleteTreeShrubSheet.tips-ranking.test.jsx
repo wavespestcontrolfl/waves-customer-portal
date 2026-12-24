@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Tree & Shrub Fast Complete: the tip picker lists no tip until the tech
-// searches (owner 2026-10-12, the way the blog post is found). A search reads
-// every tip, and a pick is always the tech's. Synthetic data only.
+// takes off the one picked for the service (owner 2026-12-24) and searches. A
+// search reads every tip. Synthetic data only.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -57,6 +57,7 @@ function makeRequest(context) {
     calls.push({ path, options });
     if (path.endsWith('/tree-shrub/fast-context')) return context;
     if (path.endsWith('/tech-tips')) return TIPS;
+    if (path.includes('/blog-posts')) return { available: true, posts: [] };
     if (path.endsWith('/complete')) return { success: true };
     return {};
   });
@@ -70,7 +71,8 @@ async function openSheet(context) {
   await screen.findByRole('button', { name: /^Chelated Iron Plus/ });
   const editTip = screen.queryByRole('button', { name: 'Edit Tip for the customer' });
   if (editTip) fireEvent.click(editTip);
-  await screen.findByLabelText('Search tips');
+  // The sheet opens with a tip for the service; taking it off brings the search.
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove tip' }));
   return request;
 }
 
@@ -88,6 +90,11 @@ describe('the tip picker lists tips only for a search', () => {
     expect(tipButtons()).toEqual(['Black film tip', 'Bloom tip', 'Cold tip', 'Fresh mulch weeds tip', 'Mulch tip', 'Water tip']);
   });
 
+  test('the blog post bar sits under the tips', async () => {
+    await openSheet(BASE_CONTEXT);
+    expect(await screen.findByLabelText('Search the Waves blog')).toBeTruthy();
+  });
+
   test('a search finds a tip by its label or keyword', async () => {
     await openSheet(BASE_CONTEXT);
     fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'cold' } });
@@ -100,7 +107,6 @@ describe('the tip picker lists tips only for a search', () => {
     const request = await openSheet(BASE_CONTEXT);
     fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'film' } });
     fireEvent.click(within(document.body).getByRole('button', { name: /^Black film tip/ }));
-    expect(screen.getByText('1 picked')).toBeTruthy();
     expect(tipButtons()).toEqual(['Black film tip']);
     expect(document.querySelector('.tech-visit-tip[aria-pressed="true"]').textContent).toMatch(/^Black film tip/);
     expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(false);

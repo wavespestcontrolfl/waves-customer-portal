@@ -35,6 +35,7 @@ afterEach(cleanup);
 const INSIDE_ITS_OWN_WAY = [
   "components/schedule/NoTreatmentOption.jsx",
   "components/tech/ProjectFindingFieldInput.jsx",
+  "components/tech/TapBar.jsx",
 ];
 // Still beside the box. Take a screen off this list when its mic moves inside; never add one.
 const STILL_BESIDE = [

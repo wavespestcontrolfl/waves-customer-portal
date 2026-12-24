@@ -70,6 +70,23 @@ export function CartRow({ photoUrl, name, url, note, error, children }) {
   );
 }
 
+// A product to load or buy (the Truck tab, and what the cart offers): its picture and facts, then its one action across the row.
+export function ProductRow({ photo, name, url, bar, note, error, children }) {
+  return (
+    <li className="product-row">
+      <div className="flex items-start gap-3">
+        <div className="w-16 shrink-0">{photo}</div>
+        <div className="min-w-0 flex-1">
+          <div className="product-row-name">{url ? <a href={url} target="_blank" rel="noopener noreferrer" className="order-cart-link no-underline">{name}</a> : name}</div>
+          {bar}
+          <div className={error ? 'text-alert-fg' : 'text-ink-secondary u-nums'} role={error ? 'alert' : undefined}>{error || note}</div>
+        </div>
+      </div>
+      <div className="product-row-action">{children}</div>
+    </li>
+  );
+}
+
 export const firstName = (name) => String(name || 'A tech').trim().split(/\s+/)[0];
 export const atBranch = (note, line) => (line.branch ? `${note}, ${line.branch}` : note);
 

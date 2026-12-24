@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import PPCDashboardPage from "./PPCDashboardPage";
 
@@ -87,7 +87,7 @@ it("keeps a paused campaign's 7-day spend in the totals and leaves its budget ou
   // $0.30 active + $20.00 paused spend, against the active campaign's $5 x 7 base budget.
   expect(await screen.findByText("$20.30")).toBeInTheDocument();
   expect(screen.getByText("of $35.00 base budget")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Show 1 paused" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Show paused" })).toBeInTheDocument();
   expect(screen.queryByText("Paused Search")).not.toBeInTheDocument();
 });
 
@@ -104,7 +104,7 @@ it("suppresses distorted CPL/CPA when an LSA campaign has performance_max_presen
       last30d: { spend: 300, conversionValue: 0, conversions: 15, cpa: null },
     }),
   ]);
-  expect(await screen.findByText("unavailable — LSA includes PMax")).toBeInTheDocument();
+  expect(await screen.findByText("unavailable: LSA includes PMax")).toBeInTheDocument();
   expect(screen.queryByText("$20.00")).not.toBeInTheDocument();
   expect(screen.queryByText("$--")).not.toBeInTheDocument();
 });
@@ -120,8 +120,8 @@ it("keeps 30-day service and city breakdowns collapsed by default with platform-
   expect(screen.queryByText("Pest Control")).not.toBeInTheDocument();
 
   fireEvent.click(toggle);
-  expect(screen.getByText("By service (30d)")).toBeInTheDocument();
-  expect(screen.getByText("By city (30d)")).toBeInTheDocument();
+  expect(screen.getByText("By service")).toBeInTheDocument();
+  expect(screen.getByText("By city")).toBeInTheDocument();
   expect(screen.getByText("Pest Control")).toBeInTheDocument();
   expect(screen.getByText("Lawn Care")).toBeInTheDocument();
   expect(screen.getByText("Bradenton")).toBeInTheDocument();
@@ -129,11 +129,12 @@ it("keeps 30-day service and city breakdowns collapsed by default with platform-
   expect(screen.getAllByText("$25.00")).toHaveLength(2);
   expect(screen.queryByText("$40.00")).not.toBeInTheDocument();
   expect(screen.getAllByText("Reported value").length).toBeGreaterThanOrEqual(4);
-  expect(screen.queryByText("Google value")).not.toBeInTheDocument();
+  // The two Google cards above say "Google value"; a breakdown row can be Meta, so it must not.
+  expect(within(toggle.closest('[data-qa="breakdowns-30d-card"]')).queryByText("Google value")).not.toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
 
-it("shows Base/Spent/Stop budget mode badges and decoded channel subtitle on Dashboard campaign rows", async () => {
+it("shows a badge only for the Spent and Stop budget modes, and the channel in plain words, on Dashboard campaign rows", async () => {
   mount([
     campaign({ id: 1, campaign_name: "Search A", budget_mode: "stop", campaign_type: "2", target_area: null }),
     campaign({ id: 2, campaign_name: "Search B", budget_mode: "spent", campaign_type: "OUTCOME_LEADS", target_area: "Venice" }),
@@ -141,8 +142,8 @@ it("shows Base/Spent/Stop budget mode badges and decoded channel subtitle on Das
   ]);
   expect(await screen.findByText("Stop")).toBeInTheDocument();
   expect(screen.getByText("Spent")).toBeInTheDocument();
-  expect(screen.getByText("Base")).toBeInTheDocument();
+  expect(screen.queryByText("Base")).not.toBeInTheDocument();
   expect(screen.getByText("Search")).toBeInTheDocument();
-  expect(screen.getByText("Venice · OUTCOME_LEADS")).toBeInTheDocument();
+  expect(screen.getByText("Venice · Leads")).toBeInTheDocument();
   expect(screen.getByText("Bradenton · Local Services")).toBeInTheDocument();
 });

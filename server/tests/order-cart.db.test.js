@@ -9,7 +9,7 @@ jest.mock('../models/db', () => new Proxy(function db() {}, {
   apply: (_target, _this, args) => mockTrx(...args),
   get: (_target, key) => mockTrx[key],
 }));
-const { buildOrderCart, currentCartSuggestions } = require('../services/procurement/order-cart');
+const { buildOrderCart, currentCartSuggestions, counterStoresFor } = require('../services/procurement/order-cart');
 
 const { etDateString } = require('../utils/datetime-et');
 
@@ -62,6 +62,13 @@ const SKIP = !process.env.DATABASE_URL;
     expect(lines.Unpriced).toMatchObject({ costCents: null, store: null, url: null, amountText: '7 oz', order: { request: null } });
   });
 
+  test('names a store to stop at only when it has a counter, never one that ships', async () => {
+    expect((await counterStoresFor([ids.Priced, ids.Unpriced])).size).toBe(0);
+    await mockTrx('vendors').where({ id: store }).update({ name: 'SiteOne Synthetic' });
+    expect([...await counterStoresFor([ids.Priced, ids.Unpriced])]).toEqual([[ids.Priced, { name: 'SiteOne Synthetic', website: expect.any(String) }]]);
+    await mockTrx('vendors').where({ id: store }).update({ name: 'Synthetic Store' });
+  });
+
   test('what else is low, empty first, with enough containers, and what is on the list already says so', async () => {
     const { low } = await currentCartSuggestions();
     expect(mine(low).Priced.order).toMatchObject({ onList: 'On the list', request: { count: 2 } });
@@ -69,6 +76,32 @@ const SKIP = !process.env.DATABASE_URL;
     expect(Object.keys(found)).toEqual(['Empty', 'Low']);
     expect(found.Empty).toMatchObject({ note: 'Out of stock', count: 3 });
     expect(found.Low).toMatchObject({ note: '1 oz left', count: 3, order: { orderSize: { key: 'pack:10:oz' } } });
+  });
+
+  test('a route with no lawn visit leaves an empty lawn product under running low, and the pest mix it uses under visits', async () => {
+    const technician = randomUUID();
+    const customer = randomUUID();
+    await mockTrx('technicians').insert({ id: technician, name: 'Sam Sample', email: `${randomUUID()}@example.invalid`, role: 'technician', active: true });
+    await mockTrx('customers').insert({ id: customer, first_name: 'Sample', last_name: 'Client', phone: '+12025550199', email: `${randomUUID()}@example.invalid` });
+    const { resolveHouseMix } = require('../services/procurement/pest-house-mix');
+    const catalog = await mockTrx('products_catalog').where('active', true).orderBy('category').orderBy('name').orderBy('id').select('id', 'name', 'inventory_unit');
+    const mixed = resolveHouseMix(catalog).matched.find((m) => m.entry.key === 'crosscheck_plus').product;
+    await mockTrx('products_catalog').where({ id: mixed.id }).update({ inventory_on_hand: 0, inventory_unit: 'fl_oz', container_size: '1 gal', updated_at: new Date() });
+    const types = ['Pest Control Re-Service', 'Quarterly Pest Control Service', 'Quarterly Pest Control Service', 'Rodent Trapping Service', 'Cockroach Treatment'];
+    await mockTrx('scheduled_services').insert(types.map((service_type) => ({ id: randomUUID(), service_type, scheduled_date: etDateString(), status: 'confirmed', technician_id: technician, customer_id: customer })));
+    await currentCartSuggestions();
+    await settled();
+    const { low } = await currentCartSuggestions();
+    expect(low.find((item) => item.productId === String(mixed.id))).toMatchObject({ forVisits: true, note: expect.stringMatching(/^Out of stock, booked visits need /) });
+    // Each says which services use it: CrossCheck by its protocols, a product no protocol names by neither.
+    expect(low.find((item) => item.productId === String(mixed.id)).services.protocol).toEqual(expect.arrayContaining(['pest control', 'cockroach', 'mosquito']));
+    expect(mine(low).Empty).toMatchObject({ forVisits: false, note: 'Out of stock', services: { protocol: [], recorded: [] } });
+    // Once it is recorded on a visit, it says which.
+    const record = randomUUID();
+    await mockTrx('service_records').insert({ id: record, customer_id: customer, technician_id: technician, service_date: etDateString(), service_type: 'Lawn Care Service' });
+    await mockTrx('service_products').insert({ service_record_id: record, product_id: ids.Empty, product_name: 'Synthetic Empty' });
+    const { servicesForProducts } = require('../services/product-services');
+    expect((await servicesForProducts([ids.Empty, randomUUID()], { conn: mockTrx }))).toEqual(new Map([[ids.Empty, { protocol: [], recorded: ['Lawn Care Service'] }]]));
   });
 
   test('a second read is served at once from the last list, a moved visit refreshes it, and orders stay live', async () => {
@@ -89,7 +122,7 @@ const SKIP = !process.env.DATABASE_URL;
 
   test('the spare container the weekly list plans is in the count, with or without a shortage', () => {
     const { planGroups } = require('../services/procurement/weekly-buy-list');
-    const { suggestedItems } = require('../services/procurement/order-cart');
+    const { suggestedItems, forVisits } = require('../services/procurement/order-cart');
     const week = (onHand) => planGroups({
       techs: new Map([['a', { name: 'Alex Sample' }]]),
       products: new Map([['p1', { id: 'p1', name: 'Synthetic Liquid', unit: 'fl_oz', onHand, onOrder: 0, hold: false, picked: null, pack: { pack: 128 }, countOrder: false, packLabel: '1 gal', price: 100, packCents: 10000, floorKey: 'crosscheck_plus', catalogRow: {}, pricingRows: [] }]]),
@@ -97,5 +130,21 @@ const SKIP = !process.env.DATABASE_URL;
     });
     expect(suggestedItems([...week(0).values()])[0]).toMatchObject({ packs: 2, buyQty: 256 });
     expect(suggestedItems([...week(100).values()])[0]).toMatchObject({ packs: 1, shortQty: 0, buyQty: 128 });
+    // Visits outrun an empty shelf; with 100 on hand only the spare is missing.
+    expect([0, 100].map((onHand) => forVisits(suggestedItems([...week(onHand).values()])[0]))).toEqual([true, false]);
+  });
+
+  test('two technicians sharing a product: a shortage for the second one\'s visits counts, with what all the visits need', () => {
+    const { planGroups } = require('../services/procurement/weekly-buy-list');
+    const { suggestedItems, forVisits, noteOf } = require('../services/procurement/order-cart');
+    const group = (firstAt) => ({ demand: new Map([['p1', { qty: 8, unit: 'fl_oz', reasons: new Set(['lawn_plan']) }]]), firstAt, unitProblems: new Set(), mixMissing: new Set(), extra: new Set(), lawnMismatch: new Set() });
+    const [item] = suggestedItems([...planGroups({
+      techs: new Map([['a', { name: 'Alex Sample' }], ['b', { name: 'Sam Sample' }]]),
+      products: new Map([['p1', { id: 'p1', name: 'Synthetic Liquid', unit: 'fl_oz', onHand: 10, onOrder: 0, hold: false, picked: null, pack: { pack: 128 }, countOrder: false, packLabel: '1 gal', price: 100, packCents: 10000, floorKey: null, catalogRow: {}, pricingRows: [] }]]),
+      groups: new Map([['a', group('2026-12-07')], ['b', group('2026-12-08')]]),
+    }).values()]);
+    expect(item).toMatchObject({ onHand: 10, shortQty: 6 });
+    expect(forVisits(item)).toBe(true);
+    expect(noteOf(item)).toBe('10 fl oz left, booked visits need 16 fl oz');
   });
 });

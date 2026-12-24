@@ -23833,7 +23833,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/FastCompleteAssessmentSheet.jsx",
-        "line": 214,
+        "line": 217,
         "handler": "build"
       },
       "operation": {
@@ -23842,13 +23842,13 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "EUG7utB2Hf4JosqHB1q5H6sju_4mKj4Q5tKg--urhws",
+      "reviewedFingerprint": "4Lt-3hUl77OvUQNawqB7GDjtK3b9joOkcQbv6Ncd1Y4",
       "evidence": [
         "client/src/components/tech/FastCompleteAssessmentSheet.send-assessment.test.jsx",
         "server/tests/photo-assessment-from-visit.db.test.js"
       ],
       "exception": {
-        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet: traced from the Build assessment button to POST /admin/photo-assessments/:type with visit_photos (requireAdmin; 403 GATE_DARK while the gate is off). 2026-12-22 (owner \"build\"): the same button now also shows before Complete while the visit is on site; the request is unchanged.",
+        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet: traced from the Build assessment button to POST /admin/photo-assessments/:type with visit_photos (requireAdmin; 403 GATE_DARK while the gate is off). 2026-12-22 (owner \"build\"): the same button now also shows before Complete while the visit is on site; the request is unchanged. 2026-12-24 (owner \"fix it\"): a lawn build also sends the note staff typed.",
         "reason": "Each build runs one paid photo analysis, so it starts only on an admin's Build assessment click with the photos they picked. Nothing is sent to the customer. No assistant tool is added."
       }
     },
@@ -26340,12 +26340,29 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "wZaTFfOjC26n6EnQeQKUm4ch-duF1ag_aEa8rbkiGIU",
-      "status": "reviewed_unmapped",
+      "status": "partially_verified",
       "reviewedFingerprint": "1m8KPB272XgDDb4FiV0a2A3jIrY4IB20A6EgYTvuoHU",
-      "exception": {
-        "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#finance; PR #4324 focused tests and synthetic browser workflow evidence",
-        "reason": "The request/export call has an identical normalized AST to main 82c09751c; only source formatting changed during the shared-control migration. Endpoints, methods and payloads are unchanged. Intelligence Bar parity remains unverified."
-      }
+      "tools": [
+        "enter_expense"
+      ],
+      "domainOperation": "POST /admin/tax/expenses handler in routes/admin-tax.js, run in process through createExpenseFromBar",
+      "permission": "Administrator only for the bar; action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_ENTER_EXPENSE, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. Every field, the category, the deductible amount and look-alike expenses are pinned and derived again at Confirm.",
+      "inputsAndEffects": "description, amount and expense_date; optional vendor, category and paid_by. Saves one expense row. Sends nothing.",
+      "review": "Owner 2026-12-24. The saved request and its handler are unchanged; the category the server would pick while saving is picked for the card instead.",
+      "verifiedScopes": [
+        "administrator: record one paid expense"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "future-dated expenses and the payroll, depreciation and home office categories",
+          "reason": "Refused: an expense is entered once paid, and the books work those categories out themselves."
+        }
+      ],
+      "evidence": [
+        "server/tests/intelligence-bar-enter-expense.test.js",
+        "server/tests/intelligence-bar-enter-expense-postgres.test.js"
+      ]
     },
     {
       "id": "9e2af2d33e9cbbe3f32b991a",
@@ -37712,7 +37729,7 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "9x4tVxG8fQCf6GGjtCRwS37jxlEZozhyDpXO2TW2lyo",
       "exception": {
-        "review": "Bid kit bid products 2026-10-28 (owner: \"fill gaps from all missing products\"): request and route traced in-session against server/routes/admin-inventory.js PUT /:id (requireAdmin; bidListFlag accepts a real true or false only, anything else is a 400 before any write); server test admin-inventory-bid-list.test.js, client test InventoryPage.bid-list.test.jsx.",
+        "review": "Bid kit bid products 2026-10-28 (owner: \"fill gaps from all missing products\"): request and route traced in-session against server/routes/admin-inventory.js PUT /:id (requireAdmin; flagPatch accepts a real true or false only, anything else is a 400 before any write); server test admin-inventory-bid-list.test.js, client test InventoryPage.bid-list.test.jsx.",
         "reason": "Admin-only catalog authoring: ticks a product to print it under \"Products proposed for bid work\" on the Bid kit product list (products_catalog.bid_list, default false). A one-time owner pass over the catalog in Inventory, not an Intelligence Bar action: no IB tool edits the product catalog's bid list flag. A tick leaves the list unsigned until the owner signs it off."
       }
     },
@@ -41485,7 +41502,7 @@
       "module": "PhotoAssessmentsPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/PhotoAssessmentsPage.jsx",
-        "line": 242,
+        "line": 303,
         "handler": "runAnalysis"
       },
       "operation": {
@@ -41498,12 +41515,12 @@
       "baselineSource": "eddaec47e1dca289b4d951a430b5e9594c6b81de",
       "relocatedFrom": "1c5be0beb88be31493ab0835",
       "relocationReview": "Tab reload PR (feat/tab-reload-next-move, 2026-11-20): the unchanged call moved from submit into runAnalysis; submit now runs it inside the photo-assessment reload hold (lib/reloadHolds.js). Existing unsupported IB status is preserved; no endpoint, payload or permission change.",
-      "reviewedFingerprint": "2i7yXp6Blyy_KZGco-OrfbUClAtfLITHo-UCbr2Odss",
+      "reviewedFingerprint": "oCoeH4_YXWkwJRQaCjAbgctEd29wKzSjQLjNBGm_tg8",
       "evidence": [
         "client/src/pages/admin/PhotoAssessmentsPage.customer-picker.test.jsx"
       ],
       "exception": {
-        "review": "PR #10047, 2026-12-20. New assessment dialog: a customer picked in the new search is sent as customer_id in place of the typed contact. Endpoint and method are unchanged; the create route already accepted customer_id and checks it before any analysis runs.",
+        "review": "PR #10047, 2026-12-20. New assessment dialog: a customer picked in the new search is sent as customer_id in place of the typed contact. Endpoint and method are unchanged; the create route already accepted customer_id and checks it before any analysis runs. 2026-12-24 (owner \"fix it\"): a lawn assessment also sends the new-sod date; admin-photo-assessments.test.js covers it.",
         "reason": "Existing New assessment POST to /admin/photo-assessments/:type (requireAdmin). It runs a paid photo analysis, so it starts only on a staff member's Run analysis click. No assistant tool is added."
       }
     },

@@ -62,26 +62,20 @@ const accepted = (values) => validateTypedFindings({ type: 'termite_treatment', 
 describe('termite treatment short form', () => {
   test('a trench job completes with a record the server accepts', async () => {
     const { body } = await open();
-    expect(screen.getByRole('button', { name: 'Trench' }).getAttribute('aria-pressed')).toBe('true');
-    for (const gone of [/activity score/i, /warranty/i, /Evidence observed/i]) expect(screen.queryByText(gone)).toBeNull();
+    for (const gone of ['Trench', 'Slab-on-grade', /take the photos/]) expect(screen.queryByRole('button', { name: gone })).toBeNull();
+    for (const gone of [/activity score/i, /foundation/i, /warranty/i, /Evidence observed/i]) expect(screen.queryByText(gone)).toBeNull();
     note('Trenched around the whole house for subterranean termites.');
     tap(/^Termidor SC/);
-    type('Feet treated', '160');
-    expect(screen.getByText('Pick the foundation type.')).toBeTruthy();
-    tap('Slab-on-grade');
-    expect([screen.getByLabelText('Trench width (in)').value, screen.getByLabelText('Trench depth (in)').value]).toEqual(['6', '6']);
-    expect(screen.getByText('Enter the treatment depth.')).toBeTruthy();
+    // The protocol's own numbers are already in (owner 2026-12-24); the feet are asked only when none are on file.
+    expect(['Treatment depth (ft)', 'Trench width (in)', 'Trench depth (in)'].map((label) => screen.getByLabelText(label).value)).toEqual(['1', '6', '6']);
     expect(screen.getByLabelText('Gallons of mix').value).toBe('');
-    type('Treatment depth (ft)', '1');
+    type('Feet treated', '160');
     expect(screen.getByLabelText('Gallons of mix').value).toBe('64');
     expect(screen.getByText('51.2 fl oz Termidor SC · 0.06% · EPA 7969-210')).toBeTruthy();
-    // A hard job may go stronger; a spot treatment offers no choice and stays at 0.06%.
+    // A hard job may go stronger.
     expect(screen.getByRole('button', { name: '0.06%' }).getAttribute('aria-pressed')).toBe('true');
     tap('0.125%');
     expect(screen.getByText('102 fl oz Termidor SC · 0.125% · EPA 7969-210')).toBeTruthy();
-    tap('Spot treatment');
-    expect(screen.queryByRole('button', { name: '0.125%' })).toBeNull();
-    tap('Trench');
     tap('0.09%');
     tap('Yes');
     await addPhoto('Before');
@@ -94,7 +88,8 @@ describe('termite treatment short form', () => {
     const sent = body();
     expect(sent.structuredFindings.type).toBe('termite_treatment');
     expect(accepted(sent.structuredFindings.values)).toEqual({ ok: true, errors: [], missing: [] });
-    expect(sent.structuredFindings.values).toMatchObject({ target_termite: 'Subterranean termites', areas_treated: 'Foundation perimeter', posted_notice: 'Yes', foundation_type: 'Slab-on-grade', percent_solution: '0.09%', treatment_depth_ft: '1', trench_size: '6 in wide × 6 in deep' });
+    expect(sent.structuredFindings.values).toMatchObject({ target_termite: 'Subterranean termites', areas_treated: 'Foundation perimeter', posted_notice: 'Yes', percent_solution: '0.09%', treatment_depth_ft: '1', trench_size: '6 in wide × 6 in deep' });
+    expect(sent.structuredFindings.values).not.toHaveProperty('foundation_type');
     expect(sent.products).toEqual([expect.objectContaining({ productId: 'sc', totalAmount: 76.8, rate: 1.2, targets: ['Subterranean termites'], areaValue: 160 })]);
     expect(sent.completionPhotos.map((photo) => [photo.photoType, photo.caption])).toEqual([['before', undefined], ['after', undefined], ['after', 'Posted notice']]);
     expect(sent).not.toHaveProperty('activityScore');
@@ -108,7 +103,6 @@ describe('termite treatment short form', () => {
     expect(screen.queryByLabelText('Feet treated')).toBeNull();
     type('How much?', '20');
     tap('Not needed');
-    tap('Can’t take the photos?');
     expect(screen.getByText(/doesn’t say which termites/)).toBeTruthy();
     expect(footer().disabled).toBe(false);
     fireEvent.click(footer());
@@ -124,9 +118,6 @@ describe('termite treatment short form', () => {
     expect(screen.getByRole('button', { name: 'Yes' }).getAttribute('aria-pressed')).toBe('false');
     tap(/^Termidor SC/);
     expect(screen.getByLabelText('Feet treated').value).toBe('160');
-    expect(screen.getByText('From your map trace')).toBeTruthy();
-    tap('Slab-on-grade');
-    type('Treatment depth (ft)', '1');
     type('Gallons of mix', '');
     expect(screen.getByText('Enter the gallons of mix for Termidor SC.')).toBeTruthy();
     type('Gallons of mix', '60');
@@ -139,7 +130,19 @@ describe('termite treatment short form', () => {
       expect(footer().disabled).toBe(true);
     }
     tap('Yes');
-    expect(footer().textContent).toBe('Add the 2 required photos');
+    expect(footer().disabled).toBe(false);
+  });
+
+  test('the feet on file and the quoted depth fill in; the note says how it went in when it differs from the booking', async () => {
+    await open({ homeFeet: 182, quotedDepthFt: 1.5 });
+    tap(/^Termidor SC/);
+    expect(['Feet treated', 'Treatment depth (ft)', 'Gallons of mix'].map((label) => screen.getByLabelText(label).value)).toEqual(['182', '1.5', '109.2']);
+    note('Foamed the wall void for drywood termites.');
+    expect(screen.queryByLabelText('Feet treated')).toBeNull();
+    note('Spot treated the garage.');
+    expect(screen.queryByLabelText('Feet treated')).toBeNull();
+    note('Treated the garage.');
+    expect(screen.getByLabelText('Feet treated')).toBeTruthy();
   });
 
   test('a wrong read is tapped off, and an unknown product asks its strength and EPA number', async () => {
@@ -154,7 +157,6 @@ describe('termite treatment short form', () => {
     expect(screen.getByText('Enter the EPA number for Newguard Termiticide.')).toBeTruthy();
     type('EPA number', '1-23');
     tap('Not needed');
-    tap('Can’t take the photos?');
     fireEvent.click(footer());
     await screen.findByText('Termite treatment complete');
     const { values } = body().structuredFindings;

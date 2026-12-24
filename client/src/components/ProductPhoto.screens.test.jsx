@@ -6,7 +6,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import InventoryPage from '../pages/admin/InventoryPage';
 import { ProtocolMixCard } from '../pages/admin/ProtocolReferenceTabV2';
-import { StopsView } from '../pages/admin/truck/TruckViews';
+import { TruckNeeds } from '../pages/admin/truck/TruckViews';
 import { AppliedProductName } from './tech/FullFormVisitParts';
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import { forgetProductPhotos } from '../lib/productPhotos';
@@ -72,9 +72,9 @@ test('the mix list, its mixing order and the product labels', async () => {
   await waitFor(() => expect(pictures()).toEqual([...both, ...both, both[0], ...both])); // the list is drawn for desktop and for phones
 });
 
-test('a stop on the truck page', async () => {
+test('the load on the truck page', async () => {
   const products = ['a', 'b', 'none'].map((productId) => ({ productId, name: NAME }));
-  render(<StopsView row={{ stops: [{ key: 's', number: 1, services: ['Lawn Care'], customer: {}, state: 'ready', stock: [], products, tools: [], gateCode: false }] }} />);
+  render(<TruckNeeds row={{ stops: [{}], errands: [], tools: [], gates: [], bring: [], stock: [], products }} />);
   await waitFor(() => expect(pictures()).toEqual(both));
 });
 

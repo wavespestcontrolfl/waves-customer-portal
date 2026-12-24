@@ -5,7 +5,8 @@
 // leaves Taurus out too and says so.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { amountBox, openLine, pickProduct, rateBox } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -69,10 +70,10 @@ describe('FastCompleteSheet Taurus yearly limit', () => {
     const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
     const catalog = CATALOG.map((p) => (p.id === 'taurus' ? { ...p, default_rate: '0.8' } : p));
     await open(threeLow, catalog);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
-    fireEvent.change(screen.getByLabelText('Taurus SC'), { target: { value: '19.2' } }); // 3.2 fl oz: the box reads in tsp
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('');
+    openLine('Taurus SC', { mix: true });
+    expect(rateBox('Taurus SC').value).toBe('0.4');
+    fireEvent.change(amountBox('Taurus SC'), { target: { value: '19.2' } }); // 3.2 fl oz: the box reads in tsp
+    expect(rateBox('Taurus SC').value).toBe('');
     expect(screen.getByText("Over the label's yearly Taurus limit at this home.")).toBeTruthy();
   });
 
@@ -100,18 +101,14 @@ describe('FastCompleteSheet Taurus yearly limit', () => {
 
   test('adding Taurus back from the picker when none fits warns, and the warning replaces the left-out line', async () => {
     await open(FULL);
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    const picker = screen.getByRole('dialog', { name: 'Add a product' });
-    fireEvent.click(within(picker).getByRole('button', { name: /^Taurus SC\b/ }));
+    pickProduct(/^Taurus SC\b/);
     expect(screen.getByText("Over the label's yearly Taurus limit at this home.")).toBeTruthy();
     expect(screen.queryByText(/Taurus left out/)).toBeNull();
   });
 
   test('adding Taurus back from the picker when the count is unknown keeps a warn-only unknown-history notice', async () => {
     await open(null);
-    fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
-    const picker = screen.getByRole('dialog', { name: 'Add a product' });
-    fireEvent.click(within(picker).getByRole('button', { name: /^Taurus SC\b/ }));
+    pickProduct(/^Taurus SC\b/);
     expect(screen.getByText("This year's Taurus count is unavailable. Confirm this home is still within the label's yearly limit before applying.")).toBeTruthy();
   });
 });

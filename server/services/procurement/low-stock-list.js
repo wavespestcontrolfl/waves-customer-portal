@@ -6,7 +6,7 @@
  * the next 7 days, used or bought in the last year, or with a typed "Low at" number. A forgotten bottle stays out.
  * To buy = whole packs that bring stock plus what is on order back to the low level (or the 7-day need). Left out: a
  * product the week's list names, one whose order on its way covers it, one automatic ordering already handles (it has
- * its own alert), and fertilizer held for the blackout.
+ * its own alert), fertilizer held for the blackout, and a product marked "Don't restock" (no_restock) unless a booked visit needs it.
  */
 const db = require('../../models/db');
 const { buildOrderSize, loadVerifiedPackSizes, unitLabel } = require('../inventory-order-sizes');
@@ -51,7 +51,7 @@ async function buildLowStock({ knex = db, now = new Date(), list }) {
   const listed = new Set([...list.technicians, list.unassigned].flatMap((group) => group.items.map((item) => String(item.productId))));
   const [outlook, used, catalog] = await Promise.all([
     buildStockOutlook({ knex, now }), readUsedIds(knex),
-    knex('products_catalog').where('active', true).select('id', 'inventory_unit', 'container_size', 'low_stock_threshold'),
+    knex('products_catalog').where('active', true).select('id', 'inventory_unit', 'container_size', 'low_stock_threshold', 'no_restock'),
   ]);
   const rows = catalog.filter((row) => used.has(String(row.id)) || row.low_stock_threshold != null || outlook.get(String(row.id))?.need > 0);
   const ids = rows.map((row) => row.id);
@@ -72,6 +72,7 @@ async function buildLowStock({ knex = db, now = new Date(), list }) {
     const open = requests.filter((request) => String(request.product_id) === id);
     const reason = lowReason(entry, product.onHand, product.unit);
     if (!reason || listed.has(id) || open.some((request) => DISPATCHABLE_SOURCES.includes(request.source))) continue;
+    if (row.no_restock && reason !== 'upcoming') continue;
     const line = lowLine({ product, entry, reason, size, asked: open.length > 0 });
     if (line) items.push(line);
   }

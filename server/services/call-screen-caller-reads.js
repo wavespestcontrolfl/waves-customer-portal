@@ -1,32 +1,24 @@
 'use strict';
 
 /**
- * Press-1 screen for every unknown caller (GATE_CALL_SCREEN_ALL_UNKNOWN; owner
- * 2026-11-24 "trial", 14-day trial). With GATE_CALL_PRECONNECT_SCREEN also on,
- * the voice webhook challenges an unknown caller on ANY attestation, not only B
- * attestation.
+ * Caller reads shared by the press-1 screen: the voice webhook's bounded
+ * customer check and the Smart Risk Shield (call-smart-screen.js).
  *
- * The prompt is skipped (the caller rings straight through) for:
- *  - a number on a live customer record (the webhook's known-caller check),
- *  - a Waves line or a staff phone (env staff list, or the phone of any active
- *    technician, read here with the trial's time limit),
- *  - a number on a live lead,
- *  - a remembered caller: on an earlier inbound call the number talked with
- *    the office (30 s or more after the staff press 1, Sandy not involved) or left a message longer
- *    than 10 s on an earlier call nobody answered (no person, no Sandy), with a
- *    finished transcript that holds words (dead air is no message). A bare key
- *    press is never remembered: in the 60 days to 2026-11-20, 5 robocall
- *    numbers had pressed a key before.
+ *  - knownCallerWithinLimit: the customer-slot check with a time limit.
+ *  - technicianRows / liveLeadRows / rememberedRows: who rings straight
+ *    through. A remembered caller is one who, on an earlier inbound call,
+ *    talked with the office (30 s or more after the staff press 1, Sandy not
+ *    involved) or left a message longer than 10 s on a call nobody answered (no
+ *    person, no Sandy), with a finished transcript that holds words (dead air
+ *    is no message). A bare key press is never remembered: in the 60 days to
+ *    2026-11-20, 5 robocall numbers had pressed a key before.
+ *  - confirmedSpam*: the number-level spam veto and the $0 prior_spam signal.
  *
- * One statement answers it, with a cancelling statement timeout and a
- * wall-clock limit (READ_TIMEOUT_MS, pool wait included). It fails OPEN
- * (no challenge): a slow or broken query
- * never makes a real caller press a key, and an unsure staff check never
- * challenges a technician.
+ * Reads run on a bounded connection: a cancelling statement timeout and a
+ * wall-clock limit (READ_TIMEOUT_MS, pool wait included). Callers fail OPEN
+ * (no challenge): a slow or broken query never makes a real caller press a key.
  */
 const db = require('../models/db');
-const logger = require('./logger');
-const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { phoneKeySql } = require('../middleware/spam-block');
 const { voiceKnownCallerPhoneExists } = require('../utils/known-caller-phone');
 const { whereNotSandboxCall, VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE } = require('./voice-agent/relay-protocol');
@@ -55,7 +47,7 @@ function withinLimit(promise, onTimeout) {
 }
 
 // Any ACTIVE technician's own phone (not gated on GATE_TECH_STAFF_GUARDS: the
-// trial must never ask a technician to press 1).
+// screen must never ask a technician to press 1).
 function technicianRows(key) {
   return db('technicians').select(db.raw('1'))
     .where({ employment_status: 'active' })
@@ -165,11 +157,6 @@ function rememberedRows(key) {
         .whereRaw("COALESCE(transcription, '') !~* ?", [CARRIER_GREETING_SQL])));
 }
 
-/**
- * Should the all-unknown trial challenge this caller? Called only for a caller
- * with no customer match on a first delivery. Never throws.
- * @returns {Promise<boolean>}
- */
 // Run `fn(connection, msLeft)` inside one wall-clock limit that also covers
 // the wait for a pool connection (the pattern of ai-assistant/portal-turn.js
 // withBoundedConnection). Knex starts a query timeout only once it has a
@@ -207,63 +194,8 @@ async function knownCallerWithinLimit(from) {
   return answer === 'timeout' ? true : answer;
 }
 
-// A Twilio redelivery of the first /voice request repeats the first
-// delivery's trial decision (its call_log stamp) instead of reading again, so
-// one call never gets two answers. No stamp, or a failed read: no challenge.
-async function storedTrialDecision(callSid, { withReason = false } = {}) {
-  try {
-    const cols = withReason
-      ? [
-        db.raw("metadata->>'preconnect_screen_all_unknown' AS decision"),
-        db.raw("metadata->>'preconnect_screen_reason' AS reason"),
-      ]
-      : [db.raw("metadata->>'preconnect_screen_all_unknown' AS decision")];
-    const row = await onBoundedConnection((connection, left) => db('call_log')
-      .connection(connection)
-      .where('twilio_call_sid', callSid)
-      .timeout(left, { cancel: true })
-      .first(...cols));
-    const gated = Boolean(row && row !== 'timeout' && row.decision === 'gated');
-    if (withReason) return { gated, reason: gated ? (row.reason || null) : null };
-    return gated;
-  } catch (err) {
-    logger.warn(`[preconnect-screen] stored trial decision read failed (failing open, no challenge): ${err?.code || err?.name || 'error'}`);
-    return withReason ? { gated: false, reason: null } : false;
-  }
-}
-
-async function screenAllUnknownHit(from, opts) {
-  const withReason = Boolean(opts && opts.withReason);
-  const answer = (hit, priorSpam = false) => (withReason ? { hit, priorSpam } : hit);
-  const key = callerKey(from);
-  if (key.length < 10 || TWILIO_NUMBERS.isInternalNumber(from)) return answer(false);
-  try {
-    // ONE statement answers all questions, on a bounded connection.
-    const cols = [
-      db.raw('EXISTS (?) AS tech', [technicianRows(key)]),
-      db.raw('EXISTS (?) AS lead', [liveLeadRows(key)]),
-      db.raw('EXISTS (?) AS remembered', [rememberedRows(key)]),
-    ];
-    if (withReason) cols.push(db.raw('EXISTS (?) AS prior_spam', [confirmedSpamRows(key)]));
-    const row = await onBoundedConnection((connection, left) => db.select(...cols)
-      .connection(connection).timeout(left, { cancel: true }).first());
-    if (row === 'timeout') {
-      logger.warn('[preconnect-screen] all-unknown check ran past its limit (failing open, no challenge)');
-      return answer(false);
-    }
-    if (!row) return answer(false);
-    return answer(![row.tech, row.lead, row.remembered].some(Boolean), Boolean(row.prior_spam));
-  } catch (err) {
-    // A code only: a Knex error echoes the bound values, here the caller's number.
-    logger.warn(`[preconnect-screen] all-unknown check failed (failing open, no challenge): ${err?.code || err?.name || 'error'}`);
-    return answer(false);
-  }
-}
-
 module.exports = {
-  screenAllUnknownHit,
   knownCallerWithinLimit,
-  storedTrialDecision,
   withinLimit,
   callerKey,
   technicianRows,

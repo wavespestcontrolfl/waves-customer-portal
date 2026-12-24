@@ -3,7 +3,7 @@
 // Overlap window (shared-arrival-windows.js) & co-visit dedupe helpers for nightly-audit-email.js ($0/mo, read-only).
 const { toDateStr } = require('./dates');
 const { validDateOnly, diffDateOnlyDays } = require('../../utils/date-only');
-const { samePlace } = require('./current-conflict');
+const { samePlace, farPairVerdict } = require('./current-conflict');
 const { currentOrder, effectivePremise } = require('../route-reorder-window-fit');
 const { premiseStampConflicts } = require('../stamped-address');
 const { allocationKey } = require('../scheduling/visit-capacity');
@@ -212,7 +212,7 @@ function normalizeForRouteSim(splitBase, ordered) {
   };
 }
 const blockedIntervalHitsHour = (blockedIntervals, hour) => (blockedIntervals || []).some((b) => b && Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.startMin < (hour + 2) * 60 && b.endMin > hour * 60);
-function hourFitsBlockedIntervals(splitBase, hour, { blockedIntervals = [] } = {}) {
+function hourFitsBlockedIntervals(splitBase, hour, { blockedIntervals = [], maxPairMiles } = {}) {
   if (!blockedIntervalHitsHour(blockedIntervals, hour)) return true;
   const hourRows = splitBase.filter((ps) => ps.hours.includes(hour)).flatMap((ps) => ps.rows);
   if (!hourRows.length) return true;
@@ -225,16 +225,18 @@ function hourFitsBlockedIntervals(splitBase, hour, { blockedIntervals = [] } = {
     origin,
     departureMin: hour * 60,
     blockedIntervals,
+    maxPairMiles,
     allowEqualHourPermutations: true,
   }).fits === true);
 }
-function verifyCorrectedDaySharedHours(ordered, { blockedIntervals = [] } = {}, candidateHours) {
+// `maxPairMiles` null: every rule but the distance cap.
+function verifyCorrectedDaySharedHours(ordered, { blockedIntervals = [] } = {}, candidateHours, maxPairMiles = undefined) {
   if (!candidateHours?.size || !ordered.length) return new Set();
   if (ordered.some((s) => s && (rawRowDurationUs(s) > US_PER_DAY || Number(s.slotWidthMin) > 1440))) return new Set();
   const splitBase = splitConflictingPhysicalStops(collapsePhysicalStopsBounded(ordered));
   const { visitSplitStops } = normalizeForRouteSim(splitBase, ordered);
-  const [visitOcc, splitOcc, mergedBlocked] = [checkSharedHourOccupancy(toPrecisePhysicalStops(collapsePhysicalStopsBounded(visitSplitStops))), checkSharedHourOccupancy(toPrecisePhysicalStops(splitBase)), mergedBlockedHours(mergeSamePremiseOccupancyStops(splitBase))];
-  return new Set([...candidateHours].filter((h) => visitOcc.sharedHours.includes(h) && splitOcc.sharedHours.includes(h) && !visitOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h) && hourFitsBlockedIntervals(splitBase, h, { blockedIntervals })));
+  const [visitOcc, splitOcc, mergedBlocked] = [checkSharedHourOccupancy(toPrecisePhysicalStops(collapsePhysicalStopsBounded(visitSplitStops)), { maxPairMiles }), checkSharedHourOccupancy(toPrecisePhysicalStops(splitBase), { maxPairMiles }), mergedBlockedHours(mergeSamePremiseOccupancyStops(splitBase))];
+  return new Set([...candidateHours].filter((h) => visitOcc.sharedHours.includes(h) && splitOcc.sharedHours.includes(h) && !visitOcc.invalidHours.has(h) && !splitOcc.invalidHours.has(h) && !mergedBlocked.has(h) && hourFitsBlockedIntervals(splitBase, h, { blockedIntervals, maxPairMiles })));
 }
 const verifiedSharedHoursInMemory = (ordered, dayMeta = null, candidateHours = null) => verifyCorrectedDaySharedHours(ordered, { blockedIntervals: dayMeta?.blockedIntervals || [] }, candidateHours);
 function sideFields(r, locked, stopKey, s) { const out = { [`date_${s}`]: fmtDate(r.scheduled_date), [`tech_id_${s}`]: r.technician_id ?? null, [`alloc_${s}`]: allocationKey(r), [`locked_${s}`]: locked, [`stop_key_${s}`]: stopKey || null }; for (const [k, col] of SIDE_FIELDS) out[`${k}_${s}`] = r[col]; return out; }
@@ -383,8 +385,31 @@ function findScheduledOverlaps(stops = [], opts = {}) {
   for (const dateStr of sortedDates) collectDateOverlaps(dateStr, byDate.get(dateStr), out, opts, { sortedDates, spillByDate, maxDate });
   return out.sort((x, y) => fmtDate(x.scheduled_date).localeCompare(fmtDate(y.scheduled_date)) || String(x.start_a || '').localeCompare(String(y.start_a || '')) || String(x.start_b || '').localeCompare(String(y.start_b || '')) || String(x.id_a || '').localeCompare(String(y.id_a || '')) || String(x.id_b || '').localeCompare(String(y.id_b || '')));
 }
+// One hour of a technician's day against every rule of this check but the distance cap (properties told apart by id).
+async function hourKeepsAllButDistance(conn, { dateStr, techId, hour }) {
+  const day = await sharedWindows.loadTechDayForSharedCheck(conn, { dateStr, techId });
+  return verifyCorrectedDaySharedHours(currentOrder(day.stops), day, new Set([hour]), null).has(hour);
+}
+const isSameHourPair = (r) => r.tech_id_a != null && String(r.tech_id_a) === String(r.tech_id_b)
+  && r.start_a != null && parseTimeUs(r.start_a) === parseTimeUs(r.start_b);
+// Another overlap of either visit (an unassigned visit, a long job running into the hour, another technician's).
+const hasOtherOverlap = (row, rows) => rows.some((o) => !isSameHourPair(o) && fmtDate(o.scheduled_date) === fmtDate(row.scheduled_date)
+  && [row.id_a, row.id_b].some((id) => id === o.id_a || id === o.id_b));
+// A pair the office put in one hour is no fault while the day fits, even over the distance cap (owner 2026-12-24).
+async function clearFittingOfficePairs(conn, rows) {
+  const out = [];
+  for (const r of rows) {
+    const fits = r.physical_hour_ok === false && isSameHourPair(r) && !hasOtherOverlap(r, rows)
+      && (await farPairVerdict(conn, toSharedOverlapStop(r, 'a'), fmtDate(r.scheduled_date)).catch(() => null))?.fits;
+    out.push(fits ? { ...r, physical_hour_ok: true } : r);
+  }
+  return out;
+}
 async function verifyDbSharedOverlapCandidates(conn, overlapRows) {
   if (!sharedArrivalWindowsLive()) return overlapRows;
+  return clearFittingOfficePairs(conn, await verifyNearSharedCandidates(conn, overlapRows));
+}
+async function verifyNearSharedCandidates(conn, overlapRows) {
   const [dayKeys, verifiedByDay] = [new Map(), new Map()];
   for (const r of overlapRows) {
     const [dateStr, startUs] = [r.physical_hour_ok === true ? fmtDate(r.scheduled_date) : '?', parseTimeUs(r.start_a)];
@@ -465,4 +490,4 @@ function dedupeOverlaps(rows = []) {
   out[DEDUPED_OVERLAPS] = true;
   return out;
 }
-module.exports = { findScheduledOverlaps, verifyDbSharedOverlapCandidates, exceedsSharedDuration, toSharedOverlapStop, dedupeOverlaps };
+module.exports = { hourKeepsAllButDistance, findScheduledOverlaps, verifyDbSharedOverlapCandidates, exceedsSharedDuration, toSharedOverlapStop, dedupeOverlaps };

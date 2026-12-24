@@ -499,7 +499,9 @@ async function loadStayStill(db, visits, now) {
   const out = new Map();
   for (const v of visits) {
     const rule = rules.find(([, test]) => test(v));
-    out.set(v.id, rule ? rule[0] : ((await isPersonPlacedVisit(v, db)).placed ? 'person_placed' : null));
+    // An hour the office gave two customers holds the night tools only (owner 2026-12-24); a person starts this run.
+    const placed = rule ? null : await isPersonPlacedVisit(v, db);
+    out.set(v.id, rule ? rule[0] : (placed.placed && placed.reason_code !== 'OFFICE_SHARED_HOUR' ? 'person_placed' : null));
   }
   return out;
 }

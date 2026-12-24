@@ -1,0 +1,46 @@
+// The tip and blog post a completion sheet starts with (owner 2026-12-24).
+import { describe, expect, test } from 'vitest';
+import { suggestedPost, suggestedTipId } from './tech-tips';
+
+const tip = (id, extra = {}) => ({ id, label: id, ...extra });
+const library = (extra = {}) => ({
+  line: 'tree_shrub', lastSent: {}, blogPosts: { roof: { id: 'post-roof' }, prune: { id: 'post-prune' } },
+  groups: [{ id: 'exterior', tips: [tip('roof')] }, { id: 'tree_shrub', tips: [tip('trimmed', { namesWork: true }), tip('timer', { condition: 'irrigation' }), tip('mulch'), tip('prune')] }],
+  ...extra,
+});
+
+describe('what a sheet starts with', () => {
+  test('the line’s own tip leads, never one that claims work or that a setting covers', () => {
+    expect(suggestedTipId(library())).toBe('mulch');
+  });
+  test('the service’s own tips lead the line’s', () => {
+    expect(suggestedTipId(library({ groups: [{ id: 'for_service', tips: [tip('trench')] }, ...library().groups] }))).toBe('trench');
+  });
+  test('among the service’s own, one with a blog post leads', () => {
+    expect(suggestedTipId(library({ groups: [{ id: 'for_service', tips: [tip('trench'), tip('prune')] }] }))).toBe('prune');
+  });
+  test('an interesting tip leads, then the service’s own; once sent it waits behind every other', () => {
+    const groups = [{ id: 'for_service', tips: [tip('trench')] }, { id: 'tree_shrub', tips: [tip('mulch'), tip('moss', { hook: 'myth' })] }];
+    expect(suggestedTipId(library({ groups }))).toBe('moss');
+    expect(suggestedTipId(library({ groups, lastSent: { moss: '2026-12-01' } }))).toBe('trench');
+  });
+  test('a lawn visit keeps the server’s order, which ranks by today’s findings', () => {
+    const groups = [{ id: 'lawn', tips: [tip('webworm'), tip('cool', { hook: 'surprise' })] }];
+    expect(suggestedTipId(library({ line: 'lawn', groups }))).toBe('webworm');
+  });
+  test('when every tip was sent, the one sent longest ago comes back first', () => {
+    expect(suggestedTipId(library({ lastSent: { mulch: '2026-12-01', prune: '2025-03-01', roof: '2026-02-01' } }))).toBe('prune');
+  });
+  test('one this customer had waits its turn, and comes back when all were sent', () => {
+    expect(suggestedTipId(library({ lastSent: { mulch: '2026-12-01' } }))).toBe('prune');
+    expect(suggestedTipId(library({ lastSent: { mulch: '2026-12-01', prune: '2026-12-01', roof: '2026-12-01' } }))).toBe('mulch');
+  });
+  test('the post is the tip’s own, else one this service’s tips link to', () => {
+    expect(suggestedPost(library({ lastSent: { mulch: '2026-12-01' } }))).toEqual({ id: 'post-prune' });
+    expect(suggestedPost(library())).toEqual({ id: 'post-prune' });
+    expect(suggestedPost(library({ blogPosts: {} }))).toBeNull();
+  });
+  test('no library, nothing', () => {
+    expect([suggestedTipId(null), suggestedPost(null)]).toEqual(['', null]);
+  });
+});

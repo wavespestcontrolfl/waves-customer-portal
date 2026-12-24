@@ -679,7 +679,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     )).rejects.toMatchObject({ statusCode: 409, code: 'VISIT_AUTO_DISPATCH_CAPABILITY_GUARD' });
   });
 
-  test('rain-term move spec enables lockSourceDate and opposing moves acquire occupancy locks in identical canonical date order', async () => {
+  test('every move spec enables lockSourceDate and opposing moves acquire occupancy locks in identical canonical date order', async () => {
     const { buildSingleMoveSpec } = require('../services/auto-dispatch/apply');
     const { acquireOccupancyLocks } = require('../services/scheduling/occupancy');
     const svc = {
@@ -691,7 +691,7 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     const rainSpec = buildSingleMoveSpec(svc, best, svc, { rainTermOutdoorCheck: true });
     const driveSpec = buildSingleMoveSpec(svc, best, svc, { rainTermOutdoorCheck: false });
     expect(rainSpec.options.lockSourceDate).toBe(true);
-    expect(driveSpec.options.lockSourceDate).toBeUndefined();
+    expect(driveSpec.options.lockSourceDate).toBe(true);
 
     // Two opposing transactions (Dec 10 -> Dec 11 vs Dec 11 -> Dec 10) must acquire date
     // advisory locks in the exact same ascending order so they serialize without deadlocking.
