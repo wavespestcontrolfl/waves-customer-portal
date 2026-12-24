@@ -794,6 +794,21 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     expect(Stripe.chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(1);
   });
 
+  test('Send waits while Auto Pay cannot be read, and asks again when a setup fee came on since', async () => {
+    await close(0); await close(1);
+    await require(SERVICE).requestSend(office, f.jobs[0], { stamp: (await boxNow()).stamp });
+    const outage = jest.spyOn(require('../services/autopay-eligibility'), 'customerOnAutopay').mockImplementation(async (_, { failClosed } = {}) => {
+      if (failClosed) throw new Error('Synthetic outage');
+      return false;
+    });
+    try { await sweep(); await nothingWentOut(); } finally { outage.mockRestore(); }
+    expect((await group()).send_requested_at).not.toBeNull();
+    await mockPg('scheduled_services').where({ id: f.jobs[1] }).update({ pending_setup_fee: 99 });
+    await sweep();
+    await nothingWentOut();
+    expect((await boxNow()).send).toMatchObject({ invoices: 2, total: null });
+  });
+
   test('a job alone that has its invoice already is not asked about again when its price is edited', async () => {
     await close(0);
     const { submission } = await mockPg('linked_day_jobs').where({ scheduled_service_id: f.jobs[0] }).first('submission');
@@ -821,7 +836,8 @@ postgres('linked jobs of one day: one invoice, one charge, one text, one email (
     await mockPg('service_records').where({ scheduled_service_id: f.jobs[1] }).update({
       structured_notes: mockPg.raw("coalesce(structured_notes::jsonb, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ completionPricing: { amountCents: 5000 } })]),
     });
-    expect((await boxNow()).send).toMatchObject({ invoices: 2, drafts: 1 }); // no text was asked for on the second
+    // No text was asked for on the second, and it goes out at its reviewed price.
+    expect((await boxNow()).send).toMatchObject({ invoices: 2, drafts: 1, total: 150 });
     await mockPg('notification_prefs').insert({ customer_id: f.customerId, sms_enabled: false }).onConflict('customer_id').merge();
     expect((await boxNow()).send).toMatchObject({ invoices: 2, drafts: 2 });
   });

@@ -237,13 +237,16 @@ function jobPrice(job) {
 // Its price was reviewed when it was closed and edited since: its own close-out decides, as for an ordinary job.
 const repriced = (job) => job.reviewed_cents != null && Number(job.reviewed_cents) !== Math.round(Number(job.estimated_price) * 100);
 
+/** What a waiting job goes out at: the price reviewed at its close wins over a later edit. Null when only its own close-out knows (a setup fee, no price). */
+const sendPrice = (job) => (job.billsAlone ? null : jobPrice(repriced(job) ? { ...job, estimated_price: Number(job.reviewed_cents) / 100 } : job));
+
 // Whether jobs of that day can still be linked or unlinked.
 const canLinkOn = (day) => live() && day >= etDateString();
 
-/** Whether Auto Pay would charge this customer now. */
+/** Whether Auto Pay would charge this customer now. Throws when that cannot be read. */
 async function autopayOf(conn, customerId) {
   const customer = await conn('customers').where({ id: customerId }).first();
-  return { customer, autopay: await require('./autopay-eligibility').customerOnAutopay(customer, { db: conn }) };
+  return { customer, autopay: await require('./autopay-eligibility').customerOnAutopay(customer, { db: conn, failClosed: true }) };
 }
 
 // The opened job's day, for a caller who may read that job; null when it is not theirs or not there.
@@ -266,8 +269,8 @@ async function dayOf(req, visitId, conn) {
 }
 
 // The linked jobs' total, or null when one is not the caller's to see or has no price yet.
-function totalOf(jobs, count) {
-  const prices = jobs.map(jobPrice);
+function totalOf(jobs, count, priceOf = jobPrice) {
+  const prices = jobs.map(priceOf);
   if (prices.length !== count || prices.includes(null)) return null;
   return Math.round(prices.reduce((sum, price) => sum + price, 0) * 100) / 100;
 }
@@ -286,7 +289,7 @@ function sendOf(found, homes) {
   const left = jobs.filter((j) => linked.has(String(j.id)) && j.status !== 'completed');
   if (isLocked(found) || !waiting.length || (!left.length && found.day >= etDateString())) return null;
   // A free or prepaid job is on no invoice; one no longer linked, or repriced since its close, makes its own.
-  const owes = (j) => jobPrice(j) !== 0;
+  const owes = (j) => sendPrice(j) !== 0;
   const alone = waiting.filter((j) => owes(j) && (!linked.has(String(j.id)) || repriced(j)));
   const shared = waiting.filter((j) => linked.has(String(j.id)) && !alone.includes(j));
   const bills = [...alone.map((j) => [j]), ...(shared.some(owes) ? [shared] : [])];
@@ -294,7 +297,7 @@ function sendOf(found, homes) {
     jobs: namesOf(waiting, homes),
     left: namesOf(left, homes),
     invoices: bills.length,
-    total: totalOf(waiting, waiting.length),
+    total: totalOf(waiting, waiting.length, sendPrice),
     to: [jobs[0].first_name, jobs[0].last_name].filter(Boolean).join(' '),
     autopay: found.autopay && bills.length > 0,
     // The invoices no text will carry: they stay drafts (linked-day-alerts.js reportUnsentInvoice). One text asked for by any job on a shared one, a free one too, is enough.
@@ -396,7 +399,7 @@ async function requestSend(req, visitId, { stamp }, conn = db) {
     // The prices and the Auto Pay answer the office said yes to: linked-day-release.js asks again when one is not the same by then.
     for (const job of found.jobs.filter((j) => j.hold_state === 'held')) {
       await trx('linked_day_jobs').where({ scheduled_service_id: job.id })
-        .update({ amount: jobPrice(job), submission: trx.raw('submission || ?::jsonb', [JSON.stringify({ saidAutopay: found.autopay })]) });
+        .update({ amount: sendPrice(job), submission: trx.raw('submission || ?::jsonb', [JSON.stringify({ saidAutopay: found.autopay })]) });
     }
     await trx('linked_day_groups').where({ customer_id: found.customerId, service_date: found.day, status: 'open' })
       .update({ send_requested_at: now, send_requested_by: req.technicianId || null, next_check_at: now, updated_at: now });
@@ -481,5 +484,5 @@ async function ridersTotal(conn, invoice, { oneCardOneJob = false, noCardRequest
 
 module.exports = {
   homeColumns, homeAddress, assertNotHeld, assertSharedBill, ridersTotal, linkedSet, loadDays, linkedVisitIds,
-  readBox, setLink, requestSend, waitingSql, isWaiting, lockDay, jobPrice, repriced, autopayOf, linkedJobsLive: live,
+  readBox, setLink, requestSend, waitingSql, isWaiting, lockDay, jobPrice, sendPrice, repriced, autopayOf, linkedJobsLive: live,
 };

@@ -78,7 +78,7 @@ async function askAgain(trx, { id }, jobs = []) {
   const confirmed = await jobsOf(group, trx).whereIn('state', ['held', 'releasing', 'solo']).whereNotNull('submission')
     .whereNotExists(trx('invoices as i').whereRaw('i.scheduled_service_id = linked_day_jobs.scheduled_service_id').whereNotIn('i.status', ['void', 'canceled', 'cancelled']));
   const saidYesTo = (row) => (row.amount == null ? null : Number(row.amount));
-  const changed = confirmed.some((row) => jobs.some((job) => String(job.id) === String(row.scheduled_service_id) && LinkedDayJobs.jobPrice(job) !== saidYesTo(row)));
+  const changed = confirmed.some((row) => jobs.some((job) => String(job.id) === String(row.scheduled_service_id) && LinkedDayJobs.sendPrice(job) !== saidYesTo(row)));
   const newlyCharged = confirmed.some((row) => parsed(row.submission).saidAutopay === false) && (await LinkedDayJobs.autopayOf(trx, group.customer_id)).autopay;
   if (!changed && !newlyCharged) return false;
   await setJobs(trx, confirmed.map((row) => row.scheduled_service_id), { state: 'held', amount: null });
