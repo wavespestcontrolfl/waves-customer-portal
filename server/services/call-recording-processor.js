@@ -24584,7 +24584,6 @@ const CallRecordingProcessor = {
                     // real schedule overlaps continue ringing the owner bell.
                     const bookingAlertVariant = [
                       { title: 'Call booking outside normal hours', extraMeta: { feed: 'activity', quiet: true } },
-                      // Rings whatever the Schedule changes switch holds: one Settings save stored every switch, off ones too.
                       { title: 'Call booking overlaps the schedule', extraMeta: {}, bell: true },
                     ][Number(bookingTimeConflicts.length > 0)];
                     await require('./notification-service').notifyAdmin(

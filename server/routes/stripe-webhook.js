@@ -8637,8 +8637,7 @@ async function handleDisputeCreated(dispute) {
       `Dispute opened: $${amount}`,
       `Reason: ${reason}. Respond by ${dispute.evidence_details?.due_by ? new Date(dispute.evidence_details.due_by * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' }) : 'soon'}. Charge: ${chargeId}`,
       {
-        icon: '\u26A0\uFE0F',
-        bannerKind: 'dispute_opened',
+        icon: '\u26A0\uFE0F', bannerKind: 'dispute_opened',
         link: disputedInvoiceId
           ? `/admin/invoices?invoice=${disputedInvoiceId}`
           : payment?.customer_id ? `/admin/invoices?customer=${payment.customer_id}` : '/admin/invoices',
