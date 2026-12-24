@@ -68,16 +68,20 @@ async function letGo(trx, ids) {
 }
 
 /**
- * The office said yes to prices that are not the same any more: nothing goes out on that yes, and Send is there again.
- * `jobs` are the day's as they are now.
+ * The office said yes to prices (none, for a job that had none) that are not the same any more, or its invoice was
+ * voided: nothing goes out on that yes, and Send is there again. `jobs` are the day's as they are now. Not once the
+ * shared invoice is made, nor for a job alone that has its invoice.
  */
-async function askAgain(trx, group, jobs = []) {
-  if (!group.send_requested_at) return false;
-  const confirmed = await jobsOf(group, trx).whereIn('state', ['held', 'releasing']).whereNotNull('amount');
-  const changed = confirmed.some((row) => jobs.some((job) => String(job.id) === String(row.scheduled_service_id) && LinkedDayJobs.jobPrice(job) !== Number(row.amount)));
+async function askAgain(trx, { id }, jobs = []) {
+  const group = await trx('linked_day_groups').where({ id }).first('id', 'send_requested_at', 'anchor_service_id');
+  if (!group.send_requested_at || group.anchor_service_id) return false;
+  const confirmed = await jobsOf(group, trx).whereIn('state', ['held', 'releasing', 'solo']).whereNotNull('submission')
+    .whereNotExists(trx('invoices as i').whereRaw('i.scheduled_service_id = linked_day_jobs.scheduled_service_id').whereNotIn('i.status', ['void', 'canceled', 'cancelled']));
+  const saidYesTo = (row) => (row.amount == null ? null : Number(row.amount));
+  const changed = confirmed.some((row) => jobs.some((job) => String(job.id) === String(row.scheduled_service_id) && LinkedDayJobs.jobPrice(job) !== saidYesTo(row)));
   if (!changed) return false;
   await setJobs(trx, confirmed.map((row) => row.scheduled_service_id), { state: 'held', amount: null });
-  await trx('linked_day_groups').where({ id: group.id }).update({ status: 'open', send_requested_at: null, send_requested_by: null });
+  await trx('linked_day_groups').where({ id }).update({ status: 'open', send_requested_at: null, send_requested_by: null });
   return true;
 }
 
@@ -89,13 +93,13 @@ const decide = (groupId) => db.transaction(async (trx) => {
   const peek = await trx('linked_day_groups').where({ id: groupId }).first(...GROUP_COLUMNS);
   await LinkedDayJobs.lockDay(trx, peek.customer_id, peek.day);
   const group = await trx('linked_day_groups').where({ id: groupId }).forUpdate().first();
-  if (group.status !== 'open') return false;
   const [day] = await LinkedDayJobs.loadDays(trx, [peek.day], peek.customer_id);
+  if (await askAgain(trx, group, day?.jobs)) return true;
+  if (group.status !== 'open') return false;
   const held = await jobsOf(group, trx).join('scheduled_services as s', 's.id', 'linked_day_jobs.scheduled_service_id')
     .where('linked_day_jobs.state', 'held').select('linked_day_jobs.scheduled_service_id as id', 'linked_day_jobs.closed_at', 's.status');
   // Closed since step() looked: its own work (report, photos) ends first.
   if (held.some((h) => h.status === 'completed' && !h.closed_at)) throw waiting('a close-out is still running');
-  if (await askAgain(trx, group, day?.jobs)) return true;
   const finished = held.filter((h) => h.status === 'completed').map((h) => h.id);
   await letGo(trx, held.filter((h) => h.status !== 'completed').map((h) => h.id));
   const together = finished.filter((id) => day?.linked.has(String(id)));

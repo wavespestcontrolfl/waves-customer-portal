@@ -12,7 +12,7 @@
 const db = require('../models/db');
 const { raiseAdminAlert, cutAtWord } = require('./admin-alert-compose');
 const { closeAdminAlertKeys } = require('./admin-alert-episodes');
-const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 
 const TRIES_BEFORE_ALERT = 3;
 const MAX_NAME_CHARS = 28;
@@ -34,8 +34,7 @@ async function raise(kind, group, { visitId, action, why, link, doneWhen = 'link
 
 /** A day that is over still has finished jobs waiting: tells the office at 7 AM. Returns when to look again, or null. */
 async function remindOffice(group) {
-  // Past midnight now: the day this group is for has ended.
-  const morning = parseETDateTime(`${etDateString()}T07:00`);
+  const morning = parseETDateTime(`${etDateString(addETDays(parseETDateTime(`${group.day}T12:00`), 1))}T07:00`);
   if (Date.now() < morning.getTime()) return morning;
   const jobs = await unsent(group);
   await raise('waiting', group, {
@@ -46,20 +45,23 @@ async function remindOffice(group) {
   return null;
 }
 
-// Voiding helps only while the bill itself is not finished (linked-day-release.js startOverIfVoided).
-const billIsOut = async (group) => Boolean(await db('linked_day_groups as g').join('linked_day_jobs as j', 'j.scheduled_service_id', 'g.anchor_service_id')
-  .where({ 'g.id': group.id }).whereNull('j.submission').first('g.id'));
+// Voiding helps only while the shared invoice itself is not finished (linked-day-release.js startOverIfVoided).
+const sharedBill = (group) => db('linked_day_groups as g').join('linked_day_jobs as j', 'j.scheduled_service_id', 'g.anchor_service_id')
+  .where({ 'g.id': group.id }).whereNotNull('g.invoice_id').first(db.raw('j.submission is null as done'));
 
 /** Never throws: the next failed try asks again. */
 async function reportFailure(group, tries) {
   if (tries < TRIES_BEFORE_ALERT) return;
   try {
-    const out = await billIsOut(group);
+    const bill = await sharedBill(group);
     await raise('failed', group, {
       visitId: (await unsent(group))[0],
-      action: (name) => `Check the same-day ${out ? 'reports' : 'invoice'} for ${name}`,
-      why: out ? 'The bill is done, but not every report went out after 3 tries; it keeps trying by itself.'
-        : 'Not sent after 3 tries; if one of the jobs was changed, void the invoice and a new one is made by itself.',
+      action: (name) => `Check the same-day ${bill?.done ? 'reports' : 'invoice'} for ${name}`,
+      why: [
+        bill?.done && 'The bill is done, but not every report went out after 3 tries; it keeps trying by itself.',
+        bill && 'Not sent after 3 tries; if one of the jobs was changed, void the invoice and a new one is made by itself.',
+        'Not sent after 3 tries; it keeps trying by itself.',
+      ].find(Boolean),
     });
   } catch (err) {
     require('./logger').error(`[linked-day] group ${group.id}: ${err.code || err.message}`);

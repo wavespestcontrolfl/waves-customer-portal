@@ -280,17 +280,18 @@ function sendOf(found, homes) {
   const left = jobs.filter((j) => linked.has(String(j.id)) && j.status !== 'completed');
   if (isLocked(found) || !waiting.length || (!left.length && found.day >= etDateString())) return null;
   // A free or prepaid job is on no invoice; one no longer linked, or repriced since its close, makes its own.
-  const owed = waiting.filter((j) => jobPrice(j) !== 0);
-  const alone = owed.filter((j) => !linked.has(String(j.id)) || repriced(j));
-  const bills = [...alone.map((j) => [j]), owed.filter((j) => !alone.includes(j))].filter((bill) => bill.length);
+  const owes = (j) => jobPrice(j) !== 0;
+  const alone = waiting.filter((j) => owes(j) && (!linked.has(String(j.id)) || repriced(j)));
+  const shared = waiting.filter((j) => linked.has(String(j.id)) && !alone.includes(j));
+  const bills = [...alone.map((j) => [j]), ...(shared.some(owes) ? [shared] : [])];
   return {
     jobs: namesOf(waiting, homes),
     left: namesOf(left, homes),
     invoices: bills.length,
     total: totalOf(waiting, waiting.length),
     to: [jobs[0].first_name, jobs[0].last_name].filter(Boolean).join(' '),
-    autopay: found.autopay && owed.length > 0,
-    // The invoices no text will carry: they stay drafts (linked-day-alerts.js reportUnsentInvoice). One text asked for on a shared one is enough.
+    autopay: found.autopay && bills.length > 0,
+    // The invoices no text will carry: they stay drafts (linked-day-alerts.js reportUnsentInvoice). One text asked for by any job on a shared one, a free one too, is enough.
     drafts: bills.filter((bill) => !(found.texts && bill.some((j) => j.text_asked))).length,
   };
 }
