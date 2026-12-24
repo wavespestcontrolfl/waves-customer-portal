@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { installPortalVersionWatch } from "../../../lib/portalVersion";
 import { duration, estimateSlides, leadSlides, resultSlides, speedSlides } from "./quote-slides";
 
 vi.mock("../../../utils/admin-fetch", () => ({ adminFetch: vi.fn() }));
@@ -162,18 +163,23 @@ describe("the cards in Quotes", () => {
     expect(await screen.findByText("12 accepted, 12 lost this month")).toBeInTheDocument();
   });
 
-  it("reads the reports again when a listed estimate is won or lost, not when more rows come into view", async () => {
+  it("reads the reports again once a save is through, and keeps the last answer of one that fails", async () => {
+    let finishSave;
+    const page = { fetch: () => new Promise((resolve) => { finishSave = resolve; }) };
+    const uninstall = installPortalVersionWatch({ target: page });
     answer(ESTIMATE_FEEDS);
-    const row = (id, status) => ({ id, status });
-    const view = render(<EstimateCharts estimates={[row(1, "sent")]} />);
+    render(<EstimateCharts estimates={[]} />);
     await screen.findByText("12 accepted, 12 lost this month");
-    view.rerender(<EstimateCharts estimates={[row(1, "sent"), row(2, "declined")]} />);
-    expect(adminFetch).toHaveBeenCalledTimes(3);
     answer({ ...ESTIMATE_FEEDS, "/admin/estimates/results": {}, "/admin/consultations/stats": { ...consultations, won: 5 } });
-    view.rerender(<EstimateCharts estimates={[row(1, "accepted"), row(2, "declined")]} />);
+    const save = page.fetch("/api/admin/leads/lead-1/lost", { method: "POST" });
+    await new Promise((resolve) => { setTimeout(resolve, 700); });
+    expect(adminFetch).toHaveBeenCalledTimes(3); // the save is still on its way
+    finishSave({});
+    await save;
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(6), { timeout: 2000 });
     expect(await screen.findByText("63% of assessment visits win")).toBeInTheDocument();
-    expect(adminFetch).toHaveBeenCalledTimes(6);
-    expect(screen.getByText("12 accepted, 12 lost this month")).toBeInTheDocument(); // the read that failed keeps its last answer
+    expect(screen.getByText("12 accepted, 12 lost this month")).toBeInTheDocument();
+    uninstall();
   });
 
   it("opens the list a row counts", async () => {
