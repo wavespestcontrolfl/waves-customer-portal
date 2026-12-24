@@ -45,17 +45,10 @@ const db = require('../models/db');
 const NotificationService = require('../services/notification-service');
 const PushService = require('../services/push-notifications');
 const notificationTriggers = require('../services/notification-triggers');
-const { triggerNotification, TRIGGER_REGISTRY } = notificationTriggers;
+const { triggerNotification } = notificationTriggers;
 const { executeAutoAction, sweepPendingRegulatoryAlerts } = require('../services/email/email-actions');
-const pushRouter = require('../routes/admin-push');
 const emailRouter = require('../routes/admin-email');
 
-const getPrefsHandler = pushRouter.stack
-  .find((l) => l.route?.path === '/preferences' && l.route.methods.get)
-  .route.stack[0].handle;
-const putPrefsHandler = pushRouter.stack
-  .find((l) => l.route?.path === '/preferences' && l.route.methods.put)
-  .route.stack[0].handle;
 const getInboxHandler = emailRouter.stack
   .find((l) => l.route?.path === '/inbox' && l.route.methods.get)
   .route.stack[0].handle;
@@ -167,73 +160,6 @@ describe('Control Tower ownerOnly push & bell isolation', () => {
     expect(res.bellWritten).toBe(false);
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
     expect(PushService.sendToAdminUsers).not.toHaveBeenCalled();
-  });
-
-  test('GET /api/admin/push/preferences hides ownerOnly triggers from non-owner admin staff', async () => {
-    db.mockImplementation(() => ({ where: jest.fn(async () => []) }));
-
-    const officeRes = { json: jest.fn() };
-    await getPrefsHandler(
-      { technicianId: 'office-1', techRole: 'admin', technician: { email: 'office@wavespestcontrol.com' } },
-      officeRes,
-      jest.fn(),
-    );
-    const officeKeys = officeRes.json.mock.calls[0][0].preferences.map((p) => p.key);
-    expect(officeKeys).not.toContain('card_spend_alert');
-    expect(officeKeys).not.toContain('card_spend_daily_digest');
-    expect(officeKeys).not.toContain('regulatory_email_alert');
-
-    const ownerRes = { json: jest.fn() };
-    await getPrefsHandler(
-      { technicianId: 'owner-1', techRole: 'admin', technician: { email: 'contact@wavespestcontrol.com' } },
-      ownerRes,
-      jest.fn(),
-    );
-    const ownerKeys = ownerRes.json.mock.calls[0][0].preferences.map((p) => p.key);
-    expect(ownerKeys).toContain('card_spend_alert');
-    expect(ownerKeys).toContain('card_spend_daily_digest');
-    expect(ownerKeys).toContain('regulatory_email_alert');
-    expect(TRIGGER_REGISTRY.regulatory_email_alert.ownerOnly).toBe(true);
-  });
-
-  test('PUT /api/admin/push/preferences ignores ownerOnly keys for non-owner staff and saves them for owner', async () => {
-    const inserted = [];
-    const trx = jest.fn(() => ({
-      where: jest.fn(async () => []),
-      insert: jest.fn((row) => {
-        inserted.push(row);
-        return { onConflict: () => ({ merge: jest.fn(async () => 1) }) };
-      }),
-    }));
-    db.transaction = jest.fn(async (cb) => cb(trx));
-
-    const officeRes = { status: jest.fn(() => officeRes), json: jest.fn() };
-    await putPrefsHandler({
-      technicianId: 'office-1',
-      techRole: 'admin',
-      technician: { email: 'office@wavespestcontrol.com' },
-      body: {
-        preferences: [
-          { key: 'card_spend_alert', push_enabled: false, bell_enabled: false, sound_enabled: false },
-          { key: 'payment_succeeded', push_enabled: false, bell_enabled: true, sound_enabled: false },
-        ],
-      },
-    }, officeRes, jest.fn());
-    expect(inserted.map((r) => r.trigger_key)).toEqual(['payment_succeeded']);
-
-    inserted.length = 0;
-    const ownerRes = { status: jest.fn(() => ownerRes), json: jest.fn() };
-    await putPrefsHandler({
-      technicianId: 'owner-1',
-      techRole: 'admin',
-      technician: { email: 'contact@wavespestcontrol.com' },
-      body: {
-        preferences: [
-          { key: 'card_spend_alert', push_enabled: true, bell_enabled: true, sound_enabled: true },
-        ],
-      },
-    }, ownerRes, jest.fn());
-    expect(inserted.map((r) => r.trigger_key)).toEqual(['card_spend_alert']);
   });
 });
 

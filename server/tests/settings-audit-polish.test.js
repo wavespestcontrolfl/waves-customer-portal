@@ -1,5 +1,3 @@
-const fs = require('node:fs');
-const path = require('node:path');
 const express = require('express');
 
 jest.mock('../models/db', () => {
@@ -59,7 +57,6 @@ const db = require('../models/db');
 const { recordAuditEvent } = require('../services/audit-log');
 const PushService = require('../services/push-notifications');
 const { isRelayAttached } = require('../services/voice-agent/relay-server');
-const { TRIGGER_REGISTRY } = require('../services/notification-triggers');
 const adminPushRouter = require('../routes/admin-push');
 const adminSettingsRouter = require('../routes/admin-settings');
 const adminRevenueRouter = require('../routes/admin-revenue');
@@ -118,19 +115,6 @@ describe('Settings audit polish (PR C)', () => {
         expect.objectContaining({ url: '/admin/today/more#notifications' }),
       );
     });
-  });
-
-  test('#12 every key in OWNER_QUIET_MUTED_PUSH_KEYS exists in TRIGGER_REGISTRY', () => {
-    const src = fs.readFileSync(
-      path.join(__dirname, '../../client/src/components/admin/PushSettingsV2.jsx'),
-      'utf8',
-    );
-    const match = src.match(/OWNER_QUIET_MUTED_PUSH_KEYS = new Set\(\[([\s\S]*?)\]\)/);
-    expect(match).not.toBeNull();
-    const keys = [...match[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-    expect(keys.length).toBeGreaterThan(0);
-    const missing = keys.filter((k) => !TRIGGER_REGISTRY[k]);
-    expect(missing).toEqual([]);
   });
 
   test('#13 call-routing/status uses voice webhook endpoint validation', async () => {

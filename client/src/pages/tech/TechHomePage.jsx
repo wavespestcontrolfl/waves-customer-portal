@@ -1845,9 +1845,8 @@ function MoreResources({ documentsAvailable, base, visitSearch }) {
   );
 }
 
-// Alert settings on More (owner 2026-11-04): the Push Settings page, which for a
-// technician login lists only the alert types a technician can receive and
-// saves a mute per type. The bell's "Notification settings" link lands here
+// Alert settings on More (owner 2026-11-04): which for a technician login lists
+// only the alerts a technician can receive. The bell's "Notification settings" link lands here
 // (#notifications). Lazy and closed until opened, so nothing is read before.
 const PushSettingsV2 = lazyPanel(() => import('../../components/admin/PushSettingsV2'));
 function AlertSettings() {
