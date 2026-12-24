@@ -20,10 +20,10 @@ const MAX_RECORDS = 4;
 const TEXT_LINK = (kind) => ({ first: 'create_customer_link', with: { kind }, then: 'send_sms' });
 
 // purposes: messaging_audit_log. texts: sms_log.message_type for a text with no audit row. emails: template keys.
-// app: the notice's title. setting: the text type whose switch decides it. template: the email whose stop rules apply today.
+// app: the notice's title. setting: the text type (or types) whose switch decides it. template: the email whose stop rules apply today.
 const KINDS = {
   confirmation: { purposes: ['appointment_confirmation', 'appointment', 'call_booking_confirmation'], texts: /^(appointment_)?confirmation$/, emails: ['appointment.confirmation'], app: /confirmed/i, setting: 'appointment_confirmation', template: 'appointment.confirmation' },
-  reminder: { purposes: ['appointment_reminder_72h', 'appointment_reminder_24h'], texts: /reminder_72h|appointment_reminder/, emails: ['appointment.reminder'], app: /appointment reminder/i, setting: 'appointment_reminder_24h', template: 'appointment.reminder_24h' },
+  reminder: { purposes: ['appointment_reminder_72h', 'appointment_reminder_24h'], texts: /reminder_72h|appointment_reminder/, emails: ['appointment.reminder'], app: /appointment reminder/i, setting: ['appointment_reminder_72h', 'appointment_reminder_24h'], template: 'appointment.reminder_24h' },
   on_the_way: { purposes: ['tech_en_route', 'tech_arrived'], texts: /^tech_/, emails: ['appointment.en_route', 'appointment.tech_arrived'], app: /en route|on the way|arrived/i, setting: 'tech_en_route', template: 'appointment.en_route' },
   report: { purposes: ['service_completion'], texts: /^service_(complete|report)/, emails: ['service.report', 'service.visit_summary'], app: /report is ready/i, setting: 'service_completion', template: 'service.report_ready' },
   receipt: { purposes: ['payment_receipt'], texts: /receipt/, emails: ['invoice.receipt'], app: /receipt/i, setting: 'payment_receipt', template: 'invoice.receipt' },
@@ -44,6 +44,7 @@ const TEXT_STOPPED = {
 const CARRIER_CODES = {
   21211: 'The phone number is not a valid number.',
   21610: 'The customer texted STOP.',
+  21614: 'The number cannot receive texts.',
   30003: 'The phone was off or out of reach.',
   30005: 'The carrier does not know this number.',
   30006: 'The number is a landline or the carrier cannot reach it.',
@@ -77,13 +78,19 @@ async function read(label, missing, query) {
 
 function carrierReason(row) {
   const code = row.carrier_code || (String(row.provider_error || '').match(/Twilio (\d{5})/) || [])[1];
-  return CARRIER_CODES[code] || (code ? `The phone carrier refused it (code ${code}).` : null);
+  if (!code) return null;
+  // 30xxx is the phone carrier's answer. Any other code is the text service itself, often our own sending number or account.
+  return CARRIER_CODES[code] || (/^30/.test(code) ? `The phone carrier refused it (code ${code}).` : `Our text service refused it (code ${code}), so it never reached their phone carrier.`);
 }
+
+const UNSURE = 'The text service gave no clear answer, so it may or may not have gone.';
 
 function textResult(row) {
   if (row.blocked_code) return { result: row.blocked_code === HELD ? 'held' : 'stopped', because: TEXT_STOPPED[row.blocked_code] || row.blocked_reason || null };
-  if (['failed', 'undelivered'].includes(row.status) || row.provider_error) return { result: 'not delivered', because: carrierReason(row) };
   if (row.status === 'delivered') return { result: 'delivered' };
+  if (['failed', 'undelivered'].includes(row.status) || /Twilio (?:21|30)\d{3}/.test(row.provider_error || '')) return { result: 'not delivered', because: carrierReason(row) };
+  // A timeout after the hand-off saves an error although the text may have gone; one that was accepted keeps its send time.
+  if (row.provider_error && !row.sent_at) return { result: 'cannot tell', note: UNSURE };
   if (['sent', 'queued', 'accepted'].includes(row.status) || row.sent_at) return { result: 'sent, delivery not confirmed' };
   return { result: row.status || 'unknown' };
 }
@@ -149,6 +156,11 @@ const closedReminder = (sent, sentAt) => {
   // The sender also closes a reminder it skipped (switched off, booked too late), so this alone is not proof of a message.
   return `closed ${when(sentAt) || 'with no time saved'}; look for it in tries`;
 };
+
+function estimateAgain(row, linked) {
+  if (!row.sent_at) return { send_again: { first: 'send_estimate', with: { estimate_id: row.id } } };
+  return row.id === linked?.id ? { send_again: TEXT_LINK('estimate') } : { note: 'The bar can text only the newest open estimate. Send this one from the Estimates page.' };
+}
 
 const RECORDS = {
   async reminder(customerId, since) {
@@ -217,10 +229,12 @@ const RECORDS = {
   async estimate(customerId, since) {
     const rows = await db('estimates').where({ customer_id: customerId }).whereNull('archived_at').where('created_at', '>=', since).orderBy('created_at', 'desc').limit(MAX_RECORDS)
       .select('id', 'status', 'created_at', 'sent_at', 'viewed_at', 'scheduled_at');
+    // The link tool always takes the newest open estimate, so it is offered for that one only.
+    const { estimate: linked } = await require('./composer-customer-links').findLatestOpenEstimate([customerId]);
     return rows.map((r) => ({
       record: `Estimate made ${when(r.created_at)} (${r.status})`, due: r.sent_at ? 'yes' : 'no', ...(r.sent_at ? {} : { because: 'It has not been sent.' }),
       sent: when(r.sent_at), opened: when(r.viewed_at), waiting_to_send: when(r.scheduled_at),
-      ...(r.sent_at ? { send_again: TEXT_LINK('estimate') } : { send_again: { first: 'send_estimate', with: { estimate_id: r.id } } }),
+      ...estimateAgain(r, linked),
     }));
   },
 };
@@ -233,13 +247,21 @@ async function emailStops(email, templateKey) {
   return stops.sort((a, b) => new Date(b.suppressed_at) - new Date(a.suppressed_at));
 }
 
+/** The switches that decide this kind of text. Reminders have two, and each is named with its own answer. */
+function textNow(status, kind) {
+  if (status?.no_phone) return { allowed: false, reason: 'No phone number is on file.' };
+  const types = [KINDS[kind]?.setting || 'conversational'].flat().map((type) => status?.text_types?.find((t) => t.type === type)).filter(Boolean);
+  if (!types.length) return null;
+  const why = types.map((t) => ({ ...t, words: t.reason || t.note || (t.allowed ? 'on' : 'off') }));
+  const same = types.every((t) => t.allowed === types[0].allowed);
+  if (!same) return { allowed: 'some', reason: why.map((t) => `${t.label}: ${t.words}`).join('; ') };
+  return { allowed: types[0].allowed, ...(types[0].reason || types[0].note ? { reason: why[0].words } : {}) };
+}
+
 /** What would stop a send today: the send path's own text checks, and a stop on the email address. */
 async function stoppedNow(customer, kind, missing) {
   const [status] = await read('text settings', missing, async () => [await getCustomerTextStatus(customer)]);
-  const type = status?.text_types?.find((t) => t.type === (KINDS[kind]?.setting || 'conversational'));
-  let text = null;
-  if (status?.no_phone) text = { allowed: false, reason: 'No phone number is on file.' };
-  else if (type) text = { allowed: type.allowed, ...(type.reason || type.note ? { reason: type.reason || type.note } : {}) };
+  const text = textNow(status, kind);
   if (!customer.email) return { text, email: { allowed: false, reason: 'No email address is on file.' } };
   const before = missing.length;
   const stops = await read('email stop list', missing, () => emailStops(customer.email, KINDS[kind]?.template));
@@ -251,7 +273,7 @@ async function stoppedNow(customer, kind, missing) {
 
 /** Is there a reason on file? Only a try that says why, a record that was not due, or a stop in force counts. */
 function reasonOnFile(tries, records, now) {
-  return tries.some((t) => t.because) || records.some((r) => r.because) || now.text?.allowed === false || now.email?.allowed === false;
+  return tries.some((t) => t.because) || records.some((r) => r.because) || [false, 'some'].includes(now.text?.allowed) || now.email?.allowed === false;
 }
 
 /**

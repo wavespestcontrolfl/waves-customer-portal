@@ -25,7 +25,7 @@ jest.setTimeout(60000);
     for (const { id, email } of made) {
       await db('email_suppressions').where({ email }).del();
       await db('email_messages').where({ recipient_id: id }).del();
-      for (const table of ['service_report_deliveries', 'service_records', 'sms_log', 'messaging_audit_log', 'invoices', 'scheduled_services', 'property_notification_prefs', 'customer_properties', 'notification_prefs', 'property_preferences']) await db(table).where({ customer_id: id }).del();
+      for (const table of ['service_report_deliveries', 'estimates', 'service_records', 'sms_log', 'messaging_audit_log', 'invoices', 'scheduled_services', 'property_notification_prefs', 'customer_properties', 'notification_prefs', 'property_preferences']) await db(table).where({ customer_id: id }).del();
       await db('customers').where({ id }).del();
     }
     await db.destroy();
@@ -109,6 +109,40 @@ jest.setTimeout(60000);
     const [record] = (await trace(c, 'on_the_way')).records;
     expect(record.due).toBe('yes');
     expect(record.because).toBeUndefined();
+  });
+
+  test('our own text service, a carrier, an unclear answer and a delivered text are told apart', async () => {
+    const c = await person();
+    const failed = (error, sentAt = null) => db('messaging_audit_log').insert({ customer_id: c.id, to_hash: 'x', to_last4: '0000', audience: 'customer', purpose: 'payment_receipt', channel: 'sms', body_hash: 'x', provider_error: error, sent_at: sentAt });
+    await failed('Twilio 21606: From number cannot send');
+    await failed('Request timed out');
+    await text(c, 'payment_receipt', { status: 'undelivered', metadata: JSON.stringify({ twilio_error_code: '30034' }) });
+    await text(c, 'payment_receipt');
+    await db('messaging_audit_log').where({ customer_id: c.id }).whereNull('provider_error').whereIn('provider_message_id', db('sms_log').select('twilio_sid').where({ customer_id: c.id, status: 'delivered' })).update({ provider_error: 'after the hand-off' });
+    const said = (await trace(c, 'receipt')).tries.map(({ result, because, note }) => [result, because || note || null]);
+    expect(said).toEqual(expect.arrayContaining([
+      ['not delivered', 'Our text service refused it (code 21606), so it never reached their phone carrier.'],
+      ['cannot tell', 'The text service gave no clear answer, so it may or may not have gone.'],
+      ['not delivered', 'The phone carrier refused it (code 30034).'], ['delivered', null],
+    ]));
+    expect(said).toHaveLength(4);
+  });
+
+  test('with only the 3-day reminder switched off, each reminder gets its own answer', async () => {
+    const c = await person();
+    await db('notification_prefs').where({ customer_id: c.id }).update({ service_reminder_72h: false });
+    const trail = await trace(c, 'reminder');
+    expect(trail.would_it_go_today.text).toMatchObject({ allowed: 'some', reason: expect.stringMatching(/3-day reminder: .*switched off.*; Day-before reminder: on/) });
+    expect(trail.reason_on_file).toBe(true);
+  });
+
+  test('an older sent estimate is never sent again as the newest one', async () => {
+    const c = await person();
+    await db('estimates').insert([1, 2].map((n) => ({ customer_id: c.id, status: 'sent', token: randomUUID(), sent_at: new Date(), created_at: new Date(Date.now() - n * 86400000), expires_at: new Date(Date.now() + 9e8), monthly_total: 50, annual_total: 600 })));
+    const { records } = await trace(c, 'estimate');
+    expect(records).toHaveLength(2);
+    expect(records[1].send_again).toBeUndefined();
+    expect(records[1].note).toMatch(/only the newest open estimate/);
   });
 
   test('nothing sent and nothing stopping it: no reason is on file', async () => {
