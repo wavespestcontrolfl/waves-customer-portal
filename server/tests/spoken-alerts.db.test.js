@@ -703,7 +703,7 @@ describeDb('spoken alerts dry run', () => {
         return real(...args);
       });
       try { await text(await addText(customer, 'The gate is open', { seconds: -5 })); } finally { send.mockRestore(); }
-      expect(send).toHaveBeenCalled();
+      expect(await rows()).toMatchObject([{ outcome: 'not_sent', sent_at: null }]);
       expect(apns.send).not.toHaveBeenCalled();
     });
 
