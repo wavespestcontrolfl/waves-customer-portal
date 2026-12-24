@@ -11,6 +11,7 @@ import useTechScoreboard from '../../hooks/useTechScoreboard';
 import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
 import { FridayPayCard, LeanScoreboardTopCards } from './TechLeanScoreboardCards';
 import { GameCards, SendPerk } from './ScoreboardGame';
+import SalesCheck from './SalesCheck';
 import PersonalScorecard from './PersonalScorecard';
 import YearStatement from './YearStatement';
 
@@ -424,6 +425,7 @@ export function ScoreboardPreview() {
       onResolveTruckCheck={handleResolveTruckCheck}
       onSavePrizeChoice={handleSavePrizeChoice}
     />
+    <SalesCheck onSaved={() => setReloadTick(t => t + 1)} />
     <Card className="grid gap-4 p-4" aria-label="Rewards">
       <Field label="Technician">
         <Select value={technicianId} onChange={event => { setTechnicianId(event.target.value); setSelectedMonth(''); }} disabled={!technicians}>
