@@ -244,7 +244,7 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     const cancel = within(await openMenu()).getByRole('button', { name: 'Cancel appointment' });
     // Wait for the lazy import before starting the clock. DOM queries on a
     // busy machine can take longer than the whole double-tap guard.
-    await import('../../components/schedule/MobileAppointmentDetailSheet');
+    await import('../../components/schedule/ScheduleVisitSheet');
     let details;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
