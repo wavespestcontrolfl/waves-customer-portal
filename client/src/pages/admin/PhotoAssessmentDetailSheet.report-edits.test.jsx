@@ -52,3 +52,21 @@ it("the Report tab puts the edit controls above the customer's page, and a save 
   expect(nextPreview).not.toBe(firstPreview);
   expect(screen.queryByRole("dialog", { name: "Edit report" })).not.toBeInTheDocument();
 });
+
+it("the Tech tab shows the new-sod date the assessment was given, never as the whole lawn when it is not", async () => {
+  const contract = (sod) => ({ diagnosis: { findings: [] }, new_sod: sod });
+  const showTech = async (sod) => {
+    adminFetch.mockResolvedValue(ok({ ...detail, tech_view: { contract: contract(sod) } }));
+    render(<PhotoAssessmentDetailSheet open type="lawn" id={ID} onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Tech" }));
+  };
+  await showTech({ laid_on: "2026-12-01", covers: "part", area: "front yard" });
+  expect(await screen.findByText("Dec 1, 2026 (front yard only)")).toBeInTheDocument();
+  cleanup();
+  await showTech({ laid_on: "2026-12-01", covers: null, area: null });
+  expect(await screen.findByText("Dec 1, 2026")).toBeInTheDocument();
+  cleanup();
+  await showTech(undefined);
+  expect(await screen.findByText(/No defensible findings/)).toBeInTheDocument();
+  expect(screen.queryByText("Sod laid on")).not.toBeInTheDocument();
+});

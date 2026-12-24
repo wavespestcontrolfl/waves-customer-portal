@@ -773,8 +773,7 @@ function mapProduct(product, vendorPricing = []) {
     irrigationNotes: product.irrigation_notes || null,
     postApplicationWatering: product.post_application_watering || null,
     mowHoldDays: product.mow_hold_days ?? null,
-    // Shown on the Bid kit product list under "Products proposed for bid work" (owner 2026-10-28).
-    bidList: product.bid_list === true,
+    bidList: product.bid_list === true, noRestock: product.no_restock === true,
     localRuleSensitivity: product.local_rule_sensitivity === true,
   };
 }
@@ -4033,13 +4032,14 @@ function postApplicationWateringPatch(body, actor) {
 }
 
 // products_catalog.bid_list — an admin ticks a product to print it on the Bid kit product list under "Products proposed for bid
-// work" (owner 2026-10-28). A real true or false only: anything else is a 400 before any write. Returns { skip } when the body
-// does not mention the field, { error } for a 400, else { value }.
-function bidListFlag(body) {
-  const raw = body?.bidList;
-  if (raw === undefined) return { skip: true };
-  if (typeof raw !== 'boolean') return { error: 'Invalid bidList: must be true or false' };
-  return { value: raw };
+// work" (owner 2026-10-28). products_catalog.no_restock: left out of Running low. A real true or false only: anything else is a
+// 400 before any write. Returns the columns to write, only for the fields the body names.
+const PRODUCT_FLAGS = [['bidList', 'bid_list'], ['noRestock', 'no_restock']];
+function flagPatch(body) {
+  const sent = PRODUCT_FLAGS.filter(([field]) => body[field] !== undefined);
+  const wrong = sent.find(([field]) => typeof body[field] !== 'boolean');
+  if (wrong) throw Object.assign(new Error(`Invalid ${wrong[0]}: must be true or false`), { statusCode: 400, isOperational: true });
+  return Object.fromEntries(sent.map(([field, column]) => [column, body[field]]));
 }
 
 // products_catalog.mow_hold_days — the days the product LABEL says to hold off
@@ -4296,9 +4296,7 @@ router.put('/:id', async (req, res, next) => {
     const mowHoldPatch = mowHoldDaysPatch(req.body);
     if (mowHoldPatch.error) return res.status(400).json({ error: mowHoldPatch.error });
     if (!mowHoldPatch.skip) upd.mow_hold_days = mowHoldPatch.value;
-    const bidListPatch = bidListFlag(req.body);
-    if (bidListPatch.error) return res.status(400).json({ error: bidListPatch.error });
-    if (!bidListPatch.skip) upd.bid_list = bidListPatch.value;
+    Object.assign(upd, flagPatch(req.body));
     // The inline editor sends containerSize alone, and scoreVendorRows treats
     // a positive unit_size_oz as authoritative (Codex #3974 r3 P1): a
     // container edit without an explicit unitSizeOz re-derives it from the

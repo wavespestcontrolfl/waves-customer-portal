@@ -112,7 +112,7 @@ describe('Monday run', () => {
     const notify = notifier();
     const io = fakeIo();
     const list = listOf([
-      entry(), entry({ technicianId: 'tech-b', technicianName: 'Blake Sample', items: [], estTotalCents: null, warnings: ['2 visits of types this list does not plan yet'] }),
+      entry(), entry({ technicianId: 'tech-b', technicianName: 'Blake Sample', items: [], estTotalCents: null, warnings: ['2 visits need products with no set amount, so check those by hand'] }),
       entry({ technicianId: 'tech-c', technicianName: 'Casey Sample', items: [], estTotalCents: null }),
     ]);
     const result = await runWeeklyBuyList({ list, io, notify });
