@@ -26,9 +26,9 @@ function readingStatus(reading) {
   return reading.status === 'found' && reading.price > 0 ? 'priced' : 'no_price';
 }
 
-// A listing with several sizes names its size apart from its title.
+// A listing with several sizes names its size apart from its title. When the two differ both are kept, and nothing is compared.
 function titleOf({ title, sizeText }) {
-  const named = title && (ouncesIn(title) != null || ouncesIn(sizeText) == null) ? title : [title, sizeText].filter(Boolean).join(' ');
+  const named = title && (ouncesIn(sizeText) == null || ouncesIn(sizeText) === ouncesIn(title)) ? title : [title, sizeText].filter(Boolean).join(' ');
   return text(named, 300);
 }
 
@@ -76,6 +76,8 @@ async function siteOneItemNumbers(conn) {
 // SiteOne marks restricted items "(QGCY)" or "(Agency)" on one page and not on another.
 const nameKey = (title) => itemKey(String(title || '').replace(/\((?:QGCY|Agency)\)/gi, ''));
 
+const sameUnit = (a, b) => !a || !b || a === b;
+
 // Two names of one thing: they begin alike, neither is a pack or states two sizes, and their sizes do not differ.
 const SAME_START = 12;
 const isSingle = (title) => sizesIn(title).length < 2 && isOneContainer({ title, uom: null, ounces: ouncesIn(title) });
@@ -88,10 +90,10 @@ function sameThing(a, b) {
 // Finds what we bought under a listing: by its name on our invoices, else by the item number saved on our own SiteOne row.
 // That number can be another item's (Certainty's row holds Sertay's) or cover two sizes, so exactly one item must fit.
 function boughtFinder(items, numbers) {
-  const byName = new Map(items.flatMap((item) => item.titles.map((title) => [nameKey(title), item])));
   return (reading) => {
-    const named = byName.get(nameKey(reading.title));
-    if (named || !reading.title) return named || null;
+    if (!reading.title) return null;
+    const named = items.filter((item) => item.titles.some((title) => nameKey(title) === nameKey(reading.title)));
+    if (named.length) return named.find((item) => sameUnit(item.uom, reading.uom)) || named[0];
     const fits = items.filter((item) => (numbers.get(item.productId) || []).includes(reading.item_number)
       && item.titles.some((title) => sameThing(title, reading.title)));
     return fits.length === 1 ? fits[0] : null;
@@ -113,8 +115,6 @@ async function itemsToRead({ conn = dbModule, now = new Date() } = {}) {
   const itemNumbers = [...items.flatMap((item) => [numberOf(item), ...(numbers.get(item.productId) || [])]), ...quoted.map((quote) => quote.item_number)];
   return { itemNumbers: [...new Set(itemNumbers.filter(Boolean))], names: items.filter((item) => !numberOf(item)).map((item) => item.title) };
 }
-
-const sameUnit = (a, b) => !a || !b || a === b;
 
 // How far a price read on a day is above an earlier one ({ price, on }): null when it is not, when the two cannot be the
 // same thing, or when it was read first.

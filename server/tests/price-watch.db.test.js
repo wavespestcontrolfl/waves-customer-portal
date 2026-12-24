@@ -33,9 +33,14 @@ describeDb('SiteOne price watch through PostgreSQL', () => {
       email_id: email.id ?? email, filename: 'invoice.pdf', is_invoice: true,
       extracted_data: JSON.stringify({
         invoice_number: number, invoice_date: day, subtotal, tax: 7, total: subtotal + 7,
-        line_items: lines.map(([description, quantity, price]) => ({ description, quantity, unit_price: price, total: quantity * price, uom: 'EA' })),
+        line_items: lines.map(([description, quantity, price, uom = 'EA']) => ({ description, quantity, unit_price: price, total: quantity * price, uom })),
       }),
     });
+  }
+  async function removeInvoice(number) {
+    const ids = (await knex('emails').where('subject', 'like', `%${number}`).select('id')).map((e) => e.id);
+    await knex('email_attachments').whereIn('email_id', ids).del();
+    await knex('emails').whereIn('id', ids).del();
   }
   const read = (entries, day = now) => saveReadings(new Map(Object.entries(entries)), { conn: knex, now: day });
   const found = (title, price, uom = 'Each') => ({ status: 'found', title, price, uom });
@@ -106,10 +111,27 @@ describeDb('SiteOne price watch through PostgreSQL', () => {
       await read({ 'ZX-1': found('Zorvex Pro Insect Growth Regulator', 64) });
       expect(await watch()).toMatchObject({ wentUp: [], notRead: expect.arrayContaining([ZORVEX, quart]) });
     } finally {
-      const added = await knex('emails').where('subject', 'like', '%200000003-001').select('id');
-      await knex('email_attachments').whereIn('email_id', added.map((e) => e.id)).del();
-      await knex('emails').whereIn('id', added.map((e) => e.id)).del();
+      await removeInvoice('200000003-001');
     }
+  });
+
+  test('cases and names without a size keep their own history, also next to a single of the same name', async () => {
+    const [small, big] = ['Zorvex Pro Bait Station Size 20', 'Zorvex Pro Bait Station Size 30'];
+    await invoice('200000004-001', '2026-07-01', [[ZORVEX, 4, 400, 'CS'], [small, 1, 30], [big, 1, 45]]);
+    await invoice('200000005-001', '2026-12-15', [[ZORVEX, 1, 420, 'CS']]);
+    try {
+      await read({ 'ZX-1': found(ZORVEX, 64), 'ZX-C': found(ZORVEX, 440, 'Case'), S20: found(small, 33), S30: found(big, 50) });
+      const lines = (await watch()).wentUp.map((l) => [l.itemNumber, l.first.price, l.last.price, l.boughtInYear]);
+      expect(lines.sort()).toEqual([['S20', 30, 30, 1], ['S30', 45, 45, 1], ['ZX-1', 50, 60, 3], ['ZX-C', 400, 420, 5]]);
+    } finally {
+      await removeInvoice('200000004-001');
+      await removeInvoice('200000005-001');
+    }
+  });
+
+  test('a listing whose title and chosen size differ is not compared', async () => {
+    await read({ 'ZX-1': { ...found(ZORVEX, 66), sizeText: '20 oz. Bottle' } });
+    expect(await watch()).toMatchObject({ read: 1, wentUp: [] });
   });
 
   test('a price read before we bought, or before the sheet, says nothing about a rise since', async () => {

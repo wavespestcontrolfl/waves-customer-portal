@@ -228,13 +228,14 @@ function bestFor(product, rows, generics, scoreVendorRows) {
 }
 
 // The different sizes an item's name states, in ounces ("1 Gallon (128 fl oz)" is one).
-// A bare "2L" or "0.5 G" is a formulation code, not a size; "30 g" is one.
-const isCode = (number, unit) => /^l$/i.test(unit) || (/^g$/i.test(unit) && parseSizeNumber(number) < 10);
+// "Dominion 2L" and "Dylox 6.2 G" are formulation codes: an L written against its number, a G under 10. "1 L" and "30 g" are sizes.
+const isCode = (claim, number, unit) => (/^l$/i.test(unit) && /\dl/i.test(claim)) || (/^g$/i.test(unit) && parseSizeNumber(number) < 10);
 function sizesIn(title) {
   const sizes = [];
-  for (const [, number, first, second] of sizeClaimMatches(title)) {
+  const plain = String(title || '').replace(/(\d),(?=\d{3}(?!\d))/g, '$1'); // "1,000 mL"
+  for (const [claim, number, first, second] of sizeClaimMatches(plain)) {
     const unit = sizeUnit(`${first} ${second || ''}`.trim()) || sizeUnit(first);
-    if (!unit || isCode(number, first)) continue;
+    if (!unit || isCode(claim, number, first)) continue;
     const ounces = ['oz', 'fl_oz'].map((to) => convertInventoryQuantity(parseSizeNumber(number), unit, to)).find((oz) => oz != null);
     if (!(ounces > 0)) return [];
     if (!sizes.some((size) => sizesAgree(ounces, size))) sizes.push(cents(ounces));
@@ -275,7 +276,7 @@ function gapOf(line, best) {
 // Two lines sold the same way: one container each, of the same size and unit.
 // A size that could not be read is only the same when the whole item name is.
 const sameSize = (a, b) => (a.ounces == null && b.ounces == null ? itemKey(a.title) === itemKey(b.title) : a.ounces === b.ounces);
-const sameUnit = (a, b) => a === b || (isOneContainer(a) && isOneContainer(b) && sameSize(a, b) && sameUom(a, b));
+const sameUnit = (a, b) => (itemKey(a.title) === itemKey(b.title) && a.uom === b.uom) || (isOneContainer(a) && isOneContainer(b) && sameSize(a, b) && sameUom(a, b));
 // Prices more than WRONG_ITEM_PCT apart are two different things under one name, not a price change.
 const closePrice = (a, b) => Math.min(a.unitPrice, b.unitPrice) >= Math.max(a.unitPrice, b.unitPrice) * (1 - WRONG_ITEM_PCT);
 
@@ -357,7 +358,7 @@ function groupLines(lines, lookup) {
 function bySizes(lines) {
   const sizes = new Map();
   for (const line of lines) {
-    const key = `${line.generic}|${isOneContainer(line) ? line.ounces : `${itemKey(line.title)} ${line.uom}`}`;
+    const key = `${line.generic}|${isOneContainer(line) && line.ounces != null ? line.ounces : `${itemKey(line.title)} ${line.uom}`}`;
     sizes.set(key, [...(sizes.get(key) || []), line]);
   }
   return [...sizes.values()];
