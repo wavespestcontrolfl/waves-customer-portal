@@ -64,6 +64,10 @@ describe('splitBothBodies', () => {
     expect(own).not.toHaveProperty('alsoFinish');
     expect(bait).toMatchObject({ products: [{ productId: 'contrac' }], sendCompletionSms: false, finishedWith: 'pest', requestReview: false });
   });
+  test('a re-service sends no pay link of its own, whatever the bait station visit does', () => {
+    const { own, bait } = splitBothBodies({ ...body, includePayLink: true, alsoFinish: { ...alsoFinish, hostPayLinkOff: true } });
+    expect([own.includePayLink, bait.includePayLink]).toEqual([false, true]);
+  });
   test('a declined check does not join the pest report', () => {
     const { bait } = splitBothBodies({ ...body, alsoFinish: { ...alsoFinish, fields: { visitOutcome: 'customer_declined' } } });
     expect(bait.visitOutcome).toBe('customer_declined');

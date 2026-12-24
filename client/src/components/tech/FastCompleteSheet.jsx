@@ -147,7 +147,7 @@ import {
   OfficeNote, ProductHeardLines, VisitHeardLine, VoiceFillMicBar, VoiceFillReview, useNoteClip, useProductVoiceFill, useVoiceFillSheet,
 } from './FastCompleteVoiceFill';
 import {
-  BaitVisitResult, BothVisitsCard, baitVisitOn, sendLabelOf, sheetRowsOf, useBothSubmissions, useBothVisits, useSheetRows, useWrapUpService, withBaitVisit,
+  BaitVisitResult, BothVisitsCard, baitVisitOn, noPayLinkOn, sendLabelOf, sheetRowsOf, useBothSubmissions, useBothVisits, useSheetRows, useWrapUpService, withBaitVisit,
 } from './FastCompleteBothVisits';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
@@ -1321,9 +1321,9 @@ function writerPayload({ service, visit, form, rows, facts, sweptEaves, photos, 
 // The report flow's customer text while the Wrap-up is off: a regular visit gets the full form's
 // text, pay link and review ask (no `reviewTiming`: the server picks the smart window); a
 // re-service never gets a pay link or a review ask.
-const reportCustomerText = (isReservice) => ({
+const reportCustomerText = (isReservice, ctx) => ({
   sendCompletionSms: true,
-  includePayLink: !isReservice,
+  includePayLink: !noPayLinkOn(ctx, isReservice),
   requestReview: !isReservice,
 });
 
@@ -2313,7 +2313,7 @@ function ReportFlowForm({
   // The Wrap-up: the full form's bottom section, on the visit step and the report step (one state). The report flow posted no
   // `reviewTiming` before, so the key stays absent while the timing is Automatic. A re-service
   // (not in ctx.wrapUp) keeps its fixed text.
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(ctx, service), request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: [isReservice, recordState.inspectionOnly].some(Boolean), notBilled: recordState.inspectionOnly, visitOutcome: recordState.visitOutcome, reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(ctx, service), request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: [noPayLinkOn(ctx, isReservice), recordState.inspectionOnly].some(Boolean), notBilled: recordState.inspectionOnly, visitOutcome: recordState.visitOutcome, reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
   const [step, setStep] = useState('visit');
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL): the products the note names are
   // read when the report is written and land as rows the tech confirms. On a
@@ -2458,7 +2458,7 @@ function ReportFlowForm({
   };
   // The tech's answer to each thing the customer told us rides last; absent unless the block loaded items.
   const buildBody = () => ({ ...reportCompletionBody({
-    form: formWithAddons, rows: boraCare.effectiveRows(diagUi.submittedRows(rows)), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
+    form: formWithAddons, rows: boraCare.effectiveRows(diagUi.submittedRows(rows)), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice, ctx)), promiseMarks,
     recordFields: boraCare.mergeRecordFields(recordState.inputs(record, draft?.facts)),
     traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
   }), ...recordState.textFields, ...boraCare.completionField(rows), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });

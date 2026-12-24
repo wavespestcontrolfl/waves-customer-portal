@@ -75,14 +75,14 @@ const SHARED_FIELDS = ['sendCompletionSms', 'includePayLink', 'customerInteracti
  */
 export function splitBothBodies({ alsoFinish, ...own }) {
   if (!alsoFinish) return { own, bait: null };
-  const { hostId, canSkipCard, visitIdentity, baitIds, noPesticide, fields, outcomeTextFields } = alsoFinish;
+  const { hostId, canSkipCard, hostPayLinkOff, visitIdentity, baitIds, noPesticide, fields, outcomeTextFields } = alsoFinish;
   const isBait = (product) => baitIds.includes(String(product.productId));
   const text = own.reportNote?.text || own.technicianNotes;
   // The one saved-card choice goes to each visit that would charge a card; the server refuses it on one that would not.
   const { skipCardCharge, ...rest } = own;
   const skip = (can) => (can && skipCardCharge ? { skipCardCharge } : {});
   return {
-    own: { ...rest, ...skip(canSkipCard.own), products: own.products.filter((product) => !isBait(product)) },
+    own: { ...rest, ...(hostPayLinkOff ? { includePayLink: false } : {}), ...skip(canSkipCard.own), products: own.products.filter((product) => !isBait(product)) },
     bait: {
       ...Object.fromEntries(SHARED_FIELDS.filter((key) => key in own).map((key) => [key, own[key]])),
       ...skip(canSkipCard.bait && isChargeableSkipOutcome(fields.visitOutcome || 'completed')),

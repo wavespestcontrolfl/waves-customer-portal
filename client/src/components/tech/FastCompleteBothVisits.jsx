@@ -4,9 +4,11 @@
 // (GATE_FINISH_PEST_AND_BAIT, owner 2026-12-24): one note, one report, one button, two visits
 // (lib/finish-with-pest.js). `service.alsoFinish` is the bait station visit; without it every part here does nothing.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
+import useFastCompleteSubmit, { completionFailureOutcome, genIdempotencyKey } from '../../hooks/useFastCompleteSubmit';
+import { putFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { isRodentBait, splitBothBodies, stationObservations } from '../../lib/finish-with-pest';
+import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { wrapUpBilling } from '../../lib/fast-complete-wrap-up';
 import { rodentBaitNoPesticideExtra } from '../../lib/typed-findings-rules';
 import { ActionFeedback, Button } from '../ui';
@@ -38,6 +40,21 @@ function contextForBoth({ own, bait, baitCtx, submission, included, setIncluded 
 // What the device's saved copy keeps of the bait station visit, to finish it without the schedule row.
 const savedVisit = ({ id, serviceType, customerName, completionInvoiceAlreadySent }) => ({ id, serviceType, customerName, completionInvoiceAlreadySent });
 
+/**
+ * Sends the pest visit, then saves the bait station visit's own copy on the device before the pest visit's is cleared:
+ * a sheet closed meanwhile sends nothing more, and the schedule offers that copy to finish it.
+ */
+async function sendPest(request, keep) {
+  try {
+    const result = await request();
+    await keep();
+    return result;
+  } catch (err) {
+    if (completionFailureOutcome(err, { confirmable: true }) === 'saved') await keep();
+    throw err;
+  }
+}
+
 /** The sheet's context for both visits, and the bait station visit's own send. */
 export function useBothVisits({ service, request, operatorId, useContext }) {
   // As the sheet opened: a schedule refresh that closes the visit must not take it out of a send under way.
@@ -60,8 +77,9 @@ export function useBothVisits({ service, request, operatorId, useContext }) {
     const { alsoFinish, ...body } = JSON.parse(options.body);
     bodyRef.current = alsoFinish;
     if (alsoFinish.visit.id !== bait?.id) setSaved(alsoFinish.visit);
-    return request(path, { ...options, body: JSON.stringify(body) });
-  }, [request, bait]);
+    const keep = () => operatorId && putFastCompletionAttempt(alsoFinish.visit.id, operatorId, { body: alsoFinish.body, summary: '', expectedBody: null });
+    return sendPest(() => request(path, { ...options, body: JSON.stringify(body) }), keep);
+  }, [request, bait, operatorId]);
   return { visit, submission, bodyRef, send, ctx: contextForBoth({ own, bait, baitCtx, submission, included, setIncluded }) };
 }
 
@@ -83,7 +101,7 @@ export function useBothSubmissions({ visit, submission: second, bodyRef }, own) 
     submit: (buildBody, ...rest) => own.submit(() => {
       bodyRef.current = null;
       const bodies = splitBothBodies(buildBody());
-      return bodies.bait ? { ...bodies.own, alsoFinish: { visit: savedVisit(visit), body: bodies.bait } } : bodies.own;
+      return bodies.bait ? { ...bodies.own, alsoFinish: { visit: savedVisit(visit), body: { idempotencyKey: genIdempotencyKey(), ...bodies.bait, ...completionInvoiceFields(visit) } } } : bodies.own;
     }, ...rest),
     bait: { visit, submission: second, sent: !!bodyRef.current },
   };
@@ -91,7 +109,15 @@ export function useBothSubmissions({ visit, submission: second, bodyRef }, own) 
 
 const canSkipCard = (visit) => wrapUpBilling(visit).canSkipCardCharge === true;
 
-/** The visit the Wrap-up asks about: its one saved-card choice covers whichever of the two would charge a card. */
+const sendsBill = (visit) => {
+  const { willInvoice, payerBanner } = wrapUpBilling(visit);
+  return willInvoice && !payerBanner;
+};
+
+/** A re-service's text carries no pay link; the bait station visit finished with it keeps its own. */
+export const noPayLinkOn = (ctx, isReservice) => isReservice && !baitVisitOn(ctx);
+
+/** The visit the Wrap-up asks about: its pay link and saved-card choices cover whichever of the two would use them. */
 export function useWrapUpService({ both }, service) {
   const bait = both?.on ? both.bait : null;
   return useMemo(() => {
@@ -99,6 +125,7 @@ export function useWrapUpService({ both }, service) {
     const lane = service.billingLane || {};
     return {
       ...service,
+      alsoInvoices: sendsBill(bait),
       billingLane: {
         ...lane,
         activeCardHold: [lane, bait.billingLane].some((one) => one?.activeCardHold === true),
@@ -164,6 +191,7 @@ export function withBaitVisit(state, { ctx, active, service, request, factsOf, h
     textFields: {
       alsoFinish: {
         hostId: service.id,
+        hostPayLinkOff: isReserviceVisit(ctx.visit),
         canSkipCard: { own: canSkipCard(service), bait: canSkipCard(bait) },
         visitIdentity,
         baitIds: rows.map((row) => String(row.productId)),

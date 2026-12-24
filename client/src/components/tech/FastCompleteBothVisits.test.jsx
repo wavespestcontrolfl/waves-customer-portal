@@ -42,6 +42,7 @@ const STATIONS_READ = {
   available: true, status: 'read', type: 'rodent_bait_station', heard: {}, unclearFields: [], values: { bait_consumption: 'Light' },
   stationRead: 'read', stationExceptions: [{ id: 'st-3', number: 3, status: 'activity', quote: 'station 3 had light feeding' }],
 };
+const BILLED = { estimatedPrice: 65, createInvoiceOnComplete: true, billingLane: { prediction: { kind: 'invoice', amount: 65 } } };
 const REPORT = 'WHAT WE FOUND\nGhost ants, and light feeding at one bait station.\n\nWHAT WE DID AND WHY\nWe treated around the outside.';
 const NOTE = 'Ghost ants by the kitchen, sprayed around the outside. Station 3 had light feeding.';
 const SERVICE = {
@@ -179,6 +180,46 @@ describe('pest and bait stations on one sheet', () => {
     expect(bait.body).toMatchObject({ finishedWith: 'svc-pest', products: [{ productId: 'contrac', totalAmount: 2 }] });
     expect(bait.body.termiteStations).toHaveLength(3);
     await waitFor(async () => expect((await getFastCompletionAttempt('svc-bait', 'tech-a')).attempt).toBeNull());
+  });
+
+  test('the sheet is closed while the pest visit is being sent: the bait station visit is kept on the device', async () => {
+    const request = makeRequest();
+    await toReport(request, { operatorId: 'tech-a' });
+    await generate();
+    setBaitAmount();
+    const inner = request.getMockImplementation();
+    let arrive;
+    request.mockImplementation(async (path, options) => {
+      const result = await inner(path, options);
+      if (path.endsWith('svc-pest/complete')) await new Promise((resolve) => { arrive = resolve; });
+      return result;
+    });
+    await press('Send and finish both');
+    await waitFor(() => expect(arrive).toBeTruthy(), { timeout: 5000 });
+    expect((await getFastCompletionAttempt('svc-bait', 'tech-a')).attempt).toBeNull();
+    cleanup();
+    arrive();
+    await waitFor(async () => expect((await getFastCompletionAttempt('svc-pest', 'tech-a')).attempt).toBeNull());
+    const { attempt } = await getFastCompletionAttempt('svc-bait', 'tech-a');
+    expect(attempt.body).toMatchObject({ finishedWith: 'svc-pest', products: [{ productId: 'contrac', totalAmount: 2 }] });
+    expect(attempt.body.termiteStations).toHaveLength(3);
+    expect(attempt.body.idempotencyKey).toBeTruthy();
+    expect(request.completes()).toHaveLength(1);
+  });
+
+  test.each([
+    ['on', { wrapUp: true }],
+    ['off', {}],
+  ])('a free re-service with a billed bait station visit: the bill keeps its pay link (Wrap-up %s)', async (_, wrapUp) => {
+    const service = { ...SERVICE, alsoFinish: { ...SERVICE.alsoFinish, ...BILLED } };
+    const request = makeRequest({ pestContext: { ...wrapUp, service: { ...PEST, serviceKey: 'pest_re_service', isCallback: true } } });
+    await toReport(request, { service });
+    await generate();
+    setBaitAmount();
+    if (wrapUp.wrapUp) expect(await screen.findByText(/Include payment link/, {}, { timeout: 5000 })).toBeTruthy();
+    await press('Send and finish both');
+    await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
+    expect(request.completes().map((call) => call.body.includePayLink)).toEqual([false, true]);
   });
 
   test('this device cannot save the bait station visit: the sheet says so and Retry sends it', async () => {
