@@ -158,7 +158,8 @@ async function endTiesBeforeMerge(trx, winnerId, loserId) {
 
 /**
  * The merge undone, after its rows moved back. Another merge or undo in between can have changed who a tie names, so what
- * merges wrote about these two is worked out again from the ties themselves. A person's own answer is never touched.
+ * merges wrote about these two is worked out again from the ties themselves, still as a merge's writing so the next undo
+ * works it out again too. A person's own answer is never touched. A home's address never stays on another customer's.
  */
 async function restoreTiesAfterUndo(trx, both, { ended = [], answers = [] } = {}) {
   await trx('customer_duplicate_dismissals').where({ created_by: BY_MERGE }).where((q) => q.whereIn('customer_id_a', both).orWhereIn('customer_id_b', both)).del();
@@ -167,8 +168,13 @@ async function restoreTiesAfterUndo(trx, both, { ended = [], answers = [] } = {}
   await trx('home_people').whereIn('id', ended).where({ removed_by: BY_MERGE }).update({ removed_at: null, removed_by: null, updated_at: now(trx) });
   for (const tie of await trx('home_people').where((q) => q.whereIn('customer_id', both).orWhereIn('person_customer_id', both))) {
     const [a, b] = ordered(tie.customer_id, tie.person_customer_id);
-    if (!tie.removed_at) await answerNotADuplicate(trx, a, b, tie.set_by);
-    else if (a !== b && tie.removed_by !== BY_MERGE) await keep({ customer_id_a: a, customer_id_b: b, reason: undone(), created_by: tie.removed_by });
+    if (!tie.removed_at) await answerNotADuplicate(trx, a, b, BY_MERGE);
+    else if (a !== b && tie.removed_by !== BY_MERGE) await keep({ customer_id_a: a, customer_id_b: b, reason: undone(), created_by: BY_MERGE });
+    const home = tie.property_id && await trx('customer_properties').where({ id: tie.property_id }).first('customer_id');
+    // The row's own time stays: this is no person's change, and an older merge's undo must not read it as one.
+    if (home && home.customer_id !== tie.customer_id) {
+      await trx('home_people').where({ id: tie.id }).update({ property_id: await sharedProperty(trx, tie.customer_id, tie.person_customer_id) });
+    }
   }
 }
 

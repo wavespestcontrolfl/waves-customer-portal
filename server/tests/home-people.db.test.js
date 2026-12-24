@@ -188,6 +188,35 @@ maybeDescribe('people at a home (live Postgres)', () => {
       }
     });
 
+    test('two merges undone, newest first, leave no answer on the kept customer', async () => {
+      const ids = await family();
+      const [tiedCopy, plainCopy] = [await copyOf(ids.homeId), await copyOf(ids.homeId)];
+      await tie({ homeId: tiedCopy, personId: ids.personId });
+      await db('notification_prefs').whereIn('customer_id', [ids.homeId, tiedCopy, plainCopy]).del();
+      const first = await merge(ids.homeId, tiedCopy);
+      const second = await merge(ids.homeId, plainCopy);
+      await dedupe.revertMerge({ journalId: second.journalId, performedBy: 'fixture' });
+      expect((await answer(ids.homeId, ids.personId)).reason).toBe('home_tie');
+      await dedupe.revertMerge({ journalId: first.journalId, performedBy: 'fixture' });
+      expect(await answer(ids.homeId, ids.personId)).toBeUndefined();
+      expect((await answer(tiedCopy, ids.personId)).reason).toBe('home_tie');
+    });
+
+    test('undone, a tie made since then no longer shows the restored customer\'s address', async () => {
+      const elsewhere = home(9700 + serial);
+      const keptId = await customer('Grace', 'Fixture', home(9600 + serial));
+      const copyId = await copyOf(keptId);
+      const tenantId = await customer('Pat', 'Tenantfixture', elsewhere);
+      const address_key = `fixture-moved-${serial}`;
+      for (const id of [copyId, tenantId]) await db('customer_properties').insert({ customer_id: id, active: true, address_key, ...elsewhere });
+      await db('notification_prefs').whereIn('customer_id', [keptId, copyId]).del();
+      const { journalId } = await merge(keptId, copyId);
+      await tie({ homeId: keptId, personId: tenantId });
+      expect((await Home.listHomePeople(keptId))[0].address).toBe(elsewhere.address_line1);
+      await dedupe.revertMerge({ journalId, performedBy: 'fixture' });
+      expect(await Home.listHomePeople(keptId)).toEqual([expect.objectContaining({ customerId: tenantId, address: null })]);
+    });
+
     test('undone after the other person was merged too, a returned tie is still no duplicate', async () => {
       const ids = await family();
       const copyId = await copyOf(ids.homeId);
