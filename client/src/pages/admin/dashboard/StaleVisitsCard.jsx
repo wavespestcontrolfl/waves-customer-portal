@@ -5,6 +5,7 @@ import { ArrowRight } from "lucide-react";
 import { RowLink } from "./RowLink";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { formatETDateOnly } from "../../../lib/timezone";
+import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
 
 // Schedule follow-ups card: past-dated visits still sitting in an open
 // status (pending/confirmed/en_route/on_site). Fed by /admin/command-center/stale-visits;
@@ -325,17 +326,26 @@ function shouldHideStaleCard(activeData, view, filtered, normalizedQuery, pendin
 // The card with its own read, on Schedule follow-ups.
 export function OverdueVisits({ refreshKey }) {
   const [state, setState] = useState({ data: null, error: null, pending: true });
-  const [retries, setRetries] = useState(0);
-  useEffect(() => {
-    let on = true;
+  const latest = useRef(0);
+  const read = async () => {
+    const mine = ++latest.current;
+    try {
+      const data = await adminFetch("/admin/command-center/stale-visits");
+      if (mine === latest.current) setState({ data, error: null, pending: false });
+    } catch (error) {
+      if (mine === latest.current) setState((prev) => ({ ...prev, error, pending: false }));
+    }
+  };
+  const load = () => {
     setState((prev) => ({ ...prev, pending: true }));
-    adminFetch("/admin/command-center/stale-visits").then(
-      (data) => { if (on) setState({ data, error: null, pending: false }); },
-      (error) => { if (on) setState((prev) => ({ ...prev, error, pending: false })); },
-    );
-    return () => { on = false; };
-  }, [refreshKey, retries]);
-  return <StaleVisitsCard {...state} onRetry={() => setRetries((count) => count + 1)} />;
+    return read();
+  };
+  useEffect(() => {
+    load();
+    return () => { latest.current += 1; };
+  }, [refreshKey]);
+  useVisiblePageRefresh(read);
+  return <StaleVisitsCard {...state} onRetry={load} />;
 }
 
 export default function StaleVisitsCard({ data, error, pending = false, onRetry, query = "" }) {

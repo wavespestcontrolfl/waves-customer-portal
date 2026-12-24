@@ -235,3 +235,12 @@ it('reads its own list on Schedule follow-ups, and Retry reads it again', async 
   expect(await screen.findByText('Fixture One')).toBeInTheDocument();
   expect(adminFetch.mock.calls.map(([path]) => path)).toEqual(['/admin/command-center/stale-visits', '/admin/command-center/stale-visits']);
 });
+
+it('drops a visit closed elsewhere when the person comes back to the page', async () => {
+  adminFetch.mockReset();
+  adminFetch.mockResolvedValueOnce({ total: 1, visits: [visit('a', 'Fixture One', '2026-12-12')] }).mockResolvedValue({ total: 0, visits: [] });
+  render(<MemoryRouter><OverdueVisits refreshKey={0} /></MemoryRouter>);
+  await screen.findByText('Fixture One');
+  fireEvent.focus(window);
+  await waitFor(() => expect(screen.queryByText('Fixture One')).not.toBeInTheDocument());
+});

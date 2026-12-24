@@ -48,7 +48,7 @@ const {
 const CHAIN_METHODS = [
   'where', 'whereNull', 'whereNotNull', 'whereRaw', 'whereIn', 'whereNotIn', 'whereNotExists', 'from',
   'orWhereRaw', 'orWhereNull', 'orWhere', 'orWhereNot', 'orWhereIn', 'orWhereNotIn', 'leftJoin', 'join', 'select', 'count',
-  'countDistinct', 'orderBy', 'modify', 'limit',
+  'countDistinct', 'distinct', 'orderBy', 'modify', 'limit',
 ];
 
 function primeDb(results) {
@@ -134,7 +134,7 @@ describe('Action Inbox generators', () => {
     const capture = primeDb({
       leads: leadsResult({
         waiting: [{ id: 'lead-a' }, { id: 'lead-b' }, { id: 'lead-c' }],
-        unattributed: { count: 0 },
+        unattributed: [],
       }),
     });
     const { alerts } = await computeDashboardAlertsUncached();
@@ -177,7 +177,7 @@ describe('Action Inbox generators', () => {
 
   test('leads_awaiting_contact: members are sorted (order-independent) so dismissal subset checks are stable', async () => {
     const alertFor = async (waiting) => {
-      primeDb({ leads: leadsResult({ waiting, unattributed: { count: 0 } }) });
+      primeDb({ leads: leadsResult({ waiting, unattributed: [] }) });
       const { alerts } = await computeDashboardAlertsUncached();
       return alerts.find((a) => a.id === 'leads_awaiting_contact');
     };
@@ -206,7 +206,7 @@ describe('Action Inbox generators', () => {
           { id: 'lead-f', phone: '' }, // blank phone: its own person, never merged with lead-c
           { id: 'lead-d', phone: '+447911123456' },
         ],
-        unattributed: { count: 0 },
+        unattributed: [],
       }),
     });
     const { alerts } = await computeDashboardAlertsUncached();
@@ -225,7 +225,7 @@ describe('Action Inbox generators', () => {
     primeDb({
       leads: leadsResult({
         waiting: [{ id: 'lead-a', phone: '941-555-1234' }, { id: 'lead-b', phone: '+1 941 555 1234' }],
-        unattributed: { count: 0 },
+        unattributed: [],
       }),
     });
     const { alerts } = await computeDashboardAlertsUncached();
@@ -353,7 +353,7 @@ describe('Action Inbox generators', () => {
     const capture = primeDb({
       leads: leadsResult({
         waiting: [],
-        unattributed: { count: 0 },
+        unattributed: [],
         builderWarranty: [{ id: 'lead-bw-2' }, { id: 'lead-bw-1' }],
       }),
     });
@@ -400,7 +400,7 @@ describe('Action Inbox generators', () => {
 
     // Empty window → no alert at all (not a zero-count row).
     primeDb({
-      leads: leadsResult({ waiting: [], unattributed: { count: 0 }, builderWarranty: [] }),
+      leads: leadsResult({ waiting: [], unattributed: [], builderWarranty: [] }),
     });
     const { alerts: quiet } = await computeDashboardAlertsUncached();
     expect(quiet.find((a) => a.id === 'builder_warranty_expiring')).toBeUndefined();
@@ -771,7 +771,7 @@ describe('Action Inbox generators', () => {
   test('leads_unattributed_7d: counts this week\'s sourceless leads, non-engaged statuses excluded', async () => {
     const { NON_ENGAGED_LEAD_STATUSES } = require('../services/lead-statuses');
     const capture = primeDb({
-      leads: leadsResult({ waiting: [], unattributed: { count: '4' } }),
+      leads: leadsResult({ waiting: [], unattributed: ['d', 'a', 'c', 'b'].map((id) => ({ id })) }),
     });
     const { alerts } = await computeDashboardAlertsUncached();
 
@@ -779,6 +779,7 @@ describe('Action Inbox generators', () => {
       kind: 'action',
       severity: 'warn',
       count: 4,
+      members: ['a', 'b', 'c', 'd'],
       href: '/admin/leads',
     });
     const excluded = capture.find(
@@ -838,7 +839,7 @@ describe('Action Inbox generators', () => {
   test('legacy watch-state generators are back-tagged kind:"alert"', async () => {
     mockBalances.mockResolvedValue({ over_60_count: 2, over_60_amount: 500 });
     primeDb({
-      leads: leadsResult({ waiting: [{ id: 'lead-a' }], unattributed: { count: 0 } }),
+      leads: leadsResult({ waiting: [{ id: 'lead-a' }], unattributed: [] }),
     });
     const { alerts } = await computeDashboardAlertsUncached();
     expect(alerts.find((a) => a.id === 'ar_overdue_60').kind).toBe('alert');

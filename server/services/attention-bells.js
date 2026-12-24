@@ -123,12 +123,12 @@ async function syncGroup(kind, ids) {
   if (!kind.group) return;
   const key = groupKey(kind);
   if (!ids.length) {
-    await episodes.closeAdminAlertKeys(db, [key], 'settled', { resolution: 'All of them are done' });
+    await episodes.closeAdminAlertKeys(db, [key], 'settled', { resolution: kind.group.done || 'All of them are done' });
     return;
   }
-  const { area, action, link } = kind.group;
+  const { area, action, link, countOf = (list) => list.length } = kind.group;
   await raiseBell(kind.category, key, {
-    area, action: action(ids.length), why: WORK_THE_LIST, link, severity: 'needs-you', who: 'person',
+    area, action: action(countOf(ids)), why: WORK_THE_LIST, link, severity: 'needs-you', who: 'person',
     subject: { type: 'check', id: key }, doneWhen: 'list_empty',
   }, { refreshOnDedupe: true, ringOnRefresh: ringOnNewWork(kind, ids), metadata: { itemKeys: [...ids].sort() } });
 }

@@ -18,6 +18,7 @@
 const db = require('../models/db');
 const { fitAction } = require('./admin-alert-names');
 const { callButtons } = require('./alert-call-button');
+const { CHECK_KINDS } = require('./attention-bell-checks');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
 
@@ -301,6 +302,7 @@ const KINDS = [
     group: { area: 'Billing', action: (n) => `${plural(n, 'more card is', 'more cards are')} expiring`, link: '/admin/customers' } },
   { prefix: 'customer-duplicate:', category: 'customer', load: loadDuplicates, groupOnly: true, done: 'Duplicates were reviewed',
     group: { area: 'Customers', action: (n) => `${plural(n, 'possible duplicate', 'possible duplicates')} to review`, link: '/admin/customers/duplicates' } },
+  ...CHECK_KINDS,
 ];
 
 // These also close once a person called, texted or emailed the customer back (admin-alert-relevance.js).

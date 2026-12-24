@@ -490,7 +490,15 @@ customer's message by this rule.
 | `may-cancel:` | the latest health score is at risk | the score recovers |
 | `card-expiring:` | an Auto Pay card expires within 7 days | the card is updated or no longer charged |
 | `customer-duplicate` (counted only) | possible duplicates wait | none are left |
+| `closeout-gap` (counted only) | a visit completed today is not closed out | it is closed out, or the day ends |
+| `plan-at-risk` (counted only) | a recurring account's next bill cannot be counted on | none are left |
+| `builder-warranty` (counted only) | a lead's builder warranty is ending | the window passes or the lead closes |
+| `lead-source` (counted only) | a lead this week has no source | the source is added, or the week passes |
+| `number-unknown` (counted only) | a number that is not set up rang today | it is set up, or the day ends |
+| `lawn-price` (counted only) | the lawn price check failed | the check passes |
 
+- The last six (`attention-bell-checks.js`) read the item `dashboard-alerts.js` computes. A count held through an outage
+  changes nothing.
 - The viewed, declined, expiring and may-cancel bells also clear once a person calls, texts or emails the customer
   (`attention_contacted`, `admin-alert-relevance.js`).
 - Done by hand stays done while the same work stands. Work that was settled and comes back rings again.

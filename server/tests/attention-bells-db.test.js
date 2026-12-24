@@ -340,6 +340,35 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     expect(await group()).toMatchObject({ resolution: 'All of them are done' });
   });
 
+  test('leads with no source are counted in one notification that clears itself, and a new one brings it back', async () => {
+    const dashboardAlerts = require('../services/dashboard-alerts');
+    // The shared answer is kept for 30 seconds; each step here reads it again.
+    const spy = jest.spyOn(dashboardAlerts, 'computeDashboardAlerts').mockImplementation(() => dashboardAlerts.computeDashboardAlertsUncached());
+    try {
+      const { id: sourceId } = await insert('lead_sources', { name: 'Fixture source', source_type: 'other' });
+      // Earlier tests here left leads with no source.
+      const earlier = made.filter(([table]) => table === 'leads').map(([, id]) => id);
+      await db('leads').whereIn('id', earlier).update({ lead_source_id: sourceId });
+      const lead = (phone) => insert('leads', { first_name: 'Sourceless', last_name: 'Fixture', phone, status: 'new', first_contact_at: new Date(), first_contact_channel: 'call' });
+      const group = () => bell('attention-group:lead-source');
+      const first = await lead('+15555557321');
+      await run('lead-source:');
+      const opened = await group();
+      expect(opened).toMatchObject({ title: 'Leads — 1 lead this week with no source', done_at: null });
+      await db('notifications').where({ id: opened.id }).update({ done_at: new Date(), done_by: 'person', read_at: new Date() });
+      await run('lead-source:');
+      expect((await group()).done_at).not.toBeNull();
+
+      await change('leads', first, { lead_source_id: sourceId });
+      const second = await lead('+15555557322');
+      await run('lead-source:');
+      expect(await group()).toMatchObject({ done_at: null, read_at: null });
+      await change('leads', second, { lead_source_id: sourceId });
+      await run('lead-source:');
+      expect(await group()).toMatchObject({ resolution: 'Source was added, or the week passed' });
+    } finally { spy.mockRestore(); }
+  });
+
   test("a person's Done stays done while the work stands; a later comeback rings again", async () => {
     const product = await insert('products_catalog', { name: 'Fixture Done Product', inventory_on_hand: 0, low_stock_threshold: 5, inventory_unit: 'gal' });
     const key = `stock-low:${product.id}`;
