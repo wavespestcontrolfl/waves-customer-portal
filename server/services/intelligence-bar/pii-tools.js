@@ -133,10 +133,6 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   // compute_estimate carries the full service address + selected lead id —
   // same PII class as lookup_property and the draft writer.
   'compute_estimate',
-  // search_call_research RETURNS only redacted text, but its free-form query
-  // input can carry whatever the operator typed (a name, phone, address) —
-  // taint so inputs/telemetry are redacted like the comms tools.
-  'search_call_research',
   // Recall returns verbatim past conversation turns (which may embed
   // customer PII and carry taint markers) and its query is operator-typed.
   'search_ib_history',

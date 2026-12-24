@@ -2023,14 +2023,6 @@
     "approval": null,
     "scope": "none"
   },
-  "search_call_research": {
-    "module": "call-research-tools.js",
-    "domain": "call-research",
-    "kind": "read",
-    "role": "admin",
-    "approval": null,
-    "scope": "broad"
-  },
   "search_emails": {
     "module": "email-tools.js",
     "domain": "email",

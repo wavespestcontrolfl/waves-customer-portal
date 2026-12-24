@@ -1,8 +1,7 @@
 /**
- * "Why we win and lose" weekly bell (owner ruling 2026-11-25). Synthetic leads only: no real
- * names or quotes. Proves the Eastern week window, the counts and plain-English labels, the
- * composed alert under the real composer rules, no-leads / dedupe / fail-open behavior, and that
- * every code the nightly filler writes has a plain label.
+ * "Leads won and not booked" weekly bell (owner ruling 2026-11-25). Synthetic leads only: no real
+ * names or quotes. Proves the Eastern week window, the counts, the composed alert under
+ * the real composer rules, no-leads / dedupe / fail-open behavior, and which bookings count.
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -11,7 +10,11 @@ jest.mock('../services/admin-alert-episodes', () => ({ openAdminAlertKeys: jest.
 jest.mock('../services/call-commitments', () => ({ listOpenCommitments: jest.fn() }));
 jest.mock('../config/feature-gates', () => ({ ...jest.requireActual('../config/feature-gates'), isEnabled: jest.fn(() => true) }));
 jest.mock('../services/internal-test-customers', () => ({ isInternalTestCustomerId: jest.fn((id) => id === 'demo-cust') }));
-jest.mock('../services/lead-why-fill', () => ({ ...jest.requireActual('../services/lead-why-fill'), bookedLeadIds: jest.fn(async () => new Set()) }));
+let mockLinkedVisit; // the row leadLinkedVisits finds
+const mockVisits = {};
+for (const m of ['whereNotIn', 'where']) mockVisits[m] = jest.fn(() => mockVisits);
+mockVisits.first = jest.fn(async () => mockLinkedVisit);
+jest.mock('../services/lead-related-visits', () => ({ leadLinkedVisits: jest.fn(() => mockVisits) }));
 
 const { notifyAdmin } = require('../services/notification-service');
 const episodes = require('../services/admin-alert-episodes');
@@ -19,29 +22,29 @@ const { listOpenCommitments } = require('../services/call-commitments');
 const { isEnabled } = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { composeAdminAlert } = require('../services/admin-alert-compose');
-const { SWITCH_REASONS, NOT_BOOKED_REASONS } = require('../services/lead-why-fill');
 const weekly = require('../services/lead-why-weekly');
 
 const {
-  reportWeek, topCounts, summarizeWeek, composeWeekly, loadOwedLeads, owedLine, SWITCH_LABELS, NOT_BOOKED_LABELS, REPLACED,
+  reportWeek, summarizeWeek, composeWeekly, loadOwedLeads, bookedLeadIds, owedLine, REPLACED,
 } = weekly._private;
 
 // Monday 2026-11-23, 8:15 AM EST. The week reported is Mon Nov 16 to Sun Nov 22.
 const MONDAY = new Date('2026-11-23T13:15:00Z');
 const lead = (id, o = {}) => ({
-  id, status: 'contacted', created_at: '2026-11-18T15:00:00Z', switch_reason: null, previous_company: null, not_booked_reason: null, ...o,
+  id, status: 'contacted', created_at: '2026-11-18T15:00:00Z', ...o,
 });
 const WEEK = [
-  lead('L1', { status: 'won', switch_reason: 'price_creep', previous_company: 'Orkin' }),
-  lead('L2', { status: 'won', switch_reason: 'price_creep', previous_company: 'Orkin' }),
-  lead('L3', { status: 'lost', switch_reason: 'no_show', previous_company: 'Terminix', not_booked_reason: 'price' }),
-  lead('L4', { status: 'unresponsive', not_booked_reason: 'no_response' }),
-  lead('L5', { status: 'contacted', not_booked_reason: 'timing', switch_reason: 'moved' }),
+  lead('L1', { status: 'won' }),
+  lead('L2', { status: 'won' }),
+  lead('L3', { status: 'lost' }),
+  lead('L4', { status: 'unresponsive' }),
+  lead('L5'),
   lead('L6', { status: 'new' }),
 ];
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockLinkedVisit = undefined;
   notifyAdmin.mockResolvedValue({ id: 'n1' });
   episodes.openAdminAlertKeys.mockResolvedValue([]);
   episodes.closeAdminAlertKeys.mockResolvedValue(1);
@@ -65,28 +68,49 @@ describe('reportWeek (Eastern, Monday to Sunday)', () => {
 });
 
 describe('counts', () => {
-  test('topCounts: most common first, ties by name, blanks skipped, top 3', () => {
-    const rows = ['b', 'a', 'b', ' ', null, 'c', 'a', 'd'].map((v) => ({ f: v }));
-    expect(topCounts(rows, 'f')).toEqual([{ value: 'a', count: 2 }, { value: 'b', count: 2 }, { value: 'c', count: 1 }]);
+  test('summarizeWeek: wins, not booked (lost / unresponsive only), the rest', () => {
+    expect(summarizeWeek(WEEK, [])).toEqual({ total: 6, won: 2, notBooked: 2, other: 2, owed: [] });
   });
-  test('summarizeWeek: wins, not booked (lost / unresponsive only), the rest; loss reasons from the same leads', () => {
-    const s = summarizeWeek(WEEK, []);
-    // L5 is open with a stale reason: neither not booked nor counted as a loss reason.
-    expect(s).toMatchObject({ total: 6, won: 2, notBooked: 2, other: 2, switchKnown: 4, rivalsKnown: 3, notBookedKnown: 2 });
-    expect(s.switchReasons[0]).toEqual({ value: 'price_creep', count: 2 });
-    expect(s.rivals[0]).toEqual({ value: 'Orkin', count: 2 });
-  });
-  test('a won lead with a stale not-booked reason is still a win, never both', () => {
-    const s = summarizeWeek([lead('W', { status: 'won', not_booked_reason: 'price' })], []);
-    expect(s).toMatchObject({ won: 1, notBooked: 0, notBookedKnown: 0, notBookedReasons: [] });
-  });
-  test('a lost lead with a booking the filler sees is not counted as not booked', () => {
+  test('a lost lead with a booking is not counted as not booked', () => {
     const s = summarizeWeek([lead('B', { status: 'unresponsive', booked: true })], []);
     expect(s).toMatchObject({ notBooked: 0 });
   });
   test('a lost lead that converted is not counted as not booked', () => {
-    const s = summarizeWeek([lead('C', { status: 'lost', converted_at: '2026-11-19T15:00:00Z', not_booked_reason: 'price' })], []);
-    expect(s).toMatchObject({ notBooked: 0, notBookedKnown: 0 });
+    const s = summarizeWeek([lead('C', { status: 'lost', converted_at: '2026-11-19T15:00:00Z' })], []);
+    expect(s).toMatchObject({ notBooked: 0 });
+  });
+});
+
+describe('bookedLeadIds: the bookings that keep a lost lead out of not booked', () => {
+  // The funnel row read (ad_service_attribution), used only when no visit is linked.
+  const funnel = (row) => {
+    const q = { first: jest.fn(async () => row) };
+    for (const m of ['where', 'whereIn']) q[m] = jest.fn(() => q);
+    return Object.assign(jest.fn(() => q), { q });
+  };
+
+  test('a linked visit counts, without reading the funnel; cancelled visits and unclaimed holds are filtered out', async () => {
+    mockLinkedVisit = { id: 'visit-1' };
+    const conn = funnel(undefined);
+    expect([...await bookedLeadIds(conn, [lead('L3', { status: 'lost' })])]).toEqual(['L3']);
+    expect(conn).not.toHaveBeenCalled();
+    expect(mockVisits.whereNotIn).toHaveBeenCalledWith('ss.status', expect.arrayContaining(['cancelled']));
+    const hold = { whereNull: jest.fn(() => hold), orWhereNotNull: jest.fn(() => hold) };
+    mockVisits.where.mock.calls[0][0].call(hold);
+    expect(hold.whereNull).toHaveBeenCalledWith('ss.reservation_expires_at');
+    expect(hold.orWhereNotNull).toHaveBeenCalledWith('ss.customer_id');
+  });
+  test('no linked visit: a booked or completed funnel row counts, else the lead is not booked', async () => {
+    const conn = funnel({ id: 'a1' });
+    expect([...await bookedLeadIds(conn, [lead('L4', { status: 'unresponsive' })])]).toEqual(['L4']);
+    expect(conn).toHaveBeenCalledWith('ad_service_attribution');
+    expect(conn.q.whereIn).toHaveBeenCalledWith('funnel_stage', ['booked', 'completed']);
+    expect((await bookedLeadIds(funnel(undefined), [lead('L4', { status: 'unresponsive' })])).size).toBe(0);
+  });
+  test('open, won and converted leads are never read', async () => {
+    const { leadLinkedVisits } = require('../services/lead-related-visits');
+    await bookedLeadIds(funnel(undefined), [lead('O'), lead('W', { status: 'won' }), lead('C', { status: 'lost', converted_at: '2026-11-19T15:00:00Z' })]);
+    expect(leadLinkedVisits).not.toHaveBeenCalled();
   });
 });
 
@@ -96,24 +120,22 @@ describe('the card', () => {
 
   test('passes the real composer rules and stays within the headline and why limits', () => {
     const alert = composeAdminAlert(spec);
-    expect(alert.headline).toBe('Leads — read why we win and lose, week of Nov 16');
+    expect(alert.headline).toBe('Leads — read leads won and not booked, week of Nov 16');
     expect(alert.headline.length).toBeLessThanOrEqual(60);
-    expect(alert.why).toBe('6 new leads, 2 won, 2 not booked; top switch reason: price kept going up; 1 promised follow-up still owed.');
+    expect(alert.why).toBe('6 new leads, 2 won, 2 not booked; 1 promised follow-up still owed.');
     expect(alert.metadata).toMatchObject({ area: 'Leads', severity: 'needs-you', who: 'person', doneWhen: 'reviewed' });
   });
 
-  test('the detail uses plain words, counts, coverage and the owed list; no codes', () => {
-    expect(detail).toContain('Leads: 6. Won: 2. Not booked: 2. Still open or closed another way: 2.');
-    expect(detail).toContain('Why they left their last company (4 of 6 leads): price kept going up 2, moved house 1, old company missed visits 1.');
-    expect(detail).toContain('Companies they are leaving (3 of 6 leads): Orkin 2, Terminix 1.');
-    expect(detail).toContain('Why they did not book (2 of 2 leads): never answered us 1, price too high 1.');
-    expect(detail).toContain('still owed: 1 lead - L3 (Nov 18).');
-    expect(detail).not.toMatch(/price_creep|no_response|pests_came_back/);
+  test('the detail: the counts and the owed list, and nothing about reasons', () => {
+    expect(detail.split('\n')).toEqual([
+      'Leads won and not booked, Nov 16 to Nov 22 (Monday to Sunday, Eastern). This card sent nothing to a customer.',
+      'Leads: 6. Won: 2. Not booked: 2. Still open or closed another way: 2.',
+      'Quote or callback promised and still owed: 1 lead - L3 (Nov 18).',
+    ]);
   });
 
-  test('empty lists say so; an unreadable promise read leaves its line out', () => {
+  test('an unreadable promise read leaves its line out', () => {
     const empty = composeWeekly(week, summarizeWeek([lead('A', { status: 'won' })], null)).detail;
-    expect(empty).toContain('Why they left their last company: nothing recorded yet (0 of 1 leads).');
     expect(empty).not.toContain('promised and still owed');
     expect(owedLine([])).toBe('Quote or callback promised and still owed: none.');
   });
@@ -121,11 +143,6 @@ describe('the card', () => {
   test('a long owed list is capped and says how many more', () => {
     const many = Array.from({ length: 13 }, (_, i) => ({ id: `L${i}`, created_at: '2026-11-18T15:00:00Z' }));
     expect(owedLine(many)).toMatch(/13 leads - .*L9 \(Nov 18\), and 3 more\.$/);
-  });
-
-  test('every code the nightly filler writes has a plain label', () => {
-    expect(Object.keys(SWITCH_LABELS).sort()).toEqual([...SWITCH_REASONS].sort());
-    expect(Object.keys(NOT_BOOKED_LABELS).sort()).toEqual([...NOT_BOOKED_REASONS].sort());
   });
 });
 
@@ -168,7 +185,8 @@ describe('loadOwedLeads: the Owed queue read, per lead', () => {
 // A chainable knex stand-in that resolves to the next page at each .select().
 function connWith(rows, pages = [rows]) {
   const q = {};
-  for (const m of ['whereNull', 'where', 'whereNotIn', 'whereRaw', 'orderBy', 'limit']) q[m] = jest.fn(() => q);
+  for (const m of ['whereNull', 'where', 'whereIn', 'whereNotIn', 'whereRaw', 'orderBy', 'limit']) q[m] = jest.fn(() => q);
+  q.first = jest.fn(async () => undefined); // no booked funnel row
   q.modify = jest.fn((fn) => { fn(q); return q; });
   let i = 0;
   q.select = jest.fn(async () => pages[i++] || []);
@@ -199,7 +217,7 @@ describe('runLeadWhyWeekly', () => {
     expect(notifyAdmin).toHaveBeenCalledTimes(1);
     const [category, title, body, opts] = notifyAdmin.mock.calls[0];
     expect(category).toBe('system');
-    expect(title).toBe('Leads — read why we win and lose, week of Nov 16');
+    expect(title).toBe('Leads — read leads won and not booked, week of Nov 16');
     expect(body.length).toBeLessThanOrEqual(110);
     expect(opts).toMatchObject({ dedupeKey: 'lead-why-weekly:2026-11-16', bell: true, link: '/admin/leads' });
     expect(opts).not.toHaveProperty('dedupeOpenOnly');

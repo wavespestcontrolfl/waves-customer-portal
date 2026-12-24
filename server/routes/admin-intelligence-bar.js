@@ -80,7 +80,6 @@ const { CUSTOMER_LINK_TOOLS, executeCustomerLinkTool } = require('../services/in
 const { REPRICE_VISITS_TOOLS, executeRepriceVisitsTool, repriceVisitsLive } = require('../services/intelligence-bar/reprice-visits-tools');
 const { BILLING_WRITE_TOOLS, executeBillingWriteTool } = require('../services/intelligence-bar/billing-write-tools');
 const { INVOICE_ACTION_TOOLS, executeInvoiceActionTool, invoiceActionsLive } = require('../services/intelligence-bar/invoice-action-tools');
-const { CALL_RESEARCH_TOOLS, executeCallResearchTool } = require('../services/intelligence-bar/call-research-tools');
 const { CUSTOMER_LIFECYCLE_TOOLS, executeCustomerLifecycleTool, mergeCustomersEnabled, deleteDuplicateCustomerEnabled } = require('../services/intelligence-bar/customer-lifecycle-tools');
 const {
   UI_GATED_WRITE_TOOL_NAMES, WRITE_TWO_STEP_TOOL_NAMES, CONFIRMED_ENDPOINT_WRITE_TOOL_NAMES,
@@ -217,7 +216,6 @@ const CUSTOMER_LINK_TOOL_NAMES = new Set(CUSTOMER_LINK_TOOLS.map(t => t.name));
 const REPRICE_VISITS_TOOL_NAMES = new Set(REPRICE_VISITS_TOOLS.map(t => t.name));
 const BILLING_WRITE_TOOL_NAMES = new Set(BILLING_WRITE_TOOLS.map(t => t.name));
 const INVOICE_ACTION_TOOL_NAMES = new Set(INVOICE_ACTION_TOOLS.map(t => t.name));
-const CALL_RESEARCH_TOOL_NAMES = new Set(CALL_RESEARCH_TOOLS.map(t => t.name));
 const CUSTOMER_LIFECYCLE_TOOL_NAMES = new Set(CUSTOMER_LIFECYCLE_TOOLS.map(t => t.name));
 // Every infra module loads with EVERY admin context (any admin page can ask
 // about deploys, errors, or webhook health) and shares the admin-only guard
@@ -257,10 +255,8 @@ const SEO_QUERY_TOOLS = SEO_TOOLS.filter(t => !SEO_CONFIRMED_ACTION_TOOL_NAMES.h
 // Base toolset for every admin context: core customer/schedule/revenue tools
 // plus read-only comms tools and the email read+reply subset, so SMS/call
 // history and the inbox are visible from any page — not just the
-// Communications/Email pages. Call-research rides here too: voice-of-customer
-// questions ("what do callers say about X?") come from any page, and the
-// tool surfaces only redacted text — no names, no customer ids.
-const BASE_TOOLS = [...TOOLS, ...COMMS_READ_TOOLS, ...EMAIL_SHARED_TOOLS, ...CALL_RESEARCH_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS];
+// Communications/Email pages.
+const BASE_TOOLS = [...TOOLS, ...COMMS_READ_TOOLS, ...EMAIL_SHARED_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS];
 
 const AGENT_ESTIMATE_TOOL_NAMES = require('../services/intelligence-bar/agent-estimate-policy');
 const apiToolDefinition = require('../services/intelligence-bar/tool-definition');
@@ -3546,8 +3542,7 @@ function toolsForContextUngated(context, isAdmin = false, fullAccess = false) {
   }
   if (context === 'comms') {
     // Full comms set already includes the read tools — don't double-load.
-    // Call-research re-added explicitly: this branch bypasses BASE_TOOLS.
-    return [...TOOLS, ...COMMS_TOOLS, ...(isAdmin ? [...EMAIL_SHARED_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS] : []), ...CALL_RESEARCH_TOOLS, ...infra];
+    return [...TOOLS, ...COMMS_TOOLS, ...(isAdmin ? [...EMAIL_SHARED_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS] : []), ...infra];
   }
   if (context === 'tax') {
     return [...base, ...TAX_TOOLS, ...infra];
@@ -3557,8 +3552,7 @@ function toolsForContextUngated(context, isAdmin = false, fullAccess = false) {
   }
   if (context === 'email') {
     // Full email set already includes the shared subset — don't double-load.
-    // Call-research re-added explicitly: this branch bypasses BASE_TOOLS.
-    return isAdmin ? [...TOOLS, ...COMMS_READ_TOOLS, ...EMAIL_TOOLS, ...CALL_RESEARCH_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS, ...infra] : base;
+    return isAdmin ? [...TOOLS, ...COMMS_READ_TOOLS, ...EMAIL_TOOLS, ...CUSTOMER_LIFECYCLE_TOOLS, ...infra] : base;
   }
   if (context === 'banking') {
     return [...base, ...(fullAccess ? BANKING_TOOLS : BANKING_QUERY_TOOLS), ...infra];
@@ -3712,9 +3706,6 @@ function executeToolByName(toolName, input, techContext, actionContext = {}) {
   }
   if (INVOICE_ACTION_TOOL_NAMES.has(toolName)) {
     return executeInvoiceActionTool(toolName, input, actionContext);
-  }
-  if (CALL_RESEARCH_TOOL_NAMES.has(toolName)) {
-    return executeCallResearchTool(toolName, input);
   }
   if (CUSTOMER_LIFECYCLE_TOOL_NAMES.has(toolName)) {
     return executeCustomerLifecycleTool(toolName, input, actionContext);

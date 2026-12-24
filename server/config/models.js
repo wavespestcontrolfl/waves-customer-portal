@@ -200,7 +200,6 @@ const DEFAULTS = Object.freeze({
   // this model right on 58, the stored labels on 33 (26 "spam" labels were
   // really "other"). Override with MODEL_EMAIL_CLASSIFY.
   EMAIL_CLASSIFY: 'claude-opus-5-5',
-  CALL_RESEARCH_ANTHROPIC: 'claude-opus-4-8',
   CALL_EXTRACTION_ANTHROPIC: 'claude-opus-4-8',
   VOICE_JUDGE: 'claude-opus-4-8',
   // Newsletter writer + event-curation scoring (owner ruling 2026-09-27):
@@ -397,12 +396,6 @@ const DEAL_END_DATE = process.env.MODEL_DEAL_END_DATE || DEFAULTS.DEAL_END_DATE;
 const ALERT_CLEAR = process.env.MODEL_ALERT_CLEAR || DEFAULTS.ALERT_CLEAR;
 // Inbound email classification (owner 2026-11-27): its own selector, off OPENAI_FAST.
 const EMAIL_CLASSIFY = process.env.MODEL_EMAIL_CLASSIFY || DEFAULTS.EMAIL_CLASSIFY;
-
-// Call-research miner's Anthropic leg (fallback by default). Pinned here per
-// the registry convention rather than riding FLAGSHIP: extraction-model
-// changes must be deliberate (they mix corpus provenance without a
-// prompt-version bump), so tier/report env changes must not move this.
-const CALL_RESEARCH_ANTHROPIC = process.env.MODEL_CALL_RESEARCH_ANTHROPIC || DEFAULTS.CALL_RESEARCH_ANTHROPIC;
 
 // V2 call-extraction's Anthropic fallback leg — same pinning rationale, own
 // env so extraction and the research miner can diverge deliberately.
@@ -1053,7 +1046,6 @@ module.exports = {
   DEAL_END_DATE,
   ALERT_CLEAR,
   EMAIL_CLASSIFY,
-  CALL_RESEARCH_ANTHROPIC,
   CALL_EXTRACTION_ANTHROPIC,
   VOICE_JUDGE,
   NEWSLETTER,
@@ -1149,11 +1141,6 @@ module.exports = {
 //                                  dispatchWithFallback; kill = CALL_EXTRACTION_PROVIDER=gemini
 //   GEMINI_EXTRACTION_MODEL        the route's gemini-leg model (legacy env name)
 //                                  default: gemini-2.5-pro
-//   CALL_RESEARCH_PROVIDER /       call-research corpus miner (voice-of-customer,
-//   CALL_RESEARCH_MODEL            server/services/call-research-miner.js)
-//                                  default: openai / gpt-5.6-sol (7-arm bake-off
-//                                  winner 2026-07-18), Claude Opus 4.8 fallback
-//                                  via dispatchWithFallback
 //
 // Do NOT move these into the tier registry without also updating that
 // processor's provider-specific validation, fallback, and output-shape

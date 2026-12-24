@@ -1,7 +1,7 @@
 /**
  * Visits linked to ONE lead by exact record evidence (appointment activity,
  * ad self-booking attribution, or the lead's estimate). Shared by the admin
- * lead card (routes/admin-leads.js) and the nightly lead-why filler, so both
+ * lead card (routes/admin-leads.js) and the Monday leads bell (lead-why-weekly.js), so both
  * read "this lead booked" the same way. A customer or phone match is never a
  * link: one customer can have several inquiries.
  */

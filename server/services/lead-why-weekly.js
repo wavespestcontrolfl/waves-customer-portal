@@ -1,24 +1,19 @@
 'use strict';
 
 /**
- * "Why we win and lose" — ONE weekly admin bell for the owner (owner ruling 2026-11-25,
- * "record why on every lead", option A, PR 2). Read-only: it sends nothing to a customer,
+ * "Leads won and not booked" — ONE weekly admin bell for the owner (owner ruling 2026-11-25,
+ * PR 2; its three reason lists went with the nightly call research, owner 2026-12-24). Read-only: it sends nothing to a customer,
  * calls no paid API, and writes only one admin notification row.
  *
  * Every Monday 8:15 AM ET (scheduler.js, runExclusive) it reads the leads created in the
  * Monday-to-Sunday Eastern week that just ended and reports:
  *   - how many leads came in, how many won, how many were not booked;
- *   - the top reasons callers left their last provider (leads.switch_reason);
- *   - the top rivals they are leaving (leads.previous_company);
- *   - the top reasons a lead did not book (leads.not_booked_reason);
  *   - the leads where Waves promised a quote or a callback and it is still owed: the Owed
  *     queue's own read (call-commitments listOpenCommitments, party waves, kinds
  *     send_estimate + callback, past its deadline, vendor/spam/applicant calls left out),
  *     scoped to each lead by the same call link the Owed tab uses. Fails open: when that
  *     read breaks, the line is left out and the card still goes out.
  *
- * Those fields are filled by the nightly lead-why-fill job (lead-why-fill.js); a lead whose
- * why is still empty counts in the totals only, and each list says how many leads it knows.
  * No customer names anywhere: leads appear as an id and a created date.
  *
  * Delivery (docs/admin-notifications.md): the monday-review-bell pattern. Category
@@ -32,7 +27,8 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { scopeToProspects } = require('./lead-statuses');
-const { bookedLeadIds } = require('./lead-why-fill');
+const { leadLinkedVisits } = require('./lead-related-visits');
+const { DEFAULT_EXCLUDE_STATUSES } = require('./scheduling/occupancy');
 const { isEnabled } = require('../config/feature-gates');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS, MAX_HEADLINE_CHARS } = require('./admin-alert-compose');
@@ -46,36 +42,12 @@ const AREA = 'Leads';
 const LINK = '/admin/leads';
 const OWED_PAGE = 20;
 const PAGE = 500; // leads are read in pages, so a big week is still counted in full
-const TOP_N = 3;
 const LIST_LIMIT = 10;
 const PROMISE_KINDS = ['send_estimate', 'callback'];
 const NOT_BOOKED_STATUSES = ['lost', 'unresponsive'];
 const REPLACED = "Replaced by this week's card";
 
-// Plain words for each code the filler writes (lead-why-fill.js lists). A value
-// that is not on a list (an older row) shows as stored.
-const SWITCH_LABELS = {
-  moved: 'moved house',
-  pests_came_back: 'pests came back',
-  no_show: 'old company missed visits',
-  no_callback: 'old company never called back',
-  contract: 'locked-in contract',
-  bundle: 'wanted lawn and pest together',
-  price_creep: 'price kept going up',
-};
-const NOT_BOOKED_LABELS = {
-  spouse: 'had to ask a spouse or partner',
-  one_visit: 'wanted one visit only',
-  no_plan: 'did not want a plan',
-  wants_a_look: 'wanted a look in person first',
-  price: 'price too high',
-  timing: 'not the right time',
-  no_response: 'never answered us',
-};
-
 const plural = (n, one, many) => (n === 1 ? one : many);
-const clean = (v) => (v === null || v === undefined ? '' : String(v).trim());
-const labelOf = (labels, code) => labels[code] || code.replace(/_/g, ' ');
 
 // The Eastern Monday-to-Sunday week before the one `now` falls in.
 function reportWeek(now = new Date()) {
@@ -94,23 +66,8 @@ const shortDay = (value) => formatETDayDate(new Date(value)).replace(/^\w+, /, '
 // "Nov 16" for an ET calendar date (YYYY-MM-DD), taken at noon so no zone shifts the day.
 const shortDate = (ymd) => shortDay(parseETDateTime(`${ymd}T12:00:00`));
 
-// Count a field across rows: [{ value, count }] most common first, ties by name, top n.
-function topCounts(rows, field, n = TOP_N) {
-  const counts = new Map();
-  for (const r of rows) {
-    const v = clean(r[field]);
-    if (v) counts.set(v, (counts.get(v) || 0) + 1);
-  }
-  return [...counts].map(([value, count]) => ({ value, count }))
-    .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value))
-    .slice(0, n);
-}
-
-const known = (rows, field) => rows.filter((r) => clean(r[field])).length;
-
-// Not booked = status lost / unresponsive, never converted, and no booking the nightly filler sees
-// (bookedLeadIds: a linked visit or a booked / completed funnel row). The loss reasons are counted over these same leads, so a
-// lead won after the nightly fill never adds a stale reason. The rest are open or closed another way.
+// Not booked = status lost / unresponsive, never converted, and no booking (bookedLeadIds: a linked
+// visit or a booked / completed funnel row). The rest are open or closed another way.
 const notBookedRows = (rows) => rows.filter((r) => NOT_BOOKED_STATUSES.includes(r.status) && !r.converted_at && !r.booked);
 function weekTotals(rows) {
   const won = rows.filter((r) => r.status === 'won').length;
@@ -124,24 +81,7 @@ function weekTotals(rows) {
  * [{ id, created_at }] of the leads with a promised quote or callback still owed.
  */
 function summarizeWeek(rows, owed = null) {
-  const lostRows = notBookedRows(rows);
-  return {
-    ...weekTotals(rows),
-    switchReasons: topCounts(rows, 'switch_reason'),
-    switchKnown: known(rows, 'switch_reason'),
-    rivals: topCounts(rows, 'previous_company'),
-    rivalsKnown: known(rows, 'previous_company'),
-    notBookedReasons: topCounts(lostRows, 'not_booked_reason'),
-    notBookedKnown: known(lostRows, 'not_booked_reason'),
-    owed,
-  };
-}
-
-const countLine = (items, labels) => items.map(({ value, count }) => `${labels ? labelOf(labels, value) : value} ${count}`).join(', ');
-
-function listLine(title, items, knownCount, total, labels) {
-  if (!items.length) return `${title}: nothing recorded yet (0 of ${total} leads).`;
-  return `${title} (${knownCount} of ${total} leads): ${countLine(items, labels)}.`;
+  return { ...weekTotals(rows), owed };
 }
 
 function owedLine(owed) {
@@ -155,19 +95,14 @@ function owedLine(owed) {
 function buildDetail(week, s) {
   const range = `${shortDate(week.start)} to ${shortDate(week.sunday)}`;
   return [
-    `Why we win and lose, ${range} (Monday to Sunday, Eastern). This card sent nothing to a customer.`,
+    `Leads won and not booked, ${range} (Monday to Sunday, Eastern). This card sent nothing to a customer.`,
     `Leads: ${s.total}. Won: ${s.won}. Not booked: ${s.notBooked}. Still open or closed another way: ${s.other}.`,
-    listLine('Why they left their last company', s.switchReasons, s.switchKnown, s.total, SWITCH_LABELS),
-    listLine('Companies they are leaving', s.rivals, s.rivalsKnown, s.total, null),
-    listLine('Why they did not book', s.notBookedReasons, s.notBookedKnown, s.notBooked, NOT_BOOKED_LABELS),
     owedLine(s.owed),
-    'The reasons come from the calls, filled in each night. A lead with no reason yet counts only in the totals.',
   ].filter(Boolean).join('\n');
 }
 
 function whyLine(s) {
   const bits = [`${s.total} new ${plural(s.total, 'lead', 'leads')}, ${s.won} won, ${s.notBooked} not booked`];
-  if (s.switchReasons.length) bits.push(`top switch reason: ${labelOf(SWITCH_LABELS, s.switchReasons[0].value)}`);
   if (s.owed && s.owed.length) bits.push(`${s.owed.length} promised ${plural(s.owed.length, 'follow-up', 'follow-ups')} still owed`);
   const text = `${bits.join('; ')}.`;
   return text.length <= MAX_WHY_CHARS ? text : `${cutAtWord(text.replace(/\.$/, ''), MAX_WHY_CHARS - 1)}.`;
@@ -175,7 +110,7 @@ function whyLine(s) {
 
 // The composeAdminAlert spec and the detail text for a week.
 function composeWeekly(week, summary) {
-  const action = `read why we win and lose, week of ${shortDate(week.start)}`;
+  const action = `read leads won and not booked, week of ${shortDate(week.start)}`;
   if (`${AREA} — ${action}`.length > MAX_HEADLINE_CHARS) throw new Error('lead why weekly headline too long');
   const spec = {
     area: AREA,
@@ -188,6 +123,28 @@ function composeWeekly(week, summary) {
     who: 'person',
   };
   return { spec, detail: buildDetail(week, summary) };
+}
+
+// Leads with an active visit linked to THAT lead by exact record evidence
+// (lead-related-visits.js, the same rule as the admin lead card). A visit for
+// another inquiry of the same customer never counts.
+// A checkout slot hold is not a booking: the customer may abandon it. A claimed
+// visit has a customer_id (a staff claim can leave the expiry set).
+function notUnclaimedHold() {
+  this.whereNull('ss.reservation_expires_at').orWhereNotNull('ss.customer_id');
+}
+
+async function bookedLeadIds(conn, leads) {
+  const out = new Set();
+  for (const l of leads) {
+    if (!NOT_BOOKED_STATUSES.includes(l.status) || l.converted_at) continue; // only these can count as not booked
+    const active = await leadLinkedVisits(conn, l).whereNotIn('ss.status', DEFAULT_EXCLUDE_STATUSES).where(notUnclaimedHold).first('ss.id')
+      // The lead's own funnel row can carry the deal with no visit linked to it
+      // (a wizard repeat settles onto the root's row): same rule as lead-staleness.js.
+      || await conn('ad_service_attribution').where('lead_id', l.id).whereIn('funnel_stage', ['booked', 'completed']).first('id');
+    if (active) out.add(l.id);
+  }
+  return out;
 }
 
 // The week's prospects: the Leads analytics scope (scopeToProspects), so a won quote-wizard repeat
@@ -207,7 +164,7 @@ async function loadWeekLeads(conn, week) {
       .orderBy([{ column: 'leads.created_at', order: 'asc' }, { column: 'leads.id', order: 'asc' }])
       .limit(PAGE)
       // cursor_at keeps Postgres microseconds: a JS Date would drop them and repeat a row.
-      .select('leads.id', 'leads.status', 'leads.created_at', 'leads.converted_at', 'leads.customer_id', 'leads.estimate_id', 'leads.switch_reason', 'leads.previous_company', 'leads.not_booked_reason',
+      .select('leads.id', 'leads.status', 'leads.created_at', 'leads.converted_at', 'leads.customer_id', 'leads.estimate_id',
         conn.raw('leads.created_at::text as cursor_at'));
     const booked = await bookedLeadIds(conn, page);
     all.push(...page.map((r) => ({ ...r, booked: booked.has(r.id) })));
@@ -292,7 +249,7 @@ module.exports = {
   runLeadWhyWeekly,
   KEY_PREFIX,
   _private: {
-    reportWeek, topCounts, summarizeWeek, weekTotals, composeWeekly, buildDetail, whyLine, owedLine, shortDay, shortDate,
-    loadOwedLeads, loadWeekLeads, SWITCH_LABELS, NOT_BOOKED_LABELS, REPLACED,
+    reportWeek, summarizeWeek, weekTotals, composeWeekly, buildDetail, whyLine, owedLine, shortDay, shortDate,
+    loadOwedLeads, loadWeekLeads, bookedLeadIds, REPLACED,
   },
 };

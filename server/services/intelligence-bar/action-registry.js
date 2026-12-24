@@ -70,7 +70,6 @@ const MODULES = [
   ['managed-agents-ops-tools', 'MANAGED_AGENTS_OPS_TOOLS', 'executeManagedAgentsOpsTool'],
   ['job-health-tools', 'JOB_HEALTH_TOOLS', 'executeJobHealthTool'],
   ['switch-tools', 'SWITCH_TOOLS', 'executeSwitchTool'],
-  ['call-research-tools', 'CALL_RESEARCH_TOOLS', 'executeCallResearchTool'],
   ['gap-report-tools', 'GAP_REPORT_TOOLS', 'executeGapReportTool'],
   ['needs-me-tools', 'NEEDS_ME_TOOLS', 'executeNeedsMeTool'],
   ['billing-reader-tools', 'BILLING_READER_TOOLS', 'executeBillingReaderTool'],

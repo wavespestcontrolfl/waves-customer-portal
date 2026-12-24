@@ -423,7 +423,6 @@ const READ_ONLY = [
   'get_truck_status', 'get_truck_trips', 'get_customer_visit_gps_proof',
   'get_apify_status', 'get_social_channel_status', 'get_managed_agent_runs',
   'get_scheduled_job_health', 'explain_switch',
-  'search_call_research',
   // closeout-tools.js (#3647 follow-up): read-only surface over closeout-status.
   'get_closeout_status', 'get_closeout_bill_preview', 'list_open_closeouts',
   // gap-report-tools.js: read-only list over agent_gap_reports (rows are

@@ -1257,7 +1257,7 @@ const LIVE_TRACK_STATES = new Set(['en_route', 'on_property']);
 // sides: node-postgres round-trips Dates at millisecond precision while
 // rows written by SQL now() carry microseconds — a naive equality would
 // NEVER match those and every move would false-conflict (same pattern as
-// call-research-miner / estimate-public's date_trunc CAS).
+// estimate-public's date_trunc CAS).
 const TRACK_CAS_TIMESTAMP_COLUMNS = [
   'en_route_at', 'arrived_at', 'actual_start_time', 'check_in_time',
   'track_sms_sent_at', 'arrival_sms_sent_at',
