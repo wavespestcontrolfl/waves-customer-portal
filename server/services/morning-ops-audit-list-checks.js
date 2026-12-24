@@ -12,6 +12,7 @@ const { laneCosts } = require('./llm-cost');
 const { paidCallbacks } = require('./ads/paid-callbacks');
 const { adResults } = require('./ads/ad-results');
 const { lsaSpend, costPerWon } = require('./ads/lsa-summary');
+const { retriesOverSql } = require('./retry-collectibility');
 const { whereNeedsRealReply } = require('./review-reply/draft-prefix');
 
 const HOUR_MS = 3600 * 1000;
@@ -23,7 +24,6 @@ const AI_SPEND_MULTIPLE = 2;
 const AI_SPEND_BASELINE_DAYS = 7;
 // 100 to 230 calls a day have no price (31 days to 2026-12-21), so only a jump past that can hide a costly day.
 const AI_UNPRICED_MIN_CALLS = 100;
-const DEAD_RETRY_COUNT = 3;
 // The Local Services budget, $300.02 a week (owner 2026-12-17).
 const LSA_WEEKLY_BUDGET_USD = 300;
 const AD_IMPORT_JOBS = ['google-ads-sync', 'google-lsa-sync'];
@@ -60,8 +60,8 @@ async function checkDeclinedCards(conn) {
     UNION ALL
     SELECT 'payment:' || p.id AS id, COALESCE(p.amount, 0)::numeric AS open_total
     FROM payments p
-    WHERE p.status = 'failed' AND p.retry_count >= ? AND p.superseded_by_payment_id IS NULL
-  `, [DEAD_RETRY_COUNT]);
+    WHERE p.status = 'failed' AND ${retriesOverSql('p')} AND p.superseded_by_payment_id IS NULL
+  `);
   const rows = res?.rows || [];
   if (!rows.length) return { items: [] };
   const total = rows.reduce((sum, r) => sum + num(r.open_total), 0);
@@ -69,8 +69,8 @@ async function checkDeclinedCards(conn) {
     items: [{
       key: `declined-cards:${hashIds(rows.map((r) => r.id))}`,
       bucket: 'office',
-      title: `${plural(rows.length, 'bill')} still open after the saved card failed (${usd(total)})`,
-      detail: 'Card declined. Get a new card or another way to pay',
+      title: `${plural(rows.length, 'bill')} still open after the saved card or bank account failed (${usd(total)})`,
+      detail: 'Payment refused. Get a new card or another way to pay',
       dollarImpact: total,
       urgent48h: false,
       link: '/admin/invoices',

@@ -30,7 +30,7 @@ postgres('morning email checks on real tables', () => {
     trx = await database.transaction();
     // CI suites share the database: whatever they left must not count here.
     await trx('invoices').update({ archived_at: NOW });
-    await trx('payments').where({ status: 'failed' }).update({ retry_count: 0 });
+    await trx('payments').where({ status: 'failed' }).update({ retry_count: 0, failure_reason: null });
     await trx('google_reviews').update({ dismissed: true });
     await trx('notifications').whereNull('done_at').update({ done_at: NOW });
     customerId = randomUUID();
@@ -66,7 +66,7 @@ postgres('morning email checks on real tables', () => {
 
     const { items } = await checkDeclinedCards(trx);
     expect(items).toEqual([expect.objectContaining({
-      title: '2 bills still open after the saved card failed ($120)', dollarImpact: 120, urgent48h: false,
+      title: '2 bills still open after the saved card or bank account failed ($120)', dollarImpact: 120, urgent48h: false,
     })]);
     expect(await lateBills()).toMatchObject({ title: '1 invoice >7d past due ($500)', dollarImpact: 500 });
   });
@@ -90,11 +90,17 @@ postgres('morning email checks on real tables', () => {
     expect((await checkDeclinedCards(trx)).items).toEqual([]);
     const [{ id }] = await payment({ retry_count: 3 });
     expect((await checkDeclinedCards(trx)).items).toEqual([expect.objectContaining({
-      title: '1 bill still open after the saved card failed ($45)',
+      title: '1 bill still open after the saved card or bank account failed ($45)',
     })]);
     const [replacement] = await payment({ retry_count: 0, status: 'paid' });
     await trx('payments').where({ id }).update({ superseded_by_payment_id: replacement.id });
     expect((await checkDeclinedCards(trx)).items).toEqual([]);
+    // Ended early, with retries left: the card was refused for good.
+    await payment({ retry_count: 1, failure_reason: 'Final retry failed (retry ladder stopped): Permanent card decline' });
+    expect((await checkDeclinedCards(trx)).items).toHaveLength(1);
+    // Ended because AutoPay was switched off after a failed debit.
+    await payment({ retry_count: 1, failure_reason: 'Insufficient funds — retry ladder stopped: autopay disabled (collect manually)' });
+    expect((await checkDeclinedCards(trx)).items[0].title).toContain('2 bills');
   });
 
   describe('a late bill AutoPay never tried', () => {
