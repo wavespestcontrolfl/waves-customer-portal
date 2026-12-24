@@ -75,6 +75,7 @@ const makeQuery = () => {
         rows = rows.filter(r => r.metadata?.ownerOnly !== true);
         return q;
       }
+      if (/FROM notification_preferences choice/.test(sql)) return q; // nobody turned anything off here
       if (!/metadata->>'feed'/.test(sql)) throw new Error(`unexpected whereRaw: ${sql}`);
       rows = rows.filter(r => r.metadata?.feed !== 'activity');
       return q;

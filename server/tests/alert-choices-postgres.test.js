@@ -1,0 +1,195 @@
+/**
+ * One person's Ring, List and Off picks on real PostgreSQL (owner 2026-12-24, alert-choices.js). DB-gated: skips without
+ * DATABASE_URL. Rows are synthetic and removed afterwards; Apple is mocked, so nothing is sent.
+ */
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
+jest.setTimeout(60000);
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/apns', () => ({ ...jest.requireActual('../services/apns'), send: jest.fn(async () => ({ sent: true })) }));
+
+const gate = process.env.GATE_ADMIN_BELL_POLICY;
+process.env.GATE_ADMIN_BELL_POLICY = 'true'; // read when feature-gates.js loads
+
+const { randomUUID } = require('node:crypto');
+const db = require('../models/db');
+const apns = require('../services/apns');
+const NotificationService = require('../services/notification-service');
+const { readAlertSettings, saveAlertChoice } = require('../services/alert-choices');
+const { triggerNotification } = require('../services/notification-triggers');
+const PushService = require('../services/push-notifications');
+
+const OWNER = { role: 'admin', fullAccess: true };
+const OFFICE = { role: 'admin', fullAccess: false };
+const TECH = { role: 'technician', fullAccess: false };
+
+describeDb('alert choices', () => {
+  const [ann, bea, tom] = [randomUUID(), randomUUID(), randomUUID()];
+  const people = [ann, bea, tom];
+  const made = [];
+  const levelIn = async (who, viewer, id) => {
+    const { lanes } = await readAlertSettings(who, viewer);
+    const rows = lanes.flatMap((lane) => lane.sections).flatMap((s) => [...s.alerts, ...s.groups]);
+    return rows.find((row) => row.id === id)?.level;
+  };
+  const bell = async (who) => NotificationService.getAdminNotifications(200, 0, { role: 'admin', technicianId: who });
+  const unread = (who) => NotificationService.getAdminUnreadCount({ role: 'admin', technicianId: who });
+  const raise = async (category, metadata = {}) => {
+    const row = await NotificationService.notifyAdmin(category, `QA ${randomUUID()}`, 'QA', { bell: true, metadata });
+    made.push(row.id);
+    return row.id;
+  };
+  const rang = () => apns.send.mock.calls.map(([token]) => token);
+
+  beforeAll(async () => {
+    await db('technicians').insert([{ id: ann, name: 'QA Ann', role: 'admin', active: true }, { id: bea, name: 'QA Bea', role: 'admin', active: true },
+      { id: tom, name: 'QA Tom', role: 'technician', active: true }]);
+    for (const id of people) {
+      const { auth_token_version: version } = await db('technicians').where({ id }).first('auth_token_version');
+      await db('push_subscriptions').insert({ admin_user_id: id, active: true, platform: 'ios', device_token: `tok-${id}`, staff_token_version: version,
+        subscription_data: JSON.stringify({ staffApp: true }) });
+    }
+  });
+  beforeEach(async () => {
+    apns.send.mockClear();
+    await db('notification_preferences').whereIn('admin_user_id', people).del();
+  });
+  afterAll(async () => {
+    if (gate === undefined) delete process.env.GATE_ADMIN_BELL_POLICY; else process.env.GATE_ADMIN_BELL_POLICY = gate;
+    await db('notifications').whereIn('id', made.filter(Boolean)).del();
+    await db('notifications').whereRaw("title LIKE '%QA Buyer%' OR body LIKE '%QA Buyer%'").del();
+    await db('tech_notifications').whereIn('technician_id', people).del();
+    await db('push_subscriptions').whereIn('admin_user_id', people).del();
+    await db('notification_preferences').whereIn('admin_user_id', people).del();
+    await db('technicians').whereIn('id', people).del();
+    await db.destroy();
+  });
+
+  test('Off hides an alert from the person who picked it, and only from them', async () => {
+    const id = await raise('service', { triggerKey: 'relay_reservice_filed' });
+    expect(await saveAlertChoice(ann, OFFICE, { id: 'relay_reservice_filed', level: 'off' })).toBe(true);
+    expect((await bell(ann)).some((row) => row.id === id)).toBe(false);
+    expect((await bell(bea)).some((row) => row.id === id)).toBe(true);
+    await saveAlertChoice(ann, OFFICE, { id: 'relay_reservice_filed', level: 'ring' });
+    expect((await bell(ann)).some((row) => row.id === id)).toBe(true);
+  });
+
+  test('List keeps it in the bell as read, out of the count, and Mark all read leaves a hidden one new for the others', async () => {
+    const id = await raise('missed_call', { triggerKey: 'customer_missed_call' });
+    const before = [await unread(ann), await unread(bea)];
+    await saveAlertChoice(ann, OFFICE, { id: 'customer_missed_call', level: 'list' });
+    expect((await bell(ann)).find((row) => row.id === id).read_at).not.toBeNull();
+    expect((await bell(bea)).find((row) => row.id === id).read_at).toBeNull();
+    expect(await unread(ann)).toBeLessThan(before[0]);
+    expect(await unread(bea)).toBe(before[1]);
+    await saveAlertChoice(ann, OFFICE, { id: 'customer_missed_call', level: 'off' });
+    await NotificationService.markAllReadAdmin({ role: 'admin', technicianId: ann });
+    expect((await db('notifications').where({ id }).first()).read_at).toBeNull();
+  });
+
+  test('turning a group off hides even the alerts that always ring, and still writes them for the others', async () => {
+    await saveAlertChoice(ann, OFFICE, { id: 'group:billing', level: 'off' });
+    const id = await raise('billing');
+    expect(id).toBeTruthy();
+    expect((await bell(ann)).some((row) => row.id === id)).toBe(false);
+    expect((await bell(bea)).some((row) => row.id === id)).toBe(true);
+    expect(await levelIn(ann, OFFICE, 'group:billing')).toBe('off');
+    await saveAlertChoice(ann, OFFICE, { id: 'group:billing', level: 'main' });
+    expect(await db('notification_preferences').where({ admin_user_id: ann })).toEqual([]);
+  });
+
+  test('opening a group shows its quiet alerts to that person alone, and rings no alert that has its own switch', async () => {
+    expect(await NotificationService.notifyAdmin('newsletter', `QA ${randomUUID()}`, 'QA', {})).toMatchObject({ suppressed: true });
+    await saveAlertChoice(ann, OFFICE, { id: 'group:marketing', level: 'all' });
+    const row = await NotificationService.notifyAdmin('newsletter', `QA ${randomUUID()}`, 'QA', {});
+    made.push(row.id);
+    expect((await bell(ann)).some((r) => r.id === row.id)).toBe(true);
+    expect((await bell(bea)).some((r) => r.id === row.id)).toBe(false);
+    expect((await triggerNotification('newsletter_autopilot_draft', { title: 'QA' })).policySilenced).toBe(true);
+  });
+
+  test('the migration writes down what the shared group switches do today, for every admin', async () => {
+    const { _keepSharedGroups: keepSharedGroups } = require('../models/migrations/20261224180000_notification_preference_level');
+    const trx = await db.transaction();
+    try {
+      const flags = { push_enabled: true, sound_enabled: true };
+      await trx('notification_preferences').insert([
+        { admin_user_id: ann, trigger_key: 'category:billing', bell_enabled: true, ...flags },
+        { admin_user_id: bea, trigger_key: 'category:billing', bell_enabled: false, ...flags },
+        { admin_user_id: bea, trigger_key: 'card_spend_alert', bell_enabled: true, ...flags, push_enabled: false },
+        { admin_user_id: ann, trigger_key: 'category:lead', bell_enabled: false, ...flags },
+        { admin_user_id: ann, trigger_key: 'category:payroll', bell_enabled: false, ...flags },
+      ]);
+      await keepSharedGroups(trx);
+      const levels = async (who) => Object.fromEntries((await trx('notification_preferences').where({ admin_user_id: who }).whereNotNull('level')).map((r) => [r.trigger_key, r.level]));
+      const shared = { 'category:billing': 'all', 'category:payroll': 'off', card_spend_daily_digest: 'ring' };
+      expect(await levels(ann)).toEqual({ ...shared, card_spend_alert: 'ring' });
+      expect(await levels(bea)).toEqual({ ...shared, card_spend_alert: 'list' });
+      expect(await levels(tom)).toEqual({});
+    } finally { await trx.rollback(); }
+  });
+
+  test('an alert the policy keeps silent rings for the person who picks Ring, and for nobody else', async () => {
+    const buy = () => triggerNotification('one_tap_purchase_completed', { customerName: 'QA Buyer', estimateId: randomUUID() });
+    const quiet = await buy();
+    expect(quiet.policySilenced).toBe(true);
+    expect(await levelIn(ann, OFFICE, 'one_tap_purchase_completed')).toBe('off');
+    await saveAlertChoice(ann, OFFICE, { id: 'one_tap_purchase_completed', level: 'ring' });
+    const counts = [await unread(ann), await unread(bea)];
+    expect((await buy()).bellWritten).toBe(true);
+    expect(rang()).toEqual([`tok-${ann}`]);
+    expect((await bell(ann)).some((row) => /QA Buyer/.test(`${row.title} ${row.body}`))).toBe(true);
+    expect((await bell(bea)).some((row) => /QA Buyer/.test(`${row.title} ${row.body}`))).toBe(false);
+    expect([await unread(ann), await unread(bea)]).toEqual([counts[0] + 1, counts[1]]);
+  });
+
+  test('a quiet-list alert picked as Ring rings, and is new in the bell', async () => {
+    await saveAlertChoice(bea, OFFICE, { id: 'new_job_application', level: 'ring' });
+    const applicationId = randomUUID();
+    await triggerNotification('new_job_application', { applicationId, name: 'QA' });
+    const row = await db('notifications').where({ link: `/admin/recruiting?application=${applicationId}` }).first();
+    made.push(row.id);
+    expect(row.read_at).toBeNull();
+    expect((await bell(bea)).find((r) => r.id === row.id).read_at).toBeNull();
+    expect((await bell(ann)).find((r) => r.id === row.id).read_at).not.toBeNull(); // still on the list for everyone else
+    expect(rang()).toEqual([`tok-${bea}`]);
+  });
+
+  test('switches the old page stored without a touch are no choice', async () => {
+    await db('notification_preferences').insert([
+      { admin_user_id: ann, trigger_key: 'estimate_expired', push_enabled: true, bell_enabled: true, sound_enabled: true },
+      { admin_user_id: ann, trigger_key: 'category:lead', bell_enabled: false },
+      { admin_user_id: ann, trigger_key: 'sms_reply', push_enabled: false, bell_enabled: true, sound_enabled: true },
+    ]);
+    expect(await levelIn(ann, OFFICE, 'estimate_expired')).toBe('off');
+    expect(await levelIn(ann, OFFICE, 'group:leads')).toBe('main');
+    expect(await levelIn(ann, OFFICE, 'sms_reply')).toBe('list');
+  });
+
+  test('a technician sets only its own lane; owner alerts stay with the owner', async () => {
+    const { lanes } = await readAlertSettings(tom, TECH);
+    expect(lanes.map((lane) => lane.name)).toEqual(['Tech']);
+    expect(await saveAlertChoice(tom, TECH, { id: 'payment_failed', level: 'off' })).toBe(false);
+    expect(await saveAlertChoice(tom, TECH, { id: 'group:billing', level: 'off' })).toBe(false);
+    expect(await levelIn(ann, OFFICE, 'card_spend_alert')).toBeUndefined();
+    expect(await saveAlertChoice(ann, OFFICE, { id: 'card_spend_alert', level: 'ring' })).toBe(false);
+    expect(await levelIn(ann, OWNER, 'card_spend_alert')).toBe('off');
+    expect(await saveAlertChoice(ann, OFFICE, { id: 'waiting_summary', level: 'list' })).toBe(false);
+  });
+
+  test('a technician who moved a kind to the list gets the card and no banner; Off leaves the card out too', async () => {
+    const { hideTurnedOffCards } = require('../services/alert-choice-scope');
+    const cards = () => hideTurnedOffCards(db('tech_notifications').where({ technician_id: tom }), tom).pluck('type');
+    await db('tech_notifications').insert({ technician_id: tom, type: 'visit_assigned', message: 'QA', payload: '{}' });
+    const push = () => PushService.sendToAdminUser(tom, { title: 'QA', techAlert: 'tech_visit_assigned' });
+    await push();
+    expect(rang()).toEqual([`tok-${tom}`]);
+    apns.send.mockClear();
+    await saveAlertChoice(tom, TECH, { id: 'tech_visit_assigned', level: 'list' });
+    expect(await push()).toMatchObject({ sent: 1 }); // settled: the sender has nothing to retry
+    expect(rang()).toEqual([]);
+    expect(await cards()).toEqual(['visit_assigned']);
+    await saveAlertChoice(tom, TECH, { id: 'tech_visit_assigned', level: 'off' });
+    expect(await cards()).toEqual([]);
+  });
+});

@@ -78,7 +78,7 @@ const TRIGGER_BELL_ALLOWLIST = new Set([
   // keep ringing by default (ownerOnly: true). Business card spend alerts and
   // daily card summaries (card_spend_alert, card_spend_daily_digest) follow
   // the default-off 'billing' category (all swipes stay in Accounting; owner
-  // can re-enable in Push Settings).
+  // can re-enable on the notification settings page).
   'regulatory_email_alert',
   // Owner 2026-12-24 (alert audit): a paid deposit that was not credited waits for a person to reconcile it.
   'estimate_deposit_reconcile_needed',
@@ -115,14 +115,13 @@ const CATEGORY_BELL_ALLOWLIST = new Set([
 
 // Fixed list of silenced-by-default categories the owner may re-enable via
 // the 'category:<cat>' pseudo-keys in notification_preferences. Also the
-// validation list for PUT /api/admin/push/preferences — unknown category
-// keys are rejected. Longest entry ('category:social_compliance_rejected',
+// list the groups on the settings page cover (alert-settings-catalog.js). Longest entry ('category:social_compliance_rejected',
 // 35 chars) fits trigger_key varchar(50).
 // INVARIANT: every admin category the portal emits that is NOT on
 // CATEGORY_BELL_ALLOWLIST must appear here — a suppressible category the
 // owner cannot re-enable is a dead letterbox. When adding a new admin
-// notification category, add it to one of the two lists (and to
-// BELL_CATEGORY_LABELS in client PushSettingsV2.jsx if it lands here).
+// notification category, add it to one of the two lists and
+// to a group in alert-settings-catalog.js (alert-settings-catalog.test.js).
 // Overridable categories that ring by DEFAULT (no saved override): direct
 // customer communication the owner can still silence. The settings page
 // reports these as enabled when no row exists, so a round-trip save never
@@ -168,7 +167,7 @@ const CATEGORY_BELL_ALLOWLIST = new Set([
 // silence the category here.
 // schedule_conflict (owner ruling 2026-11-27): dispatch slot clashes and
 // recurring scheduling conflicts ring by default while staying owner-silenceable
-// via Push Settings (category:schedule_conflict).
+// on the notification settings page.
 // email_digest, email_rescue_review (owner 2026-12-23): the only word on mail the spam agent held or blocked, and on a
 // known sender left in Gmail's Spam folder.
 // dispute (owner 2026-12-24): a chargeback carries an evidence deadline and rang nothing under the policy.
@@ -254,9 +253,11 @@ async function loadCategoryOverrides() {
       // re-open a silenced category globally.
       .where('technicians.role', 'admin')
       .where('notification_preferences.trigger_key', 'like', 'category:%')
-      .select('notification_preferences.trigger_key', 'notification_preferences.bell_enabled');
+      .select('notification_preferences.trigger_key', 'notification_preferences.bell_enabled', 'notification_preferences.level');
     const map = new Map();
     for (const row of rows) {
+      // A picked Off hides the group from that person alone (alert-choice-scope.js); the row is still written.
+      if (row.level === 'off') continue;
       const cat = String(row.trigger_key).slice('category:'.length);
       // true wins over false across admins (bell is global — one admin
       // opting a category back in rings the shared bell).
@@ -290,28 +291,45 @@ function ringsAsCustomerAlert({ triggerKey = null, declared = null } = {}) {
   return declared?.contact === true || declared?.promise === true || GATED_TRIGGER_BELL_ALLOWLIST.has(triggerKey);
 }
 
-async function bellAllowed({ category, triggerKey, options = {}, declared = null } = {}) {
+// The answer that no one's group switch changes, or null.
+function firmAnswer({ triggerKey, options = {}, declared = null }) {
   if (options.bell === true) return true;
   if (options.bell === false) return false;
   // Step 1b: a customer alert rings whatever the steps below say; a site's explicit `bell: false` above still wins.
   if (ringsAsCustomerAlert({ triggerKey, declared })) return true;
   if (triggerKey && TRIGGER_BELL_ALLOWLIST.has(triggerKey)) return true;
   if (triggerKey && TRIGGER_BELL_DENYLIST.has(triggerKey)) return false;
-  const overrides = await loadCategoryOverrides();
-  if (category && overrides.has(category)) return overrides.get(category) === true;
+  return null;
+}
+
+function defaultAnswer({ category, options = {} }) {
   // bellDefault: the site says "ring unless the owner said otherwise" — it
   // sits BELOW the category override (unlike bell:true, which the override
   // cannot silence), so an overridable category can default on and still
   // honor a saved "off" (GH codex P2 on #3706).
   if (options.bellDefault === true) return true;
   if (category && DEFAULT_ON_CATEGORIES.has(category)) return true;
-  if (category && CATEGORY_BELL_ALLOWLIST.has(category)) return true;
-  return false;
+  return Boolean(category && CATEGORY_BELL_ALLOWLIST.has(category));
+}
+
+/** What this alert does while nobody has picked anything. */
+const usuallyAllowed = (alert) => firmAnswer(alert) ?? defaultAnswer(alert);
+
+async function bellAllowed(alert = {}) {
+  const firm = firmAnswer(alert);
+  if (firm !== null) return firm;
+  // An alert type has its own switch on the settings page; the group switch covers the rows without one.
+  if (alert.category && !alert.triggerKey) {
+    const overrides = await loadCategoryOverrides();
+    if (overrides.has(alert.category)) return overrides.get(alert.category) === true;
+  }
+  return defaultAnswer(alert);
 }
 
 module.exports = {
   isBellPolicyEnabled,
   bellAllowed,
+  usuallyAllowed,
   ringsAsCustomerAlert,
   clearOverrideCache,
   OVERRIDABLE_CATEGORIES,

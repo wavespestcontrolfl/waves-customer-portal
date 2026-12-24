@@ -14,6 +14,7 @@ const { qualifyNotificationLink } = require('./notification-links');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { stampClaudeQueue, rescueClaudeFault, keepSentToClaude, isActivityOnlyClaudeQueue, SENT_TO_CLAUDE_CLASS } = require('./admin-alert-routing');
 const { alertLevel } = require('./admin-alert-levels');
+const { hideTurnedDown, listedColumn, forWhoOpenedTheGroup } = require('./alert-choice-scope');
 
 const CUSTOMER_PREFERENCE_KEYS = new Set([
   'appointment_confirmation',
@@ -676,20 +677,21 @@ const NotificationService = {
         try {
           const bellPolicy = require('./notification-bell-policy');
           if (bellPolicy.isBellPolicyEnabled()) {
-            const allowed = await bellPolicy.bellAllowed({
+            const alert = {
               category,
               triggerKey: metadata?.triggerKey || null,
               options: { bell, bellDefault },
               // A composed alert's declared customer contact / promise (the bell policy reads it).
               declared: { contact: metadata?.contact === true, promise: metadata?.promise === true },
-            });
+            };
+            const allowed = await bellPolicy.bellAllowed(alert);
             if (!allowed) {
               // Dropped Claude faults (services/admin-alert-routing.js): a fault the code marks "Claude fixes
               // this" is written to Claude's queue (Activity-only, who 'claude') instead of the drop below.
               const rescued = rescueClaudeFault({ category, metadata });
               if (!rescued) return silenceForBellPolicy({ category, title, metadata });
               rowMetadata = rescued;
-            }
+            } else rowMetadata = forWhoOpenedTheGroup(alert, rowMetadata);
           }
         } catch (err) {
           // Policy failure must never break notifications — fall through
@@ -1139,16 +1141,19 @@ const NotificationService = {
       role, technicianId,
     ));
     if (!fullAccess) query.whereRaw("COALESCE(metadata->>'ownerOnly', '') <> 'true'");
+    hideTurnedDown(query, technicianId);
     if (before) {
       const { rank } = before;
       query.whereRaw(`(${BELL_RANK_SQL} > ? OR (${BELL_RANK_SQL} = ? AND (created_at, id) < (?::timestamptz, ?::uuid)))`,
         [rank, rank, before.at, before.id]);
     }
-    const rows = await query
+    const stored = await query
       .select('*', db.raw(`${NOTIFICATION_VERSION_SQL} AS version`), db.raw('created_at::text AS created_at_cursor'),
-        db.raw(`${BELL_RANK_SQL} AS bell_rank`))
+        db.raw(`${BELL_RANK_SQL} AS bell_rank`), ...(technicianId ? [listedColumn(db, technicianId)] : []))
       .orderByRaw(`${BELL_RANK_SQL} ASC, created_at DESC, id DESC`)
       .limit(limit).offset(offset);
+    // Moved to this person's list: shown as read to them, still new to everyone else.
+    const rows = technicianId ? stored.map(({ listed, ...row }) => (listed && !row.read_at ? { ...row, read_at: row.created_at } : row)) : stored;
     if (!role || role === 'admin') return rows;
     // A non-admin reads a technician's copy of a row whose trigger names techOmit keys (call content, owner
     // 2026-11-04 D1 A). Lazy require, as in scopeAdminFeedToRole.
@@ -1293,6 +1298,7 @@ const NotificationService = {
     ))
       .whereNull('read_at');
     if (!fullAccess) query.whereRaw("COALESCE(metadata->>'ownerOnly', '') <> 'true'");
+    hideTurnedDown(query, technicianId, { counting: true });
     const [{ count }] = await query.count('* as count');
     return parseInt(count);
   },
@@ -1415,6 +1421,7 @@ const NotificationService = {
       role, technicianId,
     )).whereNull('done_at').whereNull('read_at');
     if (!fullAccess) query.whereRaw("COALESCE(metadata->>'ownerOnly', '') <> 'true'");
+    hideTurnedDown(query, technicianId); // what this person cannot see stays new for the others
     await query.update({ read_at: new Date() });
   },
 

@@ -20,6 +20,7 @@ const logger = require('./logger');
 const NotificationService = require('./notification-service');
 const { rescueClaudeFault } = require('./admin-alert-routing');
 const { LIST_TRIGGERS } = require('./admin-alert-levels');
+const { turnedUp } = require('./alert-choice-scope');
 const PushService = require('./push-notifications');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { stripEmoji } = require('../utils/strip-emoji');
@@ -1867,9 +1868,10 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
 // tomorrow (owner 2026-12-21); a text about a later visit still shows in the technician's list. techLine: the technician
 // line the text came to; its holder gets a card and a banner from tech-line.js, so this alert leaves that one phone to it.
 // A text with card details rings no technician: its words are the office's.
-// A quiet-list type (admin-alert-levels.js) rings no phone, whatever anyone's Settings say.
-async function phonesThatRing(triggerKey, users, customerId, techLine, payload) {
-  if (LIST_TRIGGERS.has(triggerKey)) return [];
+// `choosersOnly`: a type that is quiet by itself (the quiet list, or silenced by the bell policy) rings only for who
+// picked Ring for it.
+async function phonesThatRing(triggerKey, everyone, customerId, techLine, payload, { choosersOnly, prefsByUser }) {
+  const users = choosersOnly ? everyone.filter((u) => prefsByUser.get(u.id)?.level === 'ring') : everyone;
   if (triggerKey !== 'sms_reply') return users;
   if (payload?.billing === true || hasCardDetails(payload?.message)) return users.filter((u) => u.role !== 'technician');
   const onlyVisitSoon = require('../config/feature-gates').techLoginPrivacyLive?.();
@@ -1993,9 +1995,6 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     const prefsByUser = new Map(prefs.map((p) => [p.admin_user_id, p]));
     // No row = the trigger's default (on, or off for quietByDefault triggers).
     const anyBellEnabled = bellWanted(trigger, activeAdmins, prefs);
-    const pushEnabledIds = (await phonesThatRing(triggerKey, activeAdmins, demoCid, techLine, payload))
-      .filter((u) => (prefsByUser.get(u.id) || defaultPreference(trigger)).push_enabled !== false)
-      .map((u) => u.id);
     let bellWritten = false;
     // A dedupe HIT on a trigger whose identity is the dedupeKey itself (not
     // the bell row) means this event already delivered — the push must not
@@ -2044,6 +2043,15 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     } catch (err) {
       logger.warn(`[notification-triggers] bell policy check failed: ${err.message}; delivering`);
     }
+    // Somebody picked Ring or List for this type (alert-choices.js): the policy's silence no longer holds, for them.
+    const { choosersOnly, picked, stamp } = turnedUp({ listed: LIST_TRIGGERS.has(triggerKey), policySilenced, levels: activeAdmins.map((u) => prefsByUser.get(u.id)?.level) });
+    if (policySilenced && picked) {
+      policySilenced = false;
+      declaredCustomerAlert = true; // the bell write carries bell: true past the policy's second look
+    }
+    const pushEnabledIds = (await phonesThatRing(triggerKey, activeAdmins, demoCid, techLine, payload, { choosersOnly, prefsByUser }))
+      .filter((u) => (prefsByUser.get(u.id) || defaultPreference(trigger)).push_enabled !== false)
+      .map((u) => u.id);
     // The one bell write, shared by a ring (the loop below) and a rescued Claude fault (writeRescuedFault): the
     // registry's built row under the given metadata, with the caller's dedupe and refresh options.
     // The labels the type's rule declares sit under the built alert's own fields (which win).
@@ -2051,6 +2059,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       ...registryLabels(trigger),
       ...(built.alert || {}),
       triggerKey,
+      ...stamp,
       priority: trigger.priority,
       payload: safePayload,
       ...(trigger.ownerOnly ? { ownerOnly: true } : {}),

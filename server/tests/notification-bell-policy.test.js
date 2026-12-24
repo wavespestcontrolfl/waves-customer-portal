@@ -330,7 +330,7 @@ describe('codex r1 — required emissions keep ringing', () => {
     // Categories emitted by direct notifyAdmin sites and the converted
     // ex-raw-insert sites that are NOT on the category allowlist. A
     // suppressible category missing from OVERRIDABLE_CATEGORIES would be a
-    // dead letterbox the owner cannot re-enable from PushSettingsV2.
+    // dead letterbox the owner cannot re-enable from the settings page.
     const emittedSuppressible = [
       'alert', 'system', 'service', 'lead', 'estimate', 'agents', 'schedule',
       'schedule_conflict', 'payout', 'token_alert', 'tax', 'review',
@@ -635,10 +635,11 @@ describe('bellAllowed decision order', () => {
     await expect(bellPolicy.bellAllowed({ category: 'email_alert', triggerKey: 'regulatory_email_alert' })).resolves.toBe(true);
     expect(bellPolicy._private.TRIGGER_BELL_ALLOWLIST.has('card_spend_alert')).toBe(false);
     expect(bellPolicy._private.TRIGGER_BELL_ALLOWLIST.has('card_spend_daily_digest')).toBe(false);
-    // Owner can still opt billing back in via Settings -> Push Settings.
+    // Opening the Billing group brings the billing rows without their own switch; card spend has its own.
     bellPolicy.clearOverrideCache();
     mockTables({ notification_preferences: chainMock([{ trigger_key: 'category:billing', bell_enabled: true }]) });
-    await expect(bellPolicy.bellAllowed({ category: 'billing', triggerKey: 'card_spend_alert' })).resolves.toBe(true);
+    await expect(bellPolicy.bellAllowed({ category: 'billing' })).resolves.toBe(true);
+    await expect(bellPolicy.bellAllowed({ category: 'billing', triggerKey: 'card_spend_alert' })).resolves.toBe(false);
   });
 });
 

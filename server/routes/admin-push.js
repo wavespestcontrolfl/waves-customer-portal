@@ -10,6 +10,8 @@
  *   POST   /api/admin/push/notifications/read-all — mark all read
  *   GET    /api/admin/push/preferences            — load this user's prefs
  *   PUT    /api/admin/push/preferences            — bulk update prefs
+ *   GET    /api/admin/push/alert-settings         — this login's alerts and what it picked
+ *   PUT    /api/admin/push/alert-settings         — save one pick { id, level }
  *   POST   /api/admin/push/test                    — fire a test notification to current user
  */
 const express = require('express');
@@ -21,6 +23,7 @@ const {
   OVERRIDABLE_CATEGORY_SET, DEFAULT_ON_CATEGORIES,
   clearOverrideCache, isBellPolicyEnabled, _private: bellPolicyPrivate,
 } = require('../services/notification-bell-policy');
+const { readAlertSettings, saveAlertChoice } = require('../services/alert-choices');
 const PushService = require('../services/push-notifications');
 const { STAFF_APP_BUNDLE_ID } = require('../services/apns');
 const {
@@ -487,6 +490,25 @@ router.put('/preferences', async (req, res, next) => {
     // ~60s cache window.
     if (touchedCategoryKey) clearOverrideCache();
     res.json({ ok: true, ...(outcome.version ? { version: outcome.version } : {}) });
+  } catch (err) { next(err); }
+});
+
+// The notification settings page (services/alert-choices.js): one login's lanes, and one pick saved per tap.
+const viewerOf = (req) => ({ role: req.techRole, fullAccess: ibFullAccess(req) });
+
+router.get('/alert-settings', async (req, res, next) => {
+  try {
+    res.json(await readAlertSettings(req.technicianId, viewerOf(req)));
+  } catch (err) { next(err); }
+});
+
+router.put('/alert-settings', async (req, res, next) => {
+  try {
+    const { id, level } = req.body || {};
+    if (!(await saveAlertChoice(req.technicianId, viewerOf(req), { id, level }))) {
+      return res.status(400).json({ error: 'That alert cannot be set that way.' });
+    }
+    res.json({ ok: true });
   } catch (err) { next(err); }
 });
 
