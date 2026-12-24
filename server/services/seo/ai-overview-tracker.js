@@ -71,15 +71,16 @@ function parseStored(value, fallback) {
 // known when sourcesRead is true.
 // With no such check (`checked` false) nothing is known about the keyword,
 // so it does not count as a page without an AI Overview either.
+// A top-level reference (cited: false) is a page Google may have consulted, not one the answer cites.
 function aiOverviewRow(kw, latest) {
   const stored = parseStored(latest?.ai_overview_sources, []);
   const sources = Array.isArray(stored) ? stored : [];
-  const sourcesRead = sources.length > 0;
+  const sourcesRead = Boolean(latest?.ai_overview_cited) || sources.some((s) => s && s.cited !== false);
   return {
     keyword: kw.keyword,
     city: kw.primary_city,
     checked: Boolean(latest),
-    aioPresent: sourcesRead || parseStored(latest?.serp_features, {}).ai_overview === true,
+    aioPresent: sources.length > 0 || parseStored(latest?.serp_features, {}).ai_overview === true,
     sourcesRead,
     wavesCited: latest?.ai_overview_cited || false,
     sources,

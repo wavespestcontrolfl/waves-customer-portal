@@ -668,6 +668,9 @@ describe('checkKeyword', () => {
     expect(dropQuery).toContain("t.organic_position IS NULL AND (t.serp_features IS NOT NULL AND (t.serp_features - 'query_key' - 'fallback') <> '{}'::jsonb");
     expect(dropQuery).toContain("AND (h.organic_position IS NOT NULL OR (h.serp_features IS NOT NULL AND (h.serp_features - 'query_key' - 'fallback') <> '{}'::jsonb");
     expect(dropQuery).toContain('AND p.organic_position IS NOT NULL');
+    // And the earlier position must have been on page one: a Search Console stand-in averaging 40 never was.
+    expect(dropQuery).toContain('SELECT h.organic_position, h.check_date, h.serp_features FROM seo_rank_history h');
+    expect(dropQuery.replace(/\s+/g, ' ')).toContain("<> 'gsc') AND (COALESCE(p.serp_features->>'fallback', '') <> 'gsc' OR p.organic_position <= 10)))");
   });
 
   test('refreshDailyRankDropAlert retires today stale alert when corrected rankings leave zero drops', async () => {

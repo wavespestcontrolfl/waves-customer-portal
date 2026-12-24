@@ -368,13 +368,14 @@ function fullSerpRowSql(alias) {
 
 // Priority keywords that fell 3 or more places, or left page one (a full page
 // with no position), since their last real check. Those that left come first.
+// Leaving needs the earlier position to be on page one, by isOnPageOne's rule.
 async function loadTodayPriorityDrops(today) {
   const result = await db.raw(
     `SELECT k.keyword, k.primary_city AS city, t.organic_position AS curr, p.organic_position AS prev, p.check_date AS prev_date
      FROM seo_target_keywords k
      JOIN seo_rank_history t ON t.keyword_id = k.id AND t.check_date = ?
      JOIN LATERAL (
-       SELECT h.organic_position, h.check_date FROM seo_rank_history h
+       SELECT h.organic_position, h.check_date, h.serp_features FROM seo_rank_history h
        WHERE h.keyword_id = k.id AND h.check_date < ? AND ${snapshotMatchesKeywordSql('h')}
          AND (h.organic_position IS NOT NULL OR ${fullSerpRowSql('h')})
        ORDER BY h.check_date DESC LIMIT 1
@@ -382,7 +383,8 @@ async function loadTodayPriorityDrops(today) {
      WHERE k.priority = 1 AND ${snapshotMatchesKeywordSql('t')}
        AND p.organic_position IS NOT NULL
        AND ((t.organic_position IS NOT NULL AND (t.organic_position - p.organic_position) >= 3)
-         OR (t.organic_position IS NULL AND ${fullSerpRowSql('t')}))
+         OR (t.organic_position IS NULL AND ${fullSerpRowSql('t')}
+           AND (COALESCE(p.serp_features->>'fallback', '') <> 'gsc' OR p.organic_position <= 10)))
      ORDER BY (t.organic_position IS NULL) DESC, (t.organic_position - p.organic_position) DESC, k.keyword ASC`,
     [today, today],
   );
