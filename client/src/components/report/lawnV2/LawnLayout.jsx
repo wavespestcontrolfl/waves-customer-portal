@@ -149,7 +149,9 @@ function summaryPrintsNextVisit(slots) {
 function NextVisit({ data, slots, story }) {
   const { lead, snapshot } = data.reportV2;
   const dateLine = nextVisitPlacement(data, { summaryPrintsNext: summaryPrintsNextVisit(slots) }).leadDrops ? null : nextVisitSentence(snapshot?.nextVisit);
-  const value = [dateLine, story.next || lead.next].filter(Boolean).join(' — ');
+  // A scheduled follow-up keeps its own saved reason: the server puts it first in lead.next, else its card prints it.
+  const planned = data.reportV2.followUp?.scheduled && data.reportV2.followUp.reason;
+  const value = [dateLine, planned ? lead.next : story.next || lead.next].filter(Boolean).join(' — ');
   if (!value) return null;
   return (
     <Card>
@@ -234,7 +236,7 @@ function PhotosAndFindings({ data, slots, story, nowMs, printing }) {
     <>
       {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={story.photoNote} lead /> : null}
       {photoFindings.length ? <LawnPhotoFindings findings={photoFindings} /> : null}
-      {v2.followUp?.scheduled && v2.followUp.reason && !lead.next && !story.next ? <LawnFollowUpCard followUp={v2.followUp} showYourPart={false} /> : null}
+      {v2.followUp?.scheduled && v2.followUp.reason && !lead.next ? <LawnFollowUpCard followUp={v2.followUp} showYourPart={false} /> : null}
       <FoundAndDid story={story} insights={insights} intro={lead.why} photoFindings={photoFindings.length > 0} />
       {slots.markedPhotos}
       {slots.highlights}

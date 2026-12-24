@@ -770,6 +770,22 @@ describe('the plain-words story on the page (owner 2026-12-24)', () => {
     expect(text(second.container)).not.toContain('What we found and what we did');
   });
 
+  it('next visit names the findings, but a scheduled follow-up keeps its own reason', async () => {
+    const payload = story();
+    payload.reportV2.followUp = null;
+    const { container } = renderReport(payload, '', 'tok-story-next');
+    await waitForReport();
+    const next = () => container.querySelector('[data-story-section="nextVisit"]');
+    expect(next()).toHaveTextContent('We’ll check the sedge again');
+    cleanup();
+    payload.reportV2.followUp = { scheduled: true, reason: 'Recheck the driveway strip after the second treatment.' };
+    payload.reportV2.lead.next = 'Recheck the driveway strip after the second treatment.';
+    const second = renderReport(payload, '', 'tok-story-followup');
+    await waitForReport();
+    expect(second.container.querySelector('[data-story-section="nextVisit"]')).toHaveTextContent('Recheck the driveway strip after the second treatment.');
+    expect(text(second.container)).not.toContain('We’ll check the sedge again');
+  });
+
   it('a visit with no findings says so plainly', async () => {
     const payload = clone(cleanOn);
     renderReport(payload, '', 'tok-story-clean');
