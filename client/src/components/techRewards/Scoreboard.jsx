@@ -358,7 +358,11 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
   </Card>;
 }
 
-const SalesCards = props => <><SalesCheck {...props} /><LadderStart {...props} /></>;
+// The ladder's start decides which one-time sales need a check, so saving it reloads the Sales card.
+export function SalesCards({ onSaved }) {
+  const [starts, setStarts] = useState(0);
+  return <><SalesCheck onSaved={onSaved} refresh={starts} /><LadderStart onSaved={() => { setStarts(n => n + 1); onSaved?.(); }} /></>;
+}
 
 // Staff page, Pay > Rewards (admin only, works with the gate off).
 export function ScoreboardPreview() {

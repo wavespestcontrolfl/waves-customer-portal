@@ -8,6 +8,9 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const { randomUUID } = require('node:crypto');
 const { getLadderStart, saveLadderStart } = require('../services/sales-ladder-start');
 const { readSalesPilotStart } = require('../services/dynamic-sales-ladder');
+const { lockLadderStart, lockLadderStartShared } = require('../services/payroll-lock');
+const { syncCommissionLines } = require('../services/payroll-commission');
+const { verifyCommissionPlan } = require('../services/verified-commission-plan');
 
 jest.setTimeout(60000);
 
@@ -37,6 +40,8 @@ postgres('sales ladder start', () => {
     delete process.env.GATE_DYNAMIC_SALES_LADDER;
     nowSpy = jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-02T17:00:00Z'));
     trx = await database.transaction();
+    // Tests share one database: take the ladder start lock before writing the setting, in the order a real save does.
+    await lockLadderStart(trx);
     await trx('system_settings').where({ key: KEY }).del();
   });
   afterEach(async () => { nowSpy.mockRestore(); await trx.rollback(); });
@@ -77,5 +82,35 @@ postgres('sales ladder start', () => {
   it('shows a start saved by hand before this form', async () => {
     await trx('system_settings').insert({ key: KEY, value: JSON.stringify({ effectiveOn: '2027-01-11', noticeRef: 'notice-1' }) });
     expect(await getLadderStart(trx)).toMatchObject({ startsOn: '2027-01-11', letter: 'notice-1', givenOn: null });
+  });
+});
+
+postgres('sales ladder start and a sale at the same time', () => {
+  const GATES = ['GATE_PAYROLL_COMMISSION_LEDGER', 'GATE_PAYROLL_PAY_LINES'];
+  const before = GATES.map((name) => process.env[name]);
+  let database;
+  beforeAll(() => {
+    GATES.forEach((name) => { process.env[name] = 'true'; });
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
+  });
+  afterAll(async () => {
+    GATES.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });
+    await database.destroy();
+  });
+
+  it.each([
+    ['a save waits for a sale being recorded', lockLadderStartShared,
+      (t) => saveLadderStart({ startsOn: '2027-01-11', letter: 'Offer letter v12', givenOn: '2026-12-01' }, { actorId: randomUUID() }, t)],
+    ['payroll waits for a save', lockLadderStart, (t) => syncCommissionLines(t, { weekEnd: '2027-01-16' })],
+    ['a sale check waits for a save', lockLadderStart,
+      (t) => verifyCommissionPlan(t, { estimateId: randomUUID(), actorId: randomUUID(), evidenceRef: 'test-1' })],
+  ])('%s', async (_name, hold, run) => {
+    const other = await database.transaction();
+    const waiting = await database.transaction();
+    try {
+      await hold(other);
+      await waiting.raw("SET LOCAL lock_timeout = '150ms'");
+      await expect(run(waiting)).rejects.toMatchObject({ code: '55P03' });
+    } finally { await waiting.rollback(); await other.rollback(); }
   });
 });

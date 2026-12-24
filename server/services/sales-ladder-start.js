@@ -8,6 +8,7 @@
 const db = require('../models/db');
 const { recordAuditEvent } = require('./audit-log');
 const { dynamicLadderLive, OFFER_V11_EFFECTIVE_ON } = require('./dynamic-sales-ladder');
+const { lockLadderStart } = require('./payroll-lock');
 const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 
 const KEY = 'tech_rewards.sales_pilot';
@@ -58,9 +59,8 @@ function readInput(body, today) {
 async function saveLadderStart(body, { actorId }, conn = db) {
   const next = readInput(body || {}, etDateString(new Date(Date.now())));
   return conn.transaction(async (trx) => {
-    // No sale may be recorded between the check below and the save.
-    await trx.raw('LOCK TABLE commission_plan_events, commission_sales IN SHARE MODE');
-    const before = parse((await trx('system_settings').where({ key: KEY }).forUpdate().first('value'))?.value);
+    await lockLadderStart(trx);
+    const before = parse((await trx('system_settings').where({ key: KEY }).first('value'))?.value);
     const moved = before.effectiveOn !== next.effectiveOn;
     const earliest = [before.effectiveOn, next.effectiveOn].filter(isDay).sort()[0];
     if (moved && await hasSalesFrom(trx, earliest)) {

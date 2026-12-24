@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LadderStart from './LadderStart';
+import { SalesCards } from './Scoreboard';
 import { adminFetch } from '../../lib/adminFetch';
 
 vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn() }));
@@ -12,7 +13,7 @@ const SAVED = { startsOn: '2027-01-11', letter: 'Offer letter v12', givenOn: '20
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const open = async name => fireEvent.click(await screen.findByRole('button', { name }));
 
-beforeEach(() => adminFetch.mockReset());
+beforeEach(() => { adminFetch.mockReset(); });
 afterEach(cleanup);
 
 describe('LadderStart', () => {
@@ -31,6 +32,17 @@ describe('LadderStart', () => {
     expect(adminFetch).toHaveBeenLastCalledWith('/admin/tech-rewards-scoreboard/ladder-start',
       { method: 'PUT', body: { startsOn: '2027-01-11', letter: 'Offer letter v12', givenOn: '2026-12-28' } });
     expect(onSaved).toHaveBeenCalledOnce();
+  });
+
+  it('reloads the Sales card after a save', async () => {
+    const salesReads = () => adminFetch.mock.calls.filter(([path]) => path.endsWith('/sales-check')).length;
+    adminFetch.mockImplementation((path, options) => reply(path.endsWith('/sales-check') ? { items: [] } : options?.method === 'PUT' ? { ...SAVED, letter: 'Offer letter v13' } : SAVED));
+    render(<SalesCards />);
+    await open('Edit the sales ladder start');
+    expect(salesReads()).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/Offer letter v13/)).toBeInTheDocument();
+    await waitFor(() => expect(salesReads()).toBe(2));
   });
 
   it('keeps the form open with the reason when a save is refused', async () => {
