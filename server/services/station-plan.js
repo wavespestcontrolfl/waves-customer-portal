@@ -102,8 +102,10 @@ async function savePlan(conn, { visitId, entries, seen }) {
   const spots = entries.map((entry) => sanitizeStationShape(entry.shape));
   return conn.transaction(async (trx) => {
     const plan = await planShown(trx, { visitId, program, shapes: seen });
-    if (plan) await trx(TABLE).where({ id: plan.id }).update({ spots: JSON.stringify(spots), reason: ARRANGED, updated_at: trx.fn.now() });
-    return !!plan;
+    // Every pin stays on the plan's own photo: without it the plan could not be shown again.
+    if (!plan || spots.some((spot) => spot?.ref?.photo !== plan.spots[0].ref.photo)) return false;
+    await trx(TABLE).where({ id: plan.id }).update({ spots: JSON.stringify(spots), reason: ARRANGED, updated_at: trx.fn.now() });
+    return true;
   });
 }
 
@@ -113,9 +115,9 @@ async function savePlan(conn, { visitId, entries, seen }) {
 const isPlanCompletion = ({ visitOutcome, entries, stationRosterSeen }) => visitOutcome === 'completed' && Array.isArray(stationRosterSeen) && !stationRosterSeen.length
   && entries.length > 0 && entries.every((entry) => entry?.id == null && entry?.shape != null && entry.retire !== true);
 
-/** The visit's frozen report copy, in an install's words when its planned stations went in. */
-const installCopy = (snapshot, completion) => (snapshot?.todaysResult && isPlanCompletion({ ...completion, entries: completion.entries || [] })
-  ? require('./service-report/activity-indicators').asStationInstall(snapshot) : snapshot);
+/** The visit's frozen report copy, in an install's words when its planned stations went in: the technician's reviewed report, unless that one covers the pest visit too (`finishedWith`). */
+const installCopy = (snapshot, completion, reviewed) => (snapshot?.todaysResult && isPlanCompletion({ ...completion, entries: completion.entries || [] })
+  ? require('./service-report/activity-indicators').asStationInstall(snapshot, completion.body?.finishedWith ? null : reviewed) : snapshot);
 
 /** Whether the completion's best-effort sync after the commit still has these to write. An install's planned stations went in with the visit's own transaction: a second write could bring back one moved since. */
 const syncsAfterCommit = (completion) => Array.isArray(completion.entries) && completion.entries.length > 0 && !isPlanCompletion(completion);

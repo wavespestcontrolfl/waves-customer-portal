@@ -59,7 +59,7 @@ const answer = (value) => {
   if (next instanceof Error) throw next;
   return next;
 };
-function makeRequest({ pestComplete = [{ success: true }], baitComplete = [{ success: true }], products, baitContext = {}, pestContext = {}, stations = STATIONS_READ } = {}) {
+function makeRequest({ pestComplete = [{ success: true }], baitComplete = [{ success: true }], products, baitContext = {}, pestContext = {}, stations = STATIONS_READ, registry = REGISTRY } = {}) {
   const calls = [];
   const replies = [
     ['svc-pest/pest-recap/context', () => ({ ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: PEST, products: CATALOG, ...pestContext })],
@@ -73,7 +73,7 @@ function makeRequest({ pestComplete = [{ success: true }], baitComplete = [{ suc
     ['/blog-posts', () => ({ available: false, posts: [] })],
     ['/photos', () => ({ photos: [] })],
     ['/treatment-zone', () => ({ enabled: true, treatmentZone: null })],
-    ['svc-bait/property-map', () => REGISTRY],
+    ['svc-bait/property-map', () => registry],
     ['/admin/schedule/generate-report', () => ({ report: REPORT })],
     ['svc-pest/voice-facts', () => ({ available: true, status: 'read', areas: ['Outside'], pests: ['ghost ants'], spray: 'perimeter' })],
     ['svc-bait/typed-facts', () => stations],
@@ -143,6 +143,30 @@ describe('pest and bait stations on one sheet', () => {
     expect(bait.body.termiteStations).toHaveLength(3);
     expect(bait.body.idempotencyKey).not.toBe(pest.body.idempotencyKey);
   });
+
+  test('stations AI planned are installed with the bait station visit: the pest report never says they were checked', async () => {
+    const shapes = [0.3, 0.6].map((cx) => ({ type: 'circle', cx, cy: 0.5, r: 0.035, ref: { lat: 27.4, lng: -82.5, zoom: 20, width: 640, height: 340, photo: 'p' } }));
+    const request = makeRequest({
+      registry: { ...REGISTRY, stations: [], nextStationNumberByProgram: { rodent: 1 }, stationPlan: { program: 'rodent', shapes }, stationPhoto: { photo: 'p', url: 'county.jpg' } },
+      stations: { available: true, status: 'read', type: 'rodent_bait_station', heard: {}, unclearFields: [], values: {} },
+    });
+    await toReport(request);
+    const plan = '2 planned. Finishing the visit records them as installed.';
+    expect(await screen.findByText(plan)).toBeTruthy();
+    // Left open, that visit installs nothing, so its plan is not shown.
+    fireEvent.click(button('Leave open'));
+    expect(screen.queryByText(plan)).toBeNull();
+    fireEvent.click(button('Add back'));
+    expect(await screen.findByText(plan)).toBeTruthy();
+    await generate();
+    expect(request.body('/generate-report').observations).toEqual(['2 rodent bait stations installed on this visit (new, not checked)']);
+    await press('Send and finish both');
+    await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
+    const [pest, bait] = request.completes();
+    expect(pest.body).not.toHaveProperty('termiteStations');
+    expect(bait.body.termiteStations.map((entry) => [entry.id, entry.shape.cx])).toEqual([[undefined, 0.3], [undefined, 0.6]]);
+    expect(bait.body.structuredFindings.values).toMatchObject({ bait_consumption: 'None', stations_checked: '2' });
+  }, 20000);
 
   test('the sheet closes by itself only once the bait station visit is finished too', async () => {
     let finishBait;

@@ -54,7 +54,7 @@ export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, inspectionO
 // The map as the sheet uses it: whether it is open with edits to save (the sheet
 // waits, as for the tracer), and its card on the visit step under how the visit ended.
 export const stationMapOf = (checks, service) => ({
-  stationMapOpen: checks.map.open,
+  stationMapOpen: checks.active && checks.map.open,
   inspectionOnly: checks.inspectionOnly,
   visitOutcome: checks.outcome.id,
   textFields: checks.outcome.textFields,
@@ -88,7 +88,11 @@ const OUTCOMES = Object.freeze({
 
 // An install's planned stations are new: the note has nothing to say about their condition, no card asks about them, and only a
 // completed visit installs them. Each is sent as a new station where the map shows it: finishing the visit installs them.
-const plannedView = (registry, outcomeId) => (registry.planned ? {
+// `values`: what the form asks about a station's condition, for stations minutes old; what the note says or the tech picks stays.
+const NEW_STATION_VALUES = { termite: { termite_activity: 'None observed', bait_consumption: 'None — bait intact' }, rodent: { bait_consumption: 'None' } };
+// A visit left open beside this one (FastCompleteBothVisits.jsx) is not `active`: it shows and sends no plan.
+const plannedView = ({ registry, outcomeId, program, active }) => (active && registry.planned ? {
+  values: outcomeId === 'completed' ? NEW_STATION_VALUES[program] : null,
   known: outcomeId === 'completed', opensCard: false, asksNote: false,
   entries: planEntries(registry.stations, registry.image).map((entry) => ({ ...entry, status: 'ok' })),
 } : null);
@@ -125,7 +129,7 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
   // No hold: the registry is loaded and every station has its pin.
   const ready = active && !declined && !hold;
   const pinned = registry.stations.filter((station) => station.pinned);
-  const plan = plannedView(registry, outcomeId);
+  const plan = plannedView({ registry, outcomeId, program, active });
   const viewOf = (status) => plan || READ_VIEW[status];
   const view = viewOf(read.status);
   // The stations are KNOWN: the note's read succeeded for this note, or the tech
@@ -155,7 +159,7 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
 
   return {
     active,
-    planned: plan != null,
+    planned: plan != null, plan,
     program,
     state: registry.state,
     hold,

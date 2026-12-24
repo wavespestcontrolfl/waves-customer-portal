@@ -456,6 +456,12 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(google.posts).toHaveLength(0);
     expect(await plans()).toMatchObject([{ scheduled_service_id: id, status: 'blank', reason: 'no_time', cost_cents: '0.000' }]);
     expect(mockAlerts).toHaveLength(1);
+    // Moved to a later day, there is time again: it is asked about, once.
+    await trx('scheduled_services').where({ id }).update({ scheduled_date: day(3) });
+    await runStationPlacement(NOON);
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(1);
+    expect((await plans()).filter((row) => row.status !== 'unused')).toMatchObject([{ scheduled_service_id: id, status: 'submitted' }]);
   });
 
   test('a rebooked visit about to start while the home\'s answer is still out is blank, and the office hears', async () => {

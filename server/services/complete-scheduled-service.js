@@ -8692,7 +8692,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
               // screens nor the render-time summary screen silently discard
               // the body a person reviewed and overrode.
               reconcileConfirmed: reportReconcileConfirmed === true,
-            }), { visitOutcome, entries: termiteStations, stationRosterSeen });
+            }), { visitOutcome, entries: termiteStations, stationRosterSeen, body: completionInput.body }, sectionScreenedReportBody);
           }
           // Companion typed sections: one immutable snapshot per validated
           // companion, each carrying its frozen delivery posture. Trend

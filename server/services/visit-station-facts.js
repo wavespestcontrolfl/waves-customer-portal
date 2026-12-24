@@ -361,9 +361,12 @@ function installWriterLines(program, count) {
   const text = `${count} ${program} bait station${count === 1 ? '' : 's'} installed on this visit`;
   return {
     completed: `\nTechnician station work done ${AUTHORITY}: ${text}. They are new: never say they were checked, inspected or found OK.`,
-    observed: '', fallbackActions: [text[0].toUpperCase() + text.slice(1)], fallbackObservations: [],
+    installs: true, observed: '', fallbackActions: [text[0].toUpperCase() + text.slice(1)], fallbackObservations: [],
   };
 }
+
+// What the form recorded, as the report writer may read it beside those lines.
+const writerValues = (lines, values) => (lines.installs ? require('./service-report/activity-indicators').installValues(values) : values);
 
 // The same lines for a visit, with the roster total read by the server (the
 // active stations of the visit's customer and program), never a client number.
@@ -504,6 +507,7 @@ module.exports = {
   stationReadVerdict,
   stationChecksWriterLines,
   stationChecksWriterLinesForVisit,
+  writerValues,
   readStationExceptions,
   verifyStationExceptions,
   namableStations,

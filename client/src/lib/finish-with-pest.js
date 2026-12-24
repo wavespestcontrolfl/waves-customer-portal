@@ -58,8 +58,10 @@ export function alsoFinishFields(row, rows, options) {
 export const isRodentBait = (product) => String(product?.category || '').trim().toLowerCase() === 'rodenticide';
 
 /** What the technician marked on the stations, for the report writer. */
-export function stationObservations(checks, total) {
+export function stationObservations(checks, total, installed = false) {
   if (!checks) return [];
+  // Put in on this visit from the plan (server/services/station-plan.js): new, so nothing was checked.
+  if (installed) return [`${total} rodent bait station${total === 1 ? '' : 's'} installed on this visit (new, not checked)`];
   const flagged = checks.filter((check) => check.status !== 'ok')
     .map((check) => `Rodent bait station ${check.number}: ${stationStatusLabel(check.status, 'rodent').toLowerCase()}`);
   const rest = total - flagged.length;

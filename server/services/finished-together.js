@@ -98,7 +98,7 @@ const frozenProductFacts = (...identities) => {
 
 /**
  * What a report prints beside its own service: `companions` (its companion snapshots, then the joined bait station
- * visit's), `serviceNames` (the joined visit's name), `stationRecordId` (the record whose station checks its map shows),
+ * visit's), `serviceNames` (the joined visit's name), `stationRecordId` and `stationVisitId` (the record and visit whose station checks its map shows),
  * `productRows` (whose applied products it lists), `productFacts` (their label facts, frozen by each completion) and
  * `visitOf` (the visit a companion belongs to: the joined visit's outcome, notes and scores are its own record's).
  */
@@ -110,6 +110,7 @@ async function reportSections(service, serviceData, conn) {
     companions: [...own, joined?.snapshot].filter((snapshot) => snapshot && typeof snapshot === 'object' && snapshot.type),
     serviceNames: joined ? [joined.serviceName] : [],
     stationRecordId: joined ? joined.row.id : service.id,
+    stationVisitId: (joined?.row || service).scheduled_service_id,
     productRows: joined ? (query) => query.whereIn('service_record_id', [service.id, joined.row.id]) : { service_record_id: service.id },
     productFacts: frozenProductFacts(service.report_identity_snapshot, joined && readReportIdentitySnapshot(joined.row)),
     visitOf: (snapshot) => (snapshot.recordId ? { ...service, ...joined.row } : service),

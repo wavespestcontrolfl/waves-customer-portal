@@ -325,10 +325,11 @@ async function setAsideWrong(now) {
   await each(rows, async (row) => { if (!(await installOf(row, now))) await setAside(row); });
 }
 
-/** Whether the visit has its row already. A new quoted number places the stations again, unless the technician arranged them; one left blank by the month's limit or a missing key or price is asked about once it can be. */
+/** Whether the visit has its row already. A new quoted number places the stations again, unless the technician arranged them; one left blank by the month's limit, a missing key or price, or a start too near is asked about once it can be. */
 async function hasRow(visit, program, now) {
   const own = await db(TABLE).where({ scheduled_service_id: visit.id, program }).whereNot('status', 'unused').first();
-  if (['month_cap', 'not_ready'].includes(own?.reason) && await canAsk(now)) {
+  const canNow = own?.reason === 'no_time' ? !startsSoon(visit, now) : ['month_cap', 'not_ready'].includes(own?.reason) && await canAsk(now);
+  if (canNow) {
     await setAside(own);
     return false;
   }

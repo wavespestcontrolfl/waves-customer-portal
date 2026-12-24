@@ -39,7 +39,7 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
 
   const payload = (over = {}) => ({ available: true, stationsLoaded: true, stations: [], nextStationNumberByProgram: { termite: 1, rodent: 1, trapping: 1 }, image, ...over });
   const mapped = (over) => StationPlan.planForMap(trx, { visitId, payload: payload(over) });
-  const record = async () => (await trx('service_records').insert({ customer_id: customerId, service_date: etDateString(new Date()), service_type: 'Rodent Bait Stations' }).returning('id'))[0].id;
+  const record = async () => (await trx('service_records').insert({ customer_id: customerId, scheduled_service_id: visitId, service_date: etDateString(new Date()), service_type: 'Rodent Bait Stations' }).returning('id'))[0].id;
   const stations = () => trx('termite_stations').where({ customer_id: customerId }).orderBy('station_number');
   const plan = () => trx('station_placement_plans').where({ scheduled_service_id: visitId }).first();
   const entries = (...xs) => xs.map((cx) => ({ shape: spot(cx), status: 'ok' }));
@@ -98,6 +98,11 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     // A second device still showing the first arrangement does not overwrite it.
     expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.1), seen })).toBe(false);
     expect((await plan()).spots.map((s) => [s.cx, s.ref.photo])).toEqual([[0.2, ref.photo], [0.4, ref.photo], [0.8, ref.photo]]);
+    // A pin off the plan's photo is refused: the plan could not be shown again.
+    for (const photo of [undefined, 'manatee_2026_rgb/27.50000,-82.46000']) {
+      expect(await StationPlan.savePlan(trx, { visitId, entries: [{ shape: spot(0.2) }, { shape: spot(0.5, { photo }) }], seen: [spot(0.2), spot(0.4), spot(0.8)] })).toBe(false);
+    }
+    expect((await plan()).spots).toHaveLength(3);
     expect(await stations()).toEqual([]);
     await trx('station_placement_plans').update({ status: 'recorded' });
     expect(await StationPlan.savePlan(trx, { visitId, entries: entries(0.2), seen: [spot(0.2), spot(0.4), spot(0.8)] })).toBe(false);
@@ -109,6 +114,13 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     expect(await trx('termite_station_checks').whereIn('station_id', (await stations()).map((s) => s.id))).toHaveLength(2);
     expect((await plan()).status).toBe('recorded');
     expect(await StationPlan.installedOn(trx, visitId)).toBe(true);
+    // Joined to a pest visit's report, the stations are still this visit's.
+    const bait = await trx('service_records').where({ customer_id: customerId }).first('id');
+    await trx('service_records').where({ id: bait.id }).update({ service_data: JSON.stringify({ typedReportSnapshot: { type: 'rodent_bait_station' } }) });
+    const { reportSections } = require('../services/finished-together');
+    const pest = { id: randomUUID(), customer_id: customerId, scheduled_service_id: randomUUID() };
+    expect((await reportSections({ ...pest, structured_notes: { joinedReportRecordId: bait.id } }, {}, trx)).stationVisitId).toBe(visitId);
+    expect((await reportSections(pest, {}, trx)).stationVisitId).toBe(pest.scheduled_service_id);
     // The sync after the commit leaves them alone; it still writes the full form's own.
     expect(StationPlan.syncsAfterCommit({ visitOutcome: 'completed', entries: entries(0.3, 0.6), stationRosterSeen: [] })).toBe(false);
     expect(StationPlan.syncsAfterCommit({ visitOutcome: 'completed', entries: entries(0.3, 0.6) })).toBe(true);
@@ -169,6 +181,12 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
       expect(words).toContain('Stations installed');
       expect(JSON.stringify([copy.todaysResult, copy.findings.map((item) => [item.customerLabel, item.customerValueLabel])])).not.toMatch(/inspect|checked|observed|consumption|activity/i);
       expect(copy.installed).toBe(true);
+      // The report the technician read is the customer's, unless it says something the record denies.
+      const own = 'WHAT WE DID AND WHY\nWe installed 2 bait stations around the home.';
+      expect(StationPlan.installCopy(built, sent, own).todaysResult).toMatchObject({ body: own, bodySource: 'technician_report', headline: copy.todaysResult.headline });
+      // One written for a pest visit finished with it stays on that visit's report.
+      expect(StationPlan.installCopy(built, { ...sent, body: { finishedWith: 'pest' } }, own).todaysResult.body).toMatch(/^We installed 2/);
+      expect(StationPlan.installCopy(built, sent, 'We found heavy activity at the stations.').todaysResult.body).toMatch(/^We installed 2/);
       expect(StationPlan.installCopy(built, { ...sent, stationRosterSeen: ['a'] })).toBe(built);
       expect(StationPlan.installCopy(built, { visitOutcome: 'completed' })).toBe(built);
     }
@@ -178,8 +196,13 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     const lines = () => Facts.stationChecksWriterLinesForVisit(trx, { scheduledServiceId: visitId, structuredFindings: { type: 'rodent_bait_station' }, stationChecks: [] });
     expect((await lines()).completed).toMatch(/2 rodent bait stations installed on this visit/);
     expect((await lines()).observed).toBe('');
+    // Nor does the form's own record say so: its count and defaults are left out, a real finding is not.
+    const values = { stations_checked: '2', total_stations: '2', bait_consumption: 'None', termite_activity: 'Active termites present' };
+    expect(Facts.writerValues(await lines(), values)).toEqual({ total_stations: '2', termite_activity: 'Active termites present' });
+    expect(Facts.writerValues(await lines(), null)).toBeNull();
     await trx('station_placement_plans').del();
     expect((await lines()).completed).toBe('');
+    expect(Facts.writerValues(await lines(), values)).toBe(values);
   });
 });
 

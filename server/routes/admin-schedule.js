@@ -29735,7 +29735,7 @@ Do not include the client name as a header. Do not add greetings, sign-offs, or 
           // treatment categories the final typed snapshot records (codex r6).
           // PRIMARY path only: a shared products list can't be attributed
           // per line on combined visits. Best-effort, never blocks.
-          let effectiveTypedValues = typedValuesRaw;
+          let effectiveTypedValues = require('../services/visit-station-facts').writerValues(stationLines, typedValuesRaw);
           if (confirmedPrimaryType === 'tree_shrub' && Array.isArray(products) && products.length) {
             try {
               const { deriveTreeShrubTreatments } = require('../services/tree-shrub-closeout');

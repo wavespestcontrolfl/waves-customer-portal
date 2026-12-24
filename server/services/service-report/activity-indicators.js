@@ -1892,8 +1892,13 @@ const NOTHING_FOUND_YET = {
 // Defaults of the station form: a station minutes old has no activity to report. A real finding stays.
 const NOTHING = ['0', 'None', 'None observed', 'None — bait intact'];
 const CHECK_FIELDS = ['stations_inaccessible', 'stations_with_activity', 'termite_activity', 'bait_consumption'];
-function asStationInstall(snapshot) {
+// The form's values for the report writer on an install: no count of stations "checked", and none of the form's defaults.
+const installValues = (values) => values && Object.fromEntries(Object.entries(values)
+  .filter(([key, value]) => key !== 'stations_checked' && !(CHECK_FIELDS.includes(key) && NOTHING.includes(String(value)))));
+// `reviewed`: the report the technician read before sending. It is the customer's unless it goes against the recorded facts.
+function asStationInstall(snapshot, reviewed = null) {
   const { headline, body } = snapshot.todaysResult;
+  const own = reviewed && !typedBodyContradictions(snapshot.type, snapshot.values, snapshot.activity?.score, reviewed).length;
   return {
     ...snapshot,
     // Read by the report's own views, whether or not its map can be drawn.
@@ -1903,6 +1908,7 @@ function asStationInstall(snapshot) {
       ...snapshot.todaysResult,
       headline: NOTHING_FOUND_YET[headline] || headline,
       body: String(body || '').replace(/^We (?:inspected|checked(?: and serviced)?) (?=\d+ (?:termite|exterior rodent) bait station)/, 'We installed '),
+      ...(own ? { body: reviewed, bodySource: 'technician_report' } : {}),
     },
   };
 }
@@ -4589,6 +4595,7 @@ module.exports = {
   buildTodaysResult,
   buildTypedReportSnapshot,
   asStationInstall,
+  installValues,
   typedBodyContradictions,
   typedStoryAcceptsBody,
   technicianReportDrivesSummary,

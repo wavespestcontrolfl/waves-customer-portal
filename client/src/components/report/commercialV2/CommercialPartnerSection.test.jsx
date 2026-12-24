@@ -248,6 +248,15 @@ describe('Phase 3 Commercial Partner Mode UI', () => {
     expect(screen.getAllByText(/Set this visit/i).length).toBeGreaterThanOrEqual(1);
   });
 
+  it('says a bait station put in on this visit was installed, and only a trap was a trap', () => {
+    for (const [program, note] of [['termite', /Bait station installed during this visit/], ['rodent', /Bait station installed during this visit/], ['trapping', /Trap placed during this visit/]]) {
+      const facilityStations = { program, initialSetup: true, total: 1, exceptionCount: 0, summaryLine: '', stations: [{ id: 's1', code: 'S-01', label: null, status: 'setup', statusLabel: 'Set This Visit', notes: null }] };
+      render(<CommercialPartnerSection commercialPartner={{ ...SAMPLE_COMMERCIAL, facilityStations }} live />);
+      expect(screen.getByText(note)).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
   it('uses factual program-specific activity wording instead of claiming unrecorded bait replacement', () => {
     const trappingActivityCommercial = {
       ...SAMPLE_COMMERCIAL,
