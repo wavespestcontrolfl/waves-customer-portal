@@ -279,3 +279,20 @@ describe('get_product_info product match', () => {
     }
   });
 });
+
+describe('how much is on hand', () => {
+  const onHand = async (row, context) => { mockRow = { name: 'Test Bait', ...row }; return (await executeTechTool('get_product_info', { product_name: 'x' }, context)).on_hand; };
+  const TECH = { techId: 't1', techRole: 'technician' };
+  test('a technician gets the count and its unit, or a plain reason', async () => {
+    expect(await onHand({ inventory_on_hand: '12.500', inventory_unit: 'fl_oz' }, TECH)).toBe('12.5 fl oz');
+    expect(await onHand({ inventory_on_hand: 0, inventory_unit: 'oz' }, TECH)).toBe('0 oz');
+    expect(await onHand({ inventory_on_hand: null, inventory_unit: 'oz' }, TECH)).toBe('Not counted yet. Ask the office.');
+    expect(await onHand({ inventory_on_hand: -4, inventory_unit: 'fl oz' }, TECH)).toBe('The count is wrong on file. Ask the office.');
+    expect(await onHand({ inventory_on_hand: 90, inventory_unit: 'ml' }, TECH)).toBe('The count is kept in another unit. Ask the office.');
+  });
+  test('never a price, and nothing new for an admin workflow', async () => {
+    mockRow = { name: 'Test Bait', inventory_on_hand: 3, inventory_unit: 'oz', best_price_amount_cached: 41.17, cost_per_unit: 9.99 };
+    expect(JSON.stringify(await executeTechTool('get_product_info', { product_name: 'x' }, TECH))).not.toMatch(/41\.17|9\.99/);
+    expect(await onHand({ inventory_on_hand: 3, inventory_unit: 'oz' }, {})).toBeUndefined();
+  });
+});

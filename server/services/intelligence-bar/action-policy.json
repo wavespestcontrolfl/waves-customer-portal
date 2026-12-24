@@ -967,6 +967,14 @@
     "approval": null,
     "scope": "none"
   },
+  "get_mix_sheet": {
+    "module": "tech-tools.js",
+    "domain": "tech",
+    "kind": "read",
+    "role": "technician_or_admin",
+    "approval": null,
+    "scope": "record"
+  },
   "get_mix_coach": {
     "module": "tech-tools.js",
     "domain": "tech",

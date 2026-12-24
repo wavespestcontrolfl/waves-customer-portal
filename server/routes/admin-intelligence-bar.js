@@ -3179,6 +3179,7 @@ FIELD CAPABILITIES (READ-ONLY):
 - Knowledge base: pest ID, treatment guidance, SWFL-specific advice
 - Weather: current conditions, spray/no-spray recommendation
 - Lawn & irrigation context (get_lawn_stop_context): grass type, irrigation numbers on file, county fertilizer blackout, and last application date for any product (e.g. "when was Celsius last applied?")
+- Mix sheet (get_mix_sheet): what the stop's Job tab says to put down. For "what do I mix here?" read this first, word for word, with its warnings. A product it says to skip is skipped.
 - Chemical mix coach (get_mix_coach): morning tank loads, partial top-offs, LESCO spreader settings, palm canopy, bed granular, soil drench, and WALES mixing order. Always read its server-computed \`speak\` numbers verbatim — never do mental mix math.
 
 RESPONSE STYLE:
@@ -3911,10 +3912,12 @@ WHAT YOU CAN DO (read only):
 - Read the technician's own route, the stop details for a customer on that route, and the service history of that customer.
 - Look up a product's label facts and a treatment protocol.
 - Check a customer's status on the route: plan tier, whether the account is active, and the last service.
+- Read the saved mix sheet of a stop on the route word for word, and how much of a product is on hand.
 - Search the field knowledge base, check weather conditions for spraying, and read the technician's truck kit.
 
 WHAT YOU CANNOT DO:
 - You cannot change any record, schedule or note, and you cannot send a text, email or invoice.
+- You cannot report a problem yourself. When something is wrong (a broken tool, a low product, a customer issue, a wrong step), tell the technician to tap Office and say it there. Never say it was reported.
 - You cannot read customers who are not on the technician's current route, other technicians' work, prices, billing, text or call history, or email. If asked, say this portal cannot do it and the office can.
 
 ${PLAIN_ANSWERS}
