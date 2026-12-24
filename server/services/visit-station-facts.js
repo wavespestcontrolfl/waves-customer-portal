@@ -356,7 +356,7 @@ function stationChecksWriterLines(structuredFindings, checks, { total = null } =
 }
 
 // An install finished from its plan: the stations went in on this visit, so nothing about them was "checked and OK".
-const installedCount = (db, { scheduledServiceId, program }) => require('./station-plan').plannedCount(db, { visitId: scheduledServiceId, program }).catch(() => 0);
+const installedCount = (db, { scheduledServiceId, program }) => require('./station-plan').plannedCount(db, { visitId: scheduledServiceId, program }).catch(() => null);
 function installWriterLines(program, count) {
   const text = `${count} ${program} bait station${count === 1 ? '' : 's'} installed on this visit`;
   return {
@@ -373,6 +373,8 @@ async function stationChecksWriterLinesForVisit(db, { scheduledServiceId, struct
   const program = STATION_SHEET_PROGRAMS[structuredFindings?.type];
   const readable = program && scheduledServiceId && Array.isArray(stationChecks);
   const installed = readable ? await installedCount(db, { scheduledServiceId, program }) : 0;
+  // Not known: nothing is said of the stations, rather than that they were checked.
+  if (installed === null) return { completed: '', observed: '', fallbackActions: [], fallbackObservations: [] };
   if (installed) return installWriterLines(program, installed);
   let total = null;
   if (readable && stationChecks.length) {

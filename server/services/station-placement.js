@@ -17,7 +17,7 @@ const { geminiEnvelopeError } = require('./llm/call');
 const { geminiBatchKey, submitGeminiBatch, readGeminiBatch } = require('./llm/gemini-batch');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
 const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
-const { HOME_LAT, HOME_LNG, NEVER_INSTALLS, homeKey } = require('./station-plan');
+const { ARRANGED, HOME_LAT, HOME_LNG, NEVER_INSTALLS, homeKey } = require('./station-plan');
 const { stationSheetProgramFor, stationFastCompleteEnabled } = require('./visit-station-facts');
 const { stationProgramForProfile } = require('./termite-stations');
 const { excludeHeld, rowIsHeld } = require('./visit-hold');
@@ -319,14 +319,14 @@ async function setAsideWrong(now) {
   await each(rows, async (row) => { if (!(await installOf(row, now))) await setAside(row); });
 }
 
-/** Whether the visit has its row already. A new quoted number places the stations again; one left blank by the month's limit or a missing key or price is asked about once it can be. */
+/** Whether the visit has its row already. A new quoted number places the stations again, unless the technician arranged them; one left blank by the month's limit or a missing key or price is asked about once it can be. */
 async function hasRow(visit, program, now) {
   const own = await db(TABLE).where({ scheduled_service_id: visit.id, program }).whereNot('status', 'unused').first();
   if (['month_cap', 'not_ready'].includes(own?.reason) && await canAsk(now)) {
     await setAside(own);
     return false;
   }
-  if (own?.answer && ['planned', 'blank'].includes(own.status) && own.quoted_count !== await quotedCount(visit, program)) await publish(own, visit);
+  if (own?.answer && own.reason !== ARRANGED && ['planned', 'blank'].includes(own.status) && own.quoted_count !== await quotedCount(visit, program)) await publish(own, visit);
   return !!own;
 }
 

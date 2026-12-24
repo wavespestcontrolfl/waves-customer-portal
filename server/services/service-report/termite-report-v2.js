@@ -662,8 +662,8 @@ function termiteBaitSnapshotOf(service = {}) {
 // The dashboard speaks for an active-bait monitoring visit where stations were checked, so
 // never on one the customer declined, nor on the one that put the stations in from their plan (an
 // installation, whatever service it was booked as).
-function dashboardApplies(stage, { visitOutcome, stationMap }) {
-  const installed = [stationMap?.summary, stationMap?.checkSummary].some((summary) => summary?.installed);
+function dashboardApplies(stage, visitOutcome, service) {
+  const installed = termiteBaitSnapshotOf(service)?.snapshot.installed;
   return process.env.TERMITE_REPORT_V2 === 'true' && stage === 'monitoring' && visitOutcome !== CUSTOMER_DECLINED && !installed;
 }
 
@@ -706,7 +706,7 @@ function attachTermiteReportV2(data, service = {}, options) {
   // re-renders once on the flip, never serves a stale render as current.
   // An UNKNOWN stage (legacy companion with no frozen key) fails closed the
   // same way (local codex P1 r36): only a resolved monitoring stage renders.
-  if (!dashboardApplies(stage, data)) return data;
+  if (!dashboardApplies(stage, data.visitOutcome, service)) return data;
   const resolved = termiteBaitSnapshotOf(service);
   if (!resolved) return data;
   // The customer-visible report entry that matches the snapshot: the

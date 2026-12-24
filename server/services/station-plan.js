@@ -23,6 +23,8 @@ async function bookedHome(conn, visitId) {
 
 // They use the bait station form at a home whose stations are already in the ground (services catalog). A termite install is
 // booked as termite_bait or termite_installation_setup.
+// A plan's `reason` once a technician has arranged its pins: the scheduler then leaves them alone.
+const ARRANGED = 'arranged';
 const NEVER_INSTALLS = ['termite_monitoring', 'termite_cartridge_replacement', 'termite_active_annual', 'termite_active_bait_quarterly'];
 
 // ── The plan on the sheet ─────────────────────────────────────────────────
@@ -32,6 +34,12 @@ const planned = (conn, visitId, program) => conn(TABLE).where({ scheduled_servic
 async function sheetProgramOf(conn, visitId) {
   const visit = await conn('scheduled_services').where({ id: visitId }).first();
   return visit ? require('./visit-station-facts').stationSheetProgramFor(await resolveCompletionProfileForScheduledService(visit, conn)) : null;
+}
+
+/** Whether the switch is on and the visit's service can still be an install: a plan is shown, saved and finished by the same rule. */
+async function canInstall(conn, visitId) {
+  const visit = stationAiPlacementLive() && await conn('scheduled_services').where({ id: visitId }).first();
+  return !!visit && !NEVER_INSTALLS.includes((await resolveCompletionProfileForScheduledService(visit, conn, { strict: true })).serviceKey);
 }
 
 const onFrame = (shape, frame) => resolveZoneRowsImageDrift([{ geometry_image: shape }], frame)[0].geometry_image;
@@ -52,7 +60,7 @@ async function planForMap(conn, { visitId, payload }) {
     return { ...payload, stationPlan: null, stationPhoto: photo && { ...photo, pins } };
   }
   const none = { ...payload, stationPlan: null, stationPhoto: null };
-  if (!program || !stationAiPlacementLive() || payload.nextStationNumberByProgram[program] !== 1) return none;
+  if (!program || !(await canInstall(conn, visitId)) || payload.nextStationNumberByProgram[program] !== 1) return none;
   const shapes = (await planned(conn, visitId, program).first('spots'))?.spots || [];
   const photo = await photoBehind(shapes);
   if (!photo || !sameSpot(photo.center, payload.image.center)) return none;
@@ -67,9 +75,7 @@ const samePins = (a, b) => a.map(placeOf).join('|') === b.map(placeOf).join('|')
  * home it was read for, and its service can still be an install; else null. So a sheet loaded before another device moved a pin, or before the switch went off, is refused.
  */
 async function planShown(trx, { visitId, program, shapes }) {
-  if (!stationAiPlacementLive() || !program) return null;
-  const visit = await trx('scheduled_services').where({ id: visitId }).first();
-  if (!visit || NEVER_INSTALLS.includes((await resolveCompletionProfileForScheduledService(visit, trx, { strict: true })).serviceKey)) return null;
+  if (!program || !(await canInstall(trx, visitId))) return null;
   const plan = await planned(trx, visitId, program).forUpdate().first('id', 'spots', 'home');
   return plan && samePins(plan.spots, shapes) && plan.home === await bookedHome(trx, visitId) ? plan : null;
 }
@@ -81,7 +87,7 @@ async function savePlan(conn, { visitId, entries, seen }) {
   const spots = entries.map((entry) => sanitizeStationShape(entry.shape));
   return conn.transaction(async (trx) => {
     const plan = await planShown(trx, { visitId, program, shapes: seen });
-    if (plan) await trx(TABLE).where({ id: plan.id }).update({ spots: JSON.stringify(spots), updated_at: trx.fn.now() });
+    if (plan) await trx(TABLE).where({ id: plan.id }).update({ spots: JSON.stringify(spots), reason: ARRANGED, updated_at: trx.fn.now() });
     return !!plan;
   });
 }
@@ -116,4 +122,4 @@ async function plannedCount(conn, { visitId, program }) {
 /** Whether the visit put its stations in from its plan: the report's map then says installed, not inspected. */
 const installedOn = async (conn, visitId) => !!visitId && !!(await conn(TABLE).where({ scheduled_service_id: visitId, status: 'recorded' }).first('id').catch(() => null));
 
-module.exports = { HOME_LAT, HOME_LNG, NEVER_INSTALLS, homeKey, installCopy, syncsAfterCommit, installedOn, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };
+module.exports = { ARRANGED, HOME_LAT, HOME_LNG, NEVER_INSTALLS, homeKey, installCopy, syncsAfterCommit, installedOn, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };

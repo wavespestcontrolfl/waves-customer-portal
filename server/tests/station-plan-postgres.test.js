@@ -130,6 +130,7 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
     await trx('scheduled_services').where({ id: visitId }).update({ service_id: monitoring.id, service_type: monitoring.name });
     await trx('station_placement_plans').where({ scheduled_service_id: visitId }).update({ program: 'termite' });
     expect(await StationPlan.planCovers(trx, { visitId, program: 'termite', entries: entries(0.3, 0.6) })).toBe(false);
+    expect((await mapped()).stationPlan).toBeNull();
   });
 
   test('the frozen report says installed, never inspected or checked, and only for the install', () => {
@@ -144,7 +145,8 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
       const words = JSON.stringify([copy.todaysResult, copy.findings.map((item) => item.customerLabel)]);
       expect(copy.todaysResult.body).toMatch(new RegExp(`^We installed 2 ${kind} bait stations`));
       expect(words).toContain('Stations installed');
-      expect(words).not.toMatch(/inspected|checked|was observed/i);
+      expect(JSON.stringify([copy.todaysResult, copy.findings.map((item) => [item.customerLabel, item.customerValueLabel])])).not.toMatch(/inspect|checked|observed|consumption|activity/i);
+      expect(copy.installed).toBe(true);
       expect(StationPlan.installCopy(built, { ...sent, stationRosterSeen: ['a'] })).toBe(built);
       expect(StationPlan.installCopy(built, { visitOutcome: 'completed' })).toBe(built);
     }

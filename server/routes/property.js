@@ -577,6 +577,8 @@ router.get('/station-map', requireContactPrimaryPropertyScope, async (req, res, 
     const checkRows = await db('termite_station_checks as c')
       .join('service_records as sr', 'sr.id', 'c.service_record_id')
       .whereIn('c.station_id', stationRows.map((row) => row.id))
+      // The visit that installed them from their plan checked nothing.
+      .whereNotExists(db('station_placement_plans as p').whereRaw("p.scheduled_service_id = sr.scheduled_service_id AND p.status = 'recorded'"))
       .select('c.station_id', 'c.status', 'sr.service_date', 'sr.created_at', 'c.updated_at')
       .orderBy([
         { column: 'sr.service_date', order: 'asc' },

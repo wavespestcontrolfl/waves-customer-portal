@@ -36,6 +36,7 @@ jest.mock('../services/llm-cost', () => {
 
 const sharp = require('sharp');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+const StationPlan = require('../services/station-plan');
 const { runStationPlacement } = require('../services/station-placement');
 
 const SHEET_GATES = ['GATE_STATION_FAST_COMPLETE', 'GATE_FAST_COMPLETE_REPORT', 'GATE_TYPED_VOICE_FILL'];
@@ -86,7 +87,7 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
       return { ok: google.photoStatus < 400, status: google.photoStatus, arrayBuffer: async () => photo };
     });
   });
-  afterEach(async () => { await trx.rollback(); });
+  afterEach(async () => { delete process.env.GATE_STATION_AI_PLACEMENT; await trx.rollback(); });
 
   const home = async (over = {}) => (await trx('customers').insert({ first_name: 'Sample', last_name: 'Customer', phone: '+19415550100', zip: '34203', latitude: 27.44, longitude: -82.46, ...over }).returning('id'))[0].id;
   const visit = async (customerId, over = {}, key = 'rodent_bait_quarterly') => (await trx('scheduled_services').insert({
@@ -433,6 +434,20 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     mockConnection = trx;
     await runStationPlacement(NOON);
     expect(google.posts).toHaveLength(2);
+  });
+
+  test('pins the technician arranged stay when the quoted number changes', async () => {
+    const id = await visit(await home());
+    await runStationPlacement(NOON);
+    answered(answer());
+    await runStationPlacement(NOON);
+    const [plan] = await plans();
+    const kept = [plan.spots[0]];
+    process.env.GATE_STATION_AI_PLACEMENT = 'true';
+    expect(await StationPlan.savePlan(trx, { visitId: id, entries: kept.map((shape) => ({ shape })), seen: plan.spots })).toBe(true);
+    await trx('station_placement_plans').where({ id: plan.id }).update({ quoted_count: 99 });
+    await runStationPlacement(NOON);
+    expect(await plans()).toMatchObject([{ status: 'planned', quoted_count: 99, spots: [{ cx: kept[0].cx, cy: kept[0].cy }] }]);
   });
 
   test('a visit found in the last half hour before it starts is not paid for, and the office hears', async () => {

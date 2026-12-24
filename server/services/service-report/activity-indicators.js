@@ -1886,11 +1886,16 @@ const NOTHING_FOUND_YET = {
   'No termite activity was observed in the accessible bait stations today.': 'Your termite bait stations are in place.',
   'No bait consumption or visible rodent evidence was observed today.': 'Your rodent bait stations are in place.',
 };
+// Defaults of the station form: a station minutes old has no activity to report. A real finding stays.
+const NOTHING = ['0', 'None', 'None observed', 'None — bait intact'];
+const CHECK_FIELDS = ['stations_inaccessible', 'stations_with_activity', 'termite_activity', 'bait_consumption'];
 function asStationInstall(snapshot) {
   const { headline, body } = snapshot.todaysResult;
   return {
     ...snapshot,
-    findings: snapshot.findings.map((item) => (item.fieldKey === 'stations_checked' ? { ...item, customerLabel: 'Stations installed' } : item)),
+    // Read by the report's own views, whether or not its map can be drawn.
+    installed: true,
+    findings: snapshot.findings.filter((item) => !CHECK_FIELDS.includes(item.fieldKey) || !NOTHING.includes(String(item.value))).map((item) => (item.fieldKey === 'stations_checked' ? { ...item, customerLabel: 'Stations installed' } : item)),
     todaysResult: {
       ...snapshot.todaysResult,
       headline: NOTHING_FOUND_YET[headline] || headline,
