@@ -1076,6 +1076,22 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(await state(never)).toEqual(['relevance', 'Lead was contacted']);
     }, 30000);
 
+    test('a blocked visit text closes once a person contacts that customer, not on an automatic text (owner 2026-12-24)', async () => {
+      const bellAt = mins(new Date(), -300);
+      const blocked = async (phone) => {
+        const customer = await customerWith(phone);
+        const row = await bell({ category: 'appointment', link: `/admin/customers?customerId=${customer.id}`, created_at: bellAt,
+          metadata: { dedupeKey: `property-prefs-unreadable:${sid('V')}:en_route`, doneWhen: 'customer_contacted', customerId: customer.id } });
+        return { customer, phone, row };
+      };
+      const [texted, automatic] = [await blocked('+15555558601'), await blocked('+15555558602')];
+      await staffText(texted.customer, texted.phone, mins(bellAt, 20));
+      await insert('sms_log', { direction: 'outbound', to_phone: automatic.phone, from_phone: '+19412975749', customer_id: automatic.customer.id, status: 'delivered', message_type: 'en_route', message_body: 'On the way', created_at: mins(bellAt, 20) });
+      await sweep();
+      expect(await get(texted.row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Answered by text' });
+      expect((await get(automatic.row.id)).done_at).toBeNull();
+    }, 30000);
+
     test('portal chat hand-off bells: a person\'s text, call or Gmail send to that customer AFTER the bell (or its re-ring) closes it; contact before, a send to someone else, and the email-change bell do not', async () => {
       const now = new Date();
       const bellAt = mins(now, -300);
