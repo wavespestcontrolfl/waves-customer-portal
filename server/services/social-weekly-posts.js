@@ -5,19 +5,14 @@
  * location is still one. Only posts the portal sent are known here.
  */
 const { platformEntryOutcome } = require('./social-media');
-const { etDateString } = require('../utils/datetime-et');
+const { addETDays, etDateString, etParts } = require('../utils/datetime-et');
 
 const WEEKS = 12;
 
-function shiftDays(day, days) {
-  const date = new Date(`${day}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
-function weekOf(when) {
-  const day = etDateString(new Date(when));
-  return shiftDays(day, -new Date(`${day}T12:00:00Z`).getUTCDay());
+// The Sunday that starts the Eastern week `when` falls in, moved back `weeksAgo` weeks.
+function weekOf(when, weeksAgo = 0) {
+  const date = new Date(when);
+  return etDateString(addETDays(date, -etParts(date).dayOfWeek - weeksAgo * 7));
 }
 
 // Older rows store plain channel names, which take the post's own status.
@@ -33,9 +28,8 @@ function platformsReached(post) {
 }
 
 function weeklyPosts(posts, youtubeUploads = [], now = new Date()) {
-  const thisWeek = weekOf(now);
   const weeks = new Map(Array.from({ length: WEEKS }, (_, i) => {
-    const week = shiftDays(thisWeek, (i + 1 - WEEKS) * 7);
+    const week = weekOf(now, WEEKS - 1 - i);
     return [week, { week, posts: 0, platforms: {} }];
   }));
   const count = (when, platforms) => {
