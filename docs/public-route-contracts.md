@@ -6479,6 +6479,10 @@ the quote invitation and booking confirmations retain their existing paths.
 A refused website publication
 withholds the booking handoff. Legacy callers keep their current `/book`
 handoff. Ordinary website lead forms do not opt into this route.
+Home termite bait (owner 2026-12-23): a `termite` service is always priced as the yearly plan, whatever `ownership`,
+`bondTerm`, `system` or `plan` the body carries (all ignored, still `200`). `per_application` is the yearly fee and
+`visits_per_year` is `1`. The one-time station setup is now part of `one_time_total` and is named by the additive
+`termite_setup_amount` (present only when there is one). Commercial bait is unchanged.
 Recurring mosquito above 2 acres (owner 2026-11-26, changed the same evening): a `mosquito` service on a
 measured lot above 87,120 sq ft (gross lot or treatable area) is PRICED for a new quote: the 2-acre per-visit
 price plus $85 per added acre (pro-rated), so it no longer answers `reason: "mosquito_lot_above_2_acres"` and the
