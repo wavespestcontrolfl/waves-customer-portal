@@ -1,5 +1,6 @@
 // The Classen and the EcoLawn leave the Equipment list, on real PostgreSQL, inside a transaction that rolls back.
-const postgres = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
 const migration = require('../models/migrations/20261224192000_retire_never_owned_lawn_machines');
 
 postgres('never owned lawn machines', () => {
