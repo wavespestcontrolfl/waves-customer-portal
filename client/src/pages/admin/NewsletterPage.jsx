@@ -433,8 +433,11 @@ function useEventList(filters, searchQuery) {
   const requestRef = useRef(0);
   const shown = useRef(0);
   shown.current = events.length;
+  // The box holds a draft until Enter. Every read of the rows shown uses the
+  // search they were listed for, never text typed since.
   const searchRef = useRef(searchQuery);
   searchRef.current = searchQuery;
+  const applied = useRef(searchQuery);
   const { status, freshness, zone } = filters;
   const read = useCallback((kind = "fresh") => {
     const request = ++requestRef.current;
@@ -442,14 +445,14 @@ function useEventList(filters, searchQuery) {
     const controller = new AbortController();
     abortRef.current = controller;
     const live = () => !controller.signal.aborted && request === requestRef.current;
-    if (kind === "fresh") { setLoading(true); setSelected(new Set()); }
+    if (kind === "fresh") { setLoading(true); setSelected(new Set()); applied.current = searchRef.current; }
     setLoadingMore(kind === "more");
     setLoadError("");
     const params = new URLSearchParams({ limit: String(EVENT_PAGE) });
     if (status && status !== "all") params.set("status", status);
     if (freshness) params.set("freshness", freshness);
     if (zone) params.set("zone", zone);
-    if (searchRef.current) params.set("q", searchRef.current);
+    if (applied.current) params.set("q", applied.current);
     const first = kind === "more" ? shown.current : 0;
     const until = kind === "fresh" ? EVENT_PAGE : Math.max(shown.current, 1) + (kind === "more" ? EVENT_PAGE : 0);
     return readEventPages(params, first, until, controller)
@@ -498,8 +501,10 @@ function EventInboxView() {
   const [searchQuery, setSearchQuery] = useState("");
   const { events, counts, hasMore, loading, loadingMore, loadError, selected, setSelected, read: fetchEvents, cancel: cancelPendingEventRead } =
     useEventList({ status: statusFilter, freshness: freshnessFilter, zone: zoneFilter }, searchQuery);
-  // A yes counts for the ticked rows as they stood when it was asked.
-  const { ask, dialog } = useAdminDialogs(events.filter((e) => selected.has(e.id)).map((e) => `${e.id}:${e.adminStatus}`).join("|"));
+  // A yes counts for the ticked rows as they stood when it was asked: their
+  // state, and the details a merge is decided on.
+  const { ask, dialog } = useAdminDialogs(JSON.stringify(events.filter((e) => selected.has(e.id))
+    .map((e) => [e.id, e.adminStatus, e.title, e.startAt, e.city, e.venueName, e.eventUrl, e.imageUrl])));
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [actionStatus, setActionStatus] = useState("");
   const fetchSources = useCallback(() => {

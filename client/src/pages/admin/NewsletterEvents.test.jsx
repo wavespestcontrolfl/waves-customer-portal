@@ -100,6 +100,22 @@ describe('Newsletter events list', () => {
     expect(reads.map((read) => read.offset)).toEqual([undefined, '100']);
   }, 30_000);
 
+  it('loads the next page of the search that was applied, not of text typed since', async () => {
+    const { reads } = stubInbox(pages);
+    openEvents();
+    await screen.findByText('Event 0');
+    const box = screen.getByRole('searchbox', { name: 'Search' });
+    fireEvent.change(box, { target: { value: 'fair' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(reads).toHaveLength(2));
+    await screen.findByText('Event 0');
+
+    fireEvent.change(box, { target: { value: 'boat parade' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
+    await screen.findByText('Event 102');
+    expect(reads[2]).toMatchObject({ q: 'fair', offset: '100' });
+  }, 30_000);
+
   it('reads every page shown again in place after an action, and the timer leaves a long list alone', async () => {
     let release;
     const { reads } = stubInbox((query, options, n) => (n === 3
@@ -144,6 +160,26 @@ describe('Newsletter events list', () => {
     fireEvent.click(within(question).getByRole('button', { name: 'Reject events' }));
     expect(await screen.findByText('The selected events changed while you were asked. Nothing was done.')).toBeInTheDocument();
     expect(sent(fetchMock, '/events/bulk-action')).toEqual([]);
+  });
+
+  it('drops a merge yes when a ticked event was renamed while the question was open', async () => {
+    let rows = range(0, 2);
+    const { fetchMock } = stubInbox(() => response({ events: rows, counts: {} }));
+    openEvents();
+    await screen.findByText('Event 0');
+    tick('Event 0');
+    tick('Event 1');
+    fireEvent.click(screen.getByRole('button', { name: 'Merge 2' }));
+    const question = await screen.findByRole('dialog', { name: 'Confirmation' });
+    expect(question).toHaveTextContent('Keep "Event 0" and merge 1 duplicate into it?');
+
+    rows = [event(0), event(1, { title: 'A different event' })];
+    fireEvent(window, new Event('online'));
+    await screen.findByText('A different event');
+
+    fireEvent.click(within(question).getByRole('button', { name: 'Merge events' }));
+    expect(await screen.findByText('The selected events changed while you were asked. Nothing was done.')).toBeInTheDocument();
+    expect(sent(fetchMock, '/events/merge')).toEqual([]);
   });
 
   it('keeps the question through a re-read that changed nothing, and the yes then counts', async () => {
