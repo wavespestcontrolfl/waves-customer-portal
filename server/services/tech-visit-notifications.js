@@ -1156,13 +1156,14 @@ async function bundlePlan(technicianId, rows, conn) {
   }
   const plan = [];
   for (const [visitId, cards] of byVisit) {
+    const told = cards.filter((card) => !quiet.has(heldAlert(card)));
+    const cardIds = told.map((card) => card.id);
     try {
       const notice = await visitNotice(technicianId, visitId, cards, conn, quiet);
-      if (notice) plan.push(notice);
+      if (notice) plan.push({ ...notice, cardIds });
     } catch (err) {
       logger.warn(`[tech-visit-notifications] bundle recheck failed for visit ${visitId} (${errorTag(err)}); keeping it, unnamed`);
-      const last = cards.filter((card) => !quiet.has(heldAlert(card))).pop();
-      if (last) plan.push({ ...bundledNotice(technicianId, last), unverified: true });
+      if (told.length) plan.push({ ...bundledNotice(technicianId, told[told.length - 1]), cardIds, unverified: true });
     }
   }
   return plan;
@@ -1277,7 +1278,7 @@ async function sendBundle(technicianId, rows, token, { pastLongestWait }) {
   if (!plan.length) return false;
   const ids = rows.map((row) => row.id);
   // A mixed bundle is a change to the route: its soonest-written card's kind stands for it, one that touches today or tomorrow first.
-  const push = { ...bundlePush(plan), techAlert: sharedAlert(plan.map((notice) => notice.alert)), alertRef: require('./shown-alerts').alertRef('card', ids) };
+  const push = { ...bundlePush(plan), techAlert: sharedAlert(plan.map((notice) => notice.alert)), alertRef: require('./shown-alerts').alertRef('card', plan.flatMap((notice) => notice.cardIds)) };
   const copy = pushCopy(plan);
   let delivered = 0;
   let changed = false;
