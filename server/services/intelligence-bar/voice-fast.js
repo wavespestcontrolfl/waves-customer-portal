@@ -18,7 +18,7 @@ const TaskContext = require('./task-context');
 const Spend = require('./voice-spend');
 const Words = require('./voice-words');
 const Question = require('./voice-question');
-const { saidExactly } = require('./voice-exact');
+const { saidExactly, withoutSaid } = require('./voice-exact');
 const { nextStop, mySchedule, nextVisit, clockText } = require('./voice-answers');
 const { unknownWords } = require('./voice-known-words');
 const { holdsCode } = require('./house-note-tools');
@@ -135,10 +135,11 @@ function livingAt(found, street, words, person) {
 }
 
 // His message or note is for the customer or about the home. A city in it ("we are in Bradenton") does not say who is meant.
+// Null when they are not found in what he said: then nothing tells which city is part of the message.
 function withoutHisWords(fields, words) {
-  const [said, name] = [norm(fields.message), norm(fields.person)];
-  const own = name && said.startsWith(`${name} `) ? said.slice(name.length + 1) : said; // the model may put the name in with them
-  return own ? ` ${norm(words)} `.replace(` ${own} `, ' ') : words;
+  if (!fields.message) return words;
+  const [, afterName] = fields.person && norm(fields.message).startsWith(`${norm(fields.person)} `) ? fields.message.split(new RegExp(`^${norm(fields.person).replace(/ /g, '\\W+')}\\W+`, 'i')) : []; // the model may put the name in with them
+  return withoutSaid(afterName || fields.message, words);
 }
 
 async function customerOnScreen(fields, words, screen, find) {
@@ -150,11 +151,19 @@ async function customerOnScreen(fields, words, screen, find) {
   return another ? bar('another_person_named') : { customer: { id: screen.customerId, name: screen.name } };
 }
 
+// The record he picked from the ones he was asked about. A name in his words that is not this customer's is somebody else.
+async function customerPicked(fields, words, find, chosenId) {
+  const everyone = await find.allCustomers();
+  const chosen = everyone.find((c) => String(c.id) === String(chosenId));
+  if (!chosen) return bar('person_not_found');
+  const said = ` ${norm(words)} `;
+  const another = everyone.some((c) => norm(nameOf(c)).includes(' ') && soundOf(nameOf(c)) !== soundOf(nameOf(chosen)) && said.includes(` ${norm(nameOf(c))} `));
+  const { exact, alike } = fields.person ? namedAs([chosen], fields, words) : { exact: [chosen], alike: [] };
+  return another || !(exact.length + alike.length || POINTS_AT_SCREEN.test(norm(fields.person)) || soundOf(fields.person) === soundOf(nameOf(chosen))) ? bar('another_person_named') : asCustomer(chosen);
+}
+
 async function findCustomer(fields, words, screen, find, chosenId) {
-  if (chosenId) { // he picked this record from the two he was asked about
-    const chosen = (await find.allCustomers()).find((c) => String(c.id) === String(chosenId));
-    return chosen ? asCustomer(chosen) : bar('person_not_found');
-  }
+  if (chosenId) return customerPicked(fields, words, find, chosenId);
   if (!fields.person || POINTS_AT_SCREEN.test(norm(fields.person))) return customerOnScreen(fields, words, screen, find);
   if (!nameSaid(fields.person, words)) return bar('person_not_in_words');
   const everyone = await find.allCustomers();
@@ -499,6 +508,9 @@ async function groundOwnDay(fields, words, { now, find, technicianId }) {
   if (OTHER_QUESTION[fields.action].test(question)) return bar('another_question');
   const today = etDateString(now);
   if (fields.action === 'next_stop') {
+    const day = Words.daysIn(Words.fold(question), now); // "my next stop on December 30th", "at three"
+    const time = Words.timesIn(day.rest);
+    if (day.unsupported || day.days.some((d) => d.readings.some((date) => date !== today)) || time.times.length || time.unsupported) return bar('another_question');
     const stops = await find.dayStops(technicianId, today);
     // "After this" is after the stop he is at. On the road it could be the one after that.
     return question === words || stops.some((stop) => stop.here) ? reply(nextStop(stops)) : bar('another_question');
@@ -571,17 +583,27 @@ function notFollowed(fields, left) {
   return notUsed(fields) ? 'field_not_used' : null;
 }
 
+// The customer of a command. For a text or a note his own words are taken out first, and an answer may only have said who.
+const NOT_EXACT = { text_customer: 'message_not_exact', house_note: 'note_not_exact' };
+async function whoIsMeant(fields, { words, answer, customerId, screen, find }) {
+  const request = withoutHisWords(fields, words);
+  if (request === null) return bar(NOT_EXACT[fields.action] || 'message_not_exact');
+  const person = await findCustomer(fields, request, screen, find, customerId);
+  const more = person.customer && NOT_EXACT[fields.action] && answer && !customerId && !Question.onlyWho(answer, Object.values(person.customer).join(' '));
+  return more ? bar('more_than_who') : person;
+}
+
 /** The model's fields checked against the words: { kind: 'action', toolUse } | { kind: 'ask', question, choices } | { kind: 'full_bar', reason }. */
-// `exact`, `customerId`: when he answered a question, the first command as he said it and the customer he picked.
-async function ground(answer, { words, exact = words, customerId, screen, now, find = LOOKUPS, technicianId }) {
-  const fields = cleaned(answer);
+// `exact`, `answer`, `customerId`: when he answered a question, the first command as he said it, the answer, and the customer he picked.
+async function ground(heard, { words, exact = words, answer, customerId, screen, now, find = LOOKUPS, technicianId }) {
+  const fields = cleaned(heard);
   const left = leftOver(fields, words);
   const unread = notFollowed(fields, left);
   if (unread) return bar(unread);
   if (STOCK[fields.action]) return groundStock(fields, words, now);
   if (OWN_DAY.has(fields.action)) return groundOwnDay(fields, words, { now, find, technicianId });
   if (!ANSWERS.has(fields.action) && notAnOrder(fields, words)) return bar('not_an_order');
-  const person = await findCustomer(fields, withoutHisWords(fields, words), screen, find, customerId);
+  const person = await whoIsMeant(fields, { words, answer, customerId, screen, find });
   if (!person.customer) return person;
   if (!onlyWhere(left, person.customer)) return bar('words_left_over');
   const ctx = { ...person, exact, words: withoutStreet(fields, words, person.customer), screen, now, find, said: {} };

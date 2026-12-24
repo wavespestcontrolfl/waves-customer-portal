@@ -8,8 +8,8 @@ const Question = require('../services/intelligence-bar/voice-question');
 const World = require('./fixtures/ib-voice/world');
 
 const empty = Object.fromEntries(Object.entries(VoiceFast.SCHEMA.properties).map(([k, v]) => [k, v.type === 'number' ? 0 : v.type === 'boolean' ? false : '']));
-const check = (words, fields, { screen = '', exact, customerId, technicianId = World.TECHNICIAN, find = World.find } = {}) => VoiceFast.ground({ ...empty, ...fields },
-  { words, exact, customerId, screen: World.screenOf(screen), now: World.NOW, find, technicianId });
+const check = (words, fields, { screen = '', exact, answer, customerId, technicianId = World.TECHNICIAN, find = World.find } = {}) => VoiceFast.ground({ ...empty, ...fields },
+  { words, exact, answer, customerId, screen: World.screenOf(screen), now: World.NOW, find, technicianId });
 
 describe('a text: his own words, cut from what he said', () => {
   const text = (message, person = 'Jane Doe') => ({ action: 'text_customer', person, message });
@@ -65,6 +65,7 @@ describe('a text: his own words, cut from what he said', () => {
   });
   test.each([
     ['text Mary Smith we are in Bradenton and running late', 'we are in Bradenton and running late', ''],
+    ["text Mary Smith we're in Bradenton and running late", 'were in Bradenton and running late', ''],
     ["text Mary Smith we're at 88 Lake Drive now", "we're at 88 Lake Drive now", '88 Lake Drive'],
   ])('a place in the message does not say which customer: %s', async (words, message, street) => {
     expect((await check(words, { ...text(message, 'Mary Smith'), street })).kind).not.toBe('action');
@@ -247,7 +248,7 @@ describe('three questions answered by code', () => {
   });
   test.each([
     ['my_schedule', 'what does my week look like'], ['my_schedule', "what's Miguel's schedule"], ['my_schedule', 'what did I do yesterday'], ['my_schedule', 'how much do I make today'],
-    ['next_stop', "who's after my next stop"], ['next_stop', "what's my first stop tomorrow"], ['next_stop', "what's Miguel's next stop"], ['next_stop', 'how far is my next stop'],
+    ['next_stop', "who's after my next stop"], ['next_stop', "what's my first stop tomorrow"], ['next_stop', "what's my next stop on December 30th"], ['next_stop', "what's my next stop at 4 PM"], ['next_stop', "what's Miguel's next stop"], ['next_stop', 'how far is my next stop'],
     ['next_visit', 'when is the March visit for Jane Doe'], ['next_visit', "when is Jane Doe's next pest visit"], ['next_visit', "when is Jane Doe's next visit at 1 PM"], ['next_visit', 'when is Jane Doe next and what does she owe'], ['next_visit', 'is Jane Doe booked on Tuesday'], ['next_visit', "when was Jane Doe's last visit"], ['next_visit', "who's doing Jane Doe's next visit"], ['next_visit', "how much is Jane Doe's next visit"],
   ])("another question, whatever the model made of it: %s, %s", async (action, words) => {
     expect((await check(words, { action, ...(action === 'next_visit' ? { person: 'Jane Doe' } : {}) })).kind).toBe('full_bar');
@@ -273,6 +274,17 @@ describe('three questions answered by code', () => {
 });
 
 describe("the answer to Waves' own question", () => {
+  test('a text has no place for a time in the answer to "which customer?"', async () => {
+    const answered = (answer) => check(`text I'm running late, ${answer}`, { action: 'text_customer', person: 'Jane Doe', message: "I'm running late" }, { exact: "text I'm running late", answer });
+    expect((await answered('Jane Doe')).toolUse.input).toEqual({ customer_id: 'jane', message: "I'm running late" });
+    expect(await answered('Jane Doe tomorrow morning')).toMatchObject({ kind: 'full_bar', reason: 'more_than_who' });
+  });
+  test('a customer picked before does not cover somebody else he names now', async () => {
+    const move = (words, person) => check(words, { action: 'move_visit', person, day: '2026-12-25', time: '15:00' }, { customerId: 'mary2' });
+    expect(await move('move Mary Smith to Friday at 3, Jane Doe', 'Mary Smith')).toMatchObject({ kind: 'full_bar', reason: 'another_person_named' });
+    expect(await move('move Mary Smith, Jane to Friday at 3', 'Jane')).toMatchObject({ kind: 'full_bar', reason: 'another_person_named' });
+    expect(Question.together({ reason: 'no_day', words: 'move Mary Smith', choices: [], customerId: 'mary2' }, 'move Jane Doe to Friday')).toBeNull();
+  });
   const question = (reason, over = {}) => ({ words: 'move Mary Smith to Tuesday at 2', action: 'move_visit', reason, choices: [], people: [], ...over });
   const twins = { choices: ['Mary Smith, 4 Palm Ave, Sarasota', 'Mary Smith, 88 Lake Dr, Bradenton'], people: ['mary1', 'mary2'] };
   test.each([

@@ -10,6 +10,8 @@ const db = require('../../models/db');
 
 const ANSWERED_WITHIN = '3 minutes';
 const ADDS_WHAT_WAS_MISSING = new Set(['two_people', 'no_person', 'no_day', 'no_time', 'no_service', 'no_technician', 'no_price', 'two_visits']);
+// "Move Jane Doe to Friday" is a new command, whatever was asked.
+const A_NEW_COMMAND = /\b(?:move|reschedule|text|send|tell|call|book|schedule|add|put|change|set|remove|assign|order)\b/i;
 const LONGEST_ANSWER = 12; // words
 const SOMETHING_ELSE = /\b(?:never ?mind|forget|cancel|stop|no|nope|not|instead|actually|neither|none|both|all)\b/i;
 const ORDER = [/^(?:the )?(?:first|1st)(?: one)?$/, /^(?:the )?(?:second|2nd)(?: one)?$/, /^(?:the )?(?:third|3rd)(?: one)?$/];
@@ -43,21 +45,24 @@ function choiceMeant(answer, choices) {
 
 /** The first command and the answer as one: { words, customerId? }, or null when today's path must read the answer. `customerId` = picked in an earlier answer. */
 function together({ reason, words, choices, people = [], customerId: picked }, answer) {
-  if (!ADDS_WHAT_WAS_MISSING.has(reason) || SOMETHING_ELSE.test(answer) || plain(answer).split(' ').length > LONGEST_ANSWER) return null;
+  if (!ADDS_WHAT_WAS_MISSING.has(reason) || SOMETHING_ELSE.test(answer) || A_NEW_COMMAND.test(answer) || plain(answer).split(' ').length > LONGEST_ANSWER) return null;
   const chosen = ['two_people', 'no_person'].includes(reason) && people[choiceMeant(answer, choices)];
   if (chosen) return { words, customerId: chosen };
   if (reason === 'two_people') return null; // it names none of them, or two
   return { words: `${words}, ${answer}`, ...(picked ? { customerId: picked } : {}) };
 }
 
+/** Does the answer only say who (`who` = name, address and city of the customer found)? A text has no place for "tomorrow morning". */
+const onlyWho = (answer, who) => plain(answer).split(' ').every((word) => NOTHING_MORE.has(word) || plain(who).split(' ').some((known) => known === word || `${known}s` === word));
+
 /** What is open on his screen, as the question keeps it: "this visit" must still be the same one when he answers. */
 const onScreen = ({ customerId, visitId } = {}) => [customerId || null, visitId || null].join('|');
 
-/** His words when Waves had just asked: { words, customerId?, exact, action }, the finished command and the first one, or null. */
+/** His words when Waves had just asked: { words, customerId?, exact, action, answer }, the finished command and the first one, or null. */
 async function finished(actorId, thread, answer, screen) {
   const question = await lastQuestion(actorId, thread);
   const command = question?.on === onScreen(screen) && together(question, answer);
-  return command ? { ...command, exact: question.words, action: question.action } : null;
+  return command ? { ...command, exact: question.words, action: question.action, answer } : null;
 }
 
-module.exports = { finished, together, onScreen };
+module.exports = { finished, together, onScreen, onlyWho };

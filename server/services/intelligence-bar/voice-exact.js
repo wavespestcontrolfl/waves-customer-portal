@@ -86,4 +86,11 @@ function saidExactly(kind, value, words, known) {
   return exact[0].toUpperCase() + exact.slice(1);
 }
 
-module.exports = { saidExactly };
+/** `words` without `value`, compared the same way ("were" is "we're"), or null when it is not there exactly once. */
+function withoutSaid(value, words) {
+  const [said, wanted] = [tokens(words), tokens(value)];
+  const starts = said.map((_, i) => i).filter((i) => wanted.length && wanted.every((w, j) => said[i + j]?.word === w.word));
+  return starts.length === 1 ? `${words.slice(0, said[starts[0]].index)} ${words.slice(said[starts[0] + wanted.length - 1].end)}` : null;
+}
+
+module.exports = { saidExactly, withoutSaid };
