@@ -43,7 +43,8 @@ const REFUSED = re(
   + `|(?:\\b(?:not(?! to\\b)|cannot|never)\\b|n't\\b) (?!${NOT_ABOUT_THE_VISIT})(?:\\w+ ){0,2}?${ALLOWING}`
   + "|\\b(?:i|we|you) (?:can't|cannot|couldn't|shouldn't)\\b"
   + "|\\b(?:not|can't|cannot|won't|nope)[.!?]*$"
-  + '|\\b(?:refuse[sd]?|declined?|denie[sd]|forbids?|forbade|(?:is|was|are) against|turned (?:it|me|us) down)\\b)',
+  + '|\\bno one\\b (?:\\w+ ){0,3}(?:allowed|come|enter|in)\\b|\\b(?:do not|don\'t|not to) (?:come|enter|go in|send)\\b'
+  + '|\\b(?:refuse[sd]?|declined?)\\b(?! to (?:pay|cover|reimburse|deal))|\\b(?:denie[sd]|forbids?|forbade|(?:is|was|are) against|turned (?:it|me|us) down)\\b)',
 );
 // The same from "he", "she" or "they". Not "they said no": the companies a renter tried say that too.
 const REFUSED_BY_PRONOUN = re(
@@ -73,7 +74,11 @@ const ASKED_IF_APPROVED = re(
   `\\b(?:did you get|do you have|have you (?:got|gotten|received))\\b(?! to\\b)${PERMISSION}`,
 );
 const ANSWERED_NO = /^[^:]{0,20}:\s*(?:(?:um|uh|well|actually|oh) )*(?:no|nope|nah|not (?:yet|really))\b/i;
-const answeredNotApproved = (line, before = '') => ANSWERED_NO.test(line) && ASKED_IF_APPROVED.test(before) && before.trim().endsWith('?');
+// "Do you still need to get approval?" "Yes."
+const ASKED_IF_NEEDED = re(`\\b(?:needs?|(?:have|has) to)\\b${GAP(30)}\\b(?:approval|approve|permission|authoriz\\w+|okay|ask)\\b`);
+const ANSWERED_YES = /^[^:]{0,20}:\s*(?:(?:um|uh|well|actually|oh) )*(?:yes|yeah|yep|i do|correct|right)\b/i;
+const answeredNotApproved = (line, before = '') => before.trim().endsWith('?')
+  && ((ANSWERED_NO.test(line) && ASKED_IF_APPROVED.test(before)) || (ANSWERED_YES.test(line) && ASKED_IF_NEEDED.test(before)));
 
 const isCallerTurn = (line) => /^\s*caller\b[^:]{0,20}:/i.test(line);
 

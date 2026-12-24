@@ -61,7 +61,7 @@ const {
   stampCallSmsClearanceAndRequestCard,
   runSuppressedDeliveryCardAutoSecure,
 } = require('./call-billing-payer-guard');
-const { staffOnCall, renterVisitNote, addRenterNoteToVisit, renterCardExtraction, refreshRenterCard, restoreRenterHold } = require('./call-renter-booking');
+const { staffOnCall, renterVisitNote, addRenterNoteToVisit, renterCardExtraction, settleRenterCard } = require('./call-renter-booking');
 const { strongLinkMayBook, visitOfCall, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
 const { callerLookup, linkCallBySecondPhone, secondPhoneState, callerBooking, isSecondPhoneLinked } = require('./call-second-phone');
 const {
@@ -8730,7 +8730,7 @@ async function demoteOpenTriageCards(conn, callLogId, flags, procToken, advisory
         .insert(item)
         .onConflict(trx.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
         .ignore();
-      await refreshRenterCard(trx, item);
+      await settleRenterCard(trx, item, procToken);
     }
     const present = await trx('triage_items')
       .where({ call_log_id: callLogId })
@@ -15287,8 +15287,7 @@ const CallRecordingProcessor = {
             // could ground as a Waves commitment. Revisit when outbound speaker
             // identity is deterministic.
             agentCommitFailOpen: isEnabled('callAgentCommitBooking') && !isOutboundCall(call),
-            answeredByHuman: isHumanAnsweredCall(call),
-            staffOnCall: staffOnCall(call),
+            answeredByHuman: isHumanAnsweredCall(call), staffOnCall: staffOnCall(call),
             // Grounds the agent-commitment evidence quote against the labeled
             // source transcript — evidence objects are untrusted model output.
             transcript: transcription,
@@ -15646,12 +15645,9 @@ const CallRecordingProcessor = {
             // cancellation, two reschedules and a re-treat with no owner).
             if (triageReasons.some((f) => SCHEDULING_CHANGE_REVIEW_FLAGS.includes(f))) schedulingChangeHeld = true;
             for (const flag of triageReasons.slice(0, 10)) {
-              const triageItem = buildTriageItem({
-                callLogId: call.id, flag, extraction: v2Extraction, addressValidation, onFileAddress,
-                extraPayload: addressRecoveryPayload(flag),
-              });
+              const triageItem = buildTriageItem({ callLogId: call.id, flag, extraction: v2Extraction, addressValidation, onFileAddress, extraPayload: addressRecoveryPayload(flag) });
               await db('triage_items').insert(triageItem).onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
-              await restoreRenterHold(db, triageItem, procToken);
+              await settleRenterCard(db, triageItem, procToken);
               }
             // Demoted flags survive a block by ANOTHER gate (codex round-4
             // P2): an agent-committed call held on e.g. address_unverified
@@ -15663,9 +15659,8 @@ const CallRecordingProcessor = {
             for (const f of (routingResult.failedOpenFlags || []).filter((x) => !unneededCards.has(x)).slice(0, 10)) {
               try {
                 const card = buildTriageItem({ callLogId: call.id, flag: f, extraction: renterCardExtraction(f, routingResult, v2Extraction), severity: 'advisory', addressValidation, onFileAddress });
-                // Approval no longer holds this renter: an earlier pass's blocking card says so too.
-                if (routingResult.renterBooking && f === 'caller_not_authorized') await demoteOpenTriageCards(db, call.id, [f], procToken, [card]);
-                else await db('triage_items').insert(card).onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
+                await db('triage_items').insert(card).onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')')).ignore();
+                await settleRenterCard(db, card, procToken);
               } catch (fe) {
                 logger.warn(`[call-proc-v2] blocked-branch fail-open advisory insert failed for ${maskSid(callSid)} (${f}): ${fe.message}`);
               }
@@ -15742,8 +15737,7 @@ const CallRecordingProcessor = {
             v2ForceAssessmentService = routingResult.forceAssessmentService === true;
             v2UnclearServiceGateAdmitted = routingResult.unclearServiceGateAdmitted === true;
             v2ApprovedExtraction = v2Extraction;
-            v2CommercialRangePrice = routingResult.commercialRangePrice;
-            v2RenterBooking = routingResult.renterBooking === true;
+            ({ commercialRangePrice: v2CommercialRangePrice, renterBooking: v2RenterBooking } = routingResult);
             v2UsesOnFileAddress = routingResult.usesOnFileAddress === true;
             if (v2UsesOnFileAddress) {
               v2OnFileAddressProofCustomerId = knownCaller?.id || null;
@@ -22741,8 +22735,7 @@ const CallRecordingProcessor = {
                       v2Extraction: v2ApprovedExtraction || v2CanonicalExtraction,
                     },
                   });
-                  primaryRow = await appendExcludedAccessNoteOnReusedRow(trx, primaryRow, excludedSellerAccessContacts, { callId: call.id, skip: primaryRowSkipped });
-                  primaryRow = await addRenterNoteToVisit(trx, primaryRow, { renterBooking: v2RenterBooking, callId: call.id, skip: primaryRowSkipped });
+                  primaryRow = await addRenterNoteToVisit(trx, await appendExcludedAccessNoteOnReusedRow(trx, primaryRow, excludedSellerAccessContacts, { callId: call.id, skip: primaryRowSkipped }), { renterBooking: v2RenterBooking, callId: call.id, skip: primaryRowSkipped });
                   if (!primaryRowSkipped && (!isFreeReServiceBookingRow(primaryRow) || callQuotePromised)) {
                     await convertCallLeadOnPhoneBooking(trx, {
                       leadId,
@@ -23441,8 +23434,7 @@ const CallRecordingProcessor = {
                     // Customer-visible (GET /api/schedule returns notes verbatim):
                     // keep it customer-safe. The office review cue lives in
                     // internal_notes below.
-                    renterVisitNote(v2RenterBooking),
-                    'Booked via phone call.',
+                    renterVisitNote(v2RenterBooking), 'Booked via phone call.',
                     `Call SID: ${callSid}.`,
                     bookingTechnicianName ? `Auto-assigned technician: ${bookingTechnicianName}.` : null,
                     callBookingPriceNote(bookedPriceInfo),
@@ -23765,8 +23757,7 @@ const CallRecordingProcessor = {
                   }
                   await stampCallbackNumberHoldForCall();
                   await commitBillingHoldInTrx(existingByKey);
-                  const notedByKey = await appendExcludedAccessNoteOnReusedRow(trx, existingByKey, excludedSellerAccessContacts, { callId: call.id, skip: existingByKeySkipped });
-                  return addRenterNoteToVisit(trx, notedByKey, { renterBooking: v2RenterBooking, callId: call.id, skip: existingByKeySkipped });
+                  return addRenterNoteToVisit(trx, await appendExcludedAccessNoteOnReusedRow(trx, existingByKey, excludedSellerAccessContacts, { callId: call.id, skip: existingByKeySkipped }), { renterBooking: v2RenterBooking, callId: call.id, skip: existingByKeySkipped });
                 }
                 throw new Error('Idempotency conflict but no existing row found by key — unexpected state');
               }).catch(heldResult);
@@ -26320,8 +26311,7 @@ const CallRecordingProcessor = {
           knownCustomer: failOpenKnownCustomer(knownCaller),
           // Inbound-only, mirroring the enforce lane (codex #4912 r1 P1).
           agentCommitFailOpen: isEnabled('callAgentCommitBooking') && !isOutboundCall(call),
-          answeredByHuman: isHumanAnsweredCall(call),
-          staffOnCall: staffOnCall(call),
+          answeredByHuman: isHumanAnsweredCall(call), staffOnCall: staffOnCall(call),
           transcript: transcription,
           callDirection: call.direction,
           transcriptLabelsTrusted: isEnabled('callAgentCommitTrustedLabels'),

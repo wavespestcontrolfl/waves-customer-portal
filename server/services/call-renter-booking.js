@@ -86,24 +86,19 @@ function renterCardExtraction(flag, routingResult, extraction) {
   return { ...extraction, meta: { ...extraction.meta, call_summary: [RENTER_CARD_LEAD, extraction.meta?.call_summary].filter(Boolean).join(' ') } };
 }
 
-// A card an earlier, held pass left open keeps its row, so its text is brought up to date there.
-// Text only: who works the card and where it stands are staff's.
-async function refreshRenterCard(trx, item) {
-  if (!String(item?.summary || '').startsWith(RENTER_CARD_LEAD)) return;
-  await trx('triage_items').where({ call_log_id: item.call_log_id, reason_code: item.reason_code })
-    .whereIn('status', ['open', 'in_progress']).update({ summary: item.summary });
-}
-
-// The way back: a later pass holds the call after all, and its blocking card cannot be filed over
-// the advisory one this ruling left open. Only a card with this ruling's text, and only while this
-// pass still owns the call.
-async function restoreRenterHold(conn, item, procToken) {
+// A card from an earlier pass keeps its row, so `item` (the card this pass files) is brought onto
+// it, only while this pass still owns the call. Booked: an open card turns advisory with this
+// ruling's text. Held after all: only the advisory card this ruling left open turns blocking again.
+// Who works the card and where it stands are staff's.
+async function settleRenterCard(conn, item, procToken) {
   if (item?.reason_code !== 'caller_not_authorized') return;
-  await conn('triage_items').where({ call_log_id: item.call_log_id, reason_code: item.reason_code, severity: 'advisory' })
+  const booked = String(item.summary || '').startsWith(RENTER_CARD_LEAD);
+  if (!booked && item.severity === 'advisory') return;
+  const open = conn('triage_items').where({ call_log_id: item.call_log_id, reason_code: item.reason_code })
     .whereIn('status', ['open', 'in_progress'])
-    .where('summary', 'like', `${RENTER_CARD_LEAD}%`)
-    .whereIn('call_log_id', conn('call_log').where({ id: item.call_log_id, processing_token: procToken }).select('id'))
-    .update({ severity: 'blocking', summary: item.summary, updated_at: new Date() });
+    .whereIn('call_log_id', conn('call_log').where({ id: item.call_log_id, processing_token: procToken }).select('id'));
+  if (!booked) open.where({ severity: 'advisory' }).where('summary', 'like', `${RENTER_CARD_LEAD}%`);
+  await open.update({ severity: booked ? 'advisory' : 'blocking', summary: item.summary, updated_at: new Date() });
 }
 
 // A visit that already exists for this call (a reprocess, or one staff booked by hand first)
@@ -127,6 +122,6 @@ async function addRenterNoteToVisit(trx, row, { renterBooking = false, skip = fa
 }
 
 module.exports = {
-  RENTER_VISIT_NOTE, staffOnCall, renterApprovalOpen, renterAgreedTimeWithStaff, renterVisitNote, renterCardExtraction, refreshRenterCard, restoreRenterHold,
+  RENTER_VISIT_NOTE, staffOnCall, renterApprovalOpen, renterAgreedTimeWithStaff, renterVisitNote, renterCardExtraction, settleRenterCard,
   addRenterNoteToVisit,
 };

@@ -4,7 +4,7 @@
 // caller_not_authorized and lost a same-day job. Anonymized shapes only.
 const fs = require('fs');
 const {
-  RENTER_VISIT_NOTE, staffOnCall, renterVisitNote, renterCardExtraction, refreshRenterCard, restoreRenterHold, addRenterNoteToVisit,
+  RENTER_VISIT_NOTE, staffOnCall, renterVisitNote, renterCardExtraction, settleRenterCard, addRenterNoteToVisit,
 } = require('../services/call-renter-booking');
 const { landlordApprovalOpen } = require('../services/call-renter-approval');
 const { canAutoRoute } = require('../services/call-triage-flags');
@@ -115,6 +115,8 @@ describe('what still holds', () => {
     'No, he didn\u2019t.',
     'My landlord said it\u2019s not approved.',
     'They told me I can\u2019t book anything.',
+    'My landlord said do not come.',
+    'My landlord said no one is allowed in.',
     'I asked the property manager and he said absolutely not.',
     'They won\u2019t let us do that.',
     'I still need to get the okay from my landlord.',
@@ -139,6 +141,7 @@ describe('what still holds', () => {
     'My landlord gave me permission, no need to call again.',
     'The property manager said there is no charge to me.',
     'The landlord is no longer in Florida.',
+    'My landlord refused to pay, so I will pay.',
     'I did get permission from my landlord.',
     'I was able to get approval.',
     'There is no approval needed.',
@@ -171,6 +174,8 @@ describe('what still holds', () => {
     ['Do you have permission from the owner?', 'Nope.', true],
     ['Did your landlord approve it?', 'Yes, he did.', false],
     ['Does your landlord need to approve it?', 'No, he does not need to.', false],
+    ['Do you still need to get approval from your landlord?', 'Yes.', true],
+    ['Do you need us to call when we are on the way?', 'Yes, please.', false],
     ['Do you have to get permission?', 'No.', false],
     ['Is your landlord home today?', 'No.', false],
   ])('staff ask "%s", the renter says "%s"', (asked, answer, holds) => {
@@ -388,42 +393,45 @@ describe('the job-card note', () => {
   });
 });
 
-describe('an earlier held pass left a card open', () => {
+describe('an earlier pass left a card open', () => {
   const run = async (item) => {
-    const calls = [];
-    const q = { where: (w) => { calls.push(w); return q; }, whereIn: (_c, list) => { calls.push(list); return q; }, update: async (patch) => { calls.push(patch); } };
-    await refreshRenterCard((table) => { calls.push(table); return q; }, item);
-    return calls;
-  };
-  const card = (summary) => ({ call_log_id: 'c1', reason_code: 'caller_not_authorized', severity: 'advisory', summary });
-
-  test('its text is brought up to date, and nothing else about it changes', async () => {
-    const { call_summary: summary } = renterCardExtraction('caller_not_authorized', { renterBooking: true }, renter()).meta;
-    expect(await run(card(summary))).toEqual(['triage_items', { call_log_id: 'c1', reason_code: 'caller_not_authorized' }, ['open', 'in_progress'], { summary }]);
-  });
-  test('a later pass that holds the call turns only this ruling\'s card back to blocking, while it owns the call', async () => {
     const calls = [];
     const conn = (table) => {
       const q = {
-        where: (...w) => { calls.push([table, 'where', ...w]); return q; }, whereIn: (...w) => { calls.push([table, 'whereIn', ...w.slice(0, 1)]); return q; },
-        select: () => q, update: async (patch) => { calls.push([table, 'update', patch]); },
+        where: (...w) => { calls.push([table, 'where', ...w]); return q; }, whereIn: (column) => { calls.push([table, 'whereIn', column]); return q; },
+        select: () => q, update: async ({ updated_at: _at, ...patch }) => { calls.push([table, 'update', patch]); },
       };
       return q;
     };
-    await restoreRenterHold(conn, { ...card('My landlord said no.'), severity: 'blocking' }, 'tok-1');
+    await settleRenterCard(conn, item, 'tok-1');
+    return calls;
+  };
+  const card = (summary, severity = 'advisory') => ({ call_log_id: 'c1', reason_code: 'caller_not_authorized', severity, summary });
+  const own = [
+    ['triage_items', 'where', { call_log_id: 'c1', reason_code: 'caller_not_authorized' }],
+    ['call_log', 'where', { id: 'c1', processing_token: 'tok-1' }],
+    ['triage_items', 'whereIn', 'status'], ['triage_items', 'whereIn', 'call_log_id'],
+  ];
+  const { call_summary: lead } = renterCardExtraction('caller_not_authorized', { renterBooking: true }, renter()).meta;
+
+  test('booked: the open card turns advisory with the new text, only while this pass owns the call; its status stays', async () => {
+    const calls = await run(card(lead));
+    expect(calls).toEqual(expect.arrayContaining(own));
+    expect(calls.at(-1)).toEqual(['triage_items', 'update', { severity: 'advisory', summary: lead }]);
+    expect(calls).toHaveLength(own.length + 1);
+  });
+  test('held after all: only the advisory card this ruling left open turns blocking again', async () => {
+    const calls = await run(card('My landlord said no.', 'blocking'));
     expect(calls).toEqual(expect.arrayContaining([
-      ['triage_items', 'where', { call_log_id: 'c1', reason_code: 'caller_not_authorized', severity: 'advisory' }],
+      ...own,
+      ['triage_items', 'where', { severity: 'advisory' }],
       ['triage_items', 'where', 'summary', 'like', expect.stringMatching(/^The renter agreed this time with staff.*%$/)],
-      ['triage_items', 'whereIn', 'status'], ['triage_items', 'whereIn', 'call_log_id'],
-      ['call_log', 'where', { id: 'c1', processing_token: 'tok-1' }],
-      ['triage_items', 'update', { severity: 'blocking', summary: 'My landlord said no.', updated_at: expect.any(Date) }],
     ]));
-    calls.length = 0;
-    await restoreRenterHold(conn, { ...card('x'), reason_code: 'address_unverified' }, 'tok-1');
-    expect(calls).toEqual([]);
+    expect(calls.at(-1)).toEqual(['triage_items', 'update', { severity: 'blocking', summary: 'My landlord said no.' }]);
   });
   test('any other card is left alone', async () => {
     expect(await run(card('A realtor called.'))).toEqual([]);
+    expect(await run({ ...card('x', 'blocking'), reason_code: 'address_unverified' })).toEqual([]);
     expect(await run(null)).toEqual([]);
   });
 });
@@ -435,11 +443,11 @@ describe('processor wiring', () => {
   const count = (text) => source.split(text).length - 1;
   test('both live verdicts read the staff fact; the approved one marks the booking', () => {
     expect(count('staffOnCall: staffOnCall(call),')).toBe(2);
-    expect(source).toMatch(/\.ignore\(\);\s+await refreshRenterCard\(trx, item\);/);
+    expect(source).toMatch(/\.ignore\(\);\s+await settleRenterCard\(trx, item, procToken\);/);
     expect(count('extraction: renterCardExtraction(f, routingResult, v2Extraction)')).toBe(3);
-    expect(count("if (routingResult.renterBooking && f === 'caller_not_authorized') await demoteOpenTriageCards(db, call.id, [f], procToken, [card]);")).toBe(1);
-    expect(source).toMatch(/insert\(triageItem\)[^;]*\.ignore\(\);\s+await restoreRenterHold\(db, triageItem, procToken\);/);
-    expect(count('v2RenterBooking = routingResult.renterBooking === true;')).toBe(1);
+    expect(source).toMatch(/insert\(card\)[^;]*\.ignore\(\);\s+await settleRenterCard\(db, card, procToken\);/);
+    expect(source).toMatch(/insert\(triageItem\)[^;]*\.ignore\(\);\s+await settleRenterCard\(db, triageItem, procToken\);/);
+    expect(count('renterBooking: v2RenterBooking } = routingResult);')).toBe(1);
   });
   test('the audits judge the call with the same facts as the live decision', () => {
     const { buildFailOpenRoutingContext } = require('../services/call-recording-processor');
@@ -450,13 +458,13 @@ describe('processor wiring', () => {
   });
   test('a new visit leads its notes with it; reused, attached and idempotent visits get it too', () => {
     expect(source).toMatch(/notes: \[[^\]]*?renterVisitNote\(v2RenterBooking\),\s+'Booked via phone call\.'/);
-    expect(count('await addRenterNoteToVisit(trx, primaryRow, {')).toBe(1);
+    expect(count('primaryRow = await addRenterNoteToVisit(trx, await appendExcludedAccessNoteOnReusedRow(trx, primaryRow,')).toBe(1);
     expect(count('await addRenterNoteToVisit(trx, stamped, {')).toBe(1);
-    expect(count('return addRenterNoteToVisit(trx, notedByKey, {')).toBe(1);
+    expect(count('return addRenterNoteToVisit(trx, await appendExcludedAccessNoteOnReusedRow(trx, existingByKey,')).toBe(1);
   });
   test('every existing-visit write names its call', () => {
-    expect(source.match(/addRenterNoteToVisit\(trx, [^)]*\)/g)).toHaveLength(3);
-    for (const call of source.match(/addRenterNoteToVisit\(trx, [^)]*\)/g)) expect(call).toContain('callId: call.id');
+    expect(count('addRenterNoteToVisit(trx, ')).toBe(3);
+    expect(source.match(/\{ renterBooking: v2RenterBooking, callId: call\.id/g)).toHaveLength(3);
   });
   test('the contract is versioned', () => {
     expect(V2_DECISION_VERSIONS.indexOf('v2-1.55.0')).toBe(V2_DECISION_VERSIONS.indexOf('v2-1.54.0') + 1);

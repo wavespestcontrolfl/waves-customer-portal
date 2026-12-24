@@ -2987,10 +2987,9 @@ function canAutoRouteDecision(extraction, opts = {}, out = {}) {
     // commercial_requires_quote. The flag rides in failedOpenFlags so the
     // office still gets the advisory card. Live miss (2026-09-23 audit): a
     // confirmed $100 commercial booking fell to the lead-response flow.
-    appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => {
-      if ((f === 'caller_not_authorized' && !isAiCallerRelayOpts(extraction, opts) && !renterApprovalOpen(extraction, opts.transcript)) || f === 'commercial_requires_quote') { failedOpenFlags.push(f); return false; }
-      return true;
-    });
+    const committedClears = appointmentBlockingFlags.filter((f) => f === 'commercial_requires_quote' || (f === 'caller_not_authorized' && !isAiCallerRelayOpts(extraction, opts) && !renterApprovalOpen(extraction, opts.transcript)));
+    failedOpenFlags.push(...committedClears);
+    appointmentBlockingFlags = appointmentBlockingFlags.filter((f) => !committedClears.includes(f));
   }
 
   // Renter who agreed the time with staff (owner ruling 2026-12-24, call-renter-booking.js):
