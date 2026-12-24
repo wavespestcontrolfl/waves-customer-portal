@@ -122,6 +122,7 @@ const KEEP_OPEN_CONTACT_CATEGORIES = [
   'inbound_sms',
   'inbound_email',
   'new_lead',
+  'voicemail_callback', // owner 2026-12-24: an unreturned voicemail no longer closes itself after 3 days
 ];
 // Pre-deploy unpriced-series rows stored under 'alert' stay protected from both quiet-72h and age30
 // alongside new rows filed under 'billing' (owner ruling 2026-12-06).

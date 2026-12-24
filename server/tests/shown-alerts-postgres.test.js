@@ -103,6 +103,37 @@ describeDb('handled alerts leave the iPhone screen', () => {
     expect(takenDown()).toEqual([one, both]);
   });
 
+  test('a text on the technician\'s line goes once a person texts that customer back or reaches them by phone, from any line; an automatic text, an earlier one and a reply to another customer on the number do not (owner 2026-12-24)', async () => {
+    const tech = await makePhone();
+    const minutesAgo = (m) => new Date(Date.now() - m * 60000);
+    const phones = [];
+    const card = async () => {
+      const [customer, phone] = [randomUUID(), `+1941${String(Math.random()).slice(2, 9)}`];
+      customers.push(customer);
+      phones.push(phone);
+      await db('customers').insert({ id: customer, first_name: 'Tom', last_name: 'Placeholder', phone });
+      const id = await makeCard(tech, { created_at: minutesAgo(30), payload: JSON.stringify({ from: phone, customer_id: customer }) });
+      return { customer, phone, key: await send(tech, alertRef('card', id)) };
+    };
+    const reply = (c, over = {}) => db('sms_log').insert({ direction: 'outbound', from_phone: '+19412975749', to_phone: c.phone, customer_id: c.customer, message_body: 'QA',
+      message_type: 'manual', status: 'delivered', twilio_sid: `SM${randomUUID().replace(/-/g, '')}`, metadata: JSON.stringify({ human_authored: true }), created_at: minutesAgo(5), ...over });
+    const [texted, called, automatic, earlier, other] = [await card(), await card(), await card(), await card(), await card()];
+    customers.push(randomUUID());
+    await db('customers').insert({ id: customers.at(-1), first_name: 'Pat', last_name: 'Placeholder', phone: other.phone });
+    try {
+      await reply(texted);
+      await db('call_log').insert({ direction: 'inbound', from_phone: called.phone, to_phone: '+19412975749', customer_id: called.customer, status: 'completed', answered_by: 'human',
+        twilio_call_sid: `CA${randomUUID().replace(/-/g, '')}`, created_at: minutesAgo(10), duration_seconds: 90 });
+      await reply(automatic, { message_type: 'review_request', metadata: '{}' });
+      await reply(earlier, { created_at: minutesAgo(45) });
+      await reply(other, { customer_id: customers.at(-1) });
+      expect((await handledAlerts(tech, [texted, called, automatic, earlier, other].map((c) => c.key))).sort()).toEqual([texted.key, called.key].sort());
+    } finally {
+      await db('sms_log').whereIn('to_phone', phones).del();
+      await db('call_log').whereIn('from_phone', phones).del();
+    }
+  });
+
   test('a win goes after the four days Today shows it', async () => {
     const tech = await makePhone();
     const card = await makeCard(tech, { type: 'scoreboard_win' });

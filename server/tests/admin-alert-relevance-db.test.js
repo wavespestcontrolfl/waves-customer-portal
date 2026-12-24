@@ -835,6 +835,42 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       for (const open of [forwarded, elsewhere, earlier]) expect((await get(open.row.id)).done_at).toBeNull();
     });
 
+    test('emailing someone back closes their text, voicemail and new lead (owner 2026-12-24); an earlier email, one to somebody else and one the lead agent sent by itself do not', async () => {
+      const t0 = mins(new Date(), -300);
+      let n = 0;
+      const person = () => { n += 1; return customerWith(`+155555581${String(n).padStart(2, '0')}`, { email: `answer${n}-${Date.now()}@example.invalid` }); };
+      const emailTo = (address, at, over = {}) => insert('emails', { gmail_id: sid('GM'), gmail_thread_id: sid('TH'), from_address: 'office@waves.example.invalid',
+        to_address: address, cc_address: '', bcc_address: '', label_ids: JSON.stringify(['SENT']), received_at: at, ...over });
+      const texted = async () => { const c = await person(); return { c, row: (await text({ customer: c, phone: c.phone, at: t0 })).row }; };
+      const [emailed, earlier, elsewhere, byAgent, estimated] = [await texted(), await texted(), await texted(), await texted(), await texted()];
+      const caller = await person();
+      const call = await insert('call_log', { direction: 'inbound', from_phone: caller.phone, to_phone: BIZ, customer_id: caller.id, status: 'no-answer', twilio_call_sid: sid('CAI'), created_at: t0 });
+      const voicemail = await bell({ category: 'voicemail_callback', created_at: mins(t0, 3),
+        metadata: { triggerKey: 'customer_voicemail_callback', payload: { callLogId: call.id, customerId: caller.id, phone: caller.phone, name: 'Caller' } } });
+      const leadEmail = `newlead-${Date.now()}@example.invalid`;
+      const lead = await insert('leads', { first_name: 'Lead', phone: '+15555558190', email: leadEmail, status: 'new', customer_id: null });
+      const leadBell = await bell({ category: 'new_lead', link: `/admin/leads?lead=${lead.id}`, created_at: t0, metadata: { triggerKey: 'new_lead', payload: { leadId: lead.id } } });
+
+      await emailTo(emailed.c.email, mins(t0, 20));
+      await emailTo(earlier.c.email, mins(t0, -20));
+      await emailTo('someone-else@example.invalid', mins(t0, 20));
+      const autoId = sid('GM');
+      const thread = sid('TH');
+      await emailTo('office@waves.example.invalid', mins(t0, 5), { gmail_thread_id: thread, from_address: byAgent.c.email, label_ids: JSON.stringify(['INBOX']), draft_gmail_id: `auto_sent:${autoId}` });
+      await emailTo(byAgent.c.email, mins(t0, 20), { gmail_id: autoId, gmail_thread_id: thread });
+      await insert('estimates', { status: 'sent', customer_id: estimated.c.id, sent_at: mins(t0, 50),
+        estimate_data: JSON.stringify({ deliveryState: { firstDeliveredAt: mins(t0, 50).toISOString(), lastDeliveredAt: mins(t0, 50).toISOString() } }) });
+      await emailTo(caller.email, mins(t0, 20));
+      await emailTo(leadEmail, mins(t0, 20));
+
+      await sweep();
+      expect(await get(emailed.row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Answered by email' });
+      expect(await get(estimated.row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Estimate was sent' });
+      expect(await get(voicemail.id)).toMatchObject({ done_by: 'relevance', resolution: 'Answered by email' });
+      expect(await get(leadBell.id)).toMatchObject({ done_by: 'relevance', resolution: 'Lead was contacted' });
+      for (const open of [earlier, elsewhere, byAgent]) expect((await get(open.row.id)).done_at).toBeNull();
+    });
+
     test('a new lead: a person\'s text or call back after the bell closes it as contacted; contact from before the bell and a ring-out do not', async () => {
       const bellAt = mins(new Date(), -240);
       const lead = async (phone, withCustomer = true) => {

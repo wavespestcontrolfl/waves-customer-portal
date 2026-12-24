@@ -1358,6 +1358,21 @@ const TRIGGER_REGISTRY = {
       link: p.alertLink || '/admin/communications',
     }),
   },
+  // A chargeback opened (owner 2026-12-24). stripe-webhook.js writes the bell row and names this kind with notifyAdmin's
+  // bannerKind; admin-only.
+  dispute_opened: {
+    label: 'Chargeback opened',
+    category: 'dispute',
+    priority: 'high',
+    group: 'Payments',
+    rule: { area: 'Billing', severity: 'needs-you', who: 'person', expiryDays: 30 },
+    adminRoleOnly: true,
+    build: (p) => ({
+      title: p.alertTitle || 'Dispute opened',
+      body: p.alertBody || 'A customer disputed a charge. Respond with evidence before the deadline.',
+      link: p.alertLink || '/admin/invoices',
+    }),
+  },
   bundle_quote_requested: {
     label: 'Bundle quote requested',
     category: 'estimate',

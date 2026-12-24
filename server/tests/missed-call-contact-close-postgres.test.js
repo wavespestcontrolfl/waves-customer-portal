@@ -23,7 +23,7 @@ jest.setTimeout(60000);
   let database;
   const schema = `call_contact_${randomUUID().replaceAll('-', '')}`;
   // invoices: the retire pass's visit-underway clause reads it.
-  const tables = ['call_log', 'sms_log', 'scheduled_services', 'invoices', 'estimates', 'leads', 'message_drafts', 'customers', 'notifications', 'audit_log'];
+  const tables = ['call_log', 'sms_log', 'scheduled_services', 'invoices', 'estimates', 'leads', 'message_drafts', 'customers', 'notifications', 'audit_log', 'emails'];
   const CALL_AT = new Date('2026-10-20T17:05:00Z');
   const mins = (m) => new Date(CALL_AT.getTime() + m * 60 * 1000);
   const BIZ = '+19412975749';
@@ -82,6 +82,19 @@ jest.setTimeout(60000);
     await staffText(mins(10));
     expect(await run()).toBe(1);
     expect(await state(row)).toEqual(['supersede', 'A person texted the caller after the call']);
+  });
+
+  test('a person\'s email to the caller after the call closes the bell; one before it does not (owner 2026-12-24)', async () => {
+    await database('customers').where({ id: customerId }).update({ email: 'pat@example.invalid' });
+    const row = await bell(await missedCall());
+    const email = (at) => database('emails').insert({ id: randomUUID(), gmail_id: sid('GM'), gmail_thread_id: sid('TH'), from_address: 'office@waves.example.invalid',
+      to_address: 'pat@example.invalid', cc_address: '', bcc_address: '', label_ids: JSON.stringify(['SENT']), received_at: at });
+    await email(mins(-10));
+    expect(await run()).toBe(0);
+    expect(await state(row)).toBeNull();
+    await email(mins(10));
+    expect(await run()).toBe(1);
+    expect(await state(row)).toEqual(['supersede', 'A person emailed the caller after the call']);
   });
 
   test('a person\'s text counts only when it is after the call, a person\'s, delivered, and to this caller (by customer or by phone)', async () => {
