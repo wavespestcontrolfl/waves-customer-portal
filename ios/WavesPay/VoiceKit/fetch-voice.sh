@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Gets voice A (Kokoro-82M, voice af_heart) for the app: free, pinned, every file checked. Nothing here goes into git.
+#   fetch-voice.sh <folder>     makes <folder>/FluidAudio (package, with our patch) and <folder>/WavesVoice (model files)
+# Safe to run again: files that match are kept. The phone itself never downloads anything.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUT="${1:?folder}"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
+TAG=v0.18.8; COMMIT=7e73ea3099706a21cf06e478c4440d1e9cdd0830
+REPO=https://huggingface.co/FluidInference/kokoro-82m-coreml/resolve
+STAMP="$(cat "$HERE/voice-files.lock" "$HERE/fluidaudio-native-tail.patch" "$HERE/base-index-v3.json" "${BASH_SOURCE[0]}" | shasum -a 256 | cut -d' ' -f1)"
+if [[ "$(cat "$OUT/.stamp" 2>/dev/null || true)" == "$STAMP" ]]; then echo "✓ Voice files are already here"; exit 0; fi
+rm -f "$OUT/.stamp"
+
+echo "▸ FluidAudio $TAG"
+rm -rf "$OUT/FluidAudio.new"
+git -c core.hooksPath=/dev/null -c advice.detachedHead=false clone -q --depth 1 --branch "$TAG" https://github.com/FluidInference/FluidAudio.git "$OUT/FluidAudio.new"
+[[ "$(git -C "$OUT/FluidAudio.new" rev-parse HEAD)" == "$COMMIT" ]] || { echo "✗ FluidAudio $TAG is not the pinned commit" >&2; exit 1; }
+git -C "$OUT/FluidAudio.new" apply "$HERE/fluidaudio-native-tail.patch"
+rm -rf "$OUT/FluidAudio.new/.git" "$OUT/FluidAudio"; mv "$OUT/FluidAudio.new" "$OUT/FluidAudio"
+
+echo "▸ Voice files (about 110 MB)"
+SRC="$OUT/.sources"; mkdir -p "$SRC"
+get() { # sha256 bytes revision remote local
+  local f="$SRC/$5"
+  if [[ -f "$f" ]] && [[ "$(shasum -a 256 "$f" | cut -d' ' -f1)" == "$1" ]]; then return 0; fi
+  mkdir -p "$(dirname "$f")"
+  curl -fsSL --retry 3 --max-filesize $(( $2 + 100000 )) "$REPO/$3/$4" -o "$f.part"
+  [[ "$(shasum -a 256 "$f.part" | cut -d' ' -f1)" == "$1" ]] || { echo "✗ Checksum mismatch: $4" >&2; return 1; }
+  mv "$f.part" "$f"
+}
+export -f get; export SRC REPO
+grep -v '^#' "$HERE/voice-files.lock" | xargs -P 6 -L 1 bash -c 'set -eo pipefail; get "$@"' _
+
+echo "▸ Compiling"
+NEW="$OUT/WavesVoice.new"; rm -rf "$NEW"; mkdir -p "$NEW"
+(cd "$SRC" && find . -name '*.mlpackage' -prune -o -type f ! -name '*.part' -print) | while read -r f; do mkdir -p "$NEW/$(dirname "$f")"; cp "$SRC/$f" "$NEW/$f"; done
+(cd "$SRC" && find . -name '*.mlpackage' -prune -print) | while read -r p; do
+  xcrun coremlcompiler compile "$SRC/$p" "$NEW/$(dirname "$p")" --platform ios --deployment-target 18.0 >/dev/null
+done
+cp "$HERE/base-index-v3.json" "$(dirname "$(find "$NEW" -name manifest.json -path '*/en/*' | head -1)")/base-index-v3.json"
+{ echo "Waves voice: Kokoro-82M (hexgrad), voice af_heart, Core ML files by FluidInference, and the Swift package FluidAudio"
+  echo "(changed: its last stage runs natively). All Apache License 2.0:"; echo; cat "$OUT/FluidAudio/LICENSE"; } > "$NEW/license.txt"
+echo "$STAMP" > "$NEW/version.txt"
+rm -rf "$OUT/WavesVoice"; mv "$NEW" "$OUT/WavesVoice"
+echo "$STAMP" > "$OUT/.stamp"
+echo "✓ Voice files ready: $(du -sh "$OUT/WavesVoice" | cut -f1)"
