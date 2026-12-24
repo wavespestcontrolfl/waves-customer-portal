@@ -76,8 +76,8 @@ function serviceRows(memberBits, rowsOf) {
     types.length === memberBits.length ? row : { ...row, source: [types.filter(Boolean).join(' + '), row.source].filter(Boolean).join(', ') }));
 }
 
-// Why we are here, what we promised, what the customer still waits for and what they emailed lately. Each service has its own
-// reason (the call that booked it); promises and requests are the customer's, so each shows once. Where and when it was said is
+// Why we are here, what the customer still waits for and what they emailed lately. Each service has its own
+// reason (the call that booked it); requests and emails are the customer's, so each shows once. Where and when it was said is
 // left out (owner 2026-12-24); that it may be about another home is not.
 function contextRows(memberBits) {
   const from = (context) => (context.account_wide ? 'May be about another home' : '');
@@ -88,7 +88,7 @@ function contextRows(memberBits) {
     return [{ key: `Why: ${text}`, label: 'Why', text, source: from(context) }];
   });
   const open = new Map();
-  for (const [label, list] of [['We owe', 'we_owe'], ['Waiting', 'waiting'], ['Emailed', 'emails']]) {
+  for (const [label, list] of [['Waiting', 'waiting'], ['Emailed', 'emails']]) {
     for (const context of memberBits.map((m) => m.facts?.visit_context).filter(Boolean)) {
       for (const { text } of context[list] || []) {
         open.set(`${label}: ${text}`, { key: `${label}: ${text}`, label, text, source: from(context) });

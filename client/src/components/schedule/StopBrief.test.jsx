@@ -98,9 +98,10 @@ it('opens cut-off notes from the last visit in place with a tap, and leaves shor
   long.mockRestore(); shown.mockRestore();
 });
 
-it('leads with why we are here and what we promised, without where or when it was said', async () => {
+it('leads with why we are here and what the customer waits for, never what we promised, without where or when it was said', async () => {
   adminFetch.mockResolvedValue({ facts: { past_visits: [], visit_context: {
     why: { source: 'call', at: '2026-12-20T15:00:00Z', text: 'Fire ants by the front door.' },
+    // An answer from before the list went still carries it.
     we_owe: [{ text: 'Check the lanai', since: '2026-12-21', source: 'sms' }],
     waiting: [{ text: 'Wants the lawn report', since: '2026-12-22', source: 'email' }],
     emails: [{ text: 'Asks if the spray is safe for dogs.', since: '2026-12-19' }], account_wide: false,
@@ -116,7 +117,6 @@ it('leads with why we are here and what we promised, without where or when it wa
   expect(rows).toEqual([
     ['Sensitivity', 'Asthma in the home'],
     ['Why', 'Fire ants by the front door.'],
-    ['We owe', 'Check the lanai'],
     ['Waiting', 'Wants the lawn report'],
     ['Emailed', 'Asks if the spray is safe for dogs.'],
     ['Dog', 'uses front door'],
@@ -170,7 +170,7 @@ it.each([
 
 it('names the service behind each reason and note on a stop with two, and shows shared words once', async () => {
   const context = (text) => ({ facts: { visit_context: {
-    why: { source: 'call', at: '2026-12-20T15:00:00Z', text }, we_owe: [{ text: 'Check the lanai', since: '2026-12-21', source: 'sms' }], waiting: [], account_wide: false,
+    why: { source: 'call', at: '2026-12-20T15:00:00Z', text }, waiting: [{ text: 'Check the lanai', since: '2026-12-21', source: 'sms' }], account_wide: false,
   } } });
   adminFetch.mockImplementation(async (path) => context(path.includes('/v1/') ? 'Ants in the kitchen.' : 'Brown spots in the lawn.'));
   const mowing = { type: 'mowing', text: 'Mowed on Tuesdays' };
@@ -183,7 +183,7 @@ it('names the service behind each reason and note on a stop with two, and shows 
   expect([...document.querySelectorAll('.stop-brief-row')].map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
     ['Why', 'Ants in the kitchen.Pest Control'],
     ['Why', 'Brown spots in the lawn.Lawn Assessment'],
-    ['We owe', 'Check the lanai'],
+    ['Waiting', 'Check the lanai'],
     ['Mowing', 'Mowed on Tuesdays'],
     ['Visit', 'Bring the soil probeLawn Assessment'],
   ]);
