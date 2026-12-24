@@ -122,13 +122,18 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
     const rows = applyPropertySizedPestRows([...mix, surfactant]);
     const tapped = pestGallonsPatches(rows, 'crosscheck', { sprayedGallons: 4, gallonsOther: false });
     expect(Object.keys(tapped)).toEqual(['c1', 's1']);
-    expect(tapped.c1).toMatchObject({ sprayedGallons: 4, totalAmount: '2.5', rateInput: '0.625', rateUnitOverride: 'fl_oz/gal' });
+    expect(tapped.c1).toMatchObject({ sprayedGallons: 4, totalAmount: '2.5', amountPicked: true, rateInput: '0.625', rateUnitOverride: 'fl_oz/gal' });
     expect(tapped.s1).toMatchObject({ sprayedGallons: 4, totalAmount: '0.25' });
     expect(tapped.s1).not.toHaveProperty('rateInput');
     expect(pestGallonsPatches(rows, 'crosscheck', { sprayedGallons: '', gallonsOther: true }).c1.totalAmount).toBe('1.25');
-    const stronger = rows.map((row) => (row.productId === 't1' ? { ...row, rateInput: '0.8', rateAutoSized: false } : row));
-    expect(pestGallonsPatches(stronger, 'taurus', { sprayedGallons: 1 }).t1).toEqual({ sprayedGallons: 1, totalAmount: '0.792', amountUnit: 'fl_oz' });
-    expect(pestGallonsPatches(rows.map((row) => ({ ...row, active: false })), 'taurus', { sprayedGallons: 1 })).toEqual({});
+    const stronger = rows.map((row) => (row.productId === 't1' ? { ...row, rateInput: '0.8', rateUnitOverride: 'fl_oz/gal', rateAutoSized: false } : row));
+    expect(pestGallonsPatches(stronger, 'taurus', { sprayedGallons: 1 }).t1).toEqual({ sprayedGallons: 1, totalAmount: '0.792', amountUnit: 'fl_oz', amountPicked: true });
+    // A rate typed in bare oz is no strength per gallon: the known one stands, with its unit.
+    const bare = stronger.map((row) => ({ ...row, rateUnitOverride: null }));
+    expect(pestGallonsPatches(bare, 'taurus', { sprayedGallons: 2 }).t1).toMatchObject({ totalAmount: '0.792', rateInput: '0.4', rateUnitOverride: 'fl_oz/gal' });
+    // Switched off when the gallons are tapped, it comes back on with them.
+    const off = rows.map((row) => (row.productId === 's1' ? { ...row, active: false } : row));
+    expect(pestGallonsPatches(off, 'crosscheck', { sprayedGallons: 4 }).s1).toMatchObject({ sprayedGallons: 4, totalAmount: '0.25' });
   });
 
   it('keeps the per-gallon strengths when the home size is unknown (never the lawn 0.5 rate)', () => {

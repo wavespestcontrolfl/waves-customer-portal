@@ -52,7 +52,7 @@ const TANKS = [['taurus', 'Taurus tank: gallons sprayed?'], ['crosscheck', 'Cros
 /** The gallons question for the pest house mix, one for each outside tank. Not answered, the visit still closes on the planned amounts. */
 export function PestTankGallons({ rows, locked, onScale }) {
   return TANKS.map(([tank, ask]) => {
-    const row = pestTankRows(rows, tank)[0]?.row;
+    const row = pestTankRows(rows, tank).find((item) => item.row.active)?.row;
     if (!row) return null;
     const gallons = gallonsOf(row);
     return (

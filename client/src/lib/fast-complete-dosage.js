@@ -12,6 +12,7 @@
 import { flOzAmount } from '@taurus-concentration';
 import { TSP_PER_FL_OZ } from './measure-units';
 import { gallonsOf } from './lawn-weed-gallons';
+import { isPerGallonUnit } from './product-rate-prefill';
 import { DEFAULT_HOME_FEET, PER_GALLON, amountFor, gallonsText, isTested, pestHomeSize, pestTanks, pickerFeet } from './pest-tanks';
 import palmFeedSizes from '../../../shared/palm-feed-sizes.json';
 
@@ -261,18 +262,23 @@ export function pestTankPatches(rows, feet, band = null) {
   return patches;
 }
 
-/** The house-mix rows in one outside tank: Taurus alone, or Crosscheck with its surfactant. */
+/** The house-mix rows in one outside tank, switched off ones too: Taurus alone, or Crosscheck with its surfactant. */
 export function pestTankRows(rows, tank) {
   return HOUSE_MIX_SPECS.filter((spec) => (spec.key === 'taurus') === (tank === 'taurus'))
     .map((spec) => ({ spec, row: houseMixRow(rows, spec) }))
-    .filter(({ row }) => row?.active && row.plannedGallons);
+    .filter(({ row }) => row?.plannedGallons);
 }
 
-/** One tap for a whole tank: each product in it gets the amount those gallons took. With none picked the planned amounts stand. */
+/**
+ * One tap for a whole tank: each product in it gets the amount those gallons took, a switched off one too, so it comes back on right.
+ * With none picked the planned amounts stand.
+ */
 export function pestGallonsPatches(rows, tank, change) {
   const patches = {};
+  // A tap is the technician's own amount: a voice fill that differs asks, never replaces it.
+  const amountPicked = !!gallonsOf(change);
   for (const { spec, row } of pestTankRows(rows, tank)) {
-    const typedRate = spec.key !== 'surfactant' && !row.rateAutoSized && Number(row.rateInput) > 0;
+    const typedRate = spec.key !== 'surfactant' && !row.rateAutoSized && isPerGallonUnit(row.rateUnitOverride) && Number(row.rateInput) > 0;
     const perGallon = Number(typedRate ? row.rateInput : row.mixRate) || PER_GALLON[spec.key];
     const gallons = gallonsOf({ ...row, ...change }) || row.plannedGallons;
     const amountUnit = row.amountUnit === 'tsp' ? 'tsp' : 'fl_oz';
@@ -280,6 +286,7 @@ export function pestGallonsPatches(rows, tank, change) {
       ...change,
       totalAmount: formatMixAmountForUnit(amountFor(perGallon, gallons), amountUnit),
       amountUnit,
+      amountPicked,
       ...(!typedRate && spec.key !== 'surfactant' && { rateInput: String(perGallon), rateMethod: null, rateUnitOverride: 'fl_oz/gal', rateAutoSized: true }),
     };
   }
