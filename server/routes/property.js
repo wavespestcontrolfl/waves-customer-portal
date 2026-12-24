@@ -605,6 +605,7 @@ router.get('/station-map', requireContactPrimaryPropertyScope, async (req, res, 
       height: liveConfig.height || 340,
     };
 
+    const photos = await require('../services/station-map-photo').photosByProgram(stationRows);
     const programs = {};
     for (const program of PORTAL_STATION_MAP_PROGRAMS) {
       const context = TermiteStations.buildStationMapCurrentContext({
@@ -612,6 +613,7 @@ router.get('/station-map', requireContactPrimaryPropertyScope, async (req, res, 
         latestStatusByStationId,
         satelliteMap,
         imageContext,
+        photos,
         program,
       });
       if (context.available) programs[program] = context;

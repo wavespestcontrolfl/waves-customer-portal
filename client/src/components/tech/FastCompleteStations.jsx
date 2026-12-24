@@ -320,7 +320,7 @@ export function StationMapCard({ checks, locked = false }) {
 // An install visit's stations, planned by AI before the visit (GATE_STATION_AI_PLACEMENT): the map is open, a pin can be
 // dragged, added or removed, and finishing the visit records them. Nothing has to be tapped.
 const PLAN_NOTES = {
-  completed: (n) => `${n} planned. Finishing the visit records them as installed. Drag any that are off.`,
+  completed: (n) => `${n} planned. Finishing the visit records them as installed.`,
   other: () => 'No station is recorded as installed.',
 };
 export function StationPlanCard({ checks, locked = false }) {

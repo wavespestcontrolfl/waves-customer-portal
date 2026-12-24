@@ -5,29 +5,11 @@
 // inside a visit completed as Completed, in the same transaction as the visit's record.
 const { stationAiPlacementLive } = require('../config/feature-gates');
 const { resolveZoneRowsImageDrift } = require('./service-report/zone-drift');
-const { latLngToWebMercatorPoint } = require('./service-report/map-projection');
+const { photoBehind } = require('./station-map-photo');
+const { roundCentre } = require('./roof-imagery-geometry');
 const { resolveCompletionProfileForScheduledService } = require('./service-completion-profiles');
 
 const TABLE = 'station_placement_plans';
-const EARTH_AROUND_M = 2 * Math.PI * 6378137;
-
-// ── The photo behind the map ──────────────────────────────────────────────
-
-/**
- * The county photo the stations were placed on, cut to exactly the frame of a map picture ({ center, zoom, width, height }):
- * { photo, url, attributionText }, or null for stations placed on Google's picture. Google's sits up to 10 ft off it.
- */
-function countyMapPhoto(shapes, { center, zoom, width = 640, height = 340 } = {}) {
-  const photo = shapes.map((shape) => shape?.ref?.photo).find(Boolean);
-  const source = photo && require('./station-placement-read').sourceById(photo);
-  if (!source || !Number.isFinite(Number(center?.lat)) || !Number.isFinite(Number(center?.lng))) return null;
-  const metersPerPixel = EARTH_AROUND_M / (256 * (2 ** (Number(zoom) || 20)));
-  const p = latLngToWebMercatorPoint(center.lat, center.lng);
-  const [x, y] = [(p.x - 0.5) * EARTH_AROUND_M, (0.5 - p.y) * EARTH_AROUND_M];
-  const [dx, dy] = [(width / 2) * metersPerPixel, (height / 2) * metersPerPixel];
-  const url = require('./roof-imagery-geometry').exportRequestUrlForExtent(source, { xmin: x - dx, ymin: y - dy, xmax: x + dx, ymax: y + dy }, width * 2, height * 2);
-  return { photo, url, attributionText: `Photo © ${source.label}` };
-}
 
 // ── The plan on the sheet ─────────────────────────────────────────────────
 
@@ -38,21 +20,29 @@ async function sheetProgramOf(conn, visitId) {
   return visit ? require('./visit-station-facts').stationSheetProgramFor(await resolveCompletionProfileForScheduledService(visit, conn)) : null;
 }
 
+const onFrame = (shape, frame) => resolveZoneRowsImageDrift([{ geometry_image: shape }], frame)[0].geometry_image;
+const sameSpot = (a, b) => ['lat', 'lng'].every((key) => roundCentre(a?.[key]) === roundCentre(b?.[key]));
+
 /**
- * What the visit's map payload gains: { stationPlan: { program, shapes } | null, stationPhoto }. No plan once the home has a
- * station of the program, or when the visit has moved to another home since (a spot that does not land on this picture).
+ * What the visit's map payload gains: `stationPlan` { program, shapes } | null, and `stationPhoto`, the picture its stations
+ * were placed on with each saved pin on it (`pins`), or null for Google's. No plan once the home ever had a station of the
+ * program, or when the visit is at another spot than the one that was read.
  */
 async function planForMap(conn, { visitId, payload }) {
   if (!payload.available || !payload.stationsLoaded) return payload;
-  const photoOf = (shapes) => countyMapPhoto(shapes, payload.image);
-  const saved = { ...payload, stationPlan: null, stationPhoto: photoOf(payload.stations.map((station) => station.geometryImage)) };
-  if (!stationAiPlacementLive()) return saved;
   const program = await sheetProgramOf(conn, visitId);
-  if (!program || payload.nextStationNumberByProgram[program] !== 1) return saved;
-  const plan = await planned(conn, visitId, program).first('spots');
-  const shapes = resolveZoneRowsImageDrift((plan?.spots || []).map((spot) => ({ geometry_image: spot })), payload.image).map((row) => row.geometry_image);
-  if (!shapes.length || shapes.some((shape) => !shape)) return saved;
-  return { ...saved, stationPlan: { program, shapes }, stationPhoto: photoOf(shapes) };
+  const saved = payload.stations.filter((station) => station.program === program);
+  if (saved.length) {
+    const photo = await photoBehind(saved.map((station) => station.geometryImage));
+    const pins = photo && Object.fromEntries(saved.map((station) => [station.id, station.geometryImage && onFrame(station.geometryImage, photo)]));
+    return { ...payload, stationPlan: null, stationPhoto: photo && { ...photo, pins } };
+  }
+  const none = { ...payload, stationPlan: null, stationPhoto: null };
+  if (!program || !stationAiPlacementLive() || payload.nextStationNumberByProgram[program] !== 1) return none;
+  const shapes = (await planned(conn, visitId, program).first('spots'))?.spots || [];
+  const photo = await photoBehind(shapes);
+  if (!photo || !sameSpot(photo.center, payload.image.center)) return none;
+  return { ...none, stationPlan: { program, shapes }, stationPhoto: photo };
 }
 
 /** The technician's own arrangement replaces the planned one. False when the visit has no open plan. */
@@ -86,4 +76,4 @@ async function plannedCount(conn, { visitId, program }) {
   return plan?.spots?.length || 0;
 }
 
-module.exports = { countyMapPhoto, planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };
+module.exports = { planForMap, savePlan, isPlanCompletion, planCovers, markRecorded, plannedCount };

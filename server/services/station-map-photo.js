@@ -32,4 +32,27 @@ async function saveStationPhoto(name, buffer) {
   await s3.send(new PutObjectCommand({ Bucket: config.s3.bucket, Key: keyOf(name), Body: buffer, ContentType: 'image/jpeg' }));
 }
 
-module.exports = { FRAME, NAME, isPhotoName, photoName, keyOf, countyFrameUrl, saveStationPhoto };
+/**
+ * The photo a set of pins was placed on, as the map picture it is ({ photo, url, center, zoom, width, height,
+ * attributionText }), or null when they stand on Google's.
+ */
+async function photoBehind(shapes) {
+  const name = shapes.map((shape) => shape?.ref?.photo).find(isPhotoName);
+  if (!name) return null;
+  const [, sourceId, lat, lng] = NAME.exec(name);
+  const source = require('./station-placement-read').sourceById(sourceId);
+  if (!source) return null;
+  const PhotoService = require('./photos');
+  const url = await PhotoService.getViewUrl(keyOf(name), PhotoService.CUSTOMER_DWELL_TTL_SECONDS);
+  return { ...FRAME, photo: name, url, center: { lat: Number(lat), lng: Number(lng) }, attributionText: `Photo © ${source.label}` };
+}
+
+/** The same for a customer's station rows, one per program: { termite, rodent }. A photo that can't be signed is left out. */
+async function photosByProgram(rows) {
+  const shapeOf = (row) => { try { return typeof row.geometry_image === 'string' ? JSON.parse(row.geometry_image) : row.geometry_image; } catch { return null; } };
+  const programs = [...new Set(rows.map((row) => row.program || 'termite'))];
+  const photos = await Promise.all(programs.map((program) => photoBehind(rows.filter((row) => (row.program || 'termite') === program).map(shapeOf)).catch(() => null)));
+  return Object.fromEntries(programs.map((program, i) => [program, photos[i]]));
+}
+
+module.exports = { photoBehind, photosByProgram, FRAME, NAME, isPhotoName, photoName, keyOf, countyFrameUrl, saveStationPhoto };

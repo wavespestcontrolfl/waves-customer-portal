@@ -6,13 +6,16 @@ const postgres = SKIP ? describe.skip : describe;
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
+jest.mock('../services/photos', () => ({ CUSTOMER_DWELL_TTL_SECONDS: 60, getViewUrl: async (key) => `https://files.test/${key}` }));
+
 const { randomUUID } = require('crypto');
 const { etDateString } = require('../utils/datetime-et');
 const StationPlan = require('../services/station-plan');
 const Facts = require('../services/visit-station-facts');
+const { photosByProgram } = require('../services/station-map-photo');
 const { buildStationMapCurrentContext } = require('../services/termite-stations');
 
-const ref = { lat: 27.44, lng: -82.46, zoom: 20, width: 640, height: 340, photo: 'manatee_2026_rgb' };
+const ref = { lat: 27.44, lng: -82.46, zoom: 20, width: 640, height: 340, photo: 'manatee_2026_rgb/27.44000,-82.46000' };
 const spot = (cx, over = {}) => ({ type: 'circle', cx, cy: 0.5, r: 0.035, ref: { ...ref, ...over } });
 const image = { center: { lat: 27.44, lng: -82.46 }, zoom: 20, width: 640, height: 340 };
 const profile = { findingsType: 'rodent_bait_station', companions: [] };
@@ -50,19 +53,27 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
   test('the map shows the plan on its county photo, and nothing is on record', async () => {
     const map = await mapped();
     expect(map.stationPlan).toMatchObject({ program: 'rodent', shapes: [{ cx: 0.3 }, { cx: 0.6 }] });
-    expect(map.stationPhoto).toMatchObject({ photo: 'manatee_2026_rgb', attributionText: 'Photo © Manatee County 2026 (3-inch)' });
-    const url = new URL(map.stationPhoto.url);
-    expect(url.searchParams.get('size')).toBe('1280,680');
-    const [x0, y0, x1, y1] = url.searchParams.get('bbox').split(',').map(Number);
-    expect((x1 - x0) / (y1 - y0)).toBeCloseTo(640 / 340, 2);
+    expect(map.stationPhoto).toMatchObject({
+      photo: ref.photo, url: 'https://files.test/station-maps/manatee_2026_rgb/27.44000,-82.46000.jpg', center: { lat: 27.44, lng: -82.46 }, attributionText: 'Photo © Manatee County 2026 (3-inch)',
+    });
     expect(await stations()).toEqual([]);
   });
 
   test('no plan is shown when the switch is off, the home ever had a station, or the visit moved to another home', async () => {
     expect((await mapped({ nextStationNumberByProgram: { termite: 1, rodent: 4, trapping: 1 } })).stationPlan).toBeNull();
-    expect((await mapped({ image: { ...image, center: { lat: 27.5, lng: -82.46 } } })).stationPlan).toBeNull();
+    expect((await mapped({ image: { ...image, center: { lat: 27.4402, lng: -82.46 } } })).stationPlan).toBeNull();
     delete process.env.GATE_STATION_AI_PLACEMENT;
     expect((await mapped()).stationPlan).toBeNull();
+  });
+
+  test('a later visit shows the saved stations on the photo they were placed on', async () => {
+    const [near, far] = [spot(0.3, { lat: 27.44001, photo: undefined }), spot(0.6)];
+    const map = await mapped({ stations: [{ id: 'a', program: 'rodent', geometryImage: near }, { id: 'b', program: 'rodent', geometryImage: far }, { id: 'c', program: 'termite', geometryImage: spot(0.5) }] });
+    expect(map.stationPlan).toBeNull();
+    expect(map.stationPhoto.photo).toBe(ref.photo);
+    expect(Object.keys(map.stationPhoto.pins)).toEqual(['a', 'b']);
+    expect(map.stationPhoto.pins.b.cx).toBe(0.6);
+    expect(map.stationPhoto.pins.a.cy).toBeLessThan(0.5);
   });
 
   test('the technician\'s arrangement replaces the plan and keeps its photo', async () => {
@@ -104,10 +115,14 @@ postgres('the planned stations of an install visit (live Postgres)', () => {
   });
 });
 
-test('a customer map shows the county photo only when the stations were placed on it', () => {
+test('a customer map shows our photo only when the stations were placed on it', async () => {
   const satelliteMap = { available: true, live: { url: 'live.png' }, attributionText: 'Google' };
-  const context = (row) => buildStationMapCurrentContext({ stationRows: [{ id: 1, program: 'rodent', station_number: 1, is_active: true, geometry_image: row }], satelliteMap, imageContext: image, program: 'rodent' });
-  expect(context(spot(0.4))).toMatchObject({ available: true, attributionText: 'Photo © Manatee County 2026 (3-inch)' });
-  expect(context(spot(0.4)).image.url).toMatch(/^https:\/\/.*mymanatee/);
-  expect(context(spot(0.4, { photo: undefined }))).toMatchObject({ image: { url: 'live.png' }, attributionText: 'Google' });
+  const context = async (shape) => {
+    const stationRows = [{ id: 1, program: 'rodent', station_number: 1, is_active: true, geometry_image: shape }];
+    return buildStationMapCurrentContext({ stationRows, satelliteMap, imageContext: image, photos: await photosByProgram(stationRows), program: 'rodent' });
+  };
+  expect(await context(spot(0.4))).toMatchObject({ available: true, image: { url: 'https://files.test/station-maps/manatee_2026_rgb/27.44000,-82.46000.jpg' }, attributionText: 'Photo © Manatee County 2026 (3-inch)' });
+  for (const photo of [undefined, '../other/27.44000,-82.46000']) {
+    expect(await context(spot(0.4, { photo }))).toMatchObject({ image: { url: 'live.png' }, attributionText: 'Google' });
+  }
 });

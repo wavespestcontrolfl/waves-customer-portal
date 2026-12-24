@@ -186,7 +186,7 @@ describe('an install visit whose stations AI planned', () => {
   test('the map is open, nothing holds the visit, and finishing it sends every planned station as new', async () => {
     const view = await mount([planOf(spots(0.3, 0.6))]);
     await screen.findByTestId('map');
-    expect(screen.getByRole('status').textContent).toBe('2 planned. Finishing the visit records them as installed. Drag any that are off.');
+    expect(screen.getByRole('status').textContent).toBe('2 planned. Finishing the visit records them as installed.');
     expect(screen.queryByRole('button', { name: 'Save map' })).toBeNull();
     expect(view.checks.gate).toMatchObject({ generate: '', complete: '' });
     expect(view.checks.map.image.url).toBe('county.jpg');

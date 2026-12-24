@@ -714,16 +714,11 @@ function stationRowsOnVisitDay(stationRows, serviceDate, visitCompletedAt = null
   });
 }
 
-// The picture under a customer's station map: the live one, or the county photo when AI placed the stations on it
-// (station-plan.js countyMapPhoto), so each pin stays where it was planned.
-function mapPicture(satelliteMap, rows, imageContext) {
-  const { url, width = 640, height = 340 } = satelliteMap.live;
-  const shapes = rows.map((row) => {
-    try { return typeof row.geometry_image === 'string' ? JSON.parse(row.geometry_image) : row.geometry_image; } catch { return null; }
-  });
-  const county = require('./station-plan').countyMapPhoto(shapes, { ...imageContext, width, height });
-  return { image: { url: county?.url || url, width, height }, attributionText: county?.attributionText || satelliteMap.attributionText || '' };
-}
+// The picture under a customer's station map: the live one, or the photo AI placed the stations on (station-map-photo.js).
+const mapPicture = (satelliteMap, photo) => {
+  const { url, width, height } = photo || satelliteMap.live;
+  return { image: { url, width: width || 640, height: height || 340 }, attributionText: (photo || satelliteMap).attributionText || '' };
+};
 
 /**
  * Customer-report context for the station map. Pure given its inputs —
@@ -741,6 +736,8 @@ function buildStationMapReportContext({
   stationRows = [],
   checkRows = [],
   satelliteMap = null,
+  // station-map-photo.js photosByProgram: pins and picture then share that photo's frame.
+  photos = {},
   imageContext = {},
   typedTypes = [],
   serviceDate = null,
@@ -808,7 +805,7 @@ function buildStationMapReportContext({
     return { available: false, reason: satelliteMap?.fallbackReason || 'satellite_unavailable', program, checkSummary: summary };
   }
 
-  const resolved = resolveZoneRowsImageDrift(visitRows, imageContext);
+  const resolved = resolveZoneRowsImageDrift(visitRows, photos[program] || imageContext);
   const pins = [];
   for (const row of resolved) {
     const shape = typeof row.geometry_image === 'string'
@@ -880,7 +877,7 @@ function buildStationMapReportContext({
         setupCountVerified: typedTrapCount == null || typedTrapCount === summary.checked,
       }
       : {}),
-    ...mapPicture(satelliteMap, resolved, imageContext),
+    ...mapPicture(satelliteMap, photos[program]),
     stations: pins,
     summary,
   };
@@ -899,6 +896,7 @@ function buildStationMapCurrentContext({
   stationRows = [],
   latestStatusByStationId = new Map(),
   satelliteMap = null,
+  photos = {},
   imageContext = {},
   program = null,
 } = {}) {
@@ -917,7 +915,7 @@ function buildStationMapCurrentContext({
     return { available: false, reason: satelliteMap?.fallbackReason || 'satellite_unavailable' };
   }
 
-  const resolved = resolveZoneRowsImageDrift(programRows, imageContext);
+  const resolved = resolveZoneRowsImageDrift(programRows, photos[program] || imageContext);
   const pins = [];
   for (const row of resolved) {
     const shape = typeof row.geometry_image === 'string'
@@ -952,7 +950,7 @@ function buildStationMapCurrentContext({
   return {
     available: true,
     program: normalizedProgram,
-    ...mapPicture(satelliteMap, resolved, imageContext),
+    ...mapPicture(satelliteMap, photos[program]),
     stations: pins,
     summary,
   };
