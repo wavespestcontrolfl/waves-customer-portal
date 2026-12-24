@@ -100,6 +100,17 @@ module.exports = {
     read: theVisit,
     expect: () => ({ date: plusDaysET(1), start: '13:00' }),
   }),
+  mark_en_route: onCustomer('mark the visit En route', {
+    gates: ['GATE_IB_EN_ROUTE'], sends: 1,
+    seed: async (cast) => {
+      const s = await booked(cast, { scheduled_date: todayET() });
+      await cast.db('notification_prefs').insert({ customer_id: s.customer.id, tech_en_route: true, sms_enabled: true }).onConflict('customer_id').merge();
+      return s;
+    },
+    input: (s) => ({ appointment_id: s.visit.id }),
+    read: (h, s) => h.db('scheduled_services').where({ id: s.visit.id }).first('status', 'track_state'),
+    expect: () => ({ status: 'en_route', track_state: 'en_route' }),
+  }),
   reprice_future_visits: onCustomer('make the pest visits $159 from now on', {
     gates: ['GATE_IB_REPRICE_VISITS'],
     seed: (cast) => booked(cast),
