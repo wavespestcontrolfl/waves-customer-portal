@@ -163,6 +163,8 @@ const GENERIC_PAIR_FAMILIES = [
   // Lawn only: tree and shrub drenches are measured by trunk or height, and tree-shrub-neonic-ledger.js counts those.
   samePairFamily('imidacloprid_2f', 'Merit 2F + LESCO Bandit 2F + Quali-Pro Imidacloprid 2F on lawns', { cap: 25.6 / 43.56, unit: 'fl_oz', capSummary: '1.6 pt/A a year', turfOnly: true }, ['101563-60', '432-1312', '53883-514'], '(?:merit|bandit|imidacloprid)\\s*2\\s*f'),
   samePairFamily('myclobutanil_20ew', 'Gravex + Eagle 20EW + Quali-Pro Myclobutanil', { cap: 13.8, unit: 'fl_oz', capSummary: '13.8 fl oz/1,000 sq ft a year' }, ['91234-283', '62719-463', '53883-431'], 'gravex|eagle\\s*20\\s*ew|myclobutanil\\s*20\\s*ew'),
+  // Both labels: 1.125 lb of fluazifop per acre a year from any product, 72 fl oz of either.
+  samePairFamily('fluazifop', 'Fusilade II + Vendra II', { cap: 72 / 43.56, unit: 'fl_oz', capSummary: '72 fl oz/A a year' }, ['100-1084', '91234-309'], 'fusilade|vendra'),
 ];
 
 // Caps in oz of product per 1,000 sq ft in 365 days. Celsius label: "7.4 oz (210 g) of product per acre (0.17 oz or 4.8 g of product

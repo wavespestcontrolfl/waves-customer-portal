@@ -1,15 +1,16 @@
 /**
- * Eight generics that were only a second name on a brand's row get their own row (owner 2026-12-23: "fill in other missing
+ * Nine generics that were only a second name on a brand's row get their own row (owner 2026-12-23: "fill in other missing
  * gaps, make srue to add pciture, data etc"). Each has its own EPA number, active in Florida, read on 2026-12-23 with its EPA
- * label, safety sheet and sellers' pages. Kept out: Savitri (no seller has stock), Fungi-Phite (no Florida registration)
- * and Vendra II (its label has no St. Augustine direction, while the lawn card offers it in the bermuda mix: the owner decides).
+ * label, safety sheet and sellers' pages. Kept out: Savitri (no seller has stock) and Fungi-Phite (no Florida
+ * registration). Vendra II is for landscape beds only (owner 2026-12-24): the St. Augustine bermuda mix is Syngenta's Florida paper for
+ * Fusilade II alone, so Vendra comes off the list of products that can stand in for it.
  *
  * New rows stay internal: not public, not on the bid list, not approved for reports. A product the office already added is left
  * alone. Some brand rows carry the generic's price; they keep it here, because a brand's price can feed a customer's quote.
  * down() is a no-op: these rows are admin-editable, and audit_log holds what was written.
  */
 const TAG = 'migration:20261224142700';
-const READ_AT = '2026-12-23T00:00:00.000Z';
+const READ_AT = '2026-12-23T12:00:00.000Z';
 const READ_BY = 'label-check-2026-12-23';
 const EPA = 'https://www3.epa.gov/pesticides/chem_search/ppls/';
 const IMT = 'https://www.intermountainturf.com/products/';
@@ -61,9 +62,9 @@ const PRODUCTS = [
       name: 'Defiance IGR', category: 'igr', active_ingredient: 'Pyriproxyfen 11.23% (0.86 lb/gal)', epa_reg_number: '91234-58', manufacturer: 'Atticus, LLC',
       signal_word: 'Caution', moa_group: 'Group 7C', irac_group: '7C', formulation: 'EC', mixing_order_category: 'ec_ew',
       container_size: '1 qt', unit_size_oz: 32, inventory_unit: 'fl_oz', default_rate: '0.06-0.08', default_unit: 'fl_oz/gal', service_lines: ['tree_shrub'], application_method: 'foliar_spray',
-      use_site_rates: [site('ornamental_whitefly', 'Shrub & tree whiteflies (foliar)', 'tree_shrub', 'per_gallon', [0.06, 0.08], 'EPA 91234-58: 6-8 fl oz/100 gal, both sides of the leaves. Max 2 sprays in 6 months.')],
+      use_site_rates: [site('ornamental_whitefly', 'Shrub & tree whiteflies (foliar)', 'tree_shrub', 'per_gallon', [0.06, 0.08], 'EPA 91234-58: 6-8 fl oz/100 gal, which covers 20,000 sq ft. Second spray 14-28 d later. Max 2 in 6 months.')],
       target_pests: ['Whiteflies'],
-      mixing_instructions: 'Mix 6 to 8 fl oz per 100 gallons (0.06 to 0.08 fl oz per gallon) and cover both sides of the leaves.',
+      mixing_instructions: 'Mix 6 to 8 fl oz per 100 gallons (0.06 to 0.08 fl oz per gallon); 100 gallons cover 20,000 sq ft. Cover both sides of the leaves. Spray again 14 to 28 days later if needed.',
       burn_or_site_warning: 'Not on poinsettia after the bracts form. Salvia, ghost plant, Boston fern, schefflera, gardenia and coral bells can be injured.',
       ppe_text: 'Coveralls or long sleeves/pants, chem-resistant gloves+footwear, socks. Overhead: headgear. Mix/load/clean: apron.',
       service_report_summary: 'An insect growth regulator that keeps young whiteflies from becoming adults.',
@@ -78,13 +79,13 @@ const PRODUCTS = [
     row: {
       name: 'LESCO Bandit 2F', category: 'insecticide', active_ingredient: 'Imidacloprid 21.4%', epa_reg_number: '432-1312', manufacturer: 'Bayer Environmental Science, for LESCO',
       signal_word: 'Caution', moa_group: 'Group 4A', irac_group: '4A', formulation: 'flowable', mixing_order_category: 'liquid_flowable_sc',
-      container_size: '1 gal', unit_size_oz: 128, inventory_unit: 'fl_oz', rate_unit: 'fl_oz', service_lines: ['pest', 'lawn'],
+      container_size: '1 gal', unit_size_oz: 128, inventory_unit: 'fl_oz', rate_unit: 'fl_oz', service_lines: ['lawn', 'tree_shrub'],
       default_rate_per_1000: 0.46, min_label_rate_per_1000: 0.46, max_label_rate_per_1000: 0.587, max_annual_per_1000: 0.587,
       use_site_rates: [
         site('turf_grubs', 'Lawn grubs & billbugs (2+ gal/1k)', 'lawn', 'per_1000', [0.46, 0.587], 'EPA 432-1312: water in within 24 h; no mowing first. Max 1.6 pt/ac (0.587 fl oz/1k) a year.', { carrierGalPer1000: 2 }),
         site('turf_mole_crickets', 'Lawn mole crickets, chinch bug suppression', 'lawn', 'per_1000', [0.587, 0.587], 'EPA 432-1312: 1.6 pt/ac, which is the whole year\'s limit. Water in within 24 h; no mowing first.', { carrierGalPer1000: 2 }),
-        site('tree_drench', 'Tree soil drench (in DBH)', 'tree_shrub', 'per_dbh_in', [0.1, 0.2], 'EPA 432-1312: 0.1 to 0.2 fl oz per inch of trunk; 0.2 for armored scales. Max 1.6 pt/ac a year, lawn and shrubs together.'),
-        site('shrub_drench', 'Shrub soil drench (ft height)', 'tree_shrub', 'per_shrub_ft', [0.1, 0.2], 'EPA 432-1312: 0.1 to 0.2 fl oz per foot of height; 0.2 for armored scales. Max 1.6 pt/ac a year, lawn and shrubs together.'),
+        site('tree_drench', 'Tree soil drench (in DBH)', 'tree_shrub', 'per_dbh_in', [0.1, 0.2], 'EPA 432-1312: 0.1 to 0.2 fl oz per inch of trunk. Max 1.6 pt/ac a year, lawn and shrubs together.'),
+        site('shrub_drench', 'Shrub soil drench (ft height)', 'tree_shrub', 'per_shrub_ft', [0.1, 0.2], 'EPA 432-1312: 0.1 to 0.2 fl oz per foot of height. Max 1.6 pt/ac a year, lawn and shrubs together.'),
       ],
       // Mole crickets and chinch bugs take the higher rate, so they are on their own line above and never open with the grub rate.
       target_pests: ['White grubs', 'Billbugs', 'Aphids', 'Whiteflies', 'Mealybugs', 'Soft scales'],
@@ -157,7 +158,7 @@ const PRODUCTS = [
       mixing_instructions: 'Spider mites: 4 fl oz per 100 gallons (0.04 per gallon). Leafminers, thrips, aphids and whiteflies: 8 fl oz per 100 gallons (0.08 per gallon). Always 8 to 16 fl oz per acre a spray, 7 or more days apart, 256 fl oz per acre a year. Cover both sides of the leaves.',
       burn_or_site_warning: 'Label: agricultural and commercial use only, on landscape plants (as Avid). Not on ferns or Shasta daisies.',
       pollinator_precautions: 'Highly toxic to bees. Do not apply, or let it drift, onto blooming plants bees are visiting.',
-      ppe_text: 'Coveralls over clothes, chem-resistant gloves+footwear, socks, eyewear. Overhead: headgear. Mix/load/clean: apron.',
+      ppe_text: 'Coveralls, laminate/butyl 14 mil gloves, chem-resist. footwear, socks, eyewear. Overhead: headgear. Mix/clean: apron.',
       service_report_summary: 'A miticide and insecticide sprayed on the leaves of shrubs and trees where mites and leafminers feed.',
       label_url: `${EPA}053883-00371-20251008.pdf`, sds_url: 'https://docs.diypestcontrol.com/SPEC/SDS-2/Abamectin_0.15_EC_SDS.pdf',
       label_source_note: 'Same active and strength as Avid (abamectin 0.15 lb/gal), with the same "agricultural/commercial use" line on both labels. Moved from EPA 66222-210, which sellers may still show. No spraying above 15 mph.',
@@ -191,6 +192,24 @@ const PRODUCTS = [
       { vendorCode: 3, price: 140.24, quantity: '1 gal', oz: 128, url: 'https://www.solutionsstores.com/myclobutnil-20ew', sku: 'QUAL3' },
       { vendorCode: 8, price: 147.46, quantity: '1 gal', oz: 128, url: `${IMT}myclobutanil-20ew-t-o-fungicide-gallon-128-oz`, sku: 'myclobutanil201' },
     ],
+  },
+  {
+    brand: { name: 'Fusilade II Post Emergent Liquid Herbicide', epa: '100-1084' }, cap: 'fluazifop', standIn: false,
+    names: ['Atticus Vendra II', 'Vendra II'],
+    row: {
+      name: 'Vendra II Herbicide', category: 'herbicide', active_ingredient: 'Fluazifop-P-butyl 24.5%', epa_reg_number: '91234-309', manufacturer: 'Atticus, LLC',
+      signal_word: 'Caution', moa_group: 'Group 1', hrac_group: '1', formulation: 'EC', mixing_order_category: 'ec_ew',
+      container_size: '1 qt', unit_size_oz: 32, inventory_unit: 'fl_oz', service_lines: ['tree_shrub'], application_method: 'spot_treatment', max_annual_per_1000: 1.65,
+      use_site_rates: [site('ornamental_beds', 'Landscape beds, grassy weeds (2 gal/1k)', 'tree_shrub', 'per_1000', [0.4, 0.55, 0.45], 'EPA 91234-309: 16-24 fl oz/ac; torpedograss takes 24 (0.55/1k). 14+ d apart, max 3 a year. Beds only.', { carrierGalPer1000: 2 })],
+      target_pests: ['Crabgrass', 'Goosegrass', 'Bermudagrass', 'Torpedograss', 'Sandbur', 'Guineagrass'],
+      mixing_instructions: 'Landscape beds: 0.4 to 0.55 fl oz per 1,000 sq ft in 2 gallons of water, with 0.32 fl oz of nonionic surfactant per gallon (0.25%). Never use crop oil on ornamentals.',
+      burn_or_site_warning: 'Landscape beds only, never a lawn: the label has no St. Augustine use. It can injure some ornamentals, so check the label\'s plant list first.',
+      ppe_text: `${SHIRT}, laminate, nitrile or Viton 14 mil gloves. Mixing: apron.`, service_report_summary: 'A herbicide that controls grassy weeds in landscape beds.',
+      post_application_watering: watering({ mode: 'hold', source: 'owner', hold_hours: 24, label_minimum: { hold_hours: 1 }, label_note: `Label: "rainfast in one hour." ${OWNER_24H}` }),
+      label_url: `${EPA}091234-00309-20250324.pdf`, sds_url: 'https://atticusllc.com/wp-content/uploads/2023/04/Vendra-II-SDS_20251105.pdf',
+      label_source_note: 'Same active and strength as Fusilade II (fluazifop-P-butyl, 2 lb/gal). The EPA copy calls it A382.02. Its only lawn uses are zoysia and fescue. All fluazifop together: 1.125 lb per acre a year.',
+    },
+    prices: [{ vendorCode: 4, price: 84.98, quantity: '1 qt', oz: 32, url: 'https://www.domyown.com/vendra-ii-herbicide-p-27212.html' }],
   },
   {
     brand: { name: 'Contrac Blox', epa: '12455-79' },
@@ -261,8 +280,10 @@ async function moveSecondNames(knex, product, { brand, alsoOn = [], names }) {
 }
 
 // The Price Match list knows these generics by their second names: point it at the new product. Whether to buy one (buy_ok) stays as it is.
-async function linkApprovedPairs(knex, product, names) {
-  await knex('approved_product_generics').whereIn('generic_name', names).whereNull('generic_product_id').update({ generic_product_id: product.id, updated_at: knex.fn.now() });
+// One that cannot do the brand's own job here (standIn: false) stops being an approved swap for it.
+async function linkApprovedPairs(knex, product, names, standIn = true) {
+  await knex('approved_product_generics').whereIn('generic_name', names).whereNull('generic_product_id')
+    .update({ generic_product_id: product.id, updated_at: knex.fn.now(), ...(!standIn && { active: false }) });
 }
 
 // The columns the Inventory price form writes. Only shipping a seller states as free is stored. `checked` is the day an account
@@ -294,7 +315,7 @@ exports.up = async function up(knex) {
     if (!product) continue;
     await shareLimits(knex, product, entry);
     await moveSecondNames(knex, product, entry);
-    await linkApprovedPairs(knex, product, entry.names);
+    await linkApprovedPairs(knex, product, entry.names, entry.standIn);
     await addPrices(knex, product, entry.prices);
   }
   // Navigator got its own row in 20261224110000; its pair was never linked to it.

@@ -8,6 +8,7 @@ jest.setTimeout(30000);
   const migration = require('../models/migrations/20261224142700_generics_own_rows');
   const { validateRule, rulesForTargets } = require('../services/service-report/lawn-watering-rule');
   const { calculateProductMix, resolveProductUseSites } = require('../services/product-use-rates');
+  const { etDateString } = require('../utils/datetime-et');
   const { PRODUCTS } = migration;
   const VENDORS = { SiteOne: 1, Amazon: 2, 'Solutions Pest & Lawn': 3, DoMyOwn: 4, 'Chemical Warehouse': 6, 'Intermountain Turf': 8, 'DIY Pest Control': 13 };
   const BRANDS = PRODUCTS.flatMap(({ brand, alsoOn = [] }) => [brand, ...alsoOn.map((name) => ({ name }))]);
@@ -51,6 +52,7 @@ jest.setTimeout(30000);
     ['Quali-Pro Prodiamine 4L', 'Solutions Pest & Lawn', 196],
     ['Quali-Pro Abamectin 0.15 EC', 'Intermountain Turf', 66.94],
     ['Quali-Pro Myclobutanil 20EW T&O', 'Solutions Pest & Lawn', 140.24],
+    ['Vendra II Herbicide', 'DoMyOwn', 84.98],
     ['JT Eaton Bait Block 2G', 'SiteOne', 95.19],
   ])('%s is added, internal only, best price at %s', (name, vendor, price) => rolledBack(async (trx) => {
     await migration.up(trx);
@@ -66,7 +68,7 @@ jest.setTimeout(30000);
     const saved = await trx('vendor_pricing as vp').join('vendors as v', 'v.id', 'vp.vendor_id').where({ product_id: row.id }).select('vp.*', 'v.code');
     expect(saved.map((p) => [p.code, Number(p.price), p.vendor_product_url]).sort()).toEqual(listed.map((p) => [p.vendorCode, p.price, p.url]).sort());
     // The day the seller's page was read, never the day this ran.
-    for (const p of saved) expect(p.last_checked_at.toISOString().slice(0, 10)).toBe(listed.find((l) => l.vendorCode === p.code).checked || '2026-12-23');
+    for (const p of saved) expect(etDateString(p.last_checked_at)).toBe(listed.find((l) => l.vendorCode === p.code).checked || '2026-12-23');
     for (const p of saved) expect(p.shipping_cost).toBe(listed.find((l) => l.vendorCode === p.code).free ? '0.00' : null);
     // Its names, and no one else's, now land on it.
     const aliases = await trx('product_aliases').where({ product_id: row.id }).pluck('alias_name');
@@ -104,7 +106,9 @@ jest.setTimeout(30000);
     }
     expect(after.filter((pair) => pair.generic_name === 'Navigator SC').map((pair) => pair.linked)).toEqual(['Navigator SC']);
     const rest = (rows) => rows.map(({ generic_product_id: _id, linked: _linked, updated_at: _at, ...pair }) => pair);
-    expect(rest(after)).toEqual(rest(before));
+    // Vendra II is for beds only, so it is no longer a swap for Fusilade II.
+    expect(before.filter((pair) => pair.generic_name === 'Atticus Vendra II').map((pair) => pair.active)).toEqual([true]);
+    expect(rest(after)).toEqual(rest(before).map((pair) => (pair.generic_name === 'Atticus Vendra II' ? { ...pair, active: false } : pair)));
     const others = (rows) => rows.filter((pair) => ![...NAMES, 'Navigator SC'].includes(pair.generic_name)).map((pair) => pair.linked);
     expect(others(after)).toEqual(others(before));
   }));
@@ -135,6 +139,12 @@ jest.setTimeout(30000);
     expect(mix('LESCO Bandit 2F', { serviceLine: 'tree_shrub', siteKey: 'tree_drench', dbhIn: 10 })).toMatchObject({ amount: 1 });
     expect(mix('LESCO Bandit 2F', { serviceLine: 'tree_shrub', siteKey: 'shrub_drench', shrubHeightFt: 4 })).toMatchObject({ amount: 0.4 });
     expect(resolveProductUseSites({ ...PRODUCTS.find((entry) => entry.row.name === 'Quali-Pro Abamectin 0.15 EC').row, label_verified_at: '2026-12-23' }, { serviceLine: 'tree_shrub' }).sites).toEqual([]);
+    // Vendra II: a bed amount. A lawn visit gets no amount of its own, only the bed rate marked as not for that visit, and a warning.
+    const vendra = { ...PRODUCTS.find((entry) => entry.row.name === 'Vendra II Herbicide').row, label_verified_at: '2026-12-23' };
+    expect(mix('Vendra II Herbicide', { serviceLine: 'tree_shrub', siteKey: 'ornamental_beds', sqft: 2000 })).toMatchObject({ amount: 0.9, unit: 'fl oz' });
+    expect(resolveProductUseSites(vendra, { serviceLine: 'lawn' }).sites.map((s) => [s.site, s.matchesServiceLine])).toEqual([['ornamental_beds', false]]);
+    expect(mix('Vendra II Herbicide', { serviceLine: 'lawn', sqft: 2000 }).warnings.join(' ')).toMatch(/never a lawn[\s\S]*outside this visit's lawn service line/);
+    expect(vendra.default_rate_per_1000).toBeUndefined();
     expect(mix('Defiance IGR', { serviceLine: 'tree_shrub', gallons: 10 })).toMatchObject({ amount: 0.6, unit: 'fl oz' });
     expect(mix('Quali-Pro Prodiamine 4L', { serviceLine: 'lawn', sqft: 5000 })).toMatchObject({ amount: 2.5 });
     expect(mix('Quali-Pro Myclobutanil 20EW T&O', { serviceLine: 'lawn', siteKey: 'turf_disease', sqft: 1000 })).toMatchObject({ amount: 1.2 });

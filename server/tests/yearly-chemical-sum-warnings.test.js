@@ -390,6 +390,7 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     ['Acelepryn Insecticide', '100-1489', 'Acelepryn Xtra', '100-1680', 0.46, 'fl_oz', 0.92],
     ['Gravex 20 EW', '91234-283', 'Quali-Pro Myclobutanil 20EW T&O', '53883-431', 7, 'fl_oz'],
     ['Eagle 20EW Fungicide', '62719-463', 'Quali-Pro Myclobutanil 20EW T&O', '53883-431', 7, 'fl_oz'],
+    ['Fusilade II Post Emergent Liquid Herbicide', '100-1084', 'Vendra II Herbicide', '91234-309', 0.9, 'fl_oz'],
     ['Dismiss 64 oz', '101563-284', 'Sulfentrazone 4SC Select', '89442-36', 0.18, 'fl_oz'],
     ['Merit 2F', '101563-60', 'LESCO Bandit 2F', '432-1312', 0.42, 'fl_oz'],
     ['LESCO Bandit 2F', '432-1312', 'Merit 2F', '101563-60', 0.42, 'fl_oz'],
