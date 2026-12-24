@@ -151,9 +151,8 @@ export default function PropertyServiceAreas({ serviceId, serviceLine, customerI
   const shownKeys = activeKey ? [activeKey] : Object.keys(AREA_LABELS);
   const savedArea = activeKey ? data.areas[activeKey] : null;
   const effectiveVisitArea = visitArea ?? (savedArea?.reviewedAt ? savedArea.sqft : '');
-  // A lawn visit treats the whole lawn, so the completion screen never asks for
-  // the area treated (owner 2026-12-24): the card returns only when no lawn area
-  // is known, or when an older draft carries a typed area (so it can be cleared).
+  // A lawn visit treats the whole lawn, so it never asks for the area treated (owner 2026-12-24). The card returns only
+  // when no lawn area is known, or when an older draft carries a typed area (so it can be cleared).
   const isLawnVisit = serviceLine === 'lawn';
   const wholeLawnKnown = isLawnVisit && Number(knownLawnArea(savedArea)) > 0;
   if (wholeLawnKnown && visitArea == null) return null;

@@ -2125,7 +2125,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   // And how many photos are held (or being read), and whether an analysis result is on screen.
   const [progress, setProgress] = useState({ photos: 0, photosReady: false, missingPhotoLabel: '', assessed: false, canConfirm: false });
   // Photos are optional on a one-time lawn service (owner 2026-12-24); one that is added is still confirmed.
-  const photosSkipped = typed && ![assessmentId, progress.assessed, progress.photos].some(Boolean);
+  const photosSkipped = [typed, !assessmentId, !progress.assessed, !progress.photos].every(Boolean);
   // An assessment lookup, analysis or confirm in flight (the photo step reports ready = false meanwhile).
   // A confirmed assessment the report would reject (made for the visit's
   // former property) does not count until the tech analyzes again.
