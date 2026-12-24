@@ -32,7 +32,13 @@ const { isPolicyRefusal } = require('./intelligence-bar/outcomes');
 // dashboard).
 const KINDS = new Set(['missing_capability', 'blocked']);
 const BLOCKED_KIND = 'blocked';
-const LOOP_EXHAUSTED_CODE = 'tool_loop_exhausted';
+// A question that ended with no answer (turn-limits.js `ending`), by what ended it.
+const NO_ANSWER_ENDINGS = {
+  tool_loop_exhausted: ['The bar used all its steps and could not finish the request', 'Tool loop exhausted'],
+  answer_time_limit: ['The bar hit its 60 second limit before it had an answer', 'Time limit reached'],
+  same_step_failed: ['The bar stopped because the same step failed twice', 'Same step failed twice'],
+  empty_reply: ['The AI sent back an empty reply twice', 'Empty reply twice'],
+};
 const CODE_RE = /^[a-z][a-z0-9_]{1,47}$/;
 // Refusal codes that become a gap row: the bar lacks a capability, could not
 // establish who or what the ask is about, or must be sent to another workflow.
@@ -108,7 +114,6 @@ const REFUSAL_NOTES = {
   customer_scope_required: 'the tool needs a customer scope the request did not give',
   requires_existing_owner_workflow: 'this belongs in an existing owner workflow',
   [OTHER_SCREEN_CODE]: 'the tool sends the operator to another screen or says the bar cannot do this',
-  [LOOP_EXHAUSTED_CODE]: 'the tool loop ran out of steps',
 };
 // The owner's triage lifecycle (migration CHECK). Closed statuses stay out of
 // the default list; a recurrence reopens `fixed` (and rings the bell again).
@@ -233,7 +238,7 @@ function prepareGapRow({ source, kind, summary, attempted, closestTool, domain, 
     summary: cleanSummary,
     attempted: cleanText(attempted),
     closest_tool: tool,
-    fingerprint: fingerprintFor({ source: src, kind, summary: cleanSummary, tool: code === LOOP_EXHAUSTED_CODE ? '' : tool, code: blockedCode }),
+    fingerprint: fingerprintFor({ source: src, kind, summary: cleanSummary, tool: NO_ANSWER_ENDINGS[code] ? '' : tool, code: blockedCode }),
   };
 }
 
@@ -526,18 +531,17 @@ function nestedGapCodes(result) {
 // Fixed text only: the tool name and code, never the tool's input or message.
 function blockedSignal({ source, tool, code, lastTool }) {
   const note = REFUSAL_NOTES[code] || 'the tool declined this case';
-  const exhausted = code === LOOP_EXHAUSTED_CODE;
+  const [ended, how] = NO_ANSWER_ENDINGS[code] || [];
   return {
     source,
     kind: BLOCKED_KIND,
     code,
-    closestTool: exhausted ? lastTool : tool,
-    domain: exhausted ? null : policy[tool]?.domain,
-    summary: exhausted
-      ? 'The bar used all its steps and could not finish the request'
-      : `The request ended on a refusal from ${tool} (${code}): ${note}`,
-    attempted: exhausted
-      ? `Tool loop exhausted${lastTool ? `; last tool ${lastTool}` : ''}. No request text is kept`
+    closestTool: ended ? lastTool : tool,
+    domain: ended ? null : policy[tool]?.domain,
+    summary: ended
+      || `The request ended on a refusal from ${tool} (${code}): ${note}`,
+    attempted: ended
+      ? `${how}${lastTool ? `; last tool ${lastTool}` : ''}. No request text is kept`
       : `Refusal code ${code} from ${tool}. No request text is kept`,
   };
 }
@@ -675,17 +679,16 @@ function createGapCollector({ source, isRegisteredTool = () => false, recordBloc
 
   // Signals for a request that stopped without doing what was asked, whatever
   // the reply said.
-  //  - Out of steps AND no final answer (the model still wanted a tool in the
-  //    tool-less round): one tool_loop_exhausted row, replacing any other.
+  //  - No final answer: one row for what ended it (NO_ANSWER_ENDINGS), replacing any other.
   //    With a final answer the request finished, even on its last step.
   //  - Otherwise each recordable refusal in the last tool round whose own tool
   //    did not write in that round (an unrelated refusal in a parallel round is
   //    kept): a blocked row on tool + code. A capability_unimplemented refusal
   //    is always the missing_capability row instead (capabilitySignal), so the
   //    reply's wording never changes its kind or fingerprint.
-  function blockedSignals({ stepLimitReached, noReply }) {
+  function blockedSignals({ ending }) {
     if (!recordBlocked) return [];
-    if (stepLimitReached === true && noReply === true) return [blockedSignal({ source, code: LOOP_EXHAUSTED_CODE, lastTool })];
+    if (NO_ANSWER_ENDINGS[ending]) return [blockedSignal({ source, code: ending, lastTool })];
     const signals = [];
     for (const { tool, code, nested } of tail.refusals.values()) {
       if (!nested && tail.wroteTools.has(tool)) continue;
@@ -716,16 +719,16 @@ function createGapCollector({ source, isRegisteredTool = () => false, recordBloc
 
   // The rows flush() saved, as writeGapRows returns them ([] when nothing was written, the kill switch is off or the
   // write failed).
-  async function flush({ reply, ask, stepLimitReached, noReply } = {}) {
+  async function flush({ reply, ask, ending } = {}) {
     try {
       if (!gapReportsEnabled()) return [];
       const declined = DECLINE_RE.test(String(reply || ''));
-      const blocked = blockedSignals({ stepLimitReached, noReply });
-      // Out of steps is ONE record: when the exhaustion row is written, a prose
+      const blocked = blockedSignals({ ending });
+      // No answer is ONE record: when its row is written, a prose
       // decline in the same reply would add a second row with its own
       // fingerprint. The tech bar writes no exhaustion row, so its prose
       // record stays (pre-push P1s).
-      const exhaustionRecorded = blocked.some((signal) => signal.code === LOOP_EXHAUSTED_CODE);
+      const exhaustionRecorded = blocked.some((signal) => NO_ANSWER_ENDINGS[signal.code]);
       const signals = [...blocked, ...(declined && !exhaustionRecorded ? declinedSignals({ reply, ask }) : [])];
       return signals.length ? await writeGapRows(signals) : [];
     } catch (err) {

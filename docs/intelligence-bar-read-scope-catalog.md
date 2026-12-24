@@ -109,6 +109,9 @@ old list).
   `get_truck_trips`) are `broad`: unavailable inside a customer-scoped task, open
   otherwise.
 
+- `get_customer_history` (`customer-history-tools.js`, `record`): one customer's calls, texts, emails, visits, bills and
+  estimates in date order up to today; with `contact_details`, every email address and phone number their calls and
+  emails give, with a short quote of each. No full transcript.
 - `get_customer_invoices` and `get_invoice_detail` (`billing-reader-tools.js`,
   W9) are `record` reads and admin-only (technicians get no billing reads; the
   action registry refuses them for any technician and the route lists them only

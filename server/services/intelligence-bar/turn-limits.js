@@ -100,11 +100,14 @@ function create({ maxRounds, startedAt, now = Date.now }) {
     repeated: `I stopped because the same step failed twice: ${repeatedLabel}.`,
   }[reason] || 'The AI sent back an empty reply twice. Ask again.');
 
+  /** For the gap list (agent-gap-reports.js): what ended a question that got no answer, or null. Buttons on screen are one. */
+  const ending = choices => (answered || choices?.length ? null : ({ steps: 'tool_loop_exhausted', time: 'answer_time_limit', repeated: 'same_step_failed' }[reason] || 'empty_reply'));
+
   /** The text when the model gave none. Buttons it had offered stay, under a plain question (the route never shows
    *  buttons beside a card or a saved change). */
   const closing = ({ choices, ...left }) => (choices?.length && !left.cards && !left.saved ? 'Which one do you want?' : `${why()} ${whatWasDone(left)}`);
 
-  return { mayStart, turn, noteReply, noteCall, closing, get stepLimitReached() { return stepLimitReached; }, get noReply() { return !answered; } };
+  return { mayStart, turn, noteReply, noteCall, closing, get stepLimitReached() { return stepLimitReached; }, get noReply() { return !answered; }, ending };
 }
 
 module.exports = { create, TIME_LIMIT_MS, WRAP_UP_AT_MS };

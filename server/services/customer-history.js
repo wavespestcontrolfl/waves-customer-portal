@@ -156,7 +156,7 @@ function money(value) {
 function eventSource(config) {
   return {
     ...config,
-    async load({ db, customerId, readBefore, searchTerms, position, limit }) {
+    async load({ db, customerId, readBefore, searchTerms, position, limit, visitsThrough }) {
       const query = config.query(db, customerId, readBefore)
         .select(config.columns)
         .select(db.raw(`${config.eventAt} AS event_at`))
@@ -166,6 +166,7 @@ function eventSource(config) {
         .select(db.raw(`CASE WHEN (${config.eventAt}) IS NULL THEN NULL ELSE floor(extract(epoch FROM (${config.eventAt})) * 1000000)::text END AS event_sort_us`))
         .select(db.raw(`${config.eventKey} AS event_key`));
       applySearch(query, config.search, searchTerms);
+      if (visitsThrough && config.key === 'scheduled') query.where(config.eventAt, '<=', visitsThrough);
       applyKeyset(query, config.eventAt, config.eventKey, position);
       return query.orderByRaw(`(${config.eventAt}) DESC NULLS LAST, (${config.eventKey}) COLLATE "C" DESC`).limit(limit + 1);
     },
@@ -195,6 +196,16 @@ function lifecycleSource({ key, table, alias, type, lifecycle, title, descriptio
     }),
   });
 }
+
+// Read only when a caller names it (the Intelligence Bar): the profile has its own email tab.
+const EMAIL_SOURCE = eventSource({
+  key: 'email', type: 'email', eventAt: 'e.received_at', eventKey: "'email:' || e.id::text",
+  columns: ['e.id as email_id', 'e.subject', 'e.snippet', 'e.from_address'],
+  query: (knex, customerId, readBefore) => knex('emails as e').where('e.customer_id', customerId).where('e.received_at', '<=', readBefore)
+    .whereRaw("NOT coalesce(e.label_ids, '[]'::jsonb) @> '[\"DRAFT\"]'::jsonb"),
+  search: "concat_ws(' ', e.subject, coalesce(nullif(e.body_text, ''), e.snippet))",
+  map: row => ({ id: row.event_key, type: 'email', title: `Email from ${row.from_address}: ${row.subject || 'no subject'}`, description: row.snippet || '', date: row.event_at, metadata: { emailId: row.email_id } }),
+});
 
 function buildTimelineSources(db) {
   const sources = [
@@ -318,8 +329,13 @@ function compareEvents(a, b) {
   return leftKey === rightKey ? 0 : (leftKey > rightKey ? -1 : 1);
 }
 
-async function listCustomerTimeline(db, customerId, query = {}) {
-  const sources = buildTimelineSources(db);
+/**
+ * `only`: read just these source keys, whatever `type` says. Without it, every source the profile shows.
+ * `visitsThrough` (YYYY-MM-DD): leave out visits booked after that day, which on a plan can fill the whole first page.
+ */
+async function listCustomerTimeline(db, customerId, query = {}, { only = null, visitsThrough = null } = {}) {
+  const shown = buildTimelineSources(db);
+  const sources = only ? [...shown, EMAIL_SOURCE].filter(source => only.includes(source.key)) : shown;
   const sourceKeys = new Set(sources.map(source => source.key));
   const optionalSourceKeys = new Set(sources.filter(source => source.optionalLabel).map(source => source.key));
   const parsed = parseTimelineRequest(query, customerId, sourceKeys, optionalSourceKeys);
@@ -331,7 +347,7 @@ async function listCustomerTimeline(db, customerId, query = {}) {
   const sourceResults = await Promise.all(selected.map(async (source) => {
     if (cursorMissing.has(source.key)) return { rows: [], missing: source.optionalLabel, missingKey: source.key };
     try {
-      const rows = await source.load({ db, customerId, readBefore, searchTerms, position: positions[source.key], limit: parsed.limit });
+      const rows = await source.load({ db, customerId, readBefore, searchTerms, position: positions[source.key], limit: parsed.limit, visitsThrough });
       return { rows: rows.map(row => ({ ...row, source })), missing: null, missingKey: null };
     } catch (error) {
       if (!source.optionalLabel) throw error;
