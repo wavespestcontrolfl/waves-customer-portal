@@ -151,6 +151,7 @@ async function buildPlan(input) {
   return {
     preview: true,
     tool: 'refund_payment',
+    notifies_customer: true,
     customer_id: input.customer_id,
     customer_name: [customer?.first_name, customer?.last_name].filter(Boolean).join(' ') || customer?.company_name || null,
     payment_id: payment.id,
@@ -216,7 +217,6 @@ function cardLines(preview) {
     billing(preview.is_full
       ? 'This refunds everything left on the payment. The invoice it paid is marked refunded, account credit used on it goes back to the customer, and any annual prepay it paid for ends.'
       : `${preview.left_after} stays collected on this payment.`),
-    { kind: 'comms', text: 'The customer is emailed a refund notice if they have an email on file.' },
     billing('A refund cannot be undone.'),
   ];
 }

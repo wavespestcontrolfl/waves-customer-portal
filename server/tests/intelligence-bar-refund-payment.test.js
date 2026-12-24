@@ -94,9 +94,13 @@ describe('the card', () => {
     const text = cardLines(card).map((l) => l.text).join('\n');
     expect(text).toMatch(/Refund \$100\.00 to Robin Sample/);
     expect(text).toMatch(/card ending 4242/);
-    expect(text).toMatch(/emailed a refund notice/);
     expect(text).toMatch(/cannot be undone/);
-    expect(JSON.stringify(buildContract({ toolName: 'refund_payment', params: { customer_id: CUST }, preview: card }))).toMatch(/Refund \$100\.00 to Robin Sample/);
+    const contract = buildContract({ toolName: 'refund_payment', params: { customer_id: CUST }, preview: card });
+    expect(contract).toMatchObject({ notifies_customer: true, irreversible: true });
+    expect(contract.effects).toEqual(expect.arrayContaining([
+      { kind: 'billing', label: 'Refund $100.00 to Robin Sample' },
+      { kind: 'comms', label: 'The customer is emailed a refund notice if they have an email on file' },
+    ]));
     expect(mockRefund).not.toHaveBeenCalled();
     expect(mockAudit).not.toHaveBeenCalled();
   });

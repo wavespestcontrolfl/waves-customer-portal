@@ -355,12 +355,13 @@ const OWN_CARD_LINES = {
   // The old and new slot, the technician, each overlap, the later plan visits, and the text with its words or
   // "No text to the customer".
   quick_move: (p) => (p?.quick_move === true ? require('./quick-move-tools').cardLines(p) : []),
-  // Who gets the money, how much, what stays collected and the refund email.
+  // Who gets the money, how much and what stays collected (the refund email is in PREVIEW_CONTACT_LABELS).
   refund_payment: (p) => require('./refund-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.
 const PREVIEW_CONTACT_LABELS = {
+  refund_payment: 'The customer is emailed a refund notice if they have an email on file',
   accept_estimate: 'Customer will be emailed (see the Message lines)',
   // The first visit's booking confirmation, unless the card says no texts (its own comms lines say which).
   book_plan_visits: 'Customer will get the first visit\'s booking confirmation (see the Message lines)',
