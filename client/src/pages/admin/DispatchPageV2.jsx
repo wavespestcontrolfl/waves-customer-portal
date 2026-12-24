@@ -2918,7 +2918,7 @@ export default function DispatchPageV2({
         isAdmin={isAdminRole}
         onClose={closeCustomerMessages}
       />
-      <StopBriefSheet visit={brief?.visit} dayServices={brief?.dayServices || services} onOpenDetails={setDetailService} onClose={() => setBrief(null)} />
+      <StopBriefSheet dayServices={services} {...brief} onOpenDetails={setDetailService} onClose={() => setBrief(null)} />
       <StopMenu staffId={fastCompleteOperatorId}
         service={stopMenuService}
         dayActions={phoneStopActions({ compactDay, services, date, stopMenuService, technicians, office: isAdminRole,
