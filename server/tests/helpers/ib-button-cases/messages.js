@@ -6,6 +6,15 @@ const { asked } = require('../ib-button-outside');
 
 const writable = (cast, over) => person(cast, 'Message', { pipeline_stage: 'active_customer', ...over });
 const outbound = async (h, s) => (await h.db('messaging_audit_log').where({ customer_id: s.customer.id })).length;
+/** A customer who can be emailed a document; whatever documents they end up with go at the end. */
+async function reader(cast) {
+  const s = await person(cast, 'Document', { email: `document.${uuid().slice(0, 8)}@example.test`, address_line1: '1 Sample Court', city: 'Venice', state: 'FL', zip: '34285' });
+  cast.onRetire(async (db) => {
+    await db('customer_contract_events').where({ customer_id: s.customer.id }).del();
+    await db('customer_contracts').where({ customer_id: s.customer.id }).del();
+  });
+  return s;
+}
 // Twilio or Gmail took it; delivery is a later fact.
 const SENT = 'provider_accepted';
 const OFFICE = () => require('../../../config/twilio-numbers').getOutboundNumber();
@@ -46,14 +55,10 @@ module.exports = {
   send_contract: onCustomer('send the pest service agreement again', {
     gates: ['GATE_IB_SEND_CONTRACT'], emails: 1,
     seed: async (cast) => {
-      const s = await person(cast, 'Document', { email: `document.${uuid().slice(0, 8)}@example.test` });
+      const s = await reader(cast);
       s.doc = { id: uuid(), customer_id: s.customer.id, contract_type: 'document_template', title: 'Residential Pest Service Agreement', status: 'draft',
         recipient_name: 'Document Buttonfixture', recipient_email: s.customer.email, share_token_hash: uuid(), requires_signature_snapshot: true };
       await cast.db('customer_contracts').insert(s.doc);
-      cast.onRetire(async (db) => {
-        await db('customer_contract_events').where({ contract_id: s.doc.id }).del();
-        await db('customer_contracts').where({ id: s.doc.id }).del();
-      });
       return s;
     },
     input: (s) => ({ customer_id: s.customer.id, contract_id: s.doc.id, action: 'send' }),
@@ -63,6 +68,13 @@ module.exports = {
       return { status: doc.status, newLink: doc.share_token_hash !== s.doc.share_token_hash, emailed: emailed.length };
     },
     expect: () => ({ status: 'sent', newLink: true, emailed: 1 }),
+  }),
+  new_contract: onCustomer('send a pest agreement for quarterly pest control starting January 5, 2027', {
+    gates: ['GATE_IB_NEW_CONTRACT'], emails: 1, seed: reader,
+    input: (s) => ({ customer_id: s.customer.id, document: 'service_agreement.residential_pest', blanks: [{ name: 'service.name', value: 'Quarterly Pest Control' }, { name: 'agreement.start_date', value: '2027-01-05' }] }),
+    read: async (h, s) => (await h.db('customer_contracts').where({ customer_id: s.customer.id }).select('status', 'document_template_key', 'recipient_email', 'contract_text_snapshot'))
+      .map(({ contract_text_snapshot: words, ...doc }) => ({ ...doc, filledIn: words.includes('Quarterly Pest Control') && !words.includes('{{') })),
+    expect: (s) => [{ status: 'sent', document_template_key: 'service_agreement.residential_pest', recipient_email: s.customer.email, filledIn: true }],
   }),
   place_call: onCustomer('call them', {
     gates: ['GATE_IB_PLACE_CALL'], env: { ADAM_PHONE: '+12025550142' }, seed: callable, input: (s) => ({ customer_id: s.customer.id }),
