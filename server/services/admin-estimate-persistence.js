@@ -3330,6 +3330,34 @@ async function detectUnlinkedMemberAddress(database, body = {}) {
   }
 }
 
+// The lead's sent, viewed, declined or expired estimate can give way to a new one, once staff say
+// so: the first save is refused with its id, and the save that names that id archives it in the
+// same transaction. Never one that is accepted, waiting to send, being sent, a commercial proposal,
+// part of a multi-property group or tied to a move: those keep the plain refusal.
+const REPLACEABLE_LEAD_ESTIMATE_STATUSES = ['sent', 'viewed', 'declined', 'expired'];
+
+function leadEstimateReplaceable(row) {
+  return REPLACEABLE_LEAD_ESTIMATE_STATUSES.includes(row.status)
+    && !row.price_locked_at
+    && !row.estimate_group_id
+    && !linkedDraftCarriesProposal(row)
+    && !parseStoredEstimateData(row.estimate_data)?.move;
+}
+
+async function replaceLeadEstimate(trx, existing, replaceEstimateId) {
+  const replaceable = leadEstimateReplaceable(existing);
+  if (replaceable && replaceEstimateId && String(existing.id) === String(replaceEstimateId)) {
+    await require('./estimate-archive').archiveEstimate(existing, { conn: trx });
+    return;
+  }
+  const err = errorWithStatus('Lead is already linked to an active estimate. Archive or delete the existing estimate before creating a new one.', 409);
+  if (replaceable) {
+    err.code = 'LEAD_ESTIMATE_REPLACEABLE';
+    err.metadata = { estimateId: existing.id, status: existing.status };
+  }
+  throw err;
+}
+
 async function createOrReuseAdminEstimate({
   database = db,
   body,
@@ -3343,6 +3371,7 @@ async function createOrReuseAdminEstimate({
   requireLivePricing = false,
   moveAllowed = false,
   waiveSetupFeeAllowed, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
+  replaceEstimateId,
 }) {
   // Moving PR B1: a new-home estimate's id is fixed before pricing so its
   // move stamp can name it (an admin's builder draft id, else a fresh one).
@@ -3591,10 +3620,7 @@ async function createOrReuseAdminEstimate({
         }
 
         if (existingEstimate && !existingEstimate.archived_at) {
-          throw errorWithStatus(
-            'Lead is already linked to an active estimate. Archive or delete the existing estimate before creating a new one.',
-            409,
-          );
+          await replaceLeadEstimate(trx, existingEstimate, replaceEstimateId);
         }
 
         canReplaceLinkedEstimate = true;
