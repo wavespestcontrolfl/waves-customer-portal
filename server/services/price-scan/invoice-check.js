@@ -139,14 +139,11 @@ const canOrder = (row) => !isUnavailable(row) && (row.available_quantity == null
   && !isUnavailable({ availability: mapAvailability(row.availability) })
   && !/by[\s_-]*request|not[\s_-]*stocked|removed/i.test(row.availability || '');
 
-function isCurrent(row, newest) {
-  if (!row.vendor_sku) return true;
-  const { price, stock } = newest.get(itemOf(row)) || { price: amountOf(row), stock: row }; // approved between the two reads
-  return price === amountOf(row) && canOrder(stock);
-}
+// The newest saved price and stock of the row's item number; the row's own without a number, or when approved between the two reads.
+const newestOf = (row, newest) => (row.vendor_sku && newest.get(itemOf(row))) || { price: amountOf(row), stock: row };
 
-// Prices we could buy at today.
-async function loadPrices(conn, now, { maxAgeDays = PRICE_MAX_AGE_DAYS } = {}) {
+// Prices we could buy at today. `withSoldOut`: also what is sold out, marked so as of the day its stock was checked.
+async function loadPrices(conn, now, { maxAgeDays = PRICE_MAX_AGE_DAYS, withSoldOut = false } = {}) {
   const newest = await loadNewestByItem(conn);
   const rows = (await eligibleVendorPricing(conn('vendor_pricing'), now)
     .join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
@@ -155,7 +152,10 @@ async function loadPrices(conn, now, { maxAgeDays = PRICE_MAX_AGE_DAYS } = {}) {
     .whereRaw('vendors.active IS NOT FALSE')
     .select('vendor_pricing.*', 'vendors.name as vendor_name')
     .select(conn.raw(`${READ_AT_SQL} as price_read_at`)))
-    .filter((row) => canOrder(row) && isCurrent(row, newest));
+    .filter((row) => newestOf(row, newest).price === amountOf(row))
+    .map((row) => [row, [row, newestOf(row, newest).stock].find((state) => !canOrder(state))])
+    .filter(([, soldOut]) => withSoldOut || !soldOut)
+    .map(([row, soldOut]) => (soldOut ? { ...row, availability_status: 'out_of_stock', price_read_at: soldOut.last_checked_at || row.price_read_at } : row));
   const byProduct = new Map();
   for (const row of rows) byProduct.set(row.product_id, [...(byProduct.get(row.product_id) || []), row]);
   return byProduct;

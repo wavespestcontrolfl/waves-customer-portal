@@ -16,7 +16,6 @@ const { SOURCE } = require('./keep-prices');
 const { newestByItem } = require('./price-watch');
 const { isUnavailable } = require('./compare');
 
-const KEPT_MAX_AGE_DAYS = 45; // the check gets round to every product in about four weeks
 const LISTED_FOR_DAYS = 730; // a price list row this old still names the listing a newer SiteOne reading is of
 const MAX_MATCHES = 8;
 const SAME_START = 12; // letters two names of one listing share
@@ -24,28 +23,37 @@ const plain = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g
 const etDay = (value) => (value instanceof Date ? value.toISOString() : String(value)).slice(0, 10); // a DATE column
 const cents = (value) => Math.round(value * 100) / 100;
 
-// The products a typed name, EPA number or SiteOne item number can mean, the closest name first.
-async function matchProducts(conn, products, q) {
+// The products a typed name, EPA number or SiteOne item number can mean, the closest name first. A product also goes by its
+// saved other names and by the name its approval as a generic has.
+async function matchProducts({ products, aliasRows }, q, { conn }) {
   const wanted = plain(q);
-  const coded = new Set(await conn('vendor_pricing').join('vendors', 'vendors.id', 'vendor_pricing.vendor_id')
-    .whereRaw("LOWER(vendors.name) = 'siteone'").where('vendor_pricing.is_active', true).where('vendor_pricing.vendor_sku', q).pluck('product_id'));
-  const isCode = (product) => product.epa_reg_number === q || coded.has(product.id);
+  const [codes, generics] = await Promise.all([
+    conn('vendor_pricing').join('vendors', 'vendors.id', 'vendor_pricing.vendor_id').whereRaw("LOWER(vendors.name) = 'siteone'")
+      .where('vendor_pricing.is_active', true).where('vendor_pricing.vendor_sku', q).pluck('product_id'),
+    loadGenerics(conn),
+  ]);
+  const coded = new Set(codes);
+  const other = (product) => [...aliasRows.filter((row) => row.id === product.id).map((row) => row.alias_name),
+    ...generics.filter((g) => g.active && g.generic_product_id === product.id).map((g) => g.generic_name)];
   const words = wanted.split(' ');
   const isNamed = (name) => words.every((word) => name.split(' ').some((part) => part.startsWith(word)));
   const closeness = (product) => {
-    const name = plain(product.name);
-    if (isCode(product) || name === wanted) return 0;
+    if (product.epa_reg_number === q || coded.has(product.id)) return 0;
+    const [name, ...others] = [product.name, ...other(product)].map(plain);
+    const fits = wanted ? [name, ...others].filter(isNamed) : [];
+    if (fits.includes(wanted)) return 0;
+    if (!fits.length) return null;
     return name.startsWith(wanted) ? 1 : 2;
   };
-  return products.filter((product) => isCode(product) || (wanted && isNamed(plain(product.name))))
-    .sort((a, b) => closeness(a) - closeness(b) || a.name.localeCompare(b.name))
-    .map((product) => ({ product, exact: closeness(product) === 0 }));
+  return products.map((product) => ({ product, close: closeness(product) })).filter((hit) => hit.close != null)
+    .sort((a, b) => a.close - b.close || a.product.name.localeCompare(b.product.name))
+    .map(({ product, close }) => ({ product, exact: close === 0 }));
 }
 
 // The prices the weekly check kept, in the shape of price list rows.
 async function loadKept(conn, now) {
   const rows = await conn('price_snapshots').join('vendors', 'vendors.id', 'price_snapshots.vendor_id')
-    .where('price_snapshots.source_type', SOURCE).where('price_snapshots.captured_at', '>=', addETDays(now, -KEPT_MAX_AGE_DAYS))
+    .where('price_snapshots.source_type', SOURCE).where('price_snapshots.captured_at', '>=', addETDays(now, -PRICE_MAX_AGE_DAYS))
     .whereRaw('vendors.active IS NOT FALSE').select('price_snapshots.*', 'vendors.name as vendor_name');
   return rows.map(({ shipping_estimate: delivery, source_url: url, captured_at: readAt, ...row }) => ({
     ...row, vendor_product_url: url, price_read_at: readAt, kept: { ...row.metadata, delivery: delivery ?? row.metadata?.guess ?? null },
@@ -58,28 +66,31 @@ const isSameSize = (a, b) => a > 0 && b > 0 && Math.abs(a - b) <= b * 0.02;
 // and begin like the row's own link, or name its product when the row has no link.
 function isSameItem(row, { title, uom }, lookup) {
   const [ounces, link] = [ouncesIn(title), listingKey(row.vendor_product_url)];
+  if (ounces == null) return Boolean(link) && link === itemKey(title) && (!uom || uom === 'EA'); // sold by the piece: only the very same listing
   return isSameSize(ounces, quantityToOz(row.quantity)) && isOneContainer({ title, uom, ounces })
     && (link ? link.slice(0, SAME_START) === itemKey(title).slice(0, SAME_START) : productOf(title, lookup)?.id === row.product_id);
 }
 
-// SiteOne's price as we last read it signed in, when that is newer than the saved one. One it no longer sells to us is left out.
+// SiteOne's price as we last read it signed in, when that is newer than the saved one. One it no longer sells to us is sold out.
 function withReading(row, reading, lookup) {
   if (!reading || reading.read_on <= etDateString(new Date(row.price_read_at))) return row;
-  if (reading.status === 'not_sold') return null; // taken down: read without a name
+  const readAt = new Date(`${reading.read_on}T17:00:00Z`);
+  const soldOut = { ...row, availability_status: 'out_of_stock', price_read_at: readAt };
+  if (reading.status === 'not_sold') return soldOut; // taken down: read without a name
   if (!isSameItem(row, reading, lookup)) return row;
-  if (reading.status === 'by_request') return null;
+  if (reading.status === 'by_request') return soldOut;
   if (reading.status !== 'priced') return row;
-  const sticker = { price: Number(reading.price), price_amount: Number(reading.price), price_read_at: new Date(`${reading.read_on}T17:00:00Z`) };
+  const sticker = { price: Number(reading.price), price_amount: Number(reading.price), price_read_at: readAt };
   return { ...row, ...sticker, normalized_unit_price: null, price_per_oz: null, landed_unit_price: null, landed_cost: null, tax_rate: null };
 }
 
-async function loadAllPrices(conn, now) {
-  const [saved, kept, readings, catalog, listingKeys] = await Promise.all([
-    loadPrices(conn, now, { maxAgeDays: LISTED_FOR_DAYS }), loadKept(conn, now), newestByItem(conn, 'account', etDateString(now)), loadMatchCatalog(conn), loadListingKeys(conn, now),
+async function loadAllPrices(catalog, { conn, now }) {
+  const [saved, kept, readings, listingKeys] = await Promise.all([
+    loadPrices(conn, now, { maxAgeDays: LISTED_FOR_DAYS, withSoldOut: true }), loadKept(conn, now), newestByItem(conn, 'account', etDateString(now)), loadListingKeys(conn, now),
   ]);
   const lookup = { catalog, listingKeys, byId: new Map(catalog.products.map((product) => [product.id, product])) };
   const readingOf = (row) => (String(row.vendor_name).toLowerCase() === 'siteone' ? readings.get(String(row.vendor_sku || '').trim()) : null);
-  const isRecent = (row) => row && new Date(row.price_read_at) >= addETDays(now, -PRICE_MAX_AGE_DAYS);
+  const isRecent = (row) => new Date(row.price_read_at) >= addETDays(now, -PRICE_MAX_AGE_DAYS);
   const prices = new Map([...saved].map(([id, rows]) => [id, rows.map((row) => withReading(row, readingOf(row), lookup)).filter(isRecent)]));
   for (const row of kept) prices.set(row.product_id, [...(prices.get(row.product_id) || []), row]);
   return prices;
@@ -149,9 +160,10 @@ function paidFor({ name, title, uom, latest }) {
   return { name, title, ...latest, perOz: ounces > 0 && isOneContainer({ title, uom, ounces }) ? latest.price / ounces : null };
 }
 
-async function pricesFor(product, { conn, now, products, scoreVendorRows }) {
+async function pricesFor(product, catalog, { conn, now, scoreVendorRows }) {
+  const { products } = catalog;
   const score = scoreVendorRows || require('../../routes/admin-inventory').scoreVendorRows;
-  const [prices, generics, { items }] = await Promise.all([loadAllPrices(conn, now), loadGenerics(conn), loadItems({ conn, now, scoreVendorRows })]);
+  const [prices, generics, { items }] = await Promise.all([loadAllPrices(catalog, { conn, now }), loadGenerics(conn), loadItems({ conn, now, scoreVendorRows })]);
   const byId = new Map(products.map((p) => [p.id, p]));
   const roots = [product, ...brandsOf(product, generics, byId)];
   const advice = new Map();
@@ -174,14 +186,14 @@ async function pricesFor(product, { conn, now, products, scoreVendorRows }) {
 
 /** One product's prices, or the products the words could mean when that is not one. `id` picks one of them. */
 async function findPrices({ q = '', id = null }, { conn = dbModule, now = new Date(), scoreVendorRows } = {}) {
-  const products = await conn('products_catalog').where({ active: true }).select('id', 'name', 'epa_reg_number', 'container_size', 'unit_size_oz');
-  const hits = id ? [] : await matchProducts(conn, products, String(q).trim());
+  const catalog = await loadMatchCatalog(conn);
+  const hits = id ? [] : await matchProducts(catalog, String(q).trim(), { conn });
   const exact = hits.filter((hit) => hit.exact);
   const [only] = [exact, hits].filter((list) => list.length === 1).map((list) => list[0].product);
-  const picked = id ? products.find((product) => product.id === id) : only;
+  const picked = id ? catalog.products.find((product) => product.id === id) : only;
   return {
     matches: hits.filter((hit) => hit.product !== picked).slice(0, MAX_MATCHES).map(({ product }) => ({ id: product.id, name: product.name })),
-    result: picked ? await pricesFor(picked, { conn, now, products, scoreVendorRows }) : null,
+    result: picked ? await pricesFor(picked, catalog, { conn, now, scoreVendorRows }) : null,
   };
 }
 

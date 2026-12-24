@@ -27,16 +27,18 @@ function rowOf(product, candidate, now) {
 
 // The delivery cost is part of the offer: the same price with another one, or with one that was a guess before, is news.
 const deliveryOf = (row) => (row.shipping_estimate == null ? 'unknown' : Number(row.shipping_estimate));
-const sameOffer = (row) => [row.product_id, row.vendor_id, Number(row.price), row.quantity, row.source_url, row.availability_status, deliveryOf(row)].join('|');
+const listingOf = (row) => [row.product_id, row.vendor_id, row.quantity, row.source_url].join('|');
+const sameOffer = (row) => [listingOf(row), Number(row.price), row.availability_status, deliveryOf(row)].join('|');
 
 /** Saves a run's proven prices. Monday's check run again on Tuesday adds only what changed. Never throws: returns how many. */
 async function keepPrices(results, { conn = dbModule, now = new Date() } = {}) {
   try {
     const rows = (results || []).flatMap(({ product, scan }) => (scan?.verified || []).map((c) => rowOf(product, c, now))).filter(Boolean);
     if (!rows.length) return 0;
-    const recent = await conn('price_snapshots').where({ source_type: SOURCE }).where('captured_at', '>', addETDays(now, -2))
+    const recent = await conn('price_snapshots').where({ source_type: SOURCE }).where('captured_at', '>', addETDays(now, -2)).orderBy('captured_at')
       .select('product_id', 'vendor_id', 'price', 'quantity', 'source_url', 'availability_status', 'shipping_estimate');
-    const known = new Set(recent.map(sameOffer));
+    // Against the last state of each listing only: back in stock, or back to an earlier price, is news again.
+    const known = new Set([...new Map(recent.map((row) => [listingOf(row), row])).values()].map(sameOffer));
     const fresh = [...new Map(rows.map((row) => [sameOffer(row), row])).values()].filter((row) => !known.has(sameOffer(row)));
     if (fresh.length) await conn('price_snapshots').insert(fresh);
     return fresh.filter((row) => !isUnavailable(row)).length;

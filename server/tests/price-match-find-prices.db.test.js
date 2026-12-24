@@ -72,6 +72,24 @@ describeDb('finding a better price', () => {
     expect(await find({ q: 'nothing like it' })).toEqual({ matches: [], result: null });
   });
 
+  test('found by a saved other name and by the name its approval has', async () => {
+    await knex('products_catalog').where({ id: ids.other }).update({ name: 'Brindle IGR' });
+    await knex('product_aliases').insert({ product_id: ids.other, alias_name: 'Old Brindle Mix' });
+    await knex('approved_product_generics').insert({ product_name: 'Zorvex SC Plus', product_id: ids.plus, generic_name: 'Maker Brindle 0.86 EC', generic_product_id: ids.other, approved_on: '2026-12-02' });
+    expect((await find({ q: 'maker brindle' })).result.product.name).toBe('Brindle IGR');
+    expect((await find({ q: 'old brindle mix' })).result.product.name).toBe('Brindle IGR');
+  });
+
+  test('a listing sold by the piece takes a later reading of that very listing only', async () => {
+    const piece = { vendor_sku: '70003', quantity: '25 count', vendor_product_url: 'https://www.siteone.com/en/70003-zorvex-refill-sachets-25-ct/p/3' };
+    await price(ids.plus, ids.siteone, 40, piece);
+    const read = (title, day) => saveReadings(new Map([['70003', { status: 'by_request', title, uom: 'EA' }]]), { conn: knex, now: new Date(`2026-12-${day}T15:00:00Z`) });
+    await read('Zorvex Refill Sachets 50 ct.', 26);
+    expect((await find({ q: 'Zorvex SC Plus' })).result.offers.map((o) => o.price)).toEqual([40]);
+    await read('Zorvex Refill Sachets 25 ct.', 27);
+    expect((await find({ q: 'Zorvex SC Plus' })).result.offers).toEqual([]);
+  });
+
   test('a generic we may not buy yet is shown and never the best; one that was taken back is not shown', async () => {
     await knex('approved_product_generics').where({ generic_name: 'Quillmark SC' }).update({ buy_ok: false });
     const found = await find({ q: 'Zorvex SC' });
@@ -164,6 +182,17 @@ describeDb('finding a better price', () => {
     expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([60, 86, 99]);
   });
 
+  test('a listing found sold out by any source later ends the price the weekly check kept', async () => {
+    await knex('vendor_pricing').where({ product_id: ids.generic }).del();
+    await keep(ids.brand, ids.siteone, 97);
+    await keep(ids.brand, ids.store, 60);
+    await knex('price_snapshots').update({ captured_at: new Date('2026-12-22T12:00:00Z') });
+    expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([60, 97]);
+    await saveReadings(new Map([['70001', { status: 'missing' }]]), { conn: knex, now: new Date('2026-12-24T15:00:00Z') });
+    await price(ids.brand, ids.store, 60, { availability_status: 'out_of_stock', last_checked_at: new Date('2026-12-24T12:00:00Z') });
+    expect((await find({ q: 'Zorvex SC' })).result.offers).toEqual([]);
+  });
+
   test('a reading from weeks ago still replaces an older price, and takes down every copy of the listing', async () => {
     const url = 'https://www.siteone.com/en/70002-quillmark-sc-78-oz/p/2';
     await knex('vendor_pricing').whereIn('product_id', [ids.brand, ids.generic]).del();
@@ -216,7 +245,7 @@ describeDb('finding a better price', () => {
     await price(ids.brand, ids.store, 10, { last_checked_at: new Date('2026-07-01T12:00:00Z') });
     await price(ids.brand, ids.market, 11, { availability_status: 'out_of_stock' });
     await keep(ids.brand, ids.siteone, 99);
-    await knex('price_snapshots').insert({ product_id: ids.brand, vendor_id: ids.store, price: 12, quantity: '78 oz', source_type: 'weekly_price_check', captured_at: new Date('2026-10-01T12:00:00Z') });
+    await knex('price_snapshots').insert({ product_id: ids.brand, vendor_id: ids.store, price: 12, quantity: '78 oz', source_type: 'weekly_price_check', captured_at: new Date('2026-09-01T12:00:00Z') });
     expect((await find({ q: 'Zorvex SC' })).result.offers.map((o) => o.price)).toEqual([86, 99]);
   });
 });
