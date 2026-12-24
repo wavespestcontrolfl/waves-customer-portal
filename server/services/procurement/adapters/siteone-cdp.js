@@ -19,9 +19,11 @@
  *     { externalOrderNumber, amountCents, evidence, dryRun }
  *     One SiteOne order for all lines ({ vendorSku, quantity } = one line). A
  *     refusal over one item carries err.vendorSku. beforeSubmit(cents, what).
- *   quoteOrder({ lines, beforeSubmit }) → { totalCents, inStock, evidence }
+ *   quoteOrder({ lines, beforeSubmit }) → { totalCents, inStock, short, evidence }
  *     The same walk up to the review page. It can never click Place order,
- *     whatever the dry-run setting says: only place() sets run.buy.
+ *     whatever the dry-run setting says: only place() sets run.buy. `short`: the
+ *     item numbers SiteOne does not show enough of at the branch. They are still
+ *     priced and bought (owner 2026-12-24); "Available by Request" never is.
  *   RefusedError (err.refuse) = parked, nothing submitted.
  *   err.runLevel = Chrome not reachable / not signed in: the claim is released.
  *   err.ambiguous = Place order was clicked and the outcome is unknown. The
@@ -112,6 +114,10 @@ const SELECTORS = Object.freeze({
   brandItemNumber: 'div.brand-itemnumber',
   formBrandItemNumber: 'form#addToCartForm input[name="brandItemNumber"]',
   formStoreId: 'form#addToCartForm input[name="storeId"]',
+  // Walked live 12-24. By request: no Add button, and the branch has to source it. Nearby: Add works, the form names the
+  // branch that has it, and SiteOne says the login's own branch will confirm the pickup date.
+  byRequest: '.stock-section-notavail',
+  nearbyNote: '.availability-additional-message',
   uomRow: '.multipleUomItem',
   uomSelected: '.multipleUomItem.selected-uom-item',
   pdpQty: 'input#pdpAddtoCartInput',
@@ -131,6 +137,8 @@ const SELECTORS = Object.freeze({
   // Okta box); the only marker is a shown header node reading exactly "Sign In".
   signInMarker: 'header span, header a, header button',
   continueCheckout: 'button.js-continue-checkout-button',
+  // Walked live 12-24: with a line only a nearby branch has, Checkout first opens "Potential Order Delay".
+  acceptDelay: '#colorbox.nearby-continue a.accept-delay',
   orderTypeForm: 'form#siteOneOrderTypeForm',
   pickupLocation: '.step-body-form.page-choosePickupDeliveryMethodPage',
   checkoutStoreId: 'input#storeId',
@@ -592,6 +600,18 @@ async function readUom(page, evidence) {
   if (!/^\d+(?:\.0+)?$/.test(mult) || Number(mult) !== 1) throw new RefusedError('uom_mismatch', `SiteOne product's selected unit of measure has multiplier ${mult || 'unreadable'} (expected 1: Each / Bag)`, evidence);
 }
 
+async function refuseByRequest(run, line) {
+  const notes = await Promise.all((await shownAll(run.page, SELECTORS.byRequest)).map(textOf));
+  if (notes.some((note) => /available by request/i.test(note))) throw new RefusedError('by_request', `SiteOne sells item ${line.sku} by request only`, run.evidence);
+}
+
+// Not on the shelf at our branch: the page may name the branch that has it, but only while the login still shops at ours and
+// SiteOne says it can be added here. The pickup branch itself is proven in the cart, at checkout and on the review.
+async function orderableHere(run) {
+  const notes = await Promise.all((await shownAll(run.page, SELECTORS.nearbyNote)).map(textOf));
+  return notes.some((note) => /unavailable at your branch but can be found nearby/i.test(normalizeText(note))) && (await branchNow(run)) === run.storeId;
+}
+
 async function checkProduct(run, { sku: vendorSku }) {
   const { page, storeId, evidence } = run;
   const shownCode = await shownAll(page, SELECTORS.brandItemNumber);
@@ -603,7 +623,7 @@ async function checkProduct(run, { sku: vendorSku }) {
   if (shownSku !== vendorSku || formSku !== vendorSku) throw new RefusedError('sku_mismatch', `SiteOne product page item number (${shownSku || '?'} / ${formSku || '?'}) is not ${vendorSku}`, evidence);
   const formStore = String(await (await oneAttached(page, SELECTORS.formStoreId, 'storeId fields', evidence)).inputValue().catch(() => '')).trim();
   evidence.productStoreId = formStore;
-  if (formStore !== storeId) throw new RefusedError('store_mismatch', `SiteOne product page store ${formStore || '?'} is not the approved store ${storeId}`, evidence);
+  if (formStore !== storeId && !(await orderableHere(run))) throw new RefusedError('store_mismatch', `SiteOne product page store ${formStore || '?'} is not the approved store ${storeId}`, evidence);
   await readUom(page, evidence);
 }
 
@@ -644,11 +664,10 @@ async function verifyOwnRows(run) {
 async function addLine(run, line) {
   try {
     await openProduct(run, line);
+    await refuseByRequest(run, line);
     await checkProduct(run, line);
     await addToCart(run, line);
     await verifyOwnRows(run);
-    const short = run.lines.find((own) => own.added && own.stock < own.qty); // an earlier line too: its count was just read again
-    if (short) throw Object.assign(new RefusedError('not_available', `SiteOne has ${short.stock} of item ${short.sku} at this branch, ${short.qty} wanted`, run.evidence), { vendorSku: short.sku });
   } catch (err) {
     if (err.refuse && !err.vendorSku) err.vendorSku = line.sku;
     throw err;
@@ -688,6 +707,14 @@ function checkPriceJump({ priceOnFileMicros, quantity, evidence }, totalCents, w
   throw new RefusedError('price_jump', `SiteOne's ${what} shows ${dollars(seenUnitCents)} a package (total with tax over ${quantity}), more than ${PRICE_JUMP_LIMIT_PERCENT}% above the ${onFile} on file. The robot placed no order; check the SiteOne account before ordering by hand.`, evidence, totalCents);
 }
 
+// Waiting for a nearby branch's stock is allowed, and the cart named the product before Buy (owner 2026-12-24). Pressed once.
+async function acceptDelay({ page, evidence }) {
+  const links = evidence.delayAccepted ? [] : await shownAll(page, SELECTORS.acceptDelay);
+  if (links.length !== 1) return;
+  evidence.delayAccepted = true;
+  await links[0].click();
+}
+
 async function verifyCartAndGate(run) {
   const { page, evidence } = run;
   await verifyPickupTile(run);
@@ -695,7 +722,7 @@ async function verifyCartAndGate(run) {
   await run.gate(evidence.cartTotalCents, 'cart total');
   const go = await oneShown(page, SELECTORS.continueCheckout, 'checkout buttons', evidence);
   await go.click();
-  const reached = await poll(page, async () => { await assertSignedIn(run); return atSiteOne(page, PATHS.checkout); }, STEP_WAIT);
+  const reached = await poll(page, async () => { await assertSignedIn(run); await acceptDelay(run); return atSiteOne(page, PATHS.checkout); }, STEP_WAIT);
   if (!reached) { assertAt(run, PATHS.checkout, 'checkout'); throw new RefusedError('page_unrecognized', 'SiteOne did not reach the checkout page', evidence); }
   await assertSignedIn(run);
   await page.waitForTimeout(run.opts.settleMs);
@@ -1050,8 +1077,12 @@ async function walk(run) {
   return clickPlaceOrder(run, bound);
 }
 
-// `inStock`: how many of the lines SiteOne shows enough of at the branch (a line without a count is not one of them).
-const walkForQuote = async (run) => ({ totalCents: (await walkToReview(run)).totalCents, inStock: run.lines.filter((line) => line.stock >= line.qty).length, evidence: run.evidence });
+// `inStock`: how many of the lines SiteOne shows enough of at the branch; `short`: the others (no count shown is one of them).
+async function walkForQuote(run) {
+  const { totalCents } = await walkToReview(run);
+  const short = run.lines.filter((line) => !(line.stock >= line.qty)).map((line) => line.sku);
+  return { totalCents, inStock: run.lines.length - short.length, short, evidence: run.evidence };
+}
 
 // ---- place() ----------------------------------------------------------------
 
