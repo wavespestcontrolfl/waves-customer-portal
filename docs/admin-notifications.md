@@ -629,7 +629,7 @@ kind off the phone. An event that reaches both roles plays the same sound for bo
 
 ### What each person picks (owner 2026-12-24)
 
-Today → More → Alert settings shows an Office lane and a Tech lane. Each alert is **Ring** (sound and banner), **List** (waits in the
+Today → More shows the alert settings, with no tap to open them: an Office lane and a Tech lane. Each alert is **Ring** (sound and banner), **List** (waits in the
 bell as read, no count) or **Off** (not shown to that person, important or not). Kinds that never ring sit under "Bell only" as groups:
 **All**, **Main** (the default: only what the bell policy allows) or **Off**. A tap saves at once. One switch at the top turns every phone
 and browser alert off for that person, on every device; the bell still fills and the picks come back with it. A technician login gets the Tech lane
