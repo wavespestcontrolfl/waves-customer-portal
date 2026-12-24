@@ -26,7 +26,7 @@ const ASKING = re(
 // manager says yes".
 const MUST_APPROVE = re(
   `${NOT_NEGATED}\\b(?:needs?|have to|has to|got to|gotta|want|get|getting|waiting)\\b${GAP(20)}\\b${APPROVER}\\b${GAP(20)}\\b${WILL_APPROVE}`,
-  `${NOT_NEGATED}\\b(?:needs?|have to|has to|got to|gotta|get|getting|waiting)\\b${GAP(20)}\\b${APPROVER}'s (?:ok|okay|go[- ]ahead|sign[- ]?off)\\b`,
+  `${NOT_NEGATED}\\b(?:needs?|have to|has to|got to|gotta|get|getting|waiting)\\b${GAP(20)}\\b${APPROVER}'s (?:ok|okay|go[- ]ahead|sign[- ]?off|approval|permission|authorization|consent)\\b`,
   `\\b(?:${APPROVER}|they|he|she)\\b${GAP(20)}${NOT_NEGATED}\\b(?:has to|have to|needs? to|must|should|got to|wants to)\\b${GAP(20)}\\b${WILL_APPROVE}`,
   `\\b(?:until|once|if|when|after|unless)\\b${GAP(15)}\\b${APPROVER}\\b${GAP(15)}\\b${WILL_APPROVE}`,
 );
@@ -75,7 +75,7 @@ const ASKED_IF_APPROVED = re(
 );
 const ANSWERED_NO = /^[^:]{0,20}:\s*(?:(?:um|uh|well|actually|oh) )*(?:no|nope|nah|not (?:yet|really))\b/i;
 // "Do you still need to get approval?" "Yes."
-const ASKED_IF_NEEDED = re(`\\b(?:needs?|(?:have|has) to)\\b${GAP(30)}\\b(?:approval|approve|permission|authoriz\\w+|okay|ask)\\b`);
+const ASKED_IF_NEEDED = re(`\\b(?:needs?|(?:have|has) to)\\b${GAP(30)}\\b(?:approval|approve|permission|authoriz\\w+)\\b|\\bask\\b${GAP(15)}\\b${APPROVER}\\b`);
 const ANSWERED_YES = /^[^:]{0,20}:\s*(?:(?:um|uh|well|actually|oh) )*(?:yes|yeah|yep|i do|correct|right)\b/i;
 const answeredNotApproved = (line, before = '') => before.trim().endsWith('?')
   && ((ANSWERED_NO.test(line) && ASKED_IF_APPROVED.test(before)) || (ANSWERED_YES.test(line) && ASKED_IF_NEEDED.test(before)));

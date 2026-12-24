@@ -107,6 +107,7 @@ describe('what still holds', () => {
     'I need my landlord to approve it first.',
     'I have to get my landlord to sign off on it.',
     'I need my landlord\u2019s okay.',
+    'I need my property manager\u2019s approval.',
     'I still haven\u2019t received approval from my landlord.',
     'I haven\u2019t asked my landlord for permission yet.',
     'My landlord\u2019s approval is pending.',
@@ -176,6 +177,8 @@ describe('what still holds', () => {
     ['Does your landlord need to approve it?', 'No, he does not need to.', false],
     ['Do you still need to get approval from your landlord?', 'Yes.', true],
     ['Do you need us to call when we are on the way?', 'Yes, please.', false],
+    ['Okay, so we need your address, okay?', 'Yes.', false],
+    ['Do you need to ask your landlord?', 'Yes.', true],
     ['Do you have to get permission?', 'No.', false],
     ['Is your landlord home today?', 'No.', false],
   ])('staff ask "%s", the renter says "%s"', (asked, answer, holds) => {
@@ -465,6 +468,11 @@ describe('processor wiring', () => {
   test('every existing-visit write names its call', () => {
     expect(count('addRenterNoteToVisit(trx, ')).toBe(3);
     expect(source.match(/\{ renterBooking: v2RenterBooking, callId: call\.id/g)).toHaveLength(3);
+  });
+  test('the office screen looks for the words the card really starts with', () => {
+    const screen = fs.readFileSync(require.resolve('../../client/src/pages/admin/TriageInboxTabV2.jsx'), 'utf8');
+    const [, start] = screen.match(/RENTER_CARD_START = "([^"]+)"/);
+    expect(renterCardExtraction('caller_not_authorized', { renterBooking: true }, renter()).meta.call_summary.startsWith(start)).toBe(true);
   });
   test('the contract is versioned', () => {
     expect(V2_DECISION_VERSIONS.indexOf('v2-1.55.0')).toBe(V2_DECISION_VERSIONS.indexOf('v2-1.54.0') + 1);
