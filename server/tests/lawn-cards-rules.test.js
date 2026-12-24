@@ -67,6 +67,9 @@ describe('the fixed checks', () => {
     ['see', { text: 'Tan patches show.' }],
     ['could_be', 'It could be dry soil, and chinch bugs are present.'],
     ['could_be', 'It could be dry soil and chinch bugs attack it.'],
+    ['could_be', 'Dry soil may explain the tan spots, and chinch bugs are feeding at the edges.'],
+    ['could_be', 'Dry soil may explain the tan spots, and chinch bugs chew the edges.'],
+    ['could_be', 'It could be dry soil — chinch bugs chew the edges.'],
     ['intro', 'The weeds will be treated on our first visit.'],
     ['intro', 'The weeds get treated on our first visit.'],
     ['intro', 'Watering every morning is best for new sod.'],
@@ -94,6 +97,8 @@ describe('the fixed checks', () => {
     ['could_be', 'Insects or a dull mower blade can look the same.'],
     ['could_be', 'Too little water or insect damage can look the same.'],
     ['could_be', 'Drought may be the cause.'],
+    ['could_be', 'It could be dry soil, insects, or a leaf fungus.'],
+    ['could_be', 'Dry soil and insects can look the same.'],
     ['could_be', 'Large patch can cause rings like these.'],
     ['could_be', 'Spots can be a leaf fungus or normal stress on new sod. Water stress can look the same.'],
   ])('passes %s: %s', (field, line) => {

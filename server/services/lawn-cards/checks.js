@@ -40,7 +40,7 @@ const MENTIONS_SOD = /\b(?:re)?sod(?:ded)?\b(?!\s*webworm)/i;
 const STATES = /\b(?:is|are|was|were|has|have|had|attack(?:s|ed)?|(?<!\bthe\s)caus(?:e|es|ed)|kill(?:s|ed)?|eats?|lives?|feeds?|spreads?|damages?\s+(?:the|your|this|it))\b|['’](?:s|re|ve)\b/i;
 const JOINS_HEDGE = /\b(?:and|or|but|also|then)\s*$/i;
 // A new thought inside a sentence: ", which can spread" does not hedge what came before it.
-const CLAUSE_BREAK = /(?<=[.!?;])\s+|,?\s+(?=(?:which|but|so|because|and\s+(?:it|they|this|that|these|you|we))\b)/i;
+const CLAUSE_BREAK = /(?<=[.!?;:])\s+|\s+[-–—]+\s*|—|,?\s+(?=(?:which|but|so|because|and\s+(?:it|they|this|that|these|you|we))\b)/i;
 
 const plantKey = (name) => String(name).toLowerCase().replace(/[^a-z]/g, '').replace(/grass$/, '');
 
@@ -61,13 +61,15 @@ function lineViolations(field, value, ctx = {}) {
 }
 
 // A cause is hedged when the hedge comes before its name ("it could be large patch") or is its own verb ("insects can look the
-// same"), and nothing else in the clause states anything about one. The word after the hedge is the hedge's own verb.
+// same"), and nothing else in the clause states anything about one. The word after the hedge is the hedge's own verb. A cause
+// joined on with "and" after it can carry any verb of its own, so it always fails; "or" offers another possibility.
 function statesIt(clause, names) {
   const hedge = clause.match(HEDGE);
   if (!hedge) return true;
   const before = clause.slice(0, hedge.index);
   const after = clause.slice(hedge.index + hedge[0].length).replace(/^\s+\w+/, '');
-  return (names(before) && (STATES.test(before) || JOINS_HEDGE.test(before))) || (names(after) && STATES.test(after));
+  return (names(before) && (STATES.test(before) || JOINS_HEDGE.test(before))) || (names(after) && STATES.test(after))
+    || after.split(/\band\b/i).slice(1).some(names);
 }
 
 // Every cause on a card is a possibility, however sure the read was, so none needs the confidence gate that naming a finding does.
