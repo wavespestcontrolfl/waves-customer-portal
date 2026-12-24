@@ -22,15 +22,15 @@ export const STATION_ARROW_DELTAS = {
   ArrowDown: [0, 1],
 };
 
-// `at` is where the station's picture is drawn; while it is dragged the picture keeps
+// `station.at` is where its picture is drawn (layoutPins); while it is dragged the picture keeps
 // that distance from the crosshair, which marks the exact spot.
-export function StationPinGlyph({ program, station, at, status, fill, viewScale, isSelected, dragPreview, accent, disabled }) {
+export function StationPinGlyph({ program, station, status, fill, viewScale, isSelected, dragPreview, accent, disabled }) {
   const isDragging = dragPreview?.key === station.key;
   const cx = (isDragging ? dragPreview.cx : station.shape.cx) * STATION_FRAME_W;
   const cy = (isDragging ? dragPreview.cy : station.shape.cy) * STATION_FRAME_H;
   const picture = {
-    x: at.x + cx - station.shape.cx * STATION_FRAME_W,
-    y: at.y + cy - station.shape.cy * STATION_FRAME_H,
+    x: station.at.x + cx - station.shape.cx * STATION_FRAME_W,
+    y: station.at.y + cy - station.shape.cy * STATION_FRAME_H,
   };
   const ringColor = isDragging && dragPreview.blocked ? '#ef4444' : accent;
   return (

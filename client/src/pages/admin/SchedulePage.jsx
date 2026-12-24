@@ -9,14 +9,12 @@ import {
   STATION_FRAME_W,
   STATION_FULL_VIEW,
   STATION_MAX_ZOOM,
-  STATION_TAP_RADIUS_PX,
   clampStationView,
   createStationPointerGesture,
   draggedPinPoint,
   findNearestPin,
   framedView,
-  paintOrder,
-  pictureSpots,
+  layoutPins,
   nudgeStationPoint,
   overlapsOtherPin,
   svgPointFromClient,
@@ -11609,7 +11607,7 @@ export function StationMarkingStep({
 
   useEffect(() => {
     // Opens framed on the pins as they stand; a pin moved later never moves the view.
-    setView(framedView(stations.filter((station) => station.shape).map((station) => station.shape), program));
+    setView(framedView(stations, program));
     setDragPreview(null);
     setLastMove(null);
     setMoveHint("");
@@ -11623,13 +11621,13 @@ export function StationMarkingStep({
   const hairline = dark ? "#334155" : "#e4e4e4";
   const accent = "#0ea5e9";
 
-  const pinned = stations.filter((station) => station.shape);
+  const viewScale = view.w / STATION_FRAME_W;
+  const pinned = layoutPins(stations, program, viewScale);
   const stale = stations.filter((station) => !station.shape);
   const selected = stations.find((station) => station.key === selectedKey) || null;
   const statusOf = (key) => statuses[key] || "ok";
   const activityCount = pinned.filter((station) => statusOf(station.key) === "activity").length;
 
-  const viewScale = view.w / STATION_FRAME_W;
   const zoomLevel = Math.round(1 / viewScale);
   const canPan = view.w < STATION_FRAME_W;
 
@@ -11640,15 +11638,7 @@ export function StationMarkingStep({
     view,
   });
 
-  const spots = pictureSpots(pinned.map((station) => station.shape), program, viewScale);
-  const drawn = new Map(pinned.map((station, index) => [station.key, spots[index]]));
-
-  const nearestPin = (pt) => findNearestPin(pinned, pt, {
-    drawn,
-    radiusPx: STATION_TAP_RADIUS_PX,
-    rect: svgRef.current?.getBoundingClientRect(),
-    view,
-  });
+  const nearestPin = (pt) => findNearestPin(pinned, pt, { byPicture: true, rect: svgRef.current?.getBoundingClientRect(), view });
 
   const commitMove = (stationKey, origin, nextPt, { selectAfter = true } = {}) => {
     if (origin) setLastMove({ key: stationKey, prev: origin });
@@ -11682,7 +11672,6 @@ export function StationMarkingStep({
       rect: el?.getBoundingClientRect(),
       view,
       pinned,
-      drawn,
       canPan,
       allowPinMove: !armedMoveKey && typeof onMoveStation === "function",
     });
@@ -11815,7 +11804,6 @@ export function StationMarkingStep({
       key={station.key}
       program={program}
       station={station}
-      at={drawn.get(station.key)}
       status={showStatuses ? statusOf(station.key) : null}
       fill={showStatuses ? (STATION_STATUS_UI[statusOf(station.key)] || STATION_STATUS_UI.ok).color : "#64748b"}
       viewScale={viewScale}
@@ -11893,13 +11881,13 @@ export function StationMarkingStep({
             height={STATION_FRAME_H}
             preserveAspectRatio="xMidYMid slice"
           />
-          {paintOrder(spots).map((index) => pinned[index]).filter((station) => station.key !== topKey).map(renderPin)}
+          {pinned.filter((station) => station.key !== topKey).map(renderPin)}
           {topPin ? renderPin(topPin) : null}
         </svg>
         <StationZoomStack zoomLevel={zoomLevel} canPan={canPan} disabled={disabled} onZoom={changeZoom} onReset={resetZoom} />
         {canPan ? (
           <div style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 11, fontWeight: 500, pointerEvents: "none" }}>
-            {zoomLevel > 1 ? `${zoomLevel}× · ` : ""}drag to pan
+            Drag to pan
           </div>
         ) : null}
         {map.image.attributionText ? (
@@ -11958,7 +11946,7 @@ export function StationMarkingStep({
             .map(([status, meta]) => (
               <span key={status} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: mutedInk }}>
                 <span style={{ width: 8, height: 8, borderRadius: "50%", background: meta.color }} />
-                {program !== "trapping" && <LegendMark status={status} />}
+                <LegendMark program={program} status={status} />
                 {stationStatusLabel(status, program)}
               </span>
             ))}

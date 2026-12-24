@@ -56,8 +56,8 @@ function ProductPin({ program, number, status, color, ringColor }) {
 }
 
 // The same mark beside its color in a map's legend.
-export function LegendMark({ status }) {
-  if (!STATUS_MARKS[status]) return null;
+export function LegendMark({ program, status }) {
+  if (!productOf(program) || !STATUS_MARKS[status]) return null;
   return (
     <svg aria-hidden="true" width={12} height={12} viewBox="0 0 16 16" data-legend-mark={status}>
       <path {...markLine} d={STATUS_MARKS[status]} stroke="currentColor" strokeWidth={3} />
@@ -74,7 +74,7 @@ function NumberDot({ number, color, ringColor }) {
   );
 }
 
-// `at` is where the picture goes (stationPinGeometry pictureSpots), in map units;
+// `at` is where the picture goes (stationPinGeometry layoutPins), in map units;
 // `scale` keeps the pin the same size on screen whatever the map's zoom.
 export function StationPin({ program, at, scale = 1, ...pin }) {
   const isProduct = !!productOf(program);

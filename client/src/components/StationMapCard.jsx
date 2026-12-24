@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { COLORS as B } from '../theme-brand';
 import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import { LegendMark, StationPin } from './StationPin';
-import { STATION_FRAME_H, STATION_FRAME_W, framedView, paintOrder, pictureSpots, pinRingRadius, productOf } from './stationPinGeometry';
+import { STATION_FRAME_H, STATION_FRAME_W, framedView, layoutPins, pinRingRadius } from './stationPinGeometry';
 
 // Bait station map (station-map-v1) — numbered station pins over the live
 // satellite image. Extracted verbatim from ReportViewPage so the customer
@@ -476,13 +476,13 @@ function ScurryingRatOverlay({ target, width, height }) {
   );
 }
 
-function StationMapLegend({ legend, mutedColor, marked }) {
+function StationMapLegend({ legend, mutedColor, program }) {
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginTop: 10 }}>
       {legend.map((entry) => (
         <span key={entry.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 14, color: mutedColor }}>
           <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: entry.color, flexShrink: 0, boxShadow: entry.ringColor ? `0 0 0 2px ${entry.ringColor}` : 'none' }} />
-          {marked && <LegendMark status={entry.key} />}
+          <LegendMark program={program} status={entry.key} />
           {entry.label}
         </span>
       ))}
@@ -560,9 +560,10 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
   const onPinKeyDown = (event, key) => handlePinActivateKey(event, key, togglePin);
   const combinedStyles = combinedStationStyles(useTrapPins, useStationPinAnim);
   // Product pins open framed on the home, so the pictures and numbers read on a phone.
-  const frame = framedView(stations, stationMap.program);
+  const placed = stations.map((station, index) => ({ station, index, shape: station }));
+  const frame = framedView(placed, stationMap.program);
   const scale = frame.w / width;
-  const spots = pictureSpots(stations, stationMap.program, scale);
+  const pins = layoutPins(placed, stationMap.program, scale);
   const ratTarget = useTrapPins && ratRun?.phase === 'run' ? stations[ratRun.stationIdx] : null;
   return (
     <Wrapper {...wrapperProps}>
@@ -581,15 +582,12 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
             onError={onImageError}
             onClick={() => setSelectedKey(null)}
             href={resolveApiAssetUrl(stationMap.image.url)}
-            x="0"
-            y="0"
             width={width}
             height={height}
             preserveAspectRatio="xMidYMid slice"
           />
           <style>{combinedStyles}</style>
-          {paintOrder(spots).map((index) => {
-            const station = stations[index];
+          {pins.map(({ station, index, at }) => {
             const pinKey = stationPinKey(station, index);
             return (
               <StationPinMarker
@@ -597,7 +595,7 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
                 program={stationMap.program}
                 station={station}
                 index={index}
-                at={spots[index]}
+                at={at}
                 scale={scale}
                 meta={resolveStationMeta(station.status, programMeta, plan, initialSetup, onFileMeta)}
                 pinKey={pinKey}
@@ -630,7 +628,7 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
           onClose={() => setSelectedKey(null)}
         />
       )}
-      <StationMapLegend legend={legend} mutedColor={mutedColor} marked={!!productOf(stationMap.program)} />
+      <StationMapLegend legend={legend} mutedColor={mutedColor} program={stationMap.program} />
       {summaryLine && (
         <p style={{ fontSize: 14, color: mutedColor, margin: '10px 0 0' }}>{summaryLine}</p>
       )}

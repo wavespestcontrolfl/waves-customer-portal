@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { STATION_FULL_VIEW, createStationPointerGesture, framedView, pictureSpots } from './stationPinGeometry';
+import { STATION_FULL_VIEW, createStationPointerGesture, framedView, layoutPins, pictureSpots } from './stationPinGeometry';
 
 const HOUSE = [{ cx: 0.4, cy: 0.35 }, { cx: 0.6, cy: 0.35 }, { cx: 0.6, cy: 0.65 }, { cx: 0.4, cy: 0.65 }];
+const stations = (spots) => spots.map((shape, key) => ({ key, shape }));
 const spotOf = ({ cx, cy }) => ({ x: cx * 640, y: cy * 340 });
 
 describe('pictureSpots', () => {
@@ -21,7 +22,7 @@ describe('pictureSpots', () => {
 
 describe('framedView', () => {
   it('opens on the home with every picture inside, no closer than twice', () => {
-    const view = framedView(HOUSE, 'termite');
+    const view = framedView(stations(HOUSE), 'termite');
     expect(view.w).toBeLessThan(640);
     expect(view.w).toBeGreaterThanOrEqual(320);
     expect(view.w / view.h).toBeCloseTo(640 / 340, 2);
@@ -34,18 +35,24 @@ describe('framedView', () => {
   });
 
   it('keeps the whole photo for traps and for a map with hardly any pins', () => {
-    expect(framedView(HOUSE, 'trapping')).toEqual(STATION_FULL_VIEW);
-    expect(framedView(HOUSE.slice(0, 2), 'termite')).toEqual(STATION_FULL_VIEW);
+    expect(framedView(stations(HOUSE), 'trapping')).toEqual(STATION_FULL_VIEW);
+    expect(framedView(stations(HOUSE.slice(0, 2)), 'termite')).toEqual(STATION_FULL_VIEW);
   });
 });
 
 it('grabs a station by its picture and still moves its exact spot', () => {
-  const pinned = HOUSE.map((spot, i) => ({ key: i, shape: spot }));
-  const spots = pictureSpots(HOUSE, 'termite');
+  const pinned = layoutPins(stations(HOUSE), 'termite');
+  const { at } = pinned.find((pin) => pin.key === 0);
   const gesture = createStationPointerGesture({
-    clientX: spots[0].x - 14, clientY: spots[0].y - 14, pointerId: 1, rect: { left: 0, top: 0, width: 640, height: 340 },
-    view: STATION_FULL_VIEW, pinned, drawn: new Map(pinned.map((pin, i) => [pin.key, spots[i]])), canPan: false, allowPinMove: true,
+    clientX: at.x - 14, clientY: at.y - 14, pointerId: 1, rect: { left: 0, top: 0, width: 640, height: 340 },
+    view: STATION_FULL_VIEW, pinned, canPan: false, allowPinMove: true,
   });
   expect(gesture.stationKey).toBe(0);
   expect(gesture.origin).toEqual({ cx: 0.4, cy: 0.35 });
+});
+
+it('paints a station lower on the photo in front, and leaves out one with no pin', () => {
+  const pins = layoutPins([...stations(HOUSE).reverse(), { key: 'stale', shape: null }], 'termite');
+  expect(pins).toHaveLength(4);
+  expect(pins.map((pin) => pin.at.y)).toEqual(pins.map((pin) => pin.at.y).sort((a, b) => a - b));
 });
