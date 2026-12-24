@@ -1,24 +1,4 @@
-const db = require('../../models/db');
 const logger = require('../logger');
-const { sendCustomerMessage } = require('../messaging/send-customer-message');
-const { renderSmsTemplate } = require('../sms-template-renderer');
-const { etDateString, addETDays, parseETDateTime } = require('../../utils/datetime-et');
-
-// GATE_MONEY_NOTICE_CATCHUP (owner 2026-11-06): a termite bond 30/15/7 text
-// whose day passed at most this many days ago, and that has not gone out
-// (the 35-day 'renewal' cooldown below), still matches on the next run, so a
-// lost 10:12 tick is made up. One day, not the 3 of NOTICE_CATCHUP_DAYS in
-// annual-prepay-renewals.js: these texts state the time left in relative words
-// ("in 30 days", "in 2 weeks", "in just 1 week"), so a later send would state
-// it wrong. A prepay notice names the exact end date, so it can wait longer.
-const RENEWAL_CATCHUP_DAYS = 1;
-
-// The earliest renewal date a rung may still notice today. Gate off, the
-// exact day only (`DATE(col) BETWEEN d AND d`, the same match as `= d`).
-function earliestRenewalDate(dateStr) {
-  if (!require('../../config/feature-gates').moneyNoticeCatchupLive()) return dateStr;
-  return etDateString(addETDays(parseETDateTime(`${dateStr}T12:00`), -RENEWAL_CATCHUP_DAYS));
-}
 
 // Counters that mean the termite renewal sweep did something worth a log
 // line: EVERY action counter runTermiteAnnualRenewalSweep returns (Codex
@@ -29,7 +9,7 @@ function earliestRenewalDate(dateStr) {
 // be missed. The leg lives outside checkAndSend so that function's
 // complexity stays at its baseline.
 const TERMITE_RENEWAL_ACTIVITY_KEYS = [
-  'noWitnessBelled', 'unanchoredBelled', 'staleOverdueBelled',
+  'unanchoredBelled', 'staleOverdueBelled',
   'minted', 'charged', 'failed', 'skipped',
   'graceLapsed', 'graceReconciliationDeferred', 'graceRetiredSettled',
   'lapseEffectsReconciled', 'reconcileSkipped', 'reconcileNeverReachedStripeBelled',
@@ -62,9 +42,9 @@ function throwIfRestampFailed(summary) {
   return summary;
 }
 
-function throwIfStepsFailed(failedSteps, totalSent) {
+function throwIfStepsFailed(failedSteps) {
   if (failedSteps.length > 0) {
-    throw new Error(`renewal-reminders: ${failedSteps.length} step(s) failed (${failedSteps.join(', ')}); ${totalSent} sent`);
+    throw new Error(`renewal-reminders: ${failedSteps.length} step(s) failed (${failedSteps.join(', ')})`);
   }
 }
 
@@ -118,25 +98,21 @@ async function runPrepayYearEndBellLeg(failedSteps = []) {
 
 class RenewalReminder {
   /**
-   * Check all customers for upcoming renewal dates and send reminders
-   * at 30, 15, and 7 days out. Skips if already sent within 35 days.
+   * The daily prepaid-plan upkeep. Despite the job's name it texts and emails no customer: every plan that ends
+   * is asked about in person (owner 2026-12-22 for prepaid years, 2026-12-24 for termite plans and bonds).
+   * annual-prepay-renewals.js checkAndSend, the old customer notices, is no longer called from anywhere.
    */
   async checkAndSend() {
-    let annualPrepaySent = 0;
     let annualPrepay = null;
     // Every step below logs its own failure and the next step still runs;
     // a failed step is named here and thrown once, after the last step.
     const failedSteps = [];
     try {
       annualPrepay = require('../annual-prepay-renewals');
-      if (annualPrepay.checkAndSend) {
-        const result = await annualPrepay.checkAndSend();
-        annualPrepaySent = Number(result?.sent || 0);
-        noteFailedPasses(failedSteps, 'prepay reminder passes', result);
-      }
+      if (annualPrepay.activatePaidPendingTerms) await annualPrepay.activatePaidPendingTerms();
     } catch (err) {
-      logger.error(`Annual prepay renewal reminder failed: ${err.message}`);
-      failedSteps.push('prepay reminders');
+      logger.error(`Annual prepay activation failed: ${err.message}`);
+      failedSteps.push('prepay activation');
     }
 
     // Restamp leg first (see runPrepayRestampLeg): a stamp pass that failed
@@ -173,108 +149,8 @@ class RenewalReminder {
     // Own try/catch inside the helper: a failure here must not silence the legs below.
     await runPrepayYearEndBellLeg(failedSteps);
 
-    // OWNER RULING (2026-07-13): "renewal" language is reserved for termite
-    // bonds — the one service with a real fixed term. WaveGuard and mosquito
-    // are no-term recurring services, so their reminder legs are removed
-    // (their date columns remain for admin/reporting use). Price changes on
-    // no-term services use the price-change notice workflow instead.
-    const renewalFields = [
-      { column: 'termite_renewal_date', label: 'Termite Bond Renewal' },
-    ];
-
-    let totalSent = annualPrepaySent;
-
-    for (const field of renewalFields) {
-      for (const daysOut of [30, 15, 7]) {
-        const targetDate = new Date();
-        targetDate.setDate(targetDate.getDate() + daysOut);
-        const dateStr = targetDate.toISOString().split('T')[0];
-
-        // No phone requirement at the query level: the email leg (sequence
-        // enrollment below) must reach email-only customers too; the SMS
-        // branch guards on phone itself.
-        const customers = await db('customers')
-          .whereNotNull(field.column)
-          .whereRaw(`DATE(${field.column}) BETWEEN ? AND ?`, [earliestRenewalDate(dateStr), dateStr])
-          .whereNull('deleted_at') // soft-deleted customers get no renewal outreach
-          .select('id', 'first_name', 'phone', 'nearest_location_id as location_id', field.column);
-
-        for (const customer of customers) {
-          try {
-            // SMS leg needs a phone; email-only customers stop here.
-            if (!customer.phone) continue;
-
-            // Check cooldown — skip if renewal SMS sent in last 35 days
-            const recent = await db('sms_log')
-              .where({ customer_id: customer.id, message_type: 'renewal' })
-              .where('created_at', '>', db.raw("NOW() - INTERVAL '35 days'"))
-              .first();
-
-            if (recent) continue;
-
-            const urgency = daysOut === 7 ? 'expires in just 1 week'
-              : daysOut === 15 ? 'is coming up in 2 weeks'
-              : 'is approaching in 30 days';
-
-            const body = await renderSmsTemplate(
-              'renewal_reminder',
-              {
-                first_name: customer.first_name || 'there',
-                renewal_label: field.label,
-                urgency,
-              },
-              { workflow: 'renewal_reminder', entity_type: 'customer', entity_id: customer.id }
-            );
-            if (!body) {
-              logger.warn(`[renewal-reminder] template missing/disabled — skipping customer ${customer.id} (${field.column})`);
-              continue;
-            }
-
-            const smsResult = await sendCustomerMessage({
-              to: customer.phone,
-              body,
-              channel: 'sms',
-              audience: 'customer',
-              purpose: 'retention',
-              customerId: customer.id,
-              identityTrustLevel: 'phone_matches_customer',
-              entryPoint: 'renewal_reminder',
-              consentBasis: {
-                status: 'opted_in',
-                source: 'customer_retention_preferences',
-                capturedAt: customer.updated_at || customer.created_at || new Date().toISOString(),
-              },
-              metadata: {
-                original_message_type: 'renewal',
-                customerLocationId: customer.location_id,
-                renewal_field: field.column,
-                days_out: daysOut,
-              },
-            });
-            if (!smsResult.sent) {
-              logger.warn(`Renewal reminder blocked/failed for customer ${customer.id}: ${smsResult.code || smsResult.reason || 'unknown'}`);
-              continue;
-            }
-
-            await db('customer_interactions').insert({
-              customer_id: customer.id,
-              interaction_type: 'sms_outbound',
-              channel: 'sms',
-              subject: `${field.label} — ${daysOut}-day reminder`,
-              body: `Automated renewal reminder sent (${daysOut} days out)`,
-            });
-
-            totalSent++;
-          } catch (err) {
-            logger.error(`Renewal reminder failed for customer ${customer.id}: ${err.message}`);
-          }
-        }
-      }
-    }
-
-    logger.info(`Renewal reminders: ${totalSent} sent`);
-    throwIfStepsFailed(failedSteps, totalSent);
-    return { sent: totalSent };
+    throwIfStepsFailed(failedSteps);
+    return { sent: 0 };
   }
 }
 

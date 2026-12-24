@@ -10820,6 +10820,8 @@ async function runGenericNoticeLadder(today, termiteReady) {
   return sent;
 }
 
+// No longer called (owner 2026-12-24): no customer gets a renewal or year-end notice; the technician asks in person.
+// Kept so the notice records already on file still have their reader and its tests.
 async function checkAndSend({ today = etDateString() } = {}) {
   if (!(await annualPrepayTableExists())) return { sent: 0 };
   await activatePaidPendingTerms();

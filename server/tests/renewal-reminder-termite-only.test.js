@@ -1,39 +1,23 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn() }));
-jest.mock('../services/sms-template-renderer', () => ({ renderSmsTemplate: jest.fn() }));
 // The prepaid-year-end bell has its own suite; this one is about the other legs.
 jest.mock('../services/prepay-year-end-bell', () => ({ runPrepayYearEndBell: jest.fn(async () => ({ raised: 0, closed: 0 })) }));
-jest.mock('../services/annual-prepay-renewals', () => ({}));
+jest.mock('../services/annual-prepay-renewals', () => ({ activatePaidPendingTerms: jest.fn(async () => {}), checkAndSend: jest.fn() }));
 
 const db = require('../models/db');
 const renewalReminder = require('../services/workflows/renewal-reminder');
 
-// OWNER RULING (2026-07-13): "renewal" language is reserved for termite
-// bonds — the only service with a real fixed term. This test pins the cron
-// to that ruling so a WaveGuard/mosquito leg can't quietly come back.
-describe('renewal reminders are termite-bond-only', () => {
-  test('checkAndSend queries only termite_renewal_date', async () => {
-    const columnsQueried = [];
-    db.mockImplementation(() => {
-      const q = {
-        whereNotNull: jest.fn((col) => { columnsQueried.push(col); return q; }),
-        whereRaw: jest.fn(() => q),
-        whereNull: jest.fn(() => q),
-        where: jest.fn(() => q),
-        select: jest.fn(async () => []),
-        first: jest.fn(async () => undefined),
-      };
-      return q;
-    });
-
-    const out = await renewalReminder.checkAndSend();
-    expect(out).toEqual({ sent: 0 });
-    expect(columnsQueried.length).toBeGreaterThan(0);
-    expect([...new Set(columnsQueried)]).toEqual(['termite_renewal_date']);
-    expect(columnsQueried).not.toContain('waveguard_renewal_date');
-    expect(columnsQueried).not.toContain('mosquito_season_start');
-  });
+// OWNER RULING (2026-12-24): no customer gets a text or email that a termite plan, a termite bond or a prepaid
+// year is ending. The technician asks in person and the office gets a bell.
+test('the daily run notifies no customer and still rings the office bell', async () => {
+  await expect(renewalReminder.checkAndSend()).resolves.toEqual({ sent: 0 });
+  const Prepay = require('../services/annual-prepay-renewals');
+  expect(Prepay.activatePaidPendingTerms).toHaveBeenCalledTimes(1);
+  expect(Prepay.checkAndSend).not.toHaveBeenCalled();
+  expect(require('../services/messaging/send-customer-message').sendCustomerMessage).not.toHaveBeenCalled();
+  expect(db).not.toHaveBeenCalled();
+  expect(require('../services/prepay-year-end-bell').runPrepayYearEndBell).toHaveBeenCalledTimes(1);
 });
 
 // Codex #4971 r8 P2: the termite renewal leg logs whenever the sweep did ANY
