@@ -989,22 +989,25 @@ async function flushHeldAutoDispatchPushes({ runId = null, tag }) {
   const byTech = new Map();
   for (const row of claimed) {
     const key = String(row.technician_id);
-    byTech.set(key, [...(byTech.get(key) || []), row.id]);
+    byTech.set(key, [...(byTech.get(key) || []), row]);
   }
   const PushService = require('./push-notifications');
   let pushed = 0;
-  for (const [technicianId, ids] of byTech) {
-    const n = ids.length;
+  for (const [technicianId, rows] of byTech) {
+    const ids = rows.map((row) => row.id);
     let delivered;
     try {
-      delivered = heldPushDelivered(await PushService.sendToAdminUser(technicianId, {
+      const quiet = await quietKinds(technicianId, rows);
+      const told = rows.filter((row) => !quiet.has(heldAlert(row)));
+      const n = told.length;
+      delivered = n > 0 && heldPushDelivered(await PushService.sendToAdminUser(technicianId, {
         title: `Auto-dispatch moved ${n} visit${n === 1 ? '' : 's'}`,
         body: '',
         url: '/admin/today',
         tag,
         priority: 'high',
-        techAlert: visitAlertKind('rescheduled', claimed.filter((row) => ids.includes(row.id)).map((row) => row.payload)),
-        alertRef: require('./shown-alerts').alertRef('card', ids),
+        techAlert: sharedAlert(told.map(heldAlert)),
+        alertRef: require('./shown-alerts').alertRef('card', told.map((row) => row.id)),
       }));
     } catch (err) {
       logger.warn(`[tech-visit-notifications] auto-dispatch summary push failed for tech ${technicianId}: ${err.message}`);
@@ -1065,8 +1068,10 @@ function bundleTitle(kinds) {
   return `${n} visits on your route changed`;
 }
 
-// The kind a held card's banner follows on the notification settings (alert-sounds.js TECH_ALERT_SOUNDS).
-const heldAlert = (row) => visitAlertKind(row.payload.push_bundle?.kind, [row.payload]);
+// The kind a held card's banner follows on the notification settings (alert-sounds.js TECH_ALERT_SOUNDS). A card held for
+// an auto-dispatch run is a move. A push for several takes one that touches today or tomorrow first.
+const heldAlert = (row) => visitAlertKind(row.payload.push_bundle?.kind || 'rescheduled', [row.payload]);
+const sharedAlert = (alerts) => alerts.find((alert) => alert !== 'tech_visit_later') || alerts[0];
 
 // The kinds in this bundle whose banner the technician turned down: their cards stay in the feed, and no push names them.
 async function quietKinds(technicianId, rows) {
@@ -1272,7 +1277,7 @@ async function sendBundle(technicianId, rows, token, { pastLongestWait }) {
   if (!plan.length) return false;
   const ids = rows.map((row) => row.id);
   // A mixed bundle is a change to the route: its soonest-written card's kind stands for it, one that touches today or tomorrow first.
-  const push = { ...bundlePush(plan), techAlert: (plan.find((notice) => notice.alert !== 'tech_visit_later') || plan[0]).alert, alertRef: require('./shown-alerts').alertRef('card', ids) };
+  const push = { ...bundlePush(plan), techAlert: sharedAlert(plan.map((notice) => notice.alert)), alertRef: require('./shown-alerts').alertRef('card', ids) };
   const copy = pushCopy(plan);
   let delivered = 0;
   let changed = false;
