@@ -275,6 +275,7 @@ module.exports = {
   perPackUnit,
   perOzEquiv,
   hasProof,
+  esc,
   // exported for tests
   lineFor,
   savingsPctOf,

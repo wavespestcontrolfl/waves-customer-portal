@@ -71,6 +71,7 @@ describeDb('asks for something not listed', () => {
     const app = express();
     app.use(express.json());
     app.use('/inventory', require('../routes/admin-inventory'));
+    app.use('/equipment', require('../routes/admin-equipment'));
     app.use((err, _req, res, _next) => res.status(err.statusCode || 500).json({ error: err.message }));
     server = app.listen(0);
   });
@@ -103,7 +104,7 @@ describeDb('asks for something not listed', () => {
       createdAt: expect.any(String), closedAt: null, photos: [{ url: expect.stringContaining('https://photos.test/') }],
     });
     expect(await mine('other', body.id)).toBeUndefined();
-    expect(await mine('office', body.id)).toMatchObject({ askedBy: 'Sam Fixture', onFile: null });
+    expect(await mine('office', body.id)).toMatchObject({ askedBy: 'Sam Fixture', added: false, onFile: null });
     expect([await badge('matt'), await badge('office')]).toEqual([before[0] + 1, before[1] + 1]);
   });
 
@@ -143,7 +144,7 @@ describeDb('asks for something not listed', () => {
     expect(await mine('office', id)).toMatchObject({ onFile: { name, hidden: true } });
     const seen = await call('matt', 'GET', '/inventory/restock-requests?status=all&includeUsual=1');
     expect(JSON.stringify([created.body, seen.body])).not.toContain('Secret');
-    expect(JSON.stringify(seen.body.itemAsks)).not.toMatch(/onFile|hidden/);
+    expect(JSON.stringify(seen.body.itemAsks)).not.toMatch(/onFile|hidden|added/);
   });
 
   test('the first answer stands, closes the alert, and the asker sees it', async () => {
@@ -153,9 +154,14 @@ describeDb('asks for something not listed', () => {
     const queue = (isAdmin) => executeProcurementTool('get_restock_queue', {}, { isAdmin });
     expect((await queue(true)).asks_not_listed).toContainEqual(expect.objectContaining({ name: `Fixture wand ${tag}`, asked_by: 'Sam Fixture' }));
     expect((await queue(false)).asks_not_listed).toEqual([]);
+    await ask('matt');
+    const cut = await executeProcurementTool('get_restock_queue', { limit: 1 }, { isAdmin: true });
+    expect(cut.asks_not_listed).toHaveLength(1);
+    expect(cut.asks_not_listed_total).toBeGreaterThan(1);
     expect((await answer('office', id, 'toString')).status).toBe(400);
     expect((await answer('office', id, 'decline')).status).toBe(200);
-    expect((await answer('office', id, 'decline')).status).toBe(200);
+    await db('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`item-ask:${id}`]).update({ read_at: null, metadata: db.raw("metadata - 'autoCleared' - 'autoClearedReason'") }); // as if its close had failed
+    expect((await answer('office', id.toUpperCase(), 'decline')).status).toBe(200);
     expect((await answer('office', id, 'bought')).status).toBe(409);
     expect([await mine('office', id, 'open'), await mine('office', id, 'ordered')]).toEqual([undefined, undefined]);
     expect(await mine('office', id, 'all')).toMatchObject({ status: 'declined' });
@@ -168,6 +174,30 @@ describeDb('asks for something not listed', () => {
     expect(await mine('office', id, 'all')).toMatchObject({ status: 'declined' });
     await db('item_asks').where({ id }).update({ closed_at: db.raw("now() - interval '15 days'") });
     expect(await mine('matt', id)).toBeUndefined();
+  });
+
+  test('adding the item notes it on the ask and leaves the ask open', async () => {
+    const { body: { id } } = await ask('matt', { name: `New gel ${tag}`, kind: 'product' });
+    expect((await call('office', 'POST', '/equipment/equipment', { name: `Fixture gel ${tag}`, item_ask_id: id })).status).toBe(409);
+    const product = await call('office', 'POST', '/inventory', { name: `New gel ${tag}`, itemAskId: id });
+    expect(product.status).toBe(201);
+    expect(await mine('office', id)).toMatchObject({ status: 'open', added: true, onFile: null });
+    expect((await call('office', 'POST', '/inventory', { name: `New gel two ${tag}`, itemAskId: id })).status).toBe(409);
+    const tool = await ask('matt');
+    expect((await call('office', 'POST', '/equipment/equipment', { name: `Fixture wand ${tag}`, category: 'tool', item_ask_id: tool.body.id })).status).toBe(201);
+    expect(await mine('office', tool.body.id)).toMatchObject({ status: 'open', added: true });
+  });
+
+  test('two tabs saving the same ask add one tool, and an answered ask adds nothing', async () => {
+    const { body: { id } } = await ask('matt');
+    const name = `Twice ${tag}`;
+    const save = () => call('office', 'POST', '/equipment/equipment', { name, category: 'tool', item_ask_id: id });
+    expect((await Promise.all([save(), save()])).map((res) => res.status).sort()).toEqual([201, 409]);
+    expect(await db('equipment').where({ name })).toHaveLength(1);
+    const { body: { id: declined } } = await ask('matt');
+    await answer('office', declined, 'decline');
+    expect((await call('office', 'POST', '/equipment/equipment', { name: `Late ${tag}`, item_ask_id: declined })).status).toBe(409);
+    expect(await db('equipment').where({ name: `Late ${tag}` })).toHaveLength(0);
   });
 
   test('a staff row renamed into a new person during the upload does not get the ask', async () => {
