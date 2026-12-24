@@ -167,6 +167,30 @@ describe('NewCustomerDialog', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('closes at once when nothing was typed', () => {
+    const { onClose } = open({ initialValues: { phone: '+19415550100' } });
+    press('Cancel');
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(screen.queryByText('Close without saving?')).toBeNull();
+  });
+
+  it.each([
+    ['Cancel', () => press('Cancel')],
+    ['Escape', () => fireEvent.keyDown(document.activeElement, { key: 'Escape' })],
+    ['a tap outside', () => fireEvent.click(document.querySelector('.bg-zinc-900\\/30'))],
+  ])('asks before %s drops what was typed', async (_, leave) => {
+    const { onClose } = open();
+    type('First name', 'Avery');
+    leave();
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    await waitFor(() => expect(screen.queryByText('Close without saving?')).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(box('First name')).toHaveValue('Avery');
+    leave();
+    fireEvent.click(await screen.findByRole('button', { name: 'Close without saving' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+
   it('removes a chosen tag', async () => {
     open({}, answer(201, { id: 'customer-new' }));
     fillNeeded();
