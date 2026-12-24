@@ -659,6 +659,7 @@ jobs:
             tests/intelligence-bar-split-visit-postgres.test.js \
             tests/intelligence-bar-complete-visit-postgres.test.js \
             tests/intelligence-bar-send-contract-postgres.test.js \
+            tests/intelligence-bar-new-contract-postgres.test.js \
             tests/intelligence-bar-enter-expense-postgres.test.js \
             tests/intelligence-bar-property-access-postgres.test.js \
             tests/invoice-settlement-lock-order-postgres.test.js \

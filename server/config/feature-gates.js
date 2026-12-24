@@ -177,6 +177,7 @@
  *   GATE_IB_COMPLETE_VISIT=true (the Intelligence Bar's complete_visit write tool, owner ruling 2026-12-24: an admin can complete ONE of today's regular pest visits or pest re-services by running the Complete sheet's own completion (complete-scheduled-service.js) on a confirm card (never owner-direct) that lists the products, the report, what the customer is sent and the bill. It asks for anything missing. Needs GATE_IB_PLATFORM. Read at call time via ibCompleteVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_PLACE_CALL=true (the Intelligence Bar's place_call write tool, owner ruling 2026-12-24: an admin can call ONE customer or lead at a number saved on their record by running the Call button's handler (POST /admin/communications/call) in process on a confirm card (never owner-direct). Waves rings the staff phone first; the customer is dialed only on press 1. Needs GATE_IB_PLATFORM. Read at call time — ibPlaceCallLive())
  *   GATE_IB_SEND_CONTRACT=true (the Intelligence Bar's send_contract write tool, owner ruling 2026-12-24: an admin can send ONE document that already exists for ONE customer, or remind them about it, with the delivery behind the Contracts page's Email, SMS and Remind buttons, on a confirm card (never owner-direct). Only to the customer's own email or phone on file; it never makes or changes a document. Needs GATE_IB_PLATFORM. Read at call time — ibSendContractLive())
+ *   GATE_IB_NEW_CONTRACT=true (the Intelligence Bar's new_contract write tool, owner ruling 2026-12-24: an admin can fill in ONE new document for ONE customer and send it, with the Contracts page's own create handler (POST /admin/document-templates/:key/contracts) and delivery, on a confirm card (never owner-direct) that shows every blank and the whole document. Only blanks the operator filled in; only to the customer's own email or phone on file. Needs GATE_IB_PLATFORM. Read at call time — ibNewContractLive())
  *   GATE_IB_ENTER_EXPENSE=true (the Intelligence Bar's enter_expense write tool, owner ruling 2026-12-24: an admin can record ONE business expense by running the Tax page's Save handler (POST /admin/tax/expenses) in process on a confirm card (never owner-direct). The card shows the category, picked by the same categorizer when none is named. Needs GATE_IB_PLATFORM. Read at call time — ibEnterExpenseLive())
  *   GATE_IB_VOID_INVOICE=true (the Intelligence Bar's void_invoice write tool, owner ruling 2026-10-12 "yes to all recommendations" on the Stage 3 plan: an admin can void ONE invoice that has collected nothing on a confirm card (never owner-direct), by running the Invoices page's own Void handler (POST /admin/invoices/:id/void) in process. Voids the invoice, stops its reminders, returns applied account credit, cancels an unconfirmed pay-page session; sends nothing. Refuses (by_owner_rule) any invoice with money received or in flight: refunds and card charges stay on the Invoices page. Needs GATE_IB_PLATFORM. Read at call time via ibVoidInvoiceLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
  *   GATE_IB_PREPAY_SWITCH=true (the Intelligence Bar's switch_visit_to_annual_prepay write tool, owner request 2026-11-05: an admin can switch ONE per-application customer to annual prepay from a live visit on a confirm card (never owner-direct), by running the Schedule on-site switch's own one-transaction switch (routes/admin-schedule.js runPrepaySwitch) in process: the unsent per-application draft for that series is voided and an UNPAID annual prepay invoice + payment_pending term are minted at the server-computed price. Sends nothing and charges nothing; the customer moves to annual prepay only when the invoice is paid (collect it from the invoice). Owner choice 2026-11-05: unlike the on-site sheet, the prepay can stay unpaid; voiding it from Invoices re-mints the per-application invoice. Needs GATE_IB_PLATFORM; independent of GATE_ONSITE_PREPAY_SWITCH. Read at call time via ibPrepaySwitchLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
@@ -5244,6 +5245,12 @@ function ibSendContractLive() {
   return process.env.GATE_IB_SEND_CONTRACT === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
+// GATE_IB_NEW_CONTRACT read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
+// Bar's new_contract tool (services/intelligence-bar/new-contract-tools.js). It emails and texts customers. Kill: unset.
+function ibNewContractLive() {
+  return process.env.GATE_IB_NEW_CONTRACT === 'true' && gateEnvValue('GATE_IB_PLATFORM');
+}
+
 // GATE_IB_PREPAY_SWITCH read at CALL time — strict `=== 'true'`, dark, and it needs
 // GATE_IB_PLATFORM (the tool exists only on the platform path). The Intelligence
 // Bar's switch_visit_to_annual_prepay tool (services/intelligence-bar/prepay-switch-tools.js):
@@ -8152,6 +8159,7 @@ module.exports.ibSplitVisitLive = ibSplitVisitLive;
 module.exports.ibCompleteVisitLive = ibCompleteVisitLive;
 module.exports.ibPlaceCallLive = ibPlaceCallLive;
 module.exports.ibSendContractLive = ibSendContractLive;
+module.exports.ibNewContractLive = ibNewContractLive;
 module.exports.ibEnterExpenseLive = ibEnterExpenseLive;
 // GATE_IB_PREPAY_SWITCH reader, on its own line.
 module.exports.ibPrepaySwitchLive = ibPrepaySwitchLive;

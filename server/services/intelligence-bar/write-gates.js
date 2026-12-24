@@ -154,6 +154,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'place_call',
   // send_contract (owner ruling 2026-12-24): the Contracts page's Email, SMS and Remind buttons behind a card on every login.
   'send_contract',
+  // new_contract (owner ruling 2026-12-24): the Contracts page's Send panel behind a card on every login.
+  'new_contract',
   // enter_expense (owner ruling 2026-12-24): the Tax page's Add expense behind a card on every login; no page can undo it.
   'enter_expense',
   // The Invoices page's edit-type handlers (owner ruling 2026-10-12), each run in process behind its own card: edit an unpaid
