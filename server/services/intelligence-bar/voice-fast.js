@@ -620,7 +620,8 @@ async function ground(heard, { words, exact = words, answer, customerId, visitId
     const stop = await addVisits(fields, ctx, find);
     if (stop) return stop;
   }
-  return { ...await BUILD[fields.action](fields, ctx), visitId: ctx.visit?.id };
+  const built = await BUILD[fields.action](fields, ctx);
+  return built.kind === 'ask' ? { ...built, visitId: ctx.visit?.id } : built;
 }
 
 /** The customer and visit open on the operator's screen, read by id: { customerId, visitId, name } or {}. */
