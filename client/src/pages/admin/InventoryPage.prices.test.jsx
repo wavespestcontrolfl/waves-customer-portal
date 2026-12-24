@@ -17,9 +17,11 @@ const VENDOR = {
 };
 let updates;
 let refusal;
+let approvalsRead;
 beforeEach(() => {
   updates = [];
   refusal = null;
+  approvalsRead = async () => reply({});
   vi.stubGlobal('localStorage', { getItem: () => 'synthetic-test' });
   vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
     const path = String(url);
@@ -28,6 +30,7 @@ beforeEach(() => {
     if (path.endsWith('/inventory/stats')) return reply({ approvals: { pending: 3 } });
     if (path.endsWith('/price-sync/vendors')) return reply({ vendors: [VENDOR] });
     if (path.endsWith('/price-sync/needs-mapping')) return reply({ products: [{ id: 'p1', name: 'Synthetic bait' }, { id: 'p2', name: 'Synthetic gel' }] });
+    if (path.includes('/inventory/approvals?')) return approvalsRead();
     if (path.endsWith('/price-sync/review-queue')) return reply({ approvals: updates });
     return reply({});
   }));
@@ -119,6 +122,19 @@ test('Reject sends a rejection, and an update decided elsewhere says so and leav
   fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
   expect(await screen.findByText('Failed: Already decided')).toBeInTheDocument();
   expect(await screen.findByText('No pending approvals')).toBeInTheDocument();
+});
+
+test.each([
+  ['fails', async () => ({ ok: false, status: 500, json: async () => ({ error: 'synthetic failure' }) })],
+  ['is slow', () => new Promise(() => {})],
+])('a vendor price update can still be approved when the approvals read %s', async (_, read) => {
+  approvalsRead = read;
+  updates = [UPDATE];
+  open('approvals');
+  await screen.findByRole('heading', { name: 'Vendor price updates' });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+  await waitFor(() => expect(decisions()).toEqual(['price-sync/review-queue/e1/approve']));
 });
 
 test('an export shows the file to copy', async () => {

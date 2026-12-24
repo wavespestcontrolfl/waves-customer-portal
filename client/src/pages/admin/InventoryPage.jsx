@@ -268,7 +268,7 @@ const PLAIN_TABS = {
   registry: RegistryTab,
   vendors: VendorsTab,
   "price-match": PriceMatchPage,
-  approvals: ApprovalsTab,
+  approvals: ApprovalsSection,
   limits: ReorderLimitsTab,
   "unit-review": UnitReviewTab,
 };
@@ -3061,8 +3061,19 @@ function RegistryTab({ showToast }) {
 // ══════════════════════════════════════════════════════════════
 // The pending queue pages 100 at a time; the header card counts all of them.
 const APPROVALS_PER_PAGE = 100;
-function ApprovalsTab({ showToast, onUpdate }) {
-  const vendorUpdates = useVendorPriceUpdates();
+// Two lists with their own reads: one that fails or is slow never hides the other.
+function ApprovalsSection({ showToast, onUpdate }) {
+  const { updates, error, load } = useVendorPriceUpdates();
+  return (
+    <>
+      <ApprovalsTab showToast={showToast} onUpdate={onUpdate} hideEmpty={updates.length > 0 || Boolean(error)} />
+      {error && <LoadRetry what="vendor price updates" error={error} onRetry={load} />}
+      {updates.length > 0 && <VendorPriceUpdates updates={updates} onReload={load} showToast={showToast} onUpdate={onUpdate} />}
+    </>
+  );
+}
+
+function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
   const [approvals, setApprovals] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -3191,7 +3202,7 @@ function ApprovalsTab({ showToast, onUpdate }) {
           <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("approve")}>Approve selected</Button>
         </Card>
       )}
-      {approvals.length === 0 ? !vendorUpdates.updates.length && !vendorUpdates.error && (
+      {approvals.length === 0 ? !hideEmpty && (
         <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
           No pending approvals
         </Card>
@@ -3212,10 +3223,6 @@ function ApprovalsTab({ showToast, onUpdate }) {
       {total > APPROVALS_PER_PAGE && (
         <TablePagination label="Approval pages" page={page} totalPages={lastPage} total={total} pageSize={APPROVALS_PER_PAGE}
           itemLabel="pending" onPageChange={goToPage} />
-      )}
-      {vendorUpdates.error && <LoadRetry what="vendor price updates" error={vendorUpdates.error} onRetry={vendorUpdates.load} />}
-      {vendorUpdates.updates.length > 0 && (
-        <VendorPriceUpdates updates={vendorUpdates.updates} onReload={vendorUpdates.load} showToast={showToast} onUpdate={onUpdate} />
       )}
     </div>
   );
