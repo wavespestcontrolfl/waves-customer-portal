@@ -2,7 +2,7 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import AddressConfirmButton from './AddressConfirmButton.jsx';
+import AddressAskContent from './AddressAskContent.jsx';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -11,7 +11,7 @@ const reply = (body, ok = true) => vi.fn(async () => ({ ok, json: async () => bo
 const show = (fetcher, props) => {
   vi.stubGlobal('fetch', fetcher);
   const onAnswer = vi.fn();
-  render(<AddressConfirmButton notice={{ confirm: { address: '418 Oak St', cards } }} customerId="cust-1" propertyId="home-1" onAnswer={onAnswer} {...props} />);
+  render(<AddressAskContent notice={{ heading: 'Google could not find this address', message: '418 Oak St.', confirm: { address: '418 Oak St', cards } }} customerId="cust-1" propertyId="home-1" onAnswer={onAnswer} {...props} />);
   return onAnswer;
 };
 
@@ -27,6 +27,15 @@ it('sends the address and the cards that were on screen, and hands back the new 
 it('shows no button when a yes would not settle it', () => {
   show(reply({}), { notice: { kind: 'differs', confirm: null } });
   expect(screen.queryByRole('button')).toBeNull();
+});
+
+it('only the estimate, which looks the property up, warns about the whole building', () => {
+  const unit = { kind: 'unit', heading: 'Unit number missing', message: 'No unit.', confirm: null };
+  show(reply({}), { notice: unit });
+  expect(screen.queryByText(/whole building/)).toBeNull();
+  cleanup();
+  show(reply({}), { notice: unit, serviceAddress: '' });
+  expect(screen.getByText(/whole building/)).toBeTruthy();
 });
 
 it('a refused confirm shows the changed answer; a failed one keeps the box and says so', async () => {

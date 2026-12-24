@@ -2,14 +2,15 @@
 import { useState } from 'react';
 import { Button } from '../ui';
 import { adminFetch } from '../../lib/adminFetch';
+import { ADDRESS_ASK_FOOTER } from '../../lib/addressAsks';
 
-// Confirm on the "check this address" box of New Appointment and the estimate
-// screen. The server offers it (notice.confirm) only when a yes settles the
-// question; onAnswer gets what the box should say now, null when settled.
-export default function AddressConfirmButton({ notice, customerId, propertyId, serviceAddress, onAnswer }) {
+// What the "check this address" box says on New Appointment and the estimate
+// screen (which passes the address typed on it), and its Confirm. The server
+// offers Confirm (notice.confirm) only when a yes settles the question;
+// onAnswer gets what the box should say now, null when settled.
+export default function AddressAskContent({ notice, customerId, propertyId, serviceAddress, onAnswer }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  if (!notice?.confirm) return null;
 
   const confirm = async () => {
     setSaving(true);
@@ -30,9 +31,16 @@ export default function AddressConfirmButton({ notice, customerId, propertyId, s
   };
 
   return (
-    <div className="mt-2">
-      <Button variant="primary" size="sm" loading={saving} onClick={confirm}>Confirm</Button>
+    <>
+      <strong>{notice.heading}</strong>
+      {` — ${notice.message} ${ADDRESS_ASK_FOOTER}`}
+      {serviceAddress !== undefined && notice.kind === 'unit' && ' This lookup may be the whole building, not the unit.'}
+      {notice.confirm && (
+        <div className="mt-2">
+          <Button variant="primary" size="sm" loading={saving} onClick={confirm}>Confirm</Button>
+        </div>
+      )}
       {error && <div role="alert" className="mt-1 text-14">{error}</div>}
-    </div>
+    </>
   );
 }
