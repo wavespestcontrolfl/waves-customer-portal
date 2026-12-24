@@ -45,7 +45,6 @@ const BASE_PROPS = {
   onMessage: vi.fn(),
   onOpenStopMenu: vi.fn(),
   onGo: vi.fn(),
-  onArrive: vi.fn(),
   onProtocol: vi.fn(),
   onOpenDetails: vi.fn(),
   staffId: 'tech-1',
@@ -275,25 +274,22 @@ describe('the phone card has one main button', () => {
     await act(async () => finish(true));
   });
 
-  it('changes to On site, then Close out, and ignores a second tap meant for the step before', async () => {
+  it('changes from Go to Close out, with no On site step, and ignores a second tap meant for Go', () => {
     const now = vi.spyOn(performance, 'now').mockReturnValue(5000);
-    const onArrive = vi.fn(async () => {});
     const onReviewVisit = vi.fn();
-    const props = { ...BASE_PROPS, onArrive, onReviewVisit };
+    const props = { ...BASE_PROPS, onReviewVisit };
     const { rerender } = render(<RouteFocus {...props} services={[NEXT]} />);
     const enRoute = { ...BASE_STOP, status: 'en_route' };
     rerender(<RouteFocus {...props} services={[enRoute]} />);
-    fireEvent.click(screen.getByRole('button', { name: 'On site' }));
-    expect(onArrive).not.toHaveBeenCalled();
-    now.mockReturnValue(6500);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'On site' })); });
-    expect(onArrive).toHaveBeenCalledExactlyOnceWith(enRoute);
-    rerender(<RouteFocus {...props} services={[BASE_STOP]} />);
+    expect(screen.queryByRole('button', { name: 'On site' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Map' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close out' }));
     expect(onReviewVisit).not.toHaveBeenCalled();
-    now.mockReturnValue(8000);
+    now.mockReturnValue(6500);
     fireEvent.click(screen.getByRole('button', { name: 'Close out' }));
-    expect(onReviewVisit).toHaveBeenCalledExactlyOnceWith(BASE_STOP);
+    expect(onReviewVisit).toHaveBeenCalledExactlyOnceWith(enRoute);
+    rerender(<RouteFocus {...props} services={[BASE_STOP]} />);
+    expect(screen.getByRole('button', { name: 'Close out' })).toBeInTheDocument();
     expect(document.querySelectorAll('.route-focus-step')).toHaveLength(1);
   });
 

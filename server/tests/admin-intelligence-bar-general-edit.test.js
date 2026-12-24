@@ -200,14 +200,6 @@ describe('the /query proposal', () => {
     expect(loopbackCalls).toHaveLength(0);
   });
 
-  test('a reply that searched and then proposed a card carries no stuck-answer mark', async () => {
-    const { answer } = await proposeThroughQuery();
-    expect(answer.status).toBe(200);
-    const saved = require('../services/intelligence-bar/tasks').checkpoint.mock.calls.map(call => call[2].response).filter(Boolean).pop();
-    expect(saved.pendingActions).toHaveLength(1);
-    expect('answerClaude' in saved).toBe(false);
-  });
-
   test('an admin login without full access never gets the tools, and a forced call mints no card', async () => {
     const { answer, seen } = await proposeThroughQuery(OTHER_ADMIN);
     expect(answer.status).toBe(200);

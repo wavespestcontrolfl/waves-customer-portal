@@ -442,8 +442,8 @@ async function sendBestEffortPush(technicianId, { dedupeKey, headline, techAlert
     const PushService = require('./push-notifications');
     await PushService.sendToAdminUser(technicianId, {
       title: headline,
-      body: 'Open Today for details.',
-      url: '/admin/today',
+      body: 'Open Waves for details.',
+      url: require('./field-links').NOTICES_URL,
       tag: dedupeKey,
       techAlert,
       alertRef: await require('./shown-alerts').cardRefByKey(dedupeKey),
