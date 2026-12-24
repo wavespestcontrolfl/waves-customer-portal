@@ -86,13 +86,23 @@ describe('a saved quote', () => {
     expect(draft.draftEstimateData.result.results.tmBait).toMatchObject({ sta: 17, ti: 510 });
   });
 
-  test('that kept only its inputs replays at 15 ft; one with stored prices and no termite line pins nothing', () => {
+  test.each([['nothing else', {}], ['an empty result', { result: {} }], ['an empty line list', { engineResult: { lineItems: [] } }]])('that kept only its inputs and %s replays at 15 ft', (_, rest) => {
     const { extractEngineInputs } = require('../routes/estimate-public');
     const engineInputs = { homeSqFt: 2500, stories: 1, lotSqFt: 9000, propertyType: 'single_family', services: { termite: { ...PLAN } } };
-    const replayed = bait(generateEstimate(extractEngineInputs({ engineInputs })));
+    const replayed = bait(generateEstimate(extractEngineInputs({ engineInputs, ...rest })));
     expect([replayed.stations, replayed.installation.price, replayed.annual]).toEqual([17, 510, 349]);
-    expect(termiteKnobSignalForReplay({ engineInputs, result: { lineItems: [{ service: 'pest_control' }] } })).toBeNull();
+    expect(termiteKnobSignalForReplay({ engineInputs, engineResult: generateEstimate({ ...engineInputs, services: { pest: { frequency: 'quarterly' } } }) })).toBeNull();
     expect(termiteKnobSignalForReplay({ engineInputs: { services: { pest: {} } } })).toBeNull();
+  });
+
+  test('with a leftover termite line from an older version prices newly requested termite as a new quote', async () => {
+    const { buildEstimateServiceRevisionDraft } = require('../services/estimate-add-service-request');
+    const home = { homeSqFt: 2000, stories: 1, lotSqFt: 8000, propertyType: 'single_family' };
+    const engineInputs = { ...home, services: { pest: { frequency: 'quarterly' } } };
+    const engineResult = generateEstimate({ ...home, services: { termite: { system: 'trelona' } }, termitePricingKnobs: { system: 'trelona', plan: 'quarterly', stationCost: 24 } });
+    const draft = await buildEstimateServiceRevisionDraft({ id: 'e1', estimate_data: { engineInputs, engineResult } }, 'termite_bait');
+    expect(draft.status).toBe('priced');
+    expect(draft.draftEstimateData.result.results.tmBait).toMatchObject({ plan: 'annual_monitoring', sta: 12, ti: 360 });
   });
 
   test('on Advance stays at 10 ft', () => {

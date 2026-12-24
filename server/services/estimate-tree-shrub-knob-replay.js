@@ -629,7 +629,8 @@ function storedSpacingKnobs(stamp) {
 // 2026-11-28 termite discount stamp: an empty snapshot keeps its old spacing and pins nothing else.
 function inputsOnlyTermiteKnobs(estData) {
   const kept = require('./estimate-result-container').storedEstimateContainer(estData);
-  return !kept && require('./estimate-floor-signal-replay').storedRequestsTermiteBait(estData) ? {} : null;
+  if (kept && require('./estimate-pricing-audit').hasPricedLines(kept)) return null; // an empty placeholder holds no prices
+  return require('./estimate-floor-signal-replay').storedRequestsTermiteBait(estData) ? {} : null;
 }
 
 function termiteKnobSignalForReplay(estData = {}) {

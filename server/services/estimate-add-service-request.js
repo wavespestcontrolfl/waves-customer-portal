@@ -192,10 +192,11 @@ function addRequestedServiceToInputs(engineInputs, estData, serviceKey, requeste
   return { added: false, updatedInputs, reason: 'unsupported_service' };
 }
 
-function savedServiceKnobReplayOverrides(estData) {
+function savedServiceKnobReplayOverrides(estData, addedKey) {
   const knobReplay = require('./estimate-tree-shrub-knob-replay');
   const mistingKnobs = knobReplay.mistingKnobSignalForReplay(estData);
-  const termiteKnobs = knobReplay.termiteKnobSignalForReplay(estData);
+  // Termite being added was never sold on this quote, whatever an older result still holds.
+  const termiteKnobs = addedKey === 'termite_bait' ? null : knobReplay.termiteKnobSignalForReplay(estData);
   return {
     ...require('./estimate-flea-size-replay').fleaSizeReplayOverrides(estData),
     ...(mistingKnobs ? { mistingPricingKnobs: mistingKnobs } : {}),
@@ -292,7 +293,7 @@ async function buildEstimateServiceRevisionDraft(estimate = {}, requestedService
     // these ride the engine call only so stored inputs stay clean.
     const v1Result = generateEstimate({
       ...updatedInputs,
-      ...savedServiceKnobReplayOverrides(estData),
+      ...savedServiceKnobReplayOverrides(estData, serviceKey),
     });
     const legacyResult = mapV1ToLegacyShape(v1Result);
     const newMonthly = Number(legacyResult?.recurring?.monthlyTotal || 0);
