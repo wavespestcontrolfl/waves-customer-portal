@@ -127,6 +127,7 @@ describe('sliding station setup (owner 2026-12-24: $30 each for the first 8, $27
   });
 
   test.each([
+    ['no first rate', { setupPerStation: undefined }], ['a garbled first rate', { setupPerStation: 'x' }],
     ['no first-station count', { setupFirstStations: undefined }], ['a garbled count', { setupFirstStations: 'eight' }],
     ['no second rate', { setupPerStationAfter: undefined }], ['a true second rate', { setupPerStationAfter: true }],
     ['a text second rate', { setupPerStationAfter: '27' }], ['a blank second rate', { setupPerStationAfter: '' }],
@@ -143,7 +144,7 @@ describe('sliding station setup (owner 2026-12-24: $30 each for the first 8, $27
     expect(TERMITE.annualPlan.setupPerStationAfter).toBeNull();
     expect(quoteFor(20).installation.price).toBe(700);
     expect(validatePricingConfigData('termite_annual_plan', { setup_first_stations: 8, setup_per_station_after: 27 }, null)).toEqual({ ok: true });
-    for (const bad of [{ setup_first_stations: 0 }, { setup_per_station_after: 0 }, { setup_per_station_after: null }, { setup_per_station_after: '' }, { setupPerStationAfter: 27 }]) {
+    for (const bad of [{ setup_first_stations: 0 }, { setup_first_stations: 8.0000000001 }, { setup_per_station_after: 0 }, { setup_per_station_after: null }, { setup_per_station_after: '' }, { setupPerStationAfter: 27 }]) {
       expect(validatePricingConfigData('termite_annual_plan', bad, null).ok).toBe(false);
     }
     expect(normalizeIncomingConfigData('termite_annual_plan', { setupPerStationAfter: 27 })).toEqual({ setup_per_station_after: 27 });

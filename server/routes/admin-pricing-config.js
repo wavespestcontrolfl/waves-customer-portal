@@ -501,7 +501,7 @@ function validatePricingConfigData(configKey, data, oldConfig) {
     // ones the replay resolver accepts a stamp against — so they cannot drift.
     const bounds = TERMITE.annualPlanBounds;
     const withinBand = (b) => (v) => Number.isFinite(num(v)) && num(v) >= b.min && num(v) <= b.max
-      && (!b.integer || Math.abs(num(v) - Math.round(num(v))) < 1e-9);
+      && (!b.integer || Number.isInteger(num(v)));
     const badKnob = Object.entries(TERMITE_ANNUAL_PLAN_ROW_KEYS)
       .find(([knob, key]) => Object.hasOwn(data, key) && !withinBand(bounds[knob])(data[key]));
     if (badKnob) return fail(`termite_annual_plan.${badKnob[1]} must be ${bounds[badKnob[0]].label}`);

@@ -5838,7 +5838,7 @@ function termiteProgramAnnualCostForStations(stations, system = TERMITE.defaultS
 // replay stamp may pin WHICH saved constants price a quote, never invent
 // amounts the config could not hold. A stamped yearly quote missing a key takes
 // the code default, never the live setting: a settings edit cannot move it.
-// setupPerStationAfter has no default of its own: absent, or beside an unusable setupFirstStations = flat at setupPerStation.
+// setupPerStationAfter has no default of its own: unless all three setup values are usable, every station is at setupPerStation.
 const TERMITE_ANNUAL_PLAN_KNOBS = Object.freeze([
   ['setupPerStation', 30], ['setupFirstStations', 8], ['setupPerStationAfter', null],
   ['annualBase', 249], ['annualStep', 50], ['bracketStations', 5], ['bracketFloor', 10],
@@ -5866,8 +5866,8 @@ function resolveTermiteAnnualPlanBasis(knobs) {
     const accept = (v) => Number.isFinite(v) && v >= min && v <= max && (!integer || Number.isInteger(v));
     basis[key] = accept(source[key]) ? source[key] : fallback;
   }
-  const slides = basis.setupFirstStations === source.setupFirstStations && basis.setupPerStationAfter;
-  basis.setupPerStationAfter = slides || basis.setupPerStation;
+  const slides = ['setupPerStation', 'setupFirstStations'].every((key) => basis[key] === source[key]);
+  basis.setupPerStationAfter = (slides && basis.setupPerStationAfter) || basis.setupPerStation;
   return basis;
 }
 
