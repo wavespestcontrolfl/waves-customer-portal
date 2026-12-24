@@ -611,10 +611,8 @@ router.get('/station-map', requireContactPrimaryPropertyScope, async (req, res, 
       const context = TermiteStations.buildStationMapCurrentContext({
         stationRows,
         latestStatusByStationId,
-        satelliteMap,
-        imageContext,
-        photos,
-        program,
+        satelliteMap, photos,
+        imageContext, program,
       });
       if (context.available) programs[program] = context;
     }

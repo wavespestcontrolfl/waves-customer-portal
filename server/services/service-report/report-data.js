@@ -5745,8 +5745,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
   const stationMap = buildStationMapReportContext({
     stationRows,
     checkRows: stationCheckRows,
-    satelliteMap,
-    photos: await require('../station-map-photo').photosByProgram(stationRows),
+    satelliteMap, photos: await require('../station-map-photo').photosByProgram(stationRows),
     imageContext: {
       center: mapCenter,
       zoom: Number(geometryRow?.zoom) || 20,

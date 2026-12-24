@@ -16,6 +16,8 @@ const EARTH_AROUND_M = 2 * Math.PI * 6378137;
 const s3 = new S3Client({ region: config.s3.region, credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey } });
 
 const isPhotoName = (value) => typeof value === 'string' && NAME.test(value);
+/** The part of a pin's `ref` that names its photo, for a saved shape: { photo }, or {} on any other picture. */
+const photoRef = (ref) => (isPhotoName(ref.photo) ? { photo: ref.photo } : {});
 const photoName = (source, { lat, lng }) => `${source.source}/${lat.toFixed(5)},${lng.toFixed(5)}`;
 const keyOf = (name) => `station-maps/${name}.jpg`;
 
@@ -55,4 +57,4 @@ async function photosByProgram(rows) {
   return Object.fromEntries(programs.map((program, i) => [program, photos[i]]));
 }
 
-module.exports = { photoBehind, photosByProgram, FRAME, NAME, isPhotoName, photoName, keyOf, countyFrameUrl, saveStationPhoto };
+module.exports = { photoRef, photoBehind, photosByProgram, FRAME, NAME, isPhotoName, photoName, keyOf, countyFrameUrl, saveStationPhoto };

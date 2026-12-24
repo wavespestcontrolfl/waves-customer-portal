@@ -86,6 +86,10 @@ const OUTCOMES = Object.freeze({
   },
 });
 
+// An install's planned stations are new: the note has nothing to say about their condition, no card asks about them, and only a
+// completed visit installs them.
+const plannedView = (registry, outcomeId) => (registry.planned ? { known: outcomeId === 'completed', opensCard: false, asksNote: false } : null);
+
 // The station state for one visit, composed from the registry (the property's
 // stations), the note's read (a state machine) and the tech's marks. `enabled` is
 // the schedule's routing (service.stationsFlow); off, every part answers as absent.
@@ -118,17 +122,19 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
   // No hold: the registry is loaded and every station has its pin.
   const ready = active && !declined && !hold;
   const pinned = registry.stations.filter((station) => station.pinned);
-  // An install's stations are new: the note has nothing to say about their condition, and only a completed visit installs them.
-  const planned = active && registry.planned === true;
-  const view = READ_VIEW[read.status];
+  const plan = plannedView(registry, outcomeId);
+  const planned = plan != null;
+  const viewOf = (status) => plan || READ_VIEW[status];
+  const view = viewOf(read.status);
   // The stations are KNOWN: the note's read succeeded for this note, or the tech
   // checked them by hand. Everything asserted goes through this.
-  const known = () => ready && (planned ? outcomeId === 'completed' : READ_VIEW[read.statusNow()].known);
+  const known = () => ready && viewOf(read.statusNow()).known;
+  const completeHold = () => (planned ? '' : outcome.hold(view.hold, checkedCount));
   const statuses = () => checkedStatuses(marks.marksRef.current, inspectionOnly);
   const checkedCount = Object.keys(checkedStatuses(marks.marks, inspectionOnly)).length;
   const roster = pinned.map((station) => ({ id: station.id, number: station.number }));
 
-  const stationRead = ready && !planned && read.status !== 'hand' ? {
+  const stationRead = ready && view.asksNote !== false ? {
     roster,
     body: () => ({ stations: roster }),
     begin: (readNote) => read.send({ type: 'readStarted', note: readNote }),
@@ -165,12 +171,14 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     readStatus: read.status,
     byHand: read.status === 'hand',
     // The card shows before a report exists when the read failed or was done by hand.
-    cardOpen: active && !planned && view.opensCard,
+    cardOpen: active && view.opensCard,
+    // Nothing to say on the report step: declined, or planned stations, which have their own card at the top of the visit.
+    silent: [declined, planned].includes(true),
     // What may happen now: Generate waits on the registry; Complete on the stations
     // being known, then on a consumption mark beside "None".
     gate: {
       generate: hold,
-      complete: (ready && !planned && outcome.hold(view.hold, checkedCount)) || '',
+      complete: (ready && completeHold()) || '',
       conflict: (values) => (active && !declined ? rodentConsumptionHold({ program, statuses: marks.marks.statuses, values }) : null) || '',
     },
     stationRead,
@@ -358,7 +366,7 @@ function StationMarks({ checks, view, locked }) {
 // on screen (the card also shows before a report when its read failed).
 export function StationCard({ checks, locked = false, shown = true }) {
   const titleId = useId();
-  if (!checks?.active || checks.planned || checks.declined || !(shown || checks.cardOpen)) return null;
+  if (!checks?.active || checks.silent || !(shown || checks.cardOpen)) return null;
   const { marks, pinned } = checks;
   const flagged = pinned.filter((station) => marks.statuses[station.id]).length;
   const view = READ_VIEW[checks.readStatus];

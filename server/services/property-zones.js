@@ -95,7 +95,7 @@ function sanitizeZoneShape(shape = {}) {
       height: Number.isFinite(Number(ref.height)) ? Number(ref.height) : 340,
       capturedAt: typeof ref.capturedAt === 'string' ? ref.capturedAt.slice(0, 40) : new Date().toISOString(),
       // The photo a bait station was placed on: its map keeps showing that photo.
-      ...(ref.photo && require('./station-map-photo').isPhotoName(ref.photo) ? { photo: ref.photo } : {}),
+      ...require('./station-map-photo').photoRef(ref),
     };
   }
   return out;
