@@ -35,7 +35,8 @@ async function main(){
     if(url.pathname==='/api/admin/content/calendar'){
      fixtureDate=url.searchParams.get('start').slice(0,7)+'-12';
      body={calendar:[{title:'Synthetic scheduled blog',type:'blog',scheduledDate:fixtureDate,status:'scheduled'},{title:'Synthetic social post',type:'social',scheduledDate:fixtureDate,status:'scheduled',platforms:['facebook']}]};
-    }else if(url.pathname==='/api/admin/content/blog')body={posts:[{id:'draft-1',title:'Synthetic draft'}]};
+    }else if(url.pathname==='/api/admin/content/blog')body={posts:[{id:'draft-1',title:'Synthetic draft',content:'Synthetic body'}]};
+    else if(url.pathname==='/api/admin/content/social-drafts')body={drafts:[]};
     else if(request.method()==='POST'&&['/api/admin/content/schedule-blog/draft-1','/api/admin/content/schedule-social'].includes(url.pathname))body={};
     else{report.unmatched.push(url.pathname);return route.abort();}
     return route.fulfill({contentType:'application/json',body:JSON.stringify(body)});
@@ -48,12 +49,12 @@ async function main(){
     assert.ok(controls.every(c=>c.height>=44&&c.font>=14),JSON.stringify(controls));
     await page.screenshot({path:path.join(output,`${name}-${width}.png`),fullPage:true});report.scenarios.push({name,width});
    }
-   await capture('calendar');await day.click();await page.getByRole('button',{name:'Schedule Blog'}).waitFor();await capture('selected-day');
-   await page.getByRole('button',{name:'Schedule Blog'}).click();await page.getByRole('option',{name:'Synthetic draft'}).waitFor({state:'attached'});
+   await capture('calendar');await day.click();await page.getByRole('button',{name:'Schedule blog'}).waitFor();await capture('selected-day');
+   await page.getByRole('button',{name:'Schedule blog'}).click();await page.getByRole('option',{name:'Synthetic draft'}).waitFor({state:'attached'});
    await page.getByLabel('Draft',{exact:true}).selectOption('draft-1');await capture('blog-dialog');
    await page.getByRole('dialog').getByRole('button',{name:'Schedule',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});
    assert.deepEqual(report.requests.filter(r=>r.path.endsWith('/schedule-blog/draft-1')).at(-1).body,{publishAt:`${fixtureDate}T09:00:00`,autoShareSocial:true});
-   await page.getByRole('button',{name:'Schedule Social'}).click();await page.getByLabel('Title',{exact:true}).fill(' Synthetic social ');await capture('social-dialog');
+   await page.getByRole('button',{name:'Schedule social'}).click();await page.getByLabel('Title',{exact:true}).fill(' Synthetic social ');await capture('social-dialog');
    await page.getByRole('dialog').getByRole('button',{name:'Schedule',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});
    assert.deepEqual(report.requests.filter(r=>r.path.endsWith('/schedule-social')).at(-1).body,{title:'Synthetic social',description:'',link:'',scheduledFor:`${fixtureDate}T09:00:00`,platforms:[]});
    await context.close();
