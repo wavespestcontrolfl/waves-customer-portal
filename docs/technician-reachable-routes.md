@@ -360,6 +360,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/estimates/setup` | tech-estimates |
 | POST | `/api/tech/field-lead` | tech-field-lead |
 | GET | `/api/tech/knowledge/lookup` | tech-knowledge |
+| GET | `/api/tech/knowledge/products/:id/documents/:type` | tech-knowledge |
 | POST | `/api/tech/knowledge/query` | tech-knowledge |
 | GET | `/api/tech/knowledge/reference` | tech-knowledge |
 | GET | `/api/tech/knowledge/species-photos/:id` | tech-knowledge |
