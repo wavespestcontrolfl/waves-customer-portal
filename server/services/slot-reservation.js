@@ -412,7 +412,7 @@ function canonicalServiceTypeForProfile(serviceProfile = {}, fallback = 'Estimat
   if (key === 'rodent_trapping') return 'Rodent Trapping Service';
   if (key === 'rodent_exclusion') return 'Rodent Exclusion Service';
   if (key === 'rodent_sanitation') return 'Rodent Sanitation Service';
-  if (key === 'rodent_dead_animal_removal') return 'Dead Rodent Removal & Odor Treatment';
+  if (key === 'rodent_dead_animal_removal') return 'Dead Rodent Removal';
   if (key === 'rodent_bait') return 'Rodent Bait';
   return cappedServiceType(fallback);
 }

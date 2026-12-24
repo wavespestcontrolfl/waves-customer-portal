@@ -1462,7 +1462,7 @@ const RODENT = {
     legacyAliases: { medium: 'standard' },
   },
 
-  // ── Dead Rodent Removal & Odor Treatment (one-time; GATE_DEAD_ANIMAL_REMOVAL) ─
+  // ── Dead Rodent Removal (one-time; GATE_DEAD_ANIMAL_REMOVAL) ─
   // FIXED tier prices, ONE per access tier (owner 2026-10-29: "make easy reach 199, and attic
   // search 299" after a second market check, then "think we just have the 3 options, and can
   // discount if they have other work"). Other rodent work on the same estimate does not lower

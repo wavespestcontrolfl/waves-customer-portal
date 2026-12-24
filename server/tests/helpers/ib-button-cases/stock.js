@@ -27,6 +27,13 @@ module.exports = {
     read: async (h, s) => ({ on_hand: Number((await h.db('products_catalog').where({ id: s.product.id }).first('inventory_on_hand')).inventory_on_hand) }),
     expect: () => ({ on_hand: 30 }),
   },
+  save_shelf_counts: {
+    seed: product, page, context: 'procurement',
+    ask: (s) => `Save this count: ${s.product.name}, 45 lb`,
+    input: (s) => ({ counts: [{ said: `${s.product.name}, 45 lb` }] }),
+    read: async (h, s) => ({ on_hand: Number((await h.db('products_catalog').where({ id: s.product.id }).first('inventory_on_hand')).inventory_on_hand) }),
+    expect: () => ({ on_hand: 45 }),
+  },
   create_restock_request: {
     seed: product, page, context: 'procurement',
     ask: (s) => `Request 2 lb of ${s.product.name}`,

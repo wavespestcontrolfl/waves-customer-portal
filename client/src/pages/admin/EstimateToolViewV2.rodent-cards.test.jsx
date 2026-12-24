@@ -43,7 +43,7 @@ describe("EstimateToolViewV2 rodent cards", () => {
     localStorage.clear();
   });
 
-  it("places Dead Rodent Removal & Odor Treatment inside Trapping & Removal and keeps Rodent Guarantee inside Exclusion & Guarantee", async () => {
+  it("places Dead Rodent Removal inside Trapping & Removal and keeps Rodent Guarantee inside Exclusion & Guarantee", async () => {
     render(
       <MemoryRouter>
         <EstimateToolViewV2 initialAddress="500 Example Court, Venice, FL 34285" />
@@ -59,11 +59,11 @@ describe("EstimateToolViewV2 rodent cards", () => {
     expect(exclusionCard).not.toBeNull();
 
     const deadAnimalCheckbox = await within(trappingCard).findByRole("checkbox", {
-      name: "Dead Rodent Removal & Odor Treatment",
+      name: "Dead Rodent Removal",
     });
     expect(deadAnimalCheckbox).toBeInTheDocument();
     expect(within(exclusionCard).queryByRole("checkbox", {
-      name: "Dead Rodent Removal & Odor Treatment",
+      name: "Dead Rodent Removal",
     })).not.toBeInTheDocument();
 
     expect(within(exclusionCard).getByRole("checkbox", {

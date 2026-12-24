@@ -56,8 +56,6 @@ const OWNER_ALERT_KINDS = Object.freeze({
   'tech-estimate-sent': Object.freeze({ area: 'Estimates', severity: 'fyi', doneWhen: 'report_read' }),
   // Field Tech Hub (owner 2026-11-28): 1-tap Emergency SOS rings the office bell; field tips stay quiet FYI.
   'tech-sos': Object.freeze({ area: 'Schedule', severity: 'needs-you', doneWhen: 'incident_resolved' }),
-  // First stop at a new home (owner 2026-12-24): the technician says the house number is wrong.
-  'wrong-house': Object.freeze({ area: 'Schedule', severity: 'needs-you', doneWhen: 'incident_resolved' }),
   'tech-field-tip': Object.freeze({ area: 'Schedule', severity: 'fyi', doneWhen: 'tip_reviewed' }),
   // Wave 1 all-services "Saw something" photo flag (owner 2026-12-08 "okdo your picks").
   'tech-saw-something': Object.freeze({ area: 'Estimates', severity: 'needs-you', doneWhen: 'lead_reviewed' }),
@@ -76,7 +74,7 @@ const OWNER_ALERT_KINDS = Object.freeze({
 // Every other kind is quiet.
 const RINGING_KINDS = new Set([
   'charge-unrecorded', 'charge-will-repeat', 'autopay-outcome-unknown', 'low-rating', 'web-lead', 'promotion-interest', 'tech-sos', 'tech-saw-something',
-  'reschedule-failed', 'booking-stuck', 'reschedule-left', 'reschedule-request', 'wrong-house',
+  'reschedule-failed', 'booking-stuck', 'reschedule-left', 'reschedule-request',
 ]);
 
 // deliverOpsDigest falls back to email when the in-app row cannot be written. These alerts never had an

@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * The DB-editable knobs of Dead Rodent Removal & Odor Treatment (pricing_config key `rodent_dead_animal_removal`).
+ * The DB-editable knobs of Dead Rodent Removal (pricing_config key `rodent_dead_animal_removal`).
  *
  * Production pricing is DB-authoritative: the row seeds from the in-code table (constants.js RODENT.deadAnimalRemoval,
  * migration 20261029130100) and an admin may edit it. This file is the ONE validator of that row (the admin PUT and the

@@ -8,11 +8,17 @@
 //     GATE_CALL_AGREED_ONE_TIME_JOB): the one-time service the reading named is kept only for such a call.
 // Pure: it reads the extraction and nothing else.
 
-// One service name, as both readers compare names: case and runs of spaces do not count, and nothing else is
-// bridged (no short name, no key, no renamed label). The price bell ties a stated price to a visit only when
+// One service name, as both readers compare names: case and runs of spaces do not count, a renamed service has
+// one key under either name (a stored call or visit keeps the old one), and nothing else is bridged (no short
+// name, no key). The price bell ties a stated price to a visit only when
 // the reading, the visit's catalog row and the visit's label carry one name by this key; the hold keeps a
 // service only when the reading carries its catalog row's own name by this key.
-const serviceNameKey = (name) => String(name || '').replace(/\s+/g, ' ').trim().toLowerCase();
+const { currentServiceName } = require('../config/service-name-aliases');
+
+const serviceNameKey = (name) => {
+  const tidy = String(name || '').replace(/\s+/g, ' ').trim();
+  return currentServiceName(tidy).toLowerCase();
+};
 
 // The intents of a call about a one-time job.
 const ONE_TIME_JOB_INTENTS = new Set(['active_infestation_treatment', 'preventative_one_time']);

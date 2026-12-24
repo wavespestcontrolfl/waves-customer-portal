@@ -679,6 +679,5 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/knowledge/queries/:id/file-back` | knowledge |
 | POST | `/api/knowledge/queries/:id/rate` | knowledge |
 | POST | `/api/knowledge/query` | knowledge |
-| POST | `/api/tech/sos/wrong-house` | tech-sos |
 | GET | `/api/tech/walkup-estimates/discounts` | tech-walkup-estimates |
 | GET | `/api/tech/walkup-estimates/pricing-config/:key` | tech-walkup-estimates |

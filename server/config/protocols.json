@@ -2743,9 +2743,9 @@
       {
         "visit": 9,
         "month": "Any",
-        "visit_type": "Dead Rodent Removal & Odor Treatment",
+        "visit_type": "Dead Rodent Removal",
         "stepsOnly": true,
-        "primary": "Dead Rodent Removal & Odor Treatment\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on nitrile gloves; wet carcass and surrounding droppings with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag (never mix bleach with enzymes or vinegar)\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor treatment to accessible spot where carcass sat if odor remains\nInspect nearby roofline and openings for active entry points and photograph findings",
+        "primary": "Dead Rodent Removal\nInspect attic, crawl, garage, wall voids, and exterior with flashlight to pinpoint the odor source\nPut on nitrile gloves; wet carcass and surrounding droppings with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag (never mix bleach with enzymes or vinegar)\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor treatment to accessible spot where carcass sat if odor remains\nInspect nearby roofline and openings for active entry points and photograph findings",
         "secondary": "Carcass inside a sealed wall or inaccessible chase: do not cut drywall without written customer approval; note full service fee still applies with one 14-day recheck\nDo not guarantee complete odor elimination; quote trapping or exclusion separately if new activity is found",
         "material_cost": "materials",
         "labor_cost": "standard",

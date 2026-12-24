@@ -6258,7 +6258,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       accessType: o.sanitationAccess || 'normal',
     };
   }
-  // Dead Rodent Removal & Odor Treatment (GATE_DEAD_ANIMAL_REMOVAL, new quotes
+  // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL, new quotes
   // only: the engine refuses the input with a 400 when the gate is off). The
   // access tier comes from the required Access select; no default, so an unchosen
   // tier reaches the engine as a custom-quote line. Only the tier is sent: the
