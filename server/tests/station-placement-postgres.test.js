@@ -416,6 +416,24 @@ postgres('bait stations planned before an install visit (live Postgres)', () => 
     expect(mockAlerts[0].why).toMatch(/^\d+ stations planned, 3 quoted, same price; \d+ ft on the south side has no soil and may need drilling\.$/);
   });
 
+  test('a visit whose service can\'t be read waits for the next run: its plan stands and nothing is sent', async () => {
+    await visit(await home());
+    await runStationPlacement(NOON);
+    answered(answer());
+    await runStationPlacement(NOON);
+    await visit(await home({ latitude: 27.5 }));
+    mockConnection = new Proxy(trx, { apply(target, self, args) {
+      if (/^services\b/.test(String(args[0]))) throw new Error('catalog down');
+      return Reflect.apply(target, self, args);
+    } });
+    await runStationPlacement(NOON);
+    expect(await plans()).toMatchObject([{ status: 'planned' }]);
+    expect(google.posts).toHaveLength(1);
+    mockConnection = trx;
+    await runStationPlacement(NOON);
+    expect(google.posts).toHaveLength(2);
+  });
+
   test('a wide paved stretch with no soil is flagged to the office', async () => {
     await visit(await home(), {}, 'termite_bait');
     await runStationPlacement(NOON);

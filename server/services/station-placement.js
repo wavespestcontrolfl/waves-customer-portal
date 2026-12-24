@@ -89,7 +89,8 @@ const upcomingVisits = (now) => openVisits()
 const homeOf = (visit) => (visit.home_lat == null || visit.home_lng == null ? null
   : [visit.home_lat, visit.home_lng].map((degrees) => roundCentre(Number(degrees)).toFixed(5)).join(','));
 
-const profileOf = (visit) => resolveCompletionProfileForScheduledService(visit, db);
+// Strict: a failed read throws and the visit waits for the next run, never guessed at from its label.
+const profileOf = (visit) => resolveCompletionProfileForScheduledService(visit, db, { strict: true });
 
 const orderOf = (visit) => `${dateOnlyString(visit.scheduled_date)} ${visit.window_start || '99'} ${new Date(visit.created_at).toISOString()} ${visit.id}`;
 // They use the bait station form at a home whose stations are already in the ground (services catalog). A termite install is
