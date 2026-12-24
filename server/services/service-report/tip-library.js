@@ -75,6 +75,11 @@
  * phrase a new post would be written from, queued by an operator's hand-pick
  * (tech-tip-blog-seeder, decision 3).
  *
+ * A tip may carry `hook: 'surprise' | 'myth' | 'see'` (owner 2026-12-24): it
+ * opens with something surprising, a myth, or a thing to go and look at.
+ * Among tips that fit the visit equally it leads its group, and a sheet
+ * starts with one (client tech-tips.js). It hides nothing.
+ *
  * Search happens on the client (the registry is small and ships whole);
  * `keywords` are the tech's vocabulary so a query typed at the truck hits.
  */
@@ -249,17 +254,20 @@ function lawnFindingsFromRun(run) {
 }
 
 // 4 for a tip written for one of this visit's findings, 2 for the owner's
-// months, 1 for the wet/dry season (the old in-season-first order).
+// months, 1 for the wet/dry season (the old in-season-first order), and a half
+// for an interesting tip, so it only breaks a tie.
 function tipRank(tip, { season, month, findings }) {
   const fits = findings.size > 0 && (tip.findings || []).some((key) => findings.has(key) || findings.has(LAWN_FINDINGS[key]));
   return (fits ? 4 : 0)
     + ((tip.months || []).includes(month) ? 2 : 0)
-    + (tip.season === 'all' || tip.season === season ? 1 : 0);
+    + (tip.season === 'all' || tip.season === season ? 1 : 0)
+    + (tip.hook ? 0.5 : 0);
 }
 
 // Picker group order per season: wet leads with water and humidity, dry with
 // lighting and exclusion. The season only reorders groups — it never hides
 // a tip from search.
+const TIP_HOOKS = Object.freeze(['surprise', 'myth', 'see']);
 const TIP_GROUPS = Object.freeze([
   { id: 'moisture', label: 'Moisture' },
   { id: 'water', label: 'Standing water' },
@@ -289,6 +297,10 @@ const FOR_SERVICE_GROUP = Object.freeze({ id: 'for_service', label: 'For this se
 // native-roach packages: the service keys several tips share.
 const GENERAL_PEST_SERVICES = Object.freeze(["pest_initial_palmetto_knockdown", "pest_control", "pest_recurring", "pest_general_quarterly", "pest_general_bimonthly", "pest_general_monthly", "pest_general_semiannual", "waveguard_membership", "pest_onetime", "one_time_pest_control", "pest_initial_cleanout"]);
 const NATIVE_ROACH_SERVICES = Object.freeze(['cockroach_control', 'pest_initial_roach', 'pest_initial_palmetto_knockdown']);
+
+// Every mosquito identity, and the termite services that place bait.
+const MOSQUITO_SERVICES = Object.freeze(['mosquito_monthly', 'mosquito_recurring', 'mosquito_seasonal', 'mosquito', 'mosquito_one_time', 'mosquito_onetime', 'mosquito_event', 'mosquito_misting_system']);
+const TERMITE_BAIT_SERVICES = Object.freeze(['termite_bait', 'termite_active_bait_quarterly', 'termite_cartridge_replacement', 'pest_termite_bait_quarterly', 'termite_installation_setup', 'termite_active_annual']);
 
 const TIPS = Object.freeze([
   // ── Moisture ──────────────────────────────────────────────────────────
@@ -1892,6 +1904,437 @@ const TIPS = Object.freeze([
     sources: [{ fact: 'fact-tip-fa-flood-rafts', label: 'CDC', url: 'https://www.cdc.gov/niosh/docs/2025-106/pdfs/2025-106.pdf' }],
     copy: "After a flood, watch for floating clumps of fire ants. The CDC says fire ants are often disturbed during hurricanes and floods and can cling together and float along in floodwaters, and that things lifted off the ground may be covered in ants, so look before you pick up debris.",
   },
+  // ── Interesting ones first (owner 2026-12-24, 50 approved) ────────────
+  // Each fact was read on its live page that day (fact register, verifiedOn).
+  {
+    id: 'termite_wing_check', group: 'termite', label: 'Termite or flying ant? Check the wings', hook: 'see',
+    keywords: ['flying ant', 'winged', 'swarm', 'wings', 'window sill'], lines: ['termite'], season: 'all',
+    sourcedOnly: true,
+    blog: { path: '/termite/what-do-termites-look-like/' },
+    sources: [{ fact: 'fact-tip-termite-wing-check', label: 'EPA', url: 'https://www.epa.gov/safepestcontrol/termites-how-identify-and-control-them' }],
+    copy: "Found winged bugs on a window sill? Look at the wings. The EPA says a termite's wings are all roughly the same length, while a flying ant's front pair is longer than the back pair. Send me a photo of one.",
+  },
+  {
+    id: 'termite_dropped_wings', group: 'termite', label: 'The wings they leave behind', hook: 'see',
+    keywords: ['wings', 'window sill', 'swarmers', 'spider web'], lines: ['termite'], season: 'all',
+    sourcedOnly: true,
+    blog: { path: '/termite/termite-swarmers/' },
+    sources: [{ fact: 'fact-tip-termite-dropped-wings', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/news/2022/03/30/termite-season-uf-ifas-scientist-answers-common-questions-corrects-misconceptions/' }],
+    copy: "Look before you sweep the window sills. UF/IFAS says a winged termite indoors may have only flown in toward the light, but wings piling up in several parts of the home call for a proper look. Save a few wings and tell me where they were.",
+  },
+  {
+    id: 'termite_why_mud_tubes', group: 'termite', label: 'Why termites build mud tubes', hook: 'surprise',
+    keywords: ['mud tube', 'tunnels', 'dirt line', 'wall'], lines: ['termite'], season: 'all',
+    sourcedOnly: true,
+    blog: { path: '/termite/what-do-termites-look-like/' },
+    sources: [{ fact: 'fact-tip-termite-why-mud-tubes', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN278' }],
+    copy: "Underground termites need to stay damp and hidden. UF/IFAS says that is why they travel inside tubes they build from soil and saliva. If you see a line of dried mud running up a wall, leave it there and send me a photo.",
+  },
+  {
+    id: 'tb_few_feed_rest', group: 'termite', label: 'A few termites feed the rest', hook: 'surprise',
+    keywords: ['bait', 'stations', 'colony', 'queen', 'share'], lines: ['termite'], season: 'all',
+    services: TERMITE_BAIT_SERVICES,
+    sourcedOnly: true,
+    blog: { topic: 'how termite bait works' },
+    sources: [{ fact: 'fact-tip-tb-few-feed-rest', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/news/2021/10/26/using-1-68m-termites-uf-ifas-students-show-how-only-a-few-need-to-feed-on-baits-to-eliminate-the-colony/' }],
+    copy: "Termites share their food, and that is how bait travels. UF/IFAS students found that less than 5 percent of a colony had to feed at a bait station, for a short time, to bring the whole colony down.",
+  },
+  {
+    id: 'tb_bait_is_slow', group: 'termite', label: 'Termite bait is slow on purpose', hook: 'surprise',
+    keywords: ['bait', 'stations', 'slow', 'how long', 'molt'], lines: ['termite'], season: 'all',
+    services: TERMITE_BAIT_SERVICES,
+    sourcedOnly: true,
+    blog: { topic: 'how long termite bait takes' },
+    sources: [{ fact: 'fact-tip-tb-bait-is-slow', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/news/2018/02/22/uf-study-shows-termite-bait-works-scientists-can-improve/' }],
+    copy: "Bait does its work when a termite sheds its skin. UF/IFAS puts that natural cycle at 45 days, and says the termites go back to the middle of the nest to do it. Slow is normal here.",
+  },
+  {
+    id: 'termite_drywood_slow', group: 'termite', label: 'Drywood termites take their time', hook: 'surprise',
+    keywords: ['drywood', 'damage', 'years', 'colony'], lines: ['termite'], season: 'all',
+    sourcedOnly: true,
+    blog: { path: '/termite/get-rid-of-drywood-termites/' },
+    sources: [{ fact: 'fact-tip-termite-drywood-slow', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN526' }],
+    copy: "A new drywood termite colony starts tiny. UF/IFAS says it can take five to seven years before one kind leaves damage you can see, so a yearly look is worth it even when nothing seems wrong.",
+  },
+  {
+    id: 'termite_drywood_furniture', group: 'termite', label: 'Termites can arrive in a dresser', hook: 'see',
+    keywords: ['drywood', 'furniture', 'dresser', 'antique', 'secondhand', 'pellets'], lines: ['termite'], season: 'all',
+    sourcedOnly: true,
+    blog: { path: '/termite/get-rid-of-drywood-termites/' },
+    sources: [{ fact: 'fact-tip-termite-drywood-furniture', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN537' }],
+    copy: "Drywood termites never need to touch the ground, and one kind was once called the furniture termite, UF/IFAS says, because it turned up in furniture so often. Before a secondhand wood piece comes inside, look underneath it for little piles of pellets.",
+  },
+  {
+    id: 'termite_asian_north', group: 'termite', label: 'A new termite is moving up the coast', hook: 'surprise',
+    keywords: ['asian subterranean', 'new termite', 'swarm', 'spreading'], lines: ['termite'], season: 'all',
+    sourcedOnly: true,
+    blog: { path: '/termite/termite-swarmers/' },
+    sources: [{ fact: 'fact-tip-termite-asian-north', label: 'University of Florida', url: 'https://news.ufl.edu/2026/02/termites/' }],
+    copy: "The Asian subterranean termite is spreading north. A 2026 University of Florida study found it as far up the Gulf Coast as Hillsborough County. If you ever see a swarm, a photo helps me tell which kind it is.",
+  },
+  {
+    id: 'mq_eggs_wait', group: 'water', label: 'Mosquito eggs can wait 8 months', hook: 'surprise',
+    keywords: ['eggs', 'bucket', 'containers', 'scrub', 'dry'], lines: ['mosquito'], season: 'all',
+    services: MOSQUITO_SERVICES,
+    sourcedOnly: true,
+    blog: { topic: 'how long mosquito eggs survive' },
+    sources: [{ fact: 'fact-tip-mq-eggs-wait', label: 'CDC', url: 'https://www.cdc.gov/mosquitoes/about/life-cycle-of-aedes-mosquitoes.html' }],
+    copy: "A dry bucket can still hold mosquito eggs. The CDC says some kinds stick to the wall of a container like glue, survive drying out for up to 8 months, and hatch when water covers them again. Scrub the inside, don't only dump it.",
+  },
+  {
+    id: 'mq_colors', group: 'exterior', label: 'Mosquitoes have favorite colors', hook: 'surprise',
+    keywords: ['colors', 'clothes', 'white shirt', 'red', 'black'], lines: ['mosquito'], season: 'all',
+    services: MOSQUITO_SERVICES,
+    sourcedOnly: true,
+    blog: { topic: 'what colors attract mosquitoes' },
+    sources: [{ fact: 'fact-tip-mq-colors', label: 'National Eye Institute', url: 'https://www.nei.nih.gov/research-and-training/research-news/mosquitoes-are-seeing-red-why-new-findings-about-their-vision-could-help-you-hide-these-disease' }],
+    copy: "In one study, once a common mosquito smelled the gas we breathe out, it flew toward red, orange, black and cyan and ignored green, purple, blue and white. Try a white shirt on the lanai tonight.",
+  },
+  {
+    id: 'mq_citronella_plant', group: 'exterior', label: 'The mosquito plant myth', hook: 'myth',
+    keywords: ['citronella plant', 'repelling plants', 'pots', 'saucer'], lines: ['mosquito'], season: 'all',
+    services: MOSQUITO_SERVICES,
+    sourcedOnly: true,
+    blog: { topic: 'citronella plants and mosquitoes' },
+    sources: [{ fact: 'fact-tip-mq-citronella-plant', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/news/2025/08/06/florida-experts-break-down-the-buzz-on-the-myth-of-mosquito-repelling-plants/' }],
+    copy: "A citronella plant on the patio won't keep mosquitoes away. UF/IFAS says the oils only work once they are extracted and concentrated. The saucer under the pot matters more, so empty it.",
+  },
+  {
+    id: 'mq_females_bite', group: 'exterior', label: 'Only the females bite', hook: 'surprise',
+    keywords: ['female', 'bite', 'blood', 'nectar'], lines: ['mosquito'], season: 'all',
+    services: MOSQUITO_SERVICES,
+    sourcedOnly: true,
+    blog: { path: '/mosquito/biting-bugs-in-florida/' },
+    sources: [{ fact: 'fact-tip-mq-females-bite', label: 'UF/IFAS', url: 'https://onlineentomology.ifas.ufl.edu/about/articles/medical-entomology/deadly-diseases-mosquitoes-carry-and-how-to-stay-safe/' }],
+    copy: "Every mosquito that has ever bitten you was female. UF/IFAS says she needs the nutrients in blood to make her eggs, while the males feed on flower nectar.",
+  },
+  {
+    id: 'mq_ninety_kinds', group: 'exterior', label: 'Florida has about 90 kinds', hook: 'surprise',
+    keywords: ['species', 'kinds', 'types', 'new mosquito'], lines: ['mosquito'], season: 'all',
+    services: MOSQUITO_SERVICES,
+    sourcedOnly: true,
+    blog: { path: '/mosquito/biting-bugs-in-florida/' },
+    sources: [{ fact: 'fact-tip-mq-ninety-kinds', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/news/2023/03/22/uf-ifas-study-new-mosquito-species-reported-in-florida/' }],
+    copy: "Florida has about 90 kinds of mosquitoes, UF/IFAS says, and as many as 17 of them came from somewhere else. When and where you get bitten helps me narrow down which one is yours.",
+  },
+  {
+    id: 'rodent_hollow_orange', group: 'rodent', label: 'The hollow orange', hook: 'see',
+    keywords: ['orange', 'citrus', 'fruit tree', 'hollow', 'droppings', 'roof rat'], lines: ['rodent'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'signs of roof rats in fruit trees' },
+    sources: [{ fact: 'fact-tip-rodent-hollow-orange', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/nassauco/2017/07/06/q-animal-gnawing-trunk-citrus-trees/' }],
+    copy: "Check your fruit trees. UF/IFAS says roof rats come out at night, eat the fruit still on the tree, and like fruit best of all. If you find an orange that has been chewed or hollowed out, tell me which tree.",
+  },
+  {
+    id: 'rodent_look_up', group: 'rodent', label: 'Look up, not down', hook: 'surprise',
+    keywords: ['branches', 'utility lines', 'fence', 'vines', 'roof rat', 'overhead'], lines: ['rodent'], season: 'all',
+    sourcedOnly: true,
+    blog: { path: '/pest-control/roof-rats-attic-vents/' },
+    sources: [{ fact: 'fact-tip-rodent-look-up', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN1397' }],
+    copy: "Roof rats travel overhead. UF/IFAS says rats use overhanging limbs like a highway into a house, and a roof rat can jump three feet up and more than four feet across. Look for branches that close to your roof.",
+  },
+  {
+    id: 'rodent_two_become_many', group: 'rodent', label: 'How two rats become many', hook: 'surprise',
+    keywords: ['litters', 'breeding', 'babies', 'attic noise', 'how many'], lines: ['rodent'], season: 'all',
+    sourcedOnly: true,
+    blog: { path: '/pest-control/roof-rats-attic-vents/' },
+    sources: [{ fact: 'fact-tip-rodent-two-become-many', label: 'National Library of Medicine', url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC3519934/' }],
+    copy: "Rats multiply fast. One medical review puts a litter at 5 to 12 young, with up to 9 litters a year when there is plenty to eat. That is why one sound in the attic is worth a call this week, not next month.",
+  },
+  {
+    id: 'rodent_pencil_test', group: 'rodent', label: 'The pencil test', hook: 'see',
+    keywords: ['pencil', 'gap', 'hole', 'mouse', 'pipe'], lines: ['rodent'], season: 'all',
+    sourcedOnly: true,
+    blog: { path: '/pest-control/mice-in-attic/' },
+    sources: [{ fact: 'fact-tip-rodent-pencil-test', label: 'CDC', url: 'https://www.cdc.gov/healthy-pets/rodent-control/seal-up.html' }],
+    copy: "Take a pencil around the outside of the house. The CDC says a mouse fits through a hole as wide as a pencil, so if yours slides into a gap by a pipe or a door, show me.",
+  },
+  {
+    id: 'rodent_no_broom', group: 'rodent', label: 'Put the broom away', hook: 'myth',
+    keywords: ['droppings', 'sweep', 'vacuum', 'clean up', 'disinfectant'], lines: ['rodent'], season: 'all',
+    sourcedOnly: true,
+    blog: { path: '/pest-control/mice-in-attic/' },
+    sources: [{ fact: 'fact-tip-rodent-no-broom', label: 'CDC', url: 'https://www.cdc.gov/healthy-pets/rodent-control/clean-up.html' }],
+    copy: "Don't sweep or vacuum rodent droppings, because people get sick by breathing in the contaminated air. The CDC says to put on gloves, spray them with disinfectant until very wet, let them soak for 5 minutes and wipe them up.",
+  },
+  {
+    id: 'rodent_sound_gadgets', group: 'rodent', label: 'Plug-in sound gadgets', hook: 'myth',
+    keywords: ['ultrasonic', 'plug in', 'sound', 'repeller'], lines: ['rodent'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'ultrasonic pest repellers' },
+    sources: [{ fact: 'fact-tip-rodent-sound-gadgets', label: 'National Library of Medicine', url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC4786042/' }],
+    copy: "Save your money on the plug-in sound gadgets. A published review notes that the Federal Trade Commission put out a warning back in 2001 about how well ultrasonic rodent and insect repellents work.",
+  },
+  {
+    id: 'ts_spanish_moss', group: 'tree_shrub', label: 'Spanish moss is not hurting your oak', hook: 'myth',
+    keywords: ['spanish moss', 'oak', 'bromeliad', 'thinning'], lines: ['tree_shrub'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'spanish moss on oak trees' },
+    sources: [{ fact: 'fact-tip-ts-spanish-moss', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/EP485' }],
+    copy: "Spanish moss doesn't feed on your tree. UF/IFAS says it only hangs on, and it isn't even a moss: it is in the bromeliad family. It loves light, so a lot of it can mean the tree is thinning on top.",
+  },
+  {
+    id: 'ts_lichen', group: 'tree_shrub', label: 'The gray-green patches on the bark', hook: 'myth',
+    keywords: ['lichen', 'bark', 'patches', 'crusty', 'fungus'], lines: ['tree_shrub'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'lichen on tree bark' },
+    sources: [{ fact: 'fact-tip-ts-lichen', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/EP485' }],
+    copy: "Those crusty patches on the bark are lichen, a fungus and an alga growing together. UF/IFAS says lichens get the blame when a shrub declines but don't cause the harm. If the leaves are thin too, point it out to me.",
+  },
+  {
+    id: 'ts_baby_ladybugs', group: 'tree_shrub', label: 'Baby ladybugs look like alligators', hook: 'see',
+    keywords: ['ladybug', 'larva', 'alligator', 'aphids', 'beneficial'], lines: ['tree_shrub'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'ladybug larvae in the garden' },
+    sources: [{ fact: 'fact-tip-ts-baby-ladybugs', label: 'UF/IFAS', url: 'https://gardeningsolutions.ifas.ufl.edu/care/florida-friendly/beneficial-insects/' }],
+    copy: "See a tiny bug shaped like an alligator on a leaf? It is probably a young ladybug. UF/IFAS says each one can eat up to 500 aphids before it grows up, so leave it to its lunch.",
+  },
+  {
+    id: 'ts_palm_one_bud', group: 'tree_shrub', label: 'A palm trunk has only one bud', hook: 'surprise',
+    keywords: ['palm', 'bud', 'heart', 'trimming'], lines: ['tree_shrub'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'palm tree pruning mistakes' },
+    sources: [{ fact: 'fact-tip-ts-palm-one-bud', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/EP465' }],
+    copy: "A palm trunk does all its growing from one bud, at the very top. UF/IFAS says every new leaf comes from it, and if it is badly damaged the palm eventually dies. Keep trimmers well away from the newest leaf.",
+  },
+  {
+    id: 'ts_palm_epsom_salt', group: 'tree_shrub', label: 'Skip the Epsom salt', hook: 'myth',
+    keywords: ['epsom salt', 'magnesium', 'palm', 'yellow'], lines: ['tree_shrub'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'epsom salt for palm trees' },
+    sources: [{ fact: 'fact-tip-ts-palm-epsom-salt', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/escambiaco/2015/12/30/too-much-of-a-good-thing/' }],
+    copy: "Epsom salt is not a cure-all for a yellow palm. UF/IFAS says to be sure magnesium is what the plant needs first, because too much of it can get in the way of other nutrients. Show me the palm before you feed it anything.",
+  },
+  {
+    id: 'ts_coffee_grounds', group: 'tree_shrub', label: 'Compost the coffee grounds', hook: 'myth',
+    keywords: ['coffee grounds', 'acid', 'ph', 'compost'], lines: ['tree_shrub'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'coffee grounds in the garden' },
+    sources: [{ fact: 'fact-tip-ts-coffee-grounds', label: 'UF/IFAS', url: 'https://sfyl.ifas.ufl.edu/media/sfylifasufledu/lake/docs/residential-horticulture/lawn-and-garden---florida-friendly-landscaping/Garden-Scoop-Newsletter_5-SEPT-OCT-2025.pdf' }],
+    copy: "Coffee grounds are not much of a plant food. UF/IFAS Master Gardeners say they supply only 1 percent nitrogen and take time to break down. Put them in the compost, and keep them to no more than 25 percent of the pile.",
+  },
+  {
+    id: 'ts_white_spirals', group: 'tree_shrub', label: 'White spirals under a leaf', hook: 'see',
+    keywords: ['rugose', 'spiraling whitefly', 'gumbo limbo', 'white spirals', 'palm'], lines: ['tree_shrub'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'spiraling whitefly on palms' },
+    sources: [{ fact: 'fact-tip-ts-white-spirals', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/news/2015/05/14/ufifas-study-tiny-wasp-controls-nuisance-whitefly/' }],
+    copy: "Turn over a palm or gumbo limbo leaf. White waxy spirals are the eggs of a whitefly, and UF/IFAS says a tiny wasp keeps its numbers down for us. That is one more reason not to spray everything in the yard.",
+  },
+  {
+    id: 'ts_palm_early_fruit', group: 'tree_shrub', label: 'A palm that drops its fruit early', hook: 'see',
+    keywords: ['lethal bronzing', 'palm', 'fruit drop', 'disease'], lines: ['tree_shrub'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'lethal bronzing in palms' },
+    sources: [{ fact: 'fact-tip-ts-palm-early-fruit', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/PP163' }],
+    copy: "If a palm drops its fruit too soon, tell me right away. UF/IFAS lists that as an early sign of lethal bronzing, a palm disease already found in Manatee, Sarasota and Charlotte counties.",
+  },
+  {
+    id: 'ts_shade_power_bill', group: 'tree_shrub', label: 'Shade that lowers the power bill', hook: 'surprise',
+    keywords: ['shade', 'electric bill', 'cooling', 'energy'], lines: ['tree_shrub'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'shade trees and cooling costs' },
+    sources: [{ fact: 'fact-tip-ts-shade-power-bill', label: 'UF/IFAS', url: 'https://gardeningsolutions.ifas.ufl.edu/plants/trees-and-shrubs/trees/benefits-of-trees/' }],
+    copy: "Trees can help with the electric bill. UF/IFAS cites studies where shade cut the power used for cooling by 10 to 50 percent, depending on how much shade there was. East and west walls are the best ones to shade.",
+  },
+  {
+    id: 'lawn_air_conditioner', group: 'lawn', label: 'Your lawn is an air conditioner', hook: 'surprise',
+    keywords: ['cool', 'temperature', 'artificial turf', 'heat'], lines: ['lawn'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'how grass cools a yard' },
+    sources: [{ fact: 'fact-tip-lawn-air-conditioner', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/EP612' }],
+    copy: "Living grass stays cool. A UF/IFAS publication cites lawns with a surface up to 70 degrees cooler than a brown, dormant lawn, and up to 100 degrees cooler than artificial turf.",
+  },
+  {
+    id: 'lawn_tuna_can', group: 'lawn', label: 'The tuna can test', hook: 'see',
+    keywords: ['tuna can', 'sprinkler', 'run time', 'zone', 'calibrate'], lines: ['lawn'], season: 'all',
+    yard: { irrigation: 'system' },
+    findings: ['drought'],
+    sourcedOnly: true,
+    blog: { topic: 'how long to run sprinklers' },
+    sources: [{ fact: 'fact-tip-lawn-tuna-can', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/LH010' }],
+    copy: "Set a few empty tuna cans around one sprinkler zone and time how long they take to fill to between half and three-quarters of an inch. UF/IFAS says that is one good watering. Now you know that zone's run time.",
+  },
+  {
+    id: 'lawn_tall_deep_roots', group: 'lawn', label: 'Tall grass grows deep roots', hook: 'surprise',
+    keywords: ['mowing height', 'roots', 'floratam', 'ruler'], lines: ['lawn'], season: 'all',
+    yard: { grass: ['st_augustine'] },
+    findings: ['scalping'],
+    sourcedOnly: true,
+    blog: { path: '/lawn-care/mowing-height-by-grass-type/' },
+    sources: [{ fact: 'fact-tip-lawn-tall-deep-roots', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/LH010' }],
+    copy: "Short grass has short roots. UF/IFAS says to keep St. Augustine like Floratam at 3.5 to 4 inches, because mowing it lower again and again discourages deep roots. Check the height with a ruler.",
+  },
+  {
+    id: 'plug_grass_crawls', group: 'lawn', label: 'Grass that crawls', hook: 'surprise',
+    keywords: ['runners', 'stolons', 'plugs', 'spacing'], lines: ['lawn'], season: 'all',
+    services: ['plugging'],
+    sourcedOnly: true,
+    blog: { topic: 'how st augustine grass spreads' },
+    sources: [{ fact: 'fact-tip-plug-grass-crawls', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/LH013' }],
+    copy: "Plugs fill in by sending out runners that root as they go. UF/IFAS says those runners fill the bare spots between plugs over time, and that wider spacing makes it take longer. Watch for the first runners reaching out.",
+  },
+  {
+    id: 'td_quarter_inch', group: 'lawn', label: 'A quarter inch is plenty', hook: 'surprise',
+    keywords: ['top dressing', 'sand', 'depth', 'brown patch'], lines: ['lawn'], season: 'all',
+    services: ['top_dressing'],
+    sourcedOnly: true,
+    blog: { topic: 'how to top dress a lawn' },
+    sources: [{ fact: 'fact-tip-td-quarter-inch', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/LH010' }],
+    copy: "More top dressing is not better. UF/IFAS describes an even layer a quarter inch deep, and says to be careful not to go over the recommended rate. If you add more yourself, keep it that thin.",
+  },
+  {
+    id: 'lawn_filter', group: 'lawn', label: 'What your lawn catches', hook: 'surprise',
+    keywords: ['runoff', 'filter', 'pollutants', 'water quality'], lines: ['lawn'], season: 'all',
+    sourcedOnly: true,
+    blog: { topic: 'how lawns filter rainwater' },
+    sources: [{ fact: 'fact-tip-lawn-filter', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/EP236' }],
+    copy: "A healthy lawn is also a filter. UF/IFAS says it traps sediment and pollutants that could otherwise end up in our water.",
+  },
+  {
+    id: 'pest_most_bugs_help', group: 'exterior', label: 'Most bugs are on your side', hook: 'surprise',
+    keywords: ['beneficial', 'good bugs', 'insects'], lines: ['pest'], season: 'all',
+    services: GENERAL_PEST_SERVICES,
+    sourcedOnly: true,
+    blog: { topic: 'beneficial insects in the yard' },
+    sources: [{ fact: 'fact-tip-pest-most-bugs-help', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/stlucieco/2026/10/28/helpful-insects-every-landscaper-should-know/' }],
+    copy: "By one estimate, more than 99 percent of insects are beneficial, a UF/IFAS agent writes. The job is to go after the few that aren't and leave the rest to work.",
+  },
+  {
+    id: 'ant_ghost_many_queens', group: 'kitchen', label: 'Ghost ants have many queens', hook: 'surprise',
+    pests: ['Ants'], keywords: ['ghost ant', 'sugar ants', 'queens', 'trail', 'counter'], lines: ['pest'], season: 'all',
+    services: GENERAL_PEST_SERVICES,
+    sourcedOnly: true,
+    blog: { path: '/pest-control/tiny-ant-identification-florida/' },
+    sources: [{ fact: 'fact-tip-ant-ghost-many-queens', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN532' }],
+    copy: "A ghost ant colony can have many queens spread over several nests, UF/IFAS says, and it probably grows by splitting. One trail on the counter may not be the only one, so tell me every spot where you see them.",
+  },
+  {
+    id: 'ant_carpenter_no_wood', group: 'exterior', label: 'Carpenter ants are not after good wood', hook: 'myth',
+    pests: ['Ants'], keywords: ['carpenter ant', 'big ants', 'wood', 'hollow'], lines: ['pest'], season: 'all',
+    services: GENERAL_PEST_SERVICES,
+    sourcedOnly: true,
+    blog: { path: '/pest-control/dangerous-ants-in-florida/' },
+    sources: [{ fact: 'fact-tip-ant-carpenter-no-wood', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN1075' }],
+    copy: "Florida carpenter ants don't go after solid wood. UF/IFAS says they nest in gaps that are already there, or hollow out soft things like rotten wood and foam. If you see big ants indoors, note where they come out and tell me.",
+  },
+  {
+    id: 'ant_paver_sand', group: 'exterior', label: 'Little sand piles between the pavers', hook: 'see',
+    pests: ['Ants'], keywords: ['bigheaded ant', 'pavers', 'sand piles', 'driveway', 'walkway'], lines: ['pest'], season: 'all',
+    services: GENERAL_PEST_SERVICES,
+    sourcedOnly: true,
+    blog: { topic: 'ants under pavers' },
+    sources: [{ fact: 'fact-tip-ant-paver-sand', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN712' }],
+    copy: "Sandy piles along a walkway or driveway can be bigheaded ants digging underneath. UF/IFAS says they don't sting or damage the house. Send me a photo and I'll tell you which ant it is.",
+  },
+  {
+    id: 'spider_golden_web', group: 'exterior', label: 'The spider with the golden web', hook: 'surprise',
+    pests: ['Spiders'], keywords: ['banana spider', 'golden silk', 'orb weaver', 'web'], lines: ['pest'], season: 'all',
+    services: GENERAL_PEST_SERVICES,
+    sourcedOnly: true,
+    blog: { path: '/pest-control/florida-spiders-identification-guide/' },
+    sources: [{ fact: 'fact-tip-spider-golden-web', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN467' }],
+    copy: "The big spider with the golden web is a golden silk spider, also called a banana spider. UF/IFAS says there is little real danger from meeting one, and it bites only if held or pinched. If the web is in your way, move it with a broom.",
+  },
+  {
+    id: 'palmetto_slow_growers', group: 'roaches', label: 'Palmetto bugs grow up slowly', hook: 'surprise',
+    pests: ['Roaches'], keywords: ['palmetto bug', 'american cockroach', 'lifespan', 'big roach'], lines: ['pest'], season: 'all',
+    services: [...new Set([...GENERAL_PEST_SERVICES, ...NATIVE_ROACH_SERVICES])],
+    sourcedOnly: true,
+    blog: { path: '/pest-control/cockroach-types-southwest-florida/' },
+    sources: [{ fact: 'fact-tip-palmetto-slow-growers', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN298' }],
+    copy: "A palmetto bug takes about 600 days to go from egg to adult, UF/IFAS says, and may live about 400 more. The big one you see has been around a while, so tell me where it keeps turning up.",
+  },
+  {
+    id: 'silverfish_shedding', group: 'moisture', label: 'Silverfish never stop shedding', hook: 'surprise',
+    pests: ['Silverfish'], keywords: ['silverfish', 'skins', 'closet', 'bookshelf'], lines: ['pest'], season: 'all',
+    services: GENERAL_PEST_SERVICES,
+    sourcedOnly: true,
+    blog: { path: '/pest-control/silverfish-earwig-booklice-identification/' },
+    sources: [{ fact: 'fact-tip-silverfish-shedding', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN1211' }],
+    copy: "A silverfish can live up to four years and shed its skin 25 to 66 times, UF/IFAS says. If you find papery little skins on a bookshelf or in a closet, tell me which one.",
+  },
+  {
+    id: 'flea_cocoon_wait', group: 'fleas', label: 'Fleas wait for footsteps', hook: 'surprise',
+    keywords: ['cocoon', 'vibration', 'vacation', 'pupa', 'trip'], lines: ['pest'], season: 'all',
+    services: ['flea_tick'],
+    sourcedOnly: true,
+    blog: { topic: 'how long fleas live without a host' },
+    sources: [{ fact: 'fact-tip-flea-cocoon-wait', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN1033' }],
+    copy: "A cat flea can sit in its cocoon for up to five months, and UF/IFAS says vibration from a likely host wakes it up. That is why fleas can seem to appear the day you get home from a trip.",
+  },
+  {
+    id: 'bb_credit_card', group: 'bed_bugs', label: 'The credit card test', hook: 'see',
+    keywords: ['credit card', 'cracks', 'headboard', 'bed frame'], lines: ['pest'], season: 'all',
+    services: ['bed_bug_treatment'],
+    sourcedOnly: true,
+    blog: { topic: 'how to check for bed bugs' },
+    sources: [{ fact: 'fact-tip-bb-credit-card', label: 'EPA', url: 'https://www.epa.gov/bedbugs/how-find-bed-bugs' }],
+    copy: "Slide a credit card into the cracks of the bed frame and headboard. The EPA says if a crack will hold the card, it could hide a bed bug. Tell me which ones it fits.",
+  },
+  {
+    id: 'bb_empty_room', group: 'bed_bugs', label: 'An empty room does not starve them', hook: 'myth',
+    keywords: ['guest room', 'starve', 'months', 'empty'], lines: ['pest'], season: 'all',
+    services: ['bed_bug_treatment'],
+    sourcedOnly: true,
+    blog: { topic: 'how long bed bugs live without feeding' },
+    sources: [{ fact: 'fact-tip-bb-empty-room', label: 'EPA', url: 'https://www.epa.gov/sites/default/files/2017-07/documents/bedbug-tips-1_0.pdf' }],
+    copy: "Closing up a guest room won't starve bed bugs any time soon. The EPA says adults can survive months without feeding, so keep every room in the plan, even the ones nobody sleeps in.",
+  },
+  {
+    id: 'fa_queen_eggs', group: 'fire_ants', label: 'One queen, 1,500 eggs a day', hook: 'surprise',
+    keywords: ['queen', 'eggs', 'colony', 'workers'], lines: ['pest'], season: 'all',
+    services: ['fire_ant'],
+    sourcedOnly: true,
+    blog: { path: '/pest-control/dangerous-ants-in-florida/' },
+    sources: [{ fact: 'fact-tip-fa-queen-eggs', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN352' }],
+    copy: "A fire ant queen can lay as many as 1,500 eggs a day, and a typical colony has about 80,000 workers, UF/IFAS says. The ants on top of the mound are a small part of what is there.",
+  },
+  {
+    id: 'fa_shovel_myth', group: 'fire_ants', label: 'Shoveling mounds together', hook: 'myth',
+    keywords: ['shovel', 'mounds', 'home remedy', 'fight'], lines: ['pest'], season: 'all',
+    services: ['fire_ant'],
+    sourcedOnly: true,
+    blog: { topic: 'home remedies for fire ants' },
+    sources: [{ fact: 'fact-tip-fa-shovel-myth', label: 'UF/IFAS', url: 'https://sfyl.ifas.ufl.edu/lawn-and-garden/sustainable-fire-ant-control/' }],
+    copy: "The old trick of shoveling one fire ant mound onto another doesn't work. UF/IFAS says colonies with several queens don't guard their territory, and it fails on single-queen colonies too. It can even make the problem bigger.",
+  },
+  {
+    id: 'bw_resting_swarm', group: 'stinging', label: 'A ball of bees is usually resting', hook: 'surprise',
+    keywords: ['swarm', 'honey bees', 'cluster', 'branch'], lines: ['pest'], season: 'all',
+    services: ['bee_wasp_removal'],
+    sourcedOnly: true,
+    blog: { path: '/pest-control/get-rid-of-wasps/' },
+    sources: [{ fact: 'fact-tip-bw-resting-swarm', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/volusiaco/2025/02/26/honey-bees-and-swarming-understanding-this-natural-phenomenon/' }],
+    copy: "A cluster of honey bees on a branch is usually a swarm between homes. UF/IFAS says it can stay a few hours or up to a couple of days. Keep your distance, don't spray it, and call me if they stay or start going in and out of a wall.",
+  },
+  {
+    id: 'bw_cicada_killer', group: 'stinging', label: 'The giant wasp that rarely stings', hook: 'surprise',
+    keywords: ['cicada killer', 'giant wasp', 'sand', 'digging'], lines: ['pest'], season: 'all',
+    services: ['bee_wasp_removal'],
+    sourcedOnly: true,
+    blog: { path: '/pest-control/florida-wasp-identification/' },
+    sources: [{ fact: 'fact-tip-bw-cicada-killer', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN573' }],
+    copy: "The huge wasps digging holes in sandy soil are cicada killers. UF/IFAS says the males have no stinger and the females rarely sting unless they are handled. Mulch or grass over bare sand gives them fewer places to dig.",
+  },
+  {
+    id: 'wl_armadillo_fours', group: 'wildlife', label: 'Armadillos come in fours', hook: 'surprise',
+    keywords: ['armadillo', 'quadruplets', 'fallen fruit', 'digging'], lines: ['pest'], season: 'all',
+    services: ['wildlife_trapping'],
+    sourcedOnly: true,
+    blog: { topic: 'armadillos digging in the yard' },
+    sources: [{ fact: 'fact-tip-wl-armadillo-fours', label: 'Florida Fish and Wildlife', url: 'https://myfwc.com/wildlifehabitats/profiles/mammals/land/armadillo/' }],
+    copy: "One armadillo egg splits into four identical young, the state wildlife agency says. Fermenting fruit draws them in, so picking up what falls from the trees helps keep them away.",
+  },
+  {
+    id: 'wl_opossum_marsupial', group: 'wildlife', label: 'Florida has one marsupial', hook: 'surprise',
+    keywords: ['opossum', 'possum', 'trash', 'pet food'], lines: ['pest'], season: 'all',
+    services: ['wildlife_trapping'],
+    sourcedOnly: true,
+    blog: { topic: 'opossums in the yard' },
+    sources: [{ fact: 'fact-tip-wl-opossum-marsupial', label: 'Florida Fish and Wildlife', url: 'https://myfwc.com/wildlifehabitats/profiles/mammals/land/opossum/' }],
+    copy: "The opossum is Florida's only marsupial. The state wildlife agency says trash and pet food draw it in, so strap the can lids and bring the bowls in at night.",
+  },
 ]);
 
 // Deep-frozen: the registry is the screened source of customer copy, and
@@ -2166,6 +2609,7 @@ module.exports = {
   printableCitations,
   TIPS,
   TIP_GROUPS,
+  TIP_HOOKS,
   SERVICE_LINES,
   SEASONS,
   MAX_TIPS_PER_VISIT,

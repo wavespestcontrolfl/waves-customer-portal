@@ -21,7 +21,9 @@ export function techTipSentLabel(day) {
   if (!m) return null;
   const at = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12));
   if (Number.isNaN(at.getTime())) return null;
-  return `sent ${at.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}`;
+  // The list goes back to the first tip ever sent, so another year is named.
+  const thisYear = new Date().toLocaleDateString("en-US", { year: "numeric", timeZone: "America/New_York" }) === m[1];
+  return `sent ${at.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" }), timeZone: "UTC" })}`;
 }
 
 // Label first, then the tech-vocabulary keywords, then the customer copy.
@@ -60,13 +62,13 @@ export function tipsCalledForByNote(tips, note) {
 }
 
 
-// Tips the customer has not had lately lead: a tip sent to this customer in
-// the picker's window (`lastSent`, id -> day) moves behind the rest, so a
-// recurring visit's short list changes from visit to visit. Order is otherwise
-// kept; nothing is hidden.
+// Tips this customer has never had lead (owner 2026-12-24: no repeats until
+// all were seen). Once sent (`lastSent`, id -> day), a tip waits behind the
+// rest, the one sent longest ago first. Order is otherwise kept; nothing is hidden.
 export function unsentTipsFirst(tips, lastSent) {
   if (!lastSent) return tips;
-  return [...tips.filter((tip) => !lastSent[tip.id]), ...tips.filter((tip) => lastSent[tip.id])];
+  const sent = tips.filter((tip) => lastSent[tip.id]);
+  return [...tips.filter((tip) => !lastSent[tip.id]), ...sent.sort((a, b) => String(lastSent[a.id]).localeCompare(String(lastSent[b.id])))];
 }
 
 // The picker's groups with that order (owner 2026-10-09). A lawn visit keeps
@@ -102,19 +104,22 @@ export function techTipSourceLabels(tip) {
   return [...new Set((tip?.citations || []).map((citation) => citation?.label).filter(Boolean))].join(", ");
 }
 
-// The tips a sheet may start with, best first (owner 2026-12-24): this service's own (one with a blog post leads), then its line's own group, then the
-// rest in the picker's order. Never one whose words claim work this visit may not have done (`namesWork`) or one covered
-// by the customer's settings (`condition`). Ones this customer had lately go last.
+// The tips a sheet may start with, best first (owner 2026-12-24): the interesting ones (`hook`), then this service's
+// own (one with a blog post leads), then its line's own group, then the rest in the picker's order. A lawn visit ranks
+// by today's findings, so there the server's order already places the interesting ones. Never one whose words claim
+// work this visit may not have done (`namesWork`) or one covered by the customer's settings (`condition`). Ones this
+// customer already had go last.
 function tipsForService(library) {
   const groups = rotatedTipGroups(library);
   const tipsIn = (pick) => groups.filter(pick).flatMap((group) => group.tips || []);
   const service = tipsIn((group) => group.id === 'for_service');
   const hasPost = (tip) => Boolean(library?.blogPosts?.[tip.id]);
   const isLine = (group) => group.id === library?.line;
-  const tips = [
+  const ordered = [
     ...service.filter(hasPost), ...service.filter((tip) => !hasPost(tip)),
     ...tipsIn(isLine), ...tipsIn((group) => group.id !== 'for_service' && !isLine(group)),
   ].filter((tip) => !tip.namesWork && !tip.condition);
+  const tips = library?.line === 'lawn' ? ordered : [...ordered.filter((tip) => tip.hook), ...ordered.filter((tip) => !tip.hook)];
   return unsentTipsFirst(tips, library?.lastSent);
 }
 

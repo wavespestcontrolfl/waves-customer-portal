@@ -829,11 +829,8 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
       date: /^\d{4}-\d{2}-\d{2}$/.test(visitDay || '') ? visitDay : new Date(),
       yard,
     });
-    // The 90-day window is ET calendar days: the database's own current
-    // date follows the session zone (UTC on Railway) and would roll the
-    // cutoff a day early through the Eastern evening. service_date is a
-    // DATE column, so the bound is the ET day string itself.
-    const sentSinceDay = etDateString(addETDays(new Date(), -90));
+    // Every tip this customer was ever sent, with no cut-off: the picker
+    // repeats none until all were seen (owner 2026-12-24).
     let sentRows = [];
     let prefs = null;
     if (svc.customer_id) {
@@ -847,7 +844,6 @@ router.get('/:serviceId/tech-tips', async (req, res, next) => {
           .whereRaw("COALESCE(structured_notes->>'typedReportDelivery', 'auto_send') = 'auto_send'")
           // an incomplete closeout freezes its picks but delivers no report
           .whereRaw("COALESCE(structured_notes->>'visitOutcome', '') <> 'incomplete'")
-          .where('service_date', '>=', sentSinceDay)
           .orderBy('service_date', 'desc')
           .select('service_date', db.raw("structured_notes->'techTips' AS tech_tips"))
           .catch(() => []),

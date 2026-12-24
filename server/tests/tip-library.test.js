@@ -10,6 +10,7 @@
 const {
   TIPS,
   TIP_GROUPS,
+  TIP_HOOKS,
   SERVICE_LINES,
   SEASONS,
   MAX_TIPS_PER_VISIT,
@@ -329,17 +330,23 @@ describe('tipsForVisit', () => {
     expect(allTip).toBeLessThan(wetTip);
   });
 
+  // The interesting ones (`hook`, owner 2026-12-24) first, then registry order.
+  const GENERAL_PEST_LEAD = [
+    'pest_most_bugs_help', 'ant_ghost_many_queens', 'ant_carpenter_no_wood', 'ant_paver_sand', 'spider_golden_web', 'palmetto_slow_growers', 'silverfish_shedding',
+    'pal_dry_drains', 'gp_sprinkler_off_wall', 'gp_first_days', 'gp_garage_dusk', 'gp_pressure_wash_first', 'gp_garage_floor_edge',
+  ];
+
   test('a visit whose service has its own tips leads with them; other visits never list them (owner-approved 2026-10-02)', () => {
     const bedBug = tipsForVisit({ serviceLine: 'pest', serviceKey: 'bed_bug_treatment', date: '2026-10-02' });
     expect(bedBug.groups[0]).toMatchObject({ id: 'for_service', label: 'For this service', primary: true });
-    expect(bedBug.groups[0].tips.map((tip) => tip.id)).toEqual(['bb_dryer_heat', 'bb_stay_put', 'bb_no_foggers', 'bb_encasements', 'bb_travel', 'bb_clutter', 'bb_not_dirt', 'bb_skip_home_remedies']);
+    expect(bedBug.groups[0].tips.map((tip) => tip.id)).toEqual(['bb_credit_card', 'bb_empty_room', 'bb_dryer_heat', 'bb_stay_put', 'bb_no_foggers', 'bb_encasements', 'bb_travel', 'bb_clutter', 'bb_not_dirt', 'bb_skip_home_remedies']);
     expect(bedBug.groups.slice(1).flatMap((group) => group.tips).some((tip) => tip.services)).toBe(false);
     const quarterly = tipsForVisit({ serviceLine: 'pest', serviceKey: 'pest_general_quarterly', date: '2026-10-02' });
-    expect(quarterly.groups[0].tips.map((tip) => tip.id)).toEqual(['pal_dry_drains', 'gp_sprinkler_off_wall', 'gp_first_days', 'gp_garage_dusk', 'gp_pressure_wash_first', 'gp_garage_floor_edge']);
+    expect(quarterly.groups[0].tips.map((tip) => tip.id)).toEqual(GENERAL_PEST_LEAD);
     // The one-time pest identity is one_time_pest_control in prod and
     // pest_initial_cleanout in migration-built databases (Codex #5582).
     for (const serviceKey of ['one_time_pest_control', 'pest_initial_cleanout']) {
-      expect(tipsForVisit({ serviceLine: 'pest', serviceKey, date: '2026-10-02' }).groups[0].tips.map((tip) => tip.id)).toEqual(['pal_dry_drains', 'gp_sprinkler_off_wall', 'gp_first_days', 'gp_garage_dusk', 'gp_pressure_wash_first', 'gp_garage_floor_edge']);
+      expect(tipsForVisit({ serviceLine: 'pest', serviceKey, date: '2026-10-02' }).groups[0].tips.map((tip) => tip.id)).toEqual(GENERAL_PEST_LEAD);
     }
     for (const serviceKey of [null, 'lawn_care', 'not_a_service']) {
       const visit = tipsForVisit({ serviceLine: 'pest', serviceKey, date: '2026-10-02' });
@@ -407,12 +414,12 @@ describe('tipsForVisit', () => {
 
   test('a service tip sorts in-season first in its lead group', () => {
     const dry = tipsForVisit({ serviceLine: 'pest', serviceKey: 'bee_wasp_removal', date: '2026-01-20' });
-    expect(dry.groups[0].tips.map((tip) => tip.id)).toEqual(['bw_dont_seal_active', 'bw_call_early', 'bw_cover_sweets']);
+    expect(dry.groups[0].tips.map((tip) => tip.id)).toEqual(['bw_resting_swarm', 'bw_cicada_killer', 'bw_dont_seal_active', 'bw_call_early', 'bw_cover_sweets']);
   });
 
   test('every service tip names catalog-shaped service keys', () => {
     const withServices = TIPS.filter((tip) => tip.services);
-    expect(withServices).toHaveLength(91);
+    expect(withServices).toHaveLength(116);
     for (const tip of withServices) {
       expect(tip.services.length).toBeGreaterThan(0);
       expect(new Set(tip.services).size).toBe(tip.services.length);
@@ -501,7 +508,10 @@ describe('lawn tip library', () => {
   // (`services`: plugging, top dressing, dethatching, pest knockdown; owner
   // approved the wording 2026-10-09) is that job's aftercare: it names the
   // job and how long the lawn takes to recover from it.
-  test.each(LAWN.filter((t) => t.id !== 'lawn_irrigation_portal' && !t.services).map((t) => [t.id, t.copy]))('%s keeps to the lawn copy rulings', (id, copy) => {
+  // lawn_tall_deep_roots: the owner approved its UF/IFAS mowing height
+  // (3.5 to 4 inches, St. Augustine yards only) by name on 2026-12-24.
+  const OWN_RULING = ['lawn_irrigation_portal', 'lawn_tall_deep_roots'];
+  test.each(LAWN.filter((t) => !OWN_RULING.includes(t.id) && !t.services).map((t) => [t.id, t.copy]))('%s keeps to the lawn copy rulings', (id, copy) => {
     expect(copy).not.toMatch(/\b(?:sod(?!\s+webworm)|aerat\w*|dethatch\w*|track [A-D]|Lawn Care)\b/i);
     expect(copy).not.toMatch(/\b\d+(?:\.\d+)?\s*(?:-|to)?\s*\d*\s*(?:days?|weeks?|months?|hours?|minutes?|inch(?:es)?|in\b|")/i);
     expect(copy).not.toMatch(/\b(?:two|three|four|five|six|seven|ten|fourteen|twenty)\s+(?:days?|weeks?|months?|hours?|minutes?)\b/i);
@@ -884,14 +894,12 @@ describe('the picker shows the sources and names the post (owner 2026-10-24)', (
     expect(after.citations.map((citation) => citation.label)).toEqual(['UF/IFAS']);
   });
 
-  test('a named post is a hub path on a line that carries posts, and never one the review found titled for a town (decision 2)', () => {
+  test('a named post is a hub path, and never one the review found titled for a town (decision 2)', () => {
     const named = TIPS.filter((tip) => tip.blog?.path);
     expect(named.length).toBeGreaterThan(0);
     for (const tip of TIPS.filter((t) => t.blog)) {
       expect(Object.keys(tip.blog).every((key) => ['path', 'topic'].includes(key))).toBe(true);
       expect(Boolean(tip.blog.path || tip.blog.topic)).toBe(true);
-      // tree, shrub & palm reports carry no post (NO_POST_LINES)
-      expect(tip.lines.some((line) => line !== 'tree_shrub')).toBe(true);
     }
     for (const tip of named) expect(tip.blog.path).toMatch(/^\/[a-z0-9-]+\/[a-z0-9-]+\/$/);
     // The six posts titled for one town (2026-10-24) are named by no tip. The
@@ -1046,3 +1054,37 @@ describe('tips written for tips with facts (sourcedOnly, owner 2026-10-24, part 
   });
 });
 
+describe('interesting tips (owner 2026-12-24: 50 approved)', () => {
+  const HOOKED = TIPS.filter((tip) => tip.hook);
+  const lead = (opts) => tipsForVisit({ date: '2026-12-24', ...opts }).groups[0].tips;
+
+  test('fifty, each with a source, a post or topic of its own, and a known hook', () => {
+    expect(HOOKED).toHaveLength(50);
+    for (const tip of HOOKED) {
+      expect([tip.id, TIP_HOOKS.includes(tip.hook)]).toEqual([tip.id, true]);
+      expect([tip.id, tip.sourcedOnly, Boolean(tip.blog)]).toEqual([tip.id, true, true]);
+      expect([tip.id, tip.copy.length <= 300]).toEqual([tip.id, true]);
+    }
+  });
+
+  test('one leads every kind of visit it was written for', () => {
+    for (const [serviceLine, serviceKey] of [['mosquito', 'mosquito_monthly'], ['mosquito', 'mosquito_misting_system'], ['pest', 'pest_general_quarterly'], ['pest', 'flea_tick'], ['pest', 'fire_ant'], ['pest', 'wildlife_trapping'], ['termite', 'termite_bait'], ['lawn', 'top_dressing']]) {
+      expect([serviceKey, Boolean(lead({ serviceLine, serviceKey })[0].hook)]).toEqual([serviceKey, true]);
+    }
+    for (const line of ['termite', 'rodent', 'tree_shrub', 'lawn']) {
+      expect([line, tipsForVisit({ serviceLine: line, date: '2026-12-24' }).groups.find((group) => group.id === line).tips.some((tip) => tip.hook)]).toEqual([line, true]);
+    }
+  });
+
+  test('a hook only breaks a tie: a confirmed lawn finding and the month still come first', () => {
+    const lawn = (opts) => tipsForVisit({ serviceLine: 'lawn', ...opts }).groups.find((group) => group.id === 'lawn').tips.map((tip) => tip.id);
+    expect(lawn({ date: '2026-08-15', findings: ['sod_webworm'] })[0]).toBe('lawn_moths_at_dusk');
+    expect(lawn({ date: '2026-02-10' })[0]).toBe('lawn_early_spring_low_mow');
+  });
+
+  test('bait advice reaches only the visits that place bait', () => {
+    for (const serviceKey of ['termite_liquid', 'termite_monitoring', 'termite_inspection']) {
+      expect(tipsForVisit({ serviceLine: 'termite', serviceKey, date: '2026-12-24' }).groups.flatMap((group) => group.tips).map((tip) => tip.id).filter((id) => ['tb_few_feed_rest', 'tb_bait_is_slow'].includes(id))).toEqual([]);
+    }
+  });
+});

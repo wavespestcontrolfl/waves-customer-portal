@@ -19,7 +19,19 @@ describe('what a sheet starts with', () => {
   test('among the service’s own, one with a blog post leads', () => {
     expect(suggestedTipId(library({ groups: [{ id: 'for_service', tips: [tip('trench'), tip('prune')] }] }))).toBe('prune');
   });
-  test('one this customer had lately waits its turn, and comes back when all were sent', () => {
+  test('an interesting tip leads, then the service’s own; once sent it waits behind every other', () => {
+    const groups = [{ id: 'for_service', tips: [tip('trench')] }, { id: 'tree_shrub', tips: [tip('mulch'), tip('moss', { hook: 'myth' })] }];
+    expect(suggestedTipId(library({ groups }))).toBe('moss');
+    expect(suggestedTipId(library({ groups, lastSent: { moss: '2026-12-01' } }))).toBe('trench');
+  });
+  test('a lawn visit keeps the server’s order, which ranks by today’s findings', () => {
+    const groups = [{ id: 'lawn', tips: [tip('webworm'), tip('cool', { hook: 'surprise' })] }];
+    expect(suggestedTipId(library({ line: 'lawn', groups }))).toBe('webworm');
+  });
+  test('when every tip was sent, the one sent longest ago comes back first', () => {
+    expect(suggestedTipId(library({ lastSent: { mulch: '2026-12-01', prune: '2025-03-01', roof: '2026-02-01' } }))).toBe('prune');
+  });
+  test('one this customer had waits its turn, and comes back when all were sent', () => {
     expect(suggestedTipId(library({ lastSent: { mulch: '2026-12-01' } }))).toBe('prune');
     expect(suggestedTipId(library({ lastSent: { mulch: '2026-12-01', prune: '2026-12-01', roof: '2026-12-01' } }))).toBe('mulch');
   });
