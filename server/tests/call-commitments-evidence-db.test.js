@@ -349,6 +349,47 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     expect((await asked(declined)).size).toBe(0);
   });
 
+  test('a visit at another of the customer\'s homes keeps no promise about the home named on the call', async () => {
+    const { agreedTimes } = require('../services/schedule-visit-proof');
+    const w = await world({ kind: 'schedule_visit' });
+    const home = async (address_line1, is_primary) => (await db('customer_properties')
+      .insert({ customer_id: w.customerId, is_primary, address_line1, city: 'Sampletown', zip: '34200', active: true }).returning('id'))[0].id;
+    const promised = await home('12 Example Loop', true);
+    const other = await home('90 Sample Way', false);
+    await db('call_log').where({ id: w.call.id }).update({ ai_extraction_enriched: JSON.stringify({ property: { service_address: { street_line_1: '12 Example Loop', city: 'Sampletown', postal_code: '34200' } } }) });
+    await staffText(w, { message_body: 'Would noon tomorrow work for you?' });
+    await sms(w, null, { direction: 'inbound', from_phone: w.phone, to_phone: OUR_NUMBER, status: 'received', message_body: 'Yes', created_at: later(60) });
+    const owed = async () => (await agreedTimes(db, [{ ...w.commitment, customer_id: w.customerId, call_started_at: w.call.created_at, direction: 'inbound', from_phone: w.phone, to_phone: OUR_NUMBER }])).size;
+    const elsewhere = await visit(w, { property_id: other });
+    expect(await owed()).toBe(1);
+    expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 0 });
+    await db('scheduled_services').where({ id: elsewhere.id }).update({ status: 'completed', completed_at: later(90) });
+    expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 0 });
+    await db('call_log').where({ id: w.call.id }).update({ ai_extraction_enriched: db.raw("jsonb_set(ai_extraction_enriched::jsonb, '{property,additional_properties}', '{\"note\":\"not a list\"}')") });
+    expect(await owed()).toBe(1); // a reading out of shape stops nobody else's check
+    // A visit that names no home is at the main one.
+    const here = await visit(w, { property_id: null });
+    await db('customer_properties').where({ customer_id: w.customerId }).update({ is_primary: false });
+    await db('customer_properties').where({ id: other }).update({ is_primary: true });
+    expect(await owed()).toBe(1);
+    await db('customer_properties').where({ id: other }).update({ is_primary: false });
+    await db('customer_properties').where({ id: promised }).update({ is_primary: true });
+    expect(await owed()).toBe(0);
+    expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 1 });
+    expect((await row(w.commitment.id)).fulfillment).toMatchObject({ record_id: here.id });
+  });
+
+  test('a caller with no account on a number two people share: a visit of either one settles nothing', async () => {
+    const { agreedTimes } = require('../services/schedule-visit-proof');
+    const w = await world({ kind: 'schedule_visit', customer: false });
+    await staffText(w, { message_body: 'Would noon tomorrow work for you?' });
+    await sms(w, null, { direction: 'inbound', from_phone: w.phone, to_phone: OUR_NUMBER, status: 'received', message_body: 'Yes', created_at: later(60) });
+    const people = await db('customers').insert(['Avery', 'Blake'].map((name) => ({ first_name: `${name}${w.n}`, phone: w.phone }))).returning('id');
+    made.customerIds.push(...people.map((p) => p.id));
+    await visit({ ...w, customerId: people[0].id });
+    expect((await agreedTimes(db, [{ ...w.commitment, customer_id: null, call_started_at: w.call.created_at, direction: 'inbound', from_phone: w.phone, to_phone: OUR_NUMBER }])).size).toBe(1);
+  });
+
   test('a callback whose card already placed a call never takes the new evidence (the card attempt early-return is kept)', async () => {
     const w = await world({ kind: 'callback' });
     await visit(w);
