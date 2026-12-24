@@ -27,7 +27,13 @@ it("saves a test by nozzle, pressure and technician, then takes it out of use", 
   fireEvent.click(save);
   expect(await screen.findByText(/Yellow fan · 3 · Every technician/)).toBeInTheDocument();
   expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ test_area_sqft: "1000", captured_gallons: "2", nozzle_name: "Yellow fan", pressure_setting: "3", technician_id: "tech-1" });
+  // Remove asks first; Cancel keeps the test.
   fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(request).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove test" }));
   await waitFor(() => expect(screen.queryByText(/Yellow fan · 3/)).not.toBeInTheDocument());
   expect(request).toHaveBeenLastCalledWith("/admin/equipment-systems/method-tests/t1/retire", { method: "POST" });
 });

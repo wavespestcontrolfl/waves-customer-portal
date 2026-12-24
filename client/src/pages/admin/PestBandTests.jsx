@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ActionFeedback, Button, Card, Field, Input, Select } from "../../components/ui";
+import { ActionFeedback, Button, Card, Field, Input, Select, useConfirmDialog } from "../../components/ui";
 import { formatETDate } from "../../lib/timezone";
 // Water tests of a backpack on the 6 ft outside pest band, one per nozzle, pressure and technician (owner 2026-12-23). They set the
 // Crosscheck mix on pest visits (server/services/pest-band-sprayer.js); the general calibration above is not used for it.
@@ -50,6 +50,7 @@ function SystemTests({ systemId, initialTests, readOnly, request }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const working = useRef(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
   useEffect(() => {
     if (readOnly) return;
     request("/admin/dispatch/technicians").then((body) => setTechnicians(body.technicians || [])).catch((err) => setError(`Could not load technicians: ${err.message}`));
@@ -74,10 +75,13 @@ function SystemTests({ systemId, initialTests, readOnly, request }) {
     const body = await request(`/admin/equipment-systems/${systemId}/method-tests`, { method: "POST", body: JSON.stringify(form) });
     setTests(body.method_tests);
   });
-  const remove = (test) => run(async () => {
-    await request(`/admin/equipment-systems/method-tests/${test.id}/retire`, { method: "POST" });
-    setTests((rows) => rows.filter((row) => row.id !== test.id));
-  });
+  const remove = async (test) => {
+    if (!(await confirm("Remove this test? With no other test, pest visits go back to the full Crosscheck mix.", { confirmLabel: "Remove test" }))) return;
+    await run(async () => {
+      await request(`/admin/equipment-systems/method-tests/${test.id}/retire`, { method: "POST" });
+      setTests((rows) => rows.filter((row) => row.id !== test.id));
+    });
+  };
   return (
     <Card className="mb-4 p-4">
       <div className="text-14 font-medium">Pest band test (6 ft outside)</div>
@@ -86,6 +90,7 @@ function SystemTests({ systemId, initialTests, readOnly, request }) {
       {!tests.length && <div className="text-14">Not tested yet. Pest visits use the target.</div>}
       {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
       {!readOnly && <TestForm technicians={technicians} busy={busy} onSave={save} />}
+      {confirmDialog}
     </Card>
   );
 }
