@@ -635,6 +635,18 @@ function callPreview(call, promise) {
   return { text: call.recording_available && !call.transcription ? "No transcript yet" : "" };
 }
 
+// The follow-along transcripts of the rows a list shows, by call. The last copy of a call wins.
+function syncSegments(rows) {
+  const map = new Map();
+  for (const c of rows) {
+    map.delete(c.id);
+    if (!c.recording_available || !c.transcript_structured) continue;
+    const segs = parseTranscriptSegments(c.transcript_structured);
+    if (segs.length && segmentsMatchTranscript(segs, c.transcription)) map.set(c.id, segs);
+  }
+  return map;
+}
+
 function CallTranscript({ call, segments, currentMs, onSeek, highlight }) {
   // A Jump marks its quote in the plain text; closing the transcript brings the follow-along back.
   if (segments && !highlight) return <div className="px-3 py-2"><CallTranscriptSync segments={segments} currentMs={currentMs} onSeek={onSeek} /></div>;
@@ -798,16 +810,12 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   // stutter the highlight.
   const [callsError, setCallsError] = useState(false);
   const voicemailList = useVoicemailList(view, active, calls);
-  const syncedSegmentsById = useMemo(() => {
-    const map = new Map();
-    // Voicemail reads its own list, so it does not depend on the calls that loaded.
-    for (const c of voicemailList.rows.concat(callsError ? [] : calls, callsError ? [] : sortedHistory?.rows || [])) {
-      if (!c?.recording_available || !c.transcript_structured) continue;
-      const segs = parseTranscriptSegments(c.transcript_structured);
-      if (segs.length && segmentsMatchTranscript(segs, c.transcription)) map.set(c.id, segs);
-    }
-    return map;
-  }, [calls, sortedHistory, callsError, voicemailList.rows]);
+  const waiting = useWaitingCalls(view !== "voicemail" && active !== false);
+  const syncedSegmentsById = useMemo(
+    () => syncSegments(view === "voicemail" ? voicemailList.rows
+      : [...waiting.rows, ...waiting.promisedRows, ...(callsError ? [] : calls), ...(callsError ? [] : sortedHistory?.rows || [])]),
+    [view, calls, sortedHistory, callsError, voicemailList.rows, waiting.rows, waiting.promisedRows],
+  );
   // Evidence "Jump": the intelligence panel hands a verbatim quote to the
   // transcript, which opens and marks it so the office can check a promise
   // against the words in seconds instead of replaying the audio.
@@ -870,7 +878,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   // Show older calls say now, not for what they said when its timer started.
   const listRef = useRef({});
   listRef.current = { search: callLogSearch.trim(), limit: callLimit };
-  const waiting = useWaitingCalls(view !== "voicemail" && active !== false);
   const callDone = useCallDone({}, waiting.reload);
   const loadCalls = () => {
     // The first list load comes with the waiting calls' own.

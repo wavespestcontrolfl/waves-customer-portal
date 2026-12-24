@@ -247,6 +247,16 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(screen.getByRole("button", { name: "Transcript" })).toBeInTheDocument();
   });
 
+  it("never shows an older copy of a voicemail's transcript from the call list", async () => {
+    const text = "Old words before the new pass";
+    const old = { ...CALLS[0], transcription: text, recording_available: true, transcript_structured: { segments: [{ speaker: "caller", start_ms: 0, end_ms: 2000, text }] } };
+    const fresh = { ...CALLS[0], transcription: "New words", recording_available: true };
+    vi.stubGlobal("fetch", vi.fn(async (url) => ok({ calls: [String(url).includes("voicemail=1") ? fresh : old] })));
+    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Nora Open" }));
+    expect(screen.queryByRole("button", { name: "Transcript" })).not.toBeInTheDocument();
+  });
+
   it("jumps from the evidence to the quoted words in a voicemail that follows along", async () => {
     Element.prototype.scrollIntoView = vi.fn();
     const text = "Please call me about ants";
