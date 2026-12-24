@@ -7,7 +7,7 @@ import HeldBestTime from './HeldBestTime';
 import { addETDays, etDateString } from '../../lib/timezone';
 
 const today = etDateString();
-const row = { call_log_id: 'c1', kind: 'needs_time', date_et: today, customer_id: 'cust-1', service: 'General Pest Control', daypart: null };
+const row = { call_log_id: 'c1', kind: 'needs_time', date_et: today, customer_id: 'cust-1', customer_pin: { lat: 27.4, lng: -82.5 }, service: 'General Pest Control', daypart: null };
 const slot = (start_time, date = '2026-12-24') => ({ date, start_time });
 
 function stub(slots, ok = true) {
@@ -48,6 +48,25 @@ describe('HeldBestTime', () => {
     expect(await screen.findByText('Best time: Thu, Dec 24, 2:00 PM')).toBeInTheDocument();
   });
 
+  it('asks the server for starts from the hour asked for, and for any hour only when none fits', async () => {
+    const fetcher = stub([slot('13:00')]);
+    const { rerender } = render(<HeldBestTime row={{ ...row, daypart: 'afternoon' }} />);
+    expect(await screen.findByText('Best time: Thu, Dec 24, 1:00 PM')).toBeInTheDocument();
+    expect(fetcher.mock.calls.map(([, init]) => JSON.parse(init.body).notBeforeMin)).toEqual([720]);
+    fetcher.mockClear();
+    rerender(<HeldBestTime row={{ ...row, daypart: 'evening' }} />);
+    await waitFor(() => expect(fetcher.mock.calls.map(([, init]) => JSON.parse(init.body).notBeforeMin)).toEqual([1020, 0]));
+  });
+
+  // Spending guard: without coordinates the server would pay Google to look the address up.
+  it('always sends the stored map location', async () => {
+    const fetcher = stub([slot('09:00')]);
+    render(<HeldBestTime row={row} />);
+    await screen.findByText(/^Best time/);
+    expect(bodyOf(fetcher)).toMatchObject({ lat: 27.4, lng: -82.5 });
+    expect(bodyOf(fetcher)).not.toHaveProperty('address');
+  });
+
   // Spending guard: these are the request fields that let the server buy Google road times.
   it('never asks for a search that can buy Google road times', async () => {
     const fetcher = stub([slot('09:00')]);
@@ -61,7 +80,8 @@ describe('HeldBestTime', () => {
   it.each([
     ['an agreed time', { kind: 'confirmed' }],
     ['a move', { kind: 'move_day_only' }],
-    ['a caller who is no customer yet', { customer_id: null }],
+    ['a caller who is no customer yet', { customer_id: null, customer_pin: null }],
+    ['a customer with no stored map location', { customer_pin: null }],
     ['a past day', { kind: 'day_only', date_et: '2026-01-02' }],
   ])('asks nothing for %s', async (_name, change) => {
     const fetcher = stub([slot('09:00')]);

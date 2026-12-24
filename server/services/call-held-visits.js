@@ -314,7 +314,7 @@ function billingChoiceField(extraction) {
 }
 
 // The display row for one held candidate.
-function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }, { customerNames, bookedRows = [] }) {
+function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }, { customerNames, customerPins, bookedRows }) {
   const svc = extraction.property?.service_address || {};
   const request = extraction.service_request || {};
   const sched = extraction.scheduling || {};
@@ -332,6 +332,8 @@ function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }
     service: orNull(request.specific_service_name || request.primary_service_category),
     call_at: new Date(call.created_at).toISOString(),
     customer_id: orNull(call.customer_id),
+    // The customer's stored map location { lat, lng }. Without one there is no best time: looking it up costs money.
+    customer_pin: orNull(customerPins.get(call.customer_id)),
     // The part of the day the caller asked for, when there is no agreed time.
     daypart: DAYPARTS.has(sched.preferred_time_of_day) ? sched.preferred_time_of_day : null,
     notes: orNull(notes),
@@ -360,14 +362,14 @@ function byTimeThenCall(a, b) {
 // the watchdog's call id -> Set(customer id) map; `customerNames` maps a
 // customer id to "First Last".
 function computeHeldVisits(calls, bookedRows, triageRows, {
-  dateET, namesakes = new Map(), customerNames = new Map(), quotedCallIds = new Set(), promisedCallIds = new Set(), overdueDates = [], now = new Date(),
+  dateET, namesakes = new Map(), customerNames = new Map(), customerPins = new Map(), quotedCallIds = new Set(), promisedCallIds = new Set(), overdueDates = [], now = new Date(),
 } = {}) {
   return heldCandidates(calls, dateET, now, { promisedCallIds, overdueDates })
     .filter(({ call }) => !call.held_visit_dismissed_at)
     .filter(({ call }) => !quotedCallIds.has(call.id))
     .filter((candidate) => !clearedByBooking(candidate, bookedRows, { now, namesakes }))
     .filter(({ call }) => !officeClosedCall(triageRows.filter((r) => r.call_log_id === call.id)))
-    .map((candidate) => heldRow(candidate, { customerNames, bookedRows }))
+    .map((candidate) => heldRow(candidate, { customerNames, customerPins, bookedRows }))
     .sort(byTimeThenCall);
 }
 
@@ -497,13 +499,16 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
     );
   const triageRows = await db('triage_items').whereIn('call_log_id', callIds).select('id', 'call_log_id', 'reason_code', 'status', 'resolution_source', 'resolution_rule', 'created_at');
   const linkedIds = [...new Set(candidates.map((c) => c.call.customer_id).filter(Boolean))];
-  const people = linkedIds.length ? await db('customers').whereIn('id', linkedIds).select('id', 'first_name', 'last_name') : [];
+  const people = linkedIds.length ? await db('customers').whereIn('id', linkedIds).select('id', 'first_name', 'last_name', 'latitude', 'longitude') : [];
   const customerNames = new Map(people
     .map((p) => [p.id, [p.first_name, p.last_name].map((v) => String(v || '').trim()).filter(Boolean).join(' ')])
     .filter(([, name]) => name));
+  const customerPins = new Map(people
+    .filter((p) => p.latitude && p.longitude)
+    .map((p) => [p.id, { lat: Number(p.latitude), lng: Number(p.longitude) }]));
 
   const quotedCallIds = await callsWithAQuote(candidates, now);
-  return computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, quotedCallIds, promisedCallIds, overdueDates, now });
+  return computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, customerPins, quotedCallIds, promisedCallIds, overdueDates, now });
 }
 
 // Dismiss on the Dispatch strip (owner 2026-11-01): the office will not book this row. Stamps

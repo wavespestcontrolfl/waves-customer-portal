@@ -218,6 +218,14 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
       expect(await list()).toHaveLength(0);
     });
 
+    test('the row carries the customer\'s stored map location, or none', async () => {
+      const id = await customer();
+      await promised(id);
+      expect((await list())[0].customer_pin).toBeNull();
+      await mockTrx('customers').where({ id }).update({ latitude: 27.4, longitude: -82.5 });
+      expect((await list())[0].customer_pin).toEqual({ lat: 27.4, lng: -82.5 });
+    });
+
     test('a quote to book from clears it, and so does Dismiss', async () => {
       const quoted = await customer();
       await promised(quoted);
