@@ -111,7 +111,9 @@ function containerAmount(count, product, { amount, size }) {
   // "4 x 30 g", "4 tubes / 30 g" and "2 x 1 gal jugs" are a box of several: "two" of it could be boxes or jugs.
   const onFile = String(product.container_size || '');
   const several = (onFile.match(/\d+(?:\.\d+)?/g) || []).length > 1 || /\b(?:x|case|box|pack|of)\b/i.test(onFile);
-  const pack = unit && !several ? parsePackIntoUnit(product.container_size, unit) : null;
+  const read = unit && !several ? parsePackIntoUnit(product.container_size, unit) : null;
+  // A "4 tubes" pack counted in pieces: "two tubes" may be two pieces or two packs.
+  const pack = unit === 'each' && read?.amount !== 1 ? null : read;
   if (!pack) return { problem: question(count, `How much is that in ${unit ? unitLabel(unit) : 'ounces, pounds or pieces'}? The size of one ${product.name} container isn't clear on file.`) };
   if (size && (!unitFits(product, size.unit) || parsePackIntoUnit(`${size.amount} ${size.unit}`, unit)?.amount !== pack.amount)) return { problem: question(count, `The container on file is ${pack.label}. How much is there in total?`) };
   return { setTotal: Number((amount * pack.amount).toFixed(4)), unit, entered: `${amount} × ${pack.label}` };

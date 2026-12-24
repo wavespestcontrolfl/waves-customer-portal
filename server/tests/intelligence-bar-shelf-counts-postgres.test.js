@@ -139,7 +139,7 @@ jest.setTimeout(60000);
     ["I don't have 3 jugs of zorvex", ['3 jugs of zorvex'], ['dont']],
     ['no more than 2 jugs of zorvex', ['2 jugs of zorvex'], ['no', 'more', 'than']],
     ['we got 2 jugs of zorvex', ['2 jugs of zorvex'], ['got']],
-    ['zorvex forty two ounces', ['two ounces'], ['zorvex', 'forty']],
+    ['zorvex forty two ounces', ['two ounces'], ['forty', 'two', 'ounces']],
     ['zorvex a jug and a half', ['zorvex a jug'], ['half']],
     ['zorvex two gallons and a quart', ['zorvex two gallons'], ['quart']],
     ['zorvex 3 jugs, no wait, zorvex 2 jugs', ['zorvex 2 jugs'], ['zorvex', '3', 'jugs', 'no', 'wait']],
@@ -286,6 +286,32 @@ jest.setTimeout(60000);
     expect(heard('save the counts in that email')).toMatchObject(refused);
     expect(heard('do not save any counts')).toMatchObject(refused);
     expect(heard(undefined, { productId: null })).toEqual({});
+  });
+
+  // A quote cut inside an amount gives one product the other's half.
+  test.each([
+    ['Zorvex 2 jugs and half a bag of Fernbrook', ['Zorvex 2 jugs and half', 'a bag of Fernbrook'], true],
+    ['Zorvex 2 jugs and half a bag of Fernbrook', ['Zorvex 2 jugs and half', 'bag of Fernbrook'], true],
+    ['Zorvex 2 jugs and half a bag of Fernbrook', ['Zorvex 2 jugs', 'half a bag of Fernbrook'], false],
+    ['Zorvex 2 50 pound bags of Fernbrook', ['Zorvex 2', '50 pound bags of Fernbrook'], true],
+    ['Zorvex 2 jugs and a bag of Fernbrook', ['Zorvex 2 jugs', 'a bag of Fernbrook'], false],
+    ['traps 12, Fernbrook 3 bags', ['traps 12', 'Fernbrook 3 bags'], false],
+    ['2 jugs of Zorvex 3 bags of Fernbrook', ['2 jugs of Zorvex', '3 bags of Fernbrook'], false],
+  ])('"%s" quoted as %j is cut inside an amount: %s', (text, quotes, cut) => {
+    expect(aroundCounts(text, quotes).words.length > 0).toBe(cut);
+  });
+  test("a number in another name of the product never hides a counted one, and pieces are never packs", async () => {
+    expect(readAmount('In2Mix 25 sachets and 5 sachets', ['In2Care In2Mix Sachets', 'In2Mix 25 refills'])).toEqual({ ask: 'several' });
+    await db('products_catalog').where({ id: ids.fresh }).update({ container_size: '4 tubes', inventory_unit: 'each' });
+    expect((await preview({ said: 'plimsoll dust, two tubes' })).needs_answer[0].ask).toMatch(/isn't clear on file/);
+    expect((await preview({ said: 'plimsoll dust, 6 pieces' })).lines[0]).toMatchObject({ after: 6 });
+  });
+  test('a question makes no card', async () => {
+    const { stockProposalTarget } = require('../services/intelligence-bar/procurement-tools');
+    const card = await preview({ said: '2 jugs of zorvex' }, { said: '3 bags of fernbrook' });
+    const target = (prompt) => stockProposalTarget({ toolName: 'save_shelf_counts', params: {}, preview: card, prompt });
+    expect(await target('Are there 2 jugs of Zorvex and 3 bags of Fernbrook?')).toMatchObject({ failed: true, modelResult: { code: 'target_clarification_required' } });
+    expect(await target('There are 2 jugs of Zorvex and 3 bags of Fernbrook')).toEqual({});
   });
 
   test('without the approved card nothing is written', async () => {

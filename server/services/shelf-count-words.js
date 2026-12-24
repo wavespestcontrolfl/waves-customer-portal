@@ -71,7 +71,9 @@ function withoutNameNumbers(text, names) {
   const own = lower(names.join(' ')).match(/\d[\w./-]*/g) || [];
   const strengths = new RegExp(`\\b${N}\\s*(?:%|percent\\b|(?:${CODES}|se|me|sp|tg|f)\\b)`, 'g');
   // A plain number that runs into another one ("Mefenoxam 2 1/2 gallons") could be the name's or the amount's: it stays, on its own.
-  const drop = (number) => (all, at, whole) => (/^[\d.]+$/.test(number) && MORE_NUMBER_RE.test(whole.slice(at + all.length)) ? `${number} ; ` : ' ');
+  // So does one with a container behind it: an alias's "25 refills" never takes the 25 out of "25 sachets".
+  const counts = (after) => MORE_NUMBER_RE.test(after) || OWN_COUNT_WORDS.has(after.match(/^\s*([a-z]+)/)?.[1]);
+  const drop = (number) => (all, at, whole) => (/^[\d.]+$/.test(number) && counts(whole.slice(at + all.length)) ? `${number} ; ` : ' ');
   // "6.2 G" in a name is a formulation, so "Dylox 6.2G" is never 6.2 grams.
   const grades = (lower(names.join(' ; ')).match(/\d+(?:\.\d+)?\s*[gl]\b/g) || []).map((grade) => new RegExp(`(?<![\\w./])${grade.replace('.', '\\.').replace(/\s*([gl])$/, '\\s*$1')}\\b`, 'g'));
   const said = grades.reduce((words, grade) => words.replace(grade, ' '), clean(text));
@@ -136,6 +138,10 @@ const spoken = (text) => STEPS.slice(0, 2).reduce((said, [pattern, to]) => said.
 // Words that may follow "no Zorvex" outside its quote. Any other may be its end ("no Zorvex count today").
 const JOINING = new Set('and also then next now please thanks thank you ok okay so um uh'.split(' '));
 
+// A quote may not end inside an amount: "2 jugs and half" beside "a bag", or "2" beside "50 pound bags".
+const NUMBER_END_RE = new RegExp(`^(?:\\d.*|half|quarters?|thirds?|hundred|dozen|couple|minus|${[...ONES, ...TENS].join('|')})$`);
+const AMOUNT_START_RE = new RegExp(`^(?:\\d.*|an?|of|half|quarters?|thirds?|hundred|dozen|couple|cases?|box(?:es)?|packs?|cartons?|pairs?|${UNIT_WORDS}|${[...ONES, ...TENS].join('|')})$`);
+
 /**
  * What his message says beyond the quoted counts: { missing } is a quote he did not say, { words } the words around the counts
  * that are not small ones. "Bought", "not", a cut-off "and a half" or a forgotten count all show up here.
@@ -149,6 +155,8 @@ function aroundCounts(text, quotes) {
     const at = said.findIndex((_, i) => words.length && words.every((word, k) => said[i + k] === word && !used.has(i + k)));
     if (at < 0) return { missing: quote };
     words.forEach((_, k) => used.add(at + k));
+    const [before, after] = [at, at + words.length];
+    if ([before, after].some((edge) => NUMBER_END_RE.test(said[edge - 1] || '') && AMOUNT_START_RE.test(said[edge] || ''))) return { words: said.slice(Math.max(0, before - 1), after + 1) };
     if (/\b(?:none|empty|out|no|zero|0)\b/.test(words.join(' '))) ends.push(at + words.length);
   }
   for (const end of ends) {
