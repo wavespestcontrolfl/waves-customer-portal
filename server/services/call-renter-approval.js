@@ -30,30 +30,35 @@ const MUST_APPROVE = re(
   `\\b(?:${APPROVER}|they|he|she)\\b${GAP(20)}${NOT_NEGATED}\\b(?:has to|have to|needs? to|must|should|got to|wants to)\\b${GAP(20)}\\b${WILL_APPROVE}`,
   `\\b(?:until|once|if|when|after|unless)\\b${GAP(15)}\\b${APPROVER}\\b${GAP(15)}\\b${WILL_APPROVE}`,
 );
-// Any "no" after the landlord in the same sentence: "said no", "told me I can't", "it's not
-// approved", "never gave me permission". Except what is not about allowing the visit ("won't pay",
-// "doesn't cover it", "no problem", "doesn't have to approve") and what the renter says of
-// themselves next ("..., but I don't believe them").
+// A "no" after the landlord in the same sentence that is about allowing the visit: "said no", "told
+// me I can't", "it's not approved", "doesn't want anyone in". Not "isn't home", "won't pay", "no
+// problem" or "doesn't have to approve", nor what the renter says of themselves next ("..., but I
+// don't believe them").
 const NOT_ABOUT_THE_VISIT = '(?:\\w+ )?(?:(?:have|need|want) to (?:approve|pay|deal|cover|fix|spend|be|do)|pay|cover|deal|take care|handle|fix|help|do anything|includ|respon|return|answer|believe|had (?:a|any) (?:problem|issue))';
+const ALLOWING = `(?:allow|approv|authoriz|permi|consent|agree|want|like|schedul|book|sign|okay|ok\\b|let\\b|go(?:ing)? ahead|do (?:it|this|that)\\b|have (?:it|this|you|anyone|someone)\\b|g(?:ive|iven|ave) ${OKAY}\\b)`;
 const REFUSED = re(
   `\\b${APPROVER}\\b(?:(?!\\b(?:but|so|and|because) i\\b)[^.?!\\n]){0,80}?(?:`
   + '\\bnot to\\b(?! worry)|\\bno\\b(?! (?:problem|worries|issue))'
-  + `|(?:\\b(?:not(?! to\\b)|cannot|never)\\b|n't\\b) (?!${NOT_ABOUT_THE_VISIT})`
+  + `|(?:\\b(?:not(?! to\\b)|cannot|never)\\b|n't\\b) (?!${NOT_ABOUT_THE_VISIT})(?:\\w+ ){0,2}?${ALLOWING}`
+  + "|\\b(?:i|we|you) (?:can't|cannot|couldn't|shouldn't)\\b"
   + "|\\b(?:not|can't|cannot|won't|nope)[.!?]*$"
-  + '|\\b(?:refuse[sd]?|denie[sd]|forbids?|forbade|(?:is|was|are) against|turned (?:it|me|us) down)\\b)',
+  + '|\\b(?:refuse[sd]?|declined?|denie[sd]|forbids?|forbade|(?:is|was|are) against|turned (?:it|me|us) down)\\b)',
 );
 // The same from "he", "she" or "they". Not "they said no": the companies a renter tried say that too.
 const REFUSED_BY_PRONOUN = re(
   `\\b(?:he|she) (?:said|told (?:me|us)) (?:${NO}|not to\\b(?! worry))`,
   "\\bthey told (?:me|us) not to\\b(?! worry)|\\b(?:he|she|they) (?:said|told (?:me|us)) (?:i|we) (?:can't|cannot|couldn't)\\b",
   `\\b(?:he|she|they) ${NOT} (?!(?:have|need) to\\b)(?:\\w+ ){0,1}${DECIDE}`,
+  `\\bno (?:he|she|they) ${NOT}[.!]*$`,
 );
-// "I have to get approval", "I don't have permission yet", "waiting on my landlord". Not "I do not
+// "I have to get approval", "I haven't asked my landlord", "waiting on my landlord". Not "I do not
 // need approval", "I don't have to get permission" or "I was able to get approval".
 const PERMISSION_MISSING = re(
   `${NOT_NEGATED}\\bneed\\b${PERMISSION}`,
   `${NOT_NEGATED}\\b(?:needs? to|have to|has to|got to|gotta|going to|gonna|want to|try(?:ing)? to|let me|i'll|we'll|will|should|must|until i|before i|once i|unless i)\\b(?:(?!\\bable\\b)[^.?!\\n]){0,15}\\bget\\b${PERMISSION}`,
-  `(?:n't|\\bnot|\\bnever) (?:able to )?(?:have|get|got|gotten)\\b(?! to\\b)${PERMISSION}`,
+  `(?:n't|\\bnot|\\bnever) (?:able to )?(?:have|get|got|gotten|receive|received)\\b(?! to\\b)${PERMISSION}`,
+  `(?:n't|\\bnot|\\bnever) (?:\\w+ )?(?:asked|checked with|talked (?:to|with)|spoken (?:to|with)|heard (?:back )?from)\\b${GAP(15)}\\b${APPROVER}\\b`,
+  '\\bapproval (?:is |was )?(?:still )?(?:pending|not)\\b(?! (?:needed|required|necessary))',
   `\\b(?:no|without)\\b(?: \\w+){0,2} (?:approval|permission|authorization|consent)\\b(?! (?:is |was )?(?:needed|required|necessary))`,
   `\\b(?:waiting (?:for|on)|wait for|hear back from)\\b${GAP(20)}\\b(?:${APPROVER}|approval|permission|authorization)\\b`,
 );
