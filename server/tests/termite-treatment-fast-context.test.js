@@ -51,10 +51,19 @@ test('a failed trace read leaves the feet for the tech', async () => {
 test('the feet on file and the quoted depth come along; two quoted depths are neither', async () => {
   loadCloseoutDosageHints.mockResolvedValueOnce({ linearFtPerimeter: 182 });
   const visit = { source_estimate_id: 'est-1' };
-  expect(await build({ visit, estimates: { estimate_data: { result: { lineItems: [{ trenchDepthFt: 1.5 }] } } } })).toMatchObject({ tracedFeet: null, homeFeet: 182, quotedDepthFt: 1.5 });
-  const two = JSON.stringify([{ trenchDepthFt: 1 }, { trenchDepthFt: 2 }]);
+  expect(await build({ visit, estimates: { estimate_data: { result: { lineItems: [{ service: 'trenching', trenchDepthFt: 1.5 }] } } } })).toMatchObject({ tracedFeet: null, homeFeet: 182, quotedDepthFt: 1.5 });
+  const two = JSON.stringify({ result: { lineItems: [{ service: 'trenching', trenchDepthFt: 1 }, { service: 'trenching', trenchDepthFt: 2 }] } });
   expect(await build({ visit, estimates: { estimate_data: two } })).toMatchObject({ homeFeet: null, quotedDepthFt: null });
   expect(await build({ visit, estimates: new Error('down') })).toMatchObject({ eligible: true, quotedDepthFt: null });
+});
+
+test('a revised estimate gives its current depth, not the one an older engine result kept', async () => {
+  const line = (trenchDepthFt) => ({ service: 'trenching', name: 'Trenching', price: 900, trenchDepthFt });
+  const estimate_data = { result: { oneTime: { items: [line(2)] } }, engineResult: { lineItems: [line(1)] } };
+  const visit = { source_estimate_id: 'est-1' };
+  expect(await build({ visit, estimates: { estimate_data, pricing_authority: 'SERVER' } })).toMatchObject({ quotedDepthFt: 2 });
+  expect(await build({ visit, estimates: { estimate_data: JSON.stringify(estimate_data) } })).toMatchObject({ quotedDepthFt: 2 });
+  expect(await build({ visit, estimates: { estimate_data: { engineResult: { lineItems: [line(1.5)] } } } })).toMatchObject({ quotedDepthFt: 1.5 });
 });
 
 test('every termite treatment type but the new-construction pre-treat', async () => {

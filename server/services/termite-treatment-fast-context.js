@@ -25,6 +25,7 @@ const logger = require('./logger');
 const { resolveEligibility, recapServiceIdentity, loadRecapCatalogProducts } = require('./pest-recap');
 const { loadCloseoutDosageHints } = require('./closeout-dosage-hints');
 const { trapsLeftOut } = require('./rodent-trap-visits');
+const { storedTrenchingRows } = require('./estimate-result-container');
 const { getTreatmentZoneMapForScheduledService } = require('./treatment-zone-maps');
 const { serviceKeys: BOOKED_WORK } = require('../../shared/termite-short-form.json');
 const { serviceKeys: TRAPPING_KEYS } = require('../../shared/rodent-trapping-short-form.json');
@@ -116,13 +117,14 @@ async function loadMosquito(profile, svc, knex) {
   return { products, typed: profile.findingsType === MOSQUITO_EVENT_TYPE, yardSqft: hints?.mosquitoAreaSqft || null };
 }
 
-// The treatment depth the visit's own estimate was priced at, or null (none linked, none quoted, or two that differ).
+// The treatment depth on the trenching line the visit's own estimate was last priced at (never a stale copy a revision
+// left behind), or null (none linked, none quoted, or two that differ).
 async function loadQuotedDepth(svc, knex) {
   if (!svc.source_estimate_id) return null;
-  const row = await knex('estimates').where({ id: svc.source_estimate_id, customer_id: svc.customer_id }).first('estimate_data').catch(() => null);
-  const text = typeof row?.estimate_data === 'string' ? row.estimate_data : JSON.stringify(row?.estimate_data || {});
-  const depths = [...new Set([...text.matchAll(/"trenchDepthFt":\s*"?(\d*\.?\d+)/g)].map((match) => Number(match[1])))];
-  return depths.length === 1 && depths[0] > 0 ? depths[0] : null;
+  const row = await knex('estimates').where({ id: svc.source_estimate_id, customer_id: svc.customer_id }).first('estimate_data', 'pricing_authority').catch(() => null);
+  const lines = storedTrenchingRows(row?.estimate_data, { pricingAuthority: row?.pricing_authority });
+  const depths = [...new Set(lines.map((line) => Number(line.trenchDepthFt)).filter((depth) => depth > 0))];
+  return depths.length === 1 ? depths[0] : null;
 }
 
 async function loadTreatment(serviceId, profile, svc, knex) {
