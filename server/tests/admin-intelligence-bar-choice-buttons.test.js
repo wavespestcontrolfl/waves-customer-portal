@@ -250,7 +250,7 @@ describe('validateChoices', () => {
 
 describe('offer_choices availability', () => {
   test('a read with no data scope, admin only, in no write gate', () => {
-    expect(policy.offer_choices).toEqual({ module: 'choice-tools.js', domain: 'ops', kind: 'read', role: 'admin', approval: null, scope: 'none' });
+    expect(policy.offer_choices).toEqual({ module: 'choice-tools.js', domain: 'ops', kind: 'read', role: 'admin', approval: null, scope: 'none', say_aloud: true });
     expect(registry.policyErrors).not.toContain('offer_choices');
     for (const gate of [UI_GATED_WRITE_TOOL_NAMES, WRITE_TWO_STEP_TOOL_NAMES, CONFIRMED_ENDPOINT_WRITE_TOOL_NAMES]) expect(gate.has('offer_choices')).toBe(false);
     // The wire definition carries nothing the API rejects.

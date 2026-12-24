@@ -138,6 +138,16 @@ test.each([
   expect((await run({ ...home(), ...over })).enriched.termiteBaitWalls.cageSeen).toBe(false);
 });
 
+test('an open pool or screen permit counts as a cage only when the drawing has none', async () => {
+  const lookup = (aroundCageFt, openPoolPermit) => ({
+    ...home({ _parcel: { ...PARCEL, openPoolPermit }, _countyWalls: { parcelId: 'P1', ok: true, wallsFt: 180, aroundCageFt, photoFt: 190 } }), aiAnalysis: { poolCage: 'NO' },
+  });
+  const seen = async (...args) => (await run(lookup(...args))).enriched.termiteBaitWalls.cageSeen;
+  expect(await seen(null, true)).toBe(true);
+  expect(await seen(null, undefined)).toBe(false);
+  expect(await seen(230, true)).toBe(false); // the photo still has to confirm a drawn cage
+});
+
 test('a shared wall only the second photo reader counted still keeps the formula', async () => {
   const { mergeAiAnalyses } = require('../routes/property-lookup-v2')._private;
   const read = (provider, structureAttachment, sharedWallCount, confidenceScore) => ({ provider, analysis: { poolCage: 'YES', structureAttachment, sharedWallCount, confidenceScore } });

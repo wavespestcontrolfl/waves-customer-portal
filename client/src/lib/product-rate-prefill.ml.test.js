@@ -6,8 +6,8 @@ import { productForVisit } from './taurus-yearly-limit';
 // Arborjet rows in ml/inch dbh, Palm-Jet in ml/palm, SUPERthrive and Bloom
 // City Clean Kelp in ml/gal), but no completion form prefills or offers it
 // (owner ruling 2026-09-27; every service 2026-09-29). Such a row starts with
-// a blank rate and its amount in fl oz; the pest 4 oz house default still
-// applies where it would, in oz.
+// a blank rate and its amount in fl oz; a spray around the home is blank
+// too, with a note to check the label.
 const IMA_JET = {
   id: 'ima-jet', name: 'Arborjet Ima-Jet 10', category: 'insecticide',
   default_rate: '1-6', default_unit: 'ml/inch dbh', application_method: 'trunk_injection',
@@ -28,10 +28,8 @@ const NO_ML_ROW = {
   rate: '', labelMaxRate: null, rateUnit: '', amountUnit: 'fl_oz',
   usePestSprayDefault: false, perBasisUnit: false, defaultUnit: '',
 };
-const HOUSE_DEFAULT_ROW = {
-  rate: 4, labelMaxRate: null, rateUnit: 'oz', amountUnit: 'oz',
-  usePestSprayDefault: true, perBasisUnit: false, defaultUnit: '',
-};
+// Around the home it is blank as well, and says to check the label (owner 2026-12-24: nothing opens at a flat 4).
+const CHECK_LABEL_ROW = { ...NO_ML_ROW, checkLabel: true, byFeet: false };
 
 const LINES = ['pest', 'lawn', 'tree_shrub', 'palm', 'mosquito', 'termite', 'rodent', ''];
 const METHODS = [
@@ -52,7 +50,7 @@ describe('resolveRatePrefill for a label rate kept in mL', () => {
     expect(resolveRatePrefill(product, { applicationMethod, serviceLine })).toEqual(NO_ML_ROW);
   });
 
-  it('never carries mL on any service line or method; only the pest perimeter house default fills a rate', () => {
+  it('never carries mL on any service line or method, and fills no rate', () => {
     for (const product of ML_PRODUCTS) {
       for (const serviceLine of LINES) {
         for (const applicationMethod of METHODS) {
@@ -60,19 +58,19 @@ describe('resolveRatePrefill for a label rate kept in mL', () => {
           const where = `${product.name} · ${serviceLine || 'no line'} · ${applicationMethod || 'no method'}`;
           expect(carriesMl(result), where).toBe(false);
           expect(result, where).toEqual(
-            serviceLine === 'pest' && applicationMethod === 'perimeter_spray' ? HOUSE_DEFAULT_ROW : NO_ML_ROW,
+            serviceLine === 'pest' && applicationMethod === 'perimeter_spray' ? CHECK_LABEL_ROW : NO_ML_ROW,
           );
         }
       }
     }
   });
 
-  it('a pest perimeter spray labeled in mL starts at the 4 oz house default, with no mL anywhere', () => {
+  it('a pest perimeter spray labeled in mL starts blank, with no mL anywhere', () => {
     const product = { id: 'spray', name: 'Example Insecticide SC', category: 'insecticide', default_rate: '6-24', default_unit: 'ml/gal' };
     const applicationMethod = defaultApplicationMethodForLine(product, 'pest');
     expect(applicationMethod).toBe('perimeter_spray');
     const result = resolveRatePrefill(product, { applicationMethod, serviceLine: 'pest' });
-    expect(result).toEqual(HOUSE_DEFAULT_ROW);
+    expect(result).toEqual(CHECK_LABEL_ROW);
     expect(carriesMl(result)).toBe(false);
   });
 
@@ -104,10 +102,10 @@ describe('resolveRatePrefill for every other product', () => {
     });
   });
 
-  it('starts Navigator SC and Termidor SC at the Taurus amount, not the 4 oz of other sprays', () => {
+  it('starts Termidor SC at the Taurus amount, and Navigator SC and every other spray blank', () => {
     const start = (name) => resolveRatePrefill({ name, category: 'termiticide / insecticide', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' }).rate;
-    expect(['Taurus SC', 'Navigator SC', 'Termidor SC'].map(start)).toEqual([0.292, 0.292, 0.292]);
-    expect(['Termidor Foam', 'Termidor HE', 'Example Spray'].map(start)).toEqual([4, 4, 4]);
+    expect(['Taurus SC', 'Navigator SC', 'Termidor SC'].map(start)).toEqual([0.292, '', 0.292]);
+    expect(['Termidor Foam', 'Termidor HE', 'Example Spray'].map(start)).toEqual(['', '', '']);
     const termidor = { name: 'Termidor SC', default_rate: '0.8', default_unit: 'fl_oz/gal' };
     for (const applicationMethod of ['spot_treatment', 'crack_crevice']) {
       expect(resolveRatePrefill(termidor, { applicationMethod, serviceLine: 'pest' })).toMatchObject({ rate: 0.8, rateUnit: 'fl_oz/gal' });

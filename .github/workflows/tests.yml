@@ -221,7 +221,7 @@ jobs:
       # private schema; those suites run in the `server-pg` job. This job
       # keeps the commands that need a database of their own: the audit-clone
       # suites refuse any database not named waves_audit_*, the IB workflow
-      # baseline wants a waves_ib_workflow_* database, and the lead history
+      # baseline and the every-button suite each want a waves_ib_workflow_* database, and the lead history
       # suite wants an empty waves_qa_leadhistory_* one. The first
       # command copies the freshly migrated database to both before any suite
       # writes to it. Nothing else connects to this server, so the copy
@@ -240,7 +240,10 @@ jobs:
           REPAIR_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
           APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
         run: |
-          node -e "const { Client } = require('pg'); const c = new Client({ connectionString: 'postgresql://waves:waves@localhost:5433/postgres' }); c.connect().then(() => c.query('CREATE DATABASE waves_audit_ci TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_ib_workflow_ci TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_qa_leadhistory_c1c1c1c1')).then(() => c.end(), (e) => { console.error(e); process.exit(1); });"
+          node -e "const { Client } = require('pg'); const c = new Client({ connectionString: 'postgresql://waves:waves@localhost:5433/postgres' }); c.connect().then(() => c.query('CREATE DATABASE waves_audit_ci TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_ib_workflow_ci TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_ib_workflow_buttons TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_qa_leadhistory_c1c1c1c1')).then(() => c.end(), (e) => { console.error(e); process.exit(1); });"
+          # Every Intelligence Bar write button, on its own database, beside the suites below; `wait` fails the step if it failed.
+          IB_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_ib_workflow_buttons npx jest --ci --silent --runInBand tests/intelligence-bar-every-button-db.test.js &
+          buttons=$!
           DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_audit_ci CONSULTATION_STATS_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_audit_ci npx jest --ci --silent --runInBand \
             tests/admin-customers-archive-billing-winddown.test.js \
             tests/admin-customers-churn-canonical-winddown.test.js \
@@ -265,6 +268,7 @@ jobs:
           IB_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_ib_workflow_ci npx jest --ci --silent --runInBand tests/intelligence-bar-workflow-baseline-db.test.js
           # Creates and drops its own leads table, so it gets an empty database, never waves_test.
           LEAD_HISTORY_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_qa_leadhistory_c1c1c1c1 npx jest --ci --silent --runInBand tests/lead-linked-history.test.js
+          wait $buttons
       # Right after the migration, on purpose: the reconcile reads the WHOLE
       # customer/subscriber tables (its counts assume only migration seeds)
       # and its write-mode cases would import or link any row another suite
@@ -659,6 +663,7 @@ jobs:
             tests/intelligence-bar-split-visit-postgres.test.js \
             tests/intelligence-bar-complete-visit-postgres.test.js \
             tests/intelligence-bar-send-contract-postgres.test.js \
+            tests/intelligence-bar-new-contract-postgres.test.js \
             tests/intelligence-bar-enter-expense-postgres.test.js \
             tests/intelligence-bar-property-access-postgres.test.js \
             tests/invoice-settlement-lock-order-postgres.test.js \
@@ -797,7 +802,7 @@ jobs:
         working-directory: server
         env:
           IB_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5432/waves_test
-        run: npx jest --ci --silent --runInBand tests/intelligence-bar-operational-postgres.test.js tests/intelligence-bar-target-validation-db.test.js tests/intelligence-bar-target-context-db.test.js tests/intelligence-bar-workflow-matrix.test.js tests/intelligence-bar-voice-spend-db.test.js tests/intelligence-bar-voice-fast-db.test.js tests/glasses-pass-db.test.js
+        run: npx jest --ci --silent --runInBand tests/intelligence-bar-operational-postgres.test.js tests/intelligence-bar-target-validation-db.test.js tests/intelligence-bar-target-context-db.test.js tests/intelligence-bar-workflow-matrix.test.js tests/intelligence-bar-voice-spend-db.test.js tests/intelligence-bar-voice-fast-db.test.js tests/glasses-pass-db.test.js tests/glasses-commands-db.test.js
       - name: Intelligence Bar task recovery transaction tests
         working-directory: server
         env:

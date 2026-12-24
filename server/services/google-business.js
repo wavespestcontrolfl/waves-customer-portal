@@ -2422,7 +2422,7 @@ class GoogleBusinessService {
             `Google no longer returns these reviews for ${loc.name}: ${names}${suffix}. The full text is kept in the portal. If they are legitimate customer reviews caught in a spam sweep, file a missing-reviews case with Google Business Profile support and escalate by replying in-thread.`,
             {
               bell: true,
-              link: '/admin/reviews',
+              link: '/admin/reviews?tab=removed',
               metadata: { locationId: loc.id, reason: 'reviews_missing', count: gone.length, reviewIds: gone.map(r => r.id) },
               connection: trx,
             },

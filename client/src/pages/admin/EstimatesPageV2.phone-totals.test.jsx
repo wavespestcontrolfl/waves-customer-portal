@@ -7,6 +7,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import EstimatesPageV2 from "./EstimatesPageV2";
 
+// Its own feed, errors and Retry are tested in quotes/QuoteCharts.test.jsx.
+vi.mock("./quotes/QuoteCharts", () => ({ EstimateResultsChart: () => null, LeadSpeedChart: () => null }));
+
 vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({
   useCustomerSms: () => vi.fn(),
   CustomerSmsProvider: ({ children }) => children,

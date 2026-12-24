@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// Notification settings (Today → More, both staff roles). Office and Tech lanes, one row per alert: Ring, List or Off,
+// Notification settings (the bell's gear, both staff roles). Office and Tech lanes, one row per alert: Ring, List or Off,
 // saved on the tap, and one switch for all of them (owner 2026-12-24). No text explains a control here (owner 2026-12-24). The server decides what each login sees and may set (services/alert-choices.js).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Switch, UiSurface, cn } from "../ui";

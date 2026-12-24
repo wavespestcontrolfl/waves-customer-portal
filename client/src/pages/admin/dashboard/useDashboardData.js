@@ -15,9 +15,9 @@ import { isBuyerViewPayload } from "./buyer-view-shape";
 // The section column also keeps unopened mobile analytics off the network: "key" is the Key numbers screen, and
 // "shared" feeds serve every report section. "all" is every report, so a feed only Key numbers reads stays out of it.
 const REQUESTS = [
-  ["alerts", "/admin/dashboard/alerts", ["today", "key"]],
+  ["alerts", "/admin/dashboard/alerts", "today"],
   ["today", "/admin/dashboard/today-completion", ["today", "key"]],
-  ["staleVisits", "/admin/command-center/stale-visits", ["today", "key"]],
+  ["staleVisits", "/admin/command-center/stale-visits", "today"],
   ["kpis", "/admin/dashboard/core-kpis", "shared", true],
   ["buyerView", "/admin/dashboard/buyer-view", ["today", "cash", "key"]],
   ["opsScoreboard", "/admin/dashboard/ops-scoreboard", "today"],
@@ -28,8 +28,6 @@ const REQUESTS = [
   ["compare", "/admin/dashboard/compare?period=this_month&against=last_month", ["growth", "today", "key"]],
   ["revenueByMonth", "/admin/dashboard/revenue-by-month", "key"],
   ["revenueByService", "/admin/dashboard/revenue-by-service", "key"],
-  ["salesCapture", "/admin/dashboard/sales-capture", "growth", true],
-  ["funnel", "/admin/dashboard/funnel", "growth", true],
   ["revenueByCity", "/admin/dashboard/revenue-by-city", "growth", true],
   ["capAlloc", "/admin/ads/capital-allocation?period=quarter", ["growth", "today", "key"]],
   ["callsBySource", "/admin/dashboard/calls-by-source", "growth", true],
@@ -57,7 +55,7 @@ const REQUESTS = [
   ["cohort", "/admin/dashboard/retention-cohort?months=12", "retention"],
   ["reviewTrend", "/admin/dashboard/review-trend", "retention"],
   ["reportEngagement", "/admin/dashboard/report-engagement", "retention"],
-  ["aging", "/admin/dashboard/aging", ["cash", "key"]],
+  ["aging", "/admin/dashboard/aging", "cash"],
   ["billing", "/admin/billing-health", "cash"],
   ["cashForecast", "/admin/dashboard/cash-runway", ["cash", "key"]],
 ];
@@ -74,7 +72,6 @@ const REQUIRED_SHAPE = {
   opsScoreboard: (value) => isRecord(value.window),
   paidCallbacks: (value) => Array.isArray(value.items),
   data: (value) => isRecord(value.kpis),
-  funnel: (value) => isRecord(value.funnel),
   lostReasons: (value) => Array.isArray(value.reasons),
   quotePaths: (value) => Array.isArray(value.rows),
   callsThisMonth: (value) => Array.isArray(value.sources),

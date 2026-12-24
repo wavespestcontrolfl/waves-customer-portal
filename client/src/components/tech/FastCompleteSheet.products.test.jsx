@@ -15,10 +15,12 @@ import { gallonsPatch, perGallonOf } from '../../lib/spray-gallons';
 import { productUnits } from '../../lib/fast-complete-products';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import { formatMeasuredAmount } from '../../lib/mix-amount';
+import { pickedFeetByStop } from '../../lib/pest-tanks';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => {
   cleanup();
+  pickedFeetByStop.clear();
   vi.restoreAllMocks();
 });
 
@@ -696,18 +698,112 @@ describe('FastCompleteSheet added product method', () => {
     expect(productIn(body, 'alpine')).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 150, areaUnit: 'linear_ft' });
   });
 
+  // Onslaught Fastcap at a 240 ft home: 1 fl oz. `hints` adds to the home's own facts, `saveFeet` answers the size saves.
+  const openAtHome = (hints = {}, saveFeet = async (feet) => ({ feet })) => {
+    const base = makeRequest({ products: CATALOG.map((product) => (product.id === 'onslaught' ? { ...product, epa_reg_number: '1021-2574' } : product)) });
+    return openSheet(vi.fn(async (path, options) => {
+      if (path.endsWith('/home-feet')) return saveFeet(JSON.parse(options.body).feet);
+      const data = await base(path, options);
+      return path.split('?')[0].endsWith('/pest-recap/context') ? { ...data, dosageHints: { linearFtPerimeter: 240, ...hints }, propertySizedAutofill: true } : data;
+    }));
+  };
+  const NO_SIZE = { linearFtPerimeter: null, feetUnknown: true };
+  const onslaught = () => within(productLine('Onslaught Fastcap')).getAllByRole('button')[0].textContent;
+  const visitHow = (label) => fireEvent.click(within(visitHowRow()).getByRole('button', { name: label }));
+  const feetChoice = () => screen.queryByRole('group', { name: 'Feet around the home' });
+  const tapFeet = (label) => fireEvent.click(within(feetChoice()).getByRole('button', { name: label }));
+
+  test('an outside spray added before the How row is set gets its amount for the home when the tech picks Perimeter spray', async () => {
+    await openAtHome();
+    addProduct('Onslaught Fastcap');
+    expect(onslaught()).toContain('How much?');
+    visitHow('Perimeter spray');
+    expect(onslaught()).toContain('1 fl oz');
+    visitHow('Spot treatment');
+    expect(onslaught()).toContain('How much?');
+    // The home's size is on file, so nothing is asked.
+    visitHow('Perimeter spray');
+    expect(feetChoice()).toBeNull();
+  });
+
+  test('with no size on file the tech picks the feet once: it sizes the spray and is saved for the home', async () => {
+    const saved = [];
+    await openAtHome(NO_SIZE, async (feet) => { saved.push(feet); return { feet }; });
+    addProduct('Onslaught Fastcap');
+    visitHow('Perimeter spray');
+    expect(onslaught()).toContain('How much?');
+    expect(screen.getByText(/^No home size on file\./)).toBeTruthy();
+    tapFeet('240 ft');
+    expect(onslaught()).toContain('1 fl oz');
+    expect(await screen.findByText('Size saved for this home.')).toBeTruthy();
+    expect(screen.queryByText(/^No home size on file\./)).toBeNull();
+    expect(saved).toEqual([240]);
+    visitHow('Spot treatment');
+    visitHow('Perimeter spray');
+    expect(onslaught()).toContain('1 fl oz');
+  });
+
+  test('two quick taps on the feet are saved in the order tapped, so the last one stays', async () => {
+    const waiting = [];
+    await openAtHome(NO_SIZE, (feet) => new Promise((resolve) => { waiting.push({ feet, finish: () => resolve({ feet }) }); }));
+    visitHow('Perimeter spray');
+    addProduct('Onslaught Fastcap');
+    tapFeet('400 ft');
+    tapFeet('240 ft');
+    await waitFor(() => expect(waiting.map((save) => save.feet)).toEqual([400]));
+    waiting[0].finish();
+    await waitFor(() => expect(waiting.map((save) => save.feet)).toEqual([400, 240]));
+    expect(screen.queryByText('Size saved for this home.')).toBeNull();
+    waiting[1].finish();
+    expect(await screen.findByText('Size saved for this home.')).toBeTruthy();
+  });
+
+  test("a product's own How takes the worked-out amount back, and leaves one the tech entered", async () => {
+    await openAtHome();
+    visitHow('Perimeter spray');
+    const editor = addProduct('Onslaught Fastcap');
+    fireEvent.click(howChoice(editor, 'Spot treatment'));
+    expect(onslaught()).toContain('How much?');
+    fireEvent.click(howChoice(editor, 'Perimeter spray'));
+    expect(onslaught()).toContain('1 fl oz');
+    enterAmount(editor, 3);
+    fireEvent.click(howChoice(editor, 'Spot treatment'));
+    expect(onslaught()).toContain('3 fl oz');
+  });
+
+  test("an amount from gallons the tech picked stays when the How changes, both ways", async () => {
+    await openAtHome();
+    visitHow('Perimeter spray');
+    const editor = addProduct('Onslaught Fastcap');
+    fireEvent.click(within(within(editor).getByRole('group', { name: 'How many gallons did you spray?' })).getByRole('button', { name: '1' }));
+    const picked = onslaught();
+    expect(picked).toContain('1 gal · 3 tsp');
+    fireEvent.click(howChoice(editor, 'Spot treatment'));
+    expect(onslaught()).toBe(picked);
+    fireEvent.click(howChoice(editor, 'Perimeter spray'));
+    expect(onslaught()).toBe(picked);
+  });
+
+  test("a typed rate is held to the most the label allows at a tested sprayer's own output", async () => {
+    // 6 gal per 1,000 sq ft carries 1 fl oz per 1,000 at 0.1666 fl oz a gallon.
+    await openAtHome({ pestBand: { status: 'tested', galPer1000: 6, crosscheckPerGal: 0.3 } });
+    visitHow('Perimeter spray');
+    addProduct('Onslaught Fastcap');
+    fireEvent.change(rateBox('Onslaught Fastcap'), { target: { value: '0.2' } });
+    expect(screen.getByText('> label max 0.1666')).toBeTruthy();
+  });
+
   test('a rate typed for one way of going down is cleared when the tech picks another', async () => {
-    // Tekko Pro's label rate is per gallon at spot. At perimeter the only
-    // rate is the house default's oz, which is the house mix's and not this
-    // label's, so the added row has no rate there; a typed 0.5 fl oz/gal
-    // must never become 0.5 oz, nor come back when the tech returns to spot.
+    // Tekko Pro has no rule around the home, so its rate is blank there for
+    // the tech to read off the label. A rate typed for spot work must not
+    // carry over, nor come back when the tech returns to spot.
     const request = await openSheet();
     const editor = addProduct('Tekko Pro');
     enterAmount(editor, 1);
     openLine('Tekko Pro', { mix: true });
     fireEvent.change(rateBox('Tekko Pro'), { target: { value: '0.5' } });
     fireEvent.click(howChoice(editor, 'Perimeter spray'));
-    expect(rateBox('Tekko Pro')).toBeNull();
+    expect(rateBox('Tekko Pro').value).toBe('');
     fireEvent.click(howChoice(editor, 'Spot treatment'));
     expect(rateBox('Tekko Pro').value).toBe('');
     fireEvent.click(howChoice(editor, 'Perimeter spray'));

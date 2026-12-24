@@ -6347,7 +6347,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     unitScoped: p.residentialUnitLookup && (v1PropertyType === 'condo_ground' || v1PropertyType === 'condo_upper')
       ? true : undefined,
     perimeterLF: perimeterLF ?? perimeter,
-    perimeterSource: p.perimeterSource || null,
+    perimeterSource: p.perimeterSource || null, termiteBaitWalls: p.termiteBaitWalls,
     propertyType: commercialProfile ? 'commercial' : v1PropertyType,
     category: p.category || o.category || null,
     grassType: track,
@@ -6655,7 +6655,7 @@ router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (
     v1Input = await require('../services/member-free-wasp-usage').attachMemberFreeWaspUsageForQuote(require('../models/db'), v1Input, options, req.techRole);
     v1Input = await require('../services/pricing-engine/trusted-catalog-pricing')
       .withTrustedCatalogPricing(v1Input);
-    let fleaRecord = null, storedBlobForPriceRaise = null;
+    let fleaRecord = null, storedBlobForPriceRaise = null; await require('../services/termite-bait-length-source').setPreviewBaitLength(v1Input, req);
     if (options?.reviseEstimateId && req.techRole === 'admin') {
       const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       if (UUID.test(String(options.reviseEstimateId))) {

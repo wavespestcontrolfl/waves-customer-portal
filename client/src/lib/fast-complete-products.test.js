@@ -1,7 +1,9 @@
 // "Same as last time" fills the very amount the picker shows the tech
 // (lib/fast-complete-products.js usualAmountFor / usualAmountText).
 import { describe, expect, test } from 'vitest';
-import { amountText, usualAmountFor, usualAmountText } from './fast-complete-products';
+import {
+  amountText, filterRankedProducts, isNotForHomes, lawnProductGroup, productGroup, usualAmountFor, usualAmountText,
+} from './fast-complete-products';
 
 const liquid = { id: 'p1', name: 'Taurus SC', category: 'Insecticide' };
 const gel = { id: 'p2', name: 'Advion Ant Bait Gel', category: 'Bait' };
@@ -29,4 +31,13 @@ describe('usualAmountFor', () => {
     expect(usualAmountFor(liquid, null)).toBeNull();
     expect(usualAmountFor(liquid, { usualAmount: 0, usualUnit: 'fl_oz' })).toBeNull();
   });
+});
+
+test('Talus 70 DF is never offered: its label bars residential areas', () => {
+  const talus = { name: 'Talus 70 DF IGR', epa_reg_number: '71711-21-67690', category: 'igr' };
+  const other = { name: 'Tekko Pro IGR', epa_reg_number: '53883-335', category: 'igr' };
+  expect([talus, { name: 'Renamed', epaRegNumber: '71711-21' }, other, { name: 'Other', epa_reg_number: '71711-210' }].map(isNotForHomes)).toEqual([true, true, false, false]);
+  expect([productGroup(talus), lawnProductGroup(talus), productGroup(other)]).toEqual(['hidden', 'hidden', 'pest']);
+  expect(filterRankedProducts([talus, other], '')).toEqual([other]);
+  expect(filterRankedProducts([talus, other], 'talus')).not.toContain(talus);
 });

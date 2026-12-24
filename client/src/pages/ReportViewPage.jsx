@@ -11,6 +11,8 @@ import ReportRelevanceSection from '../components/report/ReportRelevanceCards';
 import PoisonControlCopy, { applicatorIdLine } from '../components/report/PoisonControlCopy';
 import { PrintContext as LawnPrintContext } from '../components/report/lawnV2/lawnPrintContext';
 import { LawnLayoutSwitch, alsoSteps, lawnLayoutActive, lawnLayoutStatusData, lawnTodaysResult, reentryIsTimed, reentryRow, withoutRepeatedAppliedCard } from '../components/report/lawnV2/lawnLayoutRules';
+import { isSpotTreatment, lawnStory } from '../components/report/lawnV2/lawnFindings';
+import LawnStatusFace from '../components/report/lawnV2/LawnStatusFace';
 import { usePrintRequested } from '../components/report/usePrintRequested';
 import '../components/report/lawnV2/lawnStory.css';
 import './ReportViewPage.css';
@@ -1839,12 +1841,13 @@ export function lawnWateringGuidance(app = {}) {
   return { headline: 'Watering note for this product', detail: note };
 }
 
-function applicationZoneText(app = {}, zoneById = new Map(), serviceLine = 'pest') {
+function applicationZoneText(app = {}, zoneById = new Map(), serviceLine = 'pest', story = false) {
+  // The lawn web report says how a spot product went down, never the whole lawn (owner 2026-12-24: no area).
+  if (story && isSpotTreatment(app)) return 'Spot treatment';
   // A spot product's frozen "where it was used" (GATE_LAWN_REPORT_FACTS): the server sends it only for a spot row of a
   // lawn visit that froze it; every other row keeps the zone text below.
   if (typeof app.areaUse === 'string' && app.areaUse.trim()) return app.areaUse.trim();
   const zones = applicationZoneIds(app).map((id) => zoneById.get(String(id))).filter(Boolean);
-  if (!zones.length) return app.applicationArea || 'Treated area recorded';
   // Applied to every zone → a friendly whole-coverage phrase beats listing each one
   // (and the internal A/B/C/D zone letters mean nothing to a homeowner). "Your whole
   // lawn" is only right for lawn; perimeter pest/mosquito/tree covers the property.
@@ -1852,8 +1855,7 @@ function applicationZoneText(app = {}, zoneById = new Map(), serviceLine = 'pest
   if (totalZones > 1 && zones.length >= totalZones) return serviceLine === 'lawn' ? 'Your whole lawn' : 'Your whole property';
   // Otherwise name the AREAS the customer recognizes — never the internal letters.
   const labels = zones.map((zone) => zone.label).filter(Boolean);
-  if (labels.length) return labels.join(', ');
-  return app.applicationArea || 'Treated area recorded';
+  return labels.join(', ') || app.applicationArea || 'Treated area recorded';
 }
 
 // `app` is any application in the group — the group key includes the purpose
@@ -2327,11 +2329,14 @@ function useReadinessNow(context, mode) {
 function LawnYourPart({ data, mode, token, othersCarryInstruction = false, nowMs: clockMs = Date.now(), printing = false }) {
   const context = data.dynamicContext?.reentry;
   const nowMs = useReadinessNow(context, mode);
-  const reentry = context ? reentryRow(context, readinessView(context, mode, nowMs)) : null;
+  const walkOn = lawnStory(data, applicationPurpose).walkOn;
+  const savedReentry = context && !walkOn ? reentryRow(context, readinessView(context, mode, nowMs)) : null;
+  const reentry = walkOn ? { text: walkOn.text } : savedReentry;
   // The re-entry card records that the customer saw its timer; this card replaces it, so the event is sent
   // when this card RENDERS timed readiness content (a row for timed targets), once. A condition has no timer;
-  // a finished timer with no pet advisory renders no row, so nothing was seen and nothing is recorded.
-  const timedShown = reentryIsTimed(context) && reentry !== null;
+  // a finished timer with no pet advisory renders no row, so nothing was seen and nothing is recorded; the products'
+  // walk-on rule has no timer either.
+  const timedShown = reentryIsTimed(context) && savedReentry !== null;
   useEffect(() => {
     if (mode !== 'live' || !timedShown) return;
     trackReportEvent(token, 'reentry_timer_viewed');
@@ -2385,10 +2390,50 @@ function polishStatusProps(data, mode, override, layout) {
 
 // The lawn status card, standard or on the lawn layout (the layout drops "Your documents" and a next appointment the
 // plan area prints; see lawnLayoutStatusData).
-function LawnStatusCard({ data, mode, layout, compact = false }) {
-  const base = layout ? lawnLayoutStatusData(data, mode) : data;
-  const props = polishStatusProps(base, mode, layout ? lawnTodaysResult(data) : (data.reportV2?.todaysResult || null), layout);
-  return <ServiceStatusCard data={props.data} mode={mode} resultOverride={props.override} compact={compact} />;
+function LawnStatusCard({ data, mode, layout }) {
+  if (layout) return <LawnLayoutStatus data={data} mode={mode} />;
+  const props = polishStatusProps(data, mode, data.reportV2?.todaysResult || null, false);
+  return <ServiceStatusCard data={props.data} mode={mode} resultOverride={props.override} />;
+}
+
+const termiteBondLines = (data) => (data.termiteBonds || [])
+  .map((bond) => ({ bond, label: formatTermiteBondRenewalLabel(bond) }))
+  .filter((entry) => entry.label);
+
+// "Adam · Wednesday, September 23, 2026, 3:05 PM to 4:21 PM"
+function lawnVisitLine(data) {
+  const first = String(data.technician?.name || data.technicianName || '').trim().split(/\s+/)[0];
+  return [first, [formatDate(data.serviceDate), visitTimeLabel(data)].filter(Boolean).join(', ')].filter(Boolean).join(' \u00B7 ');
+}
+
+// The status badge: the products' walk-on rule, unless the visit has something more urgent to say.
+function lawnBadge(smart, walkOn, readiness) {
+  if (walkOn && !['warning', 'danger'].includes(smart.statusTone)) return { label: walkOn.badge, tone: 'neutral' };
+  if (smart.status) return { label: smart.status, tone: smart.statusTone || 'pending' };
+  return readiness ? { label: readiness.label, tone: readiness.ready ? 'ready' : 'pending' } : null;
+}
+
+function LawnLayoutStatus({ data, mode }) {
+  const props = polishStatusProps(lawnLayoutStatusData(data, mode), mode, lawnTodaysResult(data), true);
+  const reentry = data.dynamicContext?.reentry;
+  const nowMs = useReadinessNow(reentry, mode);
+  const smart = smartStatusSummary(props.data, mode, nowMs);
+  const story = lawnStory(data, applicationPurpose);
+  // "X completed the visit at ..." repeats the date line; a drying line repeats the walk-on rule in "Your part".
+  const said = / completed the visit(?: at [^.]+)?\.$/.test(smart.detail || '') || (story.walkOn && smart.statusTone !== 'warning');
+  const bonds = termiteBondLines(data);
+  return (
+    <LawnStatusFace
+      data={data}
+      title={`Hi ${greetingFirstName(data)}, ${serviceHeadline(smart.heading, 'lawn care')}`}
+      result={story.headline || props.override || smart.result}
+      when={lawnVisitLine(data)}
+      badge={lawnBadge(smart, story.walkOn, readinessStatusBadge(reentry, mode, nowMs))}
+      detail={said ? null : smart.detail}
+      nextLabel={nextVisitShownInPlanCard(data, mode, props.data.nextAppointment) ? null : formatNextAppointmentLabel(props.data.nextAppointment)}
+      bondLines={bonds.map(({ bond, label }) => (bonds.length > 1 && bond.serviceType ? `${bond.serviceType} \u00B7 ${label}` : label))}
+    />
+  );
 }
 
 // "Quarterly Pest Control Service" → "Quarterly Pest Control" so the headline never reads "... Service service is
@@ -2402,16 +2447,14 @@ export function serviceHeadline(heading, serviceLabel) {
     : text.replace(/^your service\b/, `your ${label} service`);
 }
 
-// compact (the lawn layout's status card). The headline names the lawn service plainly, the technician line steps aside
-// when the technician's note prints right below.
-function ServiceStatusCard({ data, mode, resultOverride = null, compact = false }) {
+function ServiceStatusCard({ data, mode, resultOverride = null }) {
   const technician = data.technician?.name || data.technicianName || 'Your Waves technician';
   const nowMs = useReadinessNow(data.dynamicContext?.reentry, mode);
   const readinessBadge = readinessStatusBadge(data.dynamicContext?.reentry, mode, nowMs);
   const smartStatus = smartStatusSummary(data, mode, nowMs);
   const firstName = greetingFirstName(data);
   const serviceLabel = serviceDisplayName(data);
-  const headline = serviceHeadline(smartStatus.heading, compact ? 'lawn care' : serviceLabel);
+  const headline = serviceHeadline(smartStatus.heading, serviceLabel);
   const serviceDateTime = serviceReportDateTimeLabel(data);
   // Left out when the plan card already lists that visit (owner 2026-10-22:
   // the next service is named once on the report).
@@ -2473,9 +2516,7 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
             // Termite warranty cell (owner 2026-08-27): the renewal date plus
             // a deep link to the portal's My Plan bond card. The payload field
             // only arrives on live termite-line views with the bond gate on.
-            const bondLines = (data.termiteBonds || [])
-              .map((bond) => ({ bond, label: formatTermiteBondRenewalLabel(bond) }))
-              .filter((entry) => entry.label);
+            const bondLines = termiteBondLines(data);
             return bondLines.length ? (
               <div className="sr-cell">
                 <div className="sr-cell-label">{bondLines.length > 1 ? 'Termite warranties' : 'Termite warranty'}</div>
@@ -2514,7 +2555,7 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
             );
           })()}
         </div>
-        {data.techVisitCard && !(compact && data.techNote?.tips?.length) && <TechnicianVisitLine data={data} />}
+        {data.techVisitCard && <TechnicianVisitLine data={data} />}
         {smartStatus.detail && <p className="smart-status-detail">{smartStatus.detail}</p>}
         <HeroConditions
           conditions={data.conditions || {}}
@@ -3289,17 +3330,11 @@ function TreatmentStoryFace({ facts }) {
   return (
     <>
       <h3>{purpose.replace(/\s+application$/i, '')}</h3>
-      <div className="treatment-story-product">
-        <span className="sr-cell-label">Product</span>
-        <span>{productName}</span>
-      </div>
+      <div className="treatment-story-product">{productName}</div>
       {manufacturer && <div className="applied-product-maker">by {manufacturer}</div>}
       {/* usedIn is null when the report hides treated areas. */}
       {usedIn && (
-        <div className="treatment-story-area">
-          <span className="sr-cell-label">Applied in</span>
-          <span>{usedIn}</span>
-        </div>
+        <div className="treatment-story-area">{usedIn}</div>
       )}
     </>
   );
@@ -3364,7 +3399,7 @@ function ProductDetailsAccordion({ app, serviceLine, storyPresentation, commerci
   return (
     <details className="solution-detail report-accordion" open={open}>
       <summary>
-        <span>{storyPresentation ? 'Full product & label details' : 'More information'}</span>
+        <span>{storyPresentation ? 'Product & label details' : 'More information'}</span>
         <span className="accordion-action">Details</span>
       </summary>
       <div className="accordion-body solution-detail-body">
@@ -3449,7 +3484,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
             const epa = applicationEpaReg(app);
             const purpose = applicationPurpose(app, data.serviceLine);
             const why = applicationPurposeCopy(app, data.serviceLine);
-            const usedIn = hideAreas ? null : resolveBoraCareAreaLabel(applicationZoneText(app, zoneById, data.serviceLine), data.boraCareSummary, { fallbackToTreatedAreas: true, app });
+            const usedIn = hideAreas ? null : resolveBoraCareAreaLabel(applicationZoneText(app, zoneById, data.serviceLine, storyPresentation), data.boraCareSummary, { fallbackToTreatedAreas: true, app });
             const productSummary = applicationProductSummary(app);
             const precautionSummary = applicationPrecautionSummary(app);
             const reentrySummary = applicationReentrySummary(app);
@@ -4817,9 +4852,10 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
           layout={(
             <LawnLayoutBody
               data={data}
+              purposeOf={applicationPurpose}
               slots={{
                 ask: <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />,
-                status: <LawnStatusCard data={data} mode={mode} layout compact />,
+                status: <LawnStatusCard data={data} mode={mode} layout />,
                 blog: <BlogPostCard data={data} mode={mode} />,
                 reservice: <ReserviceReportCard data={data} mode={mode} />,
                 plan: <PlanSummaryCard data={data} mode={mode} />,
@@ -4827,7 +4863,6 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
                 newSod: <LawnNewSodCard data={data} mode={mode} />,
                 yourPart: <LawnYourPart data={data} mode={mode} token={token} />,
                 recap: <RecapVideoCard recap={data.recap} token={token} />,
-                recordedFindings: recordedFindingsList,
                 visitSummary: { text: visitSummaryCopy(data, { skipPromotedBody: todaysResultCarriesSummary }), sections: reportSections, nextVisitLabel: nextSameServiceLabel },
                 recommendations: <RecommendationsSection data={data} />,
                 tracedMap: tracedMapMount,

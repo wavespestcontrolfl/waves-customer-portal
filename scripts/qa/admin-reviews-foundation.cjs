@@ -359,7 +359,7 @@ async function main() {
           res.url().endsWith("/admin/reviews/send-request"),
         ),
         sheet
-          .getByRole("button", { name: "Send Check-In", exact: true })
+          .getByRole("button", { name: "Send", exact: true })
           .click(),
       ]);
       const write = report.requests

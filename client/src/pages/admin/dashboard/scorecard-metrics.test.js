@@ -5,10 +5,8 @@ import {
   leadFunnelVerdict,
   mrrBridgeVerdict,
   agingVerdict,
-  captureVerdict,
   confidenceTier,
   ebitdaVerdict,
-  funnelVerdict,
   mrrVerdict,
 } from "./scorecard-metrics";
 
@@ -81,35 +79,6 @@ describe("ebitdaVerdict", () => {
   });
 });
 
-describe("small-sample verdicts stay neutral (visible, not tooltip'd)", () => {
-  it("captureVerdict refuses a close-rate judgement off <5 decided estimates", () => {
-    const v = captureVerdict({ captureRate: 100, captured: 500, missed: 0, wonCount: 2, lostCount: 1 });
-    expect(v.tone).toBe("neutral");
-    expect(v.sampleN).toBe(3);
-    expect(v.action).toContain("Too few");
-  });
-
-  it("funnelVerdict refuses tuning advice off a tiny batch", () => {
-    const v = funnelVerdict({ funnel: { sent: 2, viewed: 2, accepted: 2 }, rates: { view_rate: 100, close_rate: 100 } });
-    expect(v.tone).toBe("neutral");
-    expect(v.sampleN).toBe(2);
-  });
-
-  it("but judges normally at n>=5", () => {
-    const v = captureVerdict({ captureRate: 80, captured: 4000, missed: 1000, wonCount: 4, lostCount: 2 });
-    expect(v.tone).toBe("good");
-  });
-
-  it("funnelVerdict names still-open estimates as the follow-up action", () => {
-    const v = funnelVerdict({
-      funnel: { sent: 8, viewed: 7, accepted: 4, declined: 1, pending: 3 },
-      rates: { view_rate: 88, close_rate: 50 },
-    });
-    expect(v.tone).toBe("good");
-    expect(v.action).toContain("3 estimates still open");
-  });
-});
-
 describe("remaining card verdicts", () => {
   it("mrrVerdict: negative net is a churn alarm", () => {
     const v = mrrVerdict({ net: -55, new: 0, churned: 55 });
@@ -136,8 +105,6 @@ describe("remaining card verdicts", () => {
   it("all return null on empty payloads", () => {
     expect(mrrVerdict(null)).toBeNull();
     expect(agingVerdict({ aging: {} })).toBeNull();
-    expect(captureVerdict(null)).toBeNull();
-    expect(funnelVerdict({ funnel: { sent: 0 } })).toBeNull();
   });
 });
 

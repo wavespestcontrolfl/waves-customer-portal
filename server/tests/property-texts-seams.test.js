@@ -9,6 +9,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/street-level-hold', () => ({ ...jest.requireActual('../services/street-level-hold'), isStreetLevelHoldVisit: jest.fn(async () => false) })); // hold lookup: none of these fixtures is a hold
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/property-notification-prefs', () => ({
+  trackTextOf: jest.requireActual('../services/property-notification-prefs').trackTextOf,
   prefsForVisit: jest.fn(async (prefs) => prefs),
   resolveAppointmentPrefs: jest.fn(async ({ prefs }) => ({ prefs, property: null, propertyDecided: false, propertyToggles: null })),
   APPOINTMENT_TOGGLES: ['appointment_confirmation', 'service_reminder_72h', 'service_reminder_24h', 'tech_en_route', 'tech_arrived'],
@@ -66,7 +67,7 @@ describe('bell preference check', () => {
   test('passes the visit and honors the property toggle', async () => {
     Prefs.prefsForVisit.mockResolvedValueOnce({ tech_en_route: false });
     expect(await customerPreferenceEnabled('c1', 'tech_en_route', { scheduledServiceId: 'v1' })).toBe(false);
-    expect(Prefs.prefsForVisit).toHaveBeenCalledWith(expect.anything(), 'c1', 'v1', 'bell');
+    expect(Prefs.prefsForVisit).toHaveBeenCalledWith(expect.anything(), 'c1', 'v1', 'bell', expect.anything(), { trackText: 'en_route' });
     expect(await customerPreferenceEnabled('c1', 'tech_en_route')).toBe(true);
   });
   test('a resolver failure means NOT sent (preference uncertainty never becomes a push)', async () => {
@@ -84,7 +85,7 @@ describe('consent validator', () => {
   test('an appointment send names its visit: the property decision lands in propertyToggles, the prefs row is untouched', async () => {
     Prefs.resolveAppointmentPrefs.mockResolvedValueOnce({ prefs: { ...PREFS, tech_arrived: false }, property: { id: 'pb' }, propertyDecided: true });
     const state = await loadContactState({ customerId: 'c1', appointmentId: 'v1', purpose: 'tech_arrived' });
-    expect(Prefs.resolveAppointmentPrefs).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'c1', scheduledServiceId: 'v1', prefs: PREFS, source: 'consent' }), expect.anything());
+    expect(Prefs.resolveAppointmentPrefs).toHaveBeenCalledWith(expect.objectContaining({ customerId: 'c1', scheduledServiceId: 'v1', prefs: PREFS, source: 'consent', trackText: 'arrived' }), expect.anything());
     expect(state.prefs).toEqual(PREFS);
     expect(state.propertyToggles.tech_arrived).toBe(false);
     expect(state.lookupFailed).toBe(false);

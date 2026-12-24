@@ -26,7 +26,7 @@ const SEND_CONTRACT_TOOLS = [
 Find the customer first. Call with customer_id and no contract_id to get their open documents, then call again with the contract_id of the one the operator means. If more than one could be meant, ask which. Never pick one.
 action: send for a first send or to send it again, remind for a nudge about one already sent.
 channel: only when the operator said email or text. Left out, it goes by email, or by text when there is no email.
-It cannot make a new document, change one, or send to anyone but the customer. New documents are made on the Contracts page.
+It cannot make a new document (new_contract does, when it is in your tools), change one, or send to anyone but the customer.
 Use for: "remind Dana to sign the pest agreement", "send Mr. Smith's termite bond again", "text her the prep form".`,
     input_schema: {
       type: 'object',
@@ -220,4 +220,4 @@ async function executeSendContractTool(toolName, input = {}, actionContext = {})
   }
 }
 
-module.exports = { SEND_CONTRACT_TOOLS, executeSendContractTool, cardLines };
+module.exports = { SEND_CONTRACT_TOOLS, executeSendContractTool, cardLines, nameOf, pretty, answerOf };
