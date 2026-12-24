@@ -200,9 +200,9 @@ describe('the visit step', () => {
     expect(lineOf('LESCO Crosscheck Plus')).toBe('LESCO Crosscheck Plus1.25 fl oz');
     expect(screen.getByLabelText('Search products')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(screen.getByRole('button', { name: /Taurus SC — ¾ gal · 1¾ tsp/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
-    expect(screen.queryByRole('button', { name: /Taurus SC — ¾ gal · 1¾ tsp/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeNull();
   });
 
   test('a product tapped in the folded section\'s search opens on its amount', async () => {
