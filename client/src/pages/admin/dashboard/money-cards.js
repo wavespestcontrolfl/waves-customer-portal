@@ -96,12 +96,12 @@ function serviceMonths(months, top) {
 
 function serviceSlides({ revenueByService: feed }, errors) {
   const first = feed?.months.findIndex((m) => totalOf(m.services) > 0) ?? -1;
-  if (first < 0) return [blank("Month", feed, errors.revenueByService)];
+  const now = feed?.months.at(-1);
+  const missing = now?.unpriced > 0 && `${now.unpriced} ${now.unpriced === 1 ? "visit has" : "visits have"} no price yet`;
+  if (first < 0) return [{ ...blank("Month", feed, errors.revenueByService), note: missing }];
   const months = feed.months.slice(first);
-  const now = months[months.length - 1];
   const year = {};
   for (const { services } of months) for (const [service, amount] of Object.entries(services)) year[service] = (year[service] || 0) + amount;
-  const missing = now.unpriced > 0 && `${now.unpriced} ${now.unpriced === 1 ? "visit has" : "visits have"} no price yet`;
   return [
     serviceRows("Month", now.services, "this month", "Completed work this month by service", missing),
     serviceMonths(months, inOrder(year)[0][0]),

@@ -62,8 +62,10 @@ describe("buildMoneyCards", () => {
     expect(Year.rows.map((r) => r.label)).toEqual(["Pest Control", "Lawn Care", "Rodent", "One-time"]);
   });
 
-  it("shows one empty slide while no service has revenue", () => {
-    expect(slides({ ...values, revenueByService: { months: [{ month: "2026-12-01", services: {}, unpriced: 0 }] } }).services).toEqual({ Month: expect.objectContaining({ value: "—" }) });
+  it("shows one empty slide while no service has revenue, still counting visits with no price", () => {
+    const only = (unpriced) => slides({ ...values, revenueByService: { months: [{ month: "2026-12-01", services: { "Lawn Care": 0 }, unpriced }] } }).services;
+    expect(only(0)).toEqual({ Month: expect.objectContaining({ value: "—", note: false }) });
+    expect(only(4)).toEqual({ Month: expect.objectContaining({ value: "—", note: "4 visits have no price yet" }) });
   });
 
   it("makes the recurring revenue steps meet: start, plus added, less lost, is now", () => {
