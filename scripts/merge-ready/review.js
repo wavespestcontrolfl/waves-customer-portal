@@ -9,12 +9,10 @@
 
 const CODEX_LOGIN = /^chatgpt-codex-connector(\[bot\])?$/;
 const CLEAN_COMMENT = /^(<!--[^>]*-->\s*)?Codex Review: Didn't find any major issues/;
-const SUMMARY_COMMENT = /codex-pull-request-review-summary/;
 const NO_REVIEW_REPLY = /usage limits|Something went wrong/;
 
 const byCodex = (node) => node?.author?.__typename === 'Bot' && CODEX_LOGIN.test(node.author.login || '');
 const latest = (times) => times.filter(Boolean).sort().pop() || '';
-const seconds = (iso) => iso.replace(/\.\d+Z$/, 'Z');
 
 function threadInfo(thread, head) {
   const first = thread.comments.nodes[0];
@@ -29,26 +27,14 @@ function threadInfo(thread, head) {
   };
 }
 
-// A clean comment that names no commit counts for the head only if it answers the last request
-// and nothing was pushed after that request.
-function cleanComments(comments, { head, headAt, tagAt }) {
-  return comments.filter((c) => CLEAN_COMMENT.test(c.body)).map((c) => {
-    const named = c.body.match(/Reviewed commit:\*\* `([0-9a-f]+)`/)?.[1];
-    const answersHead = tagAt && headAt && c.createdAt > tagAt && headAt <= tagAt;
-    return { at: c.createdAt, sha: named || (answersHead ? head : '') };
-  }).filter((c) => c.sha);
-}
-
-// The summary comment is edited in place. A finished row is clean only once Codex has also added its thumbs up.
-function cleanSummaryRows(comments, reviews, thumbAt) {
-  const rows = comments.filter((c) => SUMMARY_COMMENT.test(c.body)).flatMap((c) => c.body.split('\n'));
-  return rows.flatMap((row) => {
-    const m = row.match(/Completed\*\*[^|]*datetime="([0-9T:.-]+Z?)"[^|]*\| `([0-9a-f]{7,40})` \|/);
-    if (!m) return [];
-    const at = seconds(m[1]);
-    const hasReview = reviews.some((r) => (r.commit?.oid || '').startsWith(m[2]));
-    return !hasReview && thumbAt >= `${at.slice(0, 17)}00Z` ? [{ at, sha: m[2] }] : [];
-  });
+/** Codex says "passed" in two places: a comment naming the commit, and a record inside its summary comment. */
+function cleanVerdict(comment) {
+  const named = CLEAN_COMMENT.test(comment.body) && comment.body.match(/Reviewed commit:\*\* `([0-9a-f]{7,40})`/)?.[1];
+  if (named) return [{ at: comment.createdAt, sha: named }];
+  const record = comment.body.match(/<!-- codex-review-state:v1 (\{.*\}) -->/)?.[1];
+  const review = record && JSON.parse(record).code_review;
+  if (review?.status !== 'completed' || review.has_any_findings !== false) return [];
+  return [{ at: comment.lastEditedAt || comment.createdAt, sha: review.commit_sha }];
 }
 
 function pickStatus(s) {
@@ -66,10 +52,7 @@ function readReview(pr) {
   const reviews = pr.reviews.nodes.filter(byCodex);
   const threads = pr.reviewThreads.nodes.filter((t) => byCodex(t.comments.nodes[0])).map((t) => threadInfo(t, head));
   const tagAt = latest(pr.comments.nodes.filter((c) => !byCodex(c) && /@codex/.test(c.body)).map((c) => c.createdAt));
-  const thumbAt = latest(pr.reactions.nodes.filter((r) => CODEX_LOGIN.test(r.user?.login || '')).map((r) => r.createdAt));
-  const headAt = pr.commits.nodes[0]?.commit.committedDate || '';
-  const clean = [...cleanComments(comments, { head, headAt, tagAt }), ...cleanSummaryRows(comments, reviews, thumbAt)]
-    .sort((a, b) => a.at.localeCompare(b.at)).pop();
+  const clean = comments.flatMap(cleanVerdict).sort((a, b) => a.at.localeCompare(b.at)).pop();
   const lastReview = reviews.at(-1);
   const facts = {
     open: threads.filter((t) => !t.resolved && !t.outdated && t.createdAt > (clean?.at || '')),

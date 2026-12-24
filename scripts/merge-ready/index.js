@@ -16,9 +16,7 @@ const REPO = process.env.GITHUB_REPOSITORY || 'wavespestcontrolfl/waves-customer
 const AUTHOR = 'author{__typename login}';
 const QUERY = `query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){
   number state baseRefName headRefOid mergedAt labels(first:50){nodes{name}}
-  commits(last:1){nodes{commit{committedDate}}}
-  comments(last:100){nodes{createdAt body ${AUTHOR}}}
-  reactions(content:THUMBS_UP,last:20){nodes{createdAt user{login}}}
+  comments(last:100){nodes{createdAt lastEditedAt body ${AUTHOR}}}
   reviews(last:100){pageInfo{hasPreviousPage} nodes{submittedAt commit{oid} comments{totalCount} ${AUTHOR}}}
   reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated path
     comments(first:1){nodes{createdAt body ${AUTHOR} originalCommit{oid}}}}}}}}`;
@@ -33,7 +31,8 @@ function fetchPr(number) {
   return { ...pulls[0], reviewThreads: { nodes: pulls.flatMap((p) => p.reviewThreads.nodes) } };
 }
 
-function fetchRuns(sha, finished) {
+function fetchRuns(sha, eventRun) {
+  const finished = eventRun?.status === 'completed' ? eventRun : null;
   const url = `repos/${REPO}/actions/workflows/${config.testsWorkflowFile}/runs?event=pull_request&per_page=100&head_sha=${sha}`;
   const runs = api(url).workflow_runs;
   // The list can lag a few seconds behind the event that says a run finished.
@@ -62,25 +61,34 @@ function post(sha, { state, description }) {
     '-f', `context=${config.statusContext}`, '-f', `target_url=${server}/${REPO}/actions/runs/${id}`);
 }
 
-function openPullsFor(event) {
-  if (event.issue) return [{ number: event.issue.number }];
-  return api(`repos/${REPO}/commits/${event.workflow_run.head_sha}/pulls`).filter((p) => p.state === 'open');
+/** The commit this event is about, and the open PRs into main that end on it. */
+function subject(event) {
+  const sha = event.workflow_run?.head_sha || api(`repos/${REPO}/pulls/${event.issue.number}`).head.sha;
+  const pulls = api(`repos/${REPO}/commits/${sha}/pulls?per_page=100`);
+  const main = event.repository.default_branch;
+  return { sha, numbers: pulls.filter((p) => p.state === 'open' && p.base.ref === main && p.head.sha === sha).map((p) => p.number) };
+}
+
+function answerFor(number, sha, eventRun) {
+  try {
+    const { pr, answer } = check(number, eventRun);
+    console.log(`#${number} ${sha.slice(0, 9)} ${answer.state} ${answer.code}: ${answer.description}`);
+    return pr.headRefOid === sha ? answer : null; // a newer commit gets its own check
+  } catch (err) {
+    console.error(err.stderr || err);
+    process.exitCode = 1;
+    // An old "ready" must not outlive a check that broke.
+    return { state: 'error', description: 'The merge check itself broke. Comment /ready to try again.' };
+  }
 }
 
 function postAll() {
   const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
-  for (const { number } of openPullsFor(event)) {
-    try {
-      const { pr, answer } = check(number, event.workflow_run);
-      console.log(`#${number} ${pr.headRefOid.slice(0, 9)} ${answer.state} ${answer.code}: ${answer.description}`);
-      if (pr.state === 'OPEN') post(pr.headRefOid, answer);
-    } catch (err) {
-      console.error(err.stderr || err);
-      process.exitCode = 1;
-      // An old "ready" must not outlive a check that broke.
-      post(api(`repos/${REPO}/pulls/${number}`).head.sha, { state: 'error', description: 'The merge check itself broke. Comment /ready to try again.' });
-    }
-  }
+  const { sha, numbers } = subject(event);
+  const answers = numbers.map((n) => answerFor(n, sha, event.workflow_run)).filter(Boolean);
+  // The status belongs to the commit, so when two PRs share one, a refusal of either holds both.
+  const answer = answers.find((a) => a.state !== 'success') || answers[0];
+  if (answer) post(sha, answer);
 }
 
 if (require.main === module) {

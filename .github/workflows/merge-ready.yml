@@ -2,7 +2,7 @@
 # GitHub's rule on main asks for that stamp (owner 2026-12-23). How it works and how to undo it: docs/merge-lock.md.
 #
 # Both triggers run this file and its script from main, never from the PR, so a PR cannot change its own check.
-# It never starts tests. One short job when Codex comments, when a `tests` run ends, or on a "/ready" comment.
+# It never starts tests. One short job when Codex comments, when a `tests` run starts or ends, or on a "/ready" comment.
 name: merge-ready
 
 on:
@@ -10,7 +10,7 @@ on:
     types: [created, edited]
   workflow_run:
     workflows: [tests]
-    types: [completed]
+    types: [requested, completed] # requested: an old green must not outlive a new run
 
 permissions:
   actions: read

@@ -20,22 +20,21 @@ const clean = (sha, minute, author = codex) => ({
   createdAt: at(minute), author, body: `Codex Review: Didn't find any major issues.\n\n**Reviewed commit:** \`${sha.slice(0, 10)}\``,
 });
 const limit = (minute) => ({ createdAt: at(minute), author: codex, body: 'You have reached your Codex usage limits' });
-const summary = (sha, minute) => ({
-  createdAt: at(1), author: codex,
-  body: `<!-- codex-pull-request-review-summary -->\n| **Code Review** | ✅ **Completed** <relative-time datetime="2026-12-23T12:${minute}:30.757996Z">x</relative-time> | \`${sha.slice(0, 7)}\` | Manual |`,
+const summary = (sha, minute, record) => ({
+  createdAt: at(1), lastEditedAt: at(minute), author: codex,
+  body: `<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ${JSON.stringify({ code_review: { commit_sha: sha, ...record } })} -->`,
 });
 const review = (sha, minute, notes) => ({ submittedAt: at(minute), commit: { oid: sha }, comments: { totalCount: notes }, author: codex });
 const note = (sha, minute, severity, extra = {}) => ({
   isResolved: false, isOutdated: false, path: 'server/a.js', ...extra,
   comments: { nodes: [{ createdAt: at(minute), body: severity ? `![P${severity} Badge](x) Broken` : 'Broken', author: codex, originalCommit: { oid: sha } }] },
 });
-const pull = ({ head = HEAD, comments = [], reviews = [], threads = [], labels = [], thumbs = [], moreReviews = false } = {}) => ({
+const pull = ({ head = HEAD, comments = [], reviews = [], threads = [], labels = [], moreReviews = false } = {}) => ({
   number: 1, headRefOid: head, labels: { nodes: labels.map((name) => ({ name })) },
-  commits: { nodes: [{ commit: { committedDate: at(0) } }] },
   comments: { nodes: comments }, reviews: { pageInfo: { hasPreviousPage: moreReviews }, nodes: reviews },
-  reactions: { nodes: thumbs.map((m) => ({ createdAt: at(m), user: { login: codex.login } })) }, reviewThreads: { nodes: threads },
+  reviewThreads: { nodes: threads },
 });
-const tests = (conclusion, n = 1, status = 'completed') => ({ id: n, run_number: n, status, conclusion });
+const tests = (conclusion, n = 1, status = 'completed', minute = 10) => ({ id: n, run_number: n, status, conclusion, created_at: at(minute) });
 const green = [tests('success')];
 const noGit = Object.assign(() => { throw new Error('git was not needed'); }, { base: 'main', try: () => null });
 const answer = (pr, runs = green, git = noGit) => { const { state, code } = decide({ pr: pull(pr), runs, git }); return `${state} ${code}`; };
@@ -53,6 +52,7 @@ describe('tests half', () => {
     ['a newer green run beats an older red one', [tests('failure', 1), tests('success', 2)], 'success CLEAN'],
     ['cancelled', [tests('cancelled')], 'failure TESTS_CANCELLED'],
     ['a cancelled twin does not hide the run that passed', [tests('success', 1), tests('cancelled', 2)], 'success CLEAN'],
+    ['a later cancelled run does count', [tests('success', 1), tests('cancelled', 2, 'completed', 30)], 'failure TESTS_CANCELLED'],
     ['a cancelled twin does not hide the run that failed', [tests('failure', 1), tests('cancelled', 2)], 'failure TESTS_RED'],
   ])('%s', (_name, runs, want) => expect(answer(passed, runs)).toBe(want));
 });
@@ -67,8 +67,10 @@ describe('Codex half', () => {
     ['notes still arriving', { reviews: [review(HEAD, 5, 2)], threads: [note(HEAD, 5, 2)] }, 'pending DELIVERING'],
     ['a note that came after the pass', { ...passed, reviews: [review(HEAD, 9, 1)], threads: [note(HEAD, 9, 1)] }, 'failure FINDINGS'],
     ['an older note nobody resolved, then a pass', { ...passed, threads: [note(OLD, 2, 1)] }, 'success CLEAN'],
-    ['finished summary row with the thumbs up', { comments: [summary(HEAD, 10)], thumbs: [10] }, 'success CLEAN'],
-    ['finished summary row without the thumbs up', { comments: [summary(HEAD, 10)] }, 'pending NEEDS_TAG'],
+    ['the summary records a pass', { comments: [summary(HEAD, 10, { status: 'completed', has_any_findings: false })] }, 'success CLEAN'],
+    ['the summary records findings', { comments: [request(1), summary(HEAD, 10, { status: 'completed', has_any_findings: true })] }, 'pending PENDING'],
+    ['the summary says still running', { comments: [request(1), summary(HEAD, 10, { status: 'running', has_any_findings: false })] }, 'pending PENDING'],
+    ['a pass that names no commit', { comments: [request(1), { ...clean(HEAD, 5), body: "Codex Review: Didn't find any major issues." }] }, 'pending PENDING'],
     ['a person posing as Codex', { comments: [request(1), clean(HEAD, 5, { __typename: 'User', login: codex.login })] }, 'pending PENDING'],
   ])('%s', (_name, pr, want) => expect(answer(pr)).toBe(want));
 });
@@ -174,6 +176,45 @@ describe('a new commit after the pass', () => {
     expect(after(second, head)).toBe('failure STALE');
     const reviews = [review(first, 3, 0)];
     expect(after(second, head, { reviews })).toBe('success TAIL_OK');
+  });
+});
+
+describe('posting', () => {
+  // The real script against a stand-in `gh`: what does it stamp, and on which commit?
+  const post = ({ event, pulls, comments = [], runs = green }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'merge-ready-post-'));
+    const file = (name, text, mode) => { fs.writeFileSync(path.join(dir, name), text, { mode }); return path.join(dir, name); };
+    const threads = { pageInfo: { hasNextPage: false }, nodes: [] };
+    const page = { ...pull({ comments }), state: 'OPEN', baseRefName: 'main', reviewThreads: threads };
+    file('data.json', JSON.stringify({ pulls, runs, page: [{ data: { repository: { pullRequest: page } } }] }));
+    file('gh', `#!/usr/bin/env node
+      const fs = require('fs'); const a = process.argv.slice(2).join(' '); const d = JSON.parse(fs.readFileSync(__dirname + '/data.json'));
+      if (a.includes('/statuses/')) fs.appendFileSync(__dirname + '/posted', a + '\\n');
+      const out = a.includes('graphql') ? d.page : a.includes('/runs?') ? { workflow_runs: d.runs } : a.includes('/commits/') ? d.pulls : d.pulls[0];
+      console.log(JSON.stringify(out));`, 0o755);
+    file('git', '#!/bin/sh\necho main\n', 0o755);
+    execFileSync(process.execPath, [path.join(ROOT, 'scripts/merge-ready'), '--post'], {
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_EVENT_PATH: file('event.json', JSON.stringify({ repository: { default_branch: 'main' }, ...event })) }, stdio: 'pipe',
+    });
+    const posted = fs.existsSync(path.join(dir, 'posted')) ? fs.readFileSync(path.join(dir, 'posted'), 'utf8').trim() : '';
+    fs.rmSync(dir, { recursive: true, force: true });
+    return posted;
+  };
+  const open = (extra = {}) => ({ number: 1, state: 'open', base: { ref: 'main' }, head: { sha: HEAD }, ...extra });
+  const finished = { ...tests('success'), head_sha: HEAD };
+
+  test('a finished run that the list still shows as running counts as finished', () => {
+    const posted = post({ event: { workflow_run: finished }, pulls: [open()], comments: passed.comments, runs: [tests(null, 1, 'in_progress')] });
+    expect(posted).toMatch(new RegExp(`/statuses/${HEAD} -f state=success .*-f context=ready to merge`));
+  });
+
+  test('a comment is checked too, and says why not', () => {
+    expect(post({ event: { issue: { number: 1 } }, pulls: [open()] })).toMatch(/state=pending -f description=Codex has not reviewed/);
+  });
+
+  test('nothing is stamped for an older commit, a closed PR or a PR into another branch', () => {
+    const event = { workflow_run: finished };
+    for (const extra of [{ head: { sha: OLD } }, { state: 'closed' }, { base: { ref: 'other' } }]) expect(post({ event, pulls: [open(extra)] })).toBe('');
   });
 });
 

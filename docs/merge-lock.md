@@ -4,7 +4,7 @@ Adam approved this on 2026-12-23: GitHub refuses a portal merge unless the full 
 
 **What you see.** A status named `ready to merge` on the PR's last commit. Its text says what is missing. A new commit starts with no status, so it cannot merge until it is checked.
 
-**When it is checked.** When Codex comments, when a `tests` run ends, and when someone comments `/ready`. Use `/ready` after resolving Codex notes, because GitHub sends no signal for that. The check never starts tests.
+**When it is checked.** When Codex comments, when a `tests` run starts or ends, and when someone comments `/ready`. Use `/ready` after resolving Codex notes, because GitHub sends no signal for that. The check never starts tests.
 
 **What counts as passed**
 

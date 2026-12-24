@@ -7,13 +7,18 @@ const { carriesOver } = require('./carry-over');
 const MAX_DESCRIPTION = 140; // GitHub refuses a longer one
 const say = (state, code, text) => ({ state, code, description: text.slice(0, MAX_DESCRIPTION) });
 
+const TWIN_MS = 60 * 1000;
+
 /**
- * The newest run decides. A cancelled run says nothing, so it counts only when there is no other: two requests in
- * one second leave a passed run beside a cancelled newer one (#10661).
+ * The newest run decides. One exception: two requests at the same moment leave a finished run beside a cancelled
+ * newer one (#10661), so a cancelled run gives way to its twin.
  */
 function readTests(runs) {
   const started = runs.filter((r) => r.conclusion !== 'skipped').sort((a, b) => a.run_number - b.run_number);
-  const run = started.filter((r) => r.conclusion !== 'cancelled').pop() || started.pop();
+  const newest = started.pop();
+  const twin = newest?.conclusion === 'cancelled' && started.filter((r) => r.conclusion !== 'cancelled'
+    && Math.abs(new Date(r.created_at) - new Date(newest.created_at)) < TWIN_MS).pop();
+  const run = twin || newest;
   if (!run) return say('pending', 'TESTS_MISSING', 'Full tests have not run on this commit. Add or remove the run-ci label.');
   if (run.status !== 'completed') return say('pending', 'TESTS_RUNNING', 'Full tests are still running.');
   if (run.conclusion === 'success') return null;
