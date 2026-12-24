@@ -745,14 +745,15 @@ const NotificationService = {
   // bell-only reminder or a Facebook message also sends its phone banner (bell-banners.js), after
   // the row commits.
   // bannerKind (optional): the phone-banner kind (bell-banners.js) for a row whose own metadata carries no triggerKey,
-  // so the row is written exactly as without it. Only the banner reads it.
+  // kept on the row as `choiceKey`, so each person's setting for that alert applies to it (alert-choice-scope.js).
   async notifyAdmin(category, title, body, opts = {}) {
     const { bannerKind = null, ...writeOpts } = opts;
+    if (bannerKind) writeOpts.metadata = { ...opts.metadata, choiceKey: bannerKind };
     // Off or the quiet list (admin-alert-levels.js), for every admin alert alike.
     const level = alertLevel({ dedupeKey: opts.dedupeKey, metadata: bannerKind ? { ...opts.metadata, triggerKey: bannerKind } : opts.metadata, bell: opts.bell });
     if (level === 'off') return silenceForBellPolicy({ category, title, metadata: opts.metadata });
-    if (level === 'list') return this.writeAdmin(category, title, body, { ...writeOpts, bell: true, ringOnRefresh: false, metadata: { ...opts.metadata, level } });
-    const written = await this.writeAdmin(category, title, body, bannerKind ? writeOpts : opts);
+    if (level === 'list') return this.writeAdmin(category, title, body, { ...writeOpts, bell: true, ringOnRefresh: false, metadata: { ...writeOpts.metadata, level } });
+    const written = await this.writeAdmin(category, title, body, writeOpts);
     require('./bell-banners').bannerAfterWrite(written, { metadata: bannerKind ? { ...opts.metadata, triggerKey: bannerKind } : opts.metadata, trx: opts.trx });
     return written;
   },
