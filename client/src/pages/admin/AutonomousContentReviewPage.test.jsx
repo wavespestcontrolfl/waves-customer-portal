@@ -94,7 +94,7 @@ describe('autonomous blog monitor', () => {
       return { ok: true, json: async () => data };
     });
     render(<Autopilot />);
-    await screen.findByText(/never published/);
+    await screen.findByText('Never published.');
     expect(screen.queryByText(/may already be on GitHub/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Requeue' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
@@ -158,8 +158,8 @@ describe('empty values', () => {
     });
     const { container } = render(<Autopilot />);
     await screen.findByText('Untitled run');
-    expect(screen.getByText('not scored')).toBeTruthy();
-    expect(container.textContent).not.toMatch(/—|Keyword|Score \d/);
+    // A run that was never checked shows no summary at all: not a dash, and not "not scored".
+    expect(container.textContent).not.toMatch(/—|Keyword|Score|Gate summary|not scored/);
   });
 });
 
@@ -172,22 +172,22 @@ describe('review regressions', () => {
     render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    const note = await screen.findByLabelText('Reviewer note (optional)');
+    const note = await screen.findByLabelText('Note');
     fireEvent.change(note, { target: { value: 'First record note' } });
     note.blur();
     revision = 2;
     await resumeRefresh();
     expect(screen.getByText('Full draft revision 2')).toBeTruthy();
-    expect(screen.getByLabelText('Reviewer note (optional)').value).toBe('First record note');
+    expect(screen.getByLabelText('Note').value).toBe('First record note');
     fireEvent.click(screen.getByText('Seasonal ants other-2'));
     await waitFor(() => expect(screen.queryByDisplayValue('First record note')).toBeNull());
   });
 
   it.each([
-    [{ quality_ok: false, quality_score: null, uniqueness_ok: true }, {}, 'In review'],
-    [{ quality_ok: true, uniqueness_ok: true, soft_failures: ['Check wording'] }, { ok: true }, 'Soft flags'],
+    [{ quality_ok: false, quality_score: null, uniqueness_ok: true }, {}, 'Processing / held'],
+    [{ quality_ok: true, uniqueness_ok: true, soft_failures: ['Check wording'] }, { ok: true }, 'Processing / held'],
     [{ quality_ok: false, quality_score: 20 }, { ok: false }, 'Needs fix'],
-  ])('distinguishes incomplete, soft, and failed gate results', async (summary, quality, label) => {
+  ])('only a failed check reads Needs fix: an unfinished or a soft one keeps the plain state (%#)', async (summary, quality, label) => {
     const record = item();
     record.run.gate_summary = summary;
     record.run.quality_gate_result = quality;
@@ -195,8 +195,12 @@ describe('review regressions', () => {
       ? { items: [record], total: 1 } : url.includes('/review/') ? { item: record } : { items: [] } }));
     const { container } = render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
-    expect(screen.getByText(label)).toBeTruthy();
+    const row = screen.getByRole('button', { name: /Seasonal ants blog-1/ });
+    expect(within(row).getByText(label)).toBeTruthy();
+    expect(screen.queryAllByText('Needs fix')).toHaveLength(label === 'Needs fix' ? 1 : 0);
     expect(container.querySelectorAll('.lucide-triangle-alert, .lucide-alert-triangle').length).toBe(label === 'Needs fix' ? 1 : 0);
+    // A soft finding is still named in the run, not in red.
+    if (summary.soft_failures) expect(screen.getByText('Soft: Check wording').className).not.toContain('text-alert-fg');
   });
 
   it('lets a slow list response finish before polling again', async () => {
@@ -230,7 +234,7 @@ describe('activity observability', () => {
     expect(screen.getByText(`${tab} unavailable`)).toBeTruthy();
   });
 
-  it('shows lifecycle status on every activity card independently of gate state', async () => {
+  it('a row names its state, except a completed run, which says nothing', async () => {
     const statuses = ['pending', 'claimed', 'pending_review', 'done', 'skipped'];
     const records = statuses.map(status => ({ ...item(status), status, run: null }));
     const original = fetch.getMockImplementation();
@@ -238,9 +242,136 @@ describe('activity observability', () => {
       ? Promise.resolve({ ok: true, json: async () => ({ items: records, total: 5 }) }) : original(url, opts));
     render(<Autopilot />);
     await screen.findByRole('button', { name: /Seasonal ants pending Queued/ });
-    for (const [index, label] of ['Queued', 'Running', 'Processing / held', 'Completed', 'Skipped'].entries()) {
-      expect(screen.getByRole('button', { name: new RegExp(`Seasonal ants ${statuses[index]} `) }).textContent).toContain(label);
+    for (const [status, label] of [['pending', 'Queued'], ['claimed', 'Running'], ['pending_review', 'Processing / held'], ['skipped', 'Skipped']]) {
+      expect(screen.getByRole('button', { name: `Seasonal ants ${status} ${label}` })).toBeTruthy();
     }
+    expect(screen.getByRole('button', { name: 'Seasonal ants done' })).toBeTruthy();
+  });
+});
+
+describe('the list at a glance', () => {
+  const rows = (records) => {
+    const original = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts) => url.includes('/review?')
+      ? Promise.resolve({ ok: true, json: async () => ({ items: records, counts: { done: 30, skipped: 356 }, total: records.length }) })
+      : original(url, opts));
+  };
+
+  it('a row is the keyword, then the town, the day and one state: no hour, score, action type or second tag', async () => {
+    rows([
+      { ...item('held'), city: 'Venice', service: 'pest', bucket: 'striking_distance', final_score: 60, updated_at: '2026-12-10T15:00:00Z', skip_reason: 'named_competitor_review', run: null },
+      { ...item('ended'), status: 'done', city: 'Parrish', score: 71, completed_at: '2026-11-02T15:00:00Z' },
+    ]);
+    render(<Autopilot />);
+    const held = await screen.findByRole('button', { name: /Seasonal ants held/ });
+    expect([...held.querySelectorAll('span')].map((node) => node.textContent)).toEqual(['Venice', 'Dec 10, 2026', 'Named competitor']);
+    const ended = screen.getByRole('button', { name: /Seasonal ants ended/ });
+    expect([...ended.querySelectorAll('span')].map((node) => node.textContent)).toEqual(['Parrish', 'Nov 2, 2026']);
+    expect(`${held.textContent}${ended.textContent}`).not.toMatch(/AM|PM|Score|pest|striking|supporting blog|Completed/);
+  });
+
+  it('a waiting run whose check failed says Needs fix in red, ahead of any other word', async () => {
+    rows([{ ...item('held'), skip_reason: 'named_competitor_review' }]);
+    render(<Autopilot />);
+    const state = within(await screen.findByRole('button', { name: /Seasonal ants held/ })).getByText('Needs fix');
+    expect(state.className).toContain('text-alert-fg');
+    expect(within(screen.getByRole('button', { name: /Seasonal ants held/ })).queryByText('Named competitor')).toBeNull();
+  });
+
+  it('shows no count tiles, list title or refresh sentence; the range stays under the list', async () => {
+    rows([item('one')]);
+    const { container } = render(<Autopilot />);
+    await screen.findByRole('button', { name: /Seasonal ants one/ });
+    expect(container.textContent).not.toMatch(/In progress|Shadow rows|Skipped356|Updates every/);
+    expect(screen.queryByRole('heading', { name: /Activity/ })).toBeNull();
+    expect(screen.getByText('1–1 of 1')).toBeTruthy();
+  });
+
+  it('a filter with no runs says so in three words; an unreadable queue reads as an error', async () => {
+    rows([]);
+    const { unmount } = render(<Autopilot />);
+    expect(await screen.findByText('No runs found')).toBeTruthy();
+    unmount();
+    fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ items: [], total: 0, unavailable: true }) }));
+    render(<Autopilot />);
+    expect((await screen.findByRole('alert')).textContent).toBe('The review queue could not be read.');
+  });
+
+  it('the run lists only the checks that failed, beside its score', async () => {
+    const run = { id: 'run-1', gate_summary: { quality_ok: true, quality_score: 82, quality_min_score: 70, uniqueness_ok: true,
+      hard_failures: [], soft_failures: ['thin_intro'], topic_ok: true, comparison_ok: false,
+      comparison_findings: [{ severity: 'P1', code: 'TABLE_MISSING', message: 'No comparison table.' }] } };
+    const original = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts) => url.includes('/autonomous/review/')
+      ? Promise.resolve({ ok: true, json: async () => ({ item: { ...item('blog-1'), run } }) }) : original(url, opts));
+    const { container } = render(<Autopilot />);
+    await screen.findByText('Comparison: failed');
+    expect(screen.getByText('82 / 70')).toBeTruthy();
+    expect(screen.getByText('Soft: thin_intro').className).not.toContain('text-alert-fg');
+    expect(screen.getByText('Comparison: failed').className).toContain('text-alert-fg');
+    expect(screen.getByText(/No comparison table/)).toBeTruthy();
+    expect(container.textContent).not.toMatch(/Hard:|Uniqueness:|Topic targeting:|SEO completion:|none|not run/);
+  });
+});
+
+describe('impact at a glance', () => {
+  const page = (id, verdict, measured = true) => ({
+    id, title: `Example page ${id}`, page_url: `https://example.test/${id}/`, bucket: 'striking_distance',
+    deployed_at: '2026-11-02T15:00:00Z', verdict, baseline: { position: 12 },
+    latest_window: measured ? { days: 21, position: 5, clicks: 40, impressions: 900 } : null,
+    target_queries: [{ query: `example query ${id}` }],
+    estimated_lift_position: measured ? 1.2 : null, estimated_lift_clicks_pct: measured ? 30 : null,
+  });
+  const impact = (data) => {
+    const original = fetch.getMockImplementation();
+    fetch.mockImplementation((url, opts) => url.includes('/autonomous/impact')
+      ? Promise.resolve({ ok: true, json: async () => data }) : original(url, opts));
+  };
+  const open = async () => {
+    const view = render(<Autopilot />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Impact', exact: true }));
+    return view;
+  };
+
+  it('opens with a headline and one split bar in place of four bare numbers', async () => {
+    impact({ items: [page('a', 'improved')],
+      totals: { tracked: 170, verdicts: { improved: 100, neutral: 9, regressed: 3, insufficient_data: 27 }, window_clicks: 1234 } });
+    const { container } = await open();
+    expect(await screen.findByText('100 of 170 pages moved up')).toBeTruthy();
+    expect(screen.getByText(/1,234 clicks/)).toBeTruthy();
+    // Every page tracked is in one of the four parts: 170 - 100 - 9 - 3 = 58.
+    expect([...container.querySelectorAll('li')].map((node) => node.textContent.replace(/\s+/g, ' ').trim()))
+      .toEqual(['Higher 100', 'Same 9', 'Lower 3', 'Not enough data 58']);
+    expect(container.textContent).not.toMatch(/Articles tracked|Regressed|measured windows|Proof of ranking/);
+  });
+
+  it('a page says its verdict in plain words: no stored code, hour, bucket or footnote', async () => {
+    impact({ items: [page('a', 'improved'), page('b', 'insufficient_data'), page('c', null, false), page('d', 'regressed'), page('e', 'neutral')],
+      totals: { tracked: 5, verdicts: { improved: 1, neutral: 1, regressed: 1, insufficient_data: 1 } } });
+    const { container } = await open();
+    await screen.findByText('Example page a');
+    const verdictOf = (id) => within(screen.getByText(`Example page ${id}`).closest('[data-qa="impact-page"]'))
+      .getByText(/^(Higher|Same|Lower|Not enough data)$/).textContent;
+    expect(['a', 'b', 'c', 'd', 'e'].map(verdictOf)).toEqual(['Higher', 'Not enough data', 'Not enough data', 'Lower', 'Same']);
+    expect(screen.getAllByText('Live Nov 2, 2026')).toHaveLength(5);
+    expect(screen.getAllByText(/Against similar pages: \+1.2 pos · \+30% clicks/)).toHaveLength(4);
+    expect(container.textContent).not.toMatch(/insufficient_data|awaiting data|measuring|no query data|striking|Control-adjusted|Search Console|AM|PM/);
+    // The title is the link to the page; the address is not printed beside it.
+    expect(screen.getByRole('link', { name: 'Example page a' }).getAttribute('href')).toBe('https://example.test/a/');
+    expect(container.textContent).not.toContain('example.test');
+    expect(screen.queryByText(/Newest/)).toBeNull();
+  });
+
+  it('a list that stops at the newest pages says how many of the total it shows; no pages, no words', async () => {
+    impact({ items: [page('a', 'improved')], totals: { tracked: 170, verdicts: { improved: 100 } } });
+    const first = await open();
+    expect(await screen.findByText('Newest 1 of 170')).toBeTruthy();
+    first.unmount();
+    impact({ items: [], totals: { tracked: 0, verdicts: {} } });
+    const { container } = await open();
+    await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
+    expect(container.textContent).not.toMatch(/No published|tracked yet|moved up/);
   });
 });
 
@@ -298,9 +429,11 @@ describe('background refresh boundaries', () => {
     vanished = true;
     await resumeRefresh();
     expect(screen.queryByText('Full draft revision 1')).toBeNull();
-    expect(screen.getByText('Select a run to see its status.')).toBeTruthy();
+    // With no run to show there is no empty panel, and no sentence in its place.
+    expect(screen.queryByText('Run detail')).toBeNull();
     await resumeRefresh();
-    expect(screen.getByText('Select a run to see its status.')).toBeTruthy();
+    expect(screen.queryByText('Run detail')).toBeNull();
+    expect(screen.queryByText(/Select a run/)).toBeNull();
   });
 });
 
@@ -326,15 +459,15 @@ describe('slow and failed detail refresh', () => {
     render(<Autopilot />);
     await act(async () => {});
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Review' })); });
-    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), { target: { value: 'Keep this note' } });
-    screen.getByLabelText('Reviewer note (optional)').blur();
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Keep this note' } });
+    screen.getByLabelText('Note').blur();
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => url.includes('/review?')
       ? Promise.reject(new Error('Poll failed')) : original(url, opts));
     await resumeRefresh();
     expect(screen.getByText('Poll failed')).toBeTruthy();
     expect(screen.getByText('Full draft revision 1')).toBeTruthy();
-    expect(screen.getByLabelText('Reviewer note (optional)').value).toBe('Keep this note');
+    expect(screen.getByLabelText('Note').value).toBe('Keep this note');
   });
 
   it('a failed query clears the run, and with it the refusal shown beside its buttons', async () => {
@@ -407,7 +540,7 @@ describe('3916 follow-ups', () => {
     render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByLabelText('Reviewer note (optional)');
+    await screen.findByLabelText('Note');
     if (query === 'page') fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     else fireEvent.change(screen.getByRole('combobox', { name: 'Activity status' }), { target: { value: 'all' } });
     await waitFor(() => expect(release).toBeTypeOf('function'));
@@ -437,8 +570,8 @@ describe('3916 follow-ups', () => {
     await screen.findByText('Full draft revision 1');
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Review' })));
     expect(screen.getByText('Full draft revision 1')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), { target: { value: 'Keep this note' } });
-    screen.getByLabelText('Reviewer note (optional)').blur();
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Keep this note' } });
+    screen.getByLabelText('Note').blur();
     hold = true;
     await resumeRefresh();
     expect(release).toBeTypeOf('function');
@@ -455,8 +588,8 @@ describe('3916 follow-ups', () => {
     render(<Autopilot />);
     await screen.findByText('Full draft revision 1');
     fireEvent.click(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByLabelText('Reviewer note (optional)');
-    fireEvent.change(screen.getByLabelText('Reviewer note (optional)'), { target: { value: 'Unsaved review' } });
+    await screen.findByLabelText('Note');
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Unsaved review' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Activity status' }), { target: { value: 'all' } });
     await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
     await screen.findByText('Full draft revision 1');
