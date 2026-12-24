@@ -5,7 +5,8 @@ const { REQUIRED_TEMPLATE_PLACEHOLDERS } = require('../routes/admin-sms-template
 const { isRegisteredCronJob } = require('../utils/registered-cron-jobs');
 
 const KEYS = migration.TEMPLATES.map((t) => t.template_key);
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 
 test('nothing registered still uses the retired job or the retired templates', () => {
   for (const job of migration.RETIRED_JOBS) expect(isRegisteredCronJob(job)).toBe(false);
