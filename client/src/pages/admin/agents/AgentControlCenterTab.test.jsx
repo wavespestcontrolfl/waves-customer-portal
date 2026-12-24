@@ -262,7 +262,7 @@ describe("Lane sheet", () => {
     const sheet = await screen.findByRole("dialog", { name: "SMS intent details" });
     const calls = within(sheet).getByRole("heading", { name: "3 of 20 calls failed" }).closest(".waves-fig");
     expect(calls).toHaveTextContent("Calls by day, last 7 days, failed ones in red");
-    expect(within(calls).getByRole("listitem", { name: /10, 3 failed/ })).toBeInTheDocument();
+    expect(within(calls).getByRole("button", { name: /10, 3 failed/ })).toBeInTheDocument();
     expect(await within(sheet).findByText("Failed")).toBeInTheDocument();
     expect(await within(sheet).findByRole("button", { name: "Change Backup" })).toBeInTheDocument();
     expect(urls()).toContain("/admin/agents/control/runs?lane=sms_intent&limit=4");

@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import React, { useState } from "react";
 import { SourceLabel } from "../../../components/admin/brandMarks";
-import { Bars, Columns, Fig, Swipe } from "./charts";
+import { Bars, Fig, Line, Swipe } from "./charts";
 import { failureWords, laneCallWords, measureWords, modelWords, noCalls, perCallWords, rankWords } from "./agentHeadlines";
 import { MEASURES, groupBy, percent, perCall, points, total } from "./usage";
 
@@ -22,7 +22,7 @@ const measuresOf = (costed, rows) => {
 function measureFig({ measure, usage, rows, pick }) {
   return (
     <Fig key={measure} {...measureWords(usage, measure, rows, pick)}>
-      <Columns points={points(usage, rows)} unit={usage.unit} measure={measure} />
+      <Line points={points(usage, rows)} unit={usage.unit} measure={measure} />
     </Fig>
   );
 }
@@ -96,7 +96,7 @@ export function ModelFigures({ usage, pick, costed, start, catalog, models, lane
           </Fig>
           {list.filter((m) => m.amount > 0).slice(0, 8).map((m) => (
             <Fig key={m.key} name={<ModelName catalog={catalog} id={m.key} />} {...wordsOf(m)}>
-              <Columns points={points(usage, m.rows)} unit={usage.unit} measure={measure} />
+              <Line points={points(usage, m.rows)} unit={usage.unit} measure={measure} />
               <p className="m-0 mt-3 text-14 font-semibold text-ink-secondary">Biggest lanes</p>
               <Bars rows={lanesOf(m).slice(0, 4)
                 .map((l) => ({ key: l.key, label: laneName(l.key), amount: l.amount, text: format(l.amount), onOpen: () => onLane(l.key) }))} />
@@ -120,7 +120,7 @@ export function LaneFigures({ usage, lane, areaOf, costed }) {
   return (
     <Swipe label="Calls, tokens and cost">
       <Fig key="calls" bad={t.errors > 0 && lane.status === "attention"} {...laneCallWords(usage, t)}>
-        <Columns points={points(usage, rows)} unit={usage.unit} measure="calls" />
+        <Line points={points(usage, rows)} unit={usage.unit} measure="calls" />
       </Fig>
       {measuresOf(costed, rows).filter((m) => m !== "calls").map((measure) => measureFig({ measure, usage, rows, pick }))}
       {costed && t.usd > 0 && (

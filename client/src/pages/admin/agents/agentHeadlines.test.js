@@ -29,6 +29,10 @@ describe("the words over a chart", () => {
     expect(words(usageIn(days((i) => ({ calls: 1, unpricedCalls: i === 29 ? 1 : 0 })), WEEK), "usd").sub).toBe("$7.00 by day, last 7 days, 1 call not priced");
   });
 
+  it("say what the red line is, when there is one", () => {
+    expect(words(usageIn(days(() => ({ errors: 1 })), MONTH), "calls").sub).toBe("300 calls by day, last 30 days, failed in red");
+  });
+
   it("name the biggest area or model, never one that used nothing", () => {
     const t = total(week.rows);
     expect(rankWords({ usage: week, measure: "usd", t, kind: "area", top: { name: "Calls", amount: 3.5 } }))

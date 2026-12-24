@@ -44,9 +44,10 @@ export function measureWords(usage, measure, rows, pick) {
   const t = total(rows);
   const moved = change(usage, measure, pick);
   const sub = amountBy(usage, measure, t);
-  if (moved === null) return { say: plain(measure, t), sub: `${sub}${unpriced(measure, t)}` };
+  const rest = measure === "calls" && t.errors > 0 ? ", failed in red" : unpriced(measure, t);
+  if (moved === null) return { say: plain(measure, t), sub: `${sub}${rest}` };
   const say = Math.abs(moved) < STEADY_PCT ? WORDS[measure].steady : `${WORDS[measure].moved} ${moved > 0 ? "up" : "down"} ${Math.abs(moved)}%`;
-  return { say, sub: `${sub} vs the ${usage.period.days} days before${unpriced(measure, t)}` };
+  return { say, sub: `${sub} vs the ${usage.period.days} days before${rest}` };
 }
 
 // A ranking of areas or models. `top` is { name, amount }.
