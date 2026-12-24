@@ -184,6 +184,13 @@ postgres('one text for a run of homes', () => {
     expect(sentFor()).toEqual([b.id]);
   });
 
+  test('more than an hour between two jobs ends the run; exactly an hour does not', async () => {
+    const c = await makeCustomer(['own_home', RENTAL, 'family_home', 'own_home']);
+    const [a, b, late] = [await visit(c, 1, '08:00'), await visit(c, 0, '10:00'), await visit(c, 2, '12:30')];
+    for (const row of [a, b, late]) await enRoute(row);
+    expect(sentFor()).toEqual([a.id, late.id]);
+  });
+
   test('two accounts next door each get their own text', async () => {
     const [c1, c2] = [await makeCustomer(['own_home']), await makeCustomer(['own_home'])];
     const [a, b] = [await visit(c1, 0, '08:00'), await visit(c2, 0, '09:00')];
@@ -336,6 +343,11 @@ describe('blockAround (driving order)', () => {
   test('the window leads; a missing or stale route_order only breaks ties', () => {
     expect(ids([stop('b', 'c1', '09:00', 1), stop('a', 'c1', '08:00', 9), stop('x', 'c2', '10:00', 2)], 'a')).toEqual(['a', 'b']);
     expect(ids([stop('b', 'c1', '09:00'), stop('a', 'c1', '09:00', 4)], 'b')).toEqual(['a', 'b']);
+  });
+  test('the gap is measured from the latest planned end, and a cancelled stop does not fill it', () => {
+    const at = (id, start, end, status = 'confirmed') => ({ ...stop(id, 'c1', start), end, status });
+    expect(ids([at('long', '08:00', '12:00'), at('short', '08:00', '09:00'), at('next', '12:30', '13:30')], 'next')).toEqual(['long', 'short', 'next']);
+    expect(ids([at('a', '08:00', '09:00'), at('off', '09:00', '10:00', 'cancelled'), at('b', '10:30', '11:30')], 'a')).toEqual(['a', 'off']);
   });
   test('a stop with no window: route_order decides when every stop has one', () => {
     expect(ids([stop('a', 'c1', '08:00', 1), stop('x', 'c2', null, 2), stop('b', 'c1', '09:00', 3)], 'a')).toEqual(['a']);

@@ -4,7 +4,8 @@
  * should be the first in the schedule, regardless if it's the primary, rental, etc").
  *
  * A RUN is one customer_id's visits on one ET day, with the same technician, at two or more different saved
- * properties, with no other customer's visit between them. This module answers what the run is, whether a
+ * properties, with no other customer's visit between them and no more than an hour between the planned end of one
+ * and the start of the next (owner 2026-12-24, "gaps should matter"). This module answers what the run is, whether a
  * quiet home may send its text, and which homes that text stands for. The text itself is the standard one; the
  * tracker page it links to lists the homes (routes/track-public.js runHomes). WHO is already told stays in
  * one-text-per-day.js (the recorded delivery): there is no second coverage system here.
@@ -26,6 +27,9 @@ const { RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
 
 const AHEAD_STATUSES = ['pending', 'confirmed', 'en_route'];
 
+// Planned end of one stop to the start of the next. Longer than this and the customer is no longer waiting on one trip.
+const MAX_GAP_MINUTES = 60;
+
 const homeStamp = (propertyId, start) => `${propertyId}@${start || ''}`;
 
 function compareStops(a, b, byRoute) {
@@ -35,19 +39,29 @@ function compareStops(a, b, byRoute) {
   return (byRoute ? byOrder : 0) || start(a).localeCompare(start(b)) || byOrder || String(a.id).localeCompare(String(b.id));
 }
 
+const minutes = (clock) => (clock ? Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5)) : null);
+
 /** Pure: the block of one customer's stops around `visitId` in the technician's day, in driving order. */
 function blockAround(rows, visitId) {
   const byRoute = rows.some((r) => !r.start) && rows.every((r) => r.route_order != null);
   const day = [...rows].sort((a, b) => compareStops(a, b, byRoute));
-  const at = day.findIndex((r) => String(r.id) === String(visitId));
-  if (at < 0) return [];
-  if (!byRoute && day.some((r) => !r.start && String(r.customer_id) !== String(day[at].customer_id))) return [day[at]];
-  const mine = (row) => row && String(row.customer_id) === String(day[at].customer_id);
-  let from = at;
-  let to = at;
-  while (mine(day[from - 1])) from -= 1;
-  while (mine(day[to + 1])) to += 1;
-  return day.slice(from, to + 1);
+  const own = day.find((r) => String(r.id) === String(visitId));
+  if (!own) return [];
+  if (!byRoute && day.some((r) => !r.start && String(r.customer_id) !== String(own.customer_id))) return [own];
+  let block = [];
+  let end = null; // the planned end of the block's stops still on the day: a dropped stop fills no gap
+  for (const row of day) {
+    const joins = block.length && String(row.customer_id) === String(block[0].customer_id)
+      && !(end != null && row.start && minutes(row.start) - end > MAX_GAP_MINUTES);
+    if (!joins) {
+      if (block.includes(own)) break;
+      block = [];
+      end = null;
+    }
+    block.push(row);
+    if (!RETAINED_HISTORY_STATUSES.includes(row.status)) end = Math.max(end ?? 0, minutes(row.end || row.start) ?? 0) || null;
+  }
+  return block;
 }
 
 function loadDay(conn, visitId) {
@@ -66,7 +80,8 @@ function loadDay(conn, visitId) {
   require('./visit-hold').excludeHeld(query, 's');
   return query.select('s.id', 's.customer_id', 's.status', 's.track_state', 's.route_order', 's.arrived_at', 's.payer_id',
     's.service_type', 's.scheduled_date', 's.window_start',
-    conn.raw("to_char(s.window_start, 'HH24:MI') as start"), conn.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"),
+    conn.raw("to_char(s.window_start, 'HH24:MI') as start"),
+    conn.raw("to_char(s.window_end, 'HH24:MI') as end"), conn.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as day"),
     'p.id as property_id', 'p.is_primary', 'p.active', 'p.relationship', 'p.address_line1', 'p.address_line2',
     'pp.tech_en_route', 'pp.tech_arrived');
 }
