@@ -2142,6 +2142,7 @@ const DRAFT_ENUM_ALLOWLIST = {
   roachType: new Set(["REGULAR", "GERMAN"]),
   germanRoachSeverity: new Set(["light", "moderate", "heavy"]),
   roachModifier: new Set(["NONE", "REGULAR", "GERMAN"]),
+  termitePlan: new Set(["quarterly", "annual_monitoring"]),
 };
 
 function hydratedDraftServicePrefillFields(d) {
@@ -2237,7 +2238,7 @@ function termiteBaitCardDisplay(tmBait, fmtInt) {
     installPrice,
     name: tmSys === "advance" ? "Advance (legacy)" : (isAnnualMon ? "Trelona (Annual)" : "Trelona"),
     detail: isAnnualMon
-      ? `${fmtInt(installPrice)} setup | ${tmBait.sta} stations | 1 annual check + bundled pest-visit check`
+      ? `${fmtInt(installPrice)} setup | ${tmBait.sta} stations | 1 station inspection a year`
       : `${fmtInt(installPrice)} install | ${tmBait.sta} stations | $${tmMon}/mo station check`,
     price: isAnnualMon ? `${fmtInt(tmAnnualFee)}/yr` : `$${Math.round((tmMon ?? 0) * 3)}/app`,
     footer: isAnnualMon

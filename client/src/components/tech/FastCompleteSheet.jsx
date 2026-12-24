@@ -110,6 +110,9 @@ import { resolveVisitPhotoPrompt } from '../../lib/service-photo-presets';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { customerMessagesFromContext } from './CustomerMessages';
 import ProductsSummary from './ProductsSummary';
+import AreaAddOnAmounts from './AreaAddOnAmounts';
+import { addOnRowsHold, seedAddOnRows } from '../../lib/area-addon-report-rows';
+import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
@@ -200,8 +203,13 @@ const OWN_LINE_LANES = ['mosquito', 'palm'];
 
 // The line a lane visit's products resolve on, as the full form resolves
 // them: the mosquito lane's own (a methodless liquid is a barrier mist),
-// palm care its own, every other lane the pest line, bed bug's indoors.
-const laneProductLine = (lane) => ({ serviceLine: OWN_LINE_LANES.includes(lane) ? lane : 'pest', interiorLane: lane === 'bed_bug_treatment' });
+// palm care its own, an area add-on's the lawn line (lib/areaAddOns.js), every
+// other lane the pest line, bed bug's indoors.
+function laneLine(lane, other) {
+  if (isChemicalAreaAddOnKey(lane)) return 'lawn';
+  return OWN_LINE_LANES.includes(lane) ? lane : other;
+}
+const laneProductLine = (lane) => ({ serviceLine: laneLine(lane, 'pest'), interiorLane: lane === 'bed_bug_treatment' });
 // With no method of its own in the catalog, the shared pest resolver calls
 // anything outside a bait category a spray, which then follows the How row.
 // A product's form — its name, category or catalog formulation — says
@@ -324,8 +332,7 @@ function catalogMethodOf(product, serviceType, lane = null) {
 
 // The work a row's ways are read for: a lane visit's own, else general pest.
 function methodLineOf(lane) {
-  if (!lane) return 'pest';
-  return OWN_LINE_LANES.includes(lane) ? lane : 'specialty';
+  return lane ? laneLine(lane, 'specialty') : 'pest';
 }
 
 // The way the visit's How puts a spray down, or the product's usual way when the How is not one of its ways.
@@ -911,9 +918,9 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
 // added from the picker. One product, one row (/complete keeps only the
 // first row per product); an added product's editor is open while the tech
 // sets how much and how.
-function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) {
+function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null, areaAddOnOwn = null } = {}) {
   const [rows, setRows] = useState(() => hydrateProductRowsFromUndo(
-    ctx.rows,
+    [...ctx.rows, ...seedAddOnRows(areaAddOnOwn, ctx.products, (product) => productRow(product, { serviceType, lane }))],
     restoredFromUndo,
     ctx.products,
     (product) => ({ ...productRow(product, { serviceType, added: true, lane }), mixRate: mixRateFor(product, ctx) }),
@@ -1223,6 +1230,8 @@ function recordedApplication(row, facts) {
     targets: facts?.pests || [],
     ...(areas.length === 1 ? { applicationArea: areas[0] } : {}),
     ...(Number(rate) > 0 && rateUnit ? { rate: Number(rate), rateUnit } : {}),
+    // An area add-on's treated square feet (AreaAddOnAmounts).
+    ...(Number(row.areaSqFt) > 0 ? { areaValue: Number(row.areaSqFt), areaUnit: 'sqft' } : {}),
   };
 }
 
@@ -1254,7 +1263,7 @@ function writerSignature(form, rows, promiseMarks, photos, recordPart = null) {
     ...(recordPart || {}),
     note: form.note.trim(),
     products: rows.filter((row) => row.active)
-      .map((row) => [String(row.productId), row.methodInput || null, row.rateInput ?? null, row.rateMethod ?? null])
+      .map((row) => [String(row.productId), row.methodInput || null, row.rateInput ?? null, row.rateMethod ?? null, row.areaSqFt || null])
       .sort(([a], [b]) => a.localeCompare(b)),
     customerHome: form.customerHome,
     promiseMarks,
@@ -1445,8 +1454,8 @@ const NO_PRODUCT_HOLDS = {
 // offers on the sheet ('remove_trace').
 // What an empty product list says for this record mode (null: no hold).
 export const noProductHold = (mode, noCard = false, lane = null) => {
-  // A lane whose record the sheet does not show can only be finished with its product.
-  if (EXTERIOR_ONLY_LANES.has(lane)) return 'Add the product you applied. Work done without one goes on the Full form.';
+  // A lane whose record the sheet does not show, and an add-on sold as an application, finish only with a product.
+  if (EXTERIOR_ONLY_LANES.has(lane) || isChemicalAreaAddOnKey(lane)) return 'Add the product you applied. Work done without one goes on the Full form.';
   if (mode in NO_PRODUCT_HOLDS) return NO_PRODUCT_HOLDS[mode];
   return noCard ? NO_CARD_HOLD : 'Select at least one product.';
 };
@@ -1459,7 +1468,7 @@ export const noProductHold = (mode, noCard = false, lane = null) => {
 // lists every such product for the sheet to name.
 // `oneTap` (GATE_ONE_TAP_REPORT, owner 2026-10-17): the photo read holds nothing (photos are optional, shown when
 // saved; the body then omits photoCaptionsSeen until the read answers). A photo change still being saved still holds.
-function reportFlowMissing({ active, dictationPending, photoHold, traceHold, photosLoaded, photosFailed, promisesLoaded, stage, mode, voiceHolds, productsFromNote, stationHold, stockAdvisory, oneTap, noCard = false, lane, ...sendInputs }) {
+function reportFlowMissing({ active, dictationPending, photoHold, traceHold, photosLoaded, photosFailed, promisesLoaded, stage, mode, voiceHolds, productsFromNote, stationHold, stockAdvisory, oneTap, noCard = false, lane, addOnHold, ...sendInputs }) {
   const outOfStock = active.find(isOutOfStockRow);
   const unread = stage === 'generate' && productsFromNote;
   const missingAmount = unread ? null : active.find((row) => !hasAmount(row));
@@ -1477,6 +1486,7 @@ function reportFlowMissing({ active, dictationPending, photoHold, traceHold, pho
     [stationHold, stationHold],
     [!active.length && noProduct, noProduct],
     [!stockAdvisory && outOfStock, outOfStock && `${outOfStock.name} shows 0 in stock. Update inventory or remove it.`, outOfStock],
+    [addOnHold, addOnHold],
     [missingAmount, missingAmount && `Enter the amount for ${missingAmount.name}.`],
     ...(stage === 'complete' ? sendHoldsFor(mode)({ active, oneTap, lane, ...sendInputs }) : []),
     // Voice fill: a product row it set waits on the tech's ✓, and what it could
@@ -1584,7 +1594,7 @@ function laneSendHolds({ active, draft, writing, perimeterFeet, traceRead, lane,
   // #5629).
   const traceMode = traceRead.zone?.capture_mode ?? traceRead.zone?.captureMode;
   const areaTrace = AREA_CAPTURES.has(traceMode);
-  const areaRow = active.find((row) => AREA_METHODS.has(rowMethod(row, reportSprayMethod(draft?.facts))));
+  const areaRow = active.find((row) => Number(row.areaSqFt) > 0 || AREA_METHODS.has(rowMethod(row, reportSprayMethod(draft?.facts))));
   // A trace the report never shows (bed bug's indoor work, nest work)
   // claims nothing, so only one it shows can hold the send (codex local r5
   // on #5629).
@@ -2271,7 +2281,7 @@ function ReportFlowForm({
   // Only opened for a visit in the report flow (service.reportFlow), so the
   // service is always there.
   const base = `/admin/dispatch/${service.id}`;
-  const products = useProductRows(ctx, service.serviceType, productLaneOf(service), service?.restoredFromUndo);
+  const products = useProductRows(ctx, service.serviceType, productLaneOf(service), service);
   const { addProduct } = products;
   const rows = inspectionAwareRows(service, products.rows);
   const active = rows.filter((row) => row.active);
@@ -2367,7 +2377,7 @@ function ReportFlowForm({
     active, dictationPending, photoHold, traceHold, photosLoaded: visitPhotos.loaded, photosFailed: visitPhotos.failed, promisesLoaded: visitPromises.loaded, mode, lane,
     stationHold: recordState.stationGate.generate,
     stockAdvisory: ctx.stockAdvisory,
-    oneTap,
+    oneTap, addOnHold: addOnRowsHold(lane, active, (row) => rowRate(row, reportSprayMethod(draft?.facts))),
     noCard: ctx.noCard === true,
   };
   const noteText = form.note.trim();
@@ -2733,7 +2743,7 @@ function VisitPromisesSlot({ visitPromises, marks, locked, onChange }) {
 
 function VisitStepProducts({
   hidden, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
-  editAmounts, setEditAmounts, locked, picker, phase1, stationServicedCount, stockNotices, classic,
+  editAmounts, setEditAmounts, locked, picker, phase1, stationServicedCount, stockNotices, classic, areaAddOnOwn,
 }) {
   if (hidden) return null;
   const Folded = classic ? ProductsLine : ProductsSummary;
@@ -2753,6 +2763,7 @@ function VisitStepProducts({
       ) : (
         <Folded active={active} locked={locked} onOpen={() => setProductsOpen(true)} search={picker.inlineSearch} taurusNote={productNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
       )}
+      <AreaAddOnAmounts own={areaAddOnOwn} active={active} rateOf={(row) => rowRate(row, sprayMethod)} locked={locked} onChange={products.updateRow} />
       <PestTankGallons rows={products.rows} locked={locked} onScale={products.scaleRows} />
       {stockNotices}
     </>
@@ -2878,7 +2889,7 @@ function VisitStep({
             hidden={diagUi.active} productVoice={productVoice} products={products} active={active}
             sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
             editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
-            phase1={phase1} stationServicedCount={stationServicedCount} stockNotices={stockNotices} classic={keepsClassicCompleteSheet(service)}
+            phase1={phase1} stationServicedCount={stationServicedCount} stockNotices={stockNotices} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn}
           />
           {/* A clip being recorded keeps recording behind the photo manager, so
               photos wait until the dictation is finished. */}
@@ -2967,9 +2978,9 @@ function ProductsSection({
     <section className="tech-visit-choice-section">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Products used</h3>
-        {/* The report flow folds the products back into one line. */}
+        {/* The report flow folds the products back into one line. An add-on's total follows its area and rate (AreaAddOnAmounts): no Edit. */}
         <span className="tech-visit-head-actions">
-          {editAmountsButton}
+          {!rows.some((row) => isChemicalAreaAddOnKey(row.lane)) && editAmountsButton}
           {onCollapse && <Button type="button" variant="ghost" className="tech-visit-action" onClick={onCollapse}>Hide</Button>}
         </span>
       </div>

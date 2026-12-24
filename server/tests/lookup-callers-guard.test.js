@@ -580,10 +580,20 @@ describe('property-lookup callers declare their scope decision', () => {
     expect(new Set(registryFiles).size).toBe(registryFiles.length);
   });
 
+  test('both website lookups drop the unit from the address, so both decline the wall drawing when one was given', () => {
+    for (const file of ['public-property-lookup', 'public-quote']) {
+      const source = fs.readFileSync(path.join(__dirname, '..', 'routes', `${file}.js`), 'utf8');
+      expect(source).toMatch(/performPropertyLookup\(parcelLookupAddress, lookupOptionsFor\('public_\w+', \{[^}]*termiteBaitWalls: !normalizedAddress\.line2 \}\)\)/);
+    }
+  });
+
   test('lookupOptionsFor: opt-in only for declared callers, never from the call site', () => {
-    expect(lookupOptionsFor('admin_estimate_tool', { refresh: true })).toEqual({ refresh: true, commercialSuiteSizing: true, livePermitLookup: true });
-    expect(lookupOptionsFor('estimator_engine', { persist: false })).toEqual({ persist: false, commercialSuiteSizing: true, livePermitLookup: true });
-    expect(lookupOptionsFor('public_quote', { cacheOnly: true, commercialSuiteSizing: true, livePermitLookup: true })).toEqual({ cacheOnly: true });
+    expect(lookupOptionsFor('admin_estimate_tool', { refresh: true })).toEqual({ refresh: true, commercialSuiteSizing: true, livePermitLookup: true, termiteBaitWalls: true });
+    expect(lookupOptionsFor('estimator_engine', { persist: false })).toEqual({ persist: false, commercialSuiteSizing: true, livePermitLookup: true, termiteBaitWalls: true });
+    expect(lookupOptionsFor('public_quote', { cacheOnly: true, commercialSuiteSizing: true, livePermitLookup: true })).toEqual({ cacheOnly: true, termiteBaitWalls: true });
+    // The county wall drawing: a declared caller may decline it for one call; no one may ask for it here.
+    expect(lookupOptionsFor('tech_estimate_tool', { termiteBaitWalls: false })).toEqual({ livePermitLookup: true });
+    expect(lookupOptionsFor('report_cross_sell', { termiteBaitWalls: true, termiteBaitBackfill: true })).toEqual({});
     expect(lookupOptionsFor('report_cross_sell')).toEqual({});
     expect(lookupOptionsFor('report_cross_sell_prewarm', { livePermitLookup: true })).toEqual({});
     expect(() => lookupOptionsFor('nope')).toThrow(/unknown property-lookup caller/);

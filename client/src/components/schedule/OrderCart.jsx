@@ -85,10 +85,7 @@ export function LowGroup({ alone, stockOrders }) {
   const title = alone ? 'Low' : 'Also low';
   return (
     <section aria-label={title} className="order-cart-store">
-      <div className="flex items-center gap-2">
-        <h3 className="order-cart-title">{title}</h3>
-        {waiting.length > 1 && <Button variant="primary" loading={adding} onClick={addAll}>Add all</Button>}
-      </div>
+      <h3 className="order-cart-title">{title}</h3>
       <ul className="m-0 list-none p-0">{waiting.map((item) => {
         const state = stockOrders.stateOf(item);
         return (
@@ -98,6 +95,7 @@ export function LowGroup({ alone, stockOrders }) {
           </CartRow>
         );
       })}</ul>
+      {waiting.length > 1 && <Button variant="primary" className="mt-2 w-full" loading={adding} onClick={addAll}>Add all</Button>}
     </section>
   );
 }

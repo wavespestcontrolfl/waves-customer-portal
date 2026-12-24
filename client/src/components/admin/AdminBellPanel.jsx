@@ -72,7 +72,7 @@ function AdminBellRowContent({ n, isMobile, helpers, handlers }) {
   );
 }
 
-function AdminBellRow({ n, isMobile, helpers, handlers }) {
+function AdminBellRow({ n, isMobile, helpers, handlers, onClose }) {
   const [moreOpen, setMoreOpen] = useState(false);
   // Show full text unclamps the whole card (title, quote, body) and shows the stored detail.
   const [expanded, setExpanded] = useState(false);
@@ -129,6 +129,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
         onRunAction={(e, a) => handlers.runAction(e, n, a)}
         onDone={handlers.markDone}
         onOpenReport={handlers.openReport}
+        onAsked={onClose}
       />
     </div>
   );
@@ -205,7 +206,7 @@ function AdminBellBody({
           {group && <div className="admin-bell-group-band">{group}</div>}
           <div className="admin-bell-list">
             {items.map((n) => (
-              <AdminBellRow key={n.id} n={n} isMobile={isMobile} helpers={helpers} handlers={handlers} />
+              <AdminBellRow key={n.id} n={n} isMobile={isMobile} helpers={helpers} handlers={handlers} onClose={onClose} />
             ))}
           </div>
         </div>

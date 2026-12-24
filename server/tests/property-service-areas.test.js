@@ -179,6 +179,14 @@ describe('snapshotVisitArea for untreated incomplete visits', () => {
     expect(await isolated.snapshotVisitArea(input, service, admin, knex)).toEqual({
       propertyId: 'prop-1', kind: 'lawn', treatedSqft: 3100, propertyAreaSqft: null, measurementSource: null, reviewedAt: null });
   });
+  test('a lawn known only by its estimate is the default too: not frozen untreated, recorded when treated', async () => {
+    const property = fixtureProperty({ property_sqft: null });
+    const knex = makeKnex({ customer_properties: [property], scheduled_services: [{ id: 'svc-1', customer_id: 'cust-1' }] });
+    const service = { id: 'svc-1', service_type: 'Lawn Care' };
+    const input = { propertyId: 'prop-1', version: isolated.areaVersion(property, null), kind: 'lawn', treatedSqft: 18500 };
+    expect(await isolated.snapshotVisitArea(input, service, admin, knex, { treatmentEvidence: false })).toBeNull();
+    expect(await isolated.snapshotVisitArea(input, service, admin, knex)).toMatchObject({ treatedSqft: 18500, measurementSource: null });
+  });
   test('the default is recorded when products were applied (or the visit completed)', async () => {
     const { knex, service, input } = setup();
     expect(await isolated.snapshotVisitArea(input(4000), service, admin, knex)).toMatchObject({ treatedSqft: 4000 });

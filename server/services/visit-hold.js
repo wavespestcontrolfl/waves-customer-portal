@@ -413,7 +413,7 @@ async function closeExpiredSeriesHolds({ now = new Date(), conn = db } = {}) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Day-14 bell: ONE per visit. No dedupeOpenOnly (a closed row keeps its key, so the bell can never ring twice for
+// Day-14 bell: ONE per customer, and at most one per visit. No dedupeOpenOnly (a closed row keeps its key, so the bell can never ring twice for
 // the same visit), so no RERING entry. The row closes itself when the hold ends (release, reschedule, series close).
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -423,6 +423,36 @@ function shortDate(heldAt) {
   } catch { return ''; }
 }
 
+// One bell per customer, however many visits are on hold (owner 2026-12-24): a bell of any visit still held, open or
+// done, covers the others. Once that visit's hold ends its bell is cleared, and a visit still held rings its own.
+const REPEAT_BELL_REASON = 'repeat_for_customer';
+
+async function day14BellRows(held, conn) {
+  const customerByKey = new Map(held.map((row) => [`${BELL_KEY_PREFIX}${row.id}`, row.customer_id]));
+  const rows = await conn('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereRaw("metadata->>'dedupeKey' = ANY(?::text[])", [[...customerByKey.keys()]])
+    .orderByRaw('done_at IS NULL').orderBy('created_at').orderBy('id')
+    .select('done_at', conn.raw(`metadata->>'dedupeKey' AS key, metadata->>'autoCleared' = 'true' AS cleared,
+      metadata->>'autoClearedReason' AS reason`));
+  return rows.map((bell) => ({ ...bell, customerId: customerByKey.get(bell.key) }));
+}
+
+// Bells from before the one-per-customer rule: a done one covers the customer, else the oldest open one stays.
+async function closeRepeatDay14Bells({ now = new Date(), conn = db } = {}) {
+  const held = await conn('scheduled_services').whereNotNull('held_at').whereIn('status', HOLDABLE_STATUSES)
+    .whereNotNull('customer_id').select('id', 'customer_id');
+  const covered = new Set();
+  const repeats = [];
+  for (const bell of (await day14BellRows(held, conn)).filter((b) => !b.cleared)) {
+    if (covered.has(bell.customerId) && !bell.done_at) repeats.push(bell.key);
+    covered.add(bell.customerId);
+  }
+  return Number(await require('./admin-alert-episodes').closeAdminAlertKeys(conn, repeats, REPEAT_BELL_REASON, {
+    now, resolution: 'Another alert covers this customer',
+  })) || 0;
+}
+
 async function ringDay14Bells({ now = new Date(), conn = db } = {}) {
   const { raiseAdminAlert } = require('./admin-alert-compose');
   const { fitAction, tidyName } = require('./admin-alert-names');
@@ -430,11 +460,19 @@ async function ringDay14Bells({ now = new Date(), conn = db } = {}) {
     .leftJoin('customers as c', 'ss.customer_id', 'c.id')
     .whereNotNull('ss.held_at')
     .whereIn('ss.status', HOLDABLE_STATUSES)
+    .orderBy('ss.held_at').orderBy('ss.scheduled_date').orderBy('ss.id')
     .select('ss.id', 'ss.customer_id', 'ss.held_at', 'c.first_name', 'c.last_name');
+  const bells = await day14BellRows(held, conn);
+  const covered = new Set(bells.filter((bell) => bell.customerId && !bell.cleared).map((bell) => bell.customerId));
+  const repeatKeys = new Set(bells.filter((bell) => bell.cleared && bell.reason === REPEAT_BELL_REASON).map((bell) => bell.key));
   const rang = [];
   for (const row of held) {
     const days = daysBetweenET(row.held_at, now);
-    if (days < BELL_DAY) continue;
+    if (days < BELL_DAY || covered.has(row.customer_id)) continue;
+    const dedupeKey = `${BELL_KEY_PREFIX}${row.id}`;
+    // A bell closed only as a repeat rings again on its own row; one whose hold ended never does.
+    const { dedupeVersion, metadata } = repeatKeys.has(dedupeKey)
+      ? { dedupeVersion: 'again', metadata: { autoCleared: false, autoClearedReason: null } } : {};
     const name = tidyName([row.first_name, row.last_name].filter(Boolean).join(' ')) || 'A customer';
     try {
       const result = await raiseAdminAlert(BELL_CATEGORY, {
@@ -446,8 +484,11 @@ async function ringDay14Bells({ now = new Date(), conn = db } = {}) {
         subject: { type: 'visit', id: String(row.id) },
         doneWhen: 'hold_ended',
         who: 'person',
-      }, { dedupeKey: `${BELL_KEY_PREFIX}${row.id}`, bellDefault: true });
-      if (result && !result.deduped && !result.suppressed) rang.push(row.id);
+      }, { dedupeKey, bellDefault: true, dedupeVersion, refreshOnDedupe: Boolean(dedupeVersion), metadata });
+      // Quiet: this visit's own bell is spent (an earlier hold of it ended), so it covers nobody.
+      if (result.suppressed || (result.deduped && !result.refreshed)) continue;
+      rang.push(row.id);
+      if (row.customer_id) covered.add(row.customer_id);
     } catch (err) {
       logger.error(`[visit-hold] day-14 bell failed for ${row.id}: ${err.message}`);
     }
@@ -509,6 +550,24 @@ async function isHoldCheckinSuppressed(phoneE164, conn) {
   }
 }
 
+// One check-in per customer, however many visits are on hold (owner 2026-12-24). A waiting draft covers all of them. So
+// does one a person sent or turned down, while its own visit is still held or when this visit was already held by then.
+// A draft the system retired carries no approved_at and covers nothing.
+function checkinCoversHold(draft, heldAt, heldIds) {
+  if (draft.status === 'pending') return true;
+  if (!draft.approved_at && !draft.sent_at) return false;
+  return heldIds.has(String(draft.source_ref || '').slice(DRAFT_REF_PREFIX.length))
+    || new Date(draft.approved_at || draft.sent_at) >= new Date(heldAt);
+}
+
+function checkinDraftsFor(customerIds, conn) {
+  return conn('message_drafts')
+    .where({ intent: DRAFT_INTENT })
+    .whereIn('customer_id', [...new Set(customerIds.filter(Boolean))])
+    .orderBy('created_at').orderBy('id')
+    .select('id', 'customer_id', 'source_ref', 'status', 'approved_at', 'sent_at');
+}
+
 async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
   if (!visitHoldLive()) return [];
   const held = await conn('scheduled_services as ss')
@@ -516,34 +575,35 @@ async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
     .leftJoin('notification_prefs as np', 'ss.customer_id', 'np.customer_id')
     .whereNotNull('ss.held_at')
     .whereIn('ss.status', HOLDABLE_STATUSES)
+    .whereNotNull('ss.customer_id')
+    .whereNull('c.deleted_at')
     .select(
       'ss.id', 'ss.customer_id', 'ss.service_type', 'ss.held_at',
-      'c.first_name', 'c.phone', 'c.deleted_at',
+      'c.first_name', 'c.phone',
       'np.sms_enabled',
-    );
+    )
+    .orderBy('ss.held_at').orderBy('ss.scheduled_date').orderBy('ss.id');
   const due = held.filter((row) => daysBetweenET(row.held_at, now) >= DRAFT_DAY);
   if (!due.length) return [];
 
-  const refs = due.map((row) => `${DRAFT_REF_PREFIX}${row.id}`);
-  const existingRows = await conn('message_drafts')
-    .where({ intent: DRAFT_INTENT })
-    .whereIn('source_ref', refs)
-    .select('source_ref');
-  const existingRefs = new Set(existingRows.map((r) => r.source_ref));
+  const heldIds = new Set(held.map((row) => String(row.id)));
+  const existing = await checkinDraftsFor(due.map((row) => row.customer_id), conn);
 
   const created = [];
   for (const row of due) {
     const sourceRef = `${DRAFT_REF_PREFIX}${row.id}`;
-    if (existingRefs.has(sourceRef)) continue;
-    if (!row.customer_id || row.deleted_at || row.sms_enabled === false) continue;
+    if (row.sms_enabled === false) continue;
+    if (existing.some((d) => d.customer_id === row.customer_id && checkinCoversHold(d, row.held_at, heldIds))) continue;
     if (!isValidNanpNumber(row.phone)) continue;
     const toPhone = toE164(row.phone);
     if (!toPhone || await isHoldCheckinSuppressed(toPhone, conn)) continue;
 
     const days = daysBetweenET(row.held_at, now);
     const body = buildDay7CheckinDraftBody({ firstName: row.first_name, serviceType: row.service_type });
+    // Nobody answered a draft this visit already has (checkinCoversHold): the system retired it, so it waits again.
+    const retired = existing.find((d) => d.source_ref === sourceRef);
     try {
-      await conn('message_drafts').insert({
+      const draft = {
         customer_id: row.customer_id,
         sms_log_id: null,
         draft_response: body,
@@ -558,8 +618,12 @@ async function createDay7CheckinDrafts({ now = new Date(), conn = db } = {}) {
           held_at: new Date(row.held_at).toISOString(),
           toPhone,
         }),
-      });
+      };
+      await (retired
+        ? conn('message_drafts').where({ id: retired.id, status: 'rejected' }).whereNull('approved_at').update({ ...draft, created_at: now })
+        : conn('message_drafts').insert(draft));
       created.push(row.id);
+      existing.push({ customer_id: row.customer_id, source_ref: sourceRef, status: 'pending' });
     } catch (err) {
       if (err.code !== '23505') {
         logger.error(`[visit-hold] day-7 draft insert failed for ${row.id}: ${err.message}`);
@@ -598,6 +662,31 @@ async function retireStaleCheckinDrafts({ conn = db } = {}) {
   if (!staleIds.length) return 0;
   return Number(await conn('message_drafts')
     .whereIn('id', staleIds)
+    .where({ status: 'pending' })
+    .whereNull('sent_at')
+    .update({ status: 'rejected' })) || 0;
+}
+
+// Waiting check-ins from before the one-per-customer rule: the oldest stays, unless a person already sent or turned
+// down one that covers it. Runs after retireStaleCheckinDrafts, so every waiting draft left is for a held visit.
+async function retireDuplicateCheckinDrafts({ conn = db } = {}) {
+  const held = await conn('scheduled_services').whereNotNull('held_at').whereIn('status', HOLDABLE_STATUSES)
+    .select('id', 'customer_id', 'held_at');
+  const heldAtById = new Map(held.map((row) => [String(row.id), row.held_at]));
+  const drafts = await checkinDraftsFor(held.map((row) => row.customer_id), conn);
+  const decided = drafts.filter((d) => d.status !== 'pending');
+  const kept = new Set();
+  const extra = [];
+  for (const draft of drafts.filter((d) => d.status === 'pending')) {
+    const heldAt = heldAtById.get(String(draft.source_ref || '').slice(DRAFT_REF_PREFIX.length));
+    if (!heldAt) continue;
+    const answered = decided.some((d) => d.customer_id === draft.customer_id && checkinCoversHold(d, heldAt, heldAtById));
+    if (answered || kept.has(draft.customer_id)) extra.push(draft.id);
+    else kept.add(draft.customer_id);
+  }
+  if (!extra.length) return 0;
+  return Number(await conn('message_drafts')
+    .whereIn('id', extra)
     .where({ status: 'pending' })
     .whereNull('sent_at')
     .update({ status: 'rejected' })) || 0;
@@ -694,16 +783,18 @@ async function consecutiveHoldRiskCustomerIds(customerIds, { conn = db } = {}) {
 }
 
 /**
- * Daily sweep (scheduler.js): series close first, then day-7 drafts, stale draft retirement, day-14 bells, stale bells.
+ * Daily sweep (scheduler.js): series close first, then stale and duplicate draft retirement, day-7 drafts, stale and
+ * repeat bells, day-14 bells.
  * Inert while the gate is off.
  */
 async function runVisitHoldSweep({ now = new Date(), conn = db } = {}) {
   if (!visitHoldLive()) return { skipped: true };
   const closed = await closeExpiredSeriesHolds({ now, conn });
+  // Retire first: a waiting draft of an ended hold must not stand in for a visit still held.
+  const draftsRetired = await retireStaleCheckinDrafts({ conn }) + await retireDuplicateCheckinDrafts({ conn });
   const draftsCreated = await createDay7CheckinDrafts({ now, conn });
-  const draftsRetired = await retireStaleCheckinDrafts({ conn });
+  const bellsClosed = await closeStaleBells({ now, conn }) + await closeRepeatDay14Bells({ now, conn });
   const rang = await ringDay14Bells({ now, conn });
-  const bellsClosed = await closeStaleBells({ now, conn });
   return {
     skipped: false,
     closed: closed.length,
@@ -747,6 +838,7 @@ module.exports = {
   createDay7CheckinDrafts,
   retireCheckinDraftForVisit,
   retireStaleCheckinDrafts,
+  retireDuplicateCheckinDrafts,
   countTrailingConsecutiveHolds,
   hasConsecutiveHoldCancelRisk,
   consecutiveHoldRiskCustomerIds,

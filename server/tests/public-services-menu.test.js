@@ -287,21 +287,17 @@ describe('keyed quote-on-request rides the standard manual-quote lifecycle', () 
   });
 });
 
-describe('termite bait quotes as station RENTAL (owner ruling 2026-08-29)', () => {
-  const { generateEstimate } = require('../services/pricing-engine');
-  const BASE = { homeSqFt: 1800, lotSqFt: 8783, stories: 1, yearBuilt: 2005 };
+describe('termite bait is listed as the yearly plan, priced by our team (owner 2026-12-23)', () => {
   const tbRow = () => row({ service_key: 'termite_bait', name: 'Termite Bait Station Service', category: 'termite', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4 });
-  test('the keyed request is the rental; with the gate on it prices a rental line and no installation charge', () => {
+  test.each(['true', 'false'])('the row still schedules existing customers quarterly, but the menu says yearly (station rental switch %s)', (gate) => {
+    process.env.GATE_TERMITE_STATION_RENTAL = gate;
+    const item = menuItem(tbRow());
+    expect(item.cadence).toEqual({ key: 'annual', label: 'Annual', visits_per_year: 1 });
+    expect(item.public_instant_quote).toBe(false);
     process.env.GATE_TERMITE_STATION_RENTAL = 'true';
-    expect(quoteServicesForKey('termite_bait')).toEqual({ termite: { ownership: 'rent' } });
-    const est = generateEstimate({ ...BASE, services: { termite: { ownership: 'rent', system: 'trelona', monitoringTier: 'basic' } } });
-    expect(est.lineItems.map((l) => l.service)).toContain('termite_station_rental');
-    expect(Number(est.summary.installationTotal || 0)).toBe(0);
-    expect(menuItem(tbRow()).public_instant_quote).toBe(true);
   });
-  test('with the rental gate off, termite bait is NOT instant (the engine would price purchase + install)', () => {
-    process.env.GATE_TERMITE_STATION_RENTAL = 'false';
-    expect(menuItem(tbRow()).public_instant_quote).toBe(false);
-    process.env.GATE_TERMITE_STATION_RENTAL = 'true';
+  test('another service keeps the cadence its own row schedules', () => {
+    expect(menuItem(row({ service_key: 'rodent_bait_quarterly', billing_type: 'recurring', frequency: 'quarterly', visits_per_year: 4 })).cadence)
+      .toEqual({ key: 'quarterly', label: 'Quarterly', visits_per_year: 4 });
   });
 });

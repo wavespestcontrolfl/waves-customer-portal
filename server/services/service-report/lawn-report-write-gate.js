@@ -169,11 +169,17 @@ function noClaimFor(instructionOut, wateringFreeze) {
   if (instructionOut.productsLoadFailed || instructionOut.inputsFailed) return { reason: 'inputs_unreadable', products: [] };
   const instruction = instructionOut.instruction;
   if (instruction && !instruction.state && instruction.noClaim) return instruction.noClaim;
-  // The report was built, with no tech-confirmed photo read: the watering steps
-  // are built with the lawn report, so none were made. Its own reason, so the
-  // alert does not say the report failed.
-  if (instructionOut.noLawnRead === true) return { reason: 'no_lawn_read', products: [] };
+  // The report was built, with no tech-confirmed photo read: its own reason, so
+  // the alert does not say the report failed.
+  if (instructionOut.noLawnRead === true) return noPhotoClaim(instructionOut);
   return { reason: 'report_not_built', products: [] };
+}
+
+// GATE_LAWN_WATERING_NO_PHOTOS: the text uses the steps made from the products
+// alone (fallbackInstruction), so the reason is the one those steps give.
+function noPhotoClaim({ fallbackInstruction }) {
+  const claim = featureGates.lawnWateringNoPhotosLive() ? fallbackInstruction?.noClaim : null;
+  return claim || { reason: 'no_lawn_read', products: [] };
 }
 
 function withFallbackWatering(out, instructionOut) {

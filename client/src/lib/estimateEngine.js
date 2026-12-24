@@ -2272,14 +2272,14 @@ function buildTermiteClientKnobSnapshot(tmSystem, TI, isAnnualMonitoring) {
   };
 }
 
-function buildTermiteClientServiceRows({ monMonthly, isAnnualMonitoring, annualPlanFee, tmBond, rental }) {
+function buildTermiteClientServiceRows({ monMonthly, isAnnualMonitoring, annualPlanFee, tmBond, rental, hasPestPlan }) {
   const rows = [{
     name: 'Termite Bait',
     service: 'termite_bait',
     mo: monMonthly,
     perTreatment: isAnnualMonitoring ? annualPlanFee : Math.round(monMonthly * 3 * 100) / 100,
     visitsPerYear: isAnnualMonitoring ? 1 : 4,
-    ...(isAnnualMonitoring ? { plan: 'annual_monitoring', stationsOwnedBy: 'waves', annual: annualPlanFee, detail: 'Annual station protection (1 annual inspection + quick check on bundled pest visits; signed retreatment-only PDF)' } : {}),
+    ...(isAnnualMonitoring ? { plan: 'annual_monitoring', stationsOwnedBy: 'waves', annual: annualPlanFee, detail: `Annual station protection (1 annual inspection${hasPestPlan ? ' + quick check on bundled pest visits' : ''}; signed retreatment-only PDF)` } : {}),
     countsTowardWaveGuardTier: true,
     waveGuardTierEligible: true,
     discountable: false,
@@ -2333,7 +2333,7 @@ function resolveTermiteClientPricing(perim, tmSystem, isAnnualMonitoring, TI) {
   return { sta, ai, ti, monMonthly, annualSetupFee, annualPlanFee };
 }
 
-function buildTermiteBaitClientQuote({ perim, fpEff, termiteFootprintSqFt, termitePerimeterLF, termiteBaitSystem, termiteBondTerm, termiteOwnership, termitePlan }) {
+function buildTermiteBaitClientQuote({ perim, fpEff, termiteFootprintSqFt, termitePerimeterLF, termiteBaitSystem, termiteBondTerm, termiteOwnership, termitePlan, hasPestPlan }) {
   const tmPlan = String(termitePlan || '').toLowerCase() === 'annual_monitoring' ? 'annual_monitoring' : 'quarterly';
   const isAnnualMonitoring = tmPlan === 'annual_monitoring';
   const tmSystem = isAnnualMonitoring ? 'trelona' : (termiteBaitSystem || 'trelona');
@@ -2355,7 +2355,7 @@ function buildTermiteBaitClientQuote({ perim, fpEff, termiteFootprintSqFt, termi
     stationsOwnedBy: (isAnnualMonitoring || rentsStations) ? 'waves' : 'customer',
     ...(rental ? { rented: true, stationRental: rental } : {}),
   };
-  return { tmBait, tmBond, services: buildTermiteClientServiceRows({ monMonthly, isAnnualMonitoring, annualPlanFee, tmBond, rental }) };
+  return { tmBait, tmBond, services: buildTermiteClientServiceRows({ monMonthly, isAnnualMonitoring, annualPlanFee, tmBond, rental, hasPestPlan }) };
 }
 
 function computeClientPreSlabHours(sqFt, useLargeRules) {
@@ -3601,7 +3601,7 @@ export function calculateEstimate(inputs) {
         termiteBaitSystem,
         termiteBondTerm,
         termiteOwnership,
-        termitePlan,
+        termitePlan, hasPestPlan: Boolean(svcPest),
       });
       R.tmBait = builtTermite.tmBait;
       if (builtTermite.tmBond) R.tmBond = builtTermite.tmBond;

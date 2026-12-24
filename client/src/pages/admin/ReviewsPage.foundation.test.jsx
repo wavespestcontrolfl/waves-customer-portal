@@ -12,21 +12,37 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const { refresh } = vi.hoisted(() => ({
+const { refresh, owner } = vi.hoisted(() => ({
   refresh: { callback: null },
+  owner: { login: false },
 }));
 
+// The page hands each workspace its open view; Requests answers whose login it is.
 vi.mock("./ReviewVelocityEngine", () => ({
-  default: () => <div>Velocity workspace</div>,
+  default: ({ view, onOwnerList }) => {
+    React.useEffect(() => onOwnerList?.(owner.login), [onOwnerList]);
+    return <div>Requests workspace: {view}</div>;
+  },
 }));
-vi.mock("./GBPManagement", () => ({ default: () => <div>GBP workspace</div> }));
+vi.mock("./GBPManagement", () => ({ default: ({ view }) => <div>GBP workspace: {view}</div> }));
 vi.mock("../../hooks/useVisiblePageRefresh", () => ({
   default: (callback) => {
     refresh.callback = callback;
   },
 }));
 
-import ReviewsPage from "./ReviewsPage";
+import { BrowserRouter } from "react-router-dom";
+import Page from "./ReviewsPage";
+
+// The open tab, the reply queue and a bell's review live in the address.
+const ReviewsPage = () => <BrowserRouter><Page /></BrowserRouter>;
+// A second visit inside one test starts at the page's own address again.
+const revisit = () => {
+  cleanup();
+  window.history.replaceState({}, "", "/");
+};
+const row = (name) => within(screen.getByRole("navigation", { name }));
+const labels = (name) => row(name).getAllByRole("button").map((button) => button.textContent);
 
 const response = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -37,6 +53,8 @@ const response = (body, status = 200) =>
 afterEach(() => {
   cleanup();
   refresh.callback = null;
+  owner.login = false;
+  window.history.replaceState({}, "", "/");
   vi.unstubAllGlobals();
 });
 
@@ -108,22 +126,31 @@ describe("Reviews workspace foundation", () => {
     expect(document.activeElement).toBe(searchBox);
   });
 
-  it("keeps the grouped Reviews, Outreach, Incentives, and GBP workspaces reachable", async () => {
-    const fetch = vi.fn(async () =>
-      response({
-        reviews: [],
-        locations: [],
-        stats: { totalReviews: 0, avgRating: 0, unresponded: 0, responded: 0 },
-      }),
-    );
+  it("opens every section from one row, its views from the second, and keeps the open one in the address", async () => {
+    const fetch = vi.fn(async (url) => response(String(url).includes("/incentives?")
+      ? { summary: {}, payouts: [], leaderboard: [], policy: { enabled: true, amountCents: 1500 } }
+      : { reviews: [], locations: [], stats: { totalReviews: 0, avgRating: 0, unresponded: 0, responded: 0 } }));
     vi.stubGlobal("fetch", fetch);
 
     render(<ReviewsPage />);
     await screen.findByText("No reviews match your filters");
+    expect(labels("Reviews section")).toEqual(["Reviews", "Requests", "Incentives", "Texts", "GBP"]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
-    expect(screen.getByText("Velocity workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Requests", current: "page" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Requests" }));
+    expect(screen.getByText("Requests workspace: dashboard")).toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=requests");
+    expect(labels("Requests views")).toEqual(["Dashboard", "Pipeline", "Activity"]);
+    fireEvent.click(screen.getByRole("button", { name: "Pipeline" }));
+    expect(screen.getByText("Requests workspace: pipeline")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pipeline", current: "page" })).toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=pipeline");
+
+    fireEvent.click(screen.getByRole("button", { name: "GBP" }));
+    expect(screen.getByText("GBP workspace: overview")).toBeInTheDocument();
+    expect(labels("GBP views")).toEqual(["Overview", "Info", "Hours", "Services", "Photos", "Queue", "History"]);
+    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
+    expect(screen.getByText("GBP workspace: updates")).toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=queue");
 
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     await waitFor(() =>
@@ -153,8 +180,67 @@ describe("Reviews workspace foundation", () => {
       });
     }
 
-    fireEvent.click(screen.getByRole("button", { name: "GBP" }));
-    expect(screen.getByText("GBP workspace")).toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=incentives");
+    expect(screen.queryByRole("navigation", { name: "Incentives view" })).toBeNull();
+  });
+
+  it("reopens the tab named in the address, and Reviews for a name it does not know", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({ reviews: [], locations: [], stats: {} })));
+    window.history.pushState({}, "", "/admin/reviews?tab=hours");
+    const first = render(<ReviewsPage />);
+    expect(screen.getByText("GBP workspace: hours")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "GBP", current: "page" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hours", current: "page" })).toBeInTheDocument();
+    first.unmount();
+
+    window.history.pushState({}, "", "/admin/reviews?tab=outreach");
+    render(<ReviewsPage />);
+    expect(await screen.findByText("No reviews match your filters")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reviews", current: "page" })).toBeInTheDocument();
+  });
+
+  it("offers the Unasked list to the owner's login only", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({ reviews: [], locations: [], stats: {} })));
+    window.history.pushState({}, "", "/admin/reviews?tab=pipeline");
+    const office = render(<ReviewsPage />);
+    expect(await screen.findByText("Requests workspace: pipeline")).toBeInTheDocument();
+    expect(labels("Requests views")).toEqual(["Dashboard", "Pipeline", "Activity"]);
+    office.unmount();
+
+    owner.login = true;
+    render(<ReviewsPage />);
+    await waitFor(() => expect(labels("Requests views")).toEqual(["Dashboard", "Pipeline", "Unasked", "Activity"]));
+    fireEvent.click(screen.getByRole("button", { name: "Unasked" }));
+    expect(screen.getByText("Requests workspace: never-asked")).toBeInTheDocument();
+    expect(window.location.search).toBe("?tab=never");
+  });
+
+  it("puts the reply queues in the second row: each reads its own reviews and a bell link opens its queue", async () => {
+    const urls = [];
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      urls.push(String(url));
+      return response({ reviews: [], locations: [], stats: {} });
+    }));
+    window.history.pushState({}, "", "/admin/reviews?responded=all&review=rev-bell");
+    render(<ReviewsPage />);
+    await screen.findByText("No reviews match your filters");
+    expect(labels("Reviews views")).toEqual(["Open", "Replied", "Removed", "All"]);
+    expect(screen.getByRole("button", { name: "All", current: "page" })).toBeInTheDocument();
+    expect(urls.at(-1)).toContain("review=rev-bell");
+    expect(urls.at(-1)).not.toMatch(/responded=|missing=/);
+
+    // Another queue leaves the bell's review behind.
+    for (const [queue, query, address] of [
+      ["Replied", "responded=true", "?tab=responded"],
+      ["Removed", "missing=true", "?tab=removed"],
+      ["Open", "responded=false", ""],
+    ]) {
+      fireEvent.click(screen.getByRole("button", { name: queue }));
+      await waitFor(() => expect(urls.at(-1)).toContain(query));
+      expect(urls.at(-1)).not.toContain("review=");
+      expect(window.location.search).toBe(address);
+    }
+    expect(screen.queryByRole("combobox", { name: "Reply status" })).toBeNull();
   });
 
   it("clears a recovered incentive read error without hiding a candidate-search failure", async () => {
@@ -199,7 +285,6 @@ describe("Reviews workspace foundation", () => {
 
     render(<ReviewsPage />);
     await screen.findByText("No reviews match your filters");
-    fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     fireEvent.click(await screen.findByRole("button", { name: "Match" }));
     expect(await screen.findByText("Synthetic candidate failure")).toBeInTheDocument();
@@ -280,7 +365,6 @@ describe("Reviews workspace foundation", () => {
 
     render(<ReviewsPage />);
     await screen.findByText("No reviews match your filters");
-    fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     fireEvent.click(await screen.findByRole("button", { name: "Match" }));
     await screen.findByText("Dana Fenwick");
@@ -346,7 +430,6 @@ describe("Reviews workspace foundation", () => {
 
     render(<ReviewsPage />);
     await screen.findByText("No reviews match your filters");
-    fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     expect(await screen.findByText("Possibly Dana Fenwick: close name")).toBeInTheDocument();
 
@@ -389,22 +472,20 @@ describe("Reviews workspace foundation", () => {
     ));
     render(<ReviewsPage />);
     await screen.findByText("No reviews match your filters");
-    fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     expect(await screen.findByText("15 reviews a month")).toBeInTheDocument();
     expect(screen.getByText("Over monthly cap \u2014 not paid")).toBeInTheDocument();
     expect(screen.getByText("Pending")).toBeInTheDocument();
 
-    cleanup();
+    revisit();
     vi.stubGlobal("fetch", incentives({ enabled: true, amountCents: 500, monthlyCapCount: null }, []));
     render(<ReviewsPage />);
     await screen.findByText("No reviews match your filters");
-    fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     expect(await screen.findByText("No monthly cap")).toBeInTheDocument();
 
     // A failed policy load shows Unavailable, never "No monthly cap".
-    cleanup();
+    revisit();
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const path = String(url);
       if (path.includes("/admin/reviews/incentives/attribution-queue?")) return response({ items: [] });
@@ -416,9 +497,8 @@ describe("Reviews workspace foundation", () => {
     }));
     render(<ReviewsPage />);
     await screen.findByText("No reviews match your filters");
-    fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
-    expect(await screen.findByText("Unavailable")).toBeInTheDocument();
+    expect(await screen.findByText(/Synthetic policy failure/)).toBeInTheDocument();
     expect(screen.queryByText("No monthly cap")).toBeNull();
   }, 30000);
 
@@ -439,7 +519,6 @@ describe("Reviews workspace foundation", () => {
     }));
     render(<ReviewsPage />);
     await screen.findByText("No reviews match your filters");
-    fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     expect(await screen.findByText("15 reviews a month")).toBeInTheDocument();
     failing = true;
@@ -448,34 +527,39 @@ describe("Reviews workspace foundation", () => {
     expect(screen.queryByText("15 reviews a month")).toBeNull();
   }, 30000);
 
-  it("a queue-only failure still shows the real cap; an incentives failure shows Unavailable", async () => {
-    const mount = async (queueStatus, incentivesStatus) => {
-      vi.stubGlobal("fetch", vi.fn(async (url) => {
-        const path = String(url);
-        if (path.includes("/admin/reviews/incentives/attribution-queue?")) {
-          return queueStatus === 200 ? response({ items: [] }) : response({ error: "Synthetic queue failure" }, queueStatus);
-        }
-        if (path.includes("/admin/reviews/incentives?")) {
-          return incentivesStatus === 200
-            ? response({ summary: { confirmedGoogleReviews: 1 }, payouts: [], leaderboard: [], policy: { enabled: true, amountCents: 1500, monthlyCapCount: 15 } })
-            : response({ error: "Synthetic incentives failure" }, incentivesStatus);
-        }
-        if (path.includes("/admin/reviews")) {
-          return response({ reviews: [], locations: [], stats: { totalReviews: 0, avgRating: 0, unresponded: 0, responded: 0 } });
-        }
-        throw new Error(`Unexpected request: ${path}`);
-      }));
-      render(<ReviewsPage />);
-      await screen.findByText("No reviews match your filters");
-      fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
-      fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
-    };
-    await mount(503, 200);
+  it("a first read that fails shows its error and Retry alone: no totals, start date or cap as if they were known", async () => {
+    let down = "queue";
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = String(url);
+      if (path.includes("/admin/reviews/incentives/attribution-queue?")) {
+        return down === "queue" ? response({ error: "Synthetic queue failure" }, 503) : response({ items: [] });
+      }
+      if (path.includes("/admin/reviews/incentives?")) {
+        return down === "incentives"
+          ? response({ error: "Synthetic incentives failure" }, 503)
+          : response({ summary: { confirmedGoogleReviews: 0 }, payouts: [], leaderboard: [], policy: { enabled: true, amountCents: 1500, monthlyCapCount: 15 } });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    }));
+    const unknownShown = () => ["Pending Payroll", "Not configured", "No eligible post-launch Google reviews yet.", "Unavailable", /bonus per confirmed/]
+      .filter((text) => screen.queryByText(text));
+    window.history.pushState({}, "", "/admin/reviews?tab=incentives");
+    const first = render(<ReviewsPage />);
+    expect(await screen.findByText(/Synthetic queue failure/)).toBeInTheDocument();
+    expect(unknownShown()).toEqual([]);
+    first.unmount();
+
+    down = "incentives";
+    render(<ReviewsPage />);
+    expect(await screen.findByText(/Synthetic incentives failure/)).toBeInTheDocument();
+    expect(unknownShown()).toEqual([]);
+
+    // Retry reads again and the page fills in.
+    down = null;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("15 reviews a month")).toBeInTheDocument();
-    cleanup();
-    await mount(200, 503);
-    expect(await screen.findByText("Unavailable")).toBeInTheDocument();
-    expect(screen.queryByText("15 reviews a month")).toBeNull();
+    expect(screen.getByText("Pending Payroll")).toBeInTheDocument();
+    expect(screen.queryByText(/Synthetic incentives failure/)).toBeNull();
   }, 30000);
 
   it("a successful Run Attribution replaces a failed or old cap on the card", async () => {
@@ -496,12 +580,14 @@ describe("Reviews workspace foundation", () => {
     }));
     render(<ReviewsPage />);
     await screen.findByText("No reviews match your filters");
-    fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
-    expect(await screen.findByText("Unavailable")).toBeInTheDocument();
+    expect(await screen.findByText(/Synthetic policy failure/)).toBeInTheDocument();
     // A successful sync response carries the policy: the card shows the cap.
     fireEvent.click(await screen.findByRole("button", { name: /Run Attribution/ }));
+    // A run answers for the window it started with, so the window waits for it.
+    expect(screen.getByRole("combobox", { name: "Time window" })).toBeDisabled();
     expect(await screen.findByText("15 reviews a month")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Time window" })).toBeEnabled();
     // A changed cap in the next sync response replaces the old one.
     syncCap = 10;
     fireEvent.click(screen.getByRole("button", { name: /Run Attribution/ }));
@@ -538,7 +624,6 @@ describe("Reviews workspace foundation", () => {
     }));
     render(<ReviewsPage />);
     await screen.findByText("No reviews match your filters");
-    fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     fireEvent.click(await screen.findByRole("button", { name: /Mark Pending Paid/ }));
     expect(posts).toEqual([]);
@@ -648,7 +733,6 @@ describe("Reviews workspace foundation", () => {
 
     render(<ReviewsPage />);
     await screen.findByText("No reviews match your filters");
-    fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
 
     // $0 amountCents is preserved (not coerced to $5 or $15).
@@ -667,6 +751,49 @@ describe("Reviews workspace foundation", () => {
     // Expanding shows row 55.
     fireEvent.click(screen.getByRole("button", { name: "Show all 55" }));
     expect(await screen.findByText("Tech 55")).toBeInTheDocument();
+  });
+
+  it("offers no Skip auto or Dismiss while Google has not said whether the reply landed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({
+      reviews: [
+        { id: "rev-unsure", reviewerName: "Casey Unsure", reviewText: "Sample", starRating: 5, locationId: "sarasota",
+          autoReply: { status: "parked", reason: "google_uncertain", draft: "Thank you, Casey." } },
+        { id: "rev-waiting", reviewerName: "Devon Waiting", reviewText: "Sample", starRating: 5, locationId: "sarasota",
+          autoReply: { status: "queued", draft: "Thank you, Devon." } },
+      ],
+      locations: [],
+      stats: { totalReviews: 2, avgRating: 5, unresponded: 2, responded: 0 },
+    })));
+    render(<ReviewsPage />);
+    // The server refuses both until the next sync settles the reply, so neither is offered.
+    const unsure = within((await screen.findByText("Casey Unsure")).closest('[id="review-rev-unsure"]'));
+    expect(unsure.getByRole("button", { name: "Post now" })).toBeInTheDocument();
+    expect(unsure.queryByRole("button", { name: "Skip auto" })).toBeNull();
+    expect(unsure.queryByRole("button", { name: "Dismiss" })).toBeNull();
+    const waiting = within(screen.getByText("Devon Waiting").closest('[id="review-rev-waiting"]'));
+    expect(waiting.getByRole("button", { name: "Skip auto" })).toBeInTheDocument();
+    expect(waiting.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  });
+
+  it("a dismissed review leaves the count of reviews still waiting on a reply", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => (options.method === "POST"
+      ? response({ success: true })
+      : response({
+        reviews: [
+          { id: "rev-a", reviewerName: "Riley Open", reviewText: "Sample", starRating: 2, locationId: "sarasota" },
+          { id: "rev-b", reviewerName: "Sam Open", reviewText: "Sample", starRating: 5, locationId: "sarasota" },
+        ],
+        locations: [],
+        stats: { totalReviews: 2, avgRating: 3.5, unresponded: 2, responded: 0 },
+      }))));
+    render(<ReviewsPage />);
+    const card = within((await screen.findByText("Riley Open")).closest('[id="review-rev-a"]'));
+    const waiting = () => screen.getByText("No Portal Reply").nextElementSibling;
+    expect(waiting()).toHaveTextContent(/^2$/);
+    fireEvent.click(card.getByRole("button", { name: "Dismiss" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Dismiss this review?" })).getByRole("button", { name: "Dismiss Review" }));
+    await waitFor(() => expect(screen.queryByText("Riley Open")).toBeNull());
+    expect(waiting()).toHaveTextContent(/^1$/);
   });
 
   it("Dismiss requires confirmation and displays 409 error inline instead of rejecting", async () => {
@@ -767,7 +894,7 @@ describe("Reviews workspace foundation", () => {
       await waitFor(() => expect(screen.getByText("1 of 1 replied")).toBeInTheDocument());
       expect(screen.getByText("100%")).toBeInTheDocument();
     } finally {
-      window.history.pushState({}, "", "/");
+      window.history.replaceState({}, "", "/");
     }
   });
 
@@ -827,24 +954,25 @@ describe("Reviews workspace foundation", () => {
         expectedReview: "review-tok-v1",
       });
     } finally {
-      window.history.pushState({}, "", "/");
+      window.history.replaceState({}, "", "/");
     }
   });
 });
 
-it("keeps the phone search while clearing the default Needs Reply and other review filters", async () => {
+it("keeps the phone search and the open reply queue while clearing the review filters", async () => {
   vi.stubGlobal("innerWidth", 390);
   vi.stubGlobal("fetch", vi.fn(async () => response({ reviews: [], locations: [], stats: { totalReviews: 0 } })));
   render(<ReviewsPage />);
   const search = await screen.findByRole("searchbox", { name: "Search reviews" });
   const toggle = screen.getByRole("button", { name: /^Filters/ });
-  expect(toggle).toHaveTextContent("1");
+  // The open queue is a tab, not a filter: nothing to clear yet.
+  expect(toggle).toHaveTextContent(/^Filters$/);
   fireEvent.change(search, { target: { value: "Taylor" } });
   fireEvent.click(toggle);
   fireEvent.change(screen.getByRole("combobox", { name: "Rating" }), { target: { value: "5" } });
-  expect(toggle).toHaveTextContent("2");
+  expect(toggle).toHaveTextContent("1");
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(search).toHaveValue("Taylor");
   expect(screen.getByRole("combobox", { name: "Rating" })).toHaveValue("all");
-  expect(screen.getByRole("combobox", { name: "Reply status" })).toHaveValue("all");
+  expect(screen.getByRole("button", { name: "Open", current: "page" })).toBeInTheDocument();
 });
