@@ -434,6 +434,8 @@ const SCOPE_SNAPSHOT = {
     // convert_lead carries lead_id + customer_id (validateRecordTarget binds both to the task customer).
     'convert_lead',
     'void_invoice',
+    // apply_account_credit carries invoice_id: the credit used is that invoice's own customer's.
+    'apply_account_credit',
     // switch_visit_to_annual_prepay carries appointment_id (validateRecordTarget binds the visit to the task customer).
     'switch_visit_to_annual_prepay',
     // The invoice edit cards carry invoice_id (or invoice_number, bound like send_invoice's).

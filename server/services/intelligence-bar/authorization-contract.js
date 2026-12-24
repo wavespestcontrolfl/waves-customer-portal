@@ -168,6 +168,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('propose_admin_edit');
 CURATED_PREVIEW_TOOL_NAMES.add('convert_lead');
 // void_invoice: its card lines come from its own preview (void-invoice-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('void_invoice');
+// apply_account_credit: its card lines come from its own preview (apply-credit-tools.js cardLines). It uses the customer's credit.
+CURATED_PREVIEW_TOOL_NAMES.add('apply_account_credit');
 // switch_visit_to_annual_prepay: its card lines come from its own preview (prepay-switch-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 // schedule_sms: its card lines come from its own preview (schedule-sms-tools.js cardLines): the exact text, who and when.
@@ -233,6 +235,7 @@ const BILLING_TOOL_NAMES = new Set([
   'record_payment',
   'create_payment_plan',
   'cancel_payment_plan',
+  'apply_account_credit',
 ]);
 
 const ACTION_LABELS = {
@@ -270,6 +273,7 @@ const ACTION_LABELS = {
   propose_admin_edit: 'Edit an admin record',
   convert_lead: 'Convert a lead to a customer (sends nothing)',
   void_invoice: 'Void an invoice (sends nothing)',
+  apply_account_credit: 'Pay an invoice with account credit',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
   edit_invoice: 'Edit an invoice’s title, notes or due date (sends nothing)',
@@ -349,6 +353,8 @@ const OWN_CARD_LINES = {
   // The old and new slot, the technician, each overlap, the later plan visits, and the text with its words or
   // "No text to the customer".
   quick_move: (p) => (p?.quick_move === true ? require('./quick-move-tools').cardLines(p) : []),
+  // The credit used and left, the invoice, and everything that follows it becoming prepaid.
+  apply_account_credit: (p) => require('./apply-credit-tools').cardLines(p),
 };
 
 // Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.

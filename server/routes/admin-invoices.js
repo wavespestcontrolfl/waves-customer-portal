@@ -3291,8 +3291,15 @@ router.get('/:id/credit-context', async (req, res, next) => {
 // session can't charge the card after the credit is consumed; if that PI has
 // money in flight the request is refused for manual review.
 
+// The Intelligence Bar's card approved one amount; the page passes none.
+function assertCardAmount(approved, lockedDue) {
+  if (approved && Math.round(lockedDue * 100) !== approved.dueCents) {
+    throw Object.assign(new Error('The amount due changed after the card was shown'), { statusCode: 409, isOperational: true });
+  }
+}
+
 async function runApplyCreditPostCommitEffects({
-  id, covered, cover, balanceAfter, recordedBy, trimmedNote, technicianId, actorRole,
+  id, covered, cover, balanceAfter, recordedBy, trimmedNote, technicianId, actorRole, approvedCloseout = null,
 }) {
   try {
     const FollowUps = require('../services/invoice-followups');
@@ -3328,6 +3335,8 @@ async function runApplyCreditPostCommitEffects({
       trigger: 'paid',
       actorTechnicianId: technicianId || null,
       actorRole: actorRole || null,
+      // The bar's card named this visit: close it only as the card showed it.
+      ...(approvedCloseout ? { approvedTarget: approvedCloseout.visitId, approvedVisit: approvedCloseout } : {}),
     });
   } catch (err) {
     logger.warn(`[admin-invoices:apply-credit] visit closeout failed: ${err.message}`);
@@ -3344,7 +3353,8 @@ async function runApplyCreditPostCommitEffects({
   return final;
 }
 
-router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
+// Named so the Intelligence Bar's apply_account_credit card (applyCreditFromBar, below) runs this very handler.
+const applyCreditHandler = async (req, res, next) => {
   try {
     const { id } = req.params;
     const { waiveSetupFee = false, note } = req.body || {};
@@ -3471,6 +3481,8 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
         if (lockedDue <= 0) {
           const err = new Error('Invoice is already fully covered by credit'); err.statusCode = 400; err.isOperational = true; throw err;
         }
+        // req.ibApprovedCredit is set only by applyCreditFromBar (never an HTTP field): the amount the card showed.
+        assertCardAmount(req.ibApprovedCredit, lockedDue);
         // Visit fence under the same lock (mirrors recordManualPayment): a
         // cancelled / no-show / skipped visit's invoice takes no credit —
         // the cancel voids it (restoring credit); consuming credit against
@@ -3543,6 +3555,7 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
       trimmedNote,
       technicianId: req.technicianId || null,
       actorRole: req.techRole || null,
+      approvedCloseout: req.ibApprovedCredit?.closeout,
     });
     res.json({
       ok: true,
@@ -3555,7 +3568,8 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
     logger.error(`[admin-invoices] apply-credit failed: ${err.message}`);
     next(err);
   }
-});
+};
+router.post('/:id/apply-credit', requireAdmin, applyCreditHandler);
 
 // POST /:id/reverse-prepaid — undo a prepaid invoice: restore the consumed
 // account credit to the customer and reopen the invoice for collection. This
@@ -4431,6 +4445,13 @@ function recordPaymentFromBar({ invoiceId, body, actor, approvedPayment }) {
   }));
 }
 
+// apply_account_credit: approvedCredit is { dueCents, closeout } as the card showed them. The bar offers it to the owner login only.
+function applyCreditFromBar({ invoiceId, actor, approvedCredit }) {
+  return runInvoiceHandler(applyCreditHandler, barRequest(invoiceId, {}, actor, {
+    techRole: 'admin', technician: { name: actor?.name || null, email: actor?.email || null }, ibApprovedCredit: approvedCredit,
+  }));
+}
+
 // expected: the invoice version the void_invoice card showed (voidInvoice's `expected` option).
 function voidInvoiceFromBar({ invoiceId, expected }) {
   return runInvoiceHandler(invoiceVoidHandler, { params: { id: invoiceId }, body: {}, ibExpectedVoid: expected });
@@ -4517,6 +4538,7 @@ module.exports.unarchiveInvoiceFromBar = unarchiveInvoiceFromBar;
 module.exports.unvoidInvoiceFromBar = unvoidInvoiceFromBar;
 module.exports.sendInvoiceFromBar = sendInvoiceFromBar;
 module.exports.recordPaymentFromBar = recordPaymentFromBar;
+module.exports.applyCreditFromBar = applyCreditFromBar;
 module.exports.voidInvoiceFromBar = voidInvoiceFromBar;
 module.exports.followupControlFromBar = followupControlFromBar;
 module.exports.sendReminderNowFromBar = sendReminderNowFromBar;

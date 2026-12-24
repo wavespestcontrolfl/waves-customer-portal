@@ -17585,7 +17585,29 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "YinClvMgXOwJ93iHlWR7Om9yM8T8DQzN1q4kJGjcM98",
-      "status": "unmapped"
+      "status": "partially_verified",
+      "reviewedFingerprint": "YinClvMgXOwJ93iHlWR7Om9yM8T8DQzN1q4kJGjcM98",
+      "tools": [
+        "apply_account_credit"
+      ],
+      "domainOperation": "routes/admin-invoices.applyCreditHandler (applyCreditFromBar)",
+      "permission": "Owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES), narrower than the route. Dark behind GATE_IB_APPLY_CREDIT, which needs GATE_IB_PLATFORM.",
+      "approval": "Existing actor-bound UI confirmation, always a card and never owner-direct. The balance due, credit balance, linked visit, payment plan and pay-page session are pinned and re-derived at Confirm; any difference refuses as preview_changed, and the amount is checked again under the invoice lock.",
+      "inputsAndEffects": "invoice_id. Uses the customer's account credit for the whole balance due, marks the invoice prepaid, stops its reminders, completes an active payment plan and runs the page's follow-ups (linked visit, review enrollment). No card charge, no receipt.",
+      "verifiedScopes": [
+        "owner login: one open self-pay invoice, whole balance, through the page handler"
+      ],
+      "remainingScopes": [
+        {
+          "scope": "the setup-fee-waived box and the note",
+          "reason": "Not offered by the bar; they stay on the Invoices page."
+        }
+      ],
+      "review": "Exact request reviewed with server/routes/admin-invoices.js and server/services/customer-credit.js (owner 2026-12-24).",
+      "evidence": [
+        "server/tests/intelligence-bar-apply-credit.test.js",
+        "server/tests/intelligence-bar-apply-credit-postgres.test.js"
+      ]
     },
     {
       "id": "680a689c7cff461a78d3d06e",

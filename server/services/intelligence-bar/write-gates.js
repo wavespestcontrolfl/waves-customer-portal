@@ -58,6 +58,8 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   'unlink_customer_family',
   // Capture-only owner Field Dev Inbox (Waves Vision Wave 2C): owner login only, always behind a confirmation card.
   'save_field_dev_note',
+  // Owner ruling 2026-12-24: owner login only, always behind a confirmation card.
+  'apply_account_credit',
 ]);
 
 // General admin reads (owner ruling 2026-10-12, GATE_IB_GENERAL_READ):
@@ -119,6 +121,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   // void_invoice (owner ruling 2026-10-12): the Invoices page's Void handler, run in process behind a card;
   // an invoice with nothing collected only, sends nothing.
   'void_invoice',
+  // apply_account_credit (owner ruling 2026-12-24): the Invoices Apply account credit handler, behind a card; owner login only.
+  'apply_account_credit',
   // switch_visit_to_annual_prepay (owner request 2026-11-05): the Schedule on-site switch's own
   // one-transaction switch (runPrepaySwitch), in process behind a card; voids the per-application
   // draft and mints an UNPAID prepay invoice. Sends nothing, charges nothing.
