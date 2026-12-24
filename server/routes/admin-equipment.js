@@ -14,6 +14,8 @@ const equipmentService = require('../services/equipment-maintenance');
 const { etDateString } = require('../utils/datetime-et');
 const { normalizeKitKey, isValidKitKey } = require('../services/kit-key');
 const techProjection = require('../services/equipment-tech-projection');
+const equipmentPhotos = require('../services/product-photos');
+const readPhoto = require('../middleware/one-photo');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -47,6 +49,15 @@ function conditionValue(raw) {
     return { error: 'condition_rating must be a whole number from 1 to 10' };
   }
   return { value: rating };
+}
+
+// current_miles: undefined = leave alone; null or blank = clear; else a whole odometer reading.
+function milesValue(raw) {
+  if (raw === undefined) return { skip: true };
+  if (raw === null || raw === '') return { value: null };
+  const miles = Number(raw);
+  if (!Number.isInteger(miles) || miles < 0 || miles > 2000000) return { error: 'Miles must be a whole number from 0 to 2,000,000' };
+  return { value: miles };
 }
 
 // kit_key (PR 2): what the tool is, lowercase snake_case; blank clears it.
@@ -86,6 +97,7 @@ async function custodyFields(body, { selfId = null } = {}) {
     ['asset_tag', optionalText(body.asset_tag, ASSET_TAG_MAX)],
     ['location', optionalText(body.location, LOCATION_MAX)],
     ['condition_rating', conditionValue(body.condition_rating)],
+    ['current_miles', milesValue(body.current_miles)],
     ['kit_key', kitKeyValue(body.kit_key)],
     ['assigned_vehicle_id', await vehicleTarget(body, selfId)],
   ];
@@ -161,7 +173,7 @@ router.get('/equipment', async (req, res, next) => {
     const equipment = await query;
 
     // Check maintenance status for each piece
-    const enriched = equipment.map(eq => {
+    const enriched = await Promise.all(equipment.map(async ({ photo_s3_key: photoKey, ...eq }) => {
       const hoursUntilService = eq.next_service_hours
         ? parseFloat(eq.next_service_hours) - parseFloat(eq.current_hours || 0)
         : null;
@@ -170,8 +182,9 @@ router.get('/equipment', async (req, res, next) => {
         hours_until_service: hoursUntilService,
         maintenance_due: hoursUntilService !== null && hoursUntilService <= 10,
         maintenance_overdue: hoursUntilService !== null && hoursUntilService <= 0,
+        photoUrl: await equipmentPhotos.photoFor({ name: eq.name, photo_s3_key: photoKey }),
       };
-    });
+    }));
 
     // A technician gets operational columns only: no purchase, book,
     // depreciation or tax figures (owner 2026-10-03, again 2026-11-04).
@@ -204,7 +217,7 @@ router.post('/equipment', requireAdmin, async (req, res, next) => {
     if (receipt.error) return res.status(400).json({ error: receipt.error });
     // A vehicle given to a technician: the one-live-truck check and the
     // insert serialize on that technician's lock (createAsset).
-    const record = await db.transaction((trx) => createAsset(trx, { body: req.body, custody, receiptLineId: receipt.value }));
+    const record = await require('../services/item-asks').addForAsk(req.body.item_ask_id, 'equipment', (trx) => createAsset(trx, { body: req.body, custody, receiptLineId: receipt.value }));
     if (record === 'second-truck') return res.status(409).json({ error: SECOND_TRUCK_ERROR });
     if (record === 'target-gone') return res.status(409).json({ error: 'That truck is no longer a live vehicle. Reload and pick another.' });
     if (RECEIPT_REFUSALS[record]) return res.status(409).json({ error: RECEIPT_REFUSALS[record] });
@@ -409,6 +422,17 @@ router.put('/equipment/:id', requireAdmin, async (req, res, next) => {
     res.json({ equipment: record });
   } catch (err) {
     if (isAssetTagConflict(err)) return res.status(409).json({ error: 'That asset tag is already on another item' });
+    next(err);
+  }
+});
+
+// POST /equipment/:id/photo — the office's photo of an item, one image in the `photo` field (admin-only).
+router.post('/equipment/:id/photo', requireAdmin, readPhoto, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid equipment id' });
+    res.json(await equipmentPhotos.setEquipmentPhoto(req.params.id, req.file));
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
     next(err);
   }
 });

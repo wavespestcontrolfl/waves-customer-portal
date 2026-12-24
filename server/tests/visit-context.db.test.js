@@ -30,7 +30,8 @@ suite('visitContextFacts on the real schema', () => {
   afterAll(async () => {
     const calls = db('call_log').whereIn('customer_id', customers).select('id');
     await db('call_commitments').whereIn('call_log_id', calls).del();
-    for (const table of ['scheduled_services', 'service_records', 'leads', 'call_log', 'property_preferences']) {
+    await db('call_commitments').whereIn('email_id', db('emails').whereIn('customer_id', customers).select('id')).del();
+    for (const table of ['emails', 'scheduled_services', 'service_records', 'leads', 'call_log', 'property_preferences']) {
       await db(table).whereIn('customer_id', customers).del();
     }
     await db('customers').whereIn('id', customers).del();
@@ -113,6 +114,60 @@ suite('visitContextFacts on the real schema', () => {
     const facts = await visitContextFacts(svc, db);
     expect(facts.we_owe).toEqual([{ text: 'Check the lanai for ants', since: etDateString(daysAgo(2)), source: 'call' }]);
     expect(facts.waiting).toEqual([]);
+  });
+
+  async function email(svc, summary, at, over = {}) {
+    const { extracted, ...row } = over;
+    const id = randomUUID();
+    await db('emails').insert({ id, gmail_id: id, gmail_thread_id: id, from_address: 'fixture@example.com', customer_id: svc.customer_id,
+      classification: 'customer_request', received_at: at, extracted_data: JSON.stringify({ summary, ...extracted }), ...row });
+    return id;
+  }
+
+  it('shows the two newest emails in short, one per thread', async () => {
+    const svc = await visit();
+    await email(svc, 'Oldest question.', daysAgo(8));
+    await email(svc, 'Customer asks if the lawn spray is safe for dogs.', daysAgo(5));
+    await email(svc, 'Customer first asked about Friday.', daysAgo(3), { gmail_thread_id: `t-${svc.id}` });
+    await email(svc, 'Customer asks to move the visit to the morning. Gate code is 4821.', daysAgo(2), { gmail_thread_id: `t-${svc.id}`, classification: 'scheduling' });
+    expect((await visitContextFacts(svc, db)).emails).toEqual([
+      { text: 'Customer asks to move the visit to the morning.', since: etDateString(daysAgo(2)) },
+      { text: 'Customer asks if the lawn spray is safe for dogs.', since: etDateString(daysAgo(5)) },
+    ]);
+  });
+
+  it("leaves out complaints, money, quarantined mail, a bare subject line, old mail and another customer's", async () => {
+    const other = await visit();
+    const svc = await visit();
+    await email(other, 'Another home has rats.', daysAgo(1));
+    await email(svc, 'Customer is unhappy with the last visit.', daysAgo(1), { classification: 'complaint' });
+    await email(svc, 'Customer asks for a refund of $40.', daysAgo(1));
+    await email(svc, 'Looks odd.', daysAgo(1), { quarantined_at: new Date() });
+    await email(svc, 'Re: my yard', daysAgo(1), { extracted: { router: 'x' } });
+    await email(svc, 'Asked about mulch.', daysAgo(20));
+    await email(svc, 'Asked about palms.', daysAgo(70));
+    await db('service_records').insert({
+      id: randomUUID(), customer_id: svc.customer_id, service_type: 'Pest Control', service_date: etDateString(addETDays(new Date(), -10)), status: 'completed',
+      technician_id: (await db('technicians').first('id'))?.id || null,
+    });
+    expect(await visitContextFacts(svc, db)).toBeNull();
+  });
+
+  it('does not repeat an email whose request is already listed as waiting', async () => {
+    const svc = await visit();
+    const gate = process.env.GATE_EMAIL_OPERATIONAL_ACTIONS;
+    process.env.GATE_EMAIL_OPERATIONAL_ACTIONS = 'true';
+    try {
+      const id = await email(svc, 'Customer wants the side yard checked.', daysAgo(1));
+      await db('call_commitments').insert({ email_id: id, email_customer_id: svc.customer_id, channel: 'email', party: 'waves', kind: 'other', description: 'Check the side yard',
+        status: 'open', source: 'ai', commitment_key: 'email-a', sms_context: { channel: 'email', basis: 'request' },
+        evidence: JSON.stringify([{ quote: 'check the side yard', email_id: id, matched: true, speaker: 'caller' }]) });
+      const facts = await visitContextFacts(svc, db);
+      expect(facts.waiting).toEqual([{ text: 'Check the side yard', since: etDateString(daysAgo(1)), source: 'email' }]);
+      expect(facts.emails).toEqual([]);
+    } finally {
+      if (gate === undefined) delete process.env.GATE_EMAIL_OPERATIONAL_ACTIONS; else process.env.GATE_EMAIL_OPERATIONAL_ACTIONS = gate;
+    }
   });
 
   it('reads nothing for a visit with no customer', async () => {

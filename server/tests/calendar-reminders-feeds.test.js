@@ -276,7 +276,7 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
     expect(summary.dayDriveMinutes).toBe(reminder.driveFromPrevMin * 2);
   });
 
-  test('attachDriveLegs ignores elapsed active reminders in same-day clockRoute lateness check', () => {
+  test('attachDriveLegs ignores elapsed active reminders in same-day lateness check', () => {
     const services = [
       {
         id: 'svc-am',

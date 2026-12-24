@@ -1,15 +1,7 @@
 // admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
-import {
-  Button,
-  Card,
-  Table,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
-} from "../../components/ui";
+import { Button, Card } from "../../components/ui";
+import { BarList } from "../../components/dashboard/chartPrimitives";
 import { adminFetch } from "../../utils/admin-fetch";
 
 // Estimate performance by source (learning loop). Answers: do AI-drafted
@@ -118,42 +110,16 @@ export default function SourcePerformanceCard() {
               Funnel and close rate ({data.drafted} drafted, {data.resolved}{" "}
               resolved)
             </div>
-            <Table>
-              <THead>
-                <TR className="text-zinc-500">
-                  <TH className="text-left font-normal py-1">Source</TH>
-                  <TH className="text-right font-normal py-1">Drafted</TH>
-                  <TH className="text-right font-normal py-1">Sent</TH>
-                  <TH className="text-right font-normal py-1">Win rate</TH>
-                  <TH className="text-right font-normal py-1">Hrs to send</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {sources.map((row) => (
-                  <TR
-                    key={row.source}
-                    className="border-b border-hairline last:border-0"
-                  >
-                    <TD className="py-1 text-zinc-700">
-                      {SOURCE_LABELS[row.source] || row.source}
-                    </TD>
-                    <TD className="py-1 text-right text-zinc-900">
-                      {row.drafted}
-                    </TD>
-                    <TD className="py-1 text-right text-zinc-900">
-                      {row.sent}
-                    </TD>
-                    <TD className="py-1 text-right font-medium text-zinc-900">
-                      {pct(row.winRatePct)}
-                      <span className="text-zinc-500"> (n={row.resolved})</span>
-                    </TD>
-                    <TD className="py-1 text-right text-zinc-900">
-                      {num(row.sendLatencyHoursMedian)}
-                    </TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
+            <BarList
+              max={100}
+              rows={sources.map((row) => ({
+                key: row.source,
+                label: SOURCE_LABELS[row.source] || row.source,
+                amount: row.winRatePct || 0,
+                value: `${pct(row.winRatePct)} won (n=${row.resolved})`,
+                note: `${row.drafted} drafted · ${row.sent} sent · ${num(row.sendLatencyHoursMedian)} hrs to send`,
+              }))}
+            />
           </div>
 
           <div>
@@ -166,49 +132,16 @@ export default function SourcePerformanceCard() {
               </div>
             )}
             {aiSources.length > 0 && (
-              <Table>
-                <THead>
-                  <TR className="text-zinc-500">
-                    <TH className="text-left font-normal py-1">Source</TH>
-                    <TH className="text-right font-normal py-1">Sent as-is</TH>
-                    <TH className="text-right font-normal py-1">Avg revises</TH>
-                    <TH className="text-right font-normal py-1">
-                      Price edited
-                    </TH>
-                    <TH className="text-right font-normal py-1">
-                      Services edited
-                    </TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {aiSources.map((row) => (
-                    <TR
-                      key={row.source}
-                      className="border-b border-hairline last:border-0"
-                    >
-                      <TD className="py-1 text-zinc-700">
-                        {SOURCE_LABELS[row.source] || row.source}
-                      </TD>
-                      <TD className="py-1 text-right font-medium text-zinc-900">
-                        {pct(row.edits.sentUneditedPct)}
-                        <span className="text-zinc-500">
-                          {" "}
-                          (n={row.edits.events})
-                        </span>
-                      </TD>
-                      <TD className="py-1 text-right text-zinc-900">
-                        {num(row.edits.avgReviseCount)}
-                      </TD>
-                      <TD className="py-1 text-right text-zinc-900">
-                        {row.edits.totalsChanged}
-                      </TD>
-                      <TD className="py-1 text-right text-zinc-900">
-                        {row.edits.servicesChanged}
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
+              <BarList
+                max={100}
+                rows={aiSources.map((row) => ({
+                  key: row.source,
+                  label: SOURCE_LABELS[row.source] || row.source,
+                  amount: row.edits.sentUneditedPct || 0,
+                  value: `${pct(row.edits.sentUneditedPct)} sent as-is (n=${row.edits.events})`,
+                  note: `${num(row.edits.avgReviseCount)} avg revises · ${row.edits.totalsChanged} totals changed · ${row.edits.servicesChanged} services changed`,
+                }))}
+              />
             )}
             <div className="text-ui-body text-zinc-500 mt-2">
               Edit stats start accumulating from first send after this ships —

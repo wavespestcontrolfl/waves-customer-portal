@@ -26,10 +26,13 @@ import {
   ActionFeedback,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
+import AgingBars from "../../components/admin/AgingBars";
+import { BarList } from "../../components/dashboard/chartPrimitives";
 import { AGING_LABELS } from "../../lib/aging-buckets";
 
 const money = (n) =>
   n == null ? "—" : `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const bucketText = (bucket) => `${money(bucket?.total)}${bucket?.count ? ` (${bucket.count})` : ""}`;
 const termLabel = (v) => ({ net15: "Net 15", net30: "Net 30", net60: "Net 60" }[v] || v);
 
 export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
@@ -61,7 +64,6 @@ export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
   }, [attempt]);
 
   const buckets = ar?.buckets || {};
-  const bucketRows = AGING_LABELS.map(([key, label]) => [label, buckets[key]]);
   const terms = ar?.by_terms || {};
 
   return (
@@ -89,39 +91,20 @@ export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
                 <h3 className="text-ui-label font-medium text-ink-secondary mb-2">By age</h3>
-                <div className="border-hairline border-zinc-200 rounded-md overflow-hidden">
-                  {bucketRows.map(([label, b], i) => (
-                    <div
-                      key={label}
-                      className={`flex items-center justify-between gap-3 px-3 py-2 text-ui-caption u-nums ${i % 2 ? "bg-zinc-50/60" : ""}`}
-                    >
-                      <span className="text-zinc-600">{label}</span>
-                      <span className={i >= 2 && b?.total > 0 ? "text-alert-fg" : "text-zinc-700"}>
-                        {money(b?.total)} {b?.count ? `(${b.count})` : ""}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                <AgingBars
+                  amounts={Object.fromEntries(AGING_LABELS.map(([key]) => [key, buckets[key]?.total]))}
+                  texts={Object.fromEntries(AGING_LABELS.map(([key]) => [key, bucketText(buckets[key])]))}
+                />
               </div>
               <div>
                 <h3 className="text-ui-label font-medium text-ink-secondary mb-2">By terms</h3>
-                <div className="border-hairline border-zinc-200 rounded-md overflow-hidden">
-                  {Object.keys(terms).length === 0 ? (
-                    <div className="px-3 py-2 text-ui-caption u-nums text-ink-secondary">—</div>
-                  ) : (
-                    Object.entries(terms).map(([t, v], i) => (
-                      <div
-                        key={t}
-                        className={`flex items-center justify-between gap-3 px-3 py-2 text-ui-caption u-nums ${i % 2 ? "bg-zinc-50/60" : ""}`}
-                      >
-                        <span className="text-zinc-600">{termLabel(t)}</span>
-                        <span className="text-zinc-700">
-                          {money(v?.total)} {v?.count ? `(${v.count})` : ""}
-                        </span>
-                      </div>
-                    ))
-                  )}
-                </div>
+                {Object.keys(terms).length === 0 ? (
+                  <div className="text-ui-body text-ink-secondary">—</div>
+                ) : (
+                  <BarList label="Money owed by terms" rows={Object.entries(terms).map(([key, bucket]) => (
+                    { key, label: termLabel(key), amount: bucket?.total || 0, value: bucketText(bucket) }
+                  ))} />
+                )}
               </div>
             </div>
 

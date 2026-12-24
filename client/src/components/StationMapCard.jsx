@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { COLORS as B } from '../theme-brand';
 import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
+import { LegendMark, StationPin } from './StationPin';
+import { STATION_FRAME_H, STATION_FRAME_W, framedPins, pinRingRadius } from './stationPinGeometry';
 
 // Bait station map (station-map-v1) — numbered station pins over the live
 // satellite image. Extracted verbatim from ReportViewPage so the customer
@@ -418,11 +420,12 @@ function buildStationLegend(stations, programMeta, plan, initialSetup, onFileMet
 }
 
 function StationPinMarker({
-  station, index, width, height, meta, pinKey, pinNoun, isSelected,
+  program, station, scale, meta, pinKey, pinNoun, isSelected,
   useTrapPins, useStationPinAnim, animate, ratRun, onToggle, onKeyDown,
 }) {
-  const cx = station.cx * width;
-  const cy = station.cy * height;
+  const { index, at } = station;
+  const { x: cx, y: cy } = at;
+  const ring = pinRingRadius(program) * scale;
   const pinLabel = `${pinNoun} ${station.number}${station.label ? ` — ${station.label}` : ''}: ${meta.label}`;
   const commonProps = {
     className: useTrapPins || !useStationPinAnim ? 'station-pin-btn' : 'station-pin station-pin-pop station-pin-btn',
@@ -450,16 +453,13 @@ function StationPinMarker({
   return (
     <g {...commonProps}>
       <title>{pinLabel}</title>
-      <circle cx={cx} cy={cy} r={22} fill="transparent" />
-      <circle className="station-pin-focus-ring" cx={cx} cy={cy} r={19} fill="none" stroke={B.glassNavy} strokeWidth={2.5} strokeDasharray="4 3" />
-      {isSelected && <circle className="station-pin-ring-selected" cx={cx} cy={cy} r={17} fill="none" stroke={B.glassNavy} strokeWidth={3} />}
+      <circle cx={cx} cy={cy} r={Math.max(ring - 4 * scale, 22 * scale)} fill="transparent" />
+      <circle className="station-pin-focus-ring" cx={cx} cy={cy} r={ring + 2 * scale} fill="none" stroke={B.glassNavy} strokeWidth={2.5 * scale} strokeDasharray="4 3" />
+      {isSelected && <circle className="station-pin-ring-selected" cx={cx} cy={cy} r={ring} fill="none" stroke={B.glassNavy} strokeWidth={3 * scale} />}
       {useStationPinAnim && station.status === 'activity' && (
-        <circle className="station-pulse" cx={cx} cy={cy} r={12} fill="none" stroke={meta.color} strokeWidth={3.5} aria-hidden="true" />
+        <circle className="station-pulse" cx={cx} cy={cy} r={ring - 5 * scale} fill="none" stroke={meta.color} strokeWidth={3.5 * scale} aria-hidden="true" />
       )}
-      <circle cx={cx} cy={cy} r={12} fill={meta.color} stroke={meta.ringColor || '#fff'} strokeWidth={2.5} />
-      <text x={cx} y={cy + 4} textAnchor="middle" fontSize={12} fontWeight={700} fill="#fff">
-        {station.number}
-      </text>
+      <StationPin program={program} number={station.number} at={at} scale={scale} status={station.status} color={meta.color} ringColor={meta.ringColor} />
     </g>
   );
 }
@@ -477,12 +477,13 @@ function ScurryingRatOverlay({ target, width, height }) {
   );
 }
 
-function StationMapLegend({ legend, mutedColor }) {
+function StationMapLegend({ legend, mutedColor, program }) {
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', marginTop: 10 }}>
       {legend.map((entry) => (
         <span key={entry.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 14, color: mutedColor }}>
           <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: entry.color, flexShrink: 0, boxShadow: entry.ringColor ? `0 0 0 2px ${entry.ringColor}` : 'none' }} />
+          <LegendMark program={program} status={entry.key} />
           {entry.label}
         </span>
       ))}
@@ -524,8 +525,8 @@ function deriveStationCardView(stationMap, variant, sectionId, selectedKey, useT
     programMeta,
     onFileMeta,
     intro,
-    width: stationMap.image.width || 640,
-    height: stationMap.image.height || 340,
+    width: STATION_FRAME_W,
+    height: STATION_FRAME_H,
     legend: buildStationLegend(stations, programMeta, plan, initialSetup, onFileMeta),
     summaryLine: stationSummaryLine(stationMap.summary, programMeta, initialSetup, setupCountVerified),
     selectedStation,
@@ -559,6 +560,8 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
   const togglePin = (key) => setSelectedKey((cur) => (cur === key ? null : key));
   const onPinKeyDown = (event, key) => handlePinActivateKey(event, key, togglePin);
   const combinedStyles = combinedStationStyles(useTrapPins, useStationPinAnim);
+  // Product pins open framed on the home, so the pictures and numbers read on a phone.
+  const { frame, scale, pins } = framedPins(stations, stationMap.program);
   const ratTarget = useTrapPins && ratRun?.phase === 'run' ? stations[ratRun.stationIdx] : null;
   return (
     <Wrapper {...wrapperProps}>
@@ -572,27 +575,24 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
       </p>
       <div style={{ position: 'relative', borderRadius: 10, overflow: 'hidden', border: `1px solid ${lineColor}` }}>
         {/* role="group" keeps interactive pin buttons in the accessibility tree */}
-        <svg viewBox={`0 0 ${width} ${height}`} role="group" aria-label={programMeta.ariaLabel} style={{ display: 'block', width: '100%' }}>
+        <svg viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`} role="group" aria-label={programMeta.ariaLabel} style={{ display: 'block', width: '100%' }}>
           <image
             onError={onImageError}
             onClick={() => setSelectedKey(null)}
             href={resolveApiAssetUrl(stationMap.image.url)}
-            x="0"
-            y="0"
             width={width}
             height={height}
             preserveAspectRatio="xMidYMid slice"
           />
           <style>{combinedStyles}</style>
-          {stations.map((station, index) => {
-            const pinKey = stationPinKey(station, index);
+          {pins.map((station) => {
+            const pinKey = stationPinKey(station, station.index);
             return (
               <StationPinMarker
                 key={pinKey}
+                program={stationMap.program}
                 station={station}
-                index={index}
-                width={width}
-                height={height}
+                scale={scale}
                 meta={resolveStationMeta(station.status, programMeta, plan, initialSetup, onFileMeta)}
                 pinKey={pinKey}
                 pinNoun={pinNoun}
@@ -624,7 +624,7 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
           onClose={() => setSelectedKey(null)}
         />
       )}
-      <StationMapLegend legend={legend} mutedColor={mutedColor} />
+      <StationMapLegend legend={legend} mutedColor={mutedColor} program={stationMap.program} />
       {summaryLine && (
         <p style={{ fontSize: 14, color: mutedColor, margin: '10px 0 0' }}>{summaryLine}</p>
       )}

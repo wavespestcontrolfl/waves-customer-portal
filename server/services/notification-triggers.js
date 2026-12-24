@@ -19,6 +19,7 @@ const crypto = require('crypto');
 const logger = require('./logger');
 const NotificationService = require('./notification-service');
 const { rescueClaudeFault } = require('./admin-alert-routing');
+const { LIST_TRIGGERS } = require('./admin-alert-levels');
 const PushService = require('./push-notifications');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { stripEmoji } = require('../utils/strip-emoji');
@@ -166,13 +167,16 @@ function sanitizeNotificationPayload(triggerKey, payload = {}) {
   if (TRIGGER_REGISTRY[triggerKey]?.allowContactDetails) return payload;
   const clean = sanitizeNotificationValue(payload);
   // Decided on the words as they came: the cleaned copy can lose the card or account number that made it a hidden text.
-  if (CUSTOMER_TEXT_TRIGGERS.has(triggerKey) && hasCardDetails(payload?.message)) return { ...clean, billing: true };
+  if (CUSTOMER_TEXT_TRIGGERS.has(triggerKey)) return { ...clean, billing: payload?.billing === true || hasCardDetails(payload?.message) };
   return clean;
 }
 
 // The technician-visible alerts that quote a customer's text.
 const CUSTOMER_TEXT_TRIGGERS = new Set(['sms_reply', 'appointment_reschedule_intent']);
 const hasCardDetails = (words) => require('./tech-visit-texts').hasCardCredentials(words);
+// `billing` is what the row stored. A row from before it was stored has none: a masked number in it ("***9012") can be a card or
+// an account as well as a phone, so its words are held back.
+const holdsCardDetails = (billing, words) => billing === true || hasCardDetails(words) || (billing === undefined && String(words || '').includes('***'));
 
 // Emoji strip (owner ruling 2026-07-30, see utils/strip-emoji.js) applies
 // here too: this `built` object also feeds the Web Push payload, which never
@@ -199,7 +203,7 @@ function sanitizeBuiltNotification(built = {}, trigger = {}) {
 function technicianCopy(triggerKey, payload) {
   const trigger = TRIGGER_REGISTRY[triggerKey];
   // A reschedule request that also carries card details: the request and the visit stay, the customer's words go.
-  if (triggerKey === 'appointment_reschedule_intent' && (payload?.billing || hasCardDetails(payload?.message))) {
+  if (triggerKey === 'appointment_reschedule_intent' && holdsCardDetails(payload?.billing, payload?.message)) {
     const noWords = { ...payload, message: require('./tech-visit-texts').HIDDEN_NOTE };
     const { title, body, link } = sanitizeBuiltNotification(trigger.build(noWords), trigger);
     return { title, body, link, payload: noWords };
@@ -217,7 +221,7 @@ function technicianCopy(triggerKey, payload) {
 // (the Messages page hides the same texts).
 function technicianTextRow(row, meta) {
   const words = [row.body, row.detail, meta.payload?.message].filter(Boolean).join('\n');
-  if (!meta.payload?.billing && !hasCardDetails(words)) return row;
+  if (!holdsCardDetails(meta.payload?.billing, words)) return row;
   const { message: _message, ...payload } = meta.payload || {};
   return { ...row, body: require('./tech-visit-texts').HIDDEN_NOTE, detail: null, metadata: { ...meta, payload } };
 }
@@ -226,7 +230,7 @@ function technicianTextRow(row, meta) {
 // customer's words; `billing` was set on the row from the words before they were cleaned.
 function technicianFollowupRow(row, meta) {
   const quoted = [...`${row.body || ''}\n${row.detail || ''}`.matchAll(/“([^”]*)/g)].map((m) => m[1]).join('\n');
-  if (!meta.billing && !hasCardDetails(quoted)) return row;
+  if (!holdsCardDetails(meta.billing, quoted)) return row;
   return { ...row, body: require('./tech-visit-texts').HIDDEN_NOTE, detail: null };
 }
 
@@ -235,18 +239,41 @@ const TEXT_ROW_COPIES = { sms_reply: technicianTextRow, sms_operational_followup
 // The stored bell row as a technician reads it (NotificationService.getAdminNotifications). A row whose trigger
 // names techOmit keys is rebuilt from its stored payload; one with no stored payload keeps its title and loses its
 // body (fail closed). Every other row is returned as stored.
+function parseStored(text) {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
 function technicianRowCopy(row) {
-  let meta = row?.metadata;
-  if (typeof meta === 'string') {
-    try { meta = JSON.parse(meta); } catch { meta = null; }
-  }
+  const meta = typeof row?.metadata === 'string' ? parseStored(row.metadata) : row?.metadata;
   const quoting = TEXT_ROW_COPIES[meta?.triggerKey];
   if (quoting) return quoting(row, meta);
   const omits = TRIGGER_REGISTRY[meta?.triggerKey]?.techOmit?.length;
-  if (omits && !meta.payload) return { ...row, body: null };
+  if (omits && !meta.payload) return { ...row, body: null, detail: null };
   const copy = technicianCopy(meta?.triggerKey, meta?.payload);
   if (!copy) return row;
-  return { ...row, title: copy.title, body: copy.body, link: copy.link, metadata: { ...meta, payload: copy.payload } };
+  // `detail` can hold a long body in full (applyAdminBrevityGuard), so the stored one goes with the stored body.
+  return { ...row, title: copy.title, body: copy.body, detail: null, link: copy.link, metadata: { ...meta, payload: copy.payload } };
+}
+
+// A page of stored rows as a technician reads them. The first piece of a card number sent in parts was stored before the next
+// piece came, so the texts behind each row are looked up again in the text log: by Twilio id, or by log id for a follow-up reminder.
+async function technicianRowCopies(rows, conn) {
+  const { numberPieceIds } = require('./tech-visit-texts');
+  const read = rows.map((row) => {
+    const metadata = (typeof row?.metadata === 'string' ? parseStored(row.metadata) : row?.metadata) || {};
+    const sids = CUSTOMER_TEXT_TRIGGERS.has(metadata.triggerKey) ? [metadata.payload?.twilioSid] : [];
+    const logIds = metadata.triggerKey === 'sms_operational_followup' ? [metadata.sms_log_id, ...(metadata.spoke_for || [])] : [];
+    return { row, metadata, sids: sids.filter(Boolean).map(String), logIds: logIds.filter(Boolean).map(String) };
+  });
+  const [bySid, byLogId] = await Promise.all([
+    numberPieceIds(conn, 'twilio_sid', [...new Set(read.flatMap((item) => item.sids))]),
+    numberPieceIds(conn, 'id', [...new Set(read.flatMap((item) => item.logIds))]),
+  ]);
+  return read.map(({ row, metadata, sids, logIds }) => {
+    if (logIds.some((id) => byLogId.has(id))) return technicianRowCopy({ ...row, metadata: { ...metadata, billing: true } });
+    if (sids.some((id) => bySid.has(id))) return technicianRowCopy({ ...row, metadata: { ...metadata, payload: { ...metadata.payload, billing: true } } });
+    return technicianRowCopy(row);
+  });
 }
 
 // A call alert opens the call it is about: the Calls tab reads
@@ -1358,6 +1385,21 @@ const TRIGGER_REGISTRY = {
       link: p.alertLink || '/admin/communications',
     }),
   },
+  // A chargeback opened (owner 2026-12-24). stripe-webhook.js writes the bell row and names this kind with notifyAdmin's
+  // bannerKind; admin-only.
+  dispute_opened: {
+    label: 'Chargeback opened',
+    category: 'dispute',
+    priority: 'high',
+    group: 'Payments',
+    rule: { area: 'Billing', severity: 'needs-you', who: 'person', expiryDays: 30 },
+    adminRoleOnly: true,
+    build: (p) => ({
+      title: p.alertTitle || 'Dispute opened',
+      body: p.alertBody || 'A customer disputed a charge. Respond with evidence before the deadline.',
+      link: p.alertLink || '/admin/invoices',
+    }),
+  },
   bundle_quote_requested: {
     label: 'Bundle quote requested',
     category: 'estimate',
@@ -1825,9 +1867,11 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
 // tomorrow (owner 2026-12-21); a text about a later visit still shows in the technician's list. techLine: the technician
 // line the text came to; its holder gets a card and a banner from tech-line.js, so this alert leaves that one phone to it.
 // A text with card details rings no technician: its words are the office's.
+// A quiet-list type (admin-alert-levels.js) rings no phone, whatever anyone's Settings say.
 async function phonesThatRing(triggerKey, users, customerId, techLine, payload) {
+  if (LIST_TRIGGERS.has(triggerKey)) return [];
   if (triggerKey !== 'sms_reply') return users;
-  if (hasCardDetails(payload?.message)) return users.filter((u) => u.role !== 'technician');
+  if (payload?.billing === true || hasCardDetails(payload?.message)) return users.filter((u) => u.role !== 'technician');
   const onlyVisitSoon = require('../config/feature-gates').techLoginPrivacyLive?.();
   const holder = techLine ? await require('./tech-line').technicianForLine(techLine) : null;
   const { technicianHasVisitSoon } = require('./technician-visit-scope');
@@ -2579,7 +2623,7 @@ module.exports = {
   bellWanted,
   TRIGGER_REGISTRY,
   technicianCopy,
-  technicianRowCopy,
+  technicianRowCopy, technicianRowCopies,
   __private: {
     maskEmail,
     maskPhone,

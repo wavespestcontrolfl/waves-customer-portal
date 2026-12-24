@@ -15336,25 +15336,28 @@ function retiredGateInputsForVisitEdit({
 // quote — refuses the retired 4x T&S plan, so an accepted quote that still
 // carries it predates the retirement or belongs to the customer already on
 // it: booking its visits is honoring that sale, not making a new one. An
-// open (sent/viewed) quote vouches for nothing.
+// open (sent/viewed) quote vouches for nothing, except an office 4x shrub sale
+// (four_x, owner 2026-12-22): that program is sold today, and its visits use
+// the same quarterly catalog row.
 const VOUCHED_ESTIMATE_FAMILY_PREFIX = {
   tree_shrub: 'tree & shrub',
   lawn_care: 'lawn care',
 };
 
 function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
-  if (!linkedEstimate || linkedEstimate.status !== 'accepted') return new Set();
+  if (!linkedEstimate) return new Set();
   let data = linkedEstimate.estimate_data || {};
   if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = {}; } }
   // The exact retired row the quote carries (codex r22): the shared label
   // matcher over each recurring T&S or Lawn row's identity fields, so an
   // accepted legacy 12x Premium T&S quote vouches for nothing while accepted
   // retired T&S or 4x/6x Lawn quotes vouch only for their exact retired key.
-  const { acceptanceServiceLists, recurringServiceKey } = require('./estimate-public');
+  const { acceptanceServiceLists, recurringServiceKey, soldOfficeFourVisits } = require('./estimate-public');
   const { retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
   const activeRetired = retiredSaleServiceKeys();
   const vouched = new Set();
-  for (const svc of acceptanceServiceLists(data).recurringSvcList || []) {
+  const rows = acceptanceServiceLists(data).recurringSvcList || [];
+  for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter((row) => recurringServiceKey(row) === 'tree_shrub' && soldOfficeFourVisits(data))) {
     const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
     if (!prefix) continue;
     for (const key of [svc?.service, svc?.serviceKey, svc?.service_key]) {
@@ -24837,7 +24840,7 @@ router.put('/:id/status', async (req, res, next) => {
         }
 
         transition = await transitionJobStatus({
-          jobId: svc.id,
+          jobId: await lockApprovedVisit(trx, svc.id, req.ibApprovedVisit),
           fromStatus,
           toStatus,
           transitionedBy: req.technicianId,
@@ -24934,9 +24937,9 @@ router.put('/:id/status', async (req, res, next) => {
       try {
         const result = await trackTransitions.markEnRoute(svc.id, {
           actorType: 'admin',
-          actorId: req.technicianId,
+          actorId: req.technicianId, ...req.ibTrackerFence,
         });
-        enRouteResult = result;
+        enRouteResult = req.ibEnRouteResult = result; // the req copy is read only by markEnRouteFromBar
         await recordTrackTransitionResultFailure({
           jobId: svc.id,
           action: 'mark_en_route',
@@ -26306,7 +26309,7 @@ router.get('/:id/estimate-source', async (req, res, next) => {
     // Fail-soft: a bad estimate_data shape must not hide the money facts.
     let lines = [];
     try {
-      const { indexServicesForSchedule, scheduleLinesFromEstimate } = require('./admin-customers')._private;
+      const { indexServicesForSchedule, scheduleLinesFromEstimate, priceLikeOnlineAccept } = require('./admin-customers')._private;
       const serviceRows = await db('services')
         .where({ is_active: true })
         .select(
@@ -26315,7 +26318,7 @@ router.get('/:id/estimate-source', async (req, res, next) => {
           'base_price', 'price_range_min', 'price_range_max',
         )
         .catch(() => []);
-      lines = scheduleLinesFromEstimate(est, indexServicesForSchedule(serviceRows));
+      lines = await priceLikeOnlineAccept(est, scheduleLinesFromEstimate(est, indexServicesForSchedule(serviceRows)));
     } catch { lines = []; }
     const fullPayload = {
       linked: true,
@@ -32017,6 +32020,32 @@ module.exports.loadProjectCompletionContextByServiceId = loadProjectCompletionCo
 module.exports.serializeCheckoutInvoiceForFeed = serializeCheckoutInvoiceForFeed;
 module.exports.mapAddonRow = mapAddonRow;
 
+// The visit an Intelligence Bar card showed, checked again under the row lock the status write holds: a reassignment or
+// move that lands after the card's last read is refused (as 'not in state') instead of messaging the customer about it.
+// Every other caller passes no approved visit and only gets its id back.
+async function lockApprovedVisit(trx, id, approved) {
+  if (!approved) return id;
+  const row = await trx('scheduled_services').where({ id }).forUpdate().first(...Object.keys(approved));
+  const now = { ...row, scheduled_date: dateOnly(row?.scheduled_date) };
+  const changed = Object.keys(approved).some((key) => String(now[key] || '') !== String(approved[key] || ''));
+  if (changed) throw new Error(`Visit ${id} is not in state the card showed`);
+  return id;
+}
+
+// The Intelligence Bar's mark_en_route: the Schedule page's own status handler, as registered above, for an office login.
+module.exports.markEnRouteFromBar = function markEnRouteFromBar({ visitId, actor, approved }) {
+  const { route } = router.stack.find((layer) => layer.route?.path === '/:id/status' && layer.route.methods.put);
+  const req = { params: { id: visitId }, body: { status: 'en_route' }, techRole: 'admin', technicianId: actor,
+    ibApprovedVisit: approved, ibTrackerFence: { expectTechnicianId: approved.technician_id } };
+  return new Promise((resolve, reject) => {
+    const res = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(json) { resolve({ status: this.statusCode, json, messageOutcome: req.ibEnRouteResult?.smsOutcome || null }); return this; },
+    };
+    Promise.resolve(route.stack.at(-1).handle(req, res, reject)).catch(reject);
+  });
+};
 // Same handler as POST / — see createScheduleBooking above.
 module.exports.createScheduleBooking = createScheduleBooking;
 // The create handler's own series-date plan, price builder and lawn-rounds pattern rewrite — consumed lazily by the IB

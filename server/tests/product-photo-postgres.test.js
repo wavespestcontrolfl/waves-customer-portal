@@ -17,7 +17,8 @@ jest.mock('../services/photos', () => ({ putPhotoBuffer: jest.fn(), deletePhoto:
 
 const photos = require('../services/photos');
 const migration = require('../models/migrations/20261222180000_product_photo');
-const { allProductPhotos, photoFor, setProductPhoto, productPhotoUrl } = require('../services/product-photos');
+const equipmentMigration = require('../models/migrations/20261224020000_equipment_photo');
+const { allProductPhotos, photoFor, setEquipmentPhoto, setProductPhoto, productPhotoUrl } = require('../services/product-photos');
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('product photo on PostgreSQL', () => {
@@ -31,6 +32,8 @@ jest.setTimeout(30000);
     await mockConn.raw('CREATE TABLE ??.products_catalog (LIKE public.products_catalog INCLUDING ALL)', [schema]);
     await migration.up(mockConn);
     await migration.up(mockConn);
+    await mockConn.raw('CREATE TABLE ??.equipment (LIKE public.equipment INCLUDING ALL)', [schema]);
+    await equipmentMigration.up(mockConn);
     [product] = await mockConn('products_catalog').insert({ name: 'Synthetic SC' }).returning('*');
     // Taken sideways, with a camera note in the file: both are gone from what is stored.
     const buffer = await sharp({ create: { width: 2000, height: 1000, channels: 3, background: '#aa3322' } })
@@ -74,6 +77,16 @@ jest.setTimeout(30000);
     await expect(setProductPhoto(randomUUID(), file)).rejects.toMatchObject({ statusCode: 404 });
     expect(photos.putPhotoBuffer).not.toHaveBeenCalled();
     expect(await savedKey()).toBe(before);
+  });
+
+  test('a piece of equipment keeps its photo on its own row and in its own folder', async () => {
+    const [item] = await mockConn('equipment').insert({ name: 'Synthetic reel', category: 'reel' }).returning('*');
+    const { photoUrl } = await setEquipmentPhoto(item.id, file);
+    const [key] = photos.putPhotoBuffer.mock.calls[0];
+    expect(key).toMatch(new RegExp(`^equipment-photos/${item.id}/\\d+\\.webp$`));
+    expect(photoUrl).toBe(`https://signed.example/${key}`);
+    expect((await mockConn('equipment').where({ id: item.id }).first()).photo_s3_key).toBe(key);
+    await expect(setEquipmentPhoto(product.id, file)).rejects.toMatchObject({ statusCode: 404, message: 'Equipment not found' });
   });
 
   test('the office photo wins over the starter picture, which wins over nothing', async () => {

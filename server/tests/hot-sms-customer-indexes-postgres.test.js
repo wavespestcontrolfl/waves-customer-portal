@@ -212,11 +212,13 @@ postgres('hot sms_log and customers LOWER(email) indexes (PostgreSQL)', () => {
       const bareRow = mkEmail(targetEmail.toUpperCase(), 1000);
       const bracketRow = mkEmail(`Avery Sample <${targetEmail}>`, 2000);
       const commentRow = mkEmail(`${targetEmail} (Avery)`, 3000);
-      // Malformed multi-@ header still extracts targetEmail via extractEmailAddresses -> must hit non-bare branch.
-      const extraAtRow = mkEmail(`@${targetEmail}`, 3500);
+      // Extra @ in the display name still extracts targetEmail via extractEmailAddresses -> must hit non-bare branch.
+      const extraAtRow = mkEmail(`Avery @ Home <${targetEmail}>`, 3500);
+      // A leading @ names no mailbox (nodemailer 10.6.8), so this row is fetched and then left out.
+      const leadingAtRow = mkEmail(`@${targetEmail}`, 3600);
       // 52 bare substring-noise rows must neither match nor trigger false truncation.
       const noiseRows = Array.from({ length: 52 }, (_, i) => mkEmail(`noise+${targetEmail}`, 4000 + i * 10));
-      await trx('emails').insert([...fillerUnlinked, bareRow, bracketRow, commentRow, extraAtRow, ...noiseRows]);
+      await trx('emails').insert([...fillerUnlinked, bareRow, bracketRow, commentRow, extraAtRow, leadingAtRow, ...noiseRows]);
       await trx.raw('ANALYZE emails');
 
       const unlinkedQ = trx('emails')

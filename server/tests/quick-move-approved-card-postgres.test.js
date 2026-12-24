@@ -3,6 +3,8 @@
  * the rebooker are all real. Proves two things the fake-database suite cannot:
  *   - an unchanged visit or plan is NOT refused: what the card pinned is what the rebooker reads under its locks;
  *   - a change that lands AFTER Confirm re-planned and BEFORE the writer runs moves nothing (Codex #10287 round 1).
+ * The bar's plan move (reschedule_appointment, gap #22) runs here too: its card is SAVED to ib_pending_actions and read
+ * back before Confirm, because jsonb returns object keys in its own order (2026-12-23: every such move was refused).
  * Fixtures are fictitious; every row is removed after its test. Runs in the DB-gated CI step; skips without DATABASE_URL.
  */
 const SKIP = !process.env.DATABASE_URL;
@@ -34,6 +36,8 @@ postgres('quick_move is bound to the approved card (real Postgres)', () => {
     if (!['localhost', '127.0.0.1'].includes(hostname)) throw new Error('Use a disposable local database');
     process.env.GATE_IB_QUICK_MOVE = 'true';
     process.env.GATE_COLLECTIVE_SERIES_ANCHOR = 'true';
+    process.env.GATE_ADMIN_COLLECTIVE_MOVE = 'true';
+    process.env.GATE_IB_SERIES_MOVE = 'true';
     db = require('../models/db');
     dispatch = require('../routes/admin-dispatch');
     ({ executeQuickMoveTool } = require('../services/intelligence-bar/quick-move-tools'));
@@ -43,6 +47,7 @@ postgres('quick_move is bound to the approved card (real Postgres)', () => {
   afterEach(async () => {
     jest.restoreAllMocks();
     const mine = (table) => db(table).whereIn('customer_id', made.customers);
+    await db('ib_pending_actions').whereIn('requested_by', made.techs).del();
     await mine('reschedule_log').del();
     await mine('series_moves').del();
     await mine('scheduled_services').update({ visit_id: null });
@@ -58,6 +63,8 @@ postgres('quick_move is bound to the approved card (real Postgres)', () => {
   afterAll(async () => {
     delete process.env.GATE_IB_QUICK_MOVE;
     delete process.env.GATE_COLLECTIVE_SERIES_ANCHOR;
+    delete process.env.GATE_ADMIN_COLLECTIVE_MOVE;
+    delete process.env.GATE_IB_SERIES_MOVE;
     await db.destroy();
   });
 
@@ -175,6 +182,49 @@ postgres('quick_move is bound to the approved card (real Postgres)', () => {
     let before;
     const out = await confirm(f, await cardOf(f), async () => { await change(f); before = await slots(f); });
     expect(out).toMatchObject({ code: 'not_moved' });
+    expect(await slots(f)).toEqual(before);
+  });
+
+  // The plan-move card as the route stores it, claimed by Confirm: what comes back is what Postgres kept.
+  async function savedPlanMove(f) {
+    const PendingActions = require('../services/intelligence-bar/pending-actions');
+    const { planSeriesMove } = require('../services/intelligence-bar/series-move');
+    const newDate = day(1);
+    const { plan, refusal } = await planSeriesMove({ appointmentId: f.visit.id, newDate, window: { start: '13:00', end: '14:00' } });
+    expect(refusal).toBeUndefined();
+    const card = await PendingActions.createPendingAction({
+      toolName: 'reschedule_appointment', requestedBy: f.techId, summary: 'Synthetic plan move',
+      params: { appointment_id: f.visit.id, new_date: newDate, new_time_window: '1:00 PM', _series_move: plan },
+    });
+    const { params } = await db('ib_pending_actions').where({ id: card.id }).first('params');
+    return { plan, params };
+  }
+  const confirmPlanMove = (f, params) => require('../services/intelligence-bar/tools')
+    .executeTool('reschedule_appointment', params, { ...actor(f), confirmed: true });
+
+  test('guard: an unchanged plan-move card still moves the plan after its save to the database', async () => {
+    const f = await fixture({ plan: true });
+    await makeVisit(await makeCustomer(), f.techId, { scheduled_date: day(1), window_start: '13:00', window_end: '14:00' });
+    const { plan, params } = await savedPlanMove(f);
+    expect(plan.occurrences).toHaveLength(3);
+    expect(plan.conflict_snapshot).toHaveLength(1);
+    // The fault itself: same content, other key order.
+    expect(params._series_move).toEqual(plan);
+    expect(JSON.stringify(params._series_move)).not.toBe(JSON.stringify(plan));
+    expect(await confirmPlanMove(f, params)).toMatchObject({ success: true, plan_move: true, visits_moved: 3 });
+    expect(await slots(f)).toEqual(plan.occurrences.map((o) => `${o.to_date} ${o.to_start.slice(0, 5)}`).sort());
+  });
+
+  test.each([
+    ['a later visit changed its window', (f) => db('scheduled_services').where({ id: f.later[0].id }).update({ window_start: '15:00', window_end: '16:00' })],
+    ['a later visit changed its date', (f) => db('scheduled_services').where({ id: f.later[1].id }).update({ scheduled_date: day(183) })],
+    ['another visit took the new time', async (f) => makeVisit(await makeCustomer(), f.techId, { scheduled_date: day(1), window_start: '13:00', window_end: '14:00' })],
+  ])('guard: a saved plan-move card moves nothing when %s', async (_label, change) => {
+    const f = await fixture({ plan: true });
+    const { params } = await savedPlanMove(f);
+    await change(f);
+    const before = await slots(f);
+    expect(await confirmPlanMove(f, params)).toMatchObject({ preview_changed: true });
     expect(await slots(f)).toEqual(before);
   });
 });

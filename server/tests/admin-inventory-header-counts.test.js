@@ -54,6 +54,7 @@ beforeEach(() => {
     if (fromTable(sql, 'products_catalog') && sql.includes('total_products')) {
       return [{ total_products: 3, priced: 1, needs_price: 2, in_stock: 2, low_stock: 0, avg_price: 10 }];
     }
+    if (fromTable(sql, 'price_approval_events')) return [{ count: '3' }];
     if (fromTable(sql, 'price_approvals')) return [{ pending: 4, approved: 1, rejected: 0 }];
     if (fromTable(sql, 'product_restock_requests')) return [{ count: 5 }];
     if (sql.includes('count(*)')) return [{ count: 0 }];
@@ -67,13 +68,14 @@ describe('GET /stats', () => {
     expect(next).not.toHaveBeenCalled();
     expect(res.body).toMatchObject({
       products: { total: 3, priced: 1, needsPrice: 2, inStock: 2, lowStock: 0 },
-      approvals: { pending: 4, approved: 1, rejected: 0 },
+      approvals: { pending: 7, approved: 1, rejected: 0 }, // 4 approvals and 3 vendor price updates
       restockRequests: { open: 5 },
     });
   });
 
   test.each([
     ['price_approvals', { approvals: null }],
+    ['price_approval_events', { approvals: null }],
     ['product_restock_requests', { restockRequests: { open: null } }],
   ])('a failed %s read is null (unknown), never a zero', async (table, expected) => {
     failing.add(table);

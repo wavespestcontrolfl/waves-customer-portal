@@ -63,7 +63,7 @@ export function StaffChatPhotos({ photos }) {
   );
 }
 
-function PhotoTray({ photos, disabled, onRemove }) {
+export function PhotoTray({ photos, disabled, onRemove }) {
   if (!photos.length) return null;
   return (
     <div className="mt-2">
@@ -82,7 +82,7 @@ function PhotoTray({ photos, disabled, onRemove }) {
   );
 }
 
-function useDraftPhotos(setError) {
+export function useDraftPhotos(setError) {
   const [photos, setPhotos] = useState([]);
   const [preparing, setPreparing] = useState(false);
   const latest = useRef(photos);
@@ -143,9 +143,10 @@ export function useMicOffWhenHidden(active, { listening, starting, toggle, cance
  * goes as a new message: the server answers a clientId it already has with its first copy, and the edit would be lost.
  * onSending(true|false): whoever can close the composer keeps it open meanwhile, or a failed send would lose all that.
  * Leaving the page is held the same way.
+ * sendLabel: the words on Send, where a plain "Send" could mean two things.
  * onDraft(true|false): whether an answer is under way, typed, spoken or with a photo.
  */
-export function StaffChatComposer({ path, fields, onSent, onSending, onDraft, active = true, autoListen }) {
+export function StaffChatComposer({ path, fields, onSent, onSending, onDraft, active = true, autoListen, sendLabel = "Send" }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -216,7 +217,7 @@ export function StaffChatComposer({ path, fields, onSent, onSending, onDraft, ac
       {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
       <div className="mt-2 flex items-center gap-2">
         <Button variant="primary" className="min-h-11 flex-1" disabled={sending || preparing || dict.hearing || (!text.trim() && !photos.length)} onClick={send}>
-          {sending ? "Sending…" : preparing ? "Adding photos…" : "Send"}
+          {sending ? "Sending…" : preparing ? "Adding photos…" : sendLabel}
         </Button>
       </div>
     </div>

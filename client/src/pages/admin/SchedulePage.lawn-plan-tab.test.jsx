@@ -170,7 +170,7 @@ describe("a lawn stop's one screen", () => {
     const sheet = within(screen.getByRole("dialog", { name: "Certainty Turf Herbicide" }));
     expect(sheet.getByText("Wear gloves.")).toBeInTheDocument();
     for (const text of ["1 of 2 used this year", "At least 28 days between treatments", "Label: Wind up to 10 mph · EPA 1-2"]) expect(sheet.getByText(text)).toBeInTheDocument();
-    expect(sheet.getByRole("link", { name: "Label" })).toHaveAttribute("href", "https://example.com/label");
+    expect(sheet.getByRole("button", { name: "Label" })).toBeInTheDocument();
     fireEvent.click(sheet.getByLabelText("Use Certainty Turf Herbicide"));
     await waitFor(() => expect(lastCardIds()).toEqual(["cert"]));
     await waitFor(() => expect(sheet.getByLabelText("Use Certainty Turf Herbicide")).not.toBeDisabled());

@@ -24584,14 +24584,14 @@ const CallRecordingProcessor = {
                     // real schedule overlaps continue ringing the owner bell.
                     const bookingAlertVariant = [
                       { title: 'Call booking outside normal hours', extraMeta: { feed: 'activity', quiet: true } },
-                      { title: 'Call booking overlaps the schedule', extraMeta: {} },
+                      { title: 'Call booking overlaps the schedule', extraMeta: {}, bell: true },
                     ][Number(bookingTimeConflicts.length > 0)];
                     await require('./notification-service').notifyAdmin(
                       'schedule',
                       bookingAlertVariant.title,
                       `Phone-booked ${svc.service_type || 'visit'} on ${scheduledDate} at ${windowStart || '09:00'} ${conflictBits.join(' and ')} — review it on the dispatch board.`,
                       {
-                        link: '/admin/dispatch',
+                        link: '/admin/dispatch', bell: bookingAlertVariant.bell,
                         metadata: {
                           scheduledServiceId: svc.id,
                           followUpScheduledServiceId: followUpCreated?.id || null,

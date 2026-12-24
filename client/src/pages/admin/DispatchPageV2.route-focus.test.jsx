@@ -54,7 +54,7 @@ const ACTIVE_STOP = {
   propertyAlerts: [{ type: 'gate', text: 'Gate: #4812' }],
 };
 
-function renderPage({ role = 'technician', date = TODAY, activeTab = 'board', isMobile = true } = {}) {
+function renderPage({ role = 'technician', date = TODAY, activeTab = 'board', isMobile = true, onToday } = {}) {
   mobileViewport = isMobile;
   localStorage.clear();
   const user = role ? { id: `staff-${role}`, role } : null;
@@ -63,7 +63,7 @@ function renderPage({ role = 'technician', date = TODAY, activeTab = 'board', is
     <MemoryRouter initialEntries={[`/admin/dispatch?date=${date}`]}>
       <Routes>
         <Route element={<Outlet context={user ? { user } : {}} />}>
-          <Route path="/admin/dispatch" element={<DispatchPageV2 activeTab={activeTab} />} />
+          <Route path="/admin/dispatch" element={<DispatchPageV2 activeTab={activeTab} onToday={onToday} />} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -104,6 +104,19 @@ afterEach(() => {
 
 const statusWrites = () => adminFetch.mock.calls.filter(([, init]) => init?.method && init.method !== 'GET')
   .map(([url, init]) => [url, init.body ? JSON.parse(init.body).status : undefined]);
+
+it("reports today's visits for the time clock, and never another day's", async () => {
+  const onToday = vi.fn();
+  const { unmount } = renderPage({ onToday });
+  await waitFor(() => expect(onToday).toHaveBeenCalledWith([expect.objectContaining({ id: ACTIVE_STOP.id })]));
+  unmount();
+  onToday.mockClear();
+  adminFetch.mockImplementation(async () => ({ date: '2020-01-02', services: [ACTIVE_STOP], technicians: [], techSummary: [] }));
+  renderPage({ onToday, date: '2020-01-02' });
+  await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/schedule?date=2020-01-02', expect.anything()));
+  await screen.findByText('Day strip');
+  expect(onToday).not.toHaveBeenCalled();
+});
 
 describe('DispatchPageV2 RouteFocus integration', () => {
   it('renders RouteFocus on today board, wires mobile Close out, Message, and More without extra writes', async () => {
