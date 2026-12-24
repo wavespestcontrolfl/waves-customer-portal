@@ -47,7 +47,7 @@ const { parseETDateTime, etDateString, addETDays, formatETDate } = require('../u
 const NotificationService = require('../services/notification-service');
 const { getDailyRainOutlookBounded } = require('../services/weather-forecast');
 const { resolveTechPhotoUrl } = require('../services/tech-photo');
-const { stampedDivergesSql, VISIT_HOME_COLUMNS, visitAtCustomerHome, inheritReferenceUnit } = require('../services/stamped-address');
+const { stampedDivergesSql, VISIT_HOME_COLUMNS, visitAtCustomerHome, withPropertyPlace } = require('../services/stamped-address');
 const { isLawnTreatmentVisit } = require('../services/lawn-treatment-visit');
 const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 const { loadWateringHome } = require('../services/watering-home');
@@ -689,17 +689,6 @@ async function wateringLineFor(svc) {
   }
 }
 
-// Where the visit is: its stamped address, with what the stamp leaves out (all of it, the unit, the city) from its own property,
-// which may be a rental.
-async function withPropertyPlace(svc) {
-  if (!svc.property_id) return svc;
-  const p = await db('customer_properties').where({ id: svc.property_id, customer_id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
-  if (!p?.address_line1) return svc;
-  const place = { service_address_line1: p.address_line1, service_address_line2: p.address_line2, service_address_city: p.city, service_address_zip: p.zip };
-  if (!svc.service_address_line1) return { ...svc, ...place };
-  return { ...inheritReferenceUnit(svc, place), service_address_city: svc.service_address_city || p.city, service_address_zip: svc.service_address_zip || p.zip };
-}
-
 // "Before your lawn visit" card (owner 2026-11-14, no gate: a page card with no write). Additive: `{ lawnPrep: { petsOnFile,
 // wateringLine? } }` only for an upcoming lawn treatment visit at the customer's home; any other visit leaves the key absent
 // and the payload byte-identical. A grouped stop passes each member's raw service type (one lawn member is enough).
@@ -710,7 +699,7 @@ async function lawnPrepField(svc, state, members) {
   if (state !== 'upcoming') return {};
   try {
     const serviceTypes = Array.isArray(members) && members.length ? members.map((m) => m.service_type) : [svc.service_type];
-    if (!isLawnTreatmentVisit(serviceTypes) || !visitAtCustomerHome(await withPropertyPlace(svc))) return {};
+    if (!isLawnTreatmentVisit(serviceTypes) || !visitAtCustomerHome(await withPropertyPlace(db, svc))) return {};
     const prefs = await db('property_preferences').where({ customer_id: svc.customer_id }).first('pets_structured');
     let pets = prefs?.pets_structured;
     if (typeof pets === 'string') {

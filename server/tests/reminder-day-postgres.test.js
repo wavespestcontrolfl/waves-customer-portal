@@ -370,6 +370,65 @@ postgres('one reminder for a customer\'s day', () => {
     await mockPg('technicians').where({ id: tech.id }).del();
   });
 
+  test('a booking the office has not reviewed is not on the page, so it keeps its own reminder', async () => {
+    const c = await makeCustomer(['own_home', 'family_home']);
+    const { DISPATCH_OWNED_PENDING_SOURCE_ACTIONS: [source] } = require('../services/call-booking-source-actions');
+    const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00', { status: 'pending', source_action: source, customer_confirmed: false })];
+    await scan();
+    expect(texts().filter((m) => m.appointmentId === a.id)).toHaveLength(1);
+    expect(texts().find((m) => m.appointmentId === a.id).metadata.digest_service_ids || []).not.toContain(b.id);
+    expect(await sentFlag(b)).toBe(about().includes(b.id));
+  });
+
+  // The people named for one visit only (call-visit-recipient.js), as calls: who they are is that module's own test.
+  const visitOnly = () => {
+    const recipients = require('../services/call-visit-recipient');
+    const spies = [jest.spyOn(recipients, 'anyGateLive').mockReturnValue(true), jest.spyOn(recipients, 'dispatchModeForContacts').mockReturnValue('all'),
+      jest.spyOn(recipients, 'notifyVisitRecipients').mockResolvedValue(true), jest.spyOn(recipients, 'notifyGroupedSiblingAdminOnSite').mockResolvedValue()];
+    return { told: () => spies[2].mock.calls.map(([o]) => o.scheduledServiceId), last: () => spies[2].mock.calls.at(-1)[0], restore: () => spies.forEach((x) => x.mockRestore()) };
+  };
+
+  test('people named for a covered visit are told once it is closed, not when it moved while the text went out', async () => {
+    const c = await makeCustomer(['own_home', 'family_home', 'family_home']);
+    const [a, b, e] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00'), await visit(c, 2, '10:00')];
+    const legs = visitOnly();
+    const send = sendCustomerMessage.getMockImplementation();
+    sendCustomerMessage.mockImplementation(async (input) => {
+      const result = await send(input);
+      if (input.metadata?.appointment_id === a.id || input.appointmentId === a.id) await mockPg('appointment_reminders').where({ scheduled_service_id: b.id }).update({ appointment_time: parseETDateTime(`${dayPlus(3)}T09:00`) });
+      return result;
+    });
+    await scan();
+    const told = legs.told();
+    legs.restore();
+    expect(told).toContain(e.id);
+    expect(told).not.toContain(b.id);
+    expect(await sentFlag(b)).toBe(false);
+  });
+
+  test('a crash after the text: the people named for a covered visit are still told', async () => {
+    const c = await makeCustomer(['own_home', 'family_home']);
+    const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];
+    await scan();
+    await mockPg('appointment_reminders').where({ scheduled_service_id: b.id }).update({ reminder_24h_sent: false, reminder_24h_sent_at: null });
+    const legs = visitOnly();
+    await scan('12:15');
+    const [told, last] = [legs.told(), legs.last()];
+    legs.restore();
+    expect([about(), told]).toEqual([[a.id], [b.id]]);
+    expect(last).toMatchObject({ kind: 'reminder_24h', dayOnly: false, excludePhones: [expect.stringMatching(/^\+1941555/)] });
+  });
+
+  test('a covered lawn visit at another home with no stamped address never brings the own home\'s lawn sentence', async () => {
+    process.env.GATE_LAWN_PREVISIT_LINE = 'true';
+    const c = await makeCustomer(['own_home', 'family_home']);
+    const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00', { service_type: 'Lawn Care', service_address_line1: null })];
+    await scan();
+    delete process.env.GATE_LAWN_PREVISIT_LINE;
+    expect([about(), await sentFlag(b)]).toEqual([[a.id], true]);
+    expect(texts()[0].body).not.toMatch(/while we treat/);
+  });
+
   test('a link of the same visit that a former tenant was given earlier never lists the day', async () => {
     const c = await makeCustomer(['own_home', 'family_home']);
     const [a, b] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00')];

@@ -23,7 +23,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
-const { live, loadDayVisits, dayMayBeListed } = require('./day-visits');
+const { live, loadDayVisits, dayMayBeListed, toldToCustomer } = require('./day-visits');
 
 const HOUR = 3600000;
 // dueHours: the scan's own bands. releaseHours: a first stop still held this close to its visit no longer holds the others.
@@ -92,10 +92,11 @@ async function planDay({ tier, entries, now, helpers }) {
   const day = etDateString(apptTime);
   const visits = await loadDayVisits(db, customerId, day);
   if (!dayMayBeListed(customer, visits)) return null;
-  // The page's order: two visits at one hour go by the route, so the text and the page name the same first stop.
-  const place = (e) => visits.findIndex((v) => String(v.id) === String(e.r.scheduled_service_id));
+  // What the page lists, in its order: two visits at one hour go by the route, so text and page name the same first stop.
+  const listed = visits.filter(toldToCustomer).map((v) => String(v.id));
+  const place = (e) => listed.indexOf(String(e.r.scheduled_service_id));
   const members = [];
-  for (const entry of [...entries].sort((a, b) => a.apptTime - b.apptTime || place(a) - place(b))) {
+  for (const entry of entries.filter((e) => place(e) >= 0).sort((a, b) => a.apptTime - b.apptTime || place(a) - place(b))) {
     const member = await memberOf(entry, tier, helpers);
     if (member) members.push(member);
   }
@@ -130,11 +131,12 @@ async function stillHolds(plan, now, helpers) {
 async function closeCovered(plan, helpers, servedPhones) {
   const { sent } = TIERS[plan.tier];
   for (const m of plan.covered) {
-    await db('appointment_reminders').where({ id: m.r.id, customer_id: plan.customerId, [sent]: false })
+    const closed = await db('appointment_reminders').where({ id: m.r.id, customer_id: plan.customerId, [sent]: false })
       .where('appointment_time', m.r.appointment_time)
       .update({ [sent]: true, [`${sent}_at`]: plan.coveredAt, ...(plan.tier === '24h' ? { reminder_72h_sent: true } : {}) });
-    // People named for that one visit still hear about it, as they do after the list text.
-    await helpers.dispatchVisitOnlyLeg({ kind: plan.tier, customerId: plan.customerId, scheduledServiceId: m.r.scheduled_service_id, dayOnly: m.dayOnly, servedPhones: [...servedPhones] });
+    // People named for that one visit still hear about it, as they do after the list text. Not when it moved meanwhile: the
+    // visit's own reminder, at its new hour, tells them.
+    if (closed) await helpers.dispatchVisitOnlyLeg({ kind: plan.tier, customerId: plan.customerId, scheduledServiceId: m.r.scheduled_service_id, dayOnly: m.dayOnly, servedPhones: [...servedPhones] });
   }
 }
 
@@ -152,16 +154,23 @@ async function auditRowExists(plan) {
 }
 
 // A crash between a day's text and its closes left covered rows open: close them from the text's audit row, with that
-// text's own close time, so reopenLostDays still finds them.
-async function repairDelivered(tier, groups, now) {
+// text's own close time, so reopenLostDays still finds them, and tell the people named for that one visit (each at most once
+// per visit and hour: call-visit-recipient.js).
+async function repairDelivered(tier, groups, now, helpers) {
   const { sent, purpose } = TIERS[tier];
   const repaired = new Set();
   await digest().reconcilePriorDeliveredDigests({ groups, tier, now, handledSet: repaired });
   if (repaired.size) {
-    await db.raw(`UPDATE appointment_reminders r SET ${sent}_at = (a.metadata->'day_reminder'->>'covered_at')::timestamptz${tier === '24h' ? ', reminder_72h_sent = true' : ''}
+    const { rows } = await db.raw(`UPDATE appointment_reminders r SET ${sent}_at = (a.metadata->'day_reminder'->>'covered_at')::timestamptz${tier === '24h' ? ', reminder_72h_sent = true' : ''}
       FROM messaging_audit_log a WHERE r.id = ANY(?) AND a.customer_id = r.customer_id AND a.purpose = ? AND a.sent_at >= ?
-        AND jsonb_exists(a.metadata, 'day_reminder') AND jsonb_exists(a.metadata->'digest_service_ids', r.scheduled_service_id::text)`,
+        AND jsonb_exists(a.metadata, 'day_reminder') AND jsonb_exists(a.metadata->'digest_service_ids', r.scheduled_service_id::text)
+      RETURNING r.customer_id, r.scheduled_service_id, a.metadata->'digest_members' AS members`,
     [[...repaired], purpose, new Date(now.getTime() - 5 * 24 * HOUR)]);
+    for (const row of rows) {
+      const { customer } = await helpers.getCustomerAndTech(row.customer_id, null);
+      const told = (row.members || []).find((m) => m.scheduled_service_id === row.scheduled_service_id);
+      await helpers.dispatchVisitOnlyLeg({ kind: tier, customerId: row.customer_id, scheduledServiceId: row.scheduled_service_id, dayOnly: told?.promise_level === 'day', servedPhones: [customer?.phone].filter(Boolean) });
+    }
   }
   return repaired;
 }
@@ -244,7 +253,7 @@ async function planReminderDays(rows, now, helpers) {
   const tomorrow = etDateString(addETDays(now, 1));
   for (const tier of Object.keys(TIERS)) {
     const groups = digest().groupCandidatesByCustomerDay(rows.filter((r) => !plans.byRow.has(r.id)), tier, now, tomorrow, helpers.holdFreshCallBookedRow);
-    const repaired = await repairDelivered(tier, groups, now)
+    const repaired = await repairDelivered(tier, groups, now, helpers)
       .catch((err) => { logger.warn(`[reminder-day] ${tier} repair of already delivered days skipped: ${err.message}`); return []; });
     repaired.forEach((id) => plans.closed.add(id));
     for (const [key, entries] of groups) {
