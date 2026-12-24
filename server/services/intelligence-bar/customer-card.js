@@ -58,9 +58,10 @@ const saidAlone = (clause, name) => clause.split(' ').some((word, i, words) => w
 const saidOf = (clause, row) => ` ${clause} `.includes(` ${TaskContext.normalizeName(fullName(row))} `)
   || [row.first_name, row.last_name].some(name => name && saidAlone(clause, TaskContext.normalizeName(name)));
 
-function soundsLike(row, said) {
+function soundsLike(row, said, prompt) {
   const { soundOf } = require('./voice-fast'); // loaded on use: it brings the senders with it
-  return said.some(name => [fullName(row), ...(name.includes(' ') ? [] : [row.first_name, row.last_name])].some(own => own && soundOf(own) === soundOf(name)));
+  return said.some(name => [fullName(row), ...(name.includes(' ') ? [] : [row.first_name, row.last_name])].some(own => own && soundOf(own) === soundOf(name))
+    && !insideLongerName(prompt, name));
 }
 
 function todaysStops(req) {
@@ -86,7 +87,7 @@ async function peopleNamed(req, prompt) {
   if (named.matches.length > 1 && !isTechnicianRequest(req)) return [];
   if (named.matches.length) return named.matches;
   const said = [...TaskContext.loneNames(prompt, clause.split(' ')).filter(name => saidAlone(clause, name)), ...phrases];
-  return said.length ? (await todaysStops(req)).filter(row => soundsLike(row, said)) : [];
+  return said.length ? (await todaysStops(req)).filter(row => soundsLike(row, said, prompt)) : [];
 }
 
 const onRoute = async (req, people) => {
@@ -116,7 +117,8 @@ async function readCard(req, customerId) {
     TaskContext.customerById(customerId),
     technicianCurrentVisitFilter(req, excludeHeld(db('scheduled_services').where({ customer_id: customerId, scheduled_date: today })
       .whereNotIn('status', TECH_DEAD_ASSIGNMENT_STATUSES))).orderBy('window_start').limit(4).select('id', 'service_type', 'window_start', 'status'),
-    db('service_records').where({ customer_id: customerId, status: 'completed' }).where('service_date', '<', today)
+    // An old record has no status and is a finished visit, as in the customer list.
+    db('service_records').where({ customer_id: customerId }).whereRaw("COALESCE(status, 'completed') = 'completed'").where('service_date', '<', today)
       .orderBy('service_date', 'desc').first('service_type', 'service_date'),
     lastBill(req, customerId),
   ]);

@@ -71,11 +71,11 @@ const failStream = (res, next) => err => (res.answer && res.headersSent && !res.
   ? res.status(500).json({ error: 'Something went wrong. Ask again.' }) : next(err));
 
 // A reply that ran out of room can end inside a tool call, and the SDK then hands back the half it could read ("change the
-// name" without the phone that followed). That call is dropped, so nothing runs on half an instruction; whole calls stay.
-// The mark goes too (card-ending.js): with a call missing, the cards are not the whole answer.
+// name" without the phone that followed). Such a turn does nothing at all: running only its whole calls could finish part of
+// a request, or bring a bulk change under the number that needs a card. The route asks again after an empty turn.
 const CUT_OFF = new Set(['max_tokens', 'model_context_window_exceeded']);
-const withoutHalfCall = message => (CUT_OFF.has(message.stop_reason) && message.content.at(-1)?.type === 'tool_use'
-  ? { ...message, content: message.content.slice(0, -1).filter(block => !block.text?.includes(MARK)) } : message);
+const orNothing = message => (CUT_OFF.has(message.stop_reason) && message.content.some(block => block.type === 'tool_use')
+  ? { ...message, content: [] } : message);
 
 /** One model call, its words passed on as they come. Same message back as messages.create. */
 async function createStreamed(anthropic, params, options, answer) {
@@ -83,7 +83,7 @@ async function createStreamed(anthropic, params, options, answer) {
   stream.on('text', words => answer.onText(words));
   const message = await stream.finalMessage();
   answer.turnEnded(message);
-  return withoutHalfCall(message);
+  return orNothing(message);
 }
 
 module.exports = { streamWhenAsked, failStream, createStreamed, HOLD_CHARS };

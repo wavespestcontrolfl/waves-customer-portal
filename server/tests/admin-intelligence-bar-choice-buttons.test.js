@@ -505,6 +505,26 @@ describe('offer_choices on /query', () => {
       expect(lines.at(-1).body.response).not.toContain(LONG);
     });
 
+    test('a cut-off turn runs none of its calls: no card, no save, and the bar asks once more', async () => {
+      scriptModelTurns([[]]);
+      mockMessagesCreate.mockReset()
+        .mockResolvedValueOnce({ stop_reason: 'max_tokens', usage: {}, content: [
+          { type: 'tool_use', id: 'tu_1', name: 'update_customer', input: { customer_id: 'c1', updates: { city: 'Venice' } } },
+          { type: 'tool_use', id: 'tu_2', name: 'update_customer', input: { customer_id: 'c1', updates: {} } }] })
+        .mockResolvedValue({ stop_reason: 'end_turn', usage: {}, content: [{ type: 'text', text: 'That was too long. Ask for one change at a time.' }] });
+      let body;
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/intelligence-bar/query`, { method: 'POST', body: JSON.stringify({ prompt: 'Change both', context: 'customers' }),
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json', Accept: 'application/x-ndjson' } });
+        const last = JSON.parse((await res.text()).trim().split('\n').at(-1));
+        body = last.body || last;
+      });
+      expect(mockCreatePendingAction).not.toHaveBeenCalled();
+      expect(body.pendingActions || []).toHaveLength(0);
+      expect(body.response).toBe('That was too long. Ask for one change at a time.');
+      expect(mockMessagesCreate).toHaveBeenCalledTimes(2);
+    });
+
     test('a refusal before any words is an ordinary reply with its own status', async () => {
       await withServer(async (baseUrl) => {
         const res = await fetch(`${baseUrl}/admin/intelligence-bar/query`, { method: 'POST', body: JSON.stringify({ prompt: ' ' }),

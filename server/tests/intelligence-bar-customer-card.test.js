@@ -7,7 +7,7 @@ jest.mock('../models/db', () => {
     const call = { table: name, filters: [] };
     mockCalls.push(call);
     const q = {};
-    for (const method of ['join', 'where', 'whereNull', 'whereNotIn', 'whereIn', 'orderBy', 'limit']) q[method] = (...args) => { call.filters.push([method, ...args]); return q; };
+    for (const method of ['join', 'where', 'whereNull', 'whereNotIn', 'whereIn', 'whereRaw', 'orderBy', 'limit']) q[method] = (...args) => { call.filters.push([method, ...args]); return q; };
     // The full-name lookup finds a row only when its name is one of the phrases asked for.
     const phrases = () => call.filters.find(([method, column]) => method === 'whereIn' && String(column).includes('concat_ws'))?.[2];
     const rows = () => Promise.resolve((mockRows[name] || []).filter(row => !phrases() || phrases().includes(`${row.first_name} ${row.last_name}`.toLowerCase())));
@@ -63,6 +63,7 @@ test('a named customer: today, the last visit and the last bill', async () => {
   } });
   const last = mockCalls.find(call => call.table === 'service_records');
   expect(last.filters).toContainEqual(['where', 'service_date', '<', etDateString()]);
+  expect(last.filters).toContainEqual(['whereRaw', "COALESCE(status, 'completed') = 'completed'"]);
 });
 
 test('an open bill makes no claim about what is owed', async () => {
@@ -170,6 +171,7 @@ test('a name inside an email address names nobody', async () => {
 test('a different surname is a different person, even when the first name sounds like one of today\'s stops', async () => {
   mockRows.scheduled_services = [jon];
   expect(await customerCard({ req: office, prompt: 'Text John Smith' })).toEqual({});
+  for (const prompt of ['Text Mary John Sample', 'Text John Sample Jr']) expect(await customerCard({ req: office, prompt })).toEqual({});
   expect((await customerCard({ req: office, prompt: 'Text John Sample' })).card.customer_id).toBe(A);
   expect((await customerCard({ req: office, prompt: 'Text John' })).card.customer_id).toBe(A);
 });
