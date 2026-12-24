@@ -45,6 +45,7 @@ const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
 const Scoreboard = lazyPanel(() => import("../../components/techRewards/Scoreboard"));
 const FieldResourcesPanel = lazyPanel(() => import("./FieldResourcesPanel"));
 const FieldNotices = lazyPanel(() => import("./FieldNotices"));
+const AlertCards = lazyPanel(() => import("./FieldNotices").then((m) => ({ default: m.AlertCards })));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
 const TruckPage = lazyPanel(() => import("./TruckPage"));
 const NeighborhoodGateCodesPage = lazyPanel(() => import("./NeighborhoodGateCodesPage"));
@@ -140,9 +141,18 @@ function adminDestination(params) {
 }
 
 // Above Schedule: an admin fills open hours, and a technician sees their time clock, their score and what waits on them, one line each.
+// Loaded only when a tapped phone alert asks for the cards.
+function AdminAlertCards({ onVisitMoved }) {
+  const [params] = useSearchParams();
+  const asked = params.get("notices") === "1";
+  const [shown, setShown] = useState(asked);
+  if (asked && !shown) setShown(true);
+  return shown && <Suspense fallback={null}><AlertCards onVisitMoved={onVisitMoved} /></Suspense>;
+}
+
 function AboveTab({ role, tab, ...field }) {
   if (tab !== TABS.SCHEDULE) return null;
-  if (role === "admin") return <FillOpenHoursPanel />;
+  if (role === "admin") return <><AdminAlertCards onVisitMoved={field.onVisitMoved} /><FillOpenHoursPanel /></>;
   if (role !== "technician") return null;
   return <Suspense fallback={null}><FieldNotices {...field} /></Suspense>;
 }

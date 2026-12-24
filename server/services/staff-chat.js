@@ -210,7 +210,7 @@ async function answerTechnician({ technicianId, ownerId, replyToId, ...message }
   const { row, isNew } = await writeMessage({ ...message, technicianId, replyToId, sender: 'owner', senderId: ownerId });
   if (isNew) {
     void alertStaff([technicianId], {
-      title: 'Office answered', body: pushBody(row), tag: `staff-chat:${row.id}`, alertRef: require('./shown-alerts').alertRef('chat', row.id), url: '/admin/today',
+      title: 'Office answered', body: pushBody(row), tag: `staff-chat:${row.id}`, alertRef: require('./shown-alerts').alertRef('chat', row.id), url: require('./field-links').NOTICES_URL,
     });
   }
   return shape(row);
@@ -229,7 +229,7 @@ async function messageTechnician({ technicianId, technicianName, ownerId, ...mes
   const { row, isNew } = await writeMessage({ ...message, technicianId, sender: 'owner', senderId: ownerId, person });
   if (isNew) {
     void alertStaff([technicianId], {
-      title: 'Message from the office', body: pushBody(row), tag: `staff-chat:${row.id}`, alertRef: require('./shown-alerts').alertRef('chat', row.id), url: '/admin/today',
+      title: 'Message from the office', body: pushBody(row), tag: `staff-chat:${row.id}`, alertRef: require('./shown-alerts').alertRef('chat', row.id), url: require('./field-links').NOTICES_URL,
     });
   }
   return shape(row);

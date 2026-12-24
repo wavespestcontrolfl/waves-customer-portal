@@ -129,8 +129,8 @@ async function notify(conn, id, push, clock) {
   const common = { tag: `tech-win-${row.id}`, priority: 'low', ephemeral: true, silent: row.silent, alertRef: require('./shown-alerts').alertRef('card', row.id) };
   const details = { ...common, title: COPY[row.payload.kind][0],
     body: row.payload.pushOnly ? '' : 'Open Waves for details.',
-    url: techRewardsScoreboardLive() ? '/admin/dispatch?tab=scoreboard' : '/admin/today' };
-  const generic = { ...common, title: 'New activity', body: 'Open Waves for details.', url: '/admin/today' };
+    url: techRewardsScoreboardLive() ? '/admin/dispatch?tab=scoreboard' : require('./field-links').NOTICES_URL };
+  const generic = { ...common, title: 'New activity', body: 'Open Waves for details.', url: require('./field-links').NOTICES_URL };
   const content = forDevice(details, () => verified, generic);
   const permittedDevices = deviceMap(await staffPhones(id, conn));
   await push.sendToAdminUser(id, content, { beforeHandoff, staffMilestone: true, permittedDevices, pushOnly: row.payload.pushOnly });

@@ -65,6 +65,7 @@ import { ScheduleStatusBar } from "../../components/schedule/ScheduleStatusTicke
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
 import { withVisitProducts } from "../../components/schedule/VisitProductCatalog";
+import useVisitLink from "../../components/schedule/useVisitLink";
 import { canOpenMoveLink, compactDayStop } from "../../components/schedule/visitActions";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
 import { buildScheduleMessageTarget } from "../../components/schedule/customerMessageHref";
@@ -159,7 +160,7 @@ const ProtocolPanel = lazyPanel(
 );
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
 const BaseMobileAppointmentDetailSheet = lazyPanel(
-  () => import("../../components/schedule/MobileAppointmentDetailSheet"),
+  () => import("../../components/schedule/ScheduleVisitSheet"),
   { dialog: "Appointment details" },
 );
 const MobileCheckoutSheet = lazyPanel(
@@ -1234,29 +1235,14 @@ export default function DispatchPageV2({
   const hasScheduleError = Boolean(error);
   // Auto-Dispatch audit links open the existing appointment detail sheet.
   // Inspecting a move must never enter the completion or new-booking flows.
-  useEffect(() => {
-    const id = scheduleParams.get("appointment");
-    if (!id) return;
-    const rawDate = scheduleParams.get("date");
-    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || "") ? rawDate : null;
-    if (targetDate && (date !== targetDate || viewMode !== "day")) {
-      setViewMode("day");
-      setDate(targetDate);
-      return;
-    }
-    if (loading || !data || (targetDate && data.date && data.date !== targetDate)) return;
-    const next = new URLSearchParams(scheduleParams);
-    next.delete("appointment");
-    next.delete("moveVisit");
-    setSearchParams(next, { replace: true });
-    const visit = (data.services || []).find((service) => String(service.id) === id);
-    if (canOpenMoveLink(visit, {
-      moveId: scheduleParams.get("moveVisit"), targetDate, dataDate: data.date, isAdminRole,
+  const { arrival, closeArrival, missingVisit } = useVisitLink({
+    params: scheduleParams, setParams: setSearchParams, loading, data, date, viewMode, setDate, setViewMode, fetchDay: fetchSchedule,
+    onOpen: (visit, link) => (canOpenMoveLink(visit, {
+      moveId: link.get("moveVisit"), targetDate: link.get("date"), dataDate: data.date, isAdminRole,
       offlineSnapshotAt, hasScheduleError, online: navigator.onLine,
-    })) setRescheduleService(visit);
-    else if (visit) setDetailService(visit);
-    else setError(new Error("That appointment is no longer on this date. Find its current placement on the schedule."));
-  }, [scheduleParams, setSearchParams, loading, data, date, viewMode, isAdminRole, hasScheduleError, offlineSnapshotAt]);
+    }) ? setRescheduleService : setDetailService)(visit),
+    onGone: () => setError(new Error("That appointment is no longer on this date. Find its current placement on the schedule.")),
+  });
 
   useEffect(() => {
     const link = parseBookingLinkQuery(scheduleParams);
@@ -2571,9 +2557,10 @@ export default function DispatchPageV2({
           onClose={() => { setProtocolService(null); setProtocolSection(null); }}
         />
       )}
+      {missingVisit}
       {detailService && (
         <MobileAppointmentDetailSheet
-          service={detailService}
+          service={detailService} arrival={arrival} onArrivalClosed={closeArrival} dayServices={safeData.services} onEnRoute={handleEnRoute}
           // A technician login (the tech portal's Edit / Book next hand-off
           // lands here too) sees no office-only controls the server refuses.
           adminActions={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges}

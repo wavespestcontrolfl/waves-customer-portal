@@ -240,7 +240,7 @@ postgres('visit tech relay (real Postgres)', () => {
     // The text came from the phone on file: Reply texts back through the visit that qualified.
     expect(payload.reply_visit_id).toBe(visitId);
     expect(sendToAdminUser).toHaveBeenCalledTimes(1);
-    expect(sendToAdminUser).toHaveBeenCalledWith(hire.id, expect.objectContaining({ title: 'Text from Gate Fixture', url: '/tech', tag: 'waves-sms_reply-SM-relay' }));
+    expect(sendToAdminUser).toHaveBeenCalledWith(hire.id, expect.objectContaining({ title: 'Text from Gate Fixture', url: '/admin/dispatch?tab=schedule&notices=1', tag: 'waves-sms_reply-SM-relay' }));
 
     // A text with card details: the technician learns one came, on the card and the lock screen, not its words.
     await relay.relayCustomerTextToVisitTech({ from: phone, body: 'My card is 4242 4242 4242 4242', messageSid: 'SM-money' });
