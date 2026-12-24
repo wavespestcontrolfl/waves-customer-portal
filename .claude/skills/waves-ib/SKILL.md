@@ -21,7 +21,7 @@ context param loads: base tools (admin only) + context tools
                    + context system prompt + pageData (live UI state)
     ↓
 Claude (FLAGSHIP default; env-overridable via INTELLIGENCE_BAR_MODEL
-        and INTELLIGENCE_BAR_TECH_MODEL) → up to 8 tool-use rounds
+        and INTELLIGENCE_BAR_TECH_MODEL) → up to 12 tool-use rounds, 60 seconds
 ```
 
 One Express route serves everything: `server/routes/admin-intelligence-bar.js`.
@@ -91,6 +91,19 @@ continuation turn (`withoutTrailingAddition`) and offers the tools it restores i
 after that turn (`restore`). On the search path, or on a model without support, the found tools are
 merged into `tools`. Free live
 shape check: `ops/agents/ib-tool-additions-smoke.js` (token counting, no model call).
+
+**Speed (owner 2026-12-24).** Most of a slow answer is model turns in a row, not lookups.
+- *Search result.* `discover()` loads at most 4 definitions. The result holds only each tool's id and
+  availability, plus `more_names` (up to 8 next matches, loadable by exact name). A new tool is found by the words
+  in its name and description, so put the words staff say in the description.
+- *Likely tools.* `likely-tools.js` picks up to 4 tools from the question's words before the first turn and sends
+  them as a tool addition, so `tools` never changes. Add a line to `INTENTS` when a new tool answers a common question.
+- *Current stop.* `current-stop-hint.js` adds the one customer whose visit is on site now to the page text, only
+  when nobody is named and no record is open. It is a hint: never put it in the task context or `page_context`, or it
+  would count as the owner naming that customer (`owner-direct.js`).
+- *Ending.* `turn-limits.js` owns every way a question ends: all steps, 60 seconds, the same call failing twice, or
+  an empty reply (asked once more, tools off once any tool ran, so no card or change repeats). Limits are judged
+  before a model turn, never during a write. Only a real limit may say a limit was hit.
 
 ## Context → Tools Mapping
 

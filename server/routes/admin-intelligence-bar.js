@@ -100,6 +100,9 @@ const { getBreaker } = require('../services/intelligence-bar/circuit-breaker');
 const { recordToolEvent } = require('../services/intelligence-bar/tool-events');
 const { gapReportPromptLine, createGapCollector } = require('../services/agent-gap-reports');
 const ToolAdditions = require('../services/intelligence-bar/tool-additions');
+const { likelyTools } = require('../services/intelligence-bar/likely-tools');
+const { currentStopHint } = require('../services/intelligence-bar/current-stop-hint');
+const TurnLimits = require('../services/intelligence-bar/turn-limits');
 const { isUserFeatureEnabled } = require('../services/feature-flags');
 const { approvedAgentEstimateMemoryPrompt } = require('../services/agent-estimate-memory');
 const { agentEstimatePreviewFingerprint } = require('../services/agent-estimate-preview');
@@ -129,12 +132,6 @@ const MODEL = process.env.INTELLIGENCE_BAR_MODEL || MODELS.FLAGSHIP;
 const MAX_TOOL_ROUNDS = 12;
 const DISCOVER_CAPABILITIES_LINE = 'Use discover_capabilities to load tools from any other domain before saying a capability is unavailable.';
 
-function withTurnEndingText(messages, text) {
-  const last = messages[messages.length - 1];
-  if (!last || last.role !== 'user' || !Array.isArray(last.content)) return messages;
-  return [...messages.slice(0, -1), { ...last, content: [...last.content, { type: 'text', text }] }];
-}
-
 function mergeDiscoveredTools(tools, definitions) {
   const present = new Set(tools.map(tool => tool.name));
   const added = [];
@@ -149,12 +146,6 @@ function appendRoundMessages(messages, response, results) {
   return results.length ? [...messages, assistant, { role: 'user', content: results }] : [...messages, assistant];
 }
 
-// The last round may not call a tool: the model answers with what it has
-// found and names what is left, in place of the generic "too many steps" line.
-const FINAL_ROUND_NOTE = '[Step limit reached. Do not call a tool. Answer now: say what you found, what you changed or proposed, and what is still left to do.]';
-function finalRoundMessages(messages) {
-  return withTurnEndingText(messages, FINAL_ROUND_NOTE);
-}
 // What the gap collector needs beside a tool result: the round, and whether
 // this call proposed a card or committed an owner-direct write.
 function gapToolMeta(round, proposedCard, result) {
@@ -4263,7 +4254,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     const messages = [
       ...conversationHistory.slice(-10).map(stripInternalHistoryMarkers),
       { role: 'user', content: buildUserMessageContent(`Current Eastern date: ${etDateString()}\n\n${prompt}`,
-        images, taskContext ? { ...pageData, validated_task_context: ModelContext.modelContext(taskContext) } : pageData) },
+        images, taskContext ? { ...pageData, validated_task_context: ModelContext.modelContext(taskContext),
+          ...(await currentStopHint({ technicianId: req.technicianId, taskContext })) } : pageData) },
     ];
 
     let currentMessages = req.ibResumedTask?.checkpoint?.length ? [...IbTasks.stripLegacySearchBlocks(req.ibResumedTask.checkpoint)] : messages;
@@ -4308,6 +4300,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       // turn and `tools` stays as the saved thinking blocks saw it (tool-additions.js restore).
       tools = toolAdditions.restore(previouslyLoaded, tools);
     }
+    toolAdditions.queue(likelyTools({ prompt, conversationHistory, scope: actionScope, resumed: req.ibResumedTask }), tools);
     let finalResponse = null;
     const toolCalls = [];
     const persistedToolCalls = []; // names + field keys only — telemetry never stores argument values
@@ -4367,12 +4360,12 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
 
     // Tool-use loop
     let lastToolResponse = null;
-    let stepLimitReached = false; // the final, tool-less round ran: the request used every step
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const finalRound = round === MAX_TOOL_ROUNDS - 1;
-      stepLimitReached = finalRound;
-      currentMessages = toolAdditions.beforeCall(currentMessages, finalRound);
-      const requestMessages = withCacheBreakpoint(finalRound ? finalRoundMessages(currentMessages) : currentMessages);
+    // When the request must end (steps, time, the same failure twice, an empty reply): turn-limits.js.
+    const limits = TurnLimits.create({ maxRounds: MAX_TOOL_ROUNDS, startedAt: attemptStartedAt.getTime() });
+    for (let round = 0; limits.mayStart(round); round++) {
+      const turn = limits.turn();
+      currentMessages = toolAdditions.beforeCall(currentMessages, turn.toolsOff);
+      const requestMessages = withCacheBreakpoint(turn.messages(currentMessages));
       const response = await ledgerCall('anthropic', model, () => createIbMessage(anthropic, {
         model: model,
         // INTELLIGENCE_BAR_EFFORT (IB only) wins over the global pin; unset or invalid = the pin.
@@ -4389,7 +4382,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
           ...(dictatedNote ? [{ type: 'text', text: dictatedNote.trimStart() }] : []),
         ],
         tools,
-        ...(finalRound ? { tool_choice: { type: 'none' } } : {}),
+        ...turn.toolChoice,
         messages: requestMessages,
       }, ToolAdditions.requestOptions(requestMessages)), { laneId: context === 'tech' ? 'ib_tech' : 'ib_admin' })
         // Tagged here so the catch below can tell a failed MODEL call from any other error.
@@ -4424,7 +4417,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         // earlier round correctly used a tool; flag it on the response that
         // actually produced it.
         if (!finalResponse.trim()) ledgerCallRejected(response, 'invalid_output');
-        break;
+        limits.noteReply(finalResponse); // ends the loop, or asks once more when the reply is empty
+        continue;
       }
       lastToolResponse = response;
 
@@ -4471,11 +4465,11 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
           failed = true;
           errorMessage = result.error;
         } else if (platformEnabled && toolUse.name === ActionRegistry.DISCOVERY_TOOL.name) {
-          const discovered = ActionRegistry.discover(toolUse.input, actionScope);
+          const discovered = ActionRegistry.discover(toolUse.input, actionScope, new Set([...tools.map(tool => tool.name), ...toolAdditions.names()]));
           result = discovered.result;
           const definitions = discovered.definitions.map(apiToolDefinition);
           if (!toolAdditions.queue(definitions, tools)) tools = mergeDiscoveredTools(tools, definitions);
-          gapCollector?.discovery(toolUse.input, result);
+          gapCollector?.discovery(toolUse.input, result, discovered.closestDomain);
         } else if (platformEnabled && !tools.some(tool => tool.name === toolUse.name) && !toolAdditions.offers(toolUse.name)) {
           result = { error: 'Discover this capability before using it', code: 'capability_not_loaded' };
           failed = true;
@@ -4676,6 +4670,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         // later round; an unrelated or sibling call succeeding does not answer it.
         if (result?.code === 'target_clarification_required') unresolvedClarifications.set(callKey(toolUse), { operation: operationKey(toolUse), round });
         else if (!isToolFailure(result)) settleClarification(toolUse, round);
+        limits.noteCall(callKey(toolUse), AuthorizationContract.activityLabel(toolUse.name), failed);
         toolActivity.push({
           tool: toolUse.name,
           label: AuthorizationContract.activityLabel(toolUse.name),
@@ -4690,12 +4685,10 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     }
     // finalResponse is still null only when every round was tool_use and the
     // loop ran out — fail the round that ended it (Codex r12 on #4884).
-    const noReply = !finalResponse; // no terminal answer: the loop ended on a tool call
-    if (finalResponse === null && lastToolResponse) ledgerCallRejected(lastToolResponse, 'tool_loop_exhausted');
-    if (!finalResponse) {
-      finalResponse = 'I ran into a complex query that needed too many steps. Try breaking it into smaller questions.';
-      offeredChoices = null; // no question was asked, so there is nothing to answer
-    }
+    const { stepLimitReached, noReply } = limits;
+    if (finalResponse === null && stepLimitReached) ledgerCallRejected(lastToolResponse, 'tool_loop_exhausted');
+    // No answer: the real reason, and what was done. Buttons already offered keep a plain question.
+    if (noReply) finalResponse = limits.closing({ choices: offeredChoices, cards: pendingProposals.length, saved: directActionIds.length, uncertain: directOutcomeUncertain, partial: directOutcomePartial });
     // Gap reports: records only when this reply says the bar could not do
     // something. Awaited — flush() never rejects and writes nothing on an
     // ordinary request. `ask` is the tech-bar's fallback signal (no

@@ -30,7 +30,7 @@ jest.mock('../services/intelligence-bar/circuit-breaker', () => ({
 }));
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: jest.fn() }));
 jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model' }));
-jest.mock('../services/intelligence-bar/tools', () => ({ TOOLS: [], UPDATABLE_FIELDS: {}, executeTool: jest.fn(), resolveTechnicianByName: jest.fn(), resolveActiveTechnicianById: jest.fn() }));
+jest.mock('../services/intelligence-bar/tools', () => ({ TOOLS: [], UPDATABLE_FIELDS: {}, executeTool: jest.fn(async () => ({ error: 'Unknown tool' })), resolveTechnicianByName: jest.fn(), resolveActiveTechnicianById: jest.fn() }));
 jest.mock('../services/intelligence-bar/schedule-tools', () => ({ SCHEDULE_TOOLS: [], executeScheduleTool: jest.fn() }));
 jest.mock('../services/intelligence-bar/dashboard-tools', () => ({ DASHBOARD_TOOLS: [], executeDashboardTool: jest.fn() }));
 jest.mock('../services/intelligence-bar/seo-tools', () => ({ SEO_TOOLS: [], executeSeoTool: jest.fn() }));
@@ -90,14 +90,21 @@ async function postQuery(baseUrl, body) {
   return { status: res.status, body: await res.json() };
 }
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => { jest.clearAllMocks(); mockMessagesCreate.mockReset(); });
+
+// A different failing call every time: the same one twice ends the request early (below).
+let calls = 0;
+const nextCall = () => { calls += 1; return { type: 'tool_use', id: `t${calls}`, name: 'no_such_tool', input: { n: calls } }; };
 
 test('a terminal round with no tool call and no text flags the ledger row and still returns the fallback message', async () => {
-  mockMessagesCreate.mockResolvedValueOnce({ content: [] }); // no tool_use, no text — e.g. a refusal
+  mockMessagesCreate.mockResolvedValue({ content: [] }); // no tool_use, no text — e.g. a refusal
   await withServer(async (baseUrl) => {
     const { status, body } = await postQuery(baseUrl, { prompt: 'anything', context: 'customers' });
     expect(status).toBe(200);
-    expect(body.response).toMatch(/complex query that needed too many steps/i);
+    expect(body.response).toBe('The AI sent back an empty reply twice. Ask again. Nothing was changed.');
+    expect(mockMessagesCreate).toHaveBeenCalledTimes(2);
+    // Nothing had run yet, so the second try may still use tools.
+    expect(mockMessagesCreate.mock.calls[1][0].tool_choice).toBeUndefined();
     expect(ledgerCallRejected).toHaveBeenCalledWith(expect.anything(), 'invalid_output');
   });
 });
@@ -115,11 +122,11 @@ test('a normal text reply is not flagged', async () => {
 // Codex r12 on #4884 (same class as the portal assistant): every round a
 // tool_use and the loop runs out — the round that ended it is failed.
 test('an exhausted tool loop fails the last round and still returns the fallback message', async () => {
-  mockMessagesCreate.mockResolvedValue({ content: [{ type: 'tool_use', id: 't1', name: 'no_such_tool', input: {} }] });
+  mockMessagesCreate.mockImplementation(async () => ({ content: [nextCall()] }));
   await withServer(async (baseUrl) => {
     const { status, body } = await postQuery(baseUrl, { prompt: 'anything', context: 'customers' });
     expect(status).toBe(200);
-    expect(body.response).toMatch(/complex query that needed too many steps/i);
+    expect(body.response).toMatch(/^I used all 12 steps/);
     expect(ledgerCallRejected).toHaveBeenCalledTimes(1);
     expect(ledgerCallRejected).toHaveBeenCalledWith(expect.anything(), 'tool_loop_exhausted');
   });
@@ -130,7 +137,7 @@ test('an exhausted tool loop fails the last round and still returns the fallback
 test('the last round forbids tools and asks for a report of what was found', async () => {
   mockMessagesCreate.mockImplementation(async (request) => (request.tool_choice?.type === 'none'
     ? { content: [{ type: 'text', text: 'Found the call. The address change is still left.' }] }
-    : { content: [{ type: 'tool_use', id: 't1', name: 'no_such_tool', input: {} }] }));
+    : { content: [nextCall()] }));
   await withServer(async (baseUrl) => {
     const { status, body } = await postQuery(baseUrl, { prompt: 'anything', context: 'customers' });
     expect(status).toBe(200);
@@ -143,4 +150,16 @@ test('the last round forbids tools and asks for a report of what was found', asy
   const lastContent = calls[calls.length - 1].messages.at(-1).content;
   expect(lastContent.at(-1)).toMatchObject({ type: 'text', text: expect.stringMatching(/^\[Step limit reached/) });
   expect(lastContent.some(block => block.type === 'tool_result')).toBe(true);
+});
+
+test('the same call failing twice ends the request: the next turn has tools off and is told why', async () => {
+  mockMessagesCreate.mockImplementation(async (request) => (request.tool_choice?.type === 'none'
+    ? { content: [{ type: 'text', text: 'That step fails.' }] }
+    : { content: [{ type: 'tool_use', id: 't1', name: 'no_such_tool', input: { id: 'same' } }] }));
+  await withServer(async (baseUrl) => {
+    const { body } = await postQuery(baseUrl, { prompt: 'anything', context: 'customers' });
+    expect(body.response).toBe('That step fails.');
+  });
+  expect(mockMessagesCreate).toHaveBeenCalledTimes(3);
+  expect(mockMessagesCreate.mock.calls[2][0].messages.at(-1).content.at(-1).text).toMatch(/^\[The same call failed twice/);
 });
