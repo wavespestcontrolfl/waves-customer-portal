@@ -113,11 +113,20 @@ function waterSources(note) {
 // Standing water is not asked (owner 2026-12-24): the record holds only what the note says. '' when it says nothing plain.
 const DUMPED = [['dumped', /\b(?:dumped|tipped|emptied|drained|flipped|poured)\b/i]];
 const NO_WATER = /\bno\s+standing\s+water\b/i;
+const NAMES_WATER = [/\bwater\b|\blarva[el]?\b|\bwigglers?\b/i, ...WATER_SOURCES.map(([, phrase]) => phrase)];
+const POINTS_BACK = /\b(?:it|them|those|that|these)\b/i;
+// "Dumped it" speaks of the water named just before; a tank or sprayer emptied at the truck is not the customer's water.
+const OWN_GEAR = /\b(?:sprayers?|tanks?|backpacks?|hoses?|misters?|blowers?|rigs?)\b/i;
+function dumpedIn(statements) {
+  const namesWater = (text) => !!text && !OWN_GEAR.test(text) && NAMES_WATER.some((phrase) => phrase.test(text));
+  return statements.some((text, i) => !OWN_GEAR.test(text) && namesStated([text], DUMPED).length > 0
+    && (namesWater(text) || (POINTS_BACK.test(text) && namesWater(statements[i - 1]))));
+}
 const STANDING_WATER = [['found', /\bstanding\s+water\b|\blarva[el]?\b|\bwigglers?\b/i]];
 function waterIn(note, sources) {
   const statements = sentencesOf(note).flatMap(statementsOf).map((parts) => parts.join(', '));
   const found = sources.length > 0 || namesStated(statements, STANDING_WATER).length > 0;
-  if (found) return namesStated(statements, DUMPED).length ? 'dumped' : 'found';
+  if (found) return dumpedIn(statements) ? 'dumped' : 'found';
   return NO_WATER.test(note) ? 'none' : '';
 }
 

@@ -194,7 +194,14 @@ const TREATED = /\b(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|ap
 const OBSERVED = /\b(?:saw|seen|found|noted|noticed|tubes?|tubing|damaged?|swarmers?|frass|pellets|live|activity|evidence)\b/i;
 
 // How the work went in, when the note says so (owner 2026-12-24: described there, not asked).
-const WORK_DONE = [['trench', /\btrench(?:ed)?\b/i], ['rod', /\brodded\b/i], ['drill', /\bdrilled\b/i], ['foam', /\bfoamed\b/i]];
+const WORK_DONE = [
+  ['trench', /\btrench(?:ed)?\b/i],
+  ['rod', /\brodded\b/i],
+  ['drill', /\bdrilled\b/i],
+  ['foam', /\bfoamed\b|\b(?:injected|applied)\s+(?:the\s+)?(?:termidor\s+)?foam\b/i],
+  ['spot', /\bspot[\s-]*treat(?:ed|ments?)\b/i],
+  ['wood', /\bwood[\s-]*treat(?:ed|ments?)\b|\b(?:treated|sprayed)\s+(?:all\s+)?(?:the\s+)?(?:(?:bare|exposed|raw|attic)\s+)*(?:wood|framing|studs?|rafters?|trusses|joists?)\b/i],
+];
 
 export const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
 // A clause that opens with its own verb starts a new statement, so an earlier "no" does not reach it.

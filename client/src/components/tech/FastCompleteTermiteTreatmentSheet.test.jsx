@@ -140,6 +140,8 @@ describe('termite treatment short form', () => {
     note('Foamed the wall void for drywood termites.');
     expect(screen.queryByLabelText('Feet treated')).toBeNull();
     note('Spot treated the garage.');
+    expect(screen.queryByLabelText('Feet treated')).toBeNull();
+    note('Treated the garage.');
     expect(screen.getByLabelText('Feet treated')).toBeTruthy();
   });
 

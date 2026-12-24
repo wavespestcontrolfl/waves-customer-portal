@@ -109,6 +109,14 @@ describe('the note', () => {
     ['Didn’t trench the back wall.', ''],
     ['Recommend trenching around the foundation.', ''],
     ['Treated the garage.', ''],
+    ['Spot treated the garage for drywood termites.', 'spot'],
+    ['Did a spot treatment at the slab edge.', 'spot'],
+    ['Applied a wood treatment to the attic framing.', 'wood'],
+    ['Treated the exposed framing in the attic.', 'wood'],
+    ['Injected foam in the wall void.', 'foam'],
+    ['Recommend a spot treatment next visit.', ''],
+    ['Previous wood treatment in the attic.', ''],
+    ['Trenched the front and spot treated the garage.', ''],
   ])('how it went in is what the note plainly says, one way only: %s', (note, work) => {
     expect(read(note).work).toBe(work);
   });

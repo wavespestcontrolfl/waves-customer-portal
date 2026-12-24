@@ -113,6 +113,12 @@ describe('the record', () => {
 test.each([
   ['Dumped a bucket and sprayed the shrubs.', 'dumped'],
   ['Standing water by the shed.', 'found'],
+  ['Found standing water in the birdbath. Emptied the sprayer.', 'found'],
+  ['Found standing water in the birdbath. Cleaned the sprayer and emptied it.', 'found'],
+  ['Found standing water in the birdbath. Drained the water from the tank.', 'found'],
+  ['Found standing water in the birdbath. Dumped it.', 'dumped'],
+  ['Standing water in the birdbath, emptied it.', 'dumped'],
+  ['Found standing water by the shed and dumped the water.', 'dumped'],
   ['No standing water today.', 'none'],
   ['Sprayed the shrubs.', ''],
   ['Dumped nothing.', ''],
