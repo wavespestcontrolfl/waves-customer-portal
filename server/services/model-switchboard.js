@@ -84,7 +84,6 @@ const SELECTORS = [
   { key: 'REVIEW_PRAISE_CLASSIFIER', env: 'MODEL_REVIEW_PRAISE_CLASSIFIER', description: 'Inbound praise classifier for 1-tap review card (owner 2026-12-18: Haiku 5.5; dark behind GATE_REVIEW_PRAISE_CARD)', accepts: { providers: ['anthropic'], cap: 'text' } },
   // deep: true — its only call site (email/email-classifier.js, TEXT_POLICIES.emailClassify) goes through llm/call.js.
   { key: 'EMAIL_CLASSIFY', env: 'MODEL_EMAIL_CLASSIFY', description: 'Inbound email classification (owner 2026-11-27: Opus 5.5 after a replay on 286 real emails)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
-  { key: 'ALERT_CLEAR', env: 'MODEL_ALERT_CLEAR', description: 'Alert clear-up agent (owner 2026-11-26: Sonnet 5.5 on the paid API; shadow only behind GATE_ALERT_CLEAR_AGENT)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'VOICE_JUDGE', env: 'MODEL_VOICE_JUDGE', description: 'Voice relay eval judge (pinned: moving it re-baselines the voice agent scorecard)', accepts: { providers: ['anthropic'], cap: 'text' } },
   // deep: true — its only call sites are the newsletterWriter policy through
   // llm/call.js, whose wire cap gives always-thinking models (Opus 5.5, Fable)
@@ -137,7 +136,6 @@ const SELECTORS = [
   { key: 'OPENAI_CSR_COACH', env: 'MODEL_CSR_COACH', description: 'CSR call coaching primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_SMS_VERIFIER', env: 'MODEL_SMS_VERIFIER', description: 'SMS draft cross-family fact-check verifier primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_INTENT_COMPOSER', env: 'MODEL_INTENT_COMPOSER', description: 'Estimator intent composer primary (Path 1 rebalance; follows OPENAI_BALANCED unless set)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
-  { key: 'OPENAI_ALERT_CLEAR', env: 'MODEL_OPENAI_ALERT_CLEAR', description: 'Alert clear-up agent primary (Path 1 rebalance; follows OPENAI_BALANCED unless set; shadow behind GATE_ALERT_CLEAR_AGENT)', derivesFrom: 'OPENAI_BALANCED', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'OPENAI_LEAD_SYNOPSIS', env: 'MODEL_LEAD_SYNOPSIS', description: 'Lead synopsis primary (Path 1 rebalance; follows OPENAI_FAST unless set)', derivesFrom: 'OPENAI_FAST', accepts: { providers: ['openai'], cap: 'text' } },
   { key: 'GEMINI_VISION_BEST', env: 'MODEL_GEMINI_VISION', description: 'Gemini leg of the photo lanes', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_PHOTO_ID_PEST', env: 'MODEL_GEMINI_PHOTO_ID_PEST', description: 'App Photo ID pest engine (Gemini-only, owner 2026-10-01)', accepts: { providers: ['gemini'], cap: 'vision' } },
@@ -225,7 +223,6 @@ const POLICY_SELECTOR = {
   csrCoach: { primary: 'OPENAI_CSR_COACH', fallback: 'FLAGSHIP' },
   smsVerifier: { primary: 'OPENAI_SMS_VERIFIER', fallback: 'DEEP' },
   intentComposer: { primary: 'OPENAI_INTENT_COMPOSER', fallback: 'DEEP' },
-  alertClear: { primary: 'OPENAI_ALERT_CLEAR', fallback: 'ALERT_CLEAR' },
   leadSynopsis: { primary: 'OPENAI_LEAD_SYNOPSIS', fallback: 'ROUTINE' },
 };
 
@@ -624,7 +621,6 @@ const LANES = [
   L('kb_audit', 'Knowledge-base nightly audit', 'knowledge-base.js', 'deep', T('ROUTINE'), P('deepAnalysis', 'fallback')),
   L('wiki_compiler', 'Wiki compiler + agronomic wiki', 'knowledge/wiki-compiler.js, agronomic-wiki.js', 'deep', T('ROUTINE'), P('deepAnalysis', 'fallback')),
   L('quarantine_arbiter', 'Contact quarantine arbiter', 'contact-quarantine-arbiter.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
-  L('alert_clear_agent', 'Alert clear-up agent (shadow)', 'alert-clear-agent.js', 'fastText', P('alertClear', 'primary'), P('alertClear', 'fallback'), { inbound: true, note: 'GATE_ALERT_CLEAR_AGENT=shadow; the proof the model names is checked in code' }),
   L('live_call_early_summary', 'Live call · summary from the live text', 'live-call-early-summary.js', 'fastText', T('LIVE_CALL'), null, { inbound: true }),
   L('call_self_audit', 'Call self-audit', 'call-self-audit.js', 'deep', T('DEEP'), P('deepAnalysis', 'fallback'), { inbound: true }),
   L('call_incidents', 'Call self-audit second reader', 'call-incidents.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true, note: 'one leg per call: the provider the audit did NOT answer on (usually the OpenAI primary; the Anthropic fallback when the audit fell back to OpenAI); GATE_CALL_INCIDENTS' }),
@@ -717,7 +713,6 @@ const LANE_AREA = {
   contact_pass: 'calls',
   call_sound_check: 'calls',
   live_call_early_summary: 'calls',
-  alert_clear_agent: 'office',
   call_self_audit: 'calls',
   call_incidents: 'calls',
   live_call_assist: 'calls',
@@ -895,7 +890,6 @@ const LANE_DESCRIBE = {
   transcript_label: 'Labels who is speaking',
   contact_pass: 'Second listen for spelled emails and addresses',
   call_sound_check: 'Listens to each new call recording and notes caller mood, talk-over, rushed answers and risky claims (dark: GATE_CALL_SOUND_CHECK)',
-  alert_clear_agent: 'Decides whether each open alert about a customer text, email, voicemail or missed call has been answered; records its verdict and closes nothing (shadow, dark: GATE_ALERT_CLEAR_AGENT)',
   live_call_early_summary: 'Summarizes a call from its live text the moment it ends, with the office\'s next step and what staff promised the caller, until the recording pipeline\'s summary lands (GATE_CALL_EARLY_SUMMARY)',
   call_self_audit: 'Audits the extraction against the transcript',
   call_incidents: 'Second opinion that confirms a self-audit disagreement',

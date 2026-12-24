@@ -3269,7 +3269,7 @@ TAX CAPABILITIES:
 - Filing calendar with overdue alerts
 - Quarterly estimated tax payment calculation
 - Profit & Loss statement for any period
-- AI Tax Advisor: run fresh analysis, view alerts, savings opportunities
+- Tax advisor: save a fresh report from portal records (no law search or savings ideas; the Tax page's own Run button does that), view saved alerts
 - Mileage summary with IRS deduction estimate (Bouncie GPS integration)
 - Accounts receivable aging
 
@@ -6019,7 +6019,7 @@ router.get('/quick-actions', async (req, res, next) => {
       { id: 'equipment', group: 'Details', label: 'Depreciation', prompt: 'Which equipment is fully depreciated? Any Section 179 candidates?' },
       { id: 'mileage', group: 'Details', label: 'Mileage', prompt: 'Mileage deduction so far this year?' },
       { id: 'ar', group: 'Details', label: 'A/R Aging', prompt: "Who owes us money? Show me the accounts receivable aging." },
-      { id: 'advisor', group: 'Advise', label: 'Run Advisor', prompt: 'Run the AI tax advisor — check for savings opportunities and regulation changes.' },
+      { id: 'advisor', group: 'Advise', label: 'Run Advisor', prompt: 'Run the tax advisor and save a fresh report.' },
     ] });
   } else if (context === 'leads') {
     res.json({ actions: [

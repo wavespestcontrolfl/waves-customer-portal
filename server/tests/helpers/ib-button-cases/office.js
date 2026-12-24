@@ -1,0 +1,113 @@
+'use strict';
+
+const { person, onCustomer } = require('./common');
+const { uuid } = require('../ib-workflow-fixtures');
+
+const stockItem = async (cast) => {
+  const s = { product: { id: uuid(), name: `Fixture Product ${uuid().slice(0, 8)}`, active: true }, vendor: { id: uuid(), name: `Fixture Vendor ${uuid().slice(0, 8)}`, active: true } };
+  await cast.db('products_catalog').insert(s.product);
+  await cast.db('vendors').insert(s.vendor);
+  cast.onRetire(async (db) => {
+    for (const table of ['price_approvals', 'vendor_pricing', 'price_history']) if (await db.schema.hasTable(table)) await db(table).where({ product_id: s.product.id }).del();
+    await db('products_catalog').where({ id: s.product.id }).update({ active: false });
+    await db('vendors').where({ id: s.vendor.id }).update({ active: false });
+  });
+  return s;
+};
+const approvals = async (h, s) => (await h.db('price_approvals').where({ product_id: s.product.id }).select('status', 'new_price')).map((r) => ({ status: r.status, price: Number(r.new_price) }));
+
+module.exports = {
+  approve_price: {
+    context: 'procurement', page: () => ({ route: '/admin/inventory' }),
+    seed: async (cast) => {
+      const s = await stockItem(cast);
+      s.approval = { id: uuid(), product_id: s.product.id, vendor_id: s.vendor.id, old_price: 50, new_price: 45, new_quantity: '32 oz', status: 'pending' };
+      await cast.db('price_approvals').insert(s.approval);
+      return s;
+    },
+    ask: (s) => `Approve the new price for ${s.product.name}`, input: (s) => ({ approval_id: s.approval.id, action: 'approve' }),
+    read: approvals, expect: () => [{ status: 'approved', price: 45 }],
+  },
+  run_price_lookup: {
+    context: 'procurement', page: () => ({ route: '/admin/inventory' }), seed: stockItem,
+    model: (s) => ({ content: [{ type: 'text', text: JSON.stringify({ product: s.product.name, results: [{ vendor: s.vendor.name, price: 41.5, quantity: '32 oz', url: 'https://vendor.example.invalid/p' }], cheapest: s.vendor.name, summary: 'Found one price.' }) }], stop_reason: 'end_turn', usage: {} }),
+    ask: (s) => `Check prices for ${s.product.name}`, input: (s) => ({ product_name: s.product.name, vendor_names: [s.vendor.name] }),
+    read: approvals, expect: () => [{ status: 'pending', price: 41.5 }],
+  },
+  enter_expense: {
+    context: 'tax', page: () => ({ route: '/admin/tax' }), gates: ['GATE_IB_ENTER_EXPENSE'],
+    seed: async (cast) => {
+      const s = { vendor: `Fixture Vendor ${uuid().slice(0, 8)}` };
+      cast.onRetire((db) => db('expenses').where({ vendor_name: s.vendor }).del());
+      return s;
+    },
+    ask: (s) => `Log $1,234.56 at ${s.vendor} on March 31, 2025 for sprayer parts, under Tools & Equipment`,
+    input: (s) => ({ description: 'Sprayer parts', amount: 1234.56, expense_date: '2025-03-31', vendor: s.vendor, category: 'Tools & Equipment' }),
+    read: async (h, s) => (await h.db('expenses').where({ vendor_name: s.vendor }).select('description', 'amount', 'tax_deductible_amount', 'tax_year', 'quarter', 'payment_method'))
+      .map((r) => ({ ...r, amount: Number(r.amount), tax_deductible_amount: Number(r.tax_deductible_amount) })),
+    expect: () => [{ description: 'Sprayer parts', amount: 1234.56, tax_deductible_amount: 1234.56, tax_year: '2025', quarter: 'Q1', payment_method: 'card' }],
+  },
+  run_tax_advisor: {
+    context: 'tax', page: () => ({ route: '/admin/tax' }),
+    // No Stripe sync has run here, so the report is saved and says its revenue is not final.
+    outcome: 'partially_completed',
+    seed: async (cast) => { const s = { since: new Date() }; cast.onRetire((db) => db('tax_advisor_reports').where('created_at', '>=', s.since).del()); return s; },
+    ask: () => 'Run the tax advisor', input: () => ({}),
+    read: async (h, s) => ({ reports: (await h.db('tax_advisor_reports').where('created_at', '>=', s.since)).length }), expect: () => ({ reports: 1 }),
+  },
+  submit_review_reply: {
+    context: 'reviews', page: () => ({ route: '/admin/reviews' }),
+    // Google Business Profile is not connected here, so the button saves the reply and says it is not on Google yet.
+    outcome: 'partially_completed',
+    seed: async (cast) => {
+      const s = {};
+      s.review = { id: uuid(), google_review_id: `fixture-${uuid()}`, location_id: 'bradenton', reviewer_name: 'Kit Example', star_rating: 5, review_text: 'Great visit, very friendly.', review_created_at: new Date() };
+      await cast.db('google_reviews').insert(s.review);
+      cast.onRetire((db) => db('google_reviews').where({ id: s.review.id }).del());
+      const { buildReplyGrounding } = require('../../../services/review-reply/grounding');
+      const review = await cast.db('google_reviews').where({ id: s.review.id }).first();
+      const grounding = await buildReplyGrounding(review);
+      s.reply = `Hi Kit, thank you for the kind words, Kit. We are glad the visit went well.\n\n${require('../../../services/review-reply/drafter').signOffFor(grounding.locationName)}`;
+      s.token = require('../../../services/review-reply/runner').groundingToken(review, grounding, s.reply);
+      return s;
+    },
+    ask: (s) => `Post the drafted reply to review ${s.review.id}`, input: (s) => ({ review_id: s.review.id, reply_text: s.reply, grounding_token: s.token }),
+    read: (h, s) => h.db('google_reviews').where({ id: s.review.id }).first('review_reply'), expect: (s) => ({ review_reply: s.reply }),
+  },
+  trigger_review_request: onCustomer('ask them for a review', {
+    sends: 1, seed: async (cast) => {
+      const s = await person(cast, 'Review', { pipeline_stage: 'active_customer' });
+      cast.onRetire((db) => db('review_requests').where({ customer_id: s.customer.id }).del());
+      return s;
+    },
+    input: (s) => ({ customer_id: s.customer.id }),
+    read: async (h, s) => ({ requests: (await h.db('review_requests').where({ customer_id: s.customer.id })).length }), expect: () => ({ requests: 1 }),
+  }),
+  create_customer_link: onCustomer('make their referral link', {
+    seed: (cast) => person(cast, 'Link', { pipeline_stage: 'active_customer' }), input: (s) => ({ customer_id: s.customer.id, kind: 'referral' }),
+    read: async (h, s) => ({ promoter: (await h.db('referral_promoters').where({ customer_id: s.customer.id })).length }), expect: () => ({ promoter: 1 }),
+  }),
+  send_autopay_setup_link: onCustomer('text them the Auto Pay setup link', {
+    sends: 1,
+    seed: async (cast) => {
+      const { gates } = require('../../../config/feature-gates');
+      const real = { autopaySetupLink: gates.autopaySetupLink, autopayCustomerSms: gates.autopayCustomerSms };
+      Object.assign(gates, { autopaySetupLink: true, autopayCustomerSms: true });
+      cast.onRetire(() => Object.assign(gates, real));
+      // This text's wording ships switched off.
+      await cast.db('sms_templates').where({ template_key: 'autopay_setup_link' }).update({ is_active: true });
+      cast.onRetire((db) => db('sms_templates').where({ template_key: 'autopay_setup_link' }).update({ is_active: false }));
+      const s = await person(cast, 'Autopay', { pipeline_stage: 'active_customer', billing_mode: 'per_application' });
+      cast.onRetire((db) => db('appointment_card_requests').where({ customer_id: s.customer.id }).del());
+      return s;
+    },
+    input: (s) => ({ customer_id: s.customer.id }),
+    read: async (h, s) => ({ links: (await h.db('appointment_card_requests').where({ customer_id: s.customer.id })).length }), expect: () => ({ links: 1 }),
+  }),
+  propose_admin_edit: onCustomer('add a staff note to the next visit: use the side gate', {
+    gates: ['GATE_IB_GENERAL_EDIT'],
+    seed: async (cast) => { const s = await person(cast, 'Note'); s.visit = await cast.visit(s.customer.id); return s; },
+    input: (s) => ({ method: 'PATCH', endpoint: '/admin/dispatch/:serviceId/note', params: { serviceId: s.visit.id }, body: { notes: 'Use the side gate' }, customer_id: s.customer.id }),
+    read: (h, s) => h.db('scheduled_services').where({ id: s.visit.id }).first('notes'), expect: () => ({ notes: 'Use the side gate' }),
+  }),
+};
