@@ -145,13 +145,16 @@ function publicExpectations(expectations, findings) {
 // diagnosis confidence and the matching primary finding's own confidence. A stale or
 // inconsistent contract (diagnosis.confidence 'high' but the primary finding 'low')
 // must not publish a named pest in the hero just because the top-level value is high.
-// Either one that is not a confidence of ours counts as unknown.
+// `gate` decides the wording: a value that is missing or not one of ours never names
+// a cause. `shown` is what the page prints: null for a stored value we do not know.
 function heroConfidenceOf(diagnosis) {
   const read = (value) => publicConfidence(value) || 'unknown';
   const primaryRow = Array.isArray(diagnosis.findings)
     ? diagnosis.findings.find((f) => f && f.name === diagnosis.primary_finding)
     : null;
-  return lowerConfidence(diagnosis.confidence == null ? null : read(diagnosis.confidence), primaryRow && read(primaryRow.confidence));
+  const stored = diagnosis.confidence;
+  const gate = lowerConfidence(stored == null ? null : read(stored), primaryRow && read(primaryRow.confidence)) || 'unknown';
+  return { gate, shown: stored == null || publicConfidence(stored) ? gate : null };
 }
 
 /**
@@ -178,7 +181,7 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
     || (typeof contact.name === 'string' ? contact.name.trim().split(/\s+/)[0] : null)
     || null;
 
-  const heroConfidence = heroConfidenceOf(diagnosis);
+  const { gate: heroConfidence, shown: shownConfidence } = heroConfidenceOf(diagnosis);
   const newSod = newSodLine(contract);
 
   return {
@@ -194,7 +197,7 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
     // Allowlisted, confidence-gated label, never the raw stored primary_finding.
     primary_finding: diagnosis.primary_finding ? safeConditionLabel(diagnosis.primary_finding, heroConfidence) : null,
     // The conservative hero confidence, so the badge can't contradict a downgraded label.
-    confidence: publicConfidence(heroConfidence),
+    confidence: shownConfidence,
     findings,
     // How many photos the read used and whether their quality held it back —
     // a fixed sentence, never the stored photo limitations (free text).

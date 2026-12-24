@@ -157,10 +157,11 @@ describe('findings that read the same are listed once', () => {
     expect(describeEdits('lawn', rowOf(contract)).findings.map((f) => f.label)).toEqual(['color and nutrient stress']);
   });
 
-  test.each([[['high']], ['certain'], [{}]])('a report whose own confidence is %p names no cause in its summary or main finding', (confidence) => {
+  test.each([[['high'], true], ['certain', true], [{}, true], [undefined, false]])('a report whose own confidence is %p names no cause in its summary or main finding', (confidence, listed) => {
     const contract = contractOf([{ name: 'Chinch bugs', confidence: 'high', severity: 'severe' }]);
     contract.customer_summary = 'Chinch bugs are damaging the front lawn.';
     contract.diagnosis.confidence = confidence;
+    if (!listed) contract.diagnosis.findings = [];
     const page = buildPublicLawnReport(rowOf(contract));
     expect(`${page.summary} ${page.primary_finding}`).not.toMatch(/chinch/i);
   });
