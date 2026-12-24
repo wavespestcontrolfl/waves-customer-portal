@@ -290,7 +290,7 @@ WORDS.enter_expense = ({ preview, contract }) => preview.preview === true && {
 };
 WORDS.add_house_note = ({ preview }) => preview.preview === true && {
   title: `Add to the house note of ${preview.customer_name}?`, quote: preview.adds,
-  lines: ['Technicians read it at the top of every visit there. What is in the note stays.'],
+  lines: ['Technicians read it at the top of every visit to this customer, at every address. What is in the note stays.'],
   button: 'Add to note', done: 'It is in the house note.', not_done: 'Not saved.', says: [],
 };
 WORDS.schedule_sms = ({ preview }) => preview.preview === true && {

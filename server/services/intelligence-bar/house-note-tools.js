@@ -14,8 +14,8 @@ const { fold, digitRuns } = require('./voice-words');
 
 const HOUSE_NOTE_TOOLS = [{
   name: 'add_house_note',
-  description: `Put words in the house note ("About this home"), which every technician reads at the top of each visit there. They go under the note that is there; nothing is replaced. Pass them exactly as the operator said them. It returns a PREVIEW first and saves nothing. The stored note cannot be read here.
-Not for codes, pets or how to get in, and not for a note on one visit only.
+  description: `Put words in the house note ("About this home"), which every technician reads at the top of each visit. It is one note for each person, shared by all their homes. They go under the note that is there; nothing is replaced. Pass them exactly as the operator said them. It returns a PREVIEW first and saves nothing. The stored note cannot be read here.
+Only when the operator calls it a house note or home note, whatever it is about, pets included. Without that word, pets, parking and the way in have their own fields. Never for codes, and not for a note on one visit only.
 Use for: "house note for Jane Doe: the dog is friendly", "note about her home: the pump is on the left side".`,
   input_schema: {
     type: 'object',
@@ -28,14 +28,15 @@ Use for: "house note for Jane Doe: the dog is friendly", "note about her home: t
 }];
 
 // A code or a password has its own fields, which are kept from screens and models. The note has no such lock.
-const CODE_WORD = /\b(?:codes?|pin|passwords?|passcode|combo|combination|keypad|lockbox|gate|garage|alarm|door|entry|entrance|enter|access|get in|getting in|let yourself in|unlock|punch|key in|type in|press|dial)\b/i;
+const CODE_WORD = /\b(?:codes?|pin|passwords?|passcode|combo|combination|keypad|lock ?box|gate|garage|alarm|door|entry|entrance|enter|access|get in|getting in|let yourself in|unlock|punch|key in|type in|press|dial)\b/i;
 const SECRET_SAID = /\b(?:codes?|pin|passwords?|passcode|combo|combination)(?: is\b|:)/i;
 // "A1234", "12B4": letters and digits in one. Not "10am", "2nd", "50ft".
 const MIXED = /\b(?!\d+(?:st|nd|rd|th|am|pm|ft|in|min|hrs?|lbs?|k)\b)(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{3,}\b/i;
 // "12#34", "one two pound three four": the keys between the digits are part of the code.
 const withoutKeys = (words) => fold(words).replace(/(?<=\d)\s*(?:[#*.-]|\b(?:pound|star|hash|asterisk)\b)\s*(?=\d)/gi, ' ');
 const LAST_KEY = /\d\s?(?:[#*]|(?:pound|star|hash)\b)/i; // "12#"
-const holdsCode = (words) => SECRET_SAID.test(words)
+const ONLY_DIGITS = /^(?:[\s,.#*-]*\d){3,}[\s,.#*-]*$/; // "4 8 2 1" and nothing else
+const holdsCode = (words) => SECRET_SAID.test(words) || ONLY_DIGITS.test(fold(words))
   || (CODE_WORD.test(words) && (MIXED.test(words) || LAST_KEY.test(fold(words)) || digitRuns(withoutKeys(words)).some((run) => run.length >= 3)))
   || require('../technician-visit-scope').redactFreeTextAccessCodes(words) !== words; // what a visit screen masks is a code here too
 
@@ -81,7 +82,7 @@ async function executeHouseNoteTool(toolName, input = {}, actionContext = {}) {
 /** What the card says will happen (authorization-contract.js OWN_CARD_LINES). */
 const cardLines = (preview) => (preview?.tool === 'add_house_note' ? [
   { kind: 'customer', text: `Adds to the house note of ${preview.customer_name}: "${preview.adds}"` },
-  { kind: 'operational', text: 'Technicians read it at the top of every visit there. Nothing that is in the note is replaced' },
+  { kind: 'operational', text: 'Technicians read it at the top of every visit to this customer, at every address. Nothing that is in the note is replaced' },
 ] : []);
 
 module.exports = { holdsCode, HOUSE_NOTE_TOOLS, executeHouseNoteTool, cardLines };
