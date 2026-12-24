@@ -767,7 +767,7 @@ function makeMoveGuard({ service, best, config = {} }) {
     // cannot see). The row handed in is the pre-transaction snapshot, so the
     // check re-reads the row's own lock and intent columns and its history on
     // the move transaction (Codex #6055 r5, r7).
-    const placed = await isPersonPlacedVisit(row, trx, { refresh: true });
+    const placed = await isPersonPlacedVisit(row, trx, { refresh: true, excludeIds: config.swapPartnerIds || [] });
     if (placed.degraded) throw new Error(`service ${row.id}: ${placed.reason_description}`);
     if (placed.placed) throw refuse(row.id, `is held (${placed.reason_description})`);
     // Night told-lock (owner 2026-11-05, "D1 a"): a promise delivered after the pass-1 re-check (scoring can take minutes) still stops the
@@ -1519,7 +1519,9 @@ async function applyAutoDispatchPairMove(pairA, pairB, runId, { sourceTechId, so
   if (!liveA.ok) throw Object.assign(new Error(liveA.reason), { code: liveA.code, failedServiceId: String(pairA.service.id) });
   if (!liveB.ok) throw Object.assign(new Error(liveB.reason), { code: liveB.code, failedServiceId: String(pairB.service.id) });
   const specA = buildSingleMoveSpec(pairA.service, pairA.best, liveA.fresh, pairA.config);
-  const specB = buildSingleMoveSpec(pairB.service, pairB.best, liveB.fresh, pairB.config);
+  // In a swap A already sits in B's hour when B's guard reads who shares it.
+  const configB = excludePartnerIds ? { ...pairB.config, swapPartnerIds: [String(pairA.service.id)] } : pairB.config;
+  const specB = buildSingleMoveSpec(pairB.service, pairB.best, liveB.fresh, configB);
   if (pairA.service.customer_id != null) specA.options.expect.customer_id = pairA.service.customer_id;
   if (pairB.service.customer_id != null) specB.options.expect.customer_id = pairB.service.customer_id;
   specA.options.expect.estimated_duration_minutes = pairA.service.estimated_duration_minutes ?? null;

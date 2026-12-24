@@ -16,14 +16,16 @@ const { plannedWorkMinutes } = require('./planning-minutes');
 const { loadTechStartPoints, homeFromMap } = require('./tech-start-point');
 const { normalizeRampMinutes, rampFromMap, annotateStopsWithRamp } = require('./tech-ramp');
 const {
-  sharedArrivalWindowsLive, filterVerifiedDoubleBookedPairs,
+  sharedArrivalWindowsLive, filterVerifiedDoubleBookedPairs, arrivalsKeepMargin,
 } = require('./shared-arrival-windows');
 
-function resolveDoubleBookedVisits(stops, simulation, { origin, departureMin, RouteOptimizer } = {}) {
+function resolveDoubleBookedVisits(stops, simulation, { ordered = [], origin, departureMin, RouteOptimizer } = {}) {
   const pairs = doubleBookedPairs(stops);
   if (!sharedArrivalWindowsLive()) return pairs;
   return filterVerifiedDoubleBookedPairs({
     pairs, stops, simulation, origin: origin || RouteOptimizer?.HQ || null, departureMin,
+    // Two far stops in one hour are no double booking while the day keeps every arrival (owner 2026-12-24).
+    ...(arrivalsKeepMargin(simulation, ordered) ? { maxPairMiles: null } : {}),
   });
 }
 
@@ -289,7 +291,7 @@ function measureDayQuality(RouteOptimizer, stops, {
   // simulation; an overloaded route still needs measurable lateness here.
   const simulation = !missingCoordinates.length && !grouped
     ? simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, { startMin: modeledDeparture, reportLate: true, origin: home, end: home }) : null;
-  const doubleBookedVisits = resolveDoubleBookedVisits(stops, simulation, { origin: home, departureMin: modeledDeparture, RouteOptimizer });
+  const doubleBookedVisits = resolveDoubleBookedVisits(stops, simulation, { ordered, origin: home, departureMin: modeledDeparture, RouteOptimizer });
   const budget = !unknown.length && simulation
     ? targetReturnMinutes - departureMinutes - serviceMinutes - simulation.travelMin - breakMinutes : null;
   return {

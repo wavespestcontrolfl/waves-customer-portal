@@ -213,6 +213,9 @@ async function lapsedPlanKeys(services, db, { strict = false } = {}) {
  *   - the customer asked for this time (customer_asked_time, the office's box or a customer surface), while that intent
  *     still holds for the current slot (time-promise.currentIntent, THE one read rule): CUSTOMER_ASKED_TIME;
  *   - a Waves Assessment (assessment-booking.js isAssessmentBooking): WAVES_ASSESSMENT_FIXED (owner 2026-11-26).
+ *   - it shares its clock hour with ANOTHER customer's visit and a person made that pair (sharesOfficeMadeHour): OFFICE_SHARED_HOUR
+ *     (owner 2026-12-24: "if two visits are on the same hr, that was recently placed by admin, to leave it alone"). For
+ *     as long as both sit there, however far apart, and whether or not GATE_SHARED_ARRIVAL_WINDOWS is on.
  *   A customer's own reschedule no longer holds a visit (owner 2026-11-26: "even reservices or reschedules by customers
  *   can be moved, if they are before the 72 hr reminders are sent"; it replaced the CUSTOMER_PICKED hold). Only the
  *   asked box and the staff lock hold; the told lock and the 25-hour freeze still stop every night move.
@@ -249,7 +252,8 @@ const placementSql = (t = '') => `(${t}original_date IS DISTINCT FROM ${t}new_da
   + ` AND left(split_part(COALESCE(${t}original_window, ''), '-', 1), 5) IS DISTINCT FROM left(split_part(${t}new_window, '-', 1), 5)))`;
 const PLACEMENT_SQL = placementSql();
 const PLACEMENT_COLUMNS = ['auto_dispatch_locked', 'auto_dispatch_excluded', 'date_exception', 'date_exception_source',
-  'date_exception_at', 'customer_asked_time', 'customer_asked_time_at', 'window_start', 'service_type', 'service_id'];
+  'date_exception_at', 'customer_asked_time', 'customer_asked_time_at', 'window_start', 'service_type', 'service_id',
+  'customer_id', 'technician_id'];
 const LOG_COLUMNS = ['created_at', 'new_date', 'initiated_by', 'reason_code', 'original_date', 'original_window', 'new_window'];
 // Staff moves made FOR the customer's request hold like the customer's own: the reviewed AI-call reschedule
 // (call-reschedule-apply.js) and the legacy 'customer_call_request', both logged as 'admin'. The series writer adds
@@ -306,7 +310,8 @@ function ownsSlot(r, dateStr, start) {
 // the caller's select left the intent or stamp columns out, so a missing column can never read as "not asked").
 async function placementRow(service, db, refresh) {
   if (!refresh && service.customer_asked_time !== undefined && service.date_exception_source !== undefined
-    && service.window_start !== undefined && service.service_type !== undefined && service.service_id !== undefined) return service;
+    && service.window_start !== undefined && service.service_type !== undefined && service.service_id !== undefined
+    && service.customer_id !== undefined && service.technician_id !== undefined) return service;
   const query = db('scheduled_services').where({ id: service.id });
   const fresh = await (refresh ? query.forShare() : query).first(...PLACEMENT_COLUMNS);
   return fresh ? { ...service, ...fresh } : service;
@@ -317,6 +322,64 @@ function customerExceptionAt(service) {
   if (!CUSTOMER_INITIATORS.has(String(service.date_exception_source || ''))) return null;
   const at = new Date(service.date_exception_at);
   return Number.isNaN(at.getTime()) ? null : at;
+}
+
+// The automatic movers. Every other initiator (office, customer, system, one added later) counts as a person.
+const NIGHT_PLACERS = new Set(['auto_dispatch', 'day_replan', 'booking_make_room']);
+
+// Staff put the visit on another technician after the night tool placed it: the slot is the office's now.
+async function wasReassignedByStaff(db, service, placement) {
+  const manual = await db('audit_log')
+    .where({ resource_type: 'scheduled_service', resource_id: String(service.id), action: 'dispatch.technician_assigned' })
+    .where('created_at', '>', placement.created_at)
+    .first('id');
+  if (manual) return true;
+  if (String(placement.initiated_by) !== 'auto_dispatch' || !service.technician_id) return false;
+  const audit = await db('auto_dispatch_audit_logs')
+    .where({ scheduled_service_id: service.id, action: 'changed' })
+    .orderBy('created_at', 'desc')
+    .first('new_technician_id');
+  return Boolean(audit?.new_technician_id) && String(audit.new_technician_id) !== String(service.technician_id);
+}
+
+// A night tool put the visit in the slot it holds now. No history = booked there, by a person.
+async function isNightPlaced(db, service) {
+  const owners = await newestPlacementRows(db, service.id, await loadNewestSlotRows(db, service.id), false);
+  const [dateStr, start] = [toDateStr(service.scheduled_date), startOf(service.window_start)];
+  if (!owners.length || !owners.every((r) => NIGHT_PLACERS.has(String(r.initiated_by)) && ownsSlot(r, dateStr, start))) return false;
+  return !(await wasReassignedByStaff(db, service, owners[0]));
+}
+
+// Other customers' live visits that start in the same clock hour of the same date on the same technician (isOtherStop,
+// the night tool's own overlap rule). An unclaimed estimate hold has no customer and is no visit.
+async function sameHourVisits(db, service, excludeIds) {
+  const hour = Number((startOf(service.window_start) || '').split(':')[0]);
+  const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
+  const rows = await require('../visit-hold').excludeHeld(db('scheduled_services')
+    .where('scheduled_date', toDateStr(service.scheduled_date))
+    .whereNotIn('id', [service.id, ...excludeIds].map(String))
+    .whereNotNull('customer_id')
+    .whereNot('customer_id', service.customer_id)
+    .whereNotIn('status', [...NOT_A_ROUTE_STOP_STATUSES, 'completed'])
+    .whereRaw('EXTRACT(HOUR FROM window_start) = ?', [hour]), 'scheduled_services')
+    .select('id', 'scheduled_date', 'window_start', 'technician_id');
+  const { isOtherStop } = require('./current-conflict');
+  return rows.filter((r) => isOtherStop(r, service));
+}
+
+/**
+ * Does the visit share its hour with another customer's visit because a PERSON put one of them there? True unless night
+ * tools placed every visit in the hour. `excludeIds`: visits moving in the same transaction (a two-way swap). Throws on
+ * a failed read.
+ */
+async function sharesOfficeMadeHour(db, service, { excludeIds = [] } = {}) {
+  if (!service.window_start || service.customer_id == null) return false;
+  const others = await sameHourVisits(db, service, excludeIds);
+  if (!others.length) return false;
+  for (const visit of [service, ...others]) {
+    if (!(await isNightPlaced(db, visit))) return true;
+  }
+  return false;
 }
 
 const asked = (service) => service.customer_asked_time === true || service.customer_asked_time === false;
@@ -343,6 +406,9 @@ async function isPersonPlacedVisit(input, db, opts = {}) {
     // Lazy: time-promise requires this module lazily too.
     const intent = withIntent ? require('../time-promise').currentIntent(service, owners[0] || null) : null;
     if (intent === true) return { placed: true, reason_code: 'CUSTOMER_ASKED_TIME', reason_description: 'The customer asked for this time' };
+    if (await sharesOfficeMadeHour(db, { ...service, scheduled_date: dateStr }, opts)) {
+      return { placed: true, reason_code: 'OFFICE_SHARED_HOUR', reason_description: 'The office put two visits in this hour' };
+    }
     return { placed: false };
   } catch (err) {
     return { placed: true, degraded: true, reason_code: 'PERSON_PLACED_UNKNOWN', reason_description: `Could not read the move history: ${err.message}` };
@@ -396,5 +462,5 @@ async function loadNewestSlotRows(db, serviceId, { withIntent = false } = {}) {
 }
 
 module.exports = {
-  isEligibleForAutoDispatch, heldOutOfAutoDispatch, isMultiHourDedicatedBlock, isRecurringFirstVisit, isRecurringPlanActive, lapsedPlanKeys, planKey, isPersonPlacedVisit, isCustomerPickedVisit, loadNewestSlotRows, newestPlacementRows, PLACEMENT_SQL, placementSql, CUSTOMER_INITIATORS, VALID_STATUSES, SLOT_CHANGED_SQL,
+  isEligibleForAutoDispatch, heldOutOfAutoDispatch, isMultiHourDedicatedBlock, isRecurringFirstVisit, isRecurringPlanActive, lapsedPlanKeys, planKey, isPersonPlacedVisit, sharesOfficeMadeHour, isCustomerPickedVisit, loadNewestSlotRows, newestPlacementRows, PLACEMENT_SQL, placementSql, CUSTOMER_INITIATORS, VALID_STATUSES, SLOT_CHANGED_SQL,
 };

@@ -3,7 +3,7 @@
 // Overlap window (shared-arrival-windows.js) & co-visit dedupe helpers for nightly-audit-email.js ($0/mo, read-only).
 const { toDateStr } = require('./dates');
 const { validDateOnly, diffDateOnlyDays } = require('../../utils/date-only');
-const { samePlace } = require('./current-conflict');
+const { samePlace, farPairVerdict } = require('./current-conflict');
 const { currentOrder, effectivePremise } = require('../route-reorder-window-fit');
 const { premiseStampConflicts } = require('../stamped-address');
 const { allocationKey } = require('../scheduling/visit-capacity');
@@ -383,8 +383,25 @@ function findScheduledOverlaps(stops = [], opts = {}) {
   for (const dateStr of sortedDates) collectDateOverlaps(dateStr, byDate.get(dateStr), out, opts, { sortedDates, spillByDate, maxDate });
   return out.sort((x, y) => fmtDate(x.scheduled_date).localeCompare(fmtDate(y.scheduled_date)) || String(x.start_a || '').localeCompare(String(y.start_a || '')) || String(x.start_b || '').localeCompare(String(y.start_b || '')) || String(x.id_a || '').localeCompare(String(y.id_a || '')) || String(x.id_b || '').localeCompare(String(y.id_b || '')));
 }
+// A pair the office put in one hour is no fault while the day fits, even over the distance cap (owner 2026-12-24).
+async function clearFittingOfficePairs(conn, rows) {
+  const out = [];
+  for (const r of rows) {
+    const startUs = parseTimeUs(r.start_a);
+    const farCandidate = r.physical_hour_ok === false && r.tech_id_a != null && String(r.tech_id_a) === String(r.tech_id_b)
+      && startUs != null && startUs === parseTimeUs(r.start_b) && startUs % US_PER_HOUR === 0;
+    const dateStr = fmtDate(r.scheduled_date);
+    const hour = farCandidate ? await sharedWindows.verifyTechDaySharedHour(conn, { dateStr, techId: r.tech_id_a, hour: startUs / US_PER_HOUR }) : null;
+    const pair = hour?.reason === 'shared_pair_too_far' ? await farPairVerdict(conn, toSharedOverlapStop(r, 'a'), dateStr).catch(() => null) : null;
+    out.push(pair?.fits ? { ...r, physical_hour_ok: true } : r);
+  }
+  return out;
+}
 async function verifyDbSharedOverlapCandidates(conn, overlapRows) {
   if (!sharedArrivalWindowsLive()) return overlapRows;
+  return clearFittingOfficePairs(conn, await verifyNearSharedCandidates(conn, overlapRows));
+}
+async function verifyNearSharedCandidates(conn, overlapRows) {
   const [dayKeys, verifiedByDay] = [new Map(), new Map()];
   for (const r of overlapRows) {
     const [dateStr, startUs] = [r.physical_hour_ok === true ? fmtDate(r.scheduled_date) : '?', parseTimeUs(r.start_a)];
