@@ -56,8 +56,11 @@ function LegRow({ row, lane, changes, onPick }) {
   );
 }
 
-const RESULT = { succeeded: "Done", failed: "Failed", cancelled: "Stopped" };
-const runState = (run) => (run.lifecycle === "terminal" ? RESULT[run.result] || "Ended" : run.lifecycle === "waiting_human" ? "Waiting" : "Running");
+// The server's words for a run (server/services/agent-control/taxonomy.js RESULT and LIFECYCLE).
+const RESULT = { succeeded: "Done", errored: "Failed", timed_out: "Timed out", budget_exhausted: "Out of budget", canceled: "Stopped" };
+const FAILED = ["errored", "timed_out", "budget_exhausted"];
+const LIVE = { queued: "Waiting", waiting_human: "Waiting for you" };
+const runState = (run) => (run.lifecycle === "terminal" ? RESULT[run.result] || "Ended" : LIVE[run.lifecycle] || "Running");
 
 function LaneRuns({ laneId }) {
   const [runs, setRuns] = useState([]);
@@ -76,7 +79,7 @@ function LaneRuns({ laneId }) {
         {runs.map((run) => (
           <li key={run.key} className={ROW}>
             <span className="text-ink-secondary">{shortWhen(run.startedAt || run.createdAt)}</span>
-            <span className={runState(run) === "Failed" ? "text-alert-fg" : "text-zinc-900"}>{runState(run)}</span>
+            <span className={FAILED.includes(run.result) ? "text-alert-fg" : "text-zinc-900"}>{runState(run)}</span>
           </li>
         ))}
       </ul>

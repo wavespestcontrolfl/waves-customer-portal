@@ -13,6 +13,7 @@ vi.mock("../../../utils/admin-fetch", () => ({ adminFetch: vi.fn() }));
 import { adminFetch } from "../../../utils/admin-fetch";
 import AgentControlCenterTab from "./AgentControlCenterTab";
 import { AREAS, makeData } from "./modelDraft.fixture";
+import { RESULT } from "../../../../../server/services/agent-control/taxonomy";
 
 const lane = (over) => ({ ledger: "call", unrecordableReason: null, status: "active", attentionReasons: [], continuity: "verified", ...over });
 const LANES = [
@@ -161,6 +162,28 @@ describe("Search", () => {
     expect(await fig("Cost by area")).toHaveTextContent("$10.50");
   });
 
+  it("inside an area counts that area alone, through to the model it opens", async () => {
+    await renderTab("/admin/agents?tab=overview&area=sms");
+    await screen.findByRole("region", { name: "SMS & messaging" });
+    ask("tokens");
+    expect(screen.getByRole("heading", { name: "SMS & messaging" })).toBeInTheDocument();
+    expect(await fig("Tokens")).toHaveTextContent("1.5K");
+    fireEvent.click(within(await fig("Tokens by model")).getByRole("button", { name: /^Claude Opus 4.8/ }));
+    expect(screen.getByTestId("search")).toHaveTextContent("area=sms&model=m1");
+  });
+
+  it("idle means no calls in the period asked for, and never a lane whose calls cannot be counted", async () => {
+    await renderTab();
+    await fig("Cost by area");
+    const idle = async (text) => {
+      ask(text);
+      const results = await screen.findByRole("region", { name: "Results" });
+      return within(results).getAllByRole("button").map((b) => b.querySelector(".text-16").textContent);
+    };
+    expect(await idle("idle 7 days")).toEqual(["SMS draft", "Report copy"]);
+    expect(await idle("idle 30 days")).toEqual(["Report copy"]);
+  });
+
   it("names a model first, else the lanes the words match", async () => {
     await renderTab();
     await fig("Cost by area");
@@ -193,8 +216,18 @@ describe("Search", () => {
 });
 
 describe("Lane sheet", () => {
+  it("words every outcome the server can send, with failures in red", async () => {
+    serve({ runs: RESULT.map((result) => ({ key: result, lifecycle: "terminal", result, startedAt: "2026-12-24T15:00:00Z" })) });
+    await renderTab();
+    fireEvent.click(await screen.findByRole("button", { name: /^SMS intent/ }));
+    const runs = (await screen.findByRole("heading", { name: "Runs" })).parentElement;
+    const words = within(runs).getAllByRole("listitem").map((li) => li.lastChild);
+    expect(words.map((w) => w.textContent)).toEqual(["Done", "Failed", "Timed out", "Stopped", "Out of budget"]);
+    expect(words.map((w) => w.classList.contains("text-alert-fg"))).toEqual([false, true, true, false, true]);
+  });
+
   it("leads with the failed calls, then the model and the latest runs", async () => {
-    serve({ runs: [{ key: "r1", lifecycle: "terminal", result: "failed", startedAt: "2026-12-24T15:00:00Z" }] });
+    serve({ runs: [{ key: "r1", lifecycle: "terminal", result: "errored", startedAt: "2026-12-24T15:00:00Z" }] });
     await renderTab();
     fireEvent.click(await screen.findByRole("button", { name: /^SMS intent/ }));
     const sheet = await screen.findByRole("dialog", { name: "SMS intent details" });

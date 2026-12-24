@@ -100,7 +100,7 @@ const inState = {
   nobackup: (_lane, setup) => !!setup && !setup.fallback,
   unchecked: (lane) => lane.continuity === "unchecked",
   locked: (_lane, setup) => !!setup?.lock,
-  idle: (lane) => lane.status === "idle",
+  idle: (lane, _setup, _changes, calls) => lane.ledger !== "unrecordable" && !calls, // in the period asked for
   changing: (_lane, setup, changes) => !!setup && changes.laneChanged(setup),
   attention: (lane) => lane.status === "attention",
 };
@@ -202,18 +202,17 @@ function UsageAnswer({ ctx, ask }) {
 
 function View({ ctx, ask, view, area, model }) {
   const { lanes, laneFits, go } = ctx;
-  const inArea = view === "areas" && area;
-  if (ask.states.length || (ask.words && !ask.measure)) {
-    return <Lanes ctx={ctx} title={inArea ? area.label : "Results"} lanes={lanes.filter((l) => laneFits(l) && (!inArea || l.area === area.key))} />;
-  }
+  if (ask.states.length || (ask.words && !ask.measure)) return <Lanes ctx={ctx} title={area?.label || "Results"} lanes={lanes.filter(laneFits)} />;
+  // Charts that count one area say which.
+  const counted = area && <h2 className="m-0 text-18 font-semibold text-zinc-900">{area.label}</h2>;
   // Keyed by the question, so a new one starts its charts from the measure asked for.
-  if (ask.measure) return <UsageAnswer key={`${ask.measure} ${ask.words}`} ctx={ctx} ask={ask} />;
-  if (view === "models" && model) return <ModelPage ctx={ctx} id={model} />;
+  if (ask.measure) return <>{counted}<UsageAnswer key={`${ask.measure} ${ask.words}`} ctx={ctx} ask={ask} /></>;
+  if (view === "models" && model) return <>{counted}<ModelPage ctx={ctx} id={model} /></>;
   if (view === "models") {
     return (
       <>
         {area && <Back onBack={() => go({ area: null })} />}
-        {area && <h2 className="m-0 text-18 font-semibold text-zinc-900">{area.label}</h2>}
+        {counted}
         <ModelsHome ctx={ctx} />
       </>
     );
@@ -222,7 +221,7 @@ function View({ ctx, ask, view, area, model }) {
   return (
     <>
       <Back onBack={() => go({ area: null })} />
-      <Lanes ctx={ctx} title={area.label} lanes={lanes.filter((l) => l.area === area.key)} />
+      <Lanes ctx={ctx} title={area.label} lanes={lanes} />
     </>
   );
 }
@@ -277,15 +276,17 @@ export default function AgentControlCenterTab({ areas = [], view = "areas" }) {
   const matches = wordsMatcher(ask.words);
   const go = (patch) => { keepPeriod(); setQuery(""); setHubParams(patch); toTop(); };
   const area = areas.find((a) => a.key === areaKey);
-  // A Models link with ?area= counts that area alone.
-  const scoped = view === "models" && area;
+  // Inside an area every list, chart and search counts that area alone.
+  const inArea = (key) => !area || key === area.key;
+  const shown = { ...usage, rows: usage.rows.filter((r) => inArea(areaOf.get(r.lane))) };
+  const callsOf = (l) => total(shown.rows.filter((r) => r.lane === l.id)).calls;
   const ctx = {
-    usage: scoped ? { ...usage, rows: usage.rows.filter((r) => areaOf.get(r.lane) === area.key) } : usage,
-    lanes: scoped ? lanes.filter((l) => l.area === area.key) : lanes,
+    usage: shown,
+    lanes: lanes.filter((l) => inArea(l.area)),
     costed: read.month.costed, areas, areaOf, areaName, changes, nameOf, openLane: setOpenLaneId,
-    laneFits: (l) => matches([l.name, l.describe, areaName(l.area), ...[...l.does, ...l.behind].map(nameOf)]) && ask.states.every((s) => inState[s](l, l.setup, changes)),
+    laneFits: (l) => matches([l.name, l.describe, areaName(l.area), ...[...l.does, ...l.behind].map(nameOf)]) && ask.states.every((s) => inState[s](l, l.setup, changes, callsOf(l))),
     go,
-    openModel: (id) => go({ tab: "models", model: id, ...(scoped ? {} : { area: null }) }),
+    openModel: (id) => go({ tab: "models", model: id }),
   };
   const openLane = openLaneId && lanes.find((l) => l.id === openLaneId);
   return (
