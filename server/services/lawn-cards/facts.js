@@ -122,6 +122,12 @@ function heldBySod(holds) {
   ].filter(Boolean);
 }
 
+/** Treatments a stored report may not print: what new sod holds, and what a grass with no program, or one we do not know, never had. */
+function heldOnPage(grass, holds) {
+  const byGrass = grass === 'bahia' ? Object.keys(ACTIONS).filter((id) => id.startsWith('treat_') || id === 'feed') : [];
+  return new Set([...heldBySod(holds), ...byGrass, ...(TRACKS.has(grass) ? [] : ['treat_weeds'])]);
+}
+
 /** The holds of the sod fact an assessment stores (lawn-assessment-background.js sodFact), or null. */
 function holdsFor(sod, today, grass) {
   if (!sod) return null;
@@ -166,4 +172,4 @@ function allowedFor({ grass, staff = {}, sod, ordinances = [], today }) {
   };
 }
 
-module.exports = { ACTIONS, TIPS, GRASS_NAMES, STAFF_CHOICES, readStaffFacts, allowedFor, holdsFor, heldBySod };
+module.exports = { ACTIONS, TIPS, GRASS_NAMES, STAFF_CHOICES, readStaffFacts, allowedFor, holdsFor, heldOnPage, TRACKS };

@@ -10,7 +10,7 @@
  * a page is served, so a copy frozen on an estimate never carries a dead link.
  */
 
-const { ACTIONS, TIPS, holdsFor, heldBySod } = require('./facts');
+const { ACTIONS, TIPS, holdsFor, heldOnPage, TRACKS } = require('./facts');
 const { lineViolations, findingViolations } = require('./checks');
 const { formatETDate, formatETDay, parseETDateTime } = require('../../utils/datetime-et');
 
@@ -49,8 +49,9 @@ function sodTimeline(sod, cards) {
     based_on: `Based on sod laid about ${dayOf(holds.sodLaidOn, cards.assessed_on)}. These dates move if that one is off.${holds.covers === 'part' ? ' They are for the new sod only.' : ''}`,
     steps: [
       { when: 'Now', what: 'First visit', note: `We check the roots and soil, and look for insects.${feeding}` },
-      weedKillerTile(holds.weedKiller, cards.assessed_on),
-      ...(holds.preEmergent.held ? [{ when: monthOf(holds.preEmergent.until), what: 'Weed prevention can start', note: 'New sod needs one full summer before we use it.' }] : []),
+      // No weed date for a grass our program does not treat, or one we do not know.
+      ...(TRACKS.has(cards.grass) ? [weedKillerTile(holds.weedKiller, cards.assessed_on)] : []),
+      ...(TRACKS.has(cards.grass) && holds.preEmergent.held ? [{ when: monthOf(holds.preEmergent.until), what: 'Weed prevention can start', note: 'New sod needs one full summer before we use it.' }] : []),
     ],
   };
 }
@@ -65,22 +66,21 @@ function tipLines(ids, sod, cards) {
 /** The cards payload for a contract, or null when the report has none (every report saved before cards). */
 function publicCards(contract) {
   const cards = contract?.cards;
-  if (!cards || cards.version !== 1 || !YMD_RE.test(cards.assessed_on)) return null;
+  if (!cards || cards.version !== 1 || !YMD_RE.test(cards.assessed_on) || !Array.isArray(cards.findings)) return null;
   const sod = contract.new_sod || null;
   const ctx = { grass: cards.grass, hasSod: Boolean(sod) };
   const lineOr = (field) => (cards[field] && !lineViolations(field, cards[field], ctx).length ? cards[field] : null);
   // What the sod timeline below says is held is never promised above it.
-  const held = new Set(heldBySod(holdsFor(sod, cards.assessed_on, cards.grass)));
-  const stored = Array.isArray(cards.findings) ? cards.findings : [];
-  const findings = stored
-    .filter((finding) => finding && !Object.keys(findingViolations(finding, ctx)).length)
+  const held = heldOnPage(cards.grass, holdsFor(sod, cards.assessed_on, cards.grass));
+  const findings = cards.findings
+    .filter((finding) => Array.isArray(finding?.action_ids) && Array.isArray(finding.photos) && !Object.keys(findingViolations(finding, ctx)).length)
     .map((finding) => ({
       id: String(finding.id),
       title: finding.title,
       see: finding.see,
       could_be: finding.could_be,
-      visit: visitLine((finding.action_ids || []).filter((id) => !held.has(id))),
-      photos: (finding.photos || []).filter((index) => Number.isInteger(index) && index >= 0).slice(0, 2),
+      visit: visitLine(finding.action_ids.filter((id) => !held.has(id))),
+      photos: finding.photos.filter((index) => Number.isInteger(index) && index >= 0).slice(0, 2),
     }));
   return {
     headline: lineOr('headline'),
@@ -88,7 +88,7 @@ function publicCards(contract) {
     dated: `Assessed ${formatETDay(noon(cards.assessed_on))}, ${formatETDate(noon(cards.assessed_on))}, ${cards.assessed_on.slice(0, 4)}`,
     findings,
     // A finding the checks left off is not a healthy lawn.
-    healthy: !stored.length,
+    healthy: !cards.findings.length,
     sod: sodTimeline(sod, cards),
     tips: tipLines(cards.tip_ids, sod, cards),
   };

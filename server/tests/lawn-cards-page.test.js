@@ -7,6 +7,9 @@ jest.mock('../services/photos', () => ({ CUSTOMER_DWELL_TTL_SECONDS: 86400, getV
 const { buildPublicLawnReport } = require('../routes/public-lawn-diagnostic')._test;
 const { visitLine, withCardPhotos } = require('../services/lawn-cards/page');
 
+const { describeEdits, planDraft } = require('../services/assessment-staff-edits');
+const { attachRefusal } = require('../services/estimate-photo-assessment');
+
 const SOD = { laid_on: '2026-11-11', days_since: 43, covers: 'whole', area: null, still_rooting: true, recorded: 'staff' };
 const FINDINGS = [
   { id: 'f1', title: 'Tan patches in the sunny part', see: 'Tan patches show in the open middle.', could_be: 'New sod can brown in spots while it roots.', action_ids: ['check_roots', 'check_moisture', 'check_insects'], photos: [2, 0] },
@@ -59,6 +62,19 @@ test('a stored action the sod holds stop is not printed, whatever the report say
   expect(pageOf({ sod: null, cards: { findings } }).findings[0].visit).toContain('We spot treat the weeds.');
 });
 
+test('a grass our program does not treat gets no weed date and no treatment', () => {
+  const findings = [{ ...FINDINGS[1], action_ids: ['check_blades', 'treat_weeds', 'treat_disease'] }];
+  const page = pageOf({ cards: { grass: 'bahia', findings } });
+  expect(page.sod.steps.map(({ what }) => what)).toEqual(['First visit']);
+  expect(page.findings[0].visit).toBe('We check fresh blades up close.');
+  expect(pageOf({ cards: { grass: null } }).sod.steps).toHaveLength(1);
+});
+
+test('stored cards of the wrong shape never read as a healthy lawn or break the page', () => {
+  expect(pageOf({ cards: { findings: undefined } })).toBeUndefined();
+  expect(pageOf({ cards: { findings: [{ ...FINDINGS[0], action_ids: 'feed' }, { ...FINDINGS[1], photos: null }, null] } })).toMatchObject({ findings: [], healthy: false });
+});
+
 test('only a report with no finding says the lawn is healthy', () => {
   expect(pageOf({ cards: { findings: [] } }).healthy).toBe(true);
   expect(pageOf({ cards: { findings: [{ ...FINDINGS[0], see: 'We guarantee it.' }] } })).toMatchObject({ findings: [], healthy: false });
@@ -85,4 +101,10 @@ test('only this assessment’s shown photos are signed', async () => {
   expect(wheres).toEqual([{ diagnostic_id: 'diag-1', customer_visible: true }]);
   expect(Object.keys(report.cards.photo_urls)).toEqual(['0', '2']);
   expect(await withCardPhotos({ findings: [] }, {})).toEqual({ findings: [] });
+});
+
+test('until cards can be edited and shown on an estimate, staff are offered neither', () => {
+  expect(describeEdits('lawn', row())).toBeNull();
+  expect(planDraft({ type: 'lawn', row: row(), body: { summary: 'Better words.' }, buildPreview: buildPublicLawnReport }).error).toMatch(/no customer report to edit/);
+  expect(attachRefusal({ customer_id: 'c1', report_contract: row().report_contract }, { customer_id: 'c1' })).toMatch(/cannot go on an estimate yet/);
 });

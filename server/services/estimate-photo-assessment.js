@@ -71,6 +71,8 @@ const assessmentStreetAddress = (assessment) => streetLine(parseJson(assessment.
  * use). An assessment with no recorded address stands on the customer match alone.
  */
 function attachRefusal(assessment, estimate) {
+  // Its photo cards have no place on the estimate page yet (lawn-cards/).
+  if (parseJson(assessment.report_contract, null)?.cards) return 'This assessment cannot go on an estimate yet. Send it on its own.';
   if (!assessment.customer_id) return 'Link this assessment to its customer first.';
   if (!estimate.customer_id) return 'This estimate is not tied to a customer yet. Send the assessment and the estimate separately.';
   if (!sameId(assessment.customer_id, estimate.customer_id)) {

@@ -57,6 +57,9 @@ describe('the fixed checks', () => {
     ['title', 'Gray leaf spots in the shade'],
     ['could_be', 'This is large patch.'],
     ['could_be', 'It could be dry soil. This is large patch.'],
+    ['could_be', 'This is large patch, which can spread.'],
+    ['could_be', 'You have chinch bugs and they may spread.'],
+    ['could_be', 'Dry soil may be the cause. Water each morning.'],
     ['intro', 'The lawn will recover in two weeks.'],
     ['could_be', 'It could be dry soil, so water it every day.'],
     ['could_be', 'It could be weeds that Celsius clears up.'],
@@ -73,6 +76,8 @@ describe('the fixed checks', () => {
     ['see', 'One yellowing blade has small dark spots. A few blade tips are torn.'],
     ['could_be', 'New sod can brown in spots while it roots. Dry soil, missed sprinkler coverage or insects can look the same.'],
     ['could_be', 'It could be bermudagrass. A close look can tell.'],
+    ['could_be', 'This may be large patch, which can spread.'],
+    ['could_be', 'Spots can be a leaf fungus or normal stress on new sod. Water stress can look the same.'],
   ])('passes %s: %s', (field, line) => {
     expect(lineViolations(field, line, ctx)).toEqual([]);
   });

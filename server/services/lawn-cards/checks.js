@@ -22,6 +22,7 @@ const RULES = Object.freeze([
   ['treatment', /\b(?:herbicide|fungicide|insecticide|pesticide|pre-?emergent|post-?emergent|fertili[sz]\w*|weed[- ]and[- ]feed|treatments?|re-?sod(?:ding)?|aerat\w+|nitrogen|dethatch\w*)\b/i],
   // Advice about watering can conflict with new sod or a county rule, so no line gives any.
   ['watering_advice', /\b(?:water|irrigate|soak|run)\s+(?:it|them|your|the|this|more|less|deeply|daily|twice|once|every|only|early|in the)\b|\b(?:more|less|extra|lighter|deeper|frequent|daily)\s+(?:water(?:ing)?|irrigation)\b|\b(?:over|under)-?water\w*|\b(?:increase|reduce|cut back|adjust|stop)\b[^.!?]{0,20}\b(?:water|irrigat|sprinkler)\w*/i],
+  ['watering_order', /(?:^|[.!?;:]\s*|\b(?:and|then|please|should|must|need to|try to)\s+)(?:water|irrigate|soak|sprinkle)\b(?!\s+(?:stress|damage|spots?|is|was|may|can|could|might|does|from)\b)/i],
   ['blame', /\b(?:your fault|neglect\w*|poorly|badly (?:installed|laid|mowed)|careless\w*|installer)\b/i],
 ]);
 
@@ -30,6 +31,11 @@ const namesCause = (line) => CAUSES.test(line) || SUMMARY_CAUSE_RE.test(line);
 const NAMED_PLANTS = /\b(?:bermuda(?:grass)?|zoysia|bahia(?:grass)?|centipede(?:grass)?|torpedo ?grass|crab ?grass|goose ?grass|nut ?sedge|sedges?|kyllinga|dollarweed|pennywort|clover|spurge|doveweed|chamberbitter|oxalis)\b/gi;
 const HEDGE = /\b(?:could|may|might|can|possibl\w*|perhaps|sometimes|often|not sure|hard to tell)\b/i;
 const MENTIONS_SOD = /\b(?:re)?sod(?:ded)?\b(?!\s*webworm)/i;
+
+// "This is", "you have": what follows is stated, not offered, unless a hedge comes first.
+const STATES = /\b(?:(?:this|that|it|there|these|those|they)(?:\s+(?:is|are|was|were)|['’](?:s|re))|(?:you|we|your lawn|the lawn)\s+(?:have|has|found|see|saw))\b/i;
+// A new thought inside a sentence: ", which can spread" does not hedge what came before it.
+const CLAUSE_BREAK = /(?<=[.!?;])\s+|,?\s+(?=(?:which|but|so|because|and\s+(?:it|they|this|that|these|you|we))\b)/i;
 
 const plantKey = (name) => String(name).toLowerCase().replace(/[^a-z]/g, '').replace(/grass$/, '');
 
@@ -49,12 +55,23 @@ function lineViolations(field, value, ctx = {}) {
   return [...found, ...causeViolations(field, line, ctx)];
 }
 
+// "This is large patch and can spread": the first name after "this is" has no hedge between them.
+function statesIt(clause, names) {
+  const stated = clause.match(STATES);
+  if (!stated) return false;
+  const rest = clause.slice(stated.index + stated[0].length);
+  const hedge = rest.search(HEDGE);
+  return names(hedge < 0 ? rest : rest.slice(0, hedge));
+}
+
+// Every cause on a card is a possibility, however sure the read was, so none needs the confidence gate that naming a finding does.
 // A cause, and a plant only a close look can name, belong in "What it could be", each in a sentence that hedges it.
 // The lawn's own grass is a fact.
 function causeViolations(field, line, { grass }) {
   const plants = (text) => (text.match(NAMED_PLANTS) || []).some((name) => plantKey(name) !== grass);
+  const names = (text) => namesCause(text) || plants(text);
   if (field === 'could_be') {
-    const flat = line.split(/(?<=[.!?;])\s+/).some((sentence) => !HEDGE.test(sentence) && (namesCause(sentence) || plants(sentence)));
+    const flat = line.split(CLAUSE_BREAK).some((clause) => names(clause) && (!HEDGE.test(clause) || statesIt(clause, names)));
     return HEDGE.test(line) && !flat ? [] : ['not_hedged'];
   }
   return [...(namesCause(line) ? ['named_cause'] : []), ...(plants(line) ? ['named_plant'] : [])];
