@@ -205,10 +205,9 @@ function identify(item, lookups) {
   const anchor = found.anchor || item.bellAt;
   const peers = new Set(found.phones.map((p) => phoneIdentityKey(p)).filter(Boolean));
   const primaryConv = found.primaryConv || null;
-  const hasEmailThread = item.kind === 'email' && Boolean(found.email?.gmail_thread_id);
-  // A lead with only an email address is judged by the emails sent to it (attachPersonEmails).
-  const hasLeadEmail = item.kind === 'lead' && Boolean(item.refs.email);
-  if (!anchor || (!customerId && !peers.size && !hasEmailThread && !hasLeadEmail)) return null;
+  // One of: a customer, a phone, an email's thread, or a lead's own address (attachPersonEmails judges that one).
+  const known = [customerId, peers.size, found.email?.gmail_thread_id, item.refs.email].some(Boolean);
+  if (!anchor || !known) return null;
   return {
     item, customerId, peers, primaryConv, anchor, pendingAt: found.pendingAt || anchor, email: found.email || null,
     exclusive: item.refs.exclusive === true, voicemailDoneAt: found.voicemailDoneAt || null,
