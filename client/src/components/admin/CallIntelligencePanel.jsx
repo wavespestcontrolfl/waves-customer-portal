@@ -141,9 +141,9 @@ export function commitmentStatusTone(c) {
   return (c.effective_due_at || c.due_at) && new Date(c.effective_due_at || c.due_at).getTime() < Date.now() ? "alert" : "neutral";
 }
 
-// `onCallChanged` fires after a correction that changes the CALL ROW itself
-// (a relink / unlink, an adopted recording) so the parent list can reload
-// the row — its audio player and transcript would otherwise keep showing
+// `onCallChanged` fires after every saved change (a relink, an adopted
+// recording, a promise closed or added) so the parent list can reload
+// the row and its place in the list — its audio player and transcript would otherwise keep showing
 // the superseded recording beside the new intelligence (Codex r7 P1).
 // `refreshKey` changes whenever the parent's call row was reloaded with a
 // different processing state (a Reprocess, the sweep finishing): an OPEN
@@ -196,7 +196,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
     try {
       const answer = await fn();
       await load();
-      if (label === "adopt" || label === "relink" || label === "unlink") await onCallChanged?.();
+      await onCallChanged?.();
       if (answer?.warning || answer?.error) setNotice({ tone: "alert", text: answer.warning || answer.error });
     } catch (err) {
       setNotice({ tone: "alert", text: err.message || "That change did not save." });

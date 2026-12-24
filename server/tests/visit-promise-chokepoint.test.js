@@ -146,6 +146,71 @@ describe('visit-promise-chokepoint (Step 3A writer backstop)', () => {
       .resolves.toMatchObject({ checked: true, changed: 1 });
   });
 
+  describe('24h reminder of a house with two services at one time (the spare row is stored as sent)', () => {
+    const DAY = '2026-12-30';
+    const SLOT = '2026-12-30T15:00:00.000Z'; // 10:00 ET
+    const house = { customer_id: 'cust-house', property_id: 'prop-1', scheduled_date: DAY };
+    const pest = () => row('spare', 0.01, 10, house);
+    const lawn = (extra = {}) => row('partner', 0.01, 10, { ...house, service_type: 'Lawn Care Service', ...extra });
+    const spareRow = (extra = {}) => ({
+      scheduled_service_id: 'spare', customer_id: 'cust-house', appointment_time: SLOT,
+      reminder_24h_sent: true, suppressed_by_sibling: true, windows_preclosed: false, cancelled: false, ...extra,
+    });
+    const partnerRow = (extra = {}) => ({
+      scheduled_service_id: 'partner', customer_id: 'cust-house', appointment_time: SLOT,
+      reminder_24h_sent: false, suppressed_by_sibling: false, windows_preclosed: false, cancelled: false, ...extra,
+    });
+    const move = (trx, ids = ['spare'], initiatedBy = 'day_replan') => assertAutomatedVisitMovesAllowed(
+      trx, ids.map((id) => ({ id, date: DAY, windowStart: '11:00' })), { initiatedBy, now: NOW },
+    );
+    const refused = (why) => ({ code: 'NOT_MOVABLE', why });
+
+    test.each(['day_replan', 'booking_make_room'])('%s may move the pair when the partner reminder was not sent', async (initiatedBy) => {
+      const { trx } = makeTrx([pest(), lawn()], [spareRow(), partnerRow()]);
+      await expect(move(trx, ['spare', 'partner'], initiatedBy)).resolves.toMatchObject({ checked: true, changed: 2 });
+    });
+
+    test('refuses the spare visit when the partner reminder was sent', async () => {
+      const { trx } = makeTrx([pest(), lawn()], [spareRow(), partnerRow({ reminder_24h_sent: true })]);
+      await expect(move(trx)).rejects.toMatchObject(refused('reminder_24h_sent'));
+    });
+
+    test('refuses an ordinary visit whose own reminder was sent', async () => {
+      const { trx } = makeTrx([lawn()], [partnerRow({ reminder_24h_sent: true })]);
+      await expect(move(trx, ['partner'])).rejects.toMatchObject(refused('reminder_24h_sent'));
+    });
+
+    test.each([
+      ['there is no partner row', [pest()], []],
+      ['the partner reminder is cancelled', [pest(), lawn()], [partnerRow({ cancelled: true })]],
+      ['the partner visit is cancelled', [pest(), lawn({ status: 'cancelled' })], [partnerRow()]],
+      ['the partner is at another property', [pest(), lawn({ property_id: 'prop-2' })], [partnerRow()]],
+    ])('refuses the spare visit when %s', async (_label, visits, partners) => {
+      const { trx } = makeTrx(visits, [spareRow(), ...partners]);
+      await expect(move(trx)).rejects.toMatchObject(refused('reminder_24h_sent'));
+    });
+
+    test('an hour the customer was told still limits the spare visit (also behind a pre-closed row)', async () => {
+      const told = new Date('2026-12-30T17:00:00Z'); // 12:00 ET, so 11:00 is earlier than told
+      toldVisits.loadPromiseFacts.mockResolvedValue(new Map([['spare', { level: 'hour', start: told, firstStart: told }]]));
+      await expect(move(makeTrx([pest(), lawn()], [spareRow(), partnerRow()]).trx)).rejects.toMatchObject(refused('time_told'));
+      await expect(move(makeTrx([pest()], [spareRow({ windows_preclosed: true })]).trx)).rejects.toMatchObject(refused('time_told'));
+    });
+
+    test.each(['appointment_reminders', 'partner lookup'])('refuses when the %s read fails', async (which) => {
+      const { trx } = makeTrx([pest(), lawn()], [spareRow(), partnerRow()]);
+      let reads = 0;
+      const failing = Object.assign((table) => {
+        if (table === 'appointment_reminders') {
+          reads += 1;
+          if (reads === (which === 'partner lookup' ? 2 : 1)) throw new Error('db_down');
+        }
+        return trx(table);
+      }, trx, { isTransaction: true });
+      await expect(move(failing)).rejects.toMatchObject(refused('promise_check_failed'));
+    });
+  });
+
   test('property parity (1,000 deterministic trials): intrinsicProtectionReason matches day-replan and never contradicts isEligibleForAutoDispatch', () => {
     let seed = 0x5eed1234;
     const next = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 0x100000000; };

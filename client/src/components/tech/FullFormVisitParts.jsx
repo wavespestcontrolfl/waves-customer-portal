@@ -5,6 +5,7 @@
 import React from 'react';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { VisitDetailsContext } from './FastCompleteHeaderParts';
+import { BesideProductPhoto } from '../ProductPhoto';
 import { VisitCustomerMessages } from './CustomerMessages';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 
@@ -17,10 +18,13 @@ export function FullFormContact({ service, contact, request, onViewDetails }) {
   );
 }
 
-// The product's name on its own line above its rate and amount.
+// The product's picture and name on their own line above its rate and amount. The earlier layout keeps the name alone.
 export function AppliedProductName({ service, product, style }) {
-  const look = keepsClassicCompleteSheet(service)
-    ? { fontWeight: 500, flex: 1, ...style }
-    : { ...style, fontWeight: 600, flex: '1 1 100%', fontSize: 16 };
-  return <span style={{ minWidth: 120, ...look }}>{product.displayName || product.name}</span>;
+  const name = product.displayName || product.name;
+  if (keepsClassicCompleteSheet(service)) return <span style={{ minWidth: 120, fontWeight: 500, flex: 1, ...style }}>{name}</span>;
+  return (
+    <span style={{ minWidth: 120, ...style, fontWeight: 600, flex: '1 1 100%', fontSize: 16 }}>
+      <BesideProductPhoto as="span" productId={product.productId}>{name}</BesideProductPhoto>
+    </span>
+  );
 }

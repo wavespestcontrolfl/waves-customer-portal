@@ -28,7 +28,7 @@ import VendorCancellationDialog from "../../components/admin/VendorCancellationD
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { OrderAddCard } from "./InventoryOrderSection";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
-import { MappingTab, VendorPriceUpdates, VendorsTab } from "./InventoryVendorsSection";
+import { MappingTab, PriceChangeCard, useVendorPriceUpdates, VendorPriceUpdates, VendorsTab } from "./InventoryVendorsSection";
 import "./inventoryCompact.css";
 import { lazyPanel } from "../../components/LazyPanel";
 import {
@@ -46,7 +46,7 @@ import {
   safeExternalHref,
   unitText,
 } from "./inventoryCompactHelpers";
-import ProductPhoto from "../../components/ProductPhoto";
+import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
 import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
 import ProductStockPanel from "./ProductStockPanel";
 import {
@@ -268,7 +268,7 @@ const PLAIN_TABS = {
   registry: RegistryTab,
   vendors: VendorsTab,
   "price-match": PriceMatchPage,
-  approvals: (props) => <><ApprovalsTab {...props} /><VendorPriceUpdates /></>,
+  approvals: ApprovalsSection,
   limits: ReorderLimitsTab,
   "unit-review": UnitReviewTab,
 };
@@ -596,7 +596,7 @@ function LawnFactsTab({ showToast }) {
                   </TD>
                   <TD data-label="Product">
                     {row.product ? (
-                      <div>
+                      <BesideProductPhoto productId={row.product.id}>
                         <div className="font-medium text-zinc-900">
                           {row.product.name}
                         </div>
@@ -607,7 +607,7 @@ function LawnFactsTab({ showToast }) {
                           · {row.product.contentStatus} ·{" "}
                           {String(row.product.customerVisibility || "").replaceAll("_", " ")}
                         </div>
-                      </div>
+                      </BesideProductPhoto>
                     ) : (
                       <span className="text-alert-fg">No product match</span>
                     )}
@@ -1034,10 +1034,10 @@ function WaveGuardForecastTab({
               {products.map((product) => (
                 <TR key={product.productId}>
                   <TD>
-                    <strong>{product.productName}</strong>
-                    <div className="text-ink-secondary text-ui-body">
-                      {product.category || "Product"}
-                    </div>
+                    <BesideProductPhoto productId={product.productId}>
+                      <strong>{product.productName}</strong>
+                      <div className="text-ink-secondary text-ui-body">{product.category || "Product"}</div>
+                    </BesideProductPhoto>
                   </TD>
                   <TD nums data-label="Demand">
                     <div>
@@ -1194,11 +1194,13 @@ function ReorderLimitRow({ row, saving, onUse }) {
   return (
     <TR>
       <TD>
-        <strong>{row.name}</strong>
-        <div className="text-ink-secondary text-ui-body">
-          {row.vendor ? <BrandName name={row.vendor} /> : "No vendor"}
-          {row.autoReorder ? " · reorder when low on" : ""}
-        </div>
+        <BesideProductPhoto productId={row.productId}>
+          <strong>{row.name}</strong>
+          <div className="text-ink-secondary text-ui-body">
+            {row.vendor ? <BrandName name={row.vendor} /> : "No vendor"}
+            {row.autoReorder ? " · reorder when low on" : ""}
+          </div>
+        </BesideProductPhoto>
       </TD>
       <TD nums data-label="On hand">
         <div>
@@ -1437,11 +1439,10 @@ function UnitReviewTab({ showToast }) {
                   return (
                     <TR key={product.id}>
                       <TD>
-                        <strong>{product.name}</strong>
-                        <div className="text-ink-secondary text-ui-body">
-                          {product.category || "Product"} ·{" "}
-                          {product.formulation || "unspecified"}
-                        </div>
+                        <BesideProductPhoto productId={product.id}>
+                          <strong>{product.name}</strong>
+                          <div className="text-ink-secondary text-ui-body">{product.category || "Product"} · {product.formulation || "unspecified"}</div>
+                        </BesideProductPhoto>
                       </TD>
                       <TD nums data-label="Current">
                         <div>
@@ -1499,11 +1500,12 @@ function UnitReviewTab({ showToast }) {
                   key={row.productId}
                   className="text-ink-secondary text-ui-body mb-[8px]"
                 >
-                  <strong className="text-zinc-900">{row.productName}</strong>:{" "}
-                  {row.unconvertedDemand} {unitText(row.demandUnit) || "unknown unit"}{" "}
-                  could not convert to {unitText(row.inventoryUnit) || "inventory unit"}{" "}
-                  across {row.unitMismatchCount} appointment
-                  {row.unitMismatchCount === 1 ? "" : "s"}.
+                  <BesideProductPhoto productId={row.productId}>
+                    <strong className="text-zinc-900">{row.productName}</strong>:{" "}
+                    {row.unconvertedDemand} {unitText(row.demandUnit) || "unknown unit"}{" "}
+                    could not convert to {unitText(row.inventoryUnit) || "inventory unit"}{" "}
+                    across {row.unitMismatchCount} appointment{row.unitMismatchCount === 1 ? "" : "s"}.
+                  </BesideProductPhoto>
                 </div>
               ))}
             </div>
@@ -2171,11 +2173,11 @@ function RestockRequestRow({
 }) {
   const [open, setOpen] = useState(startOpen);
   const words = (
-    <span className="min-w-0">
+    <BesideProductPhoto as="span" productId={request.productId}>
       <span className="block font-semibold line-clamp-2">{request.shortName || request.productName}</span>
       <span className="block font-normal text-ink-secondary u-nums">{requestSummary(request, canAuthor)}</span>
       {request.cameIn && <span className="block font-normal text-ink-secondary u-nums">{cameInText(request, canAuthor)}</span>}
-    </span>
+    </BesideProductPhoto>
   );
   const toBuy = canAuthor && request.status === "open" && !orderOutstanding(request.order);
   const stateDay = request.boughtAt || request.closedAt;
@@ -3061,7 +3063,19 @@ function RegistryTab({ showToast }) {
 // ══════════════════════════════════════════════════════════════
 // The pending queue pages 100 at a time; the header card counts all of them.
 const APPROVALS_PER_PAGE = 100;
-function ApprovalsTab({ showToast, onUpdate }) {
+// Two lists with their own reads: one that fails or is slow never hides the other.
+function ApprovalsSection({ showToast, onUpdate }) {
+  const { updates, error, load } = useVendorPriceUpdates();
+  return (
+    <>
+      <ApprovalsTab showToast={showToast} onUpdate={onUpdate} hideEmpty={updates.length > 0 || Boolean(error)} />
+      {error && <LoadRetry what="vendor price updates" error={error} onRetry={load} />}
+      {updates.length > 0 && <VendorPriceUpdates updates={updates} onReload={load} showToast={showToast} onUpdate={onUpdate} />}
+    </>
+  );
+}
+
+function ApprovalsTab({ showToast, onUpdate, hideEmpty }) {
   const [approvals, setApprovals] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -3190,52 +3204,20 @@ function ApprovalsTab({ showToast, onUpdate }) {
           <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("approve")}>Approve selected</Button>
         </Card>
       )}
-      {approvals.length === 0 ? (
+      {approvals.length === 0 ? !hideEmpty && (
         <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
           No pending approvals
         </Card>
       ) : (
-        <div className="grid gap-[8px]">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,340px),1fr))] gap-3">
           {approvals.map((a) => {
-            const pct =
-              a.price_change_pct ||
-              (Number(a.old_price) > 0
-                ? (((a.new_price - a.old_price) / a.old_price) * 100).toFixed(1)
-                : null);
-            const isUp = pct > 0;
-            const source = safeExternalHref(a.source_url);
             return (
-              <Card key={a.id} className="grid gap-3 p-4">
-                <div className="flex items-start gap-3 text-ui-body text-zinc-900">
-                  <Checkbox
-                    aria-label={`Select ${a.product_name} from ${a.vendor_name}`}
-                    checked={selected.has(a.id)}
-                    onChange={() => toggleSel(a.id)}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium">{a.product_name}</div>
-                    <div className="text-ink-secondary"><BrandName name={a.vendor_name} /> · {a.category}</div>
-                    {a.notes && <div>{a.notes}</div>}
-                    {source && (
-                      <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-2">
-                        Price page ↗
-                      </a>
-                    )}
-                  </div>
-                  <div className="text-right u-nums">
-                    {Number(a.old_price) > 0 && (
-                      <div className="text-ink-secondary line-through">${parseFloat(a.old_price).toFixed(2)}</div>
-                    )}
-                    <div className="font-semibold">${parseFloat(a.new_price).toFixed(2)}</div>
-                    {a.new_quantity && <div className="text-ink-secondary">{a.new_quantity}</div>}
-                    {pct !== null && <Badge tone={isUp ? "warn" : "neutral"}>{isUp ? "+" : ""}{pct}%</Badge>}
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleAction(a.id, "reject")}>Reject</Button>
-                  <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleAction(a.id, "approve")}>Approve</Button>
-                </div>
-              </Card>
+              <PriceChangeCard key={a.id} disabled={deciding} onDecide={(action) => handleAction(a.id, action)}
+                select={<Checkbox aria-label={`Select ${a.product_name} from ${a.vendor_name}`} checked={selected.has(a.id)} onChange={() => toggleSel(a.id)} />}
+                change={{
+                  productName: a.product_name, vendorName: a.vendor_name, category: a.category, notes: a.notes, sourceUrl: a.source_url,
+                  newPrice: a.new_price, pack: a.new_quantity, savedPrice: a.savedPrice, savedPack: a.savedPack, unitChange: a.unitChange,
+                }} />
             );
           })}
         </div>

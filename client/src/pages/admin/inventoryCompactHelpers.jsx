@@ -28,6 +28,7 @@ export function adminFetch(path, options = {}) {
   });
 }
 
+// A saved link, or null when it is not a web address.
 export function safeExternalHref(value) {
   try {
     const url = new URL(String(value || ""));

@@ -100,6 +100,7 @@ function responseFor(url) {
       approvals: { pending: 1 },
       restockRequests: { open: 0 },
     };
+  if (pathname === "/api/admin/inventory/photos") return { photos: {} };
   if (pathname === "/api/admin/inventory/label-pipeline")
     return { enabled: true };
   if (pathname === "/api/admin/inventory/vendors") return { vendors: [vendor] };

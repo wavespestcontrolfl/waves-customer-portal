@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { etDateString } from '../../lib/timezone';
+import HeldBestTime from '../admin/HeldBestTime';
 import { callHref, fromCall, heldWhen, moveLinkLabel, moveVisitHref } from '../admin/HeldVisitsStrip';
 
 // "From calls, not on the calendar" on the Today page (GATE_CALL_HELD_VISIT, owner
@@ -60,6 +61,7 @@ export default function TechHeldVisits() {
             <div>{heldWhen(row)}</div>
             {place && <div>{place}</div>}
             {row.service && <div>{row.service}</div>}
+            <HeldBestTime row={row} />
             {/* No Call button here, so the number stays readable on this card. */}
             {row.phone && <div className="tf-muted">{row.phone}</div>}
             {row.notes && <div className="tf-muted">{row.notes}</div>}

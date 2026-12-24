@@ -14,6 +14,7 @@ import { amountText, categoryLabel, productUnits } from '../../lib/fast-complete
 import { MOSQUITO_SHORT_FORM, WATER_CHOICES, isCounted, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, tankGallons } from '../../lib/mosquito-short-form';
 import { AmountEntry, OtherProductButton, ProductTileButton, useProductPicker } from './FastCompleteParts';
 import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
+import { ProductPhotoById } from '../ProductPhoto';
 import { Button, Input } from '../ui';
 
 const WORK = 'mosquito visit';
@@ -152,6 +153,7 @@ function OtherProduct({ row, locked, onChange, onRemove }) {
   return (
     <div role="group" aria-labelledby={nameId} className="tech-product-editor">
       <div className="tech-product-editor-head">
+        <ProductPhotoById productId={row.productId} size={44} />
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{categoryLabel(row.product)}</span>
       </div>
