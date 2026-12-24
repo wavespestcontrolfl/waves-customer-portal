@@ -14,6 +14,7 @@ import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-t
 import { UNIT_CHOICES } from '../../lib/fast-complete-products';
 import { elapsedSince } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
+import { blockText } from '../../lib/bait-blocks';
 import { methodsForProduct, normalizeApplicationMethod } from '@application-method';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { getAdminUser } from '../../lib/adminAuth';
@@ -504,10 +505,10 @@ export function quickAmountsForUnit(unit) {
   return QUICK_AMOUNTS_BY_UNIT[String(unit || '').toLowerCase()] || [];
 }
 
-function QuickAmountChips({ unit, value, disabled, onPick }) {
+function QuickAmountChips({ unit, blocks, value, disabled, onPick }) {
   const presets = quickAmountsForUnit(unit);
   if (!presets.length) return null;
-  const labelUnit = unitLabel(unit);
+  const labelUnit = blocks ? 'blocks' : unitLabel(unit);
   return (
     <SlideRow role="group" aria-label={`Quick amounts in ${labelUnit || 'units'}`}>
       {presets.map((preset) => {
@@ -516,7 +517,7 @@ function QuickAmountChips({ unit, value, disabled, onPick }) {
           <Chip
             key={text}
             disabled={disabled}
-            label={`${text} ${labelUnit}`.trim()}
+            label={blocks ? blockText(preset) : `${text} ${labelUnit}`.trim()}
             pressed={String(value ?? '').trim() === text}
             onClick={() => onPick(text)}
           />
@@ -571,7 +572,7 @@ export function AmountEntry({ id, row, locked, inputRef, onChange, quickAmounts 
           ))}
         </div>
       </div>
-      {quickAmounts && <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} disabled={locked} onPick={(totalAmount) => onChange({ totalAmount })} />}
+      {quickAmounts && <QuickAmountChips unit={row.amountUnit} blocks={row.dimension === 'block'} value={row.totalAmount} disabled={locked} onPick={(totalAmount) => onChange({ totalAmount })} />}
       <SuggestedDoseChip
         suggestedDose={suggestedDose}
         value={row.totalAmount}
@@ -617,7 +618,7 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false, suggested
           {UNIT_CHOICES[row.dimension].map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
         </select>
       </div>
-      {quickAmounts && <QuickAmountChips unit={row.amountUnit} value={row.totalAmount} disabled={disabled} onPick={(totalAmount) => onChange({ totalAmount, amountPicked: true })} />}
+      {quickAmounts && <QuickAmountChips unit={row.amountUnit} blocks={row.dimension === 'block'} value={row.totalAmount} disabled={disabled} onPick={(totalAmount) => onChange({ totalAmount, amountPicked: true })} />}
       <SuggestedDoseChip
         suggestedDose={suggestedDose}
         value={row.totalAmount}

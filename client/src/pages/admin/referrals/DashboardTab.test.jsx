@@ -13,7 +13,7 @@ const show = (funnel) => render(
       funnel: { clicks: 60, uniqueClicks: 50, referrals: 15, clickToReferralRate: 30, conversionRate: 40, converted: 6, pending: 5, lost: 4, ...funnel },
       financial: { totalMonthlyValue: 385, estimatedAnnualRevenue: 4620 },
     }}
-    queue={[]} promoters={[]} errors={{}}
+    promoters={[]} errors={{}}
   />,
 );
 const names = () => screen.getAllByRole("listitem").map((row) => row.textContent);
