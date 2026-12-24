@@ -18,6 +18,7 @@ const { canonicalizeStreetWords, streetKey } = require('./customer-property-addr
 const { homesDiffer } = require('./customer-address-fanout');
 const { sameHouseNumberStreet } = require('./call-triage-flags');
 const { localityCitiesAgree } = require('./call-onfile-locality');
+const { USPS_STREET_SUFFIXES } = require('./property-lookup/usps-street-suffixes');
 const {
   parseRawAddress, splitStreetLineUnit, splitUnitFirstLine, unitLineValueKey, normalizeUnitLine,
 } = require('../utils/address-normalizer');
@@ -32,6 +33,7 @@ const ORDINAL_WORDS = {
   first: '1st', second: '2nd', third: '3rd', fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th',
   eighth: '8th', ninth: '9th', tenth: '10th', eleventh: '11th', twelfth: '12th',
 };
+const DIRECTIONS = new Set(['north', 'south', 'east', 'west', 'northeast', 'northwest', 'southeast', 'southwest']);
 // A house token may carry a letter, a range or a fraction (12A, 12-14, 12 1/2).
 const HOUSE_RE = /^(\d+[a-z]?(?:-\d+[a-z]?)?(?:\s+\d\/\d)?)\b\s*/i;
 
@@ -47,7 +49,7 @@ const parseJson = (v) => {
 function streetParts(line1, line2) {
   const raw = text(line1);
   const unitFirst = splitUnitFirstLine(raw) || {};
-  const split = splitStreetLineUnit((unitFirst.rest || raw).split(',')[0]);
+  const split = splitStreetLineUnit(unitFirst.rest || raw);
   const line = text(split.street || unitFirst.rest || raw.split(',')[0])
     .replace(/[a-z]+/gi, (w) => ORDINAL_WORDS[w.toLowerCase()] || w);
   const house = (line.match(HOUSE_RE) || ['', ''])[1].toLowerCase().replace(/\s+/g, ' ');
@@ -59,10 +61,12 @@ function streetParts(line1, line2) {
   };
 }
 
-function wordsAppearInOrder(some, all) {
-  let at = 0;
-  for (const word of all) if (word === some[at]) at += 1;
-  return at === some.length;
+/** The heard words are the saved street with only its direction or its suffix left off. */
+function shorterHearing(heard, saved) {
+  if (heard.some((w) => DIRECTIONS.has(w) && !saved.includes(w))) return false;
+  const [said, full] = [heard, saved].map((words) => words.filter((w) => !DIRECTIONS.has(w)));
+  const noSuffix = USPS_STREET_SUFFIXES[(full.at(-1) || '').toUpperCase()] ? full.slice(0, -1) : full;
+  return !said.length || [full, noSuffix].some((words) => words.join(' ') === said.join(' '));
 }
 
 /**
@@ -74,7 +78,7 @@ function streetsDiffer(heard, selected) {
   if (!heard.house && !heard.words.length) return true;
   if (heard.house && heard.house !== selected.house) return true;
   if (streetKey(heard.line) === streetKey(selected.line)) return false;
-  return !wordsAppearInOrder(heard.words, selected.words) && !sameHouseNumberStreet(heard.line, selected.line);
+  return !shorterHearing(heard.words, selected.words) && !sameHouseNumberStreet(heard.line, selected.line);
 }
 
 function placesDiffer(heard, selected) {
@@ -119,10 +123,12 @@ function heardReadings(cards, call) {
   return readings;
 }
 
+const hasStreet = (a) => streetParts(a.line1, a.line2).words.length > 0;
+
 function missingParts(selected) {
   const { house, words } = streetParts(selected.line1, selected.line2);
   return [
-    !words.length && !house ? 'street' : (!house && 'house number'),
+    words.length ? (!house && 'house number') : `street${house ? ' name' : ''}`,
     !text(selected.city) && 'city',
     !zip5(selected.zip) && 'ZIP',
   ].filter(Boolean);
@@ -236,7 +242,7 @@ function unconfirmedVerdict(group, ctx) {
 function callVerdict(group, ctx) {
   const readings = heardReadings(group.cards, group.call);
   const missing = missingParts(ctx.selected);
-  const comparable = !missing.includes('street');
+  const comparable = hasStreet(ctx.selected);
   const different = comparable && readings.find((r) => addressesDiffer(r, ctx.selected));
   if (different) return differsVerdict(group, ctx, different);
   const early = otherCustomerVerdict(group, ctx) || (comparable && unitVerdict(group, ctx, readings));
@@ -291,12 +297,13 @@ function addressAskNotice({ cards = [], calls = [], siblings = [], selected = {}
 }
 
 const fromRow = (r) => ({ label: r?.label, line1: r?.address_line1, line2: r?.address_line2, city: r?.city, zip: r?.zip });
+// Text, or the web form's own { line1, line2, city, zip } snapshot.
 const fromText = (raw) => {
-  const p = parseRawAddress(text(raw)) || {};
+  const p = (raw?.line1 ? raw : parseRawAddress(text(raw))) || {};
   return { line1: p.line1, line2: p.line2, city: p.city, zip: p.zip };
 };
 const ordinalRow = (a) => ({ address_line1: streetParts(a.line1).line, address_line2: a.line2 || splitStreetLineUnit(text(a.line1)).unit, city: a.city, zip: a.zip });
-const sameHome = (a, b) => !missingParts(a).includes('street') && !homesDiffer(ordinalRow(a), ordinalRow(b));
+const sameHome = (a, b) => hasStreet(a) && !homesDiffer(ordinalRow(a), ordinalRow(b));
 
 function selectAddress({ customer, properties, propertyId, serviceAddress }) {
   if (serviceAddress !== undefined) return { selected: fromText(serviceAddress), picked: true };
@@ -318,7 +325,7 @@ async function customerBelongs(conn, customerId, selected) {
       ),
     // The form's own snapshot: leads.address follows later staff edits.
     conn('leads').where({ customer_id: customerId }).whereIn('first_contact_channel', ['form', 'website_quote'])
-      .select(conn.raw("extracted_data->>'address' as address")),
+      .select(conn.raw("extracted_data::jsonb->'address' as address")),
     conn('customer_moves').where({ customer_id: customerId }).whereNotNull('submitted_at').select('typed_address as address'),
   ]);
   const shown = [...quotes, ...forms, ...moves].filter((r) => text(r.address)).map((r) => fromText(r.address));

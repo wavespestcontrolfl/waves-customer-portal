@@ -20,6 +20,7 @@ describe('no street heard', () => {
       .toMatchObject({ kind: 'incomplete', message: 'Missing: ZIP.' });
     expect(judge(card('missing_service_address', heard(null)), { selected: {} }).message).toBe('Missing: street, city, ZIP.');
     expect(judge(card('missing_service_address', heard(null)), { selected: { ...HOME, line1: 'Oak St' } }).message).toBe('Missing: house number.');
+    expect(judge(card('missing_service_address', heard(null)), { selected: { ...HOME, line1: '418' } }).message).toBe('Missing: street name.');
   });
 
   test.each([
@@ -50,7 +51,7 @@ describe('no street heard', () => {
 
 describe('a different address was heard', () => {
   test.each([
-    ['412 Oak St'], ['4180 Oak St'], ['418 Elm St'], ['418 Oak Ave'], ['Oak Ave'], ['418 1/2 Oak St'], ['4l8 Oak St'], ['???'],
+    ['412 Oak St'], ['4180 Oak St'], ['418 Oak Grove St'], ['418 Oak St East'], ['418 Elm St'], ['418 Oak Ave'], ['Oak Ave'], ['418 1/2 Oak St'], ['4l8 Oak St'], ['???'],
   ])('proof never hides %s', (street) => {
     const result = judge(card('address_unverified', heard(street)), { belongs: true, picked: true });
     expect(result).toMatchObject({ kind: 'differs', heading: 'Two different addresses', cardId: 'address_unverified-1', callId: 'call-1' });
@@ -61,7 +62,14 @@ describe('a different address was heard', () => {
   test('a different unit, or the same street in another ZIP, is a different door', () => {
     expect(judge(card('address_unverified', heard('418 Oak St', { street_line_2: 'Apt 5' })), { selected: { ...HOME, line2: 'Apt 4' }, belongs: true }))
       .toMatchObject({ kind: 'differs' });
+    expect(judge(card('address_unverified', heard('418 Oak St, Apt 4')), { selected: { ...HOME, line2: 'Apt 5' }, belongs: true })).toMatchObject({ kind: 'differs' });
     expect(judge(card('address_unverified', heard('418 Oak St', { postal_code: '34293' })), { belongs: true })).toMatchObject({ kind: 'differs' });
+  });
+
+  test('a longer street name is not the short one said in full', () => {
+    const selected = { ...HOME, line1: '418 Oak Grove St' };
+    expect(judge(card('address_unverified', heard('418 Oak St')), { selected, belongs: true })).toMatchObject({ kind: 'differs' });
+    expect(judge(card('address_unverified', heard('418 Oak Grove')), { selected, belongs: true })).toBeNull();
   });
 
   test('names the customer\'s other home when that is what was heard', () => {
@@ -105,7 +113,7 @@ describe('unit owed', () => {
   test('asks while the selected address has no unit, even with proof', () => {
     expect(judge(owed, { belongs: true })).toMatchObject({ kind: 'unit', message: 'The caller gave the building but no unit number: 418 Oak Street, Bradenton, 34205.' });
   });
-  test.each([{ line2: 'Unit 7' }, { line1: '418 Oak St Unit 7' }])('is answered by a unit on the address: %j', (unit) => {
+  test.each([{ line2: 'Unit 7' }, { line1: '418 Oak St Unit 7' }, { line1: '418 Oak St, Unit 7' }])('is answered by a unit on the address: %j', (unit) => {
     expect(judge(owed, { selected: { ...HOME, ...unit } })).toBeNull();
   });
   test('shows a unit the caller gave that the address lacks', () => {

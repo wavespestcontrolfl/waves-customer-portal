@@ -50,7 +50,8 @@ postgres('loadAddressAskNotice (real queries)', () => {
     ['an accepted quote showing it', () => quote('418 Oak Street, Bradenton, FL 34205, USA')],
     ['a finished visit at it', () => visit({ service_address_line1: '418 Oak St', service_address_zip: '34205' })],
     ['a finished visit at the saved home', () => visit({ property_id: homeId })],
-    ['a web form the customer typed', () => form('418 Oak St, Bradenton, FL 34205')],
+    ['a web form the customer typed', () => form({ raw: '418 oak street', line1: '418 Oak Street', line2: null, city: 'Bradenton', state: 'FL', zip: '34205' })],
+    ['an older form kept as plain text', () => form('418 Oak St, Bradenton, FL 34205')],
   ])('%s hides the unproven address, and never a different one', async (_label, prove) => {
     await prove();
     expect(await load('418 Oak St')).toBeNull();
