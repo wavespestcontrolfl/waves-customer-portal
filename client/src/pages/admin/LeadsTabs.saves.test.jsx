@@ -63,29 +63,15 @@ async function openLead(url) {
   fireEvent.click(name);
   return name;
 }
-async function openPopup(action, title) {
+// Won, in the stage dropdown, asks for the customer; Add appointment there books and creates one.
+async function openPopup(title) {
   const name = await openLead();
-  fireEvent.click(await screen.findByRole('button', { name: action }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Stage for QA Prospect' }), { target: { value: 'won' } });
+  if (title === 'Add appointment') fireEvent.click(screen.getByRole('button', { name: title }));
   return { name, popup: screen.getByRole('dialog', { name: title }) };
 }
 
 describe('saving from an open lead', () => {
-  it('keeps the lead open and reads its history again after a callback is saved, once per tap', async () => {
-    const { name, popup } = await openPopup('Schedule callback', 'Schedule callback');
-    const save = within(popup).getByRole('button', { name: 'Save' });
-    expect(save).toBeDisabled();
-    fireEvent.change(popup.querySelector('input[type="date"]'), { target: { value: tomorrow } });
-    fireEvent.change(popup.querySelector('input[type="time"]'), { target: { value: '09:30' } });
-    const reads = historyReads();
-    fireEvent.click(save);
-    fireEvent.click(save);
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(posts('/schedule-callback')).toHaveLength(1);
-    expect(posts('/schedule-callback')[0].body).toEqual({ date: tomorrow, time: '09:30', notes: '' });
-    expect(name).toHaveAttribute('aria-expanded', 'true');
-    await waitFor(() => expect(historyReads()).toBe(reads + 1));
-  });
-
   it('saves how they found us as soon as it is picked, and puts the old answer back when the save is refused', async () => {
     lead = { ...lead, heard_about: 'yelp' };
     let answer = () => refused('Lead not found', 404);
@@ -121,19 +107,6 @@ describe('saving from an open lead', () => {
     expect(lists().at(-1).path).toContain('search=won');
   });
 
-  it('does not take a callback time that has passed', async () => {
-    const { popup } = await openPopup('Schedule callback', 'Schedule callback');
-    const date = popup.querySelector('input[type="date"]');
-    expect(date).toHaveAttribute('min', etDateString());
-    fireEvent.change(date, { target: { value: etDateString(addETDays(new Date(), -1)) } });
-    fireEvent.change(popup.querySelector('input[type="time"]'), { target: { value: '23:59' } });
-    expect(within(popup).getByRole('alert')).toHaveTextContent('That time has passed.');
-    expect(within(popup).getByRole('button', { name: 'Save' })).toBeDisabled();
-    fireEvent.change(date, { target: { value: tomorrow } });
-    expect(within(popup).queryByRole('alert')).toBeNull();
-    expect(within(popup).getByRole('button', { name: 'Save' })).toBeEnabled();
-  });
-
   const fillAppointment = (popup) => {
     fireEvent.change(popup.querySelector('input[type="date"]'), { target: { value: tomorrow } });
     fireEvent.change(within(popup).getByRole('option', { name: '9:00 AM' }).closest('select'), { target: { value: '09:00' } });
@@ -142,7 +115,7 @@ describe('saving from an open lead', () => {
 
   it('keeps the lead open after an appointment is saved and says it is booked, with any schedule warning', async () => {
     answers = [['/schedule-appointment', () => ok({ warnings: ['Heads up: this booking overlaps another appointment.'] })]];
-    const { name, popup } = await openPopup('Add appointment', 'Add appointment');
+    const { name, popup } = await openPopup('Add appointment');
     const reads = historyReads();
     fillAppointment(popup);
     expect(await screen.findByText(/Appointment booked for QA Prospect\.\s+Heads up: this booking overlaps/)).toBeVisible();
@@ -152,18 +125,29 @@ describe('saving from an open lead', () => {
     await waitFor(() => expect(historyReads()).toBe(reads + 1));
   });
 
-  it('never turns a first booking into a repeat visit when someone else books the lead behind the popup', async () => {
+  it.each(['Convert to customer', 'Add appointment'])('never turns a first booking into a repeat visit when someone else books the lead behind %s', async (title) => {
     const timers = vi.spyOn(window, 'setInterval');
-    const { popup } = await openPopup('Add appointment', 'Add appointment');
+    const { popup } = await openPopup(title);
     const opened = { ...lead };
     lead = { ...lead, status: 'won', converted_at: '2026-12-19T15:00:00.000Z', updated_at: '2026-12-19T15:00:00.000Z' };
     const lists = () => calls.filter(({ path }) => path.includes('/admin/leads?')).length;
     const before = lists();
     await act(async () => { timers.mock.calls.filter(([, ms]) => ms === 10_000).at(-1)[0](); });
     await waitFor(() => expect(lists()).toBe(before + 1));
-    fillAppointment(popup);
+    if (title !== 'Add appointment') fireEvent.click(within(popup).getByRole('button', { name: 'Add appointment' }));
+    fillAppointment(screen.getByRole('dialog', { name: 'Add appointment' }));
     await waitFor(() => expect(posts('/schedule-appointment')).toHaveLength(1));
     expect(posts('/schedule-appointment')[0].body).toMatchObject({ rebook: false, seen_status: opened.status });
+  });
+
+  it('books a repeat visit from a won lead, whose dropdown is already on Won', async () => {
+    lead = { ...lead, status: 'won', converted_at: '2026-12-19T15:00:00.000Z', updated_at: '2026-12-19T15:00:00.000Z' };
+    await openLead();
+    const actions = screen.getByRole('group', { name: 'Actions for QA Prospect' });
+    fireEvent.click(within(actions).getByRole('button', { name: 'Add appointment' }));
+    fillAppointment(screen.getByRole('dialog', { name: 'Add appointment' }));
+    await waitFor(() => expect(posts('/schedule-appointment')).toHaveLength(1));
+    expect(posts('/schedule-appointment')[0].body).toMatchObject({ rebook: true, seen_status: 'won', seen_updated_at: lead.updated_at });
   });
 
   it('says a stage change was refused on the page, and reads the history again when it is saved', async () => {
@@ -181,34 +165,23 @@ describe('saving from an open lead', () => {
     expect(name).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('reads the history again after the lead is assigned', async () => {
-    const { popup } = await openPopup('Assign', 'Assign lead');
-    fireEvent.change(await within(popup).findByRole('combobox'), { target: { value: 'tech-qa' } });
-    const reads = historyReads();
-    fireEvent.click(within(popup).getByRole('button', { name: 'Assign' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(posts('/assign')[0].body).toEqual({ technician_id: 'tech-qa' });
-    await waitFor(() => expect(historyReads()).toBe(reads + 1));
-  });
-
   it('shows the server reason inside the popup and keeps what was typed', async () => {
-    answers = [['/schedule-callback', () => refused('A valid date and time are required')]];
-    const { popup } = await openPopup('Schedule callback', 'Schedule callback');
-    fireEvent.change(popup.querySelector('input[type="date"]'), { target: { value: tomorrow } });
-    fireEvent.change(popup.querySelector('input[type="time"]'), { target: { value: '09:30' } });
-    fireEvent.click(within(popup).getByRole('button', { name: 'Save' }));
-    expect(await within(popup).findByRole('alert')).toHaveTextContent('A valid date and time are required');
-    expect(popup.querySelector('input[type="time"]')).toHaveValue('09:30');
+    answers = [['/schedule-appointment', () => refused('That day is closed')]];
+    const { popup } = await openPopup('Add appointment');
+    fillAppointment(popup);
+    expect(await within(popup).findByRole('alert')).toHaveTextContent('That day is closed');
+    expect(popup.querySelector('input[type="date"]')).toHaveValue(tomorrow);
     expect(window.alert).not.toHaveBeenCalled();
     fireEvent.click(within(popup).getByRole('button', { name: 'Cancel' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add appointment' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Stage for QA Prospect' }), { target: { value: 'won' } });
     expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull();
+    expect(calls.some(({ method }) => method === 'PUT')).toBe(false);
   });
 });
 
 describe('what the popups offer', () => {
   it('offers only visit times the server takes: 6 AM to 7 PM', async () => {
-    const { popup } = await openPopup('Add appointment', 'Add appointment');
+    const { popup } = await openPopup('Add appointment');
     const times = [...within(popup).getByRole('option', { name: '9:00 AM' }).closest('select').options].map((o) => o.value);
     expect(times.filter(Boolean)).toHaveLength(14);
     expect([times[1], times.at(-1)]).toEqual(['06:00', '19:00']);
@@ -216,7 +189,7 @@ describe('what the popups offer', () => {
 
   it('lists technicians even when the customer list is down', async () => {
     answers = [['/admin/customers', () => refused('Customers are down', 500)]];
-    const { popup } = await openPopup('Assign', 'Assign lead');
+    const { popup } = await openPopup('Add appointment');
     expect(await within(popup).findByRole('option', { name: 'Sam Field' })).toBeInTheDocument();
   });
 
@@ -241,7 +214,7 @@ describe('Convert to customer', () => {
 
   it('finds the customer by the lead phone; one tap picks and sends its id', async () => {
     serve(customers);
-    const { popup } = await openPopup('Convert to customer', 'Convert to customer');
+    const { popup } = await openPopup('Convert to customer');
     const save = within(popup).getByRole('button', { name: 'Convert' });
     const match = await within(popup).findByRole('button', { name: /Quinn Sample/ });
     expect(calls.find(({ path }) => path.includes('/admin/customers?search=')).path).toContain(encodeURIComponent('+19415550123'));
@@ -256,7 +229,7 @@ describe('Convert to customer', () => {
   it('starts on the customer the lead is already linked to, and keeps a different pick', async () => {
     lead = { ...baseLead, customer_id: 'cust-2' };
     serve(customers);
-    const { popup } = await openPopup('Convert to customer', 'Convert to customer');
+    const { popup } = await openPopup('Convert to customer');
     await waitFor(() => expect(within(popup).getByRole('button', { name: /Riley Sample/ })).toHaveAttribute('aria-pressed', 'true'));
     fireEvent.click(within(popup).getByRole('button', { name: /Quinn Sample/ }));
     expect(within(popup).getByRole('button', { name: /Riley Sample/ })).toHaveAttribute('aria-pressed', 'false');
@@ -266,7 +239,7 @@ describe('Convert to customer', () => {
 
   it('drops the pick when the search changes, so Convert never sends a customer that is off screen', async () => {
     serve(customers);
-    const { popup } = await openPopup('Convert to customer', 'Convert to customer');
+    const { popup } = await openPopup('Convert to customer');
     fireEvent.click(await within(popup).findByRole('button', { name: /Quinn Sample/ }));
     expect(within(popup).getByRole('button', { name: 'Convert' })).toBeEnabled();
     fireEvent.change(within(popup).getByRole('searchbox'), { target: { value: 'Riley' } });
@@ -277,7 +250,7 @@ describe('Convert to customer', () => {
 
   it('puts customers who only sound alike under "Did you mean", after the real matches', async () => {
     serve([...customers, { ...customers[0], id: 'customer-guess', firstName: 'Kwin', approximate: true }]);
-    const { popup } = await openPopup('Convert to customer', 'Convert to customer');
+    const { popup } = await openPopup('Convert to customer');
     const guess = await within(popup).findByRole('button', { name: /Kwin Sample/ });
     const divider = within(popup).getByRole('separator', { name: 'Did you mean' });
     const match = within(popup).getByRole('button', { name: /Quinn Sample/ });
@@ -287,8 +260,8 @@ describe('Convert to customer', () => {
 
   it('says what to do when no customer matches', async () => {
     serve([]);
-    const { popup } = await openPopup('Convert to customer', 'Convert to customer');
-    expect(await within(popup).findByText('No customer found. Use Add appointment to create one.')).toBeVisible();
+    const { popup } = await openPopup('Convert to customer');
+    expect(await within(popup).findByText('No customer found. Add appointment creates one.')).toBeVisible();
     expect(within(popup).getByRole('button', { name: 'Convert' })).toBeDisabled();
   });
 });
