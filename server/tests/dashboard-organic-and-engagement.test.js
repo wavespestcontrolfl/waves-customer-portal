@@ -81,7 +81,7 @@ describe('admin-dashboard /report-engagement and /cash-runway routes', () => {
         booked: { usd: 14000, week_start: '2026-12-21' },
         expected: { usd: 16500, week_start: '2026-12-21' },
       },
-      weeks: [{ week_start: '2026-12-07' }],
+      weeks: [{ week_start: '2026-12-07', end_booked: 15200, end_expected: 17000, money_out: { payroll: 900 } }],
       missing: [],
     });
     const res = await invokeGet('/cash-runway');
@@ -93,6 +93,7 @@ describe('admin-dashboard /report-engagement and /cash-runway routes', () => {
       expected_available: true,
     });
     expect(res.body.weeks).toBeUndefined();
+    expect(res.body.week_ends).toEqual([{ week_start: '2026-12-07', booked: 15200, expected: 17000 }]);
     expect(typeof res.body.fetched_at).toBe('string');
   });
 

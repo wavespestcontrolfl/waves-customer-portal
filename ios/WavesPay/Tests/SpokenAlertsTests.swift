@@ -286,6 +286,14 @@ final class SpokenAlertsTests: XCTestCase {
         await rig.alerts.readLast()
         XCTAssertEqual(rig.voice.said, [], "Never while driving.")
     }
+    func testTheFirstWordNeedsAClearParked() async {
+        let rig = rig(motion: .still)
+        rig.voice.whilePreparing = { rig.motion.answer = .unsure }
+        await rig.alerts.received(push(), appStarted: false)
+        XCTAssertEqual(rig.voice.said, [])
+        XCTAssertEqual(outcomes(rig), [.no_motion])
+    }
+
     func testDrivingOffBetweenTheAlertAndThePressStaysSilent() async {
         let rig = rig(motion: .still)
         await rig.alerts.received(push(), appStarted: false)

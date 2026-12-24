@@ -431,6 +431,23 @@ describe('procurement/auto-inventory-shadow', () => {
     expect(res.scorecard.actualSpendCents).toBeNull();
   });
 
+  test.each([['one invoice', (own) => own], ['several invoices in one PDF', (own, other) => ({ invoices: [other, own] })]])('reads a receipt line\'s cost from a stored extraction of %s', async (_label, store) => {
+    const line = (price) => ({ description: 'LESCO Crosscheck Plus 1 Gal', quantity: 1, unit_price: price, total: price });
+    const own = { invoice_number: 'INV-OWN', invoice_date: '2026-11-25', subtotal: 30, total: 30, line_items: [line(30)] };
+    const other = { invoice_number: 'INV-OTHER', invoice_date: '2026-11-25', subtotal: 99, total: 99, line_items: [line(99)] };
+    const conn = createFakeKnex({
+      technicians: [{ id: TECH_1, name: 'Adam', active: true, supply_store: 'SiteOne #238' }],
+      products_catalog: [{ id: CROSSCHECK_ID, name: 'LESCO Crosscheck Plus', active: true, inventory_unit: 'fl_oz', best_price: 30.90, unit_size_oz: 128 }],
+      scheduled_services: [{ id: 'v-up', technician_id: TECH_1, scheduled_date: '2026-12-06', customer_id: 'c-1', status: 'confirmed', service_type: 'Quarterly Pest Control Service', service_key_snapshot: 'pest_general_quarterly' }],
+      product_inventory_movements: [{ id: 'm-own', product_id: CROSSCHECK_ID, technician_id: TECH_1, movement_type: 'restock', quantity: 128, unit: 'fl_oz', created_at: '2026-11-25T14:00:00Z', metadata: { emailId: 'e-own' } }],
+      purchase_receipt_lines: [{ id: 'prl-own', movement_id: 'm-own', email_id: 'e-own', vendor: 'siteone', order_number: 'INV-OWN', shipment_key: 'INV-OWN', line_no: 1, raw_title: 'LESCO Crosscheck Plus 1 Gal', quantity: 1 }],
+      emails: [{ id: 'e-own', received_at: '2026-11-25T14:00:00Z' }],
+      email_attachments: [{ email_id: 'e-own', is_invoice: true, extracted_data: store(own, other) }],
+    });
+    const res = await shadow.runAutoInventoryShadowSweep({ conn, now: new Date('2026-12-04T12:17:00Z'), notify: async () => ({ id: 'a-own' }) });
+    expect(res.scorecard.actualSpendCents).toBe(3000);
+  });
+
   test('credits sole-tech pre-baseline garage transfer and keeps historical unassigned attribution when tech 2 joins', async () => {
     const conn = createFakeKnex({
       technicians: [

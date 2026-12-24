@@ -764,6 +764,34 @@ describe('Agent Estimate draft tool', () => {
     );
   });
 
+  test('revising a draft sold on quarterly bait keeps that plan, though compute_estimate put the new one on the inputs', async () => {
+    const priced = async (savedBait, asked, archived_at = null) => {
+      const { database } = makeDatabase({
+        ...(archived_at ? { lead: { id: 'lead-1', customer_id: null, estimate_id: 'estimate-bait', phone: '9415550100', email: 'road@example.com' } } : {}),
+        estimate: {
+          id: 'estimate-bait', status: 'draft', source: 'estimator_engine', archived_at,
+          estimate_data: JSON.stringify({ lead_id: 'lead-1', engineInputs: { homeSqFt: 2000, services: savedBait }, estimatorEngine: { origin: 'manual_agent' } }),
+        },
+      });
+      mockDb.mockImplementation(database);
+      mockTransactionDb = database;
+      mockGenerateEstimate.mockClear();
+      await executeEstimateTool('create_agent_estimate_draft', {
+        ...INPUT, ...(archived_at ? {} : { estimateId: 'estimate-bait' }), engineInputs: { homeSqFt: 2000, services: { termite: asked } },
+      });
+      return mockGenerateEstimate.mock.calls[0][0].services.termite.plan;
+    };
+    const yearly = { system: 'trelona', monitoringTier: 'basic', plan: 'annual_monitoring' };
+    expect(await priced({ termite: { system: 'trelona' } }, yearly)).toBe('quarterly');
+    expect(await priced({ termite: { system: 'trelona' } }, { system: 'trelona' })).toBe('quarterly');
+    // The first revision saved the plan by name; the second still keeps it.
+    expect(await priced({ termite: { system: 'trelona', plan: 'quarterly' } }, yearly)).toBe('quarterly');
+    expect(await priced({ termite: yearly }, { system: 'trelona' })).toBe('annual_monitoring');
+    // An archived draft is replaced by a new quote, never revised.
+    expect(await priced({ termite: { system: 'trelona' } }, { system: 'trelona' }, new Date())).toBe('annual_monitoring');
+    expect(await priced({ pest: { frequency: 'quarterly' } }, { system: 'trelona' })).toBe('annual_monitoring');
+  });
+
   test('will not revise an Agent Estimate draft that belongs to another lead', async () => {
     const existing = {
       id: 'estimate-other',
@@ -1484,6 +1512,18 @@ describe('Agent Estimate compute input boundary', () => {
       turfSource: 'operator_confirmed',
       isCommercial: true,
     }));
+  });
+
+  test('home termite bait is priced on the yearly plan unless the office names another; a business is left alone (owner 2026-12-23)', async () => {
+    const asked = async (input) => {
+      mockGenerateEstimate.mockClear();
+      const result = await executeEstimateTool('compute_estimate', { homeSqFt: 2000, lotSqFt: 8000, propertyType: 'Single Family', ...input });
+      expect(result.error).toBeUndefined();
+      return mockGenerateEstimate.mock.calls[0][0].services.termiteBait;
+    };
+    expect(await asked({ services: { termiteBait: {} } })).toEqual({ system: 'trelona', monitoringTier: 'basic', plan: 'annual_monitoring' });
+    expect(await asked({ services: { termiteBait: { plan: 'quarterly' } } })).toEqual({ plan: 'quarterly' });
+    expect((await asked({ propertyType: 'Commercial', isCommercial: true, buildingSqFt: 4000, buildingSizeMeasured: true, services: { termiteBait: {} } })).plan).toBeUndefined();
   });
 
   test('a buildingSqFt-only quote aliases it into homeSqFt with no footprint flag (flea reads it as a living area)', async () => {

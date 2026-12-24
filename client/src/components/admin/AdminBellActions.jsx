@@ -1,6 +1,8 @@
 // admin-ui-standard: v1
 import { useRef, useState } from 'react';
 import { MoreHorizontal } from 'lucide-react';
+import { useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
+import { staffRoleFromToken } from '../../lib/adminAlertRow';
 import AuthenticatedCallAudio from './AuthenticatedCallAudio';
 
 // Close-only server actions share identical fenced close + commitment-settle
@@ -25,10 +27,27 @@ function stopEvent(e) {
   e.stopPropagation();
 }
 
+// Explain: the Ask box at the top of the page answers, so the bell closes. A box in use keeps the bell open and says so.
+// The Ask bar's alert tool is office only, so a technician's bell has none.
+function ExplainButton({ n, onAsked, onInUse }) {
+  const { askAlertRef } = useIntelligenceBarActions();
+  if (!askAlertRef || staffRoleFromToken() !== 'admin') return null;
+  return (
+    <button
+      type="button"
+      className="admin-bell-btn admin-bell-btn--secondary waves-focus-ring"
+      onClick={() => (askAlertRef.current?.(n.id) ? onAsked?.() : onInUse())}
+    >
+      Explain
+    </button>
+  );
+}
+
 function MoreMenuPanel({
   n, detailOpen, onToggleDetail, reportLink, onOpenReport,
-  onClose,
+  onClose, onAsked,
 }) {
+  const [askInUse, setAskInUse] = useState(false);
   return (
     <div
       className="admin-bell-more-panel"
@@ -49,6 +68,7 @@ function MoreMenuPanel({
         >
           {detailOpen ? 'Hide full text' : 'Show full text'}
         </button>
+        <ExplainButton n={n} onAsked={onAsked} onInUse={() => setAskInUse(true)} />
         {reportLink && (
           <button
             type="button"
@@ -59,6 +79,7 @@ function MoreMenuPanel({
           </button>
         )}
       </div>
+      {askInUse && <div role="status" style={{ fontSize: 14, lineHeight: 1.4 }}>The Ask box is in use. Clear it, then tap Explain again.</div>}
     </div>
   );
 }
@@ -240,7 +261,7 @@ export default function AdminBellActions(props) {
   const {
     n, actions = [], replyHref, draftQuoteUrl, openHref, openLabel, fullText, reportLink, allowDone,
     moreOpen, setMoreOpen, detailOpen, setDetailOpen,
-    onReply, onRunAction, onDone, onOpenReport, onOpen, keepOpen, doneBusy,
+    onReply, onRunAction, onDone, onOpenReport, onOpen, onAsked, keepOpen, doneBusy,
   } = props;
   const runner = useRowActionRunner(onRunAction);
 
@@ -282,7 +303,7 @@ export default function AdminBellActions(props) {
           n={n} detailOpen={detailOpen}
           onToggleDetail={() => setDetailOpen((v) => !v)}
           reportLink={reportLink} onOpenReport={onOpenReport}
-          onClose={() => setMoreOpen(false)}
+          onClose={() => setMoreOpen(false)} onAsked={onAsked}
         />
       )}
       {errorEl}

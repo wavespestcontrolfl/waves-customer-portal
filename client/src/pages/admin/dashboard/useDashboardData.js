@@ -13,7 +13,7 @@ import { isBuyerViewPayload } from "./buyer-view-shape";
 // Operations go first. Four workers publish results individually, so a slow
 // analytics endpoint cannot hold today's actions behind a Promise.all wave.
 // The section column also keeps unopened mobile analytics off the network: "key" is the Key numbers screen, and
-// "shared" feeds serve every report section.
+// "shared" feeds serve every report section. "all" is every report, so a feed only Key numbers reads stays out of it.
 const REQUESTS = [
   ["alerts", "/admin/dashboard/alerts", ["today", "key"]],
   ["today", "/admin/dashboard/today-completion", ["today", "key"]],
@@ -25,7 +25,8 @@ const REQUESTS = [
   ["kpiTargets", "/admin/kpi-targets", "shared"],
   ["kpiHistory", "/admin/dashboard/kpi-history?days=90", "shared"],
   ["data", "/admin/dashboard", "growth"],
-  ["compare", "/admin/dashboard/compare?period=this_month&against=last_month", ["growth", "today"]],
+  ["compare", "/admin/dashboard/compare?period=this_month&against=last_month", ["growth", "today", "key"]],
+  ["revenueByMonth", "/admin/dashboard/revenue-by-month", "key"],
   ["salesCapture", "/admin/dashboard/sales-capture", "growth", true],
   ["funnel", "/admin/dashboard/funnel", "growth", true],
   ["revenueByCity", "/admin/dashboard/revenue-by-city", "growth", true],
@@ -57,7 +58,7 @@ const REQUESTS = [
   ["reportEngagement", "/admin/dashboard/report-engagement", "retention"],
   ["aging", "/admin/dashboard/aging", ["cash", "key"]],
   ["billing", "/admin/billing-health", "cash"],
-  ["cashForecast", "/admin/dashboard/cash-runway", "cash"],
+  ["cashForecast", "/admin/dashboard/cash-runway", ["cash", "key"]],
 ];
 const OPERATIONAL_KEYS = new Set(["alerts", "today", "staleVisits"]);
 // A feed may only show data, and above all an empty backlog or a zero, after
@@ -83,6 +84,7 @@ const REQUIRED_SHAPE = {
   crossSell: (value) => Array.isArray(value.series) && isRecord(value.now),
   opsMetrics: (value) => isRecord(value.errors),
   buyerView: isBuyerViewPayload,
+  revenueByMonth: (value) => Array.isArray(value.months),
   recurringPlansBridge: (value) => Array.isArray(value.months),
   reportEngagement: (value) => isRecord(value.total),
   profitByZip: (value) => Array.isArray(value.zips),
@@ -173,7 +175,7 @@ async function fetchDashboard(path, signal, cache) {
 
 export default function useDashboardData(section, periodQS) {
   const requests = useMemo(() => REQUESTS
-    .filter(([, , group]) => section === "all" || (group === "shared" && section !== "key") || (Array.isArray(group) ? group.includes(section) : group === section))
+    .filter(([, , group]) => (section === "all" && group !== "key") || (group === "shared" && section !== "key") || (Array.isArray(group) ? group.includes(section) : group === section))
     .map(([key, path, , periodDriven]) => [key, periodDriven ? `${path}?${periodQS}` : path, !!periodDriven]),
   [section, periodQS]);
   const [records, setRecords] = useState(() => readSeededDashboardRecords(requests));

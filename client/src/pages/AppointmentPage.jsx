@@ -27,7 +27,6 @@ import { COLORS, FONTS } from '../theme-brand';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import { WavesShell, CustomerColumn, PublicStateCard } from '../components/brand';
 import Icon from '../components/Icon';
-import VanScene from '../components/VanScene';
 import VisitPrepPhotoForm from '../components/visit-prep/VisitPrepPhotoForm';
 import { LAWN_PREP_COPY, LAWN_PREP_PETS_HREF } from '../components/visit-prep/lawnPrepCopy';
 import { useGlassSurface } from '../glass/glass-engine';
@@ -587,15 +586,6 @@ function AppointmentPageInner({ token }) {
           </a>
         ) : null}
       </Card>
-
-      {/* GATE_VAN_SCENE: the van to look for, under the header card. The
-          technician block above already names the tech, so no tech pill. */}
-      {data.vanScene ? (
-        <VanScene
-          title={`${data.tech?.firstName || 'Your technician'} will be there ${formatDateLabel(appt.date)}`}
-          stamp={appt.arrivalWindow || null}
-        />
-      ) : null}
 
       {/* GATE_VISIT_PREP_PHOTOS: key absent (gate off) or eligible:false
           renders nothing — the page is byte-identical to before this lane. */}
