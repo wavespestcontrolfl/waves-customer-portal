@@ -121,7 +121,7 @@
 .tech-visit-title { margin: 0; color: var(--tech-title-color); font-family: inherit; font-size: 18px; font-weight: 500; line-height: 1.35; letter-spacing: -0.005em; }
 /* An UPPERCASE section label like the Today page's overlines, at the 14px floor
    (the portal-brand gate bans smaller text in this stylesheet). */
-.tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; }
 .tech-visit-light-card { padding: 12px; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); color: var(--tech-text); box-shadow: var(--tech-card-shadow); }
 .tech-visit-muted { margin: 4px 0; color: var(--tech-muted); font-size: 14px; overflow-wrap: anywhere; }
 .tech-visit-warning { color: var(--tech-error-text); }
@@ -283,7 +283,7 @@
   color: var(--tech-text);
   font-family: "Roboto", Arial, sans-serif;
 }
-.tech-wrapup .tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; letter-spacing: 0.3px; text-transform: uppercase; }
+.tech-wrapup .tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; }
 .tech-wrapup .tech-visit-muted { color: var(--tech-muted); }
 .tech-wrapup .ui-control.tech-visit-control { min-height: 48px; padding: 0 16px; border: 1px solid var(--tech-border-strong); border-radius: var(--tech-wrapup-control-radius); background: var(--tech-input-bg); color: var(--tech-text); font-size: 16px; font-weight: 400; }
 .tech-wrapup .ui-control.tech-visit-control:focus { border-color: var(--tech-focus); --tw-ring-color: var(--tech-focus); }
@@ -509,7 +509,7 @@
 .tech-visit-promise-text { margin: 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
 .tech-report-sources { margin: 4px 0 0; padding-left: 20px; color: var(--tech-text); font-size: 14px; }
 .tech-report-parts { margin-bottom: 8px; }
-.tech-report-part-title { margin: 12px 0 2px; color: var(--tech-muted); font-size: 14px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.tech-report-part-title { margin: 12px 0 2px; color: var(--tech-muted); font-size: 14px; font-weight: 500; }
 .tech-report-part-text { margin: 0; font-size: 16px; line-height: 1.45; overflow-wrap: anywhere; }
 .tech-report-confirm { box-sizing: border-box; width: 100%; margin: 0; }
 .ui-action.tech-report-back { margin-bottom: 12px; }
@@ -1087,3 +1087,16 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .report-box textarea.ui-control { resize: none; field-sizing: content; }
 .report-box .ui-action.report-answer { border: 1px solid var(--border-strong); background: var(--surface-primary); color: var(--text-primary); font-weight: 500; }
 .report-box .ui-action.report-answer[aria-pressed='true'] { border-color: var(--waves-ocean); background: var(--surface-active); font-weight: 700; }
+
+/* The pest sheet at the admin standard: products are one card of lines, names in plain ink, and a label warning is red words. */
+.admin-shell-v2 .tech-product-lines { gap: 0; overflow: hidden; border: 1px solid var(--border-default); border-radius: 14px; background: var(--surface-primary); }
+.admin-shell-v2 .tech-product-line { gap: 0; }
+.admin-shell-v2 .tech-product-line + .tech-product-line { border-top: 1px solid var(--border-default); }
+.admin-shell-v2 .tech-product-lines .ui-action.tech-visit-product-tile { width: 100%; border: 0; border-radius: 0; box-shadow: none; color: var(--text-primary); }
+.admin-shell-v2 .tech-product-lines .ui-action.tech-visit-product-tile:focus-visible { outline-offset: -2px; }
+.admin-shell-v2 .tech-product-lines .tech-visit-product-amount { font-weight: 500; }
+.admin-shell-v2 .tech-product-line-editor { gap: 8px; padding: 4px 14px 12px; }
+.tech-visit-label-warning { margin: 12px 0; color: var(--tech-error-text); font-size: 16px; font-weight: 500; line-height: 1.4; }
+.admin-shell-v2 .tech-product-line-editor .tech-slide-row > .ui-action.tech-visit-action.tech-visit-product { min-width: 54px; padding: 0 8px; }
+.ui-action.tech-visit-section-remove { margin-right: -12px; padding: 0 12px; color: var(--tech-text); }
+.tech-visit-section-head:has(> .tech-visit-section-remove) > .tech-visit-section-title { margin: 0; }

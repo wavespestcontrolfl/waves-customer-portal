@@ -107,7 +107,7 @@ function HomeFeetChoice({ rows, dosageCtx, locked, onScale }) {
   const forTypical = houseMix && !pickedFeetByStop.has(visitId);
   return (
     <>
-      <p className="tech-visit-muted" role="status">{kept || `No home size on file. ${forTypical ? 'These amounts are for a typical home until you pick' : 'Pick'} the feet around it.`}</p>
+      <p className="tech-visit-muted" role="status">{kept || `No home size on file. ${forTypical ? 'Typical amounts shown. ' : ''}Pick the feet around it.`}</p>
       <SlideRow role="group" aria-label="Feet around the home">
         {pickerFeet(typical).map((feet) => <Chip key={feet} disabled={locked} label={`${feet} ft`} pressed={inUse === feet} onClick={() => pick(feet)} />)}
       </SlideRow>

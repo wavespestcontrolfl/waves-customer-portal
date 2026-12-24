@@ -27,10 +27,10 @@ import '../../styles/tech-workflow.css';
 // form's wording; the tiles say it shorter. Owner 2026-10-04 (replaces
 // 2026-10-01): "home — spoke with them" is picked every time the sheet opens.
 export const CUSTOMER_HOME_CHOICES = [
-  { value: 'tech_home_spoke_with_them', label: 'Home — spoke with them', writerLabel: 'Customer home — spoke with them' },
-  { value: 'tech_home_no_answer', label: "Home — didn't speak with them", writerLabel: "Customer home — didn't speak with them" },
-  { value: 'not_home_full_access', label: 'Not home — full access', writerLabel: 'Customer not home — full access' },
-  { value: 'not_home_partial_access', label: 'Not home — partial access', writerLabel: 'Customer not home — partial access' },
+  { value: 'tech_home_spoke_with_them', label: 'Home, spoke', writerLabel: 'Customer home — spoke with them' },
+  { value: 'tech_home_no_answer', label: "Home, didn't speak", writerLabel: "Customer home — didn't speak with them" },
+  { value: 'not_home_full_access', label: 'Away, full access', writerLabel: 'Customer not home — full access' },
+  { value: 'not_home_partial_access', label: 'Away, partial access', writerLabel: 'Customer not home — partial access' },
 ];
 const AGENT_CUSTOMER_HOME_CHOICE = {
   value: 'met_agent_property_manager',
@@ -46,7 +46,7 @@ export function CustomerHomeSection({ value, locked, onChange, title = 'Customer
     ? ALL_CUSTOMER_HOME_CHOICES
     : CUSTOMER_HOME_CHOICES;
   return (
-    <ChoiceSection title={title} columns={1} quietTitle>
+    <ChoiceSection title={title} columns={2} quietTitle>
       {choices.map((choice) => (
         <Chip disabled={locked} key={choice.value} label={choice.label} pressed={value === choice.value} onClick={() => onChange(choice.value)} />
       ))}
@@ -396,15 +396,12 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
       {/* The search bar carries the title until a post is picked. */}
       <div className={value ? 'tech-visit-section-head' : 'sr-only'}>
         <h3 className="tech-visit-section-title">Blog post</h3>
-        {value && pairedFromTip && <span className="tech-visit-muted">Paired from tip</span>}
+        {value && <Button type="button" variant="ghost" density="touch" className="tech-visit-section-remove" disabled={locked} aria-label="Remove blog post" onClick={() => onChange(null)}>Remove</Button>}
       </div>
       {value ? (
         <>
           <div className="tech-visit-tip-list">
             <BlogPostOption post={value} pressed locked={locked} onPick={() => onChange(null)} />
-          </div>
-          <div className="tech-visit-tile-grid">
-            <Chip disabled={locked} label="Remove" onClick={() => onChange(null)} />
           </div>
         </>
       ) : (
@@ -973,8 +970,8 @@ export function ReportCard({
   return (
     <section className="tech-visit-card tech-report-card" aria-labelledby={`${textId}-title`}>
       <div className="tech-visit-section-head">
-        <h3 id={`${textId}-title`} className="tech-visit-section-title">Report the customer will see</h3>
-        <span className="tech-visit-muted">{edited ? 'Edited by you' : 'Written for you'}</span>
+        <h3 id={`${textId}-title`} className="tech-visit-section-title">Report</h3>
+        {edited && <span className="tech-visit-muted">Edited</span>}
       </div>
       {draft.deterministic && (
         <p className="tech-visit-muted">The writer was unavailable, so this is the standard report. Write again to try the writer.</p>
@@ -999,8 +996,8 @@ export function ReportCard({
       {extra && <p className="tech-visit-muted">{extra}</p>}
       {blogPost && <p className="tech-visit-muted">At the bottom, from the Waves blog: {blogPost.title}</p>}
       <div className="tech-visit-tile-grid">
-        <Chip disabled={locked} label={editing ? 'Done editing' : 'Edit'} onClick={editing ? onDoneEditing : onEdit} />
-        <Chip disabled={locked} label="Write again" onClick={onWriteAgain} />
+        <Button type="button" density="touch" disabled={locked} onClick={editing ? onDoneEditing : onEdit}>{editing ? 'Done' : 'Edit'}</Button>
+        <Button type="button" density="touch" disabled={locked} onClick={onWriteAgain}>Rewrite</Button>
       </div>
     </section>
   );

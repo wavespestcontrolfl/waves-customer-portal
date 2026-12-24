@@ -1242,13 +1242,12 @@ function TipBrowsePanel({ library, query, q, results, serviceId, locked, onQuery
   );
 }
 
-function TipFooterControls({ picked, showWriteOwn, writingOwn, customTip, locked, mic, onPick, onWriteOwn, onCustom }) {
+function TipFooterControls({ showWriteOwn, writingOwn, customTip, locked, mic, onWriteOwn, onCustom }) {
   return (
     <>
-      {(picked || showWriteOwn) && (
+      {showWriteOwn && (
         <div className="tech-visit-tile-grid">
-          {picked && <Chip disabled={locked} label="Remove tip" onClick={() => onPick(picked.id)} />}
-          {showWriteOwn && <Chip disabled={locked} label="Write your own" onClick={onWriteOwn} />}
+          <Chip disabled={locked} label="Write your own" onClick={onWriteOwn} />
         </div>
       )}
       {writingOwn && <OwnTipField customTip={customTip} onCustom={onCustom} locked={locked} mic={mic} />}
@@ -1271,7 +1270,8 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
     <section className="tech-visit-choice-section" aria-label="Tips" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
       {/* The search bar carries the title until a tip is picked. */}
       <div className={picked ? 'tech-visit-section-head' : 'sr-only'}>
-        <h3 className="tech-visit-section-title">Tips</h3>
+        <h3 className="tech-visit-section-title">Tip</h3>
+        {picked && <Button type="button" variant="ghost" density="touch" className="tech-visit-section-remove" disabled={locked} aria-label="Remove tip" onClick={() => onPick(picked.id)}>Remove</Button>}
       </div>
       {picked ? (
         <div className="tech-visit-tip-list">
@@ -1281,13 +1281,11 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
         <TipBrowsePanel library={library} query={query} q={q} results={results} serviceId={mic?.serviceId} locked={locked} onQuery={setQuery} onPick={onPick} />
       )}
       <TipFooterControls
-        picked={picked}
         showWriteOwn={allowCustom && !writingOwn}
         writingOwn={writingOwn}
         customTip={customTip}
         locked={locked}
         mic={mic}
-        onPick={onPick}
         onWriteOwn={() => setWriting(true)}
         onCustom={onCustom}
       />

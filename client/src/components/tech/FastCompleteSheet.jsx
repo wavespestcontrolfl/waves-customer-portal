@@ -3032,7 +3032,7 @@ function ProductsSection({
           more={(row) => (tankOf(rows, row) || (row.added && rowRate(row, method).rateUnit) ? amountRowFor(row) : null)}
         />
       )}
-      {taurusNote && <p className="tech-brief-warning" role="status">{taurusNote}</p>}
+      {taurusNote && <p className="tech-visit-label-warning" role="status">{taurusNote}</p>}
       {heardLines}
       {classic && (
         <>
