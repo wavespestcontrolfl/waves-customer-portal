@@ -52,7 +52,7 @@ beforeEach(() => {
   db.state.answer = (sql) => {
     for (const table of failing) if (fromTable(sql, table)) throw new Error(`synthetic ${table} read failure`);
     if (fromTable(sql, 'products_catalog') && sql.includes('total_products')) {
-      return [{ total_products: 3, priced: 1, needs_price: 2, low_stock: 0, avg_price: 10 }];
+      return [{ total_products: 3, priced: 1, needs_price: 2, in_stock: 2, low_stock: 0, avg_price: 10 }];
     }
     if (fromTable(sql, 'price_approvals')) return [{ pending: 4, approved: 1, rejected: 0 }];
     if (fromTable(sql, 'product_restock_requests')) return [{ count: 5 }];
@@ -66,7 +66,7 @@ describe('GET /stats', () => {
     const { res, next } = await call('get', '/stats');
     expect(next).not.toHaveBeenCalled();
     expect(res.body).toMatchObject({
-      products: { total: 3, priced: 1, needsPrice: 2, lowStock: 0 },
+      products: { total: 3, priced: 1, needsPrice: 2, inStock: 2, lowStock: 0 },
       approvals: { pending: 4, approved: 1, rejected: 0 },
       restockRequests: { open: 5 },
     });
@@ -114,6 +114,24 @@ describe('GET /stats', () => {
 });
 
 describe('GET / (product list)', () => {
+  test.each([
+    ['in', 'in_stock', 'admin', 'inventory_on_hand > 0'],
+    ['in', 'in_stock', 'technician', 'inventory_on_hand > 0'],
+    ['low', 'low_stock', 'admin', 'inventory_on_hand <= low_stock_threshold'],
+    ['low', 'low_stock', 'technician', 'inventory_on_hand <= low_stock_threshold'],
+  ])('stock=%s lists what %s counts for a %s: %s', async (stock, column, techRole, rule) => {
+    await call('get', '/stats', { techRole });
+    const stats = db.state.queries.find((q) => fromTable(q.sql, 'products_catalog'));
+    expect(stats.sql).toContain(`${rule}) as ${column}`);
+
+    db.state.queries = [];
+    const { next } = await call('get', '/', { techRole, query: { stock, page: '1', limit: '50' } });
+    expect(next).not.toHaveBeenCalled();
+    const reads = db.state.queries.filter((q) => fromTable(q.sql, 'products_catalog'));
+    expect(reads).toHaveLength(2);
+    for (const { sql } of reads) expect(sql).toContain(rule);
+  });
+
   test('the Priced list uses the Priced card\'s rule: a product flagged for review is not listed even with an old price', async () => {
     const { next } = await call('get', '/', { query: { needsPricing: 'false', page: '1', limit: '50' } });
     expect(next).not.toHaveBeenCalled();
