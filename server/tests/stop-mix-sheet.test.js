@@ -22,7 +22,7 @@ test('a per-gallon rate stays per gallon, with its place, limit and warnings, an
   }));
   expect(sheet.products).toEqual([{
     product: 'Test Spray', only_if_needed: false, amounts: ['0.625 fl oz per gallon (Outside band)'],
-    limits: ['7 days between applications'], spreader: null, warnings: ['Wind 14 mph at 2 PM', 'Label rate changed'],
+    limits: ['7 days between applications'], spreader: null, warnings: ['Wind 14 mph at 2 PM', 'Label rate changed'], last_same_kind: null,
   }]);
   expect(mixSheetLines(sheet)).toEqual([
     'Test Spray: 0.625 fl oz per gallon (Outside band). 7 days between applications. Wind 14 mph at 2 PM. Label rate changed.',
@@ -78,6 +78,17 @@ test('the sheet shows every field a protocol row can have', () => {
   const noWords = ['product', 'generic', 'epa', 'nonPesticide', 'sprayers', 'smallSprayer'];
   expect([...found].filter((key) => ![...shown, ...noWords].includes(key))).toEqual([]);
   expect(found.size).toBeGreaterThan(8);
+});
+
+test("an add-on's own card says all the Job tab says: what was sold, its area, limit, how often this home has had it, and safety", async () => {
+  const governed = { rate: '2 lb per 1,000 sq ft', sold: 'Sold: up to 2,000 sq ft of bed', grass: null, area: 'Bed square feet treated.', limit: 'Once per 12 months', use: 'Application 2 of 1 in 12 months; last applied 2026-08-01.', safety: 'Clear weeds first', rateNote: 'Label rate not yet verified' };
+  const sheet = await sheetOf(card({ products: [{ id: 'g', name: 'Bed Granule', addOnKey: 'area_addon_beds', governed, rotation: 'MOA Group 3A last used 2026-07-15', verdict: 'caution', verdictReason: 'Wind 11 mph', verdictAction: 'Check the wind at the nozzle.' }] }));
+  expect(sheet.products[0]).toMatchObject({ amounts: [governed.rate], limits: [governed.sold, governed.area, governed.limit, governed.use, governed.safety], warnings: [governed.rateNote, 'Wind 11 mph', 'Check the wind at the nozzle.'], last_same_kind: 'MOA Group 3A last used 2026-07-15' });
+  expect(mixSheetLines(sheet)[0]).toContain('Once per 12 months. Application 2 of 1 in 12 months; last applied 2026-08-01. Clear weeds first.');
+  // The numbers behind the rate and the words that make up "sold" and "grass" need no line of their own.
+  const noWords = ['soldAreaNoun', 'ratePer1000', 'rateUnit', 'requiresGrass'];
+  const fields = require('../config/protocols.json').area_addon.visits.flatMap((visit) => Object.keys(visit.labelFacts || {}));
+  expect([...new Set(fields)].filter((key) => !(key in governed) && !noWords.includes(key))).toEqual([]);
 });
 
 test('a lawn product picked on the spot keeps its yearly limit, its conditions and its notes beside the rate', async () => {

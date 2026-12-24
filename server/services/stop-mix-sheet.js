@@ -77,7 +77,9 @@ const skipReason = (card, product, dose) => dose?.skip || palmSkip(card.treeShru
 // What may go down and how often, beside the amount: the same words the Job tab shows.
 // With several rows, each line names the place it is for.
 const rowLimits = (rows) => rows.flatMap((row) => [row.condition, row.sprayVolume, row.note, row.limit].filter(Boolean).map((text) => (rows.length > 1 && row.where ? `${row.where}: ${text}` : text)));
-const limitsOf = ({ governed, yearUse }, rows) => [...new Set([governed?.limit, ...rowLimits(rows), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];
+// An add-on's own card: what was sold, its area, its limit, how often this home has had it, and its safety line, as on the Job tab.
+const addOnFacts = (governed) => ['sold', 'grass', 'area', 'limit', 'use', 'safety'].map((field) => governed?.[field]);
+const limitsOf = ({ governed, yearUse }, rows) => [...new Set([...addOnFacts(governed), ...rowLimits(rows), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];
 
 const warningsOf = (product, rows) => [...new Set([
   product.yearUse?.alert,
@@ -85,6 +87,7 @@ const warningsOf = (product, rows) => [...new Set([
   product.governed?.rateNote,
   ...['required', 'conditions', 'notes'].flatMap((kind) => product.lawnDose?.[kind] || []),
   ['hold', 'caution'].includes(product.verdict) && product.verdictReason,
+  product.verdictAction,
   ...rows.flatMap((row) => [row.labelRateMissing && 'Label rate not on file', row.labelWarning, ...(row.calibrationWarnings || [])]),
 ].filter(Boolean))];
 
@@ -102,6 +105,8 @@ function productLine(card, product) {
     limits: limitsOf(product, rows),
     spreader: product.spreader?.text || null,
     warnings: warningsOf(product, rows),
+    // When this home last had the same kind of product. In the data only: the quick answer does not read it out.
+    last_same_kind: product.rotation || null,
   };
 }
 
