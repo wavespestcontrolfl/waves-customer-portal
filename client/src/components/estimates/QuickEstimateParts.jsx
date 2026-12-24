@@ -109,7 +109,8 @@ export function ServiceList({ text, services, discounts, onService, onDiscount }
   );
 }
 
-// Swipe left to show Remove, then tap it. The opened row holds the same Remove for a mouse or a keyboard.
+// Swipe left to show Remove, then tap it. The swipe is only a shortcut: `children` must be a row that opens with a
+// tap or Enter (PricingRow) and holds its own Remove button, which is how a keyboard or a screen reader removes it.
 export function SwipeRow({ name, onRemove, children }) {
   const start = useRef(null);
   const moved = useRef(false);
