@@ -25,7 +25,8 @@
 // is not whole weeks (daily, a custom 9 or 30 days) walks top-up's later visits through every weekday and
 // back onto a --to day off, so no move sticks: a customer with such a series (also one with no visit to
 // re-date) stays whole with --from (cadence_drift). Never a date_exception
-// (top-up would keep landing on the old day). Lawn never moves, so there is no round anchor.
+// (top-up would keep landing on the old day). This run takes no lawn series
+// (WEEKEND_MOVE_LINES), so there is no round anchor.
 // Every series of the customer moves to --to, so EACH is checked as the run leaves it, also one with no visit
 // to re-date or none ahead: top-up's next visits must land on a --to work day after its weekend shift. A month
 // walk lands on the parent's anchor weekday (the new one when re-anchored); a day gap keeps the weekday of the

@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 // MUTATES (dry-run default: only `--execute --plan <id>` or `--rollback <file>` writes, through second-tech-handover-execute.js)
 //
-// second-tech-handover.js — plans the ONE-TIME handover of service lines to the
-// new technician (second-tech plan, build 6; owner 2026-10-25: "move every pest,
-// rodent and mosquito series to the new tech the weekend before the first solo
-// week ... skip lawn, the termite-bait customers and any old grouped visits").
-// Owner 2026-10-30: "termite and WDO follow the territory". Owner 2026-11-21 ("all rec"):
-// termite and WDO work goes to the second technician in every ZIP, bait-station customers
-// too, so a plain run moves termite as well; see --lines and BAIT.
+// second-tech-handover.js — plans the ONE-TIME handover of the booked visits to the
+// new technician (second-tech plan, build 6). Owner 2026-12-22: "matt takes all visits, i take
+// overages", rodent sealing included. So a plain run moves every service line on the hire's work
+// days, one-time visits too, and leaves with --from: visits past a full day (DAY TARGET), weekend
+// customers (OFF DAY), and work the hire is not cleared for (TRAINING). This replaces the
+// 2026-10-25 / 2026-11-21 split that kept lawn, tree & shrub and rodent exclusion with the owner.
 //
 // WITHOUT `--execute` THIS SCRIPT ONLY PLANS. This file has no write path: every
 // query here is a SELECT inside a read-only transaction on a read-only session. The
@@ -18,7 +17,7 @@
 //   railway run --service Postgres -- railway run --service waves-customer-portal \
 //     node ops/agents/second-tech-handover.js \
 //     --from <technician uuid> [--to <technician uuid>] [--start YYYY-MM-DD] \
-//     [--lines general,rodent,mosquito,termite] [--zips 34293,34285] [--weekend-move] [--list] [--json]
+//     [--lines general,rodent,mosquito,termite,lawn,exclusion] [--zips 34293,34285] [--weekend-move] [--list] [--json]
 //   node ops/agents/second-tech-handover.js --list-techs     # id, role, work days only
 //   ... --to <hire> --start <day> --lines <...> --execute --plan <PLAN ID from the dry run>
 //   ... --rollback <file the execute wrote> [--out-dir <dir>]
@@ -28,17 +27,14 @@
 //            plan says "target: not set" and assumes Mon-Thu (1,2,3,4).
 //   --start  first solo day (default: next Monday, Eastern time). Visits dated
 //            before it are never touched.
-//   --lines  subset of general,rodent,mosquito,termite (default all four, with or without
-//            --zips; the same four lines as services/territory.js TERRITORY_LINES). Lawn /
-//            tree & shrub and rodent exclusion (the `exclusion` line: sealing, sanitation,
-//            the rodent inspection, the general rodent visit; owner 2026-11-21 "you seal, he
-//            traps") are never movable here. `termite` is termite and WDO series
-//            (the catalog category first, then the name, serviceLineFor). Owner 2026-11-21:
-//            the default run moves termite too, and termite BAIT customers move with it
-//            (see BAIT). A run with --lines general,rodent,mosquito leaves termite out and
-//            keeps every bait customer whole with the owner, as the 2026-10-25 run did.
-//            One-time visits (a WDO inspection booked once) are not series and stay as
-//            booked: new bookings already route by territory.
+//   --lines  subset of general,rodent,mosquito,termite,lawn,exclusion (default all six; with
+//            --weekend-move the first four, see there). `lawn` is lawn and tree & shrub;
+//            `exclusion` is sealing, sanitation, the rodent inspection and the general rodent
+//            visit; the catalog category decides first, then the name (serviceLineFor). Territory
+//            ownership is separate: services/territory.js TERRITORY_LINES stays four lines.
+//            Termite BAIT customers move with termite (see BAIT). A run with --lines
+//            general,rodent,mosquito leaves termite out and keeps every bait customer whole
+//            with the owner, as the 2026-10-25 run did.
 //            Capability: when --to's technician_capabilities row for a line that has a
 //            series to move reads Off (technician-capabilities stateOf), the run is refused
 //            (TARGET_CAPABILITY_OFF) before any write, for every line alike.
@@ -50,7 +46,8 @@
 //   --weekend-move  the DAY-60 second run (owner 2026-10-28, question 1 = C): the weekend customers the first run kept
 //            with the owner move to --to, and each of their live visits dated >= --start that sits on a --to day off
 //            moves to a --to work day on or after --start (±5 days, the flex tier's bound; the time and window stay), with no customer
-//            message. Needs --to; --start must be at least 4 days after today (START_TOO_SOON). The rules, the
+//            message. Takes general, rodent, mosquito and termite only: it has no date rules for lawn rounds. It plans no
+//            one-time visit and holds nothing back for the day target (it prints the days past it). Needs --to; --start must be at least 4 days after today (START_TOO_SOON). The rules, the
 //            re-anchor of month-based series (so top-up keeps the new weekday) and the "kept whole" reasons are in
 //            the header of second-tech-handover-weekend.js. Without it, a weekend customer stays whole as before.
 //   --list   adds the series ids and visit ids that would change. Ids only.
@@ -100,22 +97,31 @@
 //            A VISIT moves by its OWN line (its own service_id / service_key_snapshot /
 //            service_type): staff can change one appointment of a series to another
 //            service ("this appointment only"). A visit of an in-scope series whose own
-//            line is not in --lines (a pest series visit changed to lawn or to rodent
-//            exclusion) stays with --from (visit_other_line). A visit whose own line
+//            line is not in --lines (or needs training, below) stays with --from (visit_other_line). A visit whose own line
 //            moves under another movable line adds that line to the capability check.
 //            An ADD-ON is work of its own line too (scheduled_service_addons, read by
 //            its own service): a visit with an add-on of a line not in --lines stays
 //            with --from (visit_other_line); a series whose PARENT row has one stays
 //            whole (addon_other_line: the scheduler copies the parent row's add-ons
 //            onto each new visit); the add-on lines that move join the capability check.
+//   TRAINING a WDO inspection stays with --from until the hire has the WDO license category, and an
+//            Arborjet (palm / tree injection) visit until he is trained. The app has no record of
+//            either per technician, so TRAINING_LINES names those services here and each reads as a
+//            line of its own that no run moves. Counted in the dry run. Other termite work moves.
+//   ONE-TIME an open visit of --from in no recurring series (its own parent row, if any, is not
+//            recurring): it moves by the same visit rules, technician only. One on a target day off,
+//            or of a weekend customer, stays; it does not make its customer a weekend customer.
+//   DAY TARGET  12 stops (DAY_STOP_TARGET, owner 2026-11-22). A stop is one customer at one service
+//            address (unit and ZIP included). Each day starts from the stops --to already holds (started and finished too), customers join earliest
+//            window first, and a customer who does not fit keeps ALL their visits of THAT DAY with
+//            --from (over_day_target). Their series still moves, so their other visits go to --to.
 //   VISITS   the parent row (when still ahead) plus its children
 //            (recurring_parent_id = parent). OPEN = status pending | confirmed |
 //            rescheduled (the app's "not started" set) and track_state not
 //            en_route / on_property / complete / cancelled. Completed, cancelled,
 //            skipped, no_show, en_route and on_site are never open.
 //   MOVES    an open visit dated >= --start whose technician_id is --from. A visit
-//            with NO technician stays unassigned (auto-dispatch places it by the
-//            service-line map), and a visit held by someone else stays with them.
+//            with NO technician stays unassigned (auto-dispatch places it), and a visit held by someone else stays with them.
 //   GROUPED  scheduled_services.visit_id points at a service_visits row that is not
 //            'dissolved' (visit grouping was removed by #6479; the 2026-10-22
 //            migration dissolved every group that could be undone cleanly).
@@ -144,7 +150,9 @@
 //            off within OFF_DAY_CUSTOMER_DAYS (13 weeks) of --start: the window the roadmap
 //            counted its 80 weekend pest customers over. That customer stays WHOLE with
 //            --from: no series of theirs changes template and none of their visits move
-//            (skipped as off_day_customer). Any later visit on a target day off also stays
+//            (skipped as off_day_customer). Only a series the second run can re-date (WEEKEND_MOVE_LINES)
+//            makes a weekend customer. A lawn or exclusion series with such a visit stays by itself
+//            (off_day_series) and the customer's other series move. Any later visit on a target day off also stays
 //            with --from (stays_off_day). The second run (--weekend-move, ~day 60) plans these
 //            customers instead of skipping them: it moves their dates to a target work day (header
 //            of second-tech-handover-weekend.js) and re-anchors their month-based series.
@@ -166,10 +174,24 @@ const { isEnabled } = require(path.join(root, 'config', 'feature-gates'));
 const { whereVisitRowLive } = require(path.join(root, 'services', 'customer-lifecycle-guard'));
 const { normalizeZip } = require(path.join(root, 'services', 'territory'));
 const { stateOf } = require(path.join(root, 'services', 'technician-capabilities'));
+const { addressKey } = require(path.join(root, 'services', 'customer-property-address-keys'));
 const weekendMoves = require('./second-tech-handover-weekend');
 
-// The default for every run, with or without --zips (owner 2026-11-21, "all rec"): the same four lines as services/territory.js TERRITORY_LINES.
-const MOVABLE_LINES = ['general', 'rodent', 'mosquito', 'termite'];
+// The lines the day-60 run (--weekend-move) can re-date. Its date logic has no lawn round anchor, so it takes these four only.
+const WEEKEND_MOVE_LINES = ['general', 'rodent', 'mosquito', 'termite'];
+// Every line (owner 2026-12-22: "matt takes all visits, i take overages"). This is who does the visits already booked; it is
+// NOT services/territory.js TERRITORY_LINES (who owns a ZIP's new work), which stays the four lines above.
+const MOVABLE_LINES = [...WEEKEND_MOVE_LINES, 'lawn', 'exclusion'];
+const defaultLines = (weekendMove) => (weekendMove ? WEEKEND_MOVE_LINES : MOVABLE_LINES);
+// A full day for a hired technician (owner 2026-11-22: 12 stops). Stops past it stay with --from (DAY TARGET in the header).
+const DAY_STOP_TARGET = 12;
+// Work the hire may not do yet, read BEFORE the service line. The app records no per-technician WDO category or Arborjet
+// training (technician_capabilities knows only the whole termite and lawn lines), so each is a line of its own that no run
+// moves: the other-line rules then hold the series, the visit, and a visit with such an add-on. Delete an entry once he is cleared.
+const TRAINING_LINES = {
+  wdo: { key: /^wdo/, name: /\bwdo\b|wood[- ]?destroy/i, needs: 'the WDO license category' },
+  arborjet: { key: /^palm_injection/, name: /arborjet|\b(?:palm|tree|trunk)\b.*\binject/i, needs: 'Arborjet training' },
+};
 const OPEN_STATUSES = ['pending', 'confirmed', 'rescheduled'];
 const STOPPED_TRACK_STATES = ['en_route', 'on_property', 'complete', 'cancelled'];
 const ASSUMED_WORK_DAYS = [1, 2, 3, 4];
@@ -203,12 +225,20 @@ const OFF_DAY_CUSTOMER_DAYS = 91;
 // Series skip reasons that keep a whole customer: the plan also says how many customers.
 const CUSTOMER_SKIPS = new Set(['termite_bait_customer', 'off_day_customer']);
 
+/** 'wdo' | 'arborjet' | null: the TRAINING_LINES entry a service falls under, by its catalog row, its key snapshot or its name. */
+function trainingLineOf({ catalog, serviceKey, serviceType }) {
+  if (catalog && catalog.category === 'wdo') return 'wdo';
+  const keys = [catalog && catalog.service_key, serviceKey].filter(Boolean);
+  const hit = Object.entries(TRAINING_LINES).find(([, t]) => keys.some((k) => t.key.test(k)) || t.name.test(String(serviceType || '')));
+  return hit ? hit[0] : null;
+}
+
 /** First solo day when --start is not given: the next Monday after today, ET. */
 function defaultStart(now = new Date()) {
   return etDateString(addETDays(parseETDateTime(`${etWeekStart(now)}T12:00:00`), 7));
 }
 
-const USAGE = 'usage: node ops/agents/second-tech-handover.js --from <uuid> [--to <uuid>] [--start YYYY-MM-DD] [--lines general,rodent,mosquito,termite] [--zips 34293,34285] [--weekend-move] [--list] [--json]\n'
+const USAGE = 'usage: node ops/agents/second-tech-handover.js --from <uuid> [--to <uuid>] [--start YYYY-MM-DD] [--lines general,rodent,mosquito,termite,lawn,exclusion] [--zips 34293,34285] [--weekend-move] [--list] [--json]\n'
   + '       node ops/agents/second-tech-handover.js --from <uuid> --to <uuid> [--start ...] [--lines ...] [--zips ...] --execute --plan <PLAN ID> [--out-dir <dir>]\n'
   + '       node ops/agents/second-tech-handover.js --rollback <rollback file> [--out-dir <dir>]\n'
   + '       node ops/agents/second-tech-handover.js --list-techs';
@@ -225,7 +255,7 @@ const VALUE_FLAGS = {
   '--lines': (v) => {
     const lines = [...new Set(v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean))];
     const ok = lines.length && lines.every((l) => MOVABLE_LINES.includes(l));
-    return ok ? { lines } : `--lines takes ${MOVABLE_LINES.join(', ')} only (lawn and rodent exclusion are never handed over), got ${JSON.stringify(v)}`;
+    return ok ? { lines } : `--lines takes ${MOVABLE_LINES.join(', ')} only, got ${JSON.stringify(v)}`;
   },
   '--zips': (v) => {
     const zips = [...new Set(v.split(',').map((x) => x.trim()).filter(Boolean))].sort();
@@ -245,12 +275,13 @@ const ARG_RULES = [
   [(a) => a.execute && !a.plan, '--execute needs --plan <PLAN ID>: run the dry run first and pass the id it printed'],
   [(a) => a.plan && !a.execute, '--plan only goes with --execute'],
   [(a) => a.weekendMove && !a.to, '--weekend-move needs --to <the hire\'s technician uuid>'],
+  [(a) => a.weekendMove && a.lines && a.lines.some((l) => !WEEKEND_MOVE_LINES.includes(l)), `--weekend-move takes ${WEEKEND_MOVE_LINES.join(', ')} only: it changes dates, and lawn rounds and rodent exclusion have no date rules there`],
   [(a) => a.weekendMove && a.rollback, '--rollback stands alone: do not combine it with --weekend-move'],
 ];
 
 function parseArgs(argv) {
   const args = {
-    from: null, to: null, start: null, lines: [...MOVABLE_LINES], zips: null, list: false, listTechs: false, json: false,
+    from: null, to: null, start: null, lines: null, zips: null, list: false, listTechs: false, json: false,
     execute: false, weekendMove: false, plan: null, rollback: null, outDir: null,
   };
   const fail = (msg) => { console.error(msg); process.exit(2); };
@@ -270,6 +301,7 @@ function parseArgs(argv) {
   }
   const broken = ARG_RULES.find(([bad]) => bad(args));
   if (broken) fail(broken[1]);
+  args.lines = args.lines || [...defaultLines(args.weekendMove)];
   return args;
 }
 
@@ -314,6 +346,14 @@ function baitSeriesTest(baitAddonSeriesIds, visits = []) {
   return (p) => isBaitSeries(p) || marked.has(p.id);
 }
 
+/** The customers with bait work: an active series that carries it, or a one-time visit that is (or has an add-on of) bait work. */
+function baitCustomersOf({ active, oneTime = [], baitAddonSeriesIds, visits }) {
+  const carriesBait = baitSeriesTest(baitAddonSeriesIds, visits);
+  // A one-time visit is its own series_id, so an add-on read marks it the same way.
+  const singles = oneTime.filter((v) => isBaitSeries(v) || carriesBait({ id: v.series_id }));
+  return new Set([...active.filter(carriesBait), ...singles].map((p) => p.customer_id));
+}
+
 /** The weekdays the target works, and where that came from (no --to = the ruled Mon-Thu). */
 function targetWorkDays(to) {
   if (!to) return { workDays: ASSUMED_WORK_DAYS, workDaysSource: 'assumed_mon_thu' };
@@ -347,8 +387,9 @@ function planIdOf({ from, to, start, lines, retemplate, moves, zips = null, terr
 // ---- --weekend-move helpers (pure) ------------------------------------------
 
 /** Why a series of a weekend customer stays with --from, or null (it is planned). Without --weekend-move it is the first run's rule. */
-function weekendStayReason({ weekendMove, weekend, customerId, isWeekend }) {
-  if (!isWeekend) return null;
+function weekendStayReason({ weekendMove, weekend, customerId, isWeekend, seriesOnly }) {
+  // A lawn or exclusion series on a weekend, of a customer who is not a weekend customer, stays by itself.
+  if (!isWeekend) return seriesOnly ? 'off_day_series' : null;
   if (!weekendMove) return 'off_day_customer';
   const why = weekend && weekend.kept.get(customerId);
   return why ? `weekend_kept_${why}` : null;
@@ -398,6 +439,51 @@ function recordMove(plan, p, v, kind, { weekend, dateMoveCustomers }) {
   plan.ids.moves.push(move);
 }
 
+/** ONE-TIME visits as plan entries: each is its own `p` (no series, no template) with one visit. */
+function planOneTime(rows = [], { stays, planVisit }) {
+  return rows.map((row) => {
+    const v = { ...row, scheduled_date: dayOf(row.scheduled_date) };
+    const stay = stays.find(([, test]) => test(v));
+    return {
+      p: { id: v.series_id, customer_id: v.customer_id, line: v.line, oneTime: true },
+      visits: [stay ? { v, outcome: stay[0], kind: 'skip' } : planVisit(v)],
+    };
+  });
+}
+
+/** Each planned visit moves (counted, listed) or is counted where it stays. Returns the one-time entries that moved. */
+function recordPlanned(plan, planned, { over, skip, movedVisitLines, weekend, dateMoveCustomers }) {
+  const movedOneTime = [];
+  const recordOne = (p, { v, outcome, kind }) => {
+    if (kind === 'stay_off') {
+      plan.stays_off_day.visits += 1;
+      bump(plan.stays_off_day.by_weekday, WEEKDAYS[dayOfWeekOfDate(v.scheduled_date)]);
+      if (p.oneTime) bump(plan.one_time.stay, 'off_day');
+      return false;
+    }
+    if (kind === 'skip' || over.has(v.id)) {
+      skip(kind === 'skip' ? outcome : 'over_day_target', p, v);
+      return false;
+    }
+    workLines(v, true).forEach((line) => movedVisitLines.add(line));
+    recordMove(plan, p, v, kind, { weekend, dateMoveCustomers });
+    return true;
+  };
+  for (const { p, visits } of planned) {
+    const moved = visits.filter((x) => recordOne(p, x)).length;
+    if (moved && p.oneTime) {
+      plan.one_time.move += moved;
+      movedOneTime.push(p);
+    } else if (moved) {
+      plan.series.with_visits_to_move += 1;
+      plan.would_change.series += 1;
+      lineCount(plan, p.line).series += 1;
+      plan.ids.series.push(p.id);
+    }
+  }
+  return movedOneTime;
+}
+
 /** The decisions of the second read: the parent anchors to stamp and the customers kept whole (ids and reasons). */
 function recordWeekendDecisions(plan, weekend) {
   if (!weekend) return;
@@ -405,6 +491,70 @@ function recordWeekendDecisions(plan, weekend) {
   plan.ids.kept = [...weekend.kept].map(([customerId, reason]) => ({ customer_id: customerId, reason }))
     .sort((a, b) => (a.customer_id < b.customer_id ? -1 : 1));
 }
+
+/**
+ * One stop = one customer at one service address, by the app's own address key (street, unit, ZIP): two services at one door
+ * are one stop; two homes, or two units of one building, are two. A visit with no street goes by its property link.
+ */
+const stopKey = (customerId, v) => `${customerId}|${String(v.service_address_line1 || '').trim()
+  ? addressKey({ address_line1: v.service_address_line1, address_line2: v.service_address_line2, city: v.service_address_city, zip: v.service_address_zip })
+  : v.property_id || ''}`;
+
+/** One day's customers that would move, earliest window first (no window last), then by id. */
+const byWindow = ([idA, a], [idB, b]) => (a.start < b.start ? -1 : a.start > b.start ? 1 : (idA < idB ? -1 : 1));
+
+/**
+ * DAY TARGET: --to's stops per day, and the visits past DAY_STOP_TARGET that stay with --from. The day starts from the stops
+ * --to already holds; customers join earliest window first, and one whose stops do not all fit keeps EVERY visit of that day
+ * with --from. That day only: the series template still moves. `capped` false (--weekend-move) counts and flags, holds nothing.
+ */
+function planDays(planned, toStops = [], { capped, dateOf }) {
+  const days = new Map();
+  const dayFor = (date) => days.get(date) || days.set(date, { stops: new Set(), customers: new Map() }).get(date);
+  for (const row of toStops) dayFor(dayOf(row.scheduled_date)).stops.add(stopKey(row.customer_id, row));
+  for (const { p, visits } of planned) {
+    for (const { v } of visits.filter((x) => x.kind === 'tech' || x.kind === 'date')) {
+      const { customers } = dayFor(dateOf(v));
+      const c = customers.get(p.customer_id) || { start: '99', stops: new Set(), visitIds: [] };
+      if (v.window_start && String(v.window_start) < c.start) c.start = String(v.window_start);
+      c.stops.add(stopKey(p.customer_id, v));
+      c.visitIds.push(v.id);
+      customers.set(p.customer_id, c);
+    }
+  }
+  const over = new Set();
+  const list = [...days].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, { stops, customers }]) => {
+    const out = { date, stops: stops.size, kept_customers: 0, kept_visits: 0 };
+    let on = stops;
+    for (const [, c] of [...customers].sort(byWindow)) {
+      const next = new Set([...on, ...c.stops]);
+      if (capped && next.size > DAY_STOP_TARGET && next.size > on.size) {
+        c.visitIds.forEach((visitId) => over.add(visitId));
+        out.kept_customers += 1;
+        out.kept_visits += c.visitIds.length;
+      } else on = next;
+    }
+    return { ...out, stops: on.size };
+  });
+  return { over, list };
+}
+
+/** Every open visit --from holds from --start on, on a --to work day: it moves, or it stays for a named reason. `held` is its own read. */
+function accountFor(held, workDays, movedIds, stayed) {
+  if (!held) return null;
+  const rows = held.filter((v) => workDays.includes(dayOfWeekOfDate(dayOf(v.scheduled_date))));
+  const out = { total: rows.length, move: 0, stay: {} };
+  for (const v of rows) {
+    if (movedIds.has(v.id)) out.move += 1;
+    // Not in any series on --from: its series belongs to another technician, or is no longer active.
+    else bump(out.stay, stayed.get(v.id) || 'series_not_on_from');
+  }
+  return out;
+}
+
+/** Open visits per TRAINING_LINES entry, by their own service or an add-on (any weekday, zeros included). */
+const trainingCounts = (rows) => Object.fromEntries(Object.keys(TRAINING_LINES)
+  .map((line) => [line, rows.filter((v) => v.line === line || (v.addon_lines || []).includes(line)).length]));
 
 /**
  * Build the plan. Pure: no database, no clock beyond `today`.
@@ -421,6 +571,9 @@ function recordWeekendDecisions(plan, weekend) {
  *             `line` is serviceLineFor's answer (null when unknown)
  *   visits    [{ id, series_id, scheduled_date, status, track_state, technician_id, visit_id, group_status }]
  *             series_id = the parent's id (a parent row is its own series_id)
+ *   oneTime   the same row shape plus customer_id: open visits of --from in no recurring series (ONE-TIME)
+ *   toStops   [{ customer_id, scheduled_date, and what stopKey reads }]: visits --to holds, started and finished ones too
+ *   held      [{ id, scheduled_date }]: every open visit --from holds from --start on (accountFor); omitted = not reported
  */
 // --zips: the plan's ZIP fields, and the series rule (a series outside the list stays whole).
 const zipFields = (zips, territory) => (zips
@@ -455,8 +608,8 @@ function baitFigures({ onFrom, moving, baitCustomers, termiteOut, zips, movingLi
 }
 
 function buildPlan({
-  from, to = null, start, today, lines = MOVABLE_LINES, parents, visits, liveSeriesIds, baitAddonSeriesIds, zips, territory,
-  weekendMove, weekend,
+  from, to = null, start, today, weekendMove, weekend, lines = defaultLines(weekendMove), parents, visits, liveSeriesIds, baitAddonSeriesIds,
+  zips, territory, oneTime, toStops, held,
 }) {
   const bySeries = new Map();
   for (const v of visits) {
@@ -470,8 +623,7 @@ function buildPlan({
   // Customers with an active bait plan, a bait add-on on an active series, or one appointment ahead whose OWN service
   // is bait work (a pest series visit changed to the combined pest + bait service). A run that leaves termite out keeps
   // every series of theirs with the owner.
-  const carriesBait = baitSeriesTest(baitAddonSeriesIds, visits);
-  const baitCustomers = new Set(active.filter(carriesBait).map((p) => p.customer_id));
+  const baitCustomers = baitCustomersOf({ active, oneTime, baitAddonSeriesIds, visits });
   const termiteOut = !lines.includes('termite');
   const onFrom = active.filter((series) => seriesTechnicianId(series) === from);
 
@@ -494,6 +646,8 @@ function buildPlan({
     would_change: { series: 0, visits: 0, by_line: {}, by_weekday: {} },
     stays_off_day: { visits: 0, by_weekday: {} },
     weekend_move: weekendMove === true,
+    one_time: { visits: 0, move: 0, stay: {} },
+    days: [],
     date_changes: { visits: 0, customers: 0, by_change: {} },
     skipped: {},
     notices_to_suppress: 0,
@@ -503,16 +657,20 @@ function buildPlan({
     ids: { retemplate: [], series: [], visits: [], moves: [], anchors: [], kept: [] },
   };
   const bucket = (reason) => plan.skipped[reason] || (plan.skipped[reason] = { series: 0, visits: 0, _ids: new Set(), _customers: new Set() });
-  // One visit stays: its series counts once per reason.
-  const skip = (reason, seriesId) => {
+  const stayed = new Map(); // each visit that stays, and why (accountFor)
+  // One visit stays: its series counts once per reason. A one-time visit has no series and counts in one_time.
+  const skip = (reason, p, v) => {
+    stayed.set(v.id, reason);
+    if (p.oneTime) { bump(plan.one_time.stay, reason); return; }
     const s = bucket(reason);
-    if (!s._ids.has(seriesId)) { s._ids.add(seriesId); s.series += 1; }
+    if (!s._ids.has(p.id)) { s._ids.add(p.id); s.series += 1; }
     s.visits += 1;
   };
   // A whole series stays, with the visits it would have moved.
   const seriesSkip = (reason, p, candidates) => {
     const s = bucket(reason);
-    s.series += 1; s._ids.add(p.id); s._customers.add(p.customer_id); s.visits += candidates;
+    s.series += 1; s._ids.add(p.id); s._customers.add(p.customer_id); s.visits += candidates.length;
+    candidates.forEach((v) => stayed.set(v.id, reason));
   };
   // Why a series on --from stays whole: the first rule it meets. None = in scope. A customer-level reason also reports
   // how many customers it kept (CUSTOMER_SKIPS).
@@ -555,7 +713,7 @@ function buildPlan({
     plan.series.on_from += 1;
     const members = bySeries.get(p.id) || [];
     // What this series would have moved if it were in scope: open, on/after start, held by --from.
-    const candidates = members.filter((v) => isOpenVisit(v) && v.scheduled_date >= start && v.technician_id === from).length;
+    const candidates = members.filter((v) => isOpenVisit(v) && v.scheduled_date >= start && v.technician_id === from);
     const stay = seriesStays.find(([, test]) => test(p));
     if (stay) { seriesSkip(stay[0], p, candidates); continue; }
     inScope.push({ p, candidates, outcomes: members.map((v) => ({ v, outcome: visitOutcome(v) })) });
@@ -568,17 +726,22 @@ function buildPlan({
   // day-60 resolver never re-dates it, so that customer stays whole (weekend_kept_visit_other_line).
   const offDay = (v) => !workDays.includes(dayOfWeekOfDate(v.scheduled_date));
   const marksWeekend = ({ v, outcome }) => outcome === 'off_day' || (outcome === 'visit_other_line' && offDay(v));
-  const weekendCustomers = new Set(inScope
-    .filter(({ outcomes }) => outcomes.some((o) => marksWeekend(o) && (weekendMove || o.v.scheduled_date < plan.off_day_customer_until)))
-    .map(({ p }) => p.customer_id));
+  const onWeekend = inScope
+    .filter(({ outcomes }) => outcomes.some((o) => marksWeekend(o) && (weekendMove || o.v.scheduled_date < plan.off_day_customer_until)));
+  // Only a series the day-60 run can re-date holds its whole customer. A lawn or exclusion series on a weekend stays by itself
+  // (off_day_series): it would otherwise keep the customer's weekday pest visits with --from with no later run to release them.
+  const weekendCustomers = new Set(onWeekend.filter(({ p }) => WEEKEND_MOVE_LINES.includes(p.line)).map(({ p }) => p.customer_id));
+  const weekendSeries = new Set(onWeekend.map(({ p }) => p.id));
   // --weekend-move (the day-60 run): weekend customers are planned, not skipped. A first read (no decisions yet) lists them;
   // the decisions then keep some customers whole and give every other change its new date (second-tech-handover-weekend.js).
   const dateMoveCustomers = new Set();
   const candidatesByCustomer = new Map();
 
-  // Pass 2: every series of a weekend customer stays; any other series changes template and moves its work-day visits.
+  // Pass 2: every series of a weekend customer stays; any other series changes template, and its work-day visits are planned.
+  const planned = [];
+  const kindOf = ({ v, outcome }) => ({ v, outcome, kind: visitKind({ weekendMove, weekend, v, outcome }) });
   for (const { p, candidates, outcomes } of inScope) {
-    const stayReason = weekendStayReason({ weekendMove, weekend, customerId: p.customer_id, isWeekend: weekendCustomers.has(p.customer_id) });
+    const stayReason = weekendStayReason({ weekendMove, weekend, customerId: p.customer_id, isWeekend: weekendCustomers.has(p.customer_id), seriesOnly: weekendSeries.has(p.id) });
     if (stayReason) { seriesSkip(stayReason, p, candidates); continue; }
     noteCandidate(candidatesByCustomer, p, weekendMove && weekendCustomers.has(p.customer_id));
     plan.series.retemplate += 1;
@@ -586,28 +749,18 @@ function buildPlan({
     plan.ids.retemplate.push(p.id);
     // The parent row's add-ons seed onto the visits --to gets: their lines are work --to must be able to take.
     workLines(p, false).forEach((line) => movedVisitLines.add(line));
-
-    let moved = 0;
-    for (const { v, outcome } of outcomes) {
-      const kind = visitKind({ weekendMove, weekend, v, outcome });
-      if (kind === 'stay_off') {
-        plan.stays_off_day.visits += 1;
-        bump(plan.stays_off_day.by_weekday, WEEKDAYS[dayOfWeekOfDate(v.scheduled_date)]);
-      } else if (kind === 'skip') {
-        skip(outcome, p.id);
-      } else {
-        moved += 1;
-        workLines(v, true).forEach((line) => movedVisitLines.add(line));
-        recordMove(plan, p, v, kind, { weekend, dateMoveCustomers });
-      }
-    }
-    if (moved) {
-      plan.series.with_visits_to_move += 1;
-      plan.would_change.series += 1;
-      lineCount(plan, p.line).series += 1;
-      plan.ids.series.push(p.id);
-    }
+    planned.push({ p, visits: outcomes.map(kindOf) });
   }
+  // One-time visits: the visit rules above plus the customer-level ones. No template, and a weekend one marks no customer.
+  const oneTimeStays = [['outside_zips', outsideZips(zips)], ['termite_bait_customer', (v) => termiteOut && baitCustomers.has(v.customer_id)],
+    ['off_day_customer', (v) => weekendCustomers.has(v.customer_id)]];
+  const singles = planOneTime(oneTime, { stays: oneTimeStays, planVisit: (v) => kindOf({ v, outcome: visitOutcome(v) }) });
+  plan.one_time.visits = singles.length;
+  planned.push(...singles);
+  // Pass 3: the day target, then each planned visit moves or is counted where it stays.
+  const { over, list: days } = planDays(planned, toStops, { capped: !weekendMove, dateOf: (v) => (weekend && weekend.newDates.get(v.id)) || v.scheduled_date });
+  plan.days = days;
+  const movedOneTime = recordPlanned(plan, planned, { over, skip, movedVisitLines, weekend, dateMoveCustomers });
   for (const [reason, s] of Object.entries(plan.skipped)) {
     if (CUSTOMER_SKIPS.has(reason) || reason.startsWith('weekend_kept_')) s.customers = s._customers.size;
     delete s._ids;
@@ -615,7 +768,7 @@ function buildPlan({
   }
   const retemplated = new Set(plan.ids.retemplate);
   Object.assign(plan, baitFigures({
-    onFrom, moving: onFrom.filter((p) => retemplated.has(p.id)), baitCustomers, termiteOut, zips,
+    onFrom, moving: [...onFrom.filter((p) => retemplated.has(p.id)), ...movedOneTime], baitCustomers, termiteOut, zips,
     movingLines: [...Object.keys(plan.retemplate_by_line), ...movedVisitLines].filter(Boolean),
   }));
   // One per-visit technician notice would fire for each visit whose technician changes.
@@ -623,6 +776,8 @@ function buildPlan({
   plan.date_changes.customers = dateMoveCustomers.size;
   plan.weekend_candidates = [...candidatesByCustomer.values()].sort((a, b) => (a.customer_id < b.customer_id ? -1 : 1));
   recordWeekendDecisions(plan, weekend);
+  plan.needs_training = trainingCounts([...visits.filter((v) => isOpenVisit(v) && dayOf(v.scheduled_date) >= start && v.technician_id === from), ...singles.map((x) => x.visits[0].v)]);
+  plan.work_day_visits = accountFor(held, workDays, new Set(plan.ids.visits), stayed);
   plan.planId = planIdOf({
     from, to: to ? to.id : null, start, lines, retemplate: plan.ids.retemplate, moves: plan.ids.moves, zips: plan.zips, territory: plan.territory,
     anchors: plan.ids.anchors, weekendMove,
@@ -657,6 +812,9 @@ async function loadParents(db) {
   return rows.map((p) => overlayRecurringTemplateOverrides(p, cols));
 }
 
+// What stopKey reads.
+const STOP_COLUMNS = ['service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip', 'property_id'].map((c) => `ss.${c}`);
+
 async function loadVisits(db, parentIds, today) {
   const out = [];
   for (const ids of chunks(parentIds, 1000)) {
@@ -666,6 +824,7 @@ async function loadVisits(db, parentIds, today) {
       .where(function aheadOrWaiting() { this.where('ss.scheduled_date', '>=', today).orWhere('ss.status', 'rescheduled'); })
       .select('ss.id', 'ss.recurring_parent_id', db.raw('ss.scheduled_date::text as scheduled_date'), 'ss.status',
         'ss.track_state', 'ss.technician_id', 'ss.visit_id', 'sv.status as group_status',
+        'ss.customer_id', ...STOP_COLUMNS,
         // The visit's OWN service: one appointment of a series can be another service (LINE).
         'ss.service_id', 'ss.service_key_snapshot', 'ss.service_type',
         // --weekend-move: what the day-60 run needs to move a date (second-tech-handover-weekend.js).
@@ -675,6 +834,41 @@ async function loadVisits(db, parentIds, today) {
     for (const r of rows) out.push({ ...r, series_id: r.recurring_parent_id || r.id });
   }
   return out;
+}
+
+// Every open visit one technician holds from --start on, in a series or not: the accounting read, and the source of the ONE-TIME visits.
+async function loadOpenHeld(db, technicianId, start) {
+  if (!technicianId) return [];
+  const rows = await db('scheduled_services as ss')
+    .leftJoin('service_visits as sv', 'sv.id', 'ss.visit_id')
+    .where('ss.technician_id', technicianId)
+    .where('ss.scheduled_date', '>=', start)
+    .whereIn('ss.status', OPEN_STATUSES)
+    .where(function notStopped() { this.whereNull('ss.track_state').orWhereNotIn('ss.track_state', STOPPED_TRACK_STATES); })
+    .select('ss.id', 'ss.recurring_parent_id', 'ss.customer_id', db.raw('ss.scheduled_date::text as scheduled_date'), 'ss.status', 'ss.track_state',
+      'ss.technician_id', 'ss.visit_id', 'sv.status as group_status', 'ss.service_id', 'ss.service_key_snapshot', 'ss.service_type',
+      'ss.window_start', ...STOP_COLUMNS);
+  return rows.map((r) => ({ ...r, series_id: r.recurring_parent_id || r.id }));
+}
+
+// The stops already on each of --to's days, for the DAY TARGET. Started and finished visits count: a run whose --start is today
+// must not hand a full day to a hire who already worked part of it. Only a visit that did not and will not happen is left out.
+const NOT_WORKED_STATUSES = ['cancelled', 'skipped', 'no_show'];
+async function loadTargetStops(db, technicianId, start) {
+  if (!technicianId) return [];
+  return db('scheduled_services as ss')
+    .where('ss.technician_id', technicianId)
+    .where('ss.scheduled_date', '>=', start)
+    .whereNotIn('ss.status', NOT_WORKED_STATUSES)
+    .where(function notCancelled() { this.whereNull('ss.track_state').orWhereNot('ss.track_state', 'cancelled'); })
+    .select('ss.customer_id', db.raw('ss.scheduled_date::text as scheduled_date'), ...STOP_COLUMNS);
+}
+
+/** What --from holds, and which of it is in no recurring series. The day-60 run is about weekend series only: it plans no one-time visit. */
+async function loadFromVisits(db, { from, start, inSeries, weekendMove }) {
+  if (weekendMove) return { held: null, oneTime: [] };
+  const held = await loadOpenHeld(db, from, start);
+  return { held, oneTime: held.filter((v) => !inSeries.has(v.series_id)) };
 }
 
 // The series with a LIVE row: the seeder's activity test (findActiveRecurringSeries).
@@ -785,8 +979,24 @@ async function planWithWeekend(db, input, { weekendMove, now, lockNeighbors }) {
   return buildPlan({ ...input, weekendMove, weekend: decisions });
 }
 
+/** The line of a row, read once per service. */
+function lineReader(db) {
+  const cache = new Map();
+  // The line of a row's own service (a series' current template, or one visit), read once per service. Work the hire is not
+  // cleared for reads as its own line (TRAINING_LINES).
+  return async (row) => {
+    const key = [row.service_id || '', row.service_key_snapshot || '', row.service_type || ''].join('|');
+    if (!cache.has(key)) {
+      const service = { serviceId: row.service_id, serviceKey: row.service_key_snapshot, serviceType: row.service_type };
+      const catalog = row.service_id ? await db('services').where({ id: row.service_id }).first('service_key', 'category') : null;
+      cache.set(key, trainingLineOf({ ...service, catalog }) || (await serviceLineFor(db, service)).line || null);
+    }
+    return cache.get(key);
+  };
+}
+
 async function planHandover(db, {
-  from, to = null, start, today = etDateString(), lines = MOVABLE_LINES, zips, weekendMove, now, lockNeighbors,
+  from, to = null, start, today = etDateString(), weekendMove, lines = defaultLines(weekendMove), zips, now, lockNeighbors,
 }) {
   assertRunFlags({ weekendMove, start, today });
   const fromRow = await loadTechnician(db, from);
@@ -802,38 +1012,31 @@ async function planHandover(db, {
   for (const ids of chunks(serviceIds, 1000)) {
     for (const r of await db('services').whereIn('id', ids).select('id', 'service_key')) catalogKeys.set(r.id, r.service_key);
   }
-  const cache = new Map();
-  // The line of a row's own service (a series' current template, or one visit), read once per service.
-  const lineOf = async (row) => {
-    const key = [row.service_id || '', row.service_key_snapshot || '', row.service_type || ''].join('|');
-    if (!cache.has(key)) {
-      cache.set(key, (await serviceLineFor(db, {
-        serviceId: row.service_id, serviceKey: row.service_key_snapshot, serviceType: row.service_type,
-      })).line || null);
-    }
-    return cache.get(key);
-  };
+  const lineOf = lineReader(db);
   for (const p of parents) {
     p.catalog_key = (p.service_id && catalogKeys.get(p.service_id)) || null;
     p.line = await lineOf(p);
   }
-  const territory = await loadZipScope(db, zips, parents);
   const parentIds = parents.map((p) => p.id);
+  const inSeries = new Set(parentIds);
+  const { held, oneTime } = await loadFromVisits(db, { from, start, inSeries, weekendMove });
+  const territory = await loadZipScope(db, zips, [...parents, ...oneTime]);
   const visits = await loadVisits(db, parentIds, today);
-  const visitServiceIds = [...new Set(visits.map((v) => v.service_id).filter((id) => id && !catalogKeys.has(id)))];
+  const rows = [...visits, ...oneTime];
+  const visitServiceIds = [...new Set(rows.map((v) => v.service_id).filter((id) => id && !catalogKeys.has(id)))];
   for (const ids of chunks(visitServiceIds, 1000)) {
     for (const r of await db('services').whereIn('id', ids).select('id', 'service_key')) catalogKeys.set(r.id, r.service_key);
   }
-  for (const v of visits) {
+  for (const v of rows) {
     v.catalog_key = (v.service_id && catalogKeys.get(v.service_id)) || null;
     v.line = await lineOf(v);
   }
   const liveSeriesIds = await loadLiveSeriesIds(db, parentIds, today);
-  const { baitAddonSeriesIds, addonLinesOf } = await loadAddonFacts(db, parentIds, lineOf);
-  [...parents, ...visits].forEach((row) => { row.addon_lines = addonLinesOf(row.id); });
+  const { baitAddonSeriesIds, addonLinesOf } = await loadAddonFacts(db, [...inSeries, ...new Set(oneTime.map((v) => v.series_id))], lineOf);
+  [...parents, ...rows].forEach((row) => { row.addon_lines = addonLinesOf(row.id); });
   const plan = await planWithWeekend(db, {
     from, to: toRow ? { id: toRow.id, work_days: toRow.work_days } : null, start, today, lines, parents, visits,
-    liveSeriesIds, baitAddonSeriesIds, zips, territory,
+    liveSeriesIds, baitAddonSeriesIds, zips, territory, oneTime, toStops: await loadTargetStops(db, to, start), held,
   }, { weekendMove, now, lockNeighbors });
   // A line the hire is Off for cannot be handed to the hire.
   await assertTargetTakesLines(db, to, plan);
@@ -871,6 +1074,33 @@ function baitLine(plan) {
   return `${head}${plan.bait_customers_kept} customers${held ? `; held back by this rule: ${held.series} series, ${held.visits} visits` : ''}`;
 }
 
+const STAY_WORDS = {
+  off_day_customer: 'the customer also has a visit on a target day off, and stays whole with the owner',
+  off_day_series: 'the same lawn or exclusion series also has a visit on a target day off',
+  over_day_target: `over ${DAY_STOP_TARGET} stops that day`,
+  other_line: 'a service this run does not move',
+  visit_other_line: 'a service or add-on this run does not move',
+  addon_other_line: 'the series carries an add-on this run does not move',
+  grouped: 'grouped with another visit',
+  series_not_on_from: 'its series belongs to another technician, or has ended',
+};
+
+/** Every work-day visit accounted for, the one-time visits, the work he is not cleared for, and his stops per day. */
+function printCoverage(plan, out) {
+  const stays = (map) => Object.entries(map).sort((a, b) => b[1] - a[1]).map(([reason, n]) => `  ${n} stay: ${STAY_WORDS[reason] || reason} (${reason})`);
+  const w = plan.work_day_visits;
+  if (w) out.push(`Open visits the owner holds on the target's work days from ${plan.start}: ${w.total}; ${w.move} move`, ...stays(w.stay), '');
+  const o = plan.one_time;
+  if (!plan.weekend_move) out.push(`One-time visits (in no recurring series, any weekday): ${o.visits}; ${o.move} move`, ...stays(o.stay));
+  for (const [line, n] of Object.entries(plan.needs_training)) out.push(`Visits that need ${TRAINING_LINES[line].needs}, kept with the owner: ${n}`);
+  out.push('');
+  const past = plan.days.filter((d) => d.kept_visits || d.stops > DAY_STOP_TARGET);
+  out.push(`Target's stops a day (full day = ${DAY_STOP_TARGET}): ${plan.days.length} days with work, busiest ${Math.max(0, ...plan.days.map((d) => d.stops))}`);
+  out.push(past.length ? `  days past ${DAY_STOP_TARGET}:` : `  no day goes past ${DAY_STOP_TARGET}`);
+  for (const d of past) out.push(`    ${d.date} ${WEEKDAYS[dayOfWeekOfDate(d.date)]}: target ${d.stops} stops, owner keeps ${d.kept_customers} customers (${d.kept_visits} visits) that day`);
+  out.push('');
+}
+
 function printPlan(plan, { list }) {
   const out = [];
   out.push('Second-technician handover plan (DRY RUN: nothing was changed)');
@@ -901,6 +1131,7 @@ function printPlan(plan, { list }) {
   for (const [line, c] of Object.entries(plan.would_change.by_line)) out.push(`  ${line}: ${c.series} series, ${c.visits} visits`);
   out.push(`  by weekday: ${weekdayLine(plan.would_change.by_weekday)}`);
   out.push('');
+  printCoverage(plan, out);
   if (plan.weekend_move) printWeekendMove(plan, out);
   const weekend = plan.skipped.off_day_customer;
   out.push(`Weekend customers kept whole with the owner until ${plan.off_day_customer_until} (question 1 = C): `
@@ -911,7 +1142,7 @@ function printPlan(plan, { list }) {
   out.push('  (the second handover run, --weekend-move, moves these customers and their dates)');
   out.push('');
   out.push('Skipped, by reason (series / visits):');
-  const reasons = ['other_line', 'no_line', 'outside_zips', 'addon_other_line', 'termite_bait_customer', 'off_day_customer', ...Object.keys(plan.skipped).filter((r) => r.startsWith('weekend_kept_')), 'visit_other_line', 'grouped', 'not_open', 'before_start', 'other_technician', 'unassigned_left', 'bad_date'];
+  const reasons = ['other_line', 'no_line', 'outside_zips', 'addon_other_line', 'termite_bait_customer', 'off_day_customer', 'off_day_series', 'over_day_target', ...Object.keys(plan.skipped).filter((r) => r.startsWith('weekend_kept_')), 'visit_other_line', 'grouped', 'not_open', 'before_start', 'other_technician', 'unassigned_left', 'bad_date'];
   let any = false;
   for (const r of reasons) {
     const s = plan.skipped[r];
@@ -925,6 +1156,7 @@ function printPlan(plan, { list }) {
   out.push('  (--execute sends none of them: it writes through no notifying path, then sends the hire ONE summary card)');
   if (list) {
     out.push('');
+    out.push('Target\'s stops by day:', ...plan.days.map((d) => `  ${d.date} ${WEEKDAYS[dayOfWeekOfDate(d.date)]}: ${d.stops}`));
     out.push(`Series whose technician template changes (${plan.ids.retemplate.length}):`);
     for (const id of plan.ids.retemplate) out.push(`  ${id}`);
     out.push(`  of which with visits that change now (${plan.ids.series.length}):`);
@@ -1054,7 +1286,7 @@ async function main() {
 }
 
 module.exports = {
-  assertRunFlags, MOVABLE_LINES, PlanError, offCapabilityLines, OPEN_STATUSES, STOPPED_TRACK_STATES, TERMITE_BAIT_KEYS,
+  assertRunFlags, MOVABLE_LINES, WEEKEND_MOVE_LINES, DAY_STOP_TARGET, defaultLines, trainingLineOf, PlanError, offCapabilityLines, OPEN_STATUSES, STOPPED_TRACK_STATES, TERMITE_BAIT_KEYS,
   parseArgs, defaultStart, seriesTechnicianId, isOpenVisit, isGroupedVisit, isBaitSeries, isTermiteBaitAddon,
   buildPlan, planIdOf, planHandover, printPlan, readOnlyConn, tlsFor, connectionFields, scramPlusOnly,
 };
