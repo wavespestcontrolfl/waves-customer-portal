@@ -298,8 +298,7 @@ function LawnAssessmentCompletionBlock({
   // ({ analyze, confirm, openPhotoPicker }) lets the sheet's bottom button run
   // the same step as the in-flow button, with the same disabled rules. The full
   // completion form passes neither and is unchanged.
-  compact = false,
-  photosOptional, // a one-time lawn service (owner 2026-12-24)
+  compact = false, photosOptional, // photosOptional: a one-time lawn service (owner 2026-12-24)
   onProgress,
   // The lawn sheet's treatment guide (GATE_LAWN_TREATMENT_GUIDE): one soft prompt for a close-up of
   // the blades and crown when the photos include a problem area. Off everywhere else.

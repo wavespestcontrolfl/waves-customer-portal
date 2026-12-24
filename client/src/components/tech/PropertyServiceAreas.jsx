@@ -153,8 +153,7 @@ export default function PropertyServiceAreas({ serviceId, serviceLine, customerI
   const effectiveVisitArea = visitArea ?? (savedArea?.reviewedAt ? savedArea.sqft : '');
   // A lawn visit treats the whole lawn, so it never asks for the area treated (owner 2026-12-24). The card returns only
   // when no lawn area is known, or when an older draft carries a typed area (so it can be cleared).
-  const isLawnVisit = serviceLine === 'lawn';
-  const wholeLawnKnown = isLawnVisit && Number(knownLawnArea(savedArea)) > 0;
+  const wholeLawnKnown = serviceLine === 'lawn' && Number(knownLawnArea(savedArea)) > 0;
   if (wholeLawnKnown && visitArea == null) return null;
   // The lookup estimates beds and lawn only; a service panel offers it only when its own visible area is the one missing.
   const canEstimate = (activeKey ? [activeKey] : ['beds', 'lawn']).some(key => (key === 'beds' || key === 'lawn') && !data.areas[key]);
@@ -168,7 +167,7 @@ export default function PropertyServiceAreas({ serviceId, serviceLine, customerI
           {data.areas[key] && <p className="text-ink-secondary mt-1">{SOURCES[data.areas[key].source]} · {data.areas[key].reviewedAt ? 'Reviewed' : 'Not reviewed'}</p>}
         </div>)}
       </div>
-      {activeKey && (isLawnVisit ? visitArea != null : onVisitAreaChange) && <div className="mt-4 pt-3 border-t border-zinc-200">
+      {activeKey && (serviceLine === 'lawn' ? visitArea != null : onVisitAreaChange) && <div className="mt-4 pt-3 border-t border-zinc-200">
         <label className="block">Area treated today (sq ft)
           <Input className="mt-1 min-h-11 text-16" type="number" min="0" max="1000000" step="1" inputMode="numeric"
             value={effectiveVisitArea} disabled={disabled} onChange={event => onVisitAreaChange(event.target.value)} />
