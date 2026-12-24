@@ -72,6 +72,7 @@ const COVERED = {
   create_invoice: /^(It is not linked|Creates? a draft invoice|Line: |Subtotal |Due: |No card is charged|The Invoices page)/i,
   send_invoice: /^(Invoice |No |Not |Amount due: |Line \d|All \d+ invoice lines)/,
   schedule_sms: /^(It stays in|Queued for)/,
+  complete_visit: /^Completes |\. Comes out of stock$/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
 const LIVE = ['en_route', 'on_site'];
@@ -182,6 +183,17 @@ const WORDS = {
       rows: [{ label: 'Stays', value: who(preview.winner_name, preview.winner_phone) }, { label: 'Goes away', value: who(preview.loser_name, preview.loser_phone) }],
       warnings: ['One of the two records goes away.'],
       button: 'Merge records', done: 'The two records are one now.', not_done: 'Not merged.', says: [],
+    };
+  },
+  complete_visit({ preview, contract }) {
+    if (preview.preview !== true || !Array.isArray(preview.products)) return null;
+    return {
+      title: `Complete ${whose(preview.customer_name)} ${visitName(preview.service)}?`,
+      // Every product: never cut to a readable length.
+      rows: preview.products.map((product) => ({ label: product.name, value: `${product.amount}, ${product.method}` })),
+      quote: preview.report,
+      lines: ['The customer reads this report.', ...contract.effects.filter((e) => e.kind === 'comms' && !CONTACTED.test(e.label) && !e.label.startsWith('Report the customer reads')).map((e) => e.label)],
+      button: 'Complete visit', done: 'The visit is completed.', not_done: 'Not completed.', says: ['contact'],
     };
   },
   charge_saved_card({ preview }) {
