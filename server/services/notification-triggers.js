@@ -1671,7 +1671,7 @@ const TRIGGER_REGISTRY = {
     build: (p) => ({
       title: String(p.headline || 'Visits are still open'),
       body: ['Tap to close out.', ...(Array.isArray(p.lines) ? p.lines : []).map(String)].join('\n'),
-      link: '/tech',
+      link: require('./field-links').NOTICES_URL,
     }),
   },
 };
