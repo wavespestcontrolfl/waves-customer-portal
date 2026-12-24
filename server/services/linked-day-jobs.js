@@ -10,7 +10,8 @@
  *    job's planned end and the next one's start, keeps them apart. Arrival time leads and route_order breaks a tie, as in
  *    first-stop-run.js, because route_order is often missing on part of a day. When the order cannot be told, they stay apart.
  *  - There is one linked set per customer and day: the longest back-to-back run (the earliest when two are as long).
- *  - The office's Link or Unlink (linked_day_choices) beats that, for the day it was given on. It saves an answer for
+ *  - The office's Link or Unlink (linked_day_choices) beats that, on the day it was given for (a job
+ *    that leaves that day and comes back to it has it again). It saves an answer for
  *    every job that day, so a move or a later Link never brings back a job the office had left out.
  *  - `ownInvoice` jobs never join: they bill the way they do today.
  */
