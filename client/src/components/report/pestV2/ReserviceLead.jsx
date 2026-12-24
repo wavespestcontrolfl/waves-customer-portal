@@ -16,7 +16,6 @@ export function reserviceLeadView(data, mode) {
     .map((item) => ({
       label: textOf(item?.label),
       words: textOf(item?.words),
-      chip: textOf(item?.chip),
       line: textOf(item?.line),
       why: textOf(item?.why?.text) ? { title: textOf(item.why.title), text: textOf(item.why.text) } : null,
     }))
@@ -26,6 +25,9 @@ export function reserviceLeadView(data, mode) {
     headline: textOf(report.headline) || 'we came back and took care of it',
     items,
     expectation: textOf(report.expectation),
+    steps: (Array.isArray(report.expectationSteps) ? report.expectationSteps : [])
+      .map((step) => ({ when: textOf(step?.when), text: textOf(step?.text) }))
+      .filter((step) => step.when && step.text),
     topic: data.reserviceEligible === true ? textOf(report.stillSeeing) : '',
     billingLine: textOf(data.reserviceReport?.billingLine),
   };
@@ -34,19 +36,30 @@ export function reserviceLeadView(data, mode) {
 function AskCard({ item }) {
   return (
     <section data-glass="card" className="sr-section reservice-lead-card">
-      <div className="reservice-lead-top">
-        <div data-gt="eyebrow" className="reservice-row-label">{item.label}</div>
-        <span data-glass="chip" className="reservice-chip">{item.chip}</span>
-      </div>
+      <div data-gt="eyebrow" className="reservice-row-label">{item.label}</div>
       {item.words && <h2 className="reservice-lead-words">{item.words}</h2>}
       <p className="reservice-lead-line">{item.line}</p>
       {item.why && (
         <div data-glass="soft" className="reservice-row reservice-lead-why">
           <h3 data-gt="h3x">{item.why.title}</h3>
-          <p>{item.why.text}</p>
+          {item.why.text.split('\n').filter(Boolean).map((line) => <p key={line}>{line}</p>)}
         </div>
       )}
     </section>
+  );
+}
+
+function Expectation({ view }) {
+  if (!view.steps.length) return view.expectation ? <p className="reservice-lead-line">{view.expectation}</p> : null;
+  return (
+    <dl className="reservice-lead-steps">
+      {view.steps.map((step) => (
+        <div key={step.when}>
+          <dt>{step.when}</dt>
+          <dd>{step.text}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -88,10 +101,10 @@ export default function ReserviceLead({ data, view, firstName, serviceLabel, dat
       <div id="reservice-asks" data-section="reservice-asks">
         {view.items.map((item, index) => <AskCard key={`${item.label}-${index}`} item={item} />)}
       </div>
-      {(view.expectation || view.topic) && (
+      {(view.steps.length > 0 || view.expectation || view.topic) && (
         <section data-glass="card" className="sr-section reservice-lead-card">
           <h2>What to expect</h2>
-          {view.expectation && <p className="reservice-lead-line">{view.expectation}</p>}
+          <Expectation view={view} />
           {view.topic && (
             <a data-glass-accent="" className="reservice-lead-cta" href="/?tab=schedule" style={actionButtonStyle('primary')}>
               {`Still seeing ${view.topic}? Tell us`}
@@ -110,6 +123,7 @@ export default function ReserviceLead({ data, view, firstName, serviceLabel, dat
           {slots.poison}
         </details>
       </section>
+      {slots.tools}
     </>
   );
 }

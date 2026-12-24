@@ -4485,7 +4485,7 @@ function ReserviceReadyLine({ context, mode, token }) {
 }
 
 // The re-service lead when the payload carries its items; otherwise `children`, the standard pest layout.
-function ReserviceLeadReport({ data, mode, token, children }) {
+function ReserviceLeadReport({ data, mode, token, tools, children }) {
   const view = reserviceLeadView(data, mode);
   if (!view) return children;
   return (
@@ -4497,8 +4497,19 @@ function ReserviceLeadReport({ data, mode, token, children }) {
         upcoming: <PlanSummaryCard data={{ ...data, planSummary: null }} mode={mode} />,
         review: <ReviewRequestCard data={data} token={token} mode={mode} placement="top" />,
         poison: <PoisonControlNote data={data} listsProducts showApplicator />,
+        tools,
       }}
     />
+  );
+}
+
+// Download PDF / Share / Print / Portal Login, then Ask Waves. The lawn layout prints Ask Waves in its own section.
+function ReportTools({ data, mode, token, pdfUrl, onShare, lawnLayoutOn }) {
+  return (
+    <>
+      {mode === 'live' && !data.internalOnly && <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={onShare} fileName={reportPdfDownloadName(data)} compactToolbar={lawnLayoutOn} />}
+      {!lawnLayoutOn && <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />}
+    </>
   );
 }
 
@@ -4806,6 +4817,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
       />
     </div>
   );
+  const reportTools = <ReportTools data={data} mode={mode} token={token} pdfUrl={pdfUrl} onShare={share} lawnLayoutOn={lawnLayoutOn} />;
   return (
     <div className={`service-report-v1${sharedTemplate ? ' customer-report-template' : ''}`} style={SERVICE_REPORT_V1_CSS_VARS}>
       {/* Page-local .sr-top bar removed — the WavesShell top bar (App.jsx
@@ -4817,19 +4829,19 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {/* RULE (owner 2026-07-30, supersedes the 07-28 audit placement):
             the report tools — Download PDF / Share / Print / Portal Login —
             render at the TOP of EVERY service report, above the Waves AI
-            bar. */}
-        {mode === 'live' && !data.internalOnly && <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={share} fileName={reportPdfDownloadName(data)} compactToolbar={lawnLayoutOn} />}
+            bar. Exception: a re-service lead report puts the answer first
+            and prints both at the end (owner 2026-12-24). */}
+        {!reserviceLeadView(data, mode) && reportTools}
 
         {/* Ask Waves floats with the customer: sticky under the shell header for
             the whole scroll (owner ask 2026-07-09). Live only — the pdf/static
             document keeps the legacy section below instead. */}
         {/* The lawn layout prints Ask Waves in the page (its "ask" section) instead. */}
-        {!lawnLayoutOn && <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />}
 
         <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
         <PendingAgreementBanner data={data} token={token} mode={mode} />
         {/* GATE_LAWN_REPORT_LAYOUT: LawnLayoutBody prints phone-order sections on live lawn reports; otherwise children render unchanged. */}
-        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<ReserviceLeadReport data={data} mode={mode} token={token}><PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} /></ReserviceLeadReport>}>
+        <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<ReserviceLeadReport data={data} mode={mode} token={token} tools={reportTools}><PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} /></ReserviceLeadReport>}>
         <LawnLayoutSwitch
           data={data}
           mode={mode}
