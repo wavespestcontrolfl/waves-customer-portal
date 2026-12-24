@@ -437,7 +437,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(confirm).not.toHaveBeenCalled();
-    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }), { savedForLater: true });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -467,7 +467,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(confirm).toHaveBeenCalledWith('Discard unsaved report edits?');
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }), { savedForLater: true });
   });
 
   it('preserves a photo selected while an earlier upload is in flight', async () => {
@@ -949,6 +949,54 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     await waitFor(() => expect(screen.getByTestId('sign-pad').dataset).toMatchObject({ signer: 'Adam Benetti', idcard: 'JE362022' }));
   });
 
+  describe('a report saved for later', () => {
+    const saved = {
+      id: 'p-1', project_type: 'wdo_inspection', status: 'draft', project_date: '2026-07-15T00:00:00.000Z',
+      findings: { wdo_finding: 'No visible signs of WDO observed', inspection_scope: 'Garage and attic', inspection_fee: '210' },
+    };
+
+    it('opens filled in on the same form and is updated, never saved twice', async () => {
+      detailPayload = saved;
+      const onCreated = vi.fn();
+      const onClose = vi.fn();
+      renderWdoSheet({ resumeProjectId: 'p-1', onCreated, onClose });
+      await waitFor(() => expect(field('inspection_scope')?.value).toBe('Garage and attic'));
+      expect(field('inspection_fee').value).toBe('210');
+      expect(dateInput().value).toBe('2026-07-15');
+      fireEvent.click(screen.getByRole('button', { name: 'Save for later' }));
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      const writes = fetch.mock.calls.filter(([, opts]) => opts?.method).map(([url, opts]) => `${opts.method} ${String(url).replace(/^.*(?=\/admin)/, '')}`);
+      expect(writes).toEqual(['PUT /admin/projects/p-1']);
+      expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }), { savedForLater: true });
+    });
+
+    it('says when it did not load, saves nothing over it, and loads on Retry', async () => {
+      const baseFetch = fetch;
+      let fail = true;
+      detailPayload = saved;
+      vi.stubGlobal('fetch', vi.fn((url, opts) => (fail && String(url).endsWith('/admin/projects/p-1')
+        ? Promise.resolve({ ok: false, json: async () => ({}) }) : baseFetch(url, opts))));
+      renderWdoSheet({ resumeProjectId: 'p-1' });
+      await screen.findByText('Could not load the saved report.');
+      expect(screen.getByRole('button', { name: 'Save for later' }).disabled).toBe(true);
+      expect(field('wdo_finding')).toBeNull();
+      fail = false;
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+      await waitFor(() => expect(field('inspection_scope')?.value).toBe('Garage and attic'));
+    });
+
+    it.each([{ status: 'sent' }, { sent_at: '2026-07-16' }, { report_hold_status: 'held' }, { delivery_status: 'sending' }])(
+      'goes to the report editor once anything went out (%o)', async (change) => {
+        detailPayload = { ...saved, ...change };
+        const onCreated = vi.fn();
+        renderWdoSheet({ resumeProjectId: 'p-1', onCreated });
+        // No outcome: the page behind opens the report editor.
+        await waitFor(() => expect(onCreated.mock.calls).toEqual([[detailPayload]]));
+        expect(field('wdo_finding')).toBeNull();
+      },
+    );
+  });
+
   it('closing from the sign step still reports the created project', async () => {
     const onCreated = vi.fn();
     const onClose = vi.fn();
@@ -956,7 +1004,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
-    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }), { savedForLater: true });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -968,7 +1016,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     // The overlay only closes on a DIRECT scrim click (target === currentTarget).
     fireEvent.click(scrim());
 
-    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }), { savedForLater: true });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

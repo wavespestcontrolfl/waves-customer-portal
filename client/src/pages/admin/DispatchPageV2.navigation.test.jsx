@@ -390,6 +390,26 @@ async function openSavedReport(loadTypes = () => ({ types: {} })) {
   return screen.findByText('Existing report created-project');
 }
 
+it('opens a WDO saved for later on its own form again, and in the report editor once it was sent', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  const service = { id: 'wdo-service', customerName: 'WDO customer', status: 'confirmed', scheduledDate: '2026-09-12', completionProfile: { projectBacked: true, projectType: 'wdo_inspection' }, linkedProject: { id: 'saved-wdo', status: 'draft' } };
+  vi.mocked(adminFetch).mockResolvedValue({ services: [service], technicians: [], products: [], types: {} });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  const openVisit = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Open mobile WDO customer' }));
+    await screen.findByRole('dialog', { name: 'Project report fixture' });
+  };
+  await openVisit();
+  expect(projectModalState.props.resumeProjectId).toBe('saved-wdo');
+  act(() => { projectModalState.props.onCreated(service.linkedProject, { savedForLater: true }); projectModalState.props.onClose(); });
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Project report fixture' })).not.toBeInTheDocument());
+  expect(screen.queryByText('Existing report saved-wdo')).not.toBeInTheDocument();
+
+  await openVisit();
+  act(() => { projectModalState.props.onCreated({ id: 'saved-wdo', status: 'sent' }); projectModalState.props.onClose(); });
+  expect(await screen.findByText('Existing report saved-wdo')).toBeInTheDocument();
+});
+
 it('carries a newly saved project through Details before completion is reopened', async () => {
   expect(await openSavedReport()).toBeInTheDocument();
 });

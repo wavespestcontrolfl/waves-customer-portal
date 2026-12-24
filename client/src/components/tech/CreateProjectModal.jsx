@@ -12,6 +12,8 @@ import { HOLD_UNKNOWN_MESSAGE } from '../admin/CollectionHoldNotice';
 import WdoIntelligenceBar from './WdoIntelligenceBar';
 import ProjectSignStep, { heldInvoiceOffered, signStepActions } from './ProjectSignStep';
 import WdoSignaturePad from './WdoSignaturePad';
+import { OFFICIAL_FORMS, PRE_TREATMENT_CERTIFICATE_TYPE, WDO_PROJECT_TYPE } from '../../lib/officialForms';
+import useSavedReport from '../../hooks/useSavedReport';
 import { fdacsFormUrl, saveReportFields, saveWdoSignature, uploadPhotos } from '../../lib/projectReportSave';
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from '../../lib/wdoProfileToFindings';
 import { invoiceDeliveryNote, isDeliveryEmailUncertain, sendMayHaveGoneOut } from '../../lib/projectAutoClose';
@@ -35,8 +37,8 @@ import {
   isCardExpired,
 } from '../../hooks/useCustomerCards';
 
-const WDO_PROJECT_TYPE = 'wdo_inspection';
-const PRE_TREATMENT_CERTIFICATE_TYPE = 'pre_treatment_termite_certificate';
+// Tells the page behind this form to stay where it is: tapping the visit again opens the saved form here.
+const SAVED_FOR_LATER = { savedForLater: true };
 const BANK_PAYMENT_METHOD_TYPES = new Set(['ach', 'us_bank_account', 'bank', 'bank_account']);
 // project_photos.caption is varchar(200) — a longer description (typed or
 // seeded by the prior-treatment extractor) fails the INSERT after the image
@@ -302,6 +304,23 @@ function assertDelivered(sent, documentLabel, withInvoice = false) {
   throw new Error(`${noun} not delivered. Please retry.`);
 }
 
+// In the order fieldsSnapshot writes them, so an untouched report is not called unsaved.
+function savedReportFields(project) {
+  const findings = typeof project.findings === 'string' ? JSON.parse(project.findings) : project.findings;
+  return {
+    projectDate: dateInputValueFrom(project.project_date),
+    title: project.title || '',
+    findings: findings || {},
+    recommendations: project.recommendations || '',
+  };
+}
+
+function SavedReportNotice({ status, photos, retry }) {
+  if (status === 'failed') return <ActionFeedback error onRetry={retry}>Could not load the saved report.</ActionFeedback>;
+  if (status === 'loading') return <ActionFeedback>Loading the saved report…</ActionFeedback>;
+  return photos > 0 && <p className="m-0">{photos} photo{photos === 1 ? '' : 's'} already saved with this report.</p>;
+}
+
 // The licensee signing is the person on this phone; the server withholds an expired license number.
 function signerFrom({ applicators, sessionTechnicianId }) {
   const technician = applicators?.find(({ id }) => id === sessionTechnicianId);
@@ -395,6 +414,7 @@ function mergeSuggestionsIntoFindings(current, suggestions, overwrite = false) {
 export default function CreateProjectModal({
   onClose, onCreated, onPendingPhotosChange,
   defaultCustomerId, defaultScheduledServiceId,
+  resumeProjectId = null, // an official form saved for later: it opens here again
   defaultCustomerLabel,
   defaultProjectDate,
   // The linked visit's NET price (estimated_price = final price after line
@@ -526,9 +546,12 @@ export default function CreateProjectModal({
   const [completionBusy, setCompletionBusy] = useState(false);
   const [completionAction, setCompletionAction] = useState(null);
 
+  // What the page behind is told about a saved report that was not finished here.
+  const savedOutcome = OFFICIAL_FORMS.includes(projectType) ? SAVED_FOR_LATER : undefined;
+
   async function requestClose() {
     if (hasUnsavedEdits && !(await confirm('Discard unsaved report edits?', { confirmLabel: 'Discard' }))) return;
-    if (createdProject && onCreated) onCreated(createdProject);
+    if (createdProject && onCreated) onCreated(createdProject, savedOutcome);
     onClose?.();
   }
 
@@ -759,6 +782,22 @@ export default function CreateProjectModal({
     setShowDraftPrompt(false);
   }
 
+  const savedReport = useSavedReport(resumeProjectId, {
+    onDraft: (project) => {
+      const saved = savedReportFields(project);
+      setFindings(saved.findings);
+      setProjectDate(saved.projectDate);
+      setTitle(saved.title);
+      setRecommendations(saved.recommendations);
+      setWdoPropertyProfile(project.property_profile || null);
+      setWdoHistory(project.wdo_history || null);
+      setSavedFields(JSON.stringify(saved));
+      setCreatedProject(project);
+    },
+    // It went out since the list loaded: the page behind opens it in the report editor.
+    onSent: (project) => { onCreated?.(project); onClose?.(); },
+  });
+
   const loadTypes = useCallback(async () => {
     setTypesFailed(false);
     try {
@@ -817,7 +856,8 @@ export default function CreateProjectModal({
     return () => { active = false; clearTimeout(t); };
   }, [serviceSearch]);
 
-  const typeCfg = typesRegistry && projectType ? typesRegistry[projectType] : null;
+  // The fields wait for a saved report: the fills below only ever write blanks, and must not run ahead of it.
+  const typeCfg = savedReport.status === 'ready' && typesRegistry && projectType ? typesRegistry[projectType] : null;
   const addressFieldKey = getProjectAddressFieldKey(typeCfg?.findingsFields);
   const typeFieldKeys = useMemo(
     () => new Set((typeCfg?.findingsFields || []).map((f) => f.key)),
@@ -1649,7 +1689,7 @@ export default function CreateProjectModal({
   const handleSave = () => runSave(async () => {
     const project = await persistReport();
     if (!project) return;
-    onCreated?.(project);
+    onCreated?.(project, savedOutcome);
     onClose?.();
   });
 
@@ -2008,7 +2048,7 @@ export default function CreateProjectModal({
       if (options?.completed) {
         onCreated(project, { completed: true, invoice: options.invoice || null });
       } else {
-        onCreated(project);
+        onCreated(project, savedOutcome);
       }
     }
     onClose?.();
@@ -2034,7 +2074,7 @@ export default function CreateProjectModal({
 
   const heading = isSheet ? 'Complete Service Report' : 'Create Project Report';
   const readingPhoto = treatmentExtract.status === 'working';
-  const cannotSave = saving || dictationPending || readingPhoto || !projectType || !customerId;
+  const cannotSave = saving || savedReport.status !== 'ready' || dictationPending || readingPhoto || !projectType || !customerId;
   const sendActions = { card: chargeCardAndFinish, hold: sendHeldInvoiceAndFinish, invoice: () => sendInvoiceAndFinish(), report: sendReportAndFinish };
 
   return (
@@ -2051,7 +2091,8 @@ export default function CreateProjectModal({
         <SheetBody onInput={() => { userDirtyRef.current = true; }}>
           {/* Locked from the first tap, so what is signed, saved and sent is what the form shows. */}
           <fieldset disabled={saving || Boolean(signStep)} className="m-0 grid min-w-0 grid-cols-1 content-start gap-4 border-0 p-0 disabled:pointer-events-none">
-          {showDraftPrompt && !createdProject && (
+          <SavedReportNotice {...savedReport} />
+          {showDraftPrompt && !createdProject && !resumeProjectId && (
             <div className="grid gap-3 rounded-[14px] border border-solid border-zinc-200 p-3">
               <h3 className="m-0 text-16 font-semibold">Restore saved draft?</h3>
               <p className="m-0 text-ink-secondary">
