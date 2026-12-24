@@ -26,15 +26,18 @@ const TECHS = [
   { id: 't1', name: 'Synthetic tech', employment_status: 'active' },
   { id: 't9', name: 'Prospective placeholder', employment_status: 'prospective' },
 ];
+const TRUCK_2 = { ...TRUCK, id: 'v2', name: 'Synthetic pickup', asset_tag: 'VEH-002' };
 let puts;
+let trucks;
 
 function installFetch() {
   puts = [];
+  trucks = [TRUCK];
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     const u = String(url);
     if (u.includes('/admin/timetracking/technicians')) return ok({ technicians: TECHS });
     if (u.includes('/equipment/equipment/e1') && options.method === 'PUT') { puts.push(JSON.parse(options.body)); return ok({ equipment: TOOL }); }
-    if (u.includes('/equipment/equipment')) return ok({ equipment: [TRUCK, TOOL, LOOSE, DEAD_TRUCK] });
+    if (u.includes('/equipment/equipment')) return ok({ equipment: [...trucks, TOOL, LOOSE, DEAD_TRUCK] });
     return ok({});
   }));
 }
@@ -77,6 +80,7 @@ describe('assets custody', () => {
   });
 
   it('filters one truck or the rows on no truck', async () => {
+    trucks.push(TRUCK_2);
     mountAssets();
     await screen.findByText(TOOL.name);
     const filter = screen.getByLabelText('Truck');
@@ -90,12 +94,12 @@ describe('assets custody', () => {
     expect(screen.queryByText(LOOSE.name)).not.toBeInTheDocument();
   });
 
-  it('the dialog offers trucks and active holders and saves the custody fields', async () => {
+  it('the form offers trucks and active holders and saves the custody fields', async () => {
     mountAssets();
     await screen.findByText(TOOL.name);
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('/admin/timetracking/technicians'))).toBe(true));
     fireEvent.click(within(cardOf(TOOL.name)).getByRole('button', { name: 'Edit' }));
-    const dialog = within(await screen.findByRole('dialog'));
+    const dialog = within(await screen.findByRole('group', { name: /^Synthetic/ }));
     const truck = dialog.getByLabelText('Truck');
     expect(truck).toHaveValue('v1');
     expect(within(truck).getByRole('option', { name: 'Not on a truck' })).toBeInTheDocument();
@@ -123,7 +127,7 @@ describe('assets custody', () => {
     mountAssets();
     await screen.findByText(TOOL.name);
     fireEvent.click(within(cardOf(TOOL.name)).getByRole('button', { name: 'Edit' }));
-    const dialog = within(await screen.findByRole('dialog'));
+    const dialog = within(await screen.findByRole('group', { name: /^Synthetic/ }));
     expect(dialog.getByLabelText('Truck')).toHaveValue('v1');
     fireEvent.change(dialog.getByLabelText('Category'), { target: { value: 'vehicle' } });
     expect(dialog.queryByLabelText('Truck')).not.toBeInTheDocument();
@@ -136,7 +140,7 @@ describe('assets custody', () => {
     mountAssets();
     await screen.findByText(TRUCK.name);
     fireEvent.click(within(cardOf(TRUCK.name)).getByRole('button', { name: 'Edit' }));
-    const dialog = within(await screen.findByRole('dialog'));
+    const dialog = within(await screen.findByRole('group', { name: /^Synthetic/ }));
     expect(dialog.queryByLabelText('Truck')).not.toBeInTheDocument();
     expect(within(dialog.getByLabelText('Category')).getByRole('option', { name: 'tool' })).toBeInTheDocument();
     expect(within(dialog.getByLabelText('Category')).getByRole('option', { name: 'safety' })).toBeInTheDocument();
@@ -162,7 +166,7 @@ describe('kit key', () => {
     mountAssets();
     await screen.findByText(TOOL.name);
     fireEvent.click(within(cardOf(TOOL.name)).getByRole('button', { name: 'Edit' }));
-    const dialog = within(await screen.findByRole('dialog'));
+    const dialog = within(await screen.findByRole('group', { name: /^Synthetic/ }));
     const key = dialog.getByLabelText('Kit key');
     expect(key).toHaveAttribute('list', 'equipment-kit-keys');
     await waitFor(() => expect(document.querySelector('#equipment-kit-keys option[value="moisture_meter"]')).not.toBeNull());
@@ -181,7 +185,7 @@ describe('kit key', () => {
     mountAssets();
     await screen.findByText(TOOL.name);
     fireEvent.click(within(cardOf(TOOL.name)).getByRole('button', { name: 'Edit' }));
-    const dialog = within(await screen.findByRole('dialog'));
+    const dialog = within(await screen.findByRole('group', { name: /^Synthetic/ }));
     expect(dialog.getByLabelText('Asset tag')).toBeInTheDocument();
     expect(dialog.queryByLabelText('Kit key')).not.toBeInTheDocument();
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
@@ -198,7 +202,7 @@ describe('kit key', () => {
     mountAssets();
     await screen.findByText(TRUCK.name);
     fireEvent.click(within(cardOf(TRUCK.name)).getByRole('button', { name: 'Edit' }));
-    const dialog = within(await screen.findByRole('dialog'));
+    const dialog = within(await screen.findByRole('group', { name: /^Synthetic/ }));
     expect(dialog.queryByLabelText('Kit key')).not.toBeInTheDocument();
   });
 });
