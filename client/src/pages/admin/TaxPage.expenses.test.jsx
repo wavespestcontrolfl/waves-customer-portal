@@ -57,3 +57,21 @@ it('keeps the loaded rows and the button when the next page fails', async () => 
   expect(screen.getByText('50 of 120 shown')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Show 50 more' })).toBeEnabled();
 });
+
+it('an expense form opened the next morning starts on the new day, and one already started keeps its date', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-23T18:00:00Z') });
+  try {
+    mount();
+    const toggle = await screen.findByRole('button', { name: '+ Add expense' });
+    vi.setSystemTime(new Date('2026-12-24T18:00:00Z'));
+    fireEvent.click(toggle);
+    expect(screen.getByLabelText('Date *')).toHaveValue('2026-12-24');
+    fireEvent.change(screen.getByLabelText('Date *'), { target: { value: '2026-12-01' } });
+    fireEvent.change(screen.getByLabelText('Description *'), { target: { value: 'Sample hose' } });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(screen.getByLabelText('Date *')).toHaveValue('2026-12-01');
+  } finally {
+    vi.useRealTimers();
+  }
+});

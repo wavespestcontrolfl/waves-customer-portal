@@ -100,6 +100,7 @@ These promotions cover presentation and component structure only. Existing data,
 - **Caption:** `text-ui-caption`, 14px / 1.55 / 400. Compact density does not reduce the readable-text floor.
 - **Form label:** `Field` / `ui-label`, 14px / 1.55 / 500; input, select, and textarea text is 16px.
 - **Buttons, table headers, overlines, and status chips:** sentence case, 14px / 500, normal tracking. Do not apply uppercase utilities and reverse them with page CSS.
+- **Dates of new records:** a date for something that has usually just happened starts on today, Eastern (`etDateString()`), reset each time the form opens (owner 2026-12-24, [decision](decisions/2026-12-24-dates-start-on-today.md)). Leave blank a date where blank means "not yet", a future date, an expiration, a birthday, proof of a signed permission, and any date on a saved record.
 - **Numbers:** use tabular numerals (`u-nums`) for money, counts, dates, durations, and table metrics.
 - Do not introduce a page-specific font stack. Code, IDs, and numeric values remain Roboto on the admin surface so the shell does not visibly switch families.
 
