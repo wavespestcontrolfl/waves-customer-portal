@@ -21,6 +21,9 @@ const UNIT_WORDS_RE = /\b(?:fl\.?\s*oz|fluid\s+ounces?|ounces?|oz|gal(?:lon)?s?|
 const UNIT_STEMS = [[/^(?:fl|oz|ounce)/, 'oz'], [/^gal/, 'gal'], [/^q/, 'qt'], [/^p(?:t|int)/, 'pt'], [/^(?:lb|pound)/, 'lb'], [/^g/, 'g'], [/^kg/, 'kg'], [/^ml/, 'ml'], [/^l/, 'l'], [/^each/, 'each'], [/^container/, 'container']];
 const CONTAINERS_RE = /\b(?:bags?|jugs?|bottles?|tubes?|boxes|box|cans?|containers?|cases?|pails?|buckets?|packs?)\b/;
 
+// A number with its unit: "40 ounces", "2 jugs".
+const AMOUNT_RE = /\b\d+(?:\.\d+)?\s*(?:fl\.?\s*oz|ounces?|oz|gal(?:lon)?s?|quarts?|qts?|pints?|pts?|pounds?|lbs?|grams?|gm?|kg|ml|liters?|l|bags?|jugs?|bottles?|tubes?|boxes|box|cans?|containers?|each)\b/gi;
+
 const lower = (text) => String(text || '').toLowerCase();
 
 /** The strengths ("7.9", "20") and formulation codes ("wdg") in a name or in speech. A fertilizer's analysis is not one. */
@@ -33,7 +36,7 @@ function strengthsIn(text) {
 function valueOf(token) {
   const fraction = /^(\d+)\/(\d+)$/.exec(token);
   if (fraction) return Number(fraction[1]) / Number(fraction[2]);
-  return /^\d/.test(token) ? Number(token.replace(/,/g, '')) : VALUES.get(token);
+  return /^[\d.]/.test(token) ? Number(token.replace(/,/g, '')) : VALUES.get(token);
 }
 
 // "a jug and a half" 1 + 0.5, "forty two" 40 + 2, "two hundred" 2 x 100, "three quarters" 3 x 0.25.
@@ -42,9 +45,15 @@ function together(first, second) {
   return [sums && first + second, MULTIPLIERS.has(second) && first * second].filter((value) => value !== false);
 }
 
-/** Every amount the words could mean. */
-function amountsSaid(text) {
-  const tokens = lower(text).replace(ANALYSIS_RE, ' ').replace(/\ba\s+(?=half|quarter)/g, '').match(/\d+\/\d+|\d[\d,]*(?:\.\d+)?|[½¼¾]|[a-z]+/g) || [];
+/** The words without the strengths in them ("7.9 F", "20%", and any bare number that is the product's own strength). An amount with its unit stays. */
+function withoutStrengths(text, own) {
+  const amountOrStrength = new RegExp(`(${AMOUNT_RE.source})|${STRENGTH_RE.source}`, 'g');
+  return lower(text).replace(amountOrStrength, (all, amount, number, code, decimal) => (amount || (decimal && !own.has(String(Number(decimal)))) ? all : ' '));
+}
+
+/** Every amount the words could mean. `own` = the strengths in the product's names, which are never amounts. */
+function amountsSaid(text, own = new Set()) {
+  const tokens = withoutStrengths(lower(text).replace(ANALYSIS_RE, ' '), own).replace(/\ba\s+(?=half|quarter)/g, '').match(/\d+\/\d+|\d[\d,]*(?:\.\d+)?|\.\d+|[½¼¾]|[a-z]+/g) || [];
   const values = tokens.map(valueOf).filter((value) => Number.isFinite(value));
   const all = new Set(values);
   let ending = [];
@@ -63,4 +72,4 @@ function unitsSaid(text) {
   return new Set([...(words.match(UNIT_WORDS_RE) || []).map(unitStem), ...(CONTAINERS_RE.test(words) ? ['container'] : [])]);
 }
 
-module.exports = { amountsSaid, strengthsIn, unitsSaid, unitStem };
+module.exports = { AMOUNT_RE, ANALYSIS_RE, amountsSaid, strengthsIn, unitsSaid, unitStem };

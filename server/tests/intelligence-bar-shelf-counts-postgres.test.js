@@ -77,7 +77,7 @@ jest.setTimeout(60000);
     );
     expect(card.lines.map((line) => line.product)).toEqual(['Zorvex 7.9 F']);
     expect(card.needs_answer.map((row) => row.ask)).toEqual([
-      'Which one?', expect.stringMatching(/^3 of what\? .*counted in lb/), expect.stringMatching(/How much is that in g\?/),
+      'Which one?', expect.stringMatching(/^3 of what\? .*counted in lb/), expect.stringMatching(/^2 of what\?/),
       expect.stringMatching(/weight or fluid ounces/), expect.stringMatching(/No product on file/),
     ]);
     expect(card.needs_answer[0].choices.map((choice) => choice.name).sort()).toEqual(['Quillrite TL', 'Quillrite WDG']);
@@ -108,8 +108,41 @@ jest.setTimeout(60000);
       { said: 'quillrite wdg, 3 bags', amount: 3, unit: 'lb' }, { said: 'trundle, two tubes', amount: 2, unit: 'container' },
     );
     expect(card.needs_answer.map((row) => row.ask)).toEqual([
-      expect.stringMatching(/strength or type/), "Those words don't say 40 lb. How much is there?", "Those words don't say 3 lb. How much is there?", expect.stringMatching(/isn't clear on file/),
+      expect.stringMatching(/do not match one product/), "Those words don't say 40 lb. How much is there?", "Those words don't say 3 lb. How much is there?", expect.stringMatching(/isn't clear on file/),
     ]);
+  });
+
+  test('a strength is never the amount, a number with no unit is asked about, and an empty shelf needs no unit', async () => {
+    const card = await preview(
+      { said: 'zorvex 7.9 F, 2 jugs', amount: 7.9, unit: 'container' }, { said: 'fernbrook 3', amount: 3, unit: 'container' }, { said: 'none of the quillrite wdg left', amount: 0 },
+    );
+    expect(card.needs_answer.map((row) => row.ask)).toEqual([expect.stringMatching(/^Those words don't say 7\.9/), expect.stringMatching(/^3 of what\?/)]);
+    expect(card.lines).toEqual([expect.objectContaining({ product: 'Quillrite WDG', after: 0 })]);
+    expect((await preview({ said: 'zorvex 7.9 F, 2 jugs', amount: 2, unit: 'container' })).lines[0]).toMatchObject({ after: 192 });
+  });
+
+  test("another fertilizer's numbers, or words that hold two products, are asked about", async () => {
+    const card = await preview({ said: 'zorvex 20%, 20 ounces', amount: 20, unit: 'oz' }, { said: 'fernbrook 24-0-11 two bags', amount: 2, unit: 'container' }, { said: 'quillrite wdg two bags, zorvex 40 ounces', amount: 40, unit: 'oz' });
+    expect(card).toMatchObject({ code: 'needs_answer' });
+    expect(card.needs_answer.map((row) => row.ask)).toEqual(Array(3).fill(expect.stringMatching(/do not match one product/)));
+  });
+
+  test('a pick between two products needs his reply, and amounts given later cannot trade places', async () => {
+    const pick = { said: 'quillrite 2 lb', amount: 2, unit: 'lb', product_id: ids.quillWdg };
+    expect((await preview(pick)).needs_answer[0].ask).toBe('Which one?');
+    const heard = (card, ...turns) => {
+      jest.spyOn(require('../services/intelligence-bar/threads'), 'recentOperatorTurns').mockResolvedValue(turns.slice(1));
+      return tools.groundedInWords({ preview: card, prompt: turns[0], actorId: null, threadId: 't', threadSeq: 3 });
+    };
+    const picked = await preview({ ...pick, said_pick: 'the wdg' });
+    expect(await heard(picked, 'the wdg', 'quillrite 2 lb')).toEqual({});
+    expect(await heard(picked, 'quillrite 2 lb, not the wdg')).toMatchObject({ failed: true });
+    const later = (a, b) => preview({ said: 'zorvex', said_amount: a, amount: Number(/\d+/.exec(a)[0]), unit: 'oz' }, { said: 'fernbrook', said_amount: b, amount: Number(/\d+/.exec(b)[0]), unit: 'lb' });
+    expect(await heard(await later('zorvex 40 oz', 'fernbrook 10 lb'), 'zorvex 40 oz, fernbrook 10 lb', 'zorvex and fernbrook')).toEqual({});
+    expect(await heard(await later('40 oz', '10 lb'), '40 oz and 10 lb', 'zorvex and fernbrook')).toMatchObject({ failed: true });
+    const one = await preview({ said: 'zorvex', said_amount: '40 oz', amount: 40, unit: 'oz' });
+    expect(await heard(one, '40 oz', 'count the zorvex')).toEqual({});
+    expect(await heard(one, '40 oz of something else', 'count the zorvex')).toMatchObject({ failed: true });
   });
 
   test('a count at or below the low-stock level says so on the card', async () => {
@@ -119,8 +152,10 @@ jest.setTimeout(60000);
   });
 
   test.each([['a jug and a half', 1.5], ['forty two ounces', 42], ['three quarters of a gallon', 0.75], ['1 1/2 jugs', 1.5], ['two hundred fifty', 250],
-    ['8 pounds and a half', 8.5], ['1,200 lb', 1200], ['two dozen', 24], ['none left', 0]])('"%s" holds %s', (words, amount) => {
-    expect(require('../services/intelligence-bar/shelf-count-words').amountsSaid(words).has(amount)).toBe(true);
+    ['8 pounds and a half', 8.5], ['1,200 lb', 1200], ['two dozen', 24], ['none left', 0], ['.5 gallons', 0.5]])('"%s" holds %s', (words, amount) => {
+    const { amountsSaid } = require('../services/intelligence-bar/shelf-count-words');
+    expect(amountsSaid(words).has(amount)).toBe(true);
+    expect(amountsSaid('.5 gallons').has(5)).toBe(false);
   });
 
   test("a line whose words are not the operator's own makes no card", async () => {
