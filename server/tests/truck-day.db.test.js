@@ -163,6 +163,23 @@ postgres('truck day', () => {
     expect(await missing()).toEqual([]);
   });
 
+  test('a store is a stop only while an order bought there waits, never for one that ships, is received or was called off', async () => {
+    const tag = randomUUID(); // a store name is unique, and another suite may hold one like it
+    const stores = async () => (await truckDay({ technicianId: sam, conn: trx, now })).pickups.map((store) => store.name).filter((name) => name.endsWith(tag));
+    const ordered = async (vendor, status, evidence = {}) => {
+      const vendorId = await insert('vendors', { name: `${vendor} ${tag}`, website: 'store.example.com', active: true });
+      const productId = await insert('products_catalog', { name: `Synthetic ${randomUUID()}`, active: true, category: 'Synthetic', inventory_unit: 'oz' });
+      const requestId = await insert('product_restock_requests', { product_id: productId, status, source: 'admin_order_screen', requested_quantity: 1, unit: 'oz' });
+      await insert('vendor_orders', { restock_request_id: requestId, vendor_id: vendorId, adapter: 'synthetic', status: 'placed', placed_at: now, evidence: JSON.stringify(evidence) });
+    };
+    await ordered('Sticker Shop', 'ordered');
+    await ordered('Home Depot', 'received');
+    await ordered('Walmart', 'ordered', { revokedAt: now.toISOString() });
+    expect(await stores()).toEqual([]);
+    await ordered('SiteOne', 'ordered');
+    expect(await stores()).toEqual([`SiteOne ${tag}`]);
+  });
+
   test('gas shows only a recent, real reading, and a tracker failure leaves the page working', async () => {
     const at = (over) => _test.gasOf({ fuelLevel: 50, lastUpdated: now.toISOString(), ...over }, now);
     expect(at({})).toEqual({ percent: 50, readAt: now.toISOString() });

@@ -77,8 +77,7 @@ const GROUPS = ['Needed for visits', 'Running low', 'Not in a protocol'];
 // What else is low and not on the list yet. `alone`: nothing is listed above it (an empty cart, the Truck page), so it
 // also says when there is nothing. What booked visits need comes first, apart from what is only running low. A name opens the
 // product in Inventory, where "Don't restock" keeps it out of Running low.
-// `shown`: ids of products with their own Add right above. One container more is that same Add, so it is not said twice.
-export function LowGroup({ alone, stockOrders, shown = [] }) {
+export function LowGroup({ alone, stockOrders }) {
   const { data, error, reload } = useCart('/admin/inventory/order-cart/low', true, stockOrders.refused);
   // The list shown is the last one worked out; ask again until the newer one the server is working on is in.
   useEffect(() => {
@@ -88,8 +87,8 @@ export function LowGroup({ alone, stockOrders, shown = [] }) {
   }, [data, reload]);
   if (error) return <ReadFailed error={error} onRetry={reload} />;
   if (!data) return <ActionFeedback>Checking stock...</ActionFeedback>;
-  const waiting = data.low.map((item) => ({ ...item, ordersReadAt: data.readAt })).filter((item) => !stockOrders.stateOf(item).order?.onList && !(item.count === 1 && shown.includes(item.productId)));
-  if (!waiting.length) return alone ? <div className="text-ink-secondary">{data.low.some((item) => shown.includes(item.productId)) ? 'Nothing else to buy.' : 'Nothing to buy.'}</div> : null;
+  const waiting = data.low.map((item) => ({ ...item, ordersReadAt: data.readAt })).filter((item) => !stockOrders.stateOf(item).order?.onList);
+  if (!waiting.length) return alone ? <div className="text-ink-secondary">Nothing to buy.</div> : null;
   const add = (item) => stockOrders.setCount(item, stockOrders.stateOf(item).order, item.count);
   const groups = GROUPS.map((title) => [title, waiting.filter((item) => groupOf(item) === title)]);
   return groups.filter(([, items]) => items.length).map(([title, items]) => (

@@ -2252,14 +2252,7 @@ async function withOrderState(visits, req) {
     logger.warn(`[job-card] order list not read for the schedule: ${err.message}`);
     return new Map();
   });
-  // Where to buy what today's work is short of, for the Truck page's stops on the way.
-  const short = [...new Set(visits.flatMap((visit) => (visit.stock || []).filter((item) => item.status === 'hold').map((item) => item.productId)))];
-  const { counterStoresFor } = require('../services/procurement/order-cart');
-  const stores = await counterStoresFor(short).catch((err) => {
-    logger.warn(`[job-card] stores not read for the schedule: ${err.message}`);
-    return new Map();
-  });
-  return visits.map((visit) => ({ ...visit, ordersReadAt, stock: (visit.stock || []).map((item) => ({ ...item, order: orders.get(item.productId) || null, store: stores.get(item.productId) || null })) }));
+  return visits.map((visit) => ({ ...visit, ordersReadAt, stock: (visit.stock || []).map((item) => ({ ...item, order: orders.get(item.productId) || null })) }));
 }
 
 // Bounded read-only batch for the Schedule day view. The existing visit scope

@@ -39,13 +39,14 @@ async function readStores(products) {
 
 // Stores a technician can walk into on the way. The rest ship, so a product from them is never a stop.
 const COUNTER_STORE = /^(siteone|home depot|the home depot|lowe'?s|ace hardware|harbor freight|walmart|tractor supply)\b/i;
+const isCounterStore = (name) => COUNTER_STORE.test(name || '');
 
 /** Product id -> the counter store it is bought at ({ name, website }), only where it has one. No price. */
 async function counterStoresFor(ids, { now = new Date() } = {}) {
   if (!ids.length) return new Map();
   const products = await readPlanProducts({ ids, now });
   const stores = await readStores(products);
-  const pairs = ids.map((id) => [id, stores.get(String(storeIdOf(products.get(String(id)))))]).filter(([, store]) => COUNTER_STORE.test(store?.name || ''));
+  const pairs = ids.map((id) => [id, stores.get(String(storeIdOf(products.get(String(id)))))]).filter(([, store]) => isCounterStore(store?.name));
   return new Map(pairs.map(([id, { name, website }]) => [id, { name, website }]));
 }
 
@@ -155,4 +156,4 @@ async function currentCartSuggestions({ now = new Date() } = {}) {
   return { readAt, refreshing: Boolean(value && running), low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }
 
-module.exports = { counterStoresFor, readCartLines, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems, forVisits };
+module.exports = { counterStoresFor, isCounterStore, readCartLines, siteLink, officeOpen, buildOrderCart, currentCartSuggestions, suggestedItems, forVisits };

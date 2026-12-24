@@ -27,3 +27,11 @@ marker and tag go with exclusion; bleach and bags with sanitation.
 The owner found the page too wordy. Rows are a picture and a name; an amount or the gas left goes in parentheses. The stop counts,
 times and "for stop" lines are gone, as is the tool list on each stop (Bring has it). Provoke is off the trapping gear. A product
 a stop is short of carries its order button on that stop. This replaces the second lines described above.
+
+## Same day: one page, running low first
+
+The owner: "The running low needs to show up first. This is the most important. The load and the bring are secondary." The page
+is now one column: Running low, On the way, Missing, Bring, Load. The Ready and Stops tabs and the stop cards are gone; Schedule
+has the stops. The gas bar is gone: gas shows only as "Get gas" at 25% or less. A store is a stop only while an order bought there
+is not received yet (`readPickups` in `server/services/truck-day.js`), not for being short. A technician's Running low is what
+their own visits are low on; the office's is the whole list. This replaces the stop cards and the store rule above.

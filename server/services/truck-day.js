@@ -104,6 +104,24 @@ async function routeDate({ technicianId, now, conn }) {
   return row?.day ? dateOnlyString(row.day) : today;
 }
 
+// Walk-in stores holding an order that is bought and not received yet: a stop on the way. The store the order was sent to,
+// else the one the product is bought at. The order list has no field for shipped or collected, so a store that only ships is left out by name.
+async function readPickups(conn) {
+  const { liveOrderSql } = require('./procurement/order-dispatch');
+  const { counterStoresFor, isCounterStore, siteLink } = require('./procurement/order-cart');
+  const rows = await conn('product_restock_requests as prr').leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').leftJoin('vendors as v', 'v.id', 'vo.vendor_id')
+    .where('prr.status', 'ordered').whereRaw(`(vo.id IS NULL OR ${liveOrderSql('vo')})`).select('prr.product_id', 'v.name', 'v.website');
+  const usual = await counterStoresFor([...new Set(rows.filter((row) => !row.name).map((row) => String(row.product_id)))]);
+  const stores = rows.map((row) => (row.name ? { name: row.name, website: siteLink(row.website) } : usual.get(String(row.product_id)))).filter((store) => isCounterStore(store?.name));
+  return [...new Map(stores.map((store) => [store.name, store])).values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// A failed read never holds up the page: it names no store.
+const pickups = (conn) => readPickups(conn).catch((err) => {
+  logger.warn(`[truck-day] orders to pick up not read: ${err.message}`);
+  return [];
+});
+
 /** `technicianId`: only that technician's truck and visits. Null (the office): every truck. */
 async function truckDay({ technicianId = null, now = new Date(), conn = db } = {}) {
   const date = await routeDate({ technicianId, now, conn });
@@ -112,8 +130,8 @@ async function truckDay({ technicianId = null, now = new Date(), conn = db } = {
     openVisits(conn, technicianId).where({ scheduled_date: date }),
   ]);
   const holders = [...new Set([...trucks.map((truck) => truck.technician_id), ...visits.map((visit) => visit.technician_id)].filter(Boolean))];
-  const [gas, missingGateCodes, photos] = await Promise.all([gasByTechnician(holders, { conn, now }), visitsMissingGateCode(visits, conn), gearPhotos(conn)]);
-  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes, gearPhotos: photos };
+  const [gas, missingGateCodes, photos, waiting] = await Promise.all([gasByTechnician(holders, { conn, now }), visitsMissingGateCode(visits, conn), gearPhotos(conn), pickups(conn)]);
+  return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes, gearPhotos: photos, pickups: waiting };
 }
 
 module.exports = { truckDay, _test: { gasOf, visitsMissingGateCode, resetGas: () => { gasRead = null; } } };

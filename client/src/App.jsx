@@ -854,7 +854,7 @@ export default function App() {
           <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout pageBoundary={AdminPageBoundary} /></AdminFieldViewEntry></Suspense>}>
             <Route index element={<AdminIndexRedirect />} />
             <Route path="dashboard" element={<Suspense fallback={<RouteFallback label="Loading dashboard..." />}><AdminDashboardPage /></Suspense>} />
-            <Route path="truck" element={<AdminTabRedirect to="/admin/dispatch" tab="truck" /* a Schedule tab now; its ?tab=stops is ?view=stops there */ remapQuery={{ from: 'tab', to: 'view', preserveValues: ['stops'] }} />} />
+            <Route path="truck" element={<AdminTabRedirect to="/admin/dispatch" tab="truck" /* a Schedule tab now; an old ?tab= must not replace it */ remapQuery={{ from: 'tab', to: 'view', preserveValues: ['stops'] }} />} />
             <Route path="alerts" element={<Suspense fallback={<RouteFallback label="Loading alerts..." />}><AdminAlertsPage /></Suspense>} />
             <Route path="customers" element={<Suspense fallback={<RouteFallback label="Loading customers..." />}><AdminCustomersPage /></Suspense>} />
             <Route path="customers/new" element={<Suspense fallback={<RouteFallback label="Loading customer form..." />}><AdminCustomersPage /></Suspense>} />
