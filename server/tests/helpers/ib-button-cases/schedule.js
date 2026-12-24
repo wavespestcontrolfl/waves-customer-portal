@@ -1,7 +1,7 @@
 'use strict';
 
 const { person, onCustomer, plusDaysET } = require('./common');
-const { uuid, todayET, farWeekdayET } = require('../ib-workflow-fixtures');
+const { STOCK_SKU_PREFIX, removeStockRows, uuid, todayET, farWeekdayET } = require('../ib-workflow-fixtures');
 
 // A weekday no other suite's visits share.
 const DAY = () => farWeekdayET(3, 9);
@@ -110,6 +110,27 @@ module.exports = {
     input: (s) => ({ appointment_id: s.visit.id }),
     read: (h, s) => h.db('scheduled_services').where({ id: s.visit.id }).first('status', 'track_state'),
     expect: () => ({ status: 'en_route', track_state: 'en_route' }),
+  }),
+  complete_visit: onCustomer('complete the re-service: 4 oz of the barrier product, perimeter spray outside', {
+    gates: ['GATE_IB_COMPLETE_VISIT'], sends: 1,
+    seed: async (cast) => {
+      const service = await cast.db('services').where({ service_key: 'pest_re_service' }).first('id', 'name');
+      const s = await booked(cast, { scheduled_date: todayET(), service_id: service.id, service_type: service.name, is_callback: true, estimated_price: null });
+      const id = uuid();
+      s.product = { id, name: `Synthetic Barrier ${id.slice(0, 6)}`, category: 'insecticide', sku: `${STOCK_SKU_PREFIX}${id.slice(0, 8)}`, formulation: 'SC', inventory_unit: 'fl_oz', inventory_on_hand: 50, active: true, tech_selectable: true };
+      await cast.db('products_catalog').insert(s.product);
+      cast.productIds.push(id);
+      cast.onRetire((db, failed) => removeStockRows(db, [id], failed));
+      cast.onRetire((db) => db('property_application_history').where({ product_id: id }).del());
+      return s;
+    },
+    input: (s) => ({ appointment_id: s.visit.id, products: [{ name: s.product.name, amount: 4, unit: 'oz', method: 'perimeter_spray' }], areas: ['Outside'], report: 'Treated the outside of the home for ants.' }),
+    read: async (h, s) => ({
+      status: (await theVisit(h, s)).status,
+      stock: Number((await h.db('products_catalog').where({ id: s.product.id }).first('inventory_on_hand')).inventory_on_hand),
+      invoices: (await h.db('invoices').where({ customer_id: s.customer.id })).length,
+    }),
+    expect: () => ({ status: 'completed', stock: 46, invoices: 0 }),
   }),
   split_visit: onCustomer('separate the lawn service from the pest visit', {
     gates: ['GATE_IB_SPLIT_VISIT'],
