@@ -10,7 +10,7 @@ import { formatPhone } from '../../lib/formatPhone';
 import { readCollectionHold } from '../../hooks/useCollectionHold';
 import { HOLD_UNKNOWN_MESSAGE } from '../admin/CollectionHoldNotice';
 import WdoIntelligenceBar from './WdoIntelligenceBar';
-import ProjectSignStep, { heldInvoiceOffered, signStepActions } from './ProjectSignStep';
+import ProjectSignStep, { heldInvoiceOffered, canEditSignStep, signStepActions } from './ProjectSignStep';
 import WdoSignaturePad from './WdoSignaturePad';
 import { OFFICIAL_FORMS, PRE_TREATMENT_CERTIFICATE_TYPE, WDO_PROJECT_TYPE } from '../../lib/officialForms';
 import useSavedReport from '../../hooks/useSavedReport';
@@ -1710,6 +1710,8 @@ export default function CreateProjectModal({
 
   // One way to send: the tap on "send" already asked for it. Several: the footer shows them.
   useEffect(() => {
+    // A photo picked while the signature was saving is not in the signed report: upload it and sign again.
+    if (signStep && photoQueue.length && !completionBusy && canEditSignStep(signStep)) return editReport();
     if (!signStep || !sendNowRef.current) return;
     // A ref, cleared before anything starts: a second render must never start a second send.
     sendNowRef.current = false;
@@ -1742,6 +1744,7 @@ export default function CreateProjectModal({
     setError(null);
     signaturePadRef.current?.clear();
     setSignStep(null);
+    holdSaveForQueuedPhotos();
   }
 
   async function readProjectAction(response, fallbackMessage) {
