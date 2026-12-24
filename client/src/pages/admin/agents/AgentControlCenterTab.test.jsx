@@ -166,6 +166,19 @@ describe("Search", () => {
     expect(await fig("Cost by area")).toHaveTextContent("$10.50");
   });
 
+  it("a model with no calls answers for itself, and lane and model words together count only those calls", async () => {
+    await renderTab();
+    await fig("Cost by area");
+    ask("luna tokens today");
+    const luna = within(await fig("Tokens by model")).getByRole("button", { name: /^GPT-5.6 Luna/ });
+    expect(luna).toHaveTextContent("Backup");
+    expect(screen.queryByText("250")).toBeNull(); // Intelligence Bar's tokens, on the model Luna backs up
+    ask("sms intent luna tokens");
+    expect(await fig("Tokens")).toHaveTextContent("500tokens in 7 days");
+    ask("sms intent tokens");
+    expect(await fig("Tokens")).toHaveTextContent("1.5Ktokens in 7 days");
+  });
+
   it("inside an area counts that area alone, through to the model it opens", async () => {
     await renderTab("/admin/agents?tab=overview&area=sms");
     await screen.findByRole("region", { name: "SMS & messaging" });

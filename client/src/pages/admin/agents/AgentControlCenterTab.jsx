@@ -189,16 +189,20 @@ function ModelsHome({ ctx, start = "tokens", named = () => true }) {
 
 // "opus cost 30 days": the models those words name, else the lanes they name.
 function UsageAnswer({ ctx, ask }) {
-  const { usage, costed, changes: { catalog }, nameOf, laneFits, lanes } = ctx;
+  const { usage, costed, changes: { catalog }, nameOf, laneWords, laneFits, lanes } = ctx;
   const matches = wordsMatcher(ask.words);
-  const named = (id) => matches([nameOf(id), id, catalog[id]?.provider]);
-  if (usage.rows.some((r) => named(r.model))) return <ModelsHome ctx={ctx} start={ask.measure} named={named} />;
+  const modelWords = (id) => [nameOf(id), id, catalog[id]?.provider];
+  const named = (id) => matches(modelWords(id));
+  // A configured model with no calls still answers for itself, never with its lanes' other models.
+  if (usage.rows.some((r) => named(r.model)) || modelsOnLanes(lanes).some((m) => named(m.id))) return <ModelsHome ctx={ctx} start={ask.measure} named={named} />;
   const found = lanes.filter(laneFits);
   if (!found.length) return <p className="m-0 text-14 text-ink-secondary">Nothing matches.</p>;
-  const ids = new Set(found.map((l) => l.id));
+  const byId = new Map(found.map((l) => [l.id, l]));
+  // "sms opus cost": the calls those words fit, not everything those lanes ran.
+  const fits = (r) => byId.has(r.lane) && matches([...laneWords(byId.get(r.lane)), ...modelWords(r.model)]);
   return (
     <>
-      <MeasureFigures usage={usage} costed={costed} pick={(r) => ids.has(r.lane)} start={ask.measure} />
+      <MeasureFigures usage={usage} costed={costed} pick={fits} start={ask.measure} />
       <Lanes ctx={ctx} title="Lanes" lanes={found} />
     </>
   );
@@ -265,11 +269,13 @@ function Overview({ areas, areaKey, view, model, ask, lanes, areaOf, usage, cost
   const inArea = (key) => !area || key === area.key;
   const shown = usageOf(usage, (id) => inArea(areaOf.get(id)));
   const callsOf = (l) => total(shown.rows.filter((r) => r.lane === l.id)).calls;
+  const laneWords = (l) => [l.name, l.describe, areaName(l.area)];
   const ctx = {
     usage: shown,
     lanes: lanes.filter((l) => inArea(l.area)),
     costed, areas, areaOf, areaName, changes, nameOf, go, openLane,
-    laneFits: (l) => matches([l.name, l.describe, areaName(l.area), ...[...l.does, ...l.behind].map(nameOf)]) && ask.states.every((s) => inState[s](l, l.setup, changes, callsOf(l))),
+    laneWords,
+    laneFits: (l) => matches([...laneWords(l), ...[...l.does, ...l.behind].map(nameOf)]) && ask.states.every((s) => inState[s](l, l.setup, changes, callsOf(l))),
     openModel: (id) => go({ tab: "models", model: id }),
   };
   return <View ctx={ctx} ask={ask} view={view} area={area} model={model} />;
