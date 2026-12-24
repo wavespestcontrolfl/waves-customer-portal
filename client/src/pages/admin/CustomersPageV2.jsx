@@ -262,7 +262,7 @@ function customerSectionFromLink(params) {
 function CustomerSections({ value, onChange }) {
   return (
     <Tabs value={value} onValueChange={onChange} className="mb-3">
-      <TabList scrollable aria-label="Customer lists">
+      <TabList scrollable className="max-md:justify-center" aria-label="Customer lists">
         {CUSTOMER_SECTIONS.map(({ key, label }) => <Tab key={key} value={key}>{label}</Tab>)}
       </TabList>
     </Tabs>
