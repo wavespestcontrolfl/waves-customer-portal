@@ -323,6 +323,15 @@ final class GlassesHealthMonitor {
         center.add(UNNotificationRequest(identifier: Self.leaveReminderId, content: c, trigger: UNLocationNotificationTrigger(region: region, repeats: false)))
     }
 
+    // He left for lunch, so it was shown, and the visit is still open: it counts again when he leaves the next time.
+    func renewLeaveReminderIfShown(authorized: Bool) async {
+        guard memory.leaveRequest != nil else { return }
+        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests()
+        guard !pending.contains(where: { $0.identifier == Self.leaveReminderId }) else { return }
+        memory.leaveRequest = nil
+        refreshLeaveReminder(authorized: authorized)
+    }
+
     private func etDay(_ date: Date) -> String {
         let c = calendarET.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)

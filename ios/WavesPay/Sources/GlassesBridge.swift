@@ -458,6 +458,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         activeStopSetAt = activeStopId == nil ? nil : Date()
         if let isLastOfDay { activeStopIsLast = isLastOfDay }
         syncLastStop()
+        if activeStopIsLast, activeStopId != nil { Task { await healthMonitor.renewLeaveReminderIfShown(authorized: isSessionAuthorized) } }
         syncStopLocation()
     }
 
