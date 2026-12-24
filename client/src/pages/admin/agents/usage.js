@@ -60,21 +60,6 @@ export function bucketLabel(t, unit, short) {
   return formatETDateOnly(t, short ? { weekday: "short" } : { month: "short", day: "numeric" });
 }
 
-export function periodText({ days, skip }) {
-  if (days === 0) return "today";
-  return skip ? "yesterday" : `in ${days} days`;
-}
-
-// "up 12% on the 7 days before", said only when both stretches have enough calls and it moved 5% or more.
-export function changeText(usage, measure, pick = () => true) {
-  if (!usage.before) return "";
-  const now = total(usage.before.now.filter(pick));
-  const prior = total(usage.before.prior.filter(pick));
-  if (now.calls < 20 || prior.calls < 20 || !prior[measure]) return "";
-  const moved = Math.round((now[measure] / prior[measure] - 1) * 100);
-  return Math.abs(moved) < 5 ? "" : `, ${moved > 0 ? "up" : "down"} ${Math.abs(moved)}% on the ${usage.period.days} days before`;
-}
-
 const nf = new Intl.NumberFormat("en-US");
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: 3 });
 export const count = (v) => nf.format(Math.round(v));
@@ -88,7 +73,7 @@ export const perCall = (v) => (v >= 1 ? dollars(v) : `${(v * 100).toFixed(v >= 0
 export const percent = (part, whole) => (whole > 0 ? (part / whole) * 100 : 0);
 
 export const MEASURES = {
-  tokens: { label: "Tokens", format: tokens, short: shortCount, phrase: "tokens" },
-  usd: { label: "Cost", format: dollars, short: shortDollars, phrase: "spent" },
-  calls: { label: "Calls", format: count, short: shortCount, phrase: "calls" },
+  tokens: { label: "Tokens", format: tokens, short: shortCount },
+  usd: { label: "Cost", format: dollars, short: shortDollars },
+  calls: { label: "Calls", format: count, short: shortCount },
 };
