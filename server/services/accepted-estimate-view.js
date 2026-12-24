@@ -31,7 +31,7 @@ const amountOrNull = (value) => (Number(value) > 0 ? Number(value) : null);
 function agreedLines(proposal) {
   return [
     ...list(proposal.buildings).flatMap((building) => list(building.lineItems)).map((line) => ({
-      label: String(line.description || '').replace(/\s+—\s+\d+\s+applications\/yr\s*$/, '').trim() || 'Service',
+      label: String(line.description || '').replace(/\s+—\s+\d+\s+applications?\/yr\s*$/, '').trim() || 'Service',
       service: line.service || null, amount: line.amount, unit: line.frequency, visitsPerYear: line.visitsPerYear || null,
     })),
     ...list(proposal.programs).map((program) => ({
