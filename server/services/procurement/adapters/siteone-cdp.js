@@ -1088,7 +1088,7 @@ async function drive(args, opts, steps, { dryRun }) {
   const gate = async (cents, what) => {
     checkPriceJump({ priceOnFileMicros, quantity: lines[0].qty, evidence }, cents, what); // before the cap check: a jump never reserves money
     let verdict;
-    try { verdict = await args.beforeSubmit(cents, what); } catch (e) { throw runLevel(`siteone cdp: cap check failed at the ${what}: ${String(e.message).slice(0, 120)}`); }
+    try { verdict = await args.beforeSubmit(cents, what); } catch (e) { throw Object.assign(runLevel(`siteone cdp: cap check failed at the ${what}: ${String(e.message).slice(0, 120)}`), e.switchChanged ? { switchChanged: true } : {}); }
     if (!verdict || verdict.ok !== true) throw new RefusedError(verdict?.reason || 'over_cap', verdict?.message || `cap check refused the ${what}`, evidence, cents);
   };
   const { browser, page } = await openPageInOwnerChrome(env, connect);

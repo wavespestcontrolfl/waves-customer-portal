@@ -227,6 +227,15 @@ Settings audit customer-report hardening (owner-approved 2026-12-21, ungated):
   and stale calculated `trend` / `trendDelta` / `summary` are withheld (`null`)
   so the report never contradicts the overridden score. Manual override PUT
   refuses blank/null/non-numeric values with 400 (never coercing blank to 0).
+- **A visit the customer declined (`/api/reports/:token/data`, `/ask` + PDF, ungated,
+  2026-12-24):** when `visitOutcome` is `customer_declined`, every typed card
+  (primary and companion) returns the "Service was not completed today." result
+  (the technician's reviewed report text, when there is one, stays as its body),
+  `findings: []` and a `null` activity gauge and trend; `termiteReportV2` is
+  absent; the closing event in `visitTimeline` and `workflowEvents` reads "Visit
+  ended"; no live narrative is written over `summary`; and `/ask` answers
+  about findings, results, next steps or the visit itself say the service was not
+  completed. The stored record is unchanged.
 - **Service Coverage map privacy & internal notes (`/api/reports/:token/data` + PDF):**
   `technicianNote` and `internalDescription` are always `null` and
   `showTechnicianNoteToCustomer` is always `false` (owner ruling 2026-07-16);
@@ -11638,6 +11647,7 @@ Dynamic Sales Commission Ladder & 4-Layer Cancellation Ledger (`GATE_DYNAMIC_SAL
 Lean Scoreboard v3 UI, Daily Rings, Weekly Pace & Parked Recaps (`GATE_TECH_REWARDS_SCOREBOARD`, owner 2026-12-18 `"ok do your picks"`, `server/services/tech-scoreboard-v3-daily.js`, `server/services/tech-scoreboard-v3-notifications.js`, `server/services/tech-scorecard-v2-scoreboard.js`, `client/src/components/techRewards/TechLeanScoreboardCards.jsx`, `client/src/components/techRewards/Scoreboard.jsx`, `client/src/pages/tech/TechFieldHome.jsx`):
 - Staff-only `GET /api/tech/rewards-scoreboard` (dark behind `GATE_TECH_REWARDS_SCOREBOARD`, own-numbers-only) and `GET /api/admin/tech-rewards-scoreboard/:technicianId` (admin-only preview) add read-only `scoreboard.leanV3`: `dailyRings` (3 daily rings pausing at clock-out per `29 CFR §785.11–.13`, exempting day-of customer/office cancels), `weeklyPace` (4-shift stable bar with plan-count price privacy — zero per-stop or revenue dollar figures), `salesLadder` (rolling 90-day `10/13/16/20%` snapshot + `80+` quality gate), and `fridayPay` (latest finalized paycheck + own sold-plan commission proof with zero customer PII). Parked Thu/Fri staff recaps run only while `GATE_TECH_REWARDS_SCOREBOARD='true'`, strictly while clocked in and parked (suppressed while `en_route` or off-clock), capped at 2 pushes/day via advisory-locked `tech_notifications`. No public routes added or modified.
 - Staff-only additions to the same routers (owner 2026-12-22): `scoreboard.game` (current month only: level, points, weekly challenge, perks; points never reach payroll), `POST /api/tech/rewards-scoreboard/challenge` and `POST /api/tech/rewards-scoreboard/perks/:perkId/seen` (same gate, own rows only), and `POST /api/admin/tech-rewards-scoreboard/:technicianId/perks` (full-access admin only). No public routes added or modified.
+- Staff-only additions to the admin router (owner 2026-12-23): `GET /api/admin/tech-rewards-scoreboard/sales-check` (admin) and `POST /api/admin/tech-rewards-scoreboard/sales-check/:estimateId` (full-access admin; previews and rolls back unless `apply` is true). No public routes added or modified.
 
 Closeout unsigned-agreement signing-link fallback (`GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL`, owner 2026-12-18 `"both"`, `server/config/feature-gates.js`, `server/services/closeout-pending-agreement.js`, `server/routes/reports-public.js`, `server/services/service-report/email-delivery.js`, `server/services/invoice-email.js`, `client/src/components/report/panels/PendingAgreementBanner.jsx`, `client/src/pages/ReportViewPage.jsx`):
 - `GATE_CLOSEOUT_UNSIGNED_AGREEMENT_EMAIL` (`closeoutUnsignedAgreementEmailLive()` in `server/config/feature-gates.js`, strict `'true'`, ships DARK by default, `$0/mo`, owner-flip only):
@@ -11723,3 +11733,5 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar refund card (`GATE_IB_REFUND_PAYMENT`, owner 2026-12-24): no public route changes.** `POST /api/admin/customers/:id/refund` keeps its guard, body, responses and status codes; its handler is now a named function so the Intelligence Bar can run the same code in process for the owner login. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar saved-card charge (`GATE_IB_CHARGE_SAVED_CARD`, owner 2026-12-24): no public route changes.** `POST /api/admin/invoices/:id/charge-card` keeps its guards, body, responses and status codes; its handler is now a named function so the Intelligence Bar can run the same code in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Intelligence Bar apply account credit (`GATE_IB_APPLY_CREDIT`, owner 2026-12-24): no public route changes.** `POST /api/admin/invoices/:id/apply-credit` keeps its guard, body, responses and status codes; the Intelligence Bar runs the same registered handler in process for the owner login. The new gate is read only by the Intelligence Bar.

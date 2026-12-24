@@ -6,6 +6,11 @@ const db = require('../models/db');
 const { readProductDocument } = require('./estimate-product-docs');
 
 const COLUMNS = { label: 'label_url', sds: 'sds_url' };
+// SiteOne refuses a server's download, so the portal carries its own copy of this exact label (read 2026-12-23).
+const COPIES = {
+  'https://www.siteone.com/medias/sys_master/PimProductImages/assets/ProductAssets/US/LESCO/labelAsset/d00001542-label/d00001542-label.pdf':
+    '/labels/lesco-crosscheck-plus-D00001542-label.pdf',
+};
 const KEEP_MS = 6 * 60 * 60 * 1000;
 const KEEP_BYTES = 40 * 1024 * 1024;
 const kept = new Map(); // address -> { bytes: Promise<Buffer>, size, until }, oldest first
@@ -22,7 +27,7 @@ function trim() {
 function readDocument(url, options) {
   const found = kept.get(url);
   if (found && found.until > Date.now()) return found.bytes;
-  const entry = { bytes: readProductDocument(url, options), size: 0, until: Date.now() + KEEP_MS };
+  const entry = { bytes: readProductDocument(COPIES[url] || url, options), size: 0, until: Date.now() + KEEP_MS };
   kept.delete(url);
   kept.set(url, entry);
   // A failed read is not kept: the next tap asks again.

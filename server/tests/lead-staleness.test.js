@@ -158,9 +158,9 @@ const OWED_REPLY_CLAUSE_TAIL = [
   'and not (exists (select 1 from "sms_log" as "os" '
   + `where ${RESERVATION_FILTER} and "os"."direction" = ? and os.customer_id = leads.customer_id `
   + `and ${squash(operatorReplySql('os'))} and ${squash(smsDeliveredSql('os'))} `
-  + 'and not exists (select 1 from "message_drafts" as "mdx" where "mdx"."sms_log_id" is null '
-  + "and (mdx.customer_id = os.customer_id OR (mdx.customer_id IS NULL AND os.customer_id IS NULL AND RIGHT(regexp_replace(COALESCE(mdx.flags->>'phone', mdx.flags->>'toPhone', ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(COALESCE(os.to_phone, ''), '[^0-9]', '', 'g'), 10))) "
-  + "and mdx.sent_at BETWEEN os.created_at - interval '2 minutes' AND os.created_at + interval '2 minutes') "
+  + 'and NOT EXISTS (SELECT 1 FROM message_drafts AS mdx WHERE mdx.sms_log_id IS NULL '
+  + "AND (mdx.customer_id = os.customer_id OR (mdx.customer_id IS NULL AND os.customer_id IS NULL AND RIGHT(regexp_replace(COALESCE(mdx.flags->>'phone', mdx.flags->>'toPhone', ''), '[^0-9]', '', 'g'), 10) = RIGHT(regexp_replace(COALESCE(os.to_phone, ''), '[^0-9]', '', 'g'), 10))) "
+  + "AND mdx.sent_at BETWEEN os.created_at - interval '2 minutes' AND os.created_at + interval '2 minutes') "
   + 'and os.created_at > inb.created_at) ',
   // a call a person placed that reached the customer
   'or exists (select 1 from "call_log" as "cl" '

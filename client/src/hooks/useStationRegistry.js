@@ -42,6 +42,8 @@ export function registryHold(registry, mapOpen = false) {
     [mapOpen, 'Save or cancel the station map first.'],
     [registry.state === 'loading', 'Loading the stations…'],
     [registry.state === 'failed', 'Couldn’t load this property’s stations. Load them again.'],
+    // Nothing to place them on: the header offers the Full form.
+    [!registry.image && (unpinned.length || !registry.stations.length), 'Couldn’t load a map to place this property’s stations on. Use the Full form.'],
     [!registry.stations.length, 'No stations on the map yet. Add them to the map.'],
     [unpinned.length, `${unpinned.length === 1 ? `Station ${unpinned[0]?.number} has` : `${unpinned.length} stations have`} no pin on the map. Edit the map to place ${unpinned.length === 1 ? 'it' : 'them'}.`],
   ];

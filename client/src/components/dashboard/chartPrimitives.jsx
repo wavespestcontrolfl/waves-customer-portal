@@ -69,8 +69,9 @@ export function ChartCard({ title, sub, action, children, className }) {
   );
 }
 
-// One labelled bar: name left, number right, bar under both. `tick` marks a target on the same scale.
-export function BarRow({ as: Component = 'div', label, value, share, color = CHART_PRIMARY, tick = null, children }) {
+// One labelled bar: name left, number right, bar under both. `tick` marks a point on the same scale;
+// `start` moves the bar right, for steps that begin where the last one ended.
+export function BarRow({ as: Component = 'div', label, value, share, color = CHART_PRIMARY, tick = null, start = 0, children }) {
   const width = (pct) => `${Math.max(0, Math.min(100, pct || 0))}%`;
   return (
     <Component>
@@ -78,14 +79,63 @@ export function BarRow({ as: Component = 'div', label, value, share, color = CHA
         <span className="min-w-0 break-words text-zinc-900">{label}</span>
         <span className="u-nums shrink-0 whitespace-nowrap text-ink-secondary">{value}</span>
       </div>
-      <div className="waves-progress-track relative h-2 overflow-hidden">
-        <div className="h-full rounded-full" style={{ width: width(share), background: color }} />
+      <div className="waves-progress-track relative h-2 overflow-hidden rounded-full bg-[var(--border-default)]">
+        <div className="h-full rounded-full" style={{ marginLeft: width(start), width: width(share), background: color }} />
         {tick != null && (
           <div className="absolute inset-y-0 w-0.5" style={{ left: `min(${width(tick)}, calc(100% - 2px))`, background: CHART_INK }} aria-hidden="true" />
         )}
       </div>
       {children}
     </Component>
+  );
+}
+
+// Bars on one shared scale: the longest `amount` fills the track unless `max` is given.
+export function BarList({ rows, max = Math.max(...rows.map((row) => Number(row.amount) || 0)), label }) {
+  return (
+    <ul className="m-0 list-none space-y-3 p-0" aria-label={label}>
+      {rows.map((row) => (
+        <BarRow as="li" key={row.key || row.label} label={row.label} value={row.value} color={row.color}
+          share={max > 0 ? (row.amount / max) * 100 : 0}>
+          {row.note && <div className="mt-1 text-14 text-ink-secondary u-nums">{row.note}</div>}
+        </BarRow>
+      ))}
+    </ul>
+  );
+}
+
+// One bar split into the parts of a whole, each named with its own figure below.
+export function SplitBar({ parts }) {
+  return (
+    <div>
+      <div aria-hidden="true" className="flex h-3.5 gap-0.5">
+        {parts.filter((part) => part.amount > 0).map((part) => (
+          <div key={part.label} className="min-w-[3px] rounded-xs" style={{ flex: part.amount, background: part.color }} />
+        ))}
+      </div>
+      <ul className="m-0 mt-2 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-14 text-ink-secondary">
+        {parts.map((part) => (
+          <li key={part.label} className="flex items-center gap-1.5">
+            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-xs" style={{ background: part.color }} />
+            {part.label} <span className="font-medium text-zinc-900 u-nums">{part.value ?? part.amount}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// The figures under a chart that are not worth a bar of their own.
+export function ChartFigures({ items }) {
+  return (
+    <dl className="m-0 flex flex-wrap gap-x-4 gap-y-1 text-14 text-ink-secondary u-nums">
+      {items.map(([label, value, tone]) => (
+        <div key={label} className="flex gap-1.5">
+          <dt>{label}</dt>
+          <dd className={`m-0 font-medium ${tone || "text-zinc-900"}`}>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

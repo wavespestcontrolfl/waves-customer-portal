@@ -24,10 +24,10 @@ import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 const KIND_LABEL = { chat: "Chat", request: "Request", booking: "Booking not finished", message: "Message" };
 const HANDLED_NOTE = "Handled in Communications → Portal";
 const RATE_LIMITED = "You're going too fast — try again in a few seconds.";
-export const REPLY_KINDS = ["chat", "request", "message"];
+const REPLY_KINDS = ["chat", "request", "message"];
 const REPLY_MAX = 2000;
 
-export function customerName(customer) {
+function customerName(customer) {
   const name = [customer?.firstName, customer?.lastName].filter(Boolean).join(" ");
   return name || "Customer";
 }
@@ -47,14 +47,14 @@ function plural(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-export const DONE_STATUSES = { chat: ["resolved", "dismissed"], request: ["resolved", "closed", "cancelled"], booking: ["done"], message: ["done"] };
+const DONE_STATUSES = { chat: ["resolved", "dismissed"], request: ["resolved", "closed", "cancelled"], booking: ["done"], message: ["done"] };
 
 // Did the update route really finish the item? A request PATCH that lost a race
 // answers 200 with the still-open row (statusChanged: false); keep it then. A booking item is a bell: its Done
 // route answers { updated: true } only when this call closed it (false = someone else did, or it changed).
 // A portal message is done once nothing in its thread is left open (open: true =
 // the customer wrote again after the message this screen showed).
-export function handledStatus(item, res) {
+function handledStatus(item, res) {
   if (item.kind === "booking") return res?.updated === true ? "done" : "";
   if (item.kind === "message") return res?.open === false ? "done" : "";
   return item.kind === "chat" ? res?.escalation?.status : res?.request?.status;
@@ -63,7 +63,7 @@ export function handledStatus(item, res) {
 // Mark handled uses the existing update routes: chat -> the escalation PUT,
 // request -> the request PATCH, booking -> the bell's own Done. `quiet` asks that PATCH not to email the customer "Resolved"
 // (the server honors it for admins only; Customer 360 keeps its email).
-export function markHandled(item) {
+function markHandled(item) {
   if (item.kind === "message") {
     // Through the newest customer message this screen showed, so a newer one keeps the item open.
     return adminFetch(`/admin/portal-inbox/messages/${item.id}/handled`, {
@@ -106,7 +106,7 @@ const REQUEST_ORIGIN = {
   customer_portal_reschedule: "From the customer portal",
 };
 const inWords = (code) => String(code || "").replace(/_/g, " ");
-export const isPhoneAsk = (item) => item.kind === "request" && item.requestedService === "estimate_callback_request";
+const isPhoneAsk = (item) => item.kind === "request" && item.requestedService === "estimate_callback_request";
 const rowLabel = (item) => (isPhoneAsk(item) ? "Call requested" : KIND_LABEL[item.kind]);
 
 // The customer pressed "call me" on an estimate: there is no message to quote.
@@ -248,7 +248,7 @@ function MessageDetails({ item }) {
 }
 
 // How the customer was told about an answer saved in the portal.
-export function noticeLine(name, notice) {
+function noticeLine(name, notice) {
   if (Number(notice?.pushAccepted) > 0) return `Sent to ${name} in the portal. They got a notice in the Waves app.`;
   if (notice?.text === "sent") return `Sent to ${name} in the portal. We texted them your answer.`;
   // The text may or may not have gone out (a provider timeout, a stop mid-send): no second text goes.
@@ -333,7 +333,7 @@ export function PortalReply({ item, answerByText, onSent, onCancel, onSending })
   );
 }
 
-export const DETAILS = { chat: ChatDetails, request: RequestDetails, booking: BookingDetails, message: MessageDetails };
+const DETAILS = { chat: ChatDetails, request: RequestDetails, booking: BookingDetails, message: MessageDetails };
 
 function InboxRow({ item, busy, error, replies, answerByText, onHandled, onReply, onOpenCustomer, onSent }) {
   const Details = DETAILS[item.kind];

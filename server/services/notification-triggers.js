@@ -19,6 +19,7 @@ const crypto = require('crypto');
 const logger = require('./logger');
 const NotificationService = require('./notification-service');
 const { rescueClaudeFault } = require('./admin-alert-routing');
+const { LIST_TRIGGERS } = require('./admin-alert-levels');
 const PushService = require('./push-notifications');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { stripEmoji } = require('../utils/strip-emoji');
@@ -1384,6 +1385,21 @@ const TRIGGER_REGISTRY = {
       link: p.alertLink || '/admin/communications',
     }),
   },
+  // A chargeback opened (owner 2026-12-24). stripe-webhook.js writes the bell row and names this kind with notifyAdmin's
+  // bannerKind; admin-only.
+  dispute_opened: {
+    label: 'Chargeback opened',
+    category: 'dispute',
+    priority: 'high',
+    group: 'Payments',
+    rule: { area: 'Billing', severity: 'needs-you', who: 'person', expiryDays: 30 },
+    adminRoleOnly: true,
+    build: (p) => ({
+      title: p.alertTitle || 'Dispute opened',
+      body: p.alertBody || 'A customer disputed a charge. Respond with evidence before the deadline.',
+      link: p.alertLink || '/admin/invoices',
+    }),
+  },
   bundle_quote_requested: {
     label: 'Bundle quote requested',
     category: 'estimate',
@@ -1851,7 +1867,9 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
 // tomorrow (owner 2026-12-21); a text about a later visit still shows in the technician's list. techLine: the technician
 // line the text came to; its holder gets a card and a banner from tech-line.js, so this alert leaves that one phone to it.
 // A text with card details rings no technician: its words are the office's.
+// A quiet-list type (admin-alert-levels.js) rings no phone, whatever anyone's Settings say.
 async function phonesThatRing(triggerKey, users, customerId, techLine, payload) {
+  if (LIST_TRIGGERS.has(triggerKey)) return [];
   if (triggerKey !== 'sms_reply') return users;
   if (payload?.billing === true || hasCardDetails(payload?.message)) return users.filter((u) => u.role !== 'technician');
   const onlyVisitSoon = require('../config/feature-gates').techLoginPrivacyLive?.();

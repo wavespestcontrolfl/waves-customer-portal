@@ -5574,7 +5574,8 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // EVERY 10 MIN — Admin alert relevance sweep (owner ruling 2026-09-28,
+  // EVERY 2 MIN (owner 2026-12-24, was 10: "if actions are taken, admin
+  // notifications are cleared") — Admin alert relevance sweep (owner ruling 2026-09-28,
   // "we don't want garbage"). Marks read, with a metadata.retired audit
   // stamp, every unread admin bell whose customer / visit / invoice /
   // estimate / lead has since moved on (admin-alert-relevance.js class
@@ -5583,7 +5584,7 @@ function initScheduledJobs() {
   // sweep). Read-only apart from notification rows. runExclusive: a deploy
   // overlap must not run two sweeps over the same page of rows.
   // =========================================================================
-  cron.schedule('*/10 * * * *', async () => {
+  cron.schedule('*/2 * * * *', async () => {
     try {
       await runExclusive('admin-alert-relevance-sweep', () => require('./admin-alert-relevance').runAdminAlertRelevanceSweep());
     } catch (err) {

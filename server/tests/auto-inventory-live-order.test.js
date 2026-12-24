@@ -81,6 +81,7 @@ function makeDb(initial = {}) {
       },
       whereNot(a, b) { conds.push((r) => matchCol(r, a) !== b); return q; },
       whereIn(a, vals) { conds.push((r) => vals.includes(matchCol(r, a))); return q; },
+      whereNotIn(a, vals) { conds.push((r) => !vals.includes(matchCol(r, a))); return q; },
       whereNotNull(a) { conds.push((r) => matchCol(r, a) != null); return q; },
       whereNull(a) { conds.push((r) => matchCol(r, a) == null); return q; },
       whereRaw(sql, bindings = []) {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Portal screen: opened from Needs you or a saved link (owner 2026-12-22).
+// Portal screen: opened from its bell or a saved link.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";

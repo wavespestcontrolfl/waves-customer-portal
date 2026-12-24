@@ -29,6 +29,7 @@ import {
   fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
+import { reviewFieldsFor } from '../../lib/visit-outcome-choice';
 import { Button, ActionFeedback } from '../ui';
 import '../../styles/tech-workflow.css';
 
@@ -91,10 +92,10 @@ function useTermiteContext({ path, request, service, extra }) {
 /**
  * The sheet around one form. `work` names it ("termite treatment"), `contextPath`
  * is its fast-context route segment, `contextExtra` (a module-level function) reads
- * its own context fields, `serviceLine` files a staged completion, `savedAs` tags a saved attempt whose body does not name its sheet, `fullFormAlways` keeps Full form
- * in the header (rodent trapping: its trap map is only there), and `form` is the form component.
+ * its own context fields, `serviceLine` files a staged completion, `savedAs` tags a saved attempt whose body does not name its sheet,
+ * and `form` is the form component.
  */
-export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 'termite', savedAs, fullFormAlways, form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
+export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 'termite', savedAs, form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
   const isMobile = useIsMobile();
   const closeRef = useRef(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -110,6 +111,8 @@ export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 't
   const { submitting, done } = submission;
   const [dictationPending, setDictationPending] = useState(false);
   const [wrapChecking, setWrapChecking] = useState(false);
+  // An open trap map has unsaved edits: Details and Close wait for it.
+  const [mapOpen, setMapOpen] = useState(false);
   // A dismissal the schedule may be stale for asks the parent to refresh.
   const closeNow = useCallback(() => {
     if (submitting || wrapChecking) return;
@@ -117,17 +120,17 @@ export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 't
     else onClose?.(ctx.blockedReason || submission.failure ? { refresh: true } : undefined);
   }, [submitting, wrapChecking, done, ctx.blockedReason, submission.failure, onClose, onCompleted]);
   const { requestClose: close, frameProps } = useFastCompleteCloseGuard({
-    blocked: submitting || wrapChecking,
+    blocked: [submitting, wrapChecking, mapOpen].some(Boolean),
     skipWhen: [done, ctx.blockedReason, submission.failure, submission.unverified, submission.refusal, submission.staged, ctx.loading, ctx.loadError],
     onClose: closeNow,
   });
   closeRef.current = close;
   const locked = submissionHolds(submission) || wrapChecking;
-  const shared = { service, request, ctx, submission, locked, dictationPending, onDictationPending: setDictationPending, onFullForm, isMobile, onWrapChecking: setWrapChecking };
+  const shared = { service, request, ctx, submission, locked, dictationPending, onDictationPending: setDictationPending, onFullForm, isMobile, onWrapChecking: setWrapChecking, onMapOpen: setMapOpen };
 
   return (
-    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps}>
-      <SheetHeader titleId={titleId} title={done ? `${work[0].toUpperCase()}${work.slice(1)} complete` : `Complete ${work}`} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx, fullFormAlways)} onClose={close} bodyContact />
+    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: [locked, dictationPending, mapOpen].some(Boolean) }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps}>
+      <SheetHeader titleId={titleId} title={done ? `${work[0].toUpperCase()}${work.slice(1)} complete` : `Complete ${work}`} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={[submitting, wrapChecking, mapOpen].some(Boolean)} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
       {done ? (
         <SavedView service={service} notice={done.notice} response={done.response} onCompleted={() => onCompleted?.(done.response || null)}>
           <GuidedQueueClearer serviceId={service?.id} response={done.response} />
@@ -200,20 +203,20 @@ function completionPhotosOf(slots, list) {
 
 // What Complete waits for, and what it sends: the sheet's own `missing` hold and
 // `record()` fields, joined to the photos, wrap-up, add-ons and preview check.
-function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, applicationsRecorded = false, tips }) {
+function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, visitOutcome = 'completed', applicationsRecorded = false, tips }) {
   const base = `/admin/dispatch/${service?.id}`;
   const photos = usePhotoSlotState({ base, slots });
   const [skipPhotos, setSkipPhotos] = useState(false);
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
-  const needsPhotos = !skipPhotos && !hasRequiredPhotos(slots, photos.list);
+  const needsPhotos = !skipPhotos && visitOutcome !== 'customer_declined' && !hasRequiredPhotos(slots, photos.list);
   // The first thing Complete still waits for, or ''.
   const hold = [
     dictationPending && 'Finish dictating before you complete.', photos.busy && 'Wait for the photo to finish loading.', missing, needsPhotos && ADD_PHOTOS,
   ].find(Boolean) || '';
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(hold));
   const wrapUp = useWrapUp({
-    gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded, spotFlagEnabled: ctx.fastCompletePhase1 === true,
+    gate: ctx.wrapUp, submission, service, request, base, visitOutcome, applicationsRecorded, spotFlagEnabled: ctx.fastCompletePhase1 === true,
     fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking,
   });
   const submit = async () => {
@@ -222,7 +225,7 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     submission.submit(
       () => ({
-        visitOutcome: 'completed',
+        visitOutcome,
         ...(ctx.visitIdentity ? { expectedVisit: ctx.visitIdentity } : {}),
         ...record(),
         completionPhotos: completionPhotosOf(slots, photos.list),
@@ -230,6 +233,7 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
         customerInteraction: form.customerHome,
         techTips: techTipsOf(form, !!tips),
         ...wrapUp.fields(CUSTOMER_TEXT_FLAGS),
+        ...reviewFieldsFor(visitOutcome),
         ...addonCheck.notDoneField(),
       }),
       summary,
@@ -242,7 +246,7 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
  * The form every one of these sheets shows, with the sheet's own questions as `children` between
  * the photos and the customer. `state` is useTermiteForm's, `heardNames` the chips
  * read from the note, `reportLines` the sentences the report quotes from it, `missing` the sheet's own hold ('' when none), `reminder` a
- * line that never holds, `record()` its /complete fields and `picker` its product
+ * line that never holds, `visitOutcome` how it ended (completed unless the sheet asks), `record()` its /complete fields and `picker` its product
  * search, if any.
  */
 export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, reminder, picker = null, children, ...props }) {

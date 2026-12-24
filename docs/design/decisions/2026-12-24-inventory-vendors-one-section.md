@@ -4,7 +4,7 @@
 
 **Context:** Prices opened on the same vendor list as Vendors and listed no prices. Price changes waiting for a decision were in two places, and "Matching" (price-match emails to the SiteOne rep) read like "mapping". The owner asked for Vendors with the rest under it, and approved these four names, including the two-word ones.
 
-**Reasoning:** One card per vendor holds the login, connections, price counts and next step. The CSV files are buttons on Needs mapping, the only list they serve. The count of pending approvals shows on Vendors so it is seen from any section.
+**Reasoning:** One line per vendor says what is left to do; a tap opens the login, connections and price counts. The CSV files are buttons on Needs mapping, the only list they serve. The count of pending approvals shows on Vendors so it is seen from any section.
 
 **Retained:** Every server route and role guard, and the paid Auto-map confirmation. `?tab=price-sync` opens Vendors; `?tab=approvals`, `?tab=price-match` and `/admin/price-match` still work. The two price-change lists (`price_approvals` and `price_approval_events`) stay separate on the server: Approvals shows both, the second view only as before, and the pending count covers the first.
 
