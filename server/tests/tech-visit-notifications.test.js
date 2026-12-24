@@ -72,7 +72,7 @@ jest.mock('../services/push-notifications', () => ({
 
 // The kinds this technician turned down on the notification settings.
 const mockTurnedDown = new Set();
-jest.mock('../services/alert-choice-scope', () => ({ technicianTurnedDown: async (_, alert) => mockTurnedDown.has(alert) }));
+jest.mock('../services/alert-choice-scope', () => ({ turnedDown: async (_, alert) => mockTurnedDown.has(alert) }));
 
 const db = require('../models/db');
 // The card transaction (lock + check + insert) runs against the same mock.

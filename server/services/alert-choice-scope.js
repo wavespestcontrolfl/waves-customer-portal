@@ -79,11 +79,13 @@ const cardKeySql = (card) => `CASE
   WHEN ${card}.type IN ('scoreboard_thu_recap', 'scoreboard_fri_recap') THEN 'tech_recap' END`;
 
 // A technician's own choice for one kind (alert-choices.js). A read that fails keeps what the kind does by itself.
-async function technicianTurnedDown(adminUserId, techAlert) {
+async function turnedDown(adminUserId, techAlert) {
   const startsQuiet = require('./admin-alert-levels').TECH_LIST_KINDS.has(techAlert);
   try {
-    const row = await require('../models/db')('notification_preferences').where({ admin_user_id: adminUserId, trigger_key: techAlert }).first('level');
-    return row?.level ? row.level !== 'ring' : startsQuiet;
+    const rows = await require('../models/db')('notification_preferences').where({ admin_user_id: adminUserId })
+      .whereIn('trigger_key', ['all', techAlert].filter(Boolean)).whereNotNull('level').select('trigger_key', 'level');
+    if (rows.some((row) => row.level !== 'ring')) return true; // 'all' is the one switch: its row is there only while everything is off
+    return startsQuiet && !rows.length;
   } catch (err) {
     require('./logger').warn(`[push] alert choice read failed (${err.code || err.name || 'error'}); the usual level holds`);
     return startsQuiet;
@@ -96,4 +98,4 @@ function hideTurnedOffCards(query, technicianId, card = 'tech_notifications') {
     AND choice.level = 'off' AND choice.trigger_key = ${cardKeySql(card)})`, [technicianId]);
 }
 
-module.exports = { technicianTurnedDown, listedStamp, forWhoOpenedTheGroup, turnedUp, hideTurnedDown, listedColumn, hideTurnedOffCards };
+module.exports = { turnedDown, listedStamp, forWhoOpenedTheGroup, turnedUp, hideTurnedDown, listedColumn, hideTurnedOffCards };

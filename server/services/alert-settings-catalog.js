@@ -5,10 +5,10 @@
  *   alert(key, name, options)   Ring, List or Off. `key` is a registry trigger or a technician kind (alert-sounds.js).
  *     claims    bell rows of these categories that carry no trigger key follow this alert's switch
  *     ringOnly  a phone banner with no bell row of its own: Ring or Off
- *   group(id, name, about, categories)   everything else, by category: All, Main or Off.
+ *   group(id, name, categories)   everything else, by category: All, Main or Off.
  */
 const alert = (key, name, { claims = [], ringOnly = false } = {}) => ({ key, name, claims, ringOnly });
-const group = (id, name, about, categories) => ({ id, name, about, categories });
+const group = (id, name, categories) => ({ id, name, categories });
 
 const OFFICE = [
   { name: 'People',
@@ -39,10 +39,10 @@ const OFFICE = [
       alert('customer_landline_from_call', 'New customer has a landline', { claims: ['customer_landline_from_call'] }),
     ],
     groups: [
-      group('leads', 'Leads', 'quotes owed, walk-ups, ad spend', ['lead']),
-      group('customers', 'Customers', 'duplicates, profile changes, account deletions', ['customer', 'customer_promotion_review', 'customer_retention', 'service-prefs']),
-      group('calls', 'Calls and texts', 'unsent texts, missed recordings, reschedule trouble', ['alert', 'comms', 'live_call_reminder', 'call']),
-      group('reviews', 'Reviews', 'low ratings, new reviews to link', ['review', 'review_low_rating']),
+      group('leads', 'Leads', ['lead']),
+      group('customers', 'Customers', ['customer', 'customer_promotion_review', 'customer_retention', 'service-prefs']),
+      group('calls', 'Calls and texts', ['alert', 'comms', 'live_call_reminder', 'call']),
+      group('reviews', 'Reviews', ['review', 'review_low_rating']),
     ] },
   { name: 'Money',
     alerts: [
@@ -63,11 +63,11 @@ const OFFICE = [
       alert('card_spend_daily_digest', 'Daily card summary'),
     ],
     groups: [
-      group('billing', 'Billing', 'stuck Auto Pay, visits not billed, refunds, tech billing, Zelle and checks', ['billing', 'billing_lane_review', 'payment']),
-      group('estimates', 'Estimates', 'accepted, declined, viewed, review needed', ['estimate', 'estimate_converted', 'estimate_measurement_review', 'estimate_hot_view', 'estimate_change_request']),
-      group('payouts', 'Payouts', 'failed payouts, deposits', ['payout']),
-      group('payroll', 'Payroll', 'failed paychecks, missed time', ['payroll']),
-      group('taxes', 'Taxes', 'filing dates, monthly close', ['tax']),
+      group('billing', 'Billing', ['billing', 'billing_lane_review', 'payment']),
+      group('estimates', 'Estimates', ['estimate', 'estimate_converted', 'estimate_measurement_review', 'estimate_hot_view', 'estimate_change_request']),
+      group('payouts', 'Payouts', ['payout']),
+      group('payroll', 'Payroll', ['payroll']),
+      group('taxes', 'Taxes', ['tax']),
     ] },
   { name: 'Visits',
     alerts: [
@@ -81,12 +81,12 @@ const OFFICE = [
       alert('job_complete', 'Job finished'),
     ],
     groups: [
-      group('schedule', 'Schedule', 'reschedule requests, booking checks, reminders not sent', ['schedule', 'appointment']),
-      group('conflicts', 'Conflicts', 'two visits in one slot, plan moves to check', ['schedule_conflict']),
-      group('service', 'Service', 'cancellations, plan holds, visits left open, WDO reports', ['service', 'stale_visit_sweep', 'wdo_report_attention']),
-      group('photos', 'Photos', 'customer photos before a visit', ['visit_prep_photos']),
-      group('stock', 'Truck and stock', 'missing tools, restock, truck photos', ['truck_kit', 'truck_photo_check', 'inventory']),
-      group('gates', 'Gate codes', 'codes to review', ['access_codes']),
+      group('schedule', 'Schedule', ['schedule', 'appointment']),
+      group('conflicts', 'Conflicts', ['schedule_conflict']),
+      group('service', 'Service', ['service', 'stale_visit_sweep', 'wdo_report_attention']),
+      group('photos', 'Photos', ['visit_prep_photos']),
+      group('stock', 'Truck and stock', ['truck_kit', 'truck_photo_check', 'inventory']),
+      group('gates', 'Gate codes', ['access_codes']),
     ] },
   { name: 'Company',
     alerts: [
@@ -105,10 +105,10 @@ const OFFICE = [
       alert('property_lookup_canary_failed', 'Property lookup failed'),
     ],
     groups: [
-      group('system', 'System', 'connections down, AI cost, access tokens', ['system', 'token_alert', 'credential', 'llm_cost']),
-      group('email', 'Email', 'complaints, mail rescued from spam', ['email_digest', 'email_alert', 'email_rescue', 'email_rescue_review']),
-      group('marketing', 'Marketing', 'newsletter delivery, social posts, content', ['newsletter', 'content', 'social_compliance_rejected']),
-      group('ai', 'AI reports', 'weekly findings, prompt changes, call checks', ['ops_digest', 'knowledge', 'agents', 'typed_decisions', 'call_pipeline_drift', 'eval_regression']),
+      group('system', 'System', ['system', 'token_alert', 'credential', 'llm_cost']),
+      group('email', 'Email', ['email_digest', 'email_alert', 'email_rescue', 'email_rescue_review']),
+      group('marketing', 'Marketing', ['newsletter', 'content', 'social_compliance_rejected']),
+      group('ai', 'AI reports', ['ops_digest', 'knowledge', 'agents', 'typed_decisions', 'call_pipeline_drift', 'eval_regression']),
     ] },
 ];
 
