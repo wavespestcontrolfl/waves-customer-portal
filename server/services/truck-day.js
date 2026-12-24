@@ -104,13 +104,16 @@ async function routeDate({ technicianId, now, conn }) {
   return row?.day ? dateOnlyString(row.day) : today;
 }
 
+// Staff placed it by hand, whatever became of an automatic order before it.
+const BY_HAND_SQL = "prr.metadata->'lastManualAction'->>'action' = 'mark_ordered'";
+
 // Walk-in stores holding an order that is bought and not received yet: a stop on the way. The store the order was sent to,
 // else the one the product is bought at. The order list has no field for shipped or collected, so a store that only ships is left out by name.
 async function readPickups(conn) {
   const { liveOrderSql } = require('./procurement/order-dispatch');
   const { counterStoresFor, isCounterStore, siteLink } = require('./procurement/order-cart');
   const rows = await conn('product_restock_requests as prr').leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').leftJoin('vendors as v', 'v.id', 'vo.vendor_id')
-    .where('prr.status', 'ordered').whereRaw(`(vo.id IS NULL OR ${liveOrderSql('vo')})`).select('prr.product_id', 'v.name', 'v.website');
+    .where('prr.status', 'ordered').whereRaw(`(vo.id IS NULL OR ${liveOrderSql('vo')} OR ${BY_HAND_SQL})`).select('prr.product_id', 'v.name', 'v.website');
   const usual = await counterStoresFor([...new Set(rows.filter((row) => !row.name).map((row) => String(row.product_id)))]);
   const stores = rows.map((row) => (row.name ? { name: row.name, website: siteLink(row.website) } : usual.get(String(row.product_id)))).filter((store) => isCounterStore(store?.name));
   return [...new Map(stores.map((store) => [store.name, store])).values()].sort((a, b) => a.name.localeCompare(b.name));
