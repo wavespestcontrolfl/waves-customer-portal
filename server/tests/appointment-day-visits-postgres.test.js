@@ -24,14 +24,14 @@ const postgres = SKIP ? describe.skip : describe;
 let mockPg;
 jest.setTimeout(60000);
 
-const ENV = { GATE_DAY_REMINDER_FIRST_STOP: 'true', GATE_APPOINTMENT_PAGE: 'true', JWT_SECRET: 'appointment-day-test-secret-0123456789abcdef' };
+const ENV = { GATE_DAY_REMINDER_FIRST_STOP: 'true', GATE_APPOINTMENT_PAGE: 'true', GATE_DAY_ONLY_PROMISE: 'false', JWT_SECRET: 'appointment-day-test-secret-0123456789abcdef' };
 const dayPlus = (n) => etDateString(addETDays(parseETDateTime(`${etDateString()}T12:00`), n));
 const TOMORROW = dayPlus(1);
 
 postgres('the appointment page lists a customer\'s day', () => {
   let dayVisitsField;
   let buildAppointmentLink;
-  const made = { customers: [], visits: [], payers: [] };
+  const made = { customers: [], visits: [], payers: [], techs: [] };
   const savedEnv = {};
 
   beforeAll(() => {
@@ -45,10 +45,13 @@ postgres('the appointment page lists a customer\'s day', () => {
     Object.keys(savedEnv).forEach((k) => { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; });
     if (!mockPg) return;
     await mockPg('short_codes').whereIn('customer_id', made.customers).del();
+    await mockPg('appointment_reminders').whereIn('customer_id', made.customers).del();
+    await mockPg('notification_prefs').whereIn('customer_id', made.customers).del();
     await mockPg('scheduled_services').whereIn('id', made.visits).del();
     await mockPg('customer_properties').whereIn('customer_id', made.customers).del();
     await mockPg('customers').whereIn('id', made.customers).del();
     await mockPg('payers').whereIn('id', made.payers).del();
+    await mockPg('technicians').whereIn('id', made.techs).del();
     await mockPg.destroy();
   });
 
@@ -148,5 +151,52 @@ postgres('the appointment page lists a customer\'s day', () => {
     expect((await dayVisitsField(a, key)).lawnPrep).toBeUndefined();
     await mockPg('scheduled_services').where({ id: b.id }).update({ window_start: null, window_end: null });
     expect((await list(a, key)).find((v) => !v.thisVisit)).toMatchObject({ arrivalWindow: null, dayOnly: false });
+  });
+
+  test('a rental with the home\'s street and unit in another city is still a rental', async () => {
+    const c = await makeCustomer();
+    await mockPg('customer_properties').where({ id: c.props[1] }).update({ address_line1: '1 Example Court', city: 'Venice', zip: '34285' });
+    const [a] = [await visit(c, 0, '08:00'), await visit(c, 1, '09:00', { service_type: 'Lawn Care', service_address_line1: null })];
+    expect((await dayVisitsField(a, await keyOf(a))).lawnPrep).toBeUndefined();
+  });
+
+  test('one route: ties and visits with no window follow the route; two technicians: the window decides', async () => {
+    const c = await makeCustomer(3);
+    const techs = await mockPg('technicians').insert(['One', 'Two'].map((n) => ({ name: `Synthetic ${n}` }))).returning('id');
+    made.techs.push(...techs.map((t) => t.id));
+    const on = (i, order) => ({ technician_id: techs[i].id, route_order: order });
+    const [a, b, d] = [await visit(c, 0, '08:00', on(0, 3)), await visit(c, 1, '08:00', on(0, 2)), await visit(c, 2, '14:00', { ...on(0, 1), window_start: null, window_end: null })];
+    const key = await keyOf(a);
+    const streets = async () => (await list(a, key)).map((v) => v.address[0]).join('');
+    expect(await streets()).toBe('321');
+    await mockPg('scheduled_services').where({ id: d.id }).update({ window_start: '14:00', window_end: '15:00' });
+    expect(await streets()).toBe('213');
+    await mockPg('scheduled_services').where({ id: b.id }).update({ technician_id: techs[1].id, window_start: '09:00' });
+    await mockPg('scheduled_services').where({ id: d.id }).update({ window_start: null, window_end: null });
+    expect(await streets()).toBe('123');
+  });
+
+  test('day-only windows are held back until the day\'s earliest visit is a day away, then all shown together', async () => {
+    process.env.GATE_DAY_ONLY_PROMISE = 'true';
+    const c = await makeCustomer();
+    await mockPg('notification_prefs').insert({ customer_id: c.id, sms_enabled: true, service_reminder_72h: true, service_reminder_24h: true })
+      .onConflict('customer_id').merge();
+    const old = new Date(Date.now() - 20 * 86400000);
+    const reminded = async (home, start, day) => {
+      const row = await visit(c, home, start, { scheduled_date: day, is_recurring: true });
+      await mockPg('appointment_reminders').insert({
+        scheduled_service_id: row.id, customer_id: c.id, appointment_time: parseETDateTime(`${day}T${start}`), service_type: row.service_type,
+        confirmation_sent: true, source: 'admin_manual', created_at: old, updated_at: old,
+      });
+      return row;
+    };
+    const shown = async (row, day) => (await list(row, await keyOf(row, day))).map((v) => [v.dayOnly, Boolean(v.arrivalWindow)]);
+    // Just after midnight tomorrow is always less than a day away; the late visit usually is not.
+    const near = await reminded(0, '00:15', TOMORROW);
+    await reminded(1, '23:30', TOMORROW);
+    expect(await shown(near, TOMORROW)).toEqual([[false, true], [false, true]]);
+    const far = await reminded(0, '08:00', dayPlus(4));
+    await reminded(1, '14:00', dayPlus(4));
+    expect(await shown(far, dayPlus(4))).toEqual([[true, false], [true, false]]);
   });
 });

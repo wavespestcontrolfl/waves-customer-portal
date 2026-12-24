@@ -759,7 +759,7 @@ function dayVisitState(v) {
 async function dayLawnPrep(svc, { customer, visits }) {
   const { address_line1, address_line2, city, state, zip } = customer;
   for (const v of visits.filter((x) => x.id !== svc.id && dayVisitState(x) === 'scheduled')) {
-    const place = v.service_address_line1 ? v : { service_address_line1: v.address_line1, service_address_line2: v.address_line2 };
+    const place = v.service_address_line1 ? v : { service_address_line1: v.address_line1, service_address_line2: v.address_line2, service_address_city: v.city, service_address_zip: v.zip };
     const field = await lawnPrepField({ ...v, ...place, address_line1, address_line2, city, state, zip }, 'upcoming');
     if (field.lawnPrep) return field;
   }
@@ -770,7 +770,9 @@ async function dayVisitsField(svc, dayKey) {
   try {
     const listed = await require('../services/day-visits').listedDay(db, svc, apptDateStr(svc.scheduled_date), dayKey);
     if (!listed) return {};
-    const dayOnly = await dayOnlyIds(db, listed.visits);
+    // One 24-hour text stands for the day, so every window it held back is shown from the day's earliest visit on.
+    const earliest = listed.visits.map((v) => v.window_start).filter(Boolean).sort()[0];
+    const dayOnly = await dayOnlyIds(db, listed.visits.map((v) => ({ ...v, window_start: v.window_start && earliest })));
     return {
       dayVisits: await Promise.all(listed.visits.map(async (v) => ({
         address: propertyStreetLine(v) || require('../services/same-day-reminder-digest').formatDigestAddress(v, listed.customer) || null,
