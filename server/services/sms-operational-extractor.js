@@ -174,14 +174,21 @@ function matchesExplicitAccessCode({ quote, field, value }) {
 // sensitive-output guard. Exempt a value only when the key names an id AND
 // the value is UUID-shaped, so free text can never claim the exemption.
 const ID_KEY = /(?:^|_)(?:id|ref)$/;
+const ID_LIST_KEY = /(?:^|_)(?:ids|refs)$/;
 const OPAQUE_ID = /^(?:[a-z_]+:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function opaqueId(key, item) {
   return ID_KEY.test(String(key)) && OPAQUE_ID.test(item);
 }
 
 function stringifySmsEvidence(value) {
-  return JSON.stringify(value, (key, item) => typeof item === 'string' && !opaqueId(key, item)
-    ? scrubPans(item) : item);
+  // An entry of a list named for ids (witness_refs) has only its position as
+  // key, so the list itself is remembered and its entries get the same exemption.
+  const idLists = new Set();
+  return JSON.stringify(value, function scrubItem(key, item) {
+    if (Array.isArray(item) && ID_LIST_KEY.test(key)) idLists.add(item);
+    if (typeof item !== 'string') return item;
+    return opaqueId(idLists.has(this) ? 'id' : key, item) ? item : scrubPans(item);
+  });
 }
 
 // Returns { system, text }. channel (coordinator correction #7, 2026-09-29):

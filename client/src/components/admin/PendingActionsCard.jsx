@@ -18,6 +18,7 @@
  * All approval hosts use the same controls and follow the active staff theme.
  */
 import { Button } from "../ui/Button";
+import { Countdown, NO_ANSWER, NO_OUTCOME, PlainCard, SavedRecord, showsPlain } from "./PlainActionCard";
 import { useEffect, useRef, useState } from "react";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -74,19 +75,14 @@ function receiptMessage(body, state, fallbackError) {
   const direct = body.warning || body.result?.warning || body.result?.error || body.result?.message;
   if (direct) return direct;
   if (state === undefined && body.outcome === "awaiting_approval") return fallbackError || null;
-  if (state === "unknown") return "The outcome is not established. Check status before taking further action.";
-  if (state === "failed") return "The action could not be completed";
+  if (state === "unknown") return NO_OUTCOME;
+  if (state === "failed") return NO_ANSWER;
   return null;
 }
 
 function detailIsNeutral(body, state) {
   return state === 'confirmed'
     && !(body?.warning || body?.result?.warning || body?.result?.error) && Boolean(body?.result?.message);
-}
-
-function countdownLabel(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 // The server's shortlist on a "choose the product" card, or null.
@@ -227,11 +223,7 @@ function ProductChoiceRow({ actionId, choice, picked, busy, onPick }) {
 function ProductPickerControls({ actionId, choices, picked, busy, status, remaining, onPick, onChoose, onCancel }) {
   return (
     <div className="flex flex-col gap-2">
-      {remaining !== null && (
-        <div className="text-[14px] text-zinc-500">
-          {countdownLabel(remaining)}
-        </div>
-      )}
+      <Countdown remaining={remaining} />
       <fieldset className="border-0 m-0 p-0 flex flex-col gap-1">
         <legend className="text-[14px] text-zinc-900 mb-1">
           Which product?
@@ -482,7 +474,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
         const receiptResult = receiptBody?.result;
         const savedReceipt = status === 'confirmed' && receiptResult?.verification?.persisted === true ? receiptResult.receipt : null;
         const detail = errorById[action.id] || action.resolvedWarning || receiptResult?.warning || receiptResult?.error || receiptResult?.message
-          || (status === 'unknown' ? 'The outcome is not established. Check status before taking further action.' : null);
+          || (status === 'unknown' ? NO_OUTCOME : null);
         // Codex #4715 r3 P1: prefer the neutral flag showReceipt stored
         // alongside errorById (same body, same tick); an action resolved
         // via props (resolvedStatus/resolvedWarning/action.receipt) never
@@ -506,6 +498,14 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
         // one it is, and its buttons are described by that title (their names stay Confirm and Cancel). One card reads as before.
         const several = shown.length > 1;
         const titleId = `pending-card-title-${action.id}`;
+        if (!expired && showsPlain(action.contract, status)) {
+          return (
+            <PlainCard key={action.id} plain={action.contract.plain} status={status} detail={detail} receipt={savedReceipt} titleId={titleId}
+              remaining={remaining} number={cardIndex + 1} total={shown.length}
+              details={<ContractView contract={action.contract} showApproval={!settled} />}
+              onConfirm={() => decide(action, "confirm")} onCancel={() => decide(action, "cancel")} onCheck={() => checkStatus(action)} />
+          );
+        }
 
         return (
           <div
@@ -552,13 +552,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
               </div>
             )}
 
-            {savedReceipt?.summary && <div className={'text-[14px] text-zinc-700 mb-2'}>
-              {savedReceipt.summary}
-            </div>}
-            {savedReceipt?.href?.startsWith('/admin/') && <a href={savedReceipt.href}
-              className={'inline-flex items-center min-h-11 text-[14px] underline text-zinc-900'}>
-              Open saved record
-            </a>}
+            <SavedRecord receipt={savedReceipt} />
 
             {status === "unknown" && (
               <Button variant="primary" density="comfortable" type="button" onClick={() => checkStatus(action)}>
@@ -575,11 +569,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
                 onChoose={() => chooseProduct(action)} onCancel={() => decide(action, "cancel")} />
             ) : !settled ? (
               <div className="flex flex-col gap-2">
-                {remaining !== null && (
-                  <div className="text-[14px] text-zinc-500">
-                    {countdownLabel(remaining)}
-                  </div>
-                )}
+                <Countdown remaining={remaining} />
                 {previewOnly && (
                   <div className="text-[14px] text-zinc-700">
                     This card was made as a preview only and can&apos;t be applied. Ask again for a fresh card.
