@@ -93,7 +93,7 @@ import {
   normalizeServiceCoverage,
   tracedVariantFallback,
 } from '../components/report/panels/serviceCoverageModel';
-import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, pestLeadOrderActive, techNoteCoversPrimaryMove } from '../components/report/pestV2/PestLeadLayout';
+import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, pestLeadOrderActive } from '../components/report/pestV2/PestLeadLayout';
 import BoraCareReportCard, { isBoraCareApplication, resolveBoraCareAreaLabel } from '../components/report/boracare/BoraCareReportCard';
 
 export {
@@ -1367,7 +1367,7 @@ function statusSummaryCore(data = {}, mode = 'live', nowMs = Date.now()) {
     // "Action needed") — same rule as the cockroach/termite/snapshot
     // branches above: it must not be overwritten by "took care of it!".
     const pestStatus = data.pestReportV2?.status;
-    if (pestStatus?.label && ['recommended', 'action'].includes(String(pestStatus.key || ''))) {
+    if (pestStatus?.label && String(pestStatus.key || '') === 'action') {
       return {
         heading: 'your service is complete!',
         status: allReady ? 'Ready now' : 'Service complete',
@@ -4483,7 +4483,7 @@ function PestLeadReportView({
       <PestReportV2Section
         data={data.pestReportV2} reportSections={reportSections} nextVisitLabel={nextSameServiceLabel}
         print={false} token={token} mode={mode} tracedMap={data.treatmentMap?.traced || null}
-        hidePrimaryMove={techNoteCoversPrimaryMove(data, mode)} pressureTrendSlot={trendSlot}
+        pressureTrendSlot={trendSlot}
       />
       {recordedFindingsList && (
         <section data-glass="card" className="sr-section">

@@ -716,7 +716,7 @@ export default function ServiceReportDocument({ data, token }) {
     // — leads and the re-service framing follows it. Otherwise the
     // re-service sentence leads the summary.
     const pestStatus = data.pestReportV2?.status;
-    const pestAttention = ['recommended', 'action'].includes(String(pestStatus?.key || ''));
+    const pestAttention = String(pestStatus?.key || '') === 'action';
     const snapshot = data.reportV2?.snapshot;
     const snapshotAttention = Boolean(snapshot?.watching?.length);
     const lines = [reservice.result, reservice.expectation].filter((line) => typeof line === 'string' && line.trim());
@@ -781,8 +781,7 @@ export default function ServiceReportDocument({ data, token }) {
   const lawnV2Watering = data.serviceLine === 'lawn' && Boolean(v2);
 
   const v2StatusLine = (() => {
-    if (pestV2?.status?.label) return { label: 'Protection status', value: pestV2.status.label, detail: pestV2.statusSummary };
-    if (mosquitoV2?.status?.label) return { label: 'Yard usability', value: mosquitoV2.status.label, detail: mosquitoV2.statusSummary };
+    // Pest and mosquito print no status word ("Protected", owner 2026-12-24): the summary and findings say it.
     // The findings below carry the headline; only the cause behind them is not
     // printed anywhere else. No score or rating prints (owner 2026-12-22).
     const cause = v2Lead?.why || v2?.snapshot?.rootCause;
@@ -808,15 +807,6 @@ export default function ServiceReportDocument({ data, token }) {
   // PEST_REPORT_V2 puts the approved concern card here; non-V2 pest reports
   // use the top-level customerConcernCard. Both must survive into the PDF.
   const v2Concern = pestV2?.customerConcern || mosquitoV2?.customerConcern || null;
-  // buildPrimaryMove returns { title, why, impact, dueLabel } in BOTH builders
-  // (pest-report-v2.js / mosquito-report-v2.js) — an earlier customerText/text
-  // lookup here silently always resolved to null (codex P1 r2).
-  const primaryMove = pestV2?.primaryMove || mosquitoV2?.primaryMove || null;
-  const moveText = (move) => (move?.title
-    ? [move.title, move.why, move.impact].filter(Boolean).join(' ')
-      + (move.dueLabel ? ` (${move.dueLabel})` : '')
-    : null);
-  const v2NextMove = moveText(primaryMove);
   // Termite V2 rows render INDEPENDENTLY of the pest/mosquito/lawn chain —
   // a combined pest + termite visit carries BOTH pestReportV2 and a
   // companion termiteReportV2, and the permanent PDF must print both
@@ -834,7 +824,6 @@ export default function ServiceReportDocument({ data, token }) {
   // map — print it so the documented servicing survives (codex P2 #3600 r18).
   const termiteServicedMetric = (Array.isArray(termiteV2?.metrics) ? termiteV2.metrics : [])
     .find((m) => m && m.label === 'Stations serviced' && m.value && m.value !== '0') || null;
-  const termiteNextMove = moveText(termiteV2?.primaryMove);
 
 
   const recommendations = [];
@@ -900,8 +889,6 @@ export default function ServiceReportDocument({ data, token }) {
     if (!bannerSentences.length) { pushRec(text); return; }
     pushRec(bannerSentences.reduce((acc, line) => acc.split(line).join(' '), String(text || '')).replace(/\s+/g, ' '));
   };
-  pushRec(v2NextMove);
-  pushRec(termiteNextMove);
   // "Your next step" — the homeowner task a V2 top issue assigns. Lives on
   // snapshot.customerAction and per-insight customerAction; omitting it drops
   // required actions (e.g. correcting irrigation) from the artifact.
@@ -1310,7 +1297,7 @@ export default function ServiceReportDocument({ data, token }) {
                   : [insight.whatWeSaw, insight.whyItMatters, insight.wavesAction]).filter(Boolean).join(' ')}
               </Bullet>
             ))}
-            {defenseBlock?.summary && !sameSentence(defenseBlock.summary, v2StatusLine?.detail) && <Bullet>{defenseBlock.summary}</Bullet>}
+            {defenseBlock?.summary && !sameSentence(defenseBlock.summary, (pestV2 || mosquitoV2).statusSummary) && <Bullet>{defenseBlock.summary}</Bullet>}
             {defenseItems.map((item) => (
               <Bullet key={item.key || item.label}>
                 <strong>{item.label}{item.status ? ` (${item.status})` : ''}:</strong> {item.detail}
