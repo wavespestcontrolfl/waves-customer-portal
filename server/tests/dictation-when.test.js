@@ -29,6 +29,23 @@ describe('a spoken send time', () => {
     expect(send('sometime next week at 8 am')).toEqual({ values: [], missing: 'day' });
   });
 
+  test('two days each said with a time stay two pairs, and any other mix is not read', () => {
+    const both = ['2026-12-25T08:00', '2026-12-28T15:00'];
+    expect(send('tomorrow at 8 am or Monday at 3 pm').values).toEqual(both);
+    expect(send('8 am tomorrow or 3 pm Monday').values).toEqual(both);
+    expect(send('tomorrow or Monday at 8 am or at 3 pm')).toEqual({ values: [], missing: 'day' });
+  });
+
+  test.each(['in two weeks and one day at 8 am', 'in a week and a half at 8 am', 'in one and a half weeks at 8 am', 'in two or three days at 8 am',
+    'one and a half weeks from now at 8 am', 'two or three days from now at 8 am', 'in two weeks on Friday at 8 am', 'two days from Friday at 8 am', 'last March 5th at 8 am'])(
+    '%s fills in nothing', (words) => expect(send(words).values).toEqual([]));
+
+  test('a time the clocks skip in spring is asked for again', () => {
+    expect(send('March 14th 2027 at 2:30 am')).toEqual({ values: [], missing: 'time' });
+    expect(send('March 14th 2027 at 3:30 am').values).toEqual(['2027-03-14T03:30']);
+    expect(send('November 7th 2027 at 1:30 am').values).toEqual(['2027-11-07T01:30']);
+  });
+
   test('a clock time alone keeps the day already in the box', () => {
     expect(send('make it 10 am', { current: '2026-12-29T08:00' }).values).toEqual(['2026-12-29T10:00']);
   });
@@ -42,6 +59,10 @@ describe('a spoken date', () => {
     ['3 days ago', ['2026-12-21']],
     ['December 3rd', ['2026-12-03']],
     ['March 5th', ['2027-03-05']],
+    ['next December 3rd', ['2027-12-03']],
+    ['last March 5th', ['2026-03-05']],
+    ['two weeks ago', ['2026-12-10']],
+    ['a week from today', ['2026-12-31']],
     ['January 5th 2026', ['2026-01-05']],
     ['the 20th', ['2026-12-20', '2027-01-20']],
   ])('%s', (words, values) => expect(date(words)).toEqual({ values, missing: null }));
