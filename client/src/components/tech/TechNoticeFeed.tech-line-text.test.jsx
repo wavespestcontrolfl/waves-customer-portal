@@ -52,6 +52,35 @@ describe('TechNoticeFeed — tech line text card', () => {
     expect(cards[1]).toHaveTextContent('Gate code is 4412, dog is friendly');
   });
 
+  // Owner 2026-12-24: a card that went away says so, with Undo (useNoticeUndo.jsx).
+  const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(10_500); });
+  it('the X says what was cleared, and Undo brings the card back', async () => {
+    const calls = stubFeed([TEXT]);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Cleared: Maria Ruiz');
+    expect(screen.queryByTestId('tech-line-text')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByTestId('tech-line-text')).toBeInTheDocument();
+    expect(calls).toContainEqual({ url: expect.stringContaining('/api/tech/notifications/n-text/restore'), method: 'POST' });
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
+  it('a text somebody answered says so; one joined by the customer\'s next text does not', async () => {
+    const feed = [TEXT];
+    stubFeed(feed);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    await screen.findByTestId('tech-line-text');
+    feed.splice(0, 1, { ...TEXT, id: 'n-next' });
+    await poll();
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+    feed.length = 0;
+    await poll();
+    expect(await screen.findByText('Cleared: Maria Ruiz, answered')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+  });
+
   // Reply (C17): the server names the visit (reply_visit_id) only for the tech's own visit when
   // the phone on file texted; Reply sends from the tech's own line through POST /tech/line/sms.
   const LINE = { line: { number: '+19413529161', formatted: '(941) 352-9161', label: 'Tech line' } };
