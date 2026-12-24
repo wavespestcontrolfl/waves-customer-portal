@@ -1545,14 +1545,14 @@ const NOTICE_CHOICE_COLUMNS = ['service_reminder_24h_channel', 'service_reminder
 const CHANNEL_CHOICE_STAMPS = new Set(['request_channel_explicit', 'appointment_confirmation_channel_explicit',
   ...NOTICE_CHOICE_COLUMNS.map((col) => `${col}_explicit`)]);
 
-// The notice stamps after a merge: a channel is a choice when either record's person chose the one that was kept.
-// Folding the stamp as consent let a duplicate nobody touched erase the kept customer's own Text choice.
+// The notice stamps after a merge: each says whether the person whose channel was kept chose it. Folding the stamp as
+// consent let a duplicate nobody touched erase the kept customer's own Text choice; and when both records say Text, the
+// duplicate's choice (possibly another person's) does not become the kept customer's.
 function mergedNoticeChoices(winnerRow, loserRow, updates) {
   const stamps = {};
   for (const col of NOTICE_CHOICE_COLUMNS) {
     const stamp = `${col}_explicit`;
-    const kept = updates[col] ?? winnerRow[col];
-    const chosen = [winnerRow, loserRow].some((row) => row[col] === kept && row[stamp] === true);
+    const chosen = (Object.hasOwn(updates, col) ? loserRow : winnerRow)[stamp] === true;
     if (Object.hasOwn(winnerRow, stamp) && Boolean(winnerRow[stamp]) !== chosen) stamps[stamp] = chosen;
   }
   return stamps;
@@ -2934,13 +2934,13 @@ function inheritedAutopayRestrictions(winner, loser, now = Date.now(), { loserHa
   return restrictions;
 }
 
-// Whether anyone ever dealt with Auto Pay on this record: a saved card, or an autopay_log row (every turn-off commits
-// one with the state change). A `skipped_` row is not that: the daily billing run writes one for every customer it
-// passes over, enrolled or not (billing-cron.js). Read BEFORE the sweep moves both to the winner. A failed read throws: the merge stops
+// Whether anyone ever dealt with Auto Pay on this record: a saved card now or once, or an `autopay_` row in its log
+// (every turn-off commits one with the state change). The log's other rows are written for customers who never enrolled
+// too: the daily billing run's skips, a declined manual charge, a new billing day. Read BEFORE the sweep moves both to the winner. A failed read throws: the merge stops
 // rather than guess about a charge setting.
 async function hadAutopayHistory(database, customerId) {
   const card = await database('payment_methods').where({ customer_id: customerId }).first('id');
-  return Boolean(card || await database('autopay_log').where({ customer_id: customerId }).whereRaw("NOT starts_with(event_type, 'skipped_')").first('id'));
+  return Boolean(card || await database('autopay_log').where({ customer_id: customerId }).whereRaw("(starts_with(event_type, 'autopay_') OR starts_with(event_type, 'payment_method_'))").first('id'));
 }
 
 // ---------------------------------------------------------------------------

@@ -62,7 +62,7 @@ maybeDescribe('a receipt sent to two inboxes (live Postgres)', () => {
     expect(await book({ text: receipt('8800-1122-3344'), html: '<p>b</p>', second: 86400 })).not.toBe(first);
   });
 
-  test.each(['unknown', '0000000', 'CLOUD', 'pending'])('"Payment ID: %s" is no payment number', async (id) => {
+  test.each(['unknown', '0000000', 'CLOUD', 'pending', '****123456', 'XXXX-123456', '1\nOriginal transaction ID: 880011223344'])('"Payment ID: %s" is no payment number', async (id) => {
     const first = await book({ text: receipt(id), html: '<p>a</p>' });
     expect(await book({ text: receipt(id), html: '<p>b</p>' })).not.toBe(first);
   });
@@ -73,6 +73,13 @@ maybeDescribe('a receipt sent to two inboxes (live Postgres)', () => {
     expect(await book({ text: receipt('8800-1122-3344'), html: '<p>c</p>', number: 'INV-1001' })).toBe(first);
     expect(await book({ text: receipt('8800-1122-3344'), html: '<p>d</p>' })).toBe(first);
     expect(await book({ text: receipt('8800-1122-3344'), html: '<p>e</p>', number: 'INV-1002' })).not.toBe(first);
+  });
+
+  test('a placeholder read as the invoice number is no number: the copy with the real one still joins', async () => {
+    const first = await book({ text: receipt('8800-1122-3344'), html: '<p>a</p>', number: 'unknown' });
+    expect(await book({ text: receipt('8800-1122-3344'), html: '<p>b</p>', number: 'N/A' })).toBe(first);
+    expect(await book({ text: receipt('8800-1122-3344'), html: '<p>c</p>', number: 'INV-1001' })).toBe(first);
+    expect((await db('expenses').where({ id: first }).first('description')).description).toContain('INV-1001');
   });
 
   test('two copies whose own invoice numbers were read and differ stay two expenses', async () => {

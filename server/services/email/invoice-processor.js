@@ -223,10 +223,13 @@ function expenseDescription(vendorName, invoiceNumber) {
 // Only a plain string or finite number up to INVOICE_NUMBER_MAX characters
 // can identify a receipt: the classifier's value is untyped, and an object
 // would stringify to "[object Object]" for every invoice.
+const PLACEHOLDER_NUMBER = /^(unknown|n\/?a|null|none|string|tbd|-+|0+)$/i;
+// As read, but a placeholder is no number: it would name the expense "#unknown" and hide it from the copy with the real one.
+const printedInvoiceNumber = (n) => (PLACEHOLDER_NUMBER.test(String(n ?? '').trim()) ? null : n);
 function scalarInvoiceNumber(n) {
   const s = typeof n === 'string' || (typeof n === 'number' && Number.isFinite(n)) ? String(n).trim() : '';
   // A placeholder ("unknown", "N/A", "string", "-") is no identifier.
-  if (!s || s.length > INVOICE_NUMBER_MAX || /^(unknown|n\/?a|null|none|string|tbd|-+|0+)$/i.test(s)) return null;
+  if (!s || s.length > INVOICE_NUMBER_MAX || PLACEHOLDER_NUMBER.test(s)) return null;
   return s;
 }
 // Only a name from the domain mapping or printed on the invoice identifies
@@ -424,11 +427,11 @@ const PAID = 'paid';
 // own number, that number says it is one payment. A vendor that writes to two of our inboxes puts different link codes
 // in each HTML copy, the copies can land a second apart, and the classifier can read the number in one and miss it in
 // the other. Two real payments print two numbers, so their texts differ and both are booked. The number must look like
-// one ("CLOUD K7Q2ZD", "ch_...", or six digits): "unknown" or "0000" proves nothing. Two copies whose own invoice
-// numbers were both read and differ are never one expense: an expense without one takes
-// the first number a copy brings.
-const PAYMENT_NUMBER = '\\m(payment|transaction|receipt) (id|number|no|no[.]|#) *[:#] *'
-  + '(cloud [a-z0-9]{6}\\M|ch_[a-z0-9]{10,}|(?=(\\S*[0-9]){6})\\S*[1-9])';
+// one ("CLOUD K7Q2ZD", "ch_...", or six digits): "unknown", "0000", a masked number or another
+// payment's number ("Original transaction ID") proves nothing. Two copies whose own invoice
+// numbers were both read and differ are never one expense: an expense without one takes the first number a copy brings.
+const PAYMENT_NUMBER = '(?<!(original|parent|related|previous|refunded) )\\m(payment|transaction|receipt) (id|number|no|no[.]|#) *[:#] *'
+  + '(cloud [a-z0-9]{6}\\M|ch_[a-z0-9]{10,}|(?!x{2})(?=([a-z0-9_-]*[0-9]){6})[a-z0-9_-]*[1-9][a-z0-9_-]*(?=$|[^a-z0-9_*•-]))';
 const NO_NUMBER = ' Invoice — via email';
 async function findSameNoticeExpense(conn, emailId, amount, description, invoiceNumber) {
   const me = await conn('emails').where({ id: emailId }).first('from_address', 'received_at', 'subject', 'has_attachments');
@@ -794,7 +797,7 @@ async function processVendorInvoice(email, classification) {
   // The paid check follows where the AMOUNT came from: a parsed PDF with no
   // total also falls back to the classifier.
   const amountFromClassifier = parsedInvoice?.total == null;
-  const invoiceNumber = parsedInvoice?.invoice_number || classification.extracted?.invoice_number;
+  const invoiceNumber = printedInvoiceNumber(parsedInvoice?.invoice_number) || printedInvoiceNumber(classification.extracted?.invoice_number);
   const { invoiceDate, dateFromInvoice } = receiptDate(parsedInvoice, classification.extracted?.invoice_date, email.received_at);
   const { tax_year: taxYear, quarter } = taxPeriodFor(invoiceDate);
 

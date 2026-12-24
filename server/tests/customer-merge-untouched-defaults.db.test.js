@@ -49,6 +49,8 @@ maybeDescribe('merging in a duplicate nobody ever touched (live Postgres)', () =
     ['nothing on record', () => {}],
     ['only the rows the daily billing run writes for anyone it passes over', (id) => db('autopay_log').insert([
       { customer_id: id, event_type: 'skipped_disabled' }, { customer_id: id, event_type: 'skipped_billing_mode' }])],
+    ['only a declined manual charge and a new billing day', (id) => db('autopay_log').insert([
+      { customer_id: id, event_type: 'charge_failed' }, { customer_id: id, event_type: 'billing_day_changed' }])],
   ])('Auto Pay stays on when the duplicate has %s, and the preview says so', async (_name, act) => {
     const ids = await pair();
     await act(ids.loserId);
@@ -90,12 +92,16 @@ maybeDescribe('merging in a duplicate nobody ever touched (live Postgres)', () =
         en_route_channel: 'sms', en_route_channel_explicit: true, service_complete_channel: 'both', service_complete_channel_explicit: true,
         billing_email: 'billing@example.invalid', service_report_notify_billing: true,
       },
-      copyPrefs: { tech_arrived_channel: 'email', tech_arrived_channel_explicit: true, seasonal_tips: false },
+      copyPrefs: {
+        tech_arrived_channel: 'email', tech_arrived_channel_explicit: true, seasonal_tips: false,
+        service_reminder_72h_channel: 'sms', service_reminder_72h_channel_explicit: true, // the other person's Text choice stays theirs
+      },
     });
     await merge(ids);
     expect(await prefsRow(ids.winnerId)).toMatchObject({
       en_route_channel: 'sms', en_route_channel_explicit: true, service_complete_channel: 'both', service_complete_channel_explicit: true,
       service_report_notify_billing: true, tech_arrived_channel: 'email', tech_arrived_channel_explicit: true, seasonal_tips: false,
+      service_reminder_72h_channel: 'sms', service_reminder_72h_channel_explicit: false,
     });
   });
 
