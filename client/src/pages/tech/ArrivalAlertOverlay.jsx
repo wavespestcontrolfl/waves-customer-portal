@@ -27,10 +27,11 @@ export function buildArrivalAlertProps({ target, isAdminRole, callBridge, onClos
   return {
     ...meta,
     callAction: callBridge.forService(service),
-    onQuickMove: () => { onClose(); onQuickMove(service, 'running_late'); },
+    // Without its own Move, the sheet's Move is used (ArrivalAlertHeader `onMoveHere`).
+    onQuickMove: onQuickMove ? () => { onClose(); onQuickMove(service, 'running_late'); } : null,
     onMessage: canMessage ? () => { onClose(); onMessage(service); } : null,
     onEnRoute: canEnRoute ? () => { onClose(); onEnRoute(service.id); } : null,
-    onOpenFullStop: () => { onClose(); onOpenFullStop(stop, service); },
+    onOpenFullStop: onOpenFullStop ? () => { onClose(); onOpenFullStop(stop, service); } : null,
     onDismissAlert: dismissNotice ? () => { dismissNotice(); onClose(); } : null,
   };
 }

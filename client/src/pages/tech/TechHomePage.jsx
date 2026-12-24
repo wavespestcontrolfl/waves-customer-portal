@@ -72,7 +72,7 @@ import FastCompleteLawnSheet from '../../components/tech/FastCompleteLawnSheet';
 import FastCompleteAssessmentSheet from '../../components/tech/FastCompleteAssessmentSheet';
 import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
 import { TapPaidReviewCode } from '../../components/tech/VisitReviewCode';
-import { useDrivewaySheetBridge } from './sameDrivewayFlow';
+import { useDrivewaySheetBridge, useLeaveVisitPage } from './sameDrivewayFlow';
 import {
   fastCompleteSheetFor, isProjectBackedCompletion, projectReportClosed, shortFormKindOf,
 } from '../../lib/dispatchCompletionRouting';
@@ -1227,7 +1227,7 @@ export default function TechHomePage({ section = 'today' }) {
   // A saved attempt on this device opens the sheet that made it, before any
   // normal eligibility decision: a successful /complete may already have made
   // the row terminal while its saved body still needs the same-key retry.
-  const { resolveTap } = saved;
+  const { resolveTap, rescanIfUnread } = saved;
   const openServiceReport = useCallback(async (service) => {
     const tap = await resolveTap(service);
     if (!tap) return;
@@ -1250,16 +1250,15 @@ export default function TechHomePage({ section = 'today' }) {
     stops,
     operatorId: staffIdForDevice,
     request: sheetRequest,
-    rawHandleEnRoute: handleEnRoute,
-    askFirst: (id) => confirmEnRoute(myServices, myServices.find((s) => String(s.id) === String(id)), confirm),
+    rawHandleEnRoute: handleEnRoute, askFirst: (id) => confirmEnRoute(myServices, myServices.find((s) => String(s.id) === String(id)), confirm),
     openServiceReport,
     clearActiveSheets: closeFastSheetsBehindDetails,
     fetchSchedule,
+    onFinished: useLeaveVisitPage(selectedVisitKey, setSearchParams),
   });
   const backgroundHoldsStrip = (
-    <BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} />
+    <BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} request={sheetRequest} onDone={drivewayBridge.clearHold} />
   );
-  const { rescanIfUnread } = saved;
   const handleProjectQuickAction = useCallback(() => {
     rescanIfUnread();
     // With nothing to open, a tap after a failed read only scans again.
@@ -1304,7 +1303,7 @@ export default function TechHomePage({ section = 'today' }) {
     sheetService: (service) => routedSheetService(service, drivewayBridge.fieldsFor(service)),
     request: sheetRequest,
     operatorId: staffIdForDevice,
-    onCompleted: (service) => { drivewayBridge.clearHold(service.id); fetchSchedule(); },
+    onCompleted: (service) => drivewayBridge.finishVisit(service.id),
     onFullForm: (service) => openTypedCompletion(service, { onTerminal: notifyTerminalVisit }),
     suspended: !!detailService,
   };
@@ -1541,7 +1540,7 @@ export default function TechHomePage({ section = 'today' }) {
             // routes from the live schedule instead of the same old row.
             if (options?.refresh) fetchSchedule();
           }}
-          onCompleted={() => { drivewayBridge.clearHold(fastCompleteService.id); setFastCompleteService(null); fetchSchedule(); }}
+          onCompleted={() => { drivewayBridge.finishVisit(fastCompleteService.id); setFastCompleteService(null); }}
           // "Full form" and "+ Other product" go to the full completion screen
           // (the Dispatch CompletionPanel deep link typed jobs already use): it
           // loads the live visit and records every product's method, amount,
@@ -1588,7 +1587,7 @@ export default function TechHomePage({ section = 'today' }) {
             setTreeShrubFastService(null);
             if (options?.refresh) fetchSchedule();
           }}
-          onCompleted={() => { drivewayBridge.clearHold(treeShrubFastService.id); setTreeShrubFastService(null); fetchSchedule(); }}
+          onCompleted={() => { drivewayBridge.finishVisit(treeShrubFastService.id); setTreeShrubFastService(null); }}
           // Take payment now on the saved view, as the report sheet offers it:
           // this page opens no payment prompt of its own (Dispatch does).
           collectOnSheet
@@ -1638,7 +1637,7 @@ export default function TechHomePage({ section = 'today' }) {
             setLawnFast(null);
             if (options?.refresh) fetchSchedule();
           }}
-          onCompleted={() => { drivewayBridge.clearHold(lawnFastService.id); setLawnFast(null); fetchSchedule(); }}
+          onCompleted={() => { drivewayBridge.finishVisit(lawnFastService.id); setLawnFast(null); }}
           // "Full form" and "+ Other product" with no catalog go to the full
           // completion screen (the Dispatch completion deep link).
           onFullForm={() => {

@@ -295,12 +295,11 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
       expect(api.holds.day[0].status).toBe("on_site");
     });
 
-    it("closes the sheet as soon as the send is held, except on a visit collected at the door", async () => {
+    it("closes the sheet as soon as the send is held, a visit that will be invoiced too", async () => {
       const closeSheets = vi.fn();
       const onRefresh = vi.fn();
-      const services = [visit("v1"), visit("v2", { estimatedPrice: 90, createInvoiceOnComplete: true })];
+      const services = [visit("v1", { estimatedPrice: 90, createInvoiceOnComplete: true })];
       render(<Harness services={services} closeSheets={closeSheets} onRefresh={onRefresh} />);
-      expect(api.holds.sheetFields(services[1]).driveway.onOneTapStaged).toBeUndefined();
       const { driveway } = api.holds.sheetFields(services[0]);
       expect(driveway.closeOnHold).toBe(true);
       act(() => driveway.onOneTapStaged(stage()));
