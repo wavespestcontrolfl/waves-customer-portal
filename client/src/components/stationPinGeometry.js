@@ -45,14 +45,17 @@ export function svgPointFromClient({ clientX, clientY, rect, view }) {
   };
 }
 
-export function findNearestPin(pinned, pt, { radiusPx = STATION_TAP_RADIUS_PX, rect = null, view = STATION_FULL_VIEW, excludeKey = null } = {}) {
+// `drawn` (station key to its picture's place, map units) looks for the picture a
+// finger is on; without it, for the saved spot.
+export function findNearestPin(pinned, pt, { drawn = null, radiusPx = STATION_TAP_RADIUS_PX, rect = null, view = STATION_FULL_VIEW, excludeKey = null } = {}) {
   if (!pt) return null;
   let best = null;
   let bestDist = Infinity;
   pinned.forEach((station) => {
     if (!station?.shape || (excludeKey != null && station.key === excludeKey)) return;
-    const dx = (station.shape.cx - pt.x) * STATION_FRAME_W;
-    const dy = (station.shape.cy - pt.y) * STATION_FRAME_H;
+    const spot = drawn?.get(station.key) || { x: station.shape.cx * STATION_FRAME_W, y: station.shape.cy * STATION_FRAME_H };
+    const dx = spot.x - pt.x * STATION_FRAME_W;
+    const dy = spot.y - pt.y * STATION_FRAME_H;
     const dist = Math.sqrt(dx * dx + dy * dy);
     if (dist < bestDist) {
       best = station;
@@ -105,10 +108,10 @@ export function draggedPinPoint(gesture, clientX, clientY) {
   };
 }
 
-export function createStationPointerGesture({ clientX, clientY, pointerId, rect, view, pinned, canPan, allowPinMove }) {
+export function createStationPointerGesture({ clientX, clientY, pointerId, rect, view, pinned, drawn, canPan, allowPinMove }) {
   const pt = svgPointFromClient({ clientX, clientY, rect, view });
   if (!pt) return null;
-  const pinHit = allowPinMove ? findNearestPin(pinned, pt, { radiusPx: STATION_TAP_RADIUS_PX, rect, view }) : null;
+  const pinHit = allowPinMove ? findNearestPin(pinned, pt, { drawn, radiusPx: STATION_TAP_RADIUS_PX, rect, view }) : null;
   if (pinHit?.shape) {
     return {
       kind: 'pin',
@@ -124,4 +127,63 @@ export function createStationPointerGesture({ clientX, clientY, pointerId, rect,
   }
   if (!canPan) return null;
   return { kind: 'pan', pointerId, clientX, clientY, view, rect, moved: false };
+}
+
+// The product pictures' size on the map, in map units (the photo is 640 x 340) at
+// full view, and how much of the picture may lap over the saved spot.
+const PRODUCTS = {
+  termite: { width: 28, height: 41, lap: 5 },
+  rodent: { width: 53, height: 33, lap: 9 },
+};
+const PLAIN_PIN_RADIUS = 17;
+
+export const productOf = (program) => (Object.hasOwn(PRODUCTS, program) ? PRODUCTS[program] : null);
+
+// The ring around a selected pin.
+export function pinRingRadius(program) {
+  const product = productOf(program);
+  return product ? Math.max(product.width, product.height) / 2 + 9 : PLAIN_PIN_RADIUS;
+}
+
+// Where each pin's picture is drawn, in map units, by the pins' own order. A
+// product picture is far bigger than the station, so it stands just outside its
+// spot, away from the middle of the group (the house): it never covers the wall
+// the station sits on. The saved spot itself does not change. Fewer than three
+// pins say nothing about where the house is, so those are drawn on the spot.
+export function pictureSpots(shapes, program, scale = 1) {
+  const spots = shapes.map(({ cx, cy }) => ({ x: cx * STATION_FRAME_W, y: cy * STATION_FRAME_H }));
+  const product = productOf(program);
+  if (!product || spots.length < 3) return spots;
+  const box = boxOf(spots);
+  const middle = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 };
+  return spots.map(({ x, y }) => {
+    const away = Math.hypot(x - middle.x, y - middle.y);
+    if (away < 1) return { x, y };
+    const nx = (x - middle.x) / away;
+    const ny = (y - middle.y) / away;
+    const push = Math.max(0, (Math.abs(nx) * product.width + Math.abs(ny) * product.height) / 2 - product.lap) * scale;
+    return { x: x + nx * push, y: y + ny * push };
+  });
+}
+
+// The pins as they are painted: top of the photo first, so a station lower down
+// stands in front and no number is hidden behind the one above it.
+export const paintOrder = (spots) => spots.map((_, index) => index).sort((a, b) => spots[a].y - spots[b].y);
+
+function boxOf(spots) {
+  const xs = spots.map((spot) => spot.x);
+  const ys = spots.map((spot) => spot.y);
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+}
+
+// The part of the photo to open on: every product pin with room for its picture,
+// no closer than twice the full view. Traps open on the whole photo, as before.
+export function framedView(shapes, program) {
+  if (!productOf(program) || shapes.length < 3) return STATION_FULL_VIEW;
+  const box = boxOf(pictureSpots(shapes, program));
+  const needed = Math.max((box.x1 - box.x0 + 70) / STATION_FRAME_W, (box.y1 - box.y0 + 60) / STATION_FRAME_H);
+  const share = Math.min(1, Math.max(0.5, needed));
+  const w = STATION_FRAME_W * share;
+  const h = STATION_FRAME_H * share;
+  return clampStationView({ x: (box.x0 + box.x1 - w) / 2, y: (box.y0 + box.y1 - h) / 2, w, h });
 }
